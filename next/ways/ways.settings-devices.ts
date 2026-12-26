@@ -11,6 +11,23 @@ async function signIn(page: Page): Promise<string[]> {
   return came;
 }
 
+/** A browser of a device that gets alerts, through a push service of its own; what it told the PC of the end of them and of itself. */
+async function withAlerts(page: Page): Promise<{ told: string[]; signOut: () => Promise<void>; wish: () => Promise<string | null> }> {
+  await page.addInitScript(() => {
+    const endpoint = "https://push.example/1";
+    let subscription: object | null = { endpoint, options: { applicationServerKey: null }, toJSON: () => ({ endpoint, keys: { p256dh: "", auth: "" } }), unsubscribe: () => { subscription = null; return Promise.resolve(true); } };
+    const one = { scope: "", active: {}, update: () => Promise.resolve(), pushManager: { getSubscription: () => Promise.resolve(subscription), subscribe: () => Promise.resolve(subscription) } };
+    Object.assign(globalThis, { Notification: class { static permission = "granted"; static requestPermission = () => Promise.resolve("granted"); }, PushManager: class {} });
+    for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
+  });
+  const told: string[] = [];
+  page.on("request", (request) => { const { pathname } = new URL(request.url()); if (request.method() === "DELETE" && (pathname === "/v1/alerts" || pathname === "/api/auth")) told.push(pathname); });
+  return {
+    told, wish: () => page.evaluate(() => localStorage.getItem("ovis:settings")),
+    signOut: async () => { await page.getByText("More settings").click(); await page.getByRole("button", { name: "Sign out of this PC" }).click(); await page.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click(); },
+  };
+}
+
 export const SETTINGS_DEVICES_WAYS: Ways = {
   "settings devices and account manage devices, pairing codes, PCs, relay, audit, and sign out": { ...DESKTOP, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
@@ -483,24 +500,65 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     pc.gone("question:q1");
     pc.dev.authVia = "device";
     pc.dev.devices = [{ id: "0000000000000001", label: "Chrome (Mac)", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: true }];
-    await page.addInitScript(() => {
-      const endpoint = "https://push.example/1";
-      let subscription: object | null = { endpoint, options: { applicationServerKey: null }, toJSON: () => ({ endpoint, keys: { p256dh: "", auth: "" } }), unsubscribe: () => { subscription = null; return Promise.resolve(true); } };
-      const one = { scope: "", active: {}, update: () => Promise.resolve(), pushManager: { getSubscription: () => Promise.resolve(subscription), subscribe: () => Promise.resolve(subscription) } };
-      Object.assign(globalThis, { Notification: class { static permission = "granted"; static requestPermission = () => Promise.resolve("granted"); }, PushManager: class {} });
-      for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
-    });
-    const told: string[] = [];
-    page.on("request", (request) => { const { pathname } = new URL(request.url()); if (request.method() === "DELETE" && (pathname === "/v1/alerts" || pathname === "/api/auth")) told.push(pathname); });
+    const { told, signOut, wish } = await withAlerts(page);
     await signIn(page);
     await open("/next/settings/devices");
-    await page.getByText("More settings").click();
-    const wish = (): Promise<string | null> => page.evaluate(() => localStorage.getItem("ovis:settings")), before = await wish();
-    await page.getByRole("button", { name: "Sign out of this PC" }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
+    const before = await wish(), other = await page.context().newPage();
+    await other.goto(new URL("/next/settings/chat", page.url()).href);
+    // no other window gets a new address for them while the PC still takes one from this browser
+    const goOn = pc.hold(/^\/api\/auth$/), mayTurn = (): Promise<boolean> => other.evaluate(() => navigator.locks.request("ovis-next-alerts", { ifAvailable: true }, (turn) => turn !== null));
+    await until(mayTurn);
+    await signOut();
+    await until(() => pc.parts.includes("/api/auth"));
+    equal(await mayTurn(), false);
+    goOn();
     await see(page.getByText("Who is this?"));
     deepEqual(told, ["/v1/alerts", "/api/auth"]);
     equal(await wish(), before);
+    await other.close();
+  } },
+
+  "a window that hangs over the alerts keeps no other one from being signed out, nor its alerts coming": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.authVia = "device";
+    pc.dev.devices = [{ id: "0000000000000001", label: "Chrome (Mac)", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: true }];
+    const { told, signOut } = await withAlerts(page), other = await page.context().newPage();
+    await signIn(page);
+    await open("/next/settings/devices");
+    await other.goto(new URL("/next/settings/chat", page.url()).href);
+    await other.evaluate(() => { void navigator.locks.request("ovis-next-alerts", () => new Promise(() => {})); });
+    await until(() => other.evaluate(() => navigator.locks.request("ovis-next-alerts", { ifAvailable: true }, (turn) => turn === null)));
+    await signOut();
+    await see(page.getByText("Who is this?"));
+    deepEqual(told, ["/v1/alerts", "/api/auth"]);
+    await other.close();
+  } },
+
+  "a PC hidden from the list in another window stays so when the settings of this one hide one too": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const other = await page.context().newPage(), mini = { name: "Show 맥미니 in sidebar" }, hatch = { name: "Show 호스트해치 in sidebar" }, now = (at: Page, of: { name: string }): Promise<string | null> => at.getByRole("switch", of).getAttribute("aria-checked");
+    await open("/next/settings/devices");
+    await other.goto(page.url());
+    for (const at of [page, other]) { await at.getByText("More settings").click(); await see(at.getByRole("switch", mini)); }
+    await other.getByRole("switch", mini).click();
+    await until(async () => await now(page, mini) === "false");
+    await page.getByRole("switch", hatch).click();
+    await until(async () => await now(other, hatch) === "false");
+    deepEqual([await now(page, mini), await now(other, mini), await now(page, hatch)], ["false", "false", "false"]);
+    equal(await page.evaluate(() => (JSON.parse(localStorage.getItem("ovis:hidden-pcs") ?? "[]") as string[]).length), 2);
+    await other.close();
+  } },
+
+  "pull requests turned off in another window are off in the settings of this one too": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const other = await page.context().newPage(), prs = { name: "Show pull requests" }, now = (at: Page): Promise<string | null> => at.getByRole("switch", prs).getAttribute("aria-checked");
+    await open("/next/settings/github");
+    await other.goto(page.url());
+    for (const at of [page, other]) { await see(at.getByRole("switch", prs)); equal(await now(at), "true"); }
+    await other.getByRole("switch", prs).click();
+    await until(() => pc.preferences["showPullRequests"] === false);
+    await until(async () => await now(page) === "false");
+    await other.close();
   } },
 
   "a device that the PC lets only watch by now changes nothing on the settings' devices and GitHub pages either": { ...DESKTOP, async walk({ page, pc, open }) {

@@ -1,9 +1,9 @@
 import { ExternalLink, GitPullRequest, Monitor } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { go } from "./go.ts";
 import type { PcView } from "./pc.ts";
 import { ownOf } from "./pcs.ts";
-import { change, saved } from "./settings.ts";
+import { change, saved, subscribeSettings } from "./settings.ts";
 import { dw } from "./settings-devices-words.ts";
 import { onlyWatches } from "./settings-sync.ts";
 import { AlertBox, Badge, BTN, Card, pcApi, readError, Row, Toggle } from "./settings-parts.tsx";
@@ -17,13 +17,16 @@ type ReadState = { kind: "loading" } | { kind: "failed"; message: string } | { k
 const GH_INSTALL_URL = "https://cli.github.com";
 const activeAccounts = (list: readonly GitHubAccount[]): GitHubAccount[] => { const active = list.filter((a) => a.active); return active.length > 0 ? active : [...list]; };
 
+/** What this browser has of it; undefined where that is nothing. */
+function keptPrs(): boolean | undefined {
+  const kept = saved("ovis:settings"), shows = typeof kept === "object" && kept !== null ? (kept as Record<string, unknown>)["showPullRequests"] : undefined;
+  return typeof shows === "boolean" ? shows : undefined;
+}
+
 /** Settings → GitHub: shared pull-request toggle (saved before flip) and per-PC gh CLI status / sign-in. */
 export function GitHubSettings({ pcs, watchOnly }: { pcs: readonly PcView[]; watchOnly: boolean }) {
   const own = ownOf(pcs), ownLive = own.connection === "live", allPcs = pcs.filter((pc) => !pc.twin);
-  const [showPrs, setShowPrs] = useState<boolean>(() => {
-    const rec = saved("ovis:settings");
-    return typeof rec === "object" && rec !== null && typeof (rec as Record<string, unknown>)["showPullRequests"] === "boolean" ? (rec as Record<string, boolean>)["showPullRequests"]! : true;
-  });
+  const [showPrs, setShowPrs] = useState<boolean>(() => keptPrs() ?? true);
   const [prLoading, setPrLoading] = useState(ownLive), [prSaving, setPrSaving] = useState(false);
   const [prError, setPrError] = useState<{ message: string; pendingValue?: boolean } | null>(null);
 
@@ -40,6 +43,14 @@ export function GitHubSettings({ pcs, watchOnly }: { pcs: readonly PcView[]; wat
   }, [own.address, ownLive]);
 
   useEffect(() => { void loadPrSetting(); }, [loadPrSetting]);
+  // another window saved it. What this one could not save waits for whoever chose it all the same
+  const heard = useRef(keptPrs()), hear = useEffectEvent(() => {
+    const now = keptPrs();
+    if (prSaving || now === heard.current) return;
+    heard.current = now;
+    if (now !== undefined) setShowPrs(now);
+  });
+  useEffect(() => { hear(); return subscribeSettings(() => { hear(); }); }, [prSaving]);
 
   const savePrSetting = async (next: boolean): Promise<void> => {
     if (watchOnly || !ownLive || prSaving) return;

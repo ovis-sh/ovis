@@ -42,7 +42,7 @@ export const agentsWords: AgentsSettingsWords = {
   },
   usage: {
     planLimits: "요금제 사용량 표시", planLimitsDesc: "요금제 한도를 미터로 보여 주며 모든 기기에 함께 적용됩니다. 사용량은 이미 쓴 비율을, 남은 양은 남은 비율을 보여 주고, 끄기는 미터를 숨깁니다.",
-    used: "사용량", remaining: "남은 양", readFrom: "사용량 출처 PC", readFromDesc: "연결된 PC들의 사용량을 하나로 합쳐 보거나 특정 PC 한 대만 선택합니다. 오프라인이면 이 PC의 사용량으로 돌아갑니다.",
+    used: "사용량", remaining: "남은 양", readFrom: "사용량 출처 PC", readFromDesc: "연결된 PC들의 사용량을 하나로 합쳐 보거나 특정 PC 한 대만 선택합니다. 오프라인인 PC는 마지막으로 알린 사용량을 보여 주고, 목록에서 지운 PC는 이 PC의 사용량으로 대신합니다.",
     allPcs: "모든 PC", thisPc: "이 PC", limitShown: "표시할 한도", limitShownDesc: "미터에 먼저 보일 한도를 주간 한도와 5시간 세션 한도 중에서 고릅니다. 그 한도가 없는 계정은 가장 먼저 바닥날 한도를 보여 줍니다.",
     weekly: "주간", session: "세션", sortAccounts: "계정 정렬", sortAccountsDesc: "구독 제공업체별로 계정을 묶고, 각 그룹 안의 계정을 기본 순서·여유 순·사용량 순으로 정렬합니다.",
     savedOrder: "기본 순서", mostLeft: "여유 순", mostUsed: "사용량 순", statusline: "Claude 상태 줄에서 한도 읽기",

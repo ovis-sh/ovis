@@ -323,7 +323,6 @@ export class ScriptedPc {
   async fetch(request: Request, path: string, query: URLSearchParams, behind: ReadonlyMap<string, ScriptedPc>): Promise<Response> {
     if (this.off) return new Response(null, { status: 502 });
     if (this.hung) return new Promise(() => {});
-    if (this.dev.signedOut) return Response.json({ error: { code: "token_required", message: "Sign in to use this PC" } }, { status: 401 });
     if (path === "/v1/events") return this.events(query, behind);
     if (path === "/v1/look") {
       const { reader, panes } = Look.parse(await request.json());
@@ -703,6 +702,8 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       const { pathname, search, searchParams } = new URL(request.url);
       pcs().get("")!.came.push(pathname + search);
       const [, other, path] = /^(?:\/pc\/([^/]+))?(\/v1\/.*)$/.exec(pathname) ?? [];
+      // whoever is out gets in to none of the PCs behind this one either, by no way
+      if (path && pcs().get("")!.dev.signedOut && !pcs().get("")!.off) return Response.json({ error: { code: "token_required", message: "Sign in to use this PC" } }, { status: 401 });
       const looksAt = /^\/v1\/panes\/([^/]+)\/terminal$/.exec(path ?? "")?.[1], pc = looksAt && pcs().get(other ?? "");
       if (pc) return !pc.off && server.upgrade(request, { data: { terminal: pc.terminal(decodeURIComponent(looksAt)), query: searchParams } }) ? undefined : new Response(null, { status: 502 });
       // an Ovis from before these screens answers with its page whatever it does not know
@@ -729,7 +730,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         own.keeps.push([kept, request.method, await request.json().catch(() => null)]);
         return Response.json({ ok: true });
       }
-      if (/^\/api\/(?:machines\/address$|devices(?:\/|$)|relay\/)/.test(pathname)) await pcs().get("")!.part(pathname);
+      if (/^\/api\/(?:machines\/address$|devices(?:\/|$)|relay\/|auth$)/.test(pathname)) await pcs().get("")!.part(pathname);
       const devicesAnswer = await handleDevicesApi(request, pathname, searchParams, pcs());
       if (devicesAnswer) return devicesAnswer;
       if (pathname.startsWith("/api/fonts")) {

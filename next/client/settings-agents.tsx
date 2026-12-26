@@ -12,9 +12,9 @@ import type { PcView } from "./pc.ts";
 import { pcOf } from "./pcs.ts";
 import { pending, set, settings } from "./settings.ts";
 import { BTN, Card, Choice, INPUT, Row, Segmented, SwitchRow, Toggle } from "./settings-screen.tsx";
-import { sharedValue } from "./settings-sync.ts";
+import { isHeard, sharedValue } from "./settings-sync.ts";
 import { fetch } from "./way.ts";
-import { language } from "./words.ts";
+import { language, t } from "./words.ts";
 import type { AgentsSettingsWords } from "./words/settings/agents-en.ts";
 
 export type AgentSettingsPageId = "agents" | "permissions" | "models" | "usage" | "runtime" | "experimental";
@@ -27,7 +27,7 @@ const barePc = (id: string): string => id.replace(/^(?:account|shell-pc)-(?=[0-9
 /** What a PC says of the models of an agent; null where it has no list of them. */
 type Probe = AgentModelsResponse | "not_installed" | "signed_out" | null;
 /** A list holds for a while, and what somebody may just have mended not for long. That a PC did not answer is not kept at all. */
-const REQ_MS = 15_000, PROBE_MS = 20_000, LIST_MS = 600_000, NONE_MS = 30_000, modelCache = new Map<string, { res: Probe; until: number }>();
+const REQ_MS = 15_000, AGAIN_MS = 5_000, PROBE_MS = 20_000, LIST_MS = 600_000, NONE_MS = 30_000, modelCache = new Map<string, { res: Probe; until: number }>();
 const probed = (key: string): Probe | undefined => { const kept = modelCache.get(key); return kept && Date.now() < kept.until ? kept.res : undefined; };
 
 const AgentRow = ({ id, name, label = name, note, wide, children }: { id: string; name: string; label?: string; note?: ReactNode; wide?: boolean; children: ReactNode }) => (
@@ -73,7 +73,7 @@ function useCatalog(pc: PcView, watchOnly: boolean) {
     if (pc.connection !== "live") return setChecking(false);
     const abort = new AbortController(); setFailed(false); setChecking(true);
     void fetch(`${apiPath(pc, "agent-catalog")}${reads > 0 && !watchOnly ? "?recheck=1" : ""}`, { signal: within(REQ_MS, abort.signal) })
-      .then(async (r) => { if (!r.ok) throw new Error(String(r.status)); const res = await r.json() as AgentCatalogResponse; if (!abort.signal.aborted) setData({ addr: pc.address, res }); }, () => { if (!abort.signal.aborted) setFailed(true); })
+      .then(async (r) => { if (!r.ok) throw new Error(String(r.status)); const res = await r.json() as AgentCatalogResponse; if (!abort.signal.aborted) setData({ addr: pc.address, res }); }).catch(() => { if (!abort.signal.aborted) setFailed(true); })
       .finally(() => { if (!abort.signal.aborted) setChecking(false); });
     return () => abort.abort();
   }, [pc.address, pc.connection, reads, watchOnly]);
@@ -89,7 +89,7 @@ function SkillsCard({ own, watchOnly, w }: { own: PcView; watchOnly: boolean; w:
   useEffect(() => {
     if (own.connection !== "live") return;
     const abort = new AbortController();
-    void fetch(apiPath(own, "agent-skills"), { signal: within(REQ_MS, abort.signal) }).then(async (r) => { if (r.ok && !abort.signal.aborted) setStatus(await r.json() as AgentSkillsResponse); }, () => {});
+    void fetch(apiPath(own, "agent-skills"), { signal: within(REQ_MS, abort.signal) }).then(async (r) => { if (r.ok && !abort.signal.aborted) setStatus(await r.json() as AgentSkillsResponse); }).catch(() => {});
     return () => abort.abort();
   }, [own.address, own.connection]);
   const act = async (action: AgentSkillsChange["action"]): Promise<void> => {
@@ -126,7 +126,7 @@ function AgentsPage({ pcs, own, watchOnly, on, otherSettings, w }: { pcs: readon
     if (target.connection !== "live") return;
     const abort = new AbortController(); setIntErr(false);
     void fetch(apiPath(target, "integrations"), { signal: within(REQ_MS, abort.signal) })
-      .then(async (r) => { if (!r.ok) throw new Error(String(r.status)); const d = await r.json() as { integrations: AgentIntegration[] }; if (!abort.signal.aborted) setInts({ addr: target.address, list: d.integrations }); }, () => { if (!abort.signal.aborted) setIntErr(true); });
+      .then(async (r) => { if (!r.ok) throw new Error(String(r.status)); const d = await r.json() as { integrations: AgentIntegration[] }; if (!abort.signal.aborted) setInts({ addr: target.address, list: d.integrations }); }).catch(() => { if (!abort.signal.aborted) setIntErr(true); });
     return () => abort.abort();
   }, [target.address, target.connection]);
   const integrations = ints?.addr === target.address ? ints.list : [], installed = catalog?.agents.filter(agentRuns) ?? [], installable = catalog?.agents.filter((a) => a.state.installed === false && a.install !== null) ?? [];
@@ -196,6 +196,8 @@ function PermissionsPage({ own, watchOnly, w }: { own: PcView; watchOnly: boolea
   const withUnknown = (opts: readonly { value: string; label: string }[], cur: string) => cur !== "" && !opts.some((o) => o.value === cur) ? [{ value: cur, label: cur }, ...opts] : opts;
   const knownIds = [...new Set([...(catalog?.agents.map((a) => a.id) ?? []), ...Object.keys(AGENT_PERMISSIONS)].filter((id) => SUPPORTED_AGENT_KINDS.has(id) && Object.hasOwn(AGENT_PERMISSIONS, id)))];
   const extraIds = Object.keys(savedMap).filter((id) => id !== "claude" && id !== "codex" && id !== "pi" && !knownIds.includes(id));
+  // before the PC said what it has, there is only what this device kept, which may be otherwise
+  if (own.connection === "live" && !isHeard("claudeLaunchMode")) return <p className="px-4 py-3 text-xs text-dim" role="status">{w.loading}</p>;
   const resetBtn = (onClick: () => void) => !disabled && <button type="button" className="text-xs text-dim hover:text-strong" onClick={onClick}>{w.reset}</button>;
   return <>
     <p className="px-4 text-xs text-dim">{w.scopeNewSessions(pcName)}</p>
@@ -311,7 +313,7 @@ function UsagePage({ pcs, own, watchOnly, on, otherSettings, w }: { pcs: readonl
   useEffect(() => {
     if (!usageOn || own.connection !== "live") return;
     const abort = new AbortController();
-    void fetch(apiPath(own, "usage/statusline"), { signal: within(REQ_MS, abort.signal) }).then(async (r) => { if (r.ok && !abort.signal.aborted) setStatusline(await r.json() as StatuslineState); }, () => {});
+    void fetch(apiPath(own, "usage/statusline"), { signal: within(REQ_MS, abort.signal) }).then(async (r) => { if (r.ok && !abort.signal.aborted) setStatusline(await r.json() as StatuslineState); }).catch(() => {});
     return () => abort.abort();
   }, [own.address, own.connection, usageOn]);
   const toggleSl = async (enabled: boolean): Promise<void> => {
@@ -349,17 +351,29 @@ function RuntimePage({ pcs, own, watchOnly, on, otherSettings, w }: { pcs: reado
   useEffect(() => {
     if (own.connection !== "live") return;
     const abort = new AbortController();
-    void fetch(apiPath(own, "health"), { signal: within(REQ_MS, abort.signal) }).then(async (r) => { if (r.ok && !abort.signal.aborted) setHealth(await r.json() as RuntimeHealth); }, () => {});
-    return () => abort.abort();
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const read = async (): Promise<void> => {
+      try {
+        const r = await fetch(apiPath(own, "health"), { signal: within(REQ_MS, abort.signal) }), said = r.ok ? await r.json() as RuntimeHealth : null;
+        if (abort.signal.aborted) return;
+        // it is read again only once the PC was away: it is back, on that runtime or on the one it fell back to
+        if (said) { setHealth(said); return setRestarting(null); }
+      } catch { /* once more, as below */ }
+      if (!abort.signal.aborted) again = setTimeout(() => void read(), AGAIN_MS);
+    };
+    void read();
+    return () => { abort.abort(); clearTimeout(again); };
   }, [own.address, own.connection]);
   const facts = health?.herdr_runtime ?? null, core = health?.herdr_core ?? null, served: RuntimeName = facts?.serving ?? (health?.runtime ?? (pc?.runtime === "herdr-core" ? "herdr-core" : "herdr"));
   const onCore = served === "herdr-core", target = !watchOnly ? facts?.switch_to ?? null : null, coreVer = core?.version ?? (onCore ? health?.herdr?.version ?? pc?.version ?? null : null), tuiVer = !onCore ? health?.herdr?.version ?? pc?.version ?? null : null;
   const hint = !onCore && coreVer !== null && !supportedHcVersion(coreVer) ? w.runtime.outdatedCore(MIN_HC_VERSION) : facts?.fallback === "no_herdr_core" ? w.runtime.fallbackNoCore : facts?.fallback === "herdr_core_failed" ? w.runtime.fallbackFailed : facts?.locked === "env" ? w.runtime.lockedEnv : null;
   const doSwitch = async (to: RuntimeName): Promise<void> => {
     setSwitchErr(null);
-    const r = await fetch(apiPath(own, "runtime"), { method: "POST", headers: { "content-type": "application/json", [UPDATE_HEADER]: "1" }, signal: within(REQ_MS), body: JSON.stringify({ runtime: to }) });
-    if (!r.ok) { const e = await r.json().catch(() => null) as { error?: { message?: string } } | null; setSwitchErr(e?.error?.message ?? `HTTP ${r.status}`); return setConfirming(null); }
-    setConfirming(null); setRestarting(to);
+    try {
+      const r = await fetch(apiPath(own, "runtime"), { method: "POST", headers: { "content-type": "application/json", [UPDATE_HEADER]: "1" }, signal: within(REQ_MS), body: JSON.stringify({ runtime: to }) });
+      if (r.ok) setRestarting(to); else { const e = await r.json().catch(() => null) as { error?: { message?: string } } | null; setSwitchErr(e?.error?.message ?? `HTTP ${r.status}`); }
+    } catch { setSwitchErr(t.maybeDone); }
+    setConfirming(null);
   };
   const others = pcs.filter((p) => p.address !== own.address && !p.twin);
   return <>

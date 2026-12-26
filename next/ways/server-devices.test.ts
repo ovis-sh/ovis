@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { ScriptedPc } from "./server.ts";
+import { ScriptedPc, serve } from "./server.ts";
 import { handleDevicesApi } from "./server-devices.ts";
 
 const makePcs = () => {
@@ -83,4 +83,19 @@ it("takes only the addresses that the real host takes, ends the named code alone
   own.dev.devices = [{ id: "0123456789abcdef", label: "Mac", role: "drive", created_at: "2026-01-01T00:00:00Z", last_seen_at: null, current: true }];
   expect((await ask(pcs, "/api/devices/0123456789abcdef", { method: "DELETE", headers: machine })).status).toBe(204);
   expect([(await ask(pcs, "/api/devices")).status, (await ask(pcs, "/api/account/status")).status]).toEqual([401, 401]);
+});
+
+it("refuses a browser that was signed out every way to every PC, the terminals too, until it is in again with a code", async () => {
+  const { own, pcs } = makePcs(), server = serve(() => pcs, "."), at = `http://127.0.0.1:${server.port}`;
+  const LOOKS = "/v1/panes/w1:p1/terminal?viewer=one&columns=80&rows=24&wish=0", opens = (path: string) => new Promise<boolean>((done) => { const socket = new WebSocket(`${at.replace("http", "ws")}${path}`); socket.onopen = () => { socket.close(); done(true); }; socket.onerror = () => done(false); });
+  const statuses = async () => [(await fetch(`${at}/api/devices`)).status, (await fetch(`${at}/v1/panes/w1:p1/terminal`)).status, (await fetch(`${at}/pc/mini/v1/panes/w1:p1/terminal`)).status];
+  try {
+    expect([await opens(LOOKS), await opens(`/pc/mini${LOOKS}`)]).toEqual([true, true]);
+    own.dev.signedOut = true;
+    expect(await statuses()).toEqual([401, 401, 401]);
+    expect([await opens(LOOKS), await opens(`/pc/mini${LOOKS}`)]).toEqual([false, false]);
+    own.dev.pendingCode = { code: "123456", id: "one", expiresAt: Date.now() + 60_000 };
+    expect((await fetch(`${at}/api/devices/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: "123456", label: "Phone" }) })).status).toBe(204);
+    expect([own.dev.signedOut, (await statuses())[0], await opens(LOOKS)]).toEqual([false, 200, true]);
+  } finally { await server.stop(true); }
 });

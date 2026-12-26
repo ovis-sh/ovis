@@ -1,7 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Check, ChevronRight, Copy, ExternalLink, Laptop, LogOut, Monitor, Pencil, Plug, Plus, Radio, RefreshCw, Shield, Smartphone, Trash2, Unplug, UserRound, X } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { rest, stayOn } from "./alerts.ts";
+import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { stayOn, without } from "./alerts.ts";
 import { copy } from "./copy.ts";
 import { go, removed } from "./go.ts";
 import { settingsLink, SMALL, TOOL, useNow } from "./parts.tsx";
@@ -11,7 +11,7 @@ import { LAST, recall, remember } from "./remember.ts";
 import { Rename } from "./rename.tsx";
 import { dw } from "./settings-devices-words.ts";
 import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, formatBytes, formatCountdown, INPUT, pcApi, QrSvg, readError, Row, Toggle } from "./settings-parts.tsx";
-import { settings } from "./settings.ts";
+import { hideOnly, onHidden, settings } from "./settings.ts";
 import { Sure } from "./sure.tsx";
 import { fetch, HOME, isReached, letOut, screenAt } from "./way.ts";
 import { language, lasted, since, t } from "./words.ts";
@@ -39,8 +39,6 @@ type Confirm = { busy: boolean; error: string | null } & (
 const MUTATE_HEADERS = { "content-type": "application/json", "x-herdr-machine": "1" };
 const MACHINE_HEADERS = { "content-type": "application/json", "x-herdr-machine": "1", "x-herdr-update": "1" };
 const UPDATE_HEADERS = { "content-type": "application/json", "x-herdr-update": "1" };
-/** The alerts of this device may take so long to end before it is signed out all the same. */
-const REST_MS = 3_000;
 /** Why the PC did not, in its words. One that takes devices through its account alone gives no code to any page. */
 const whyNot = async (r: Response, fallback: string): Promise<string> => { const { code, message } = await readError(r, fallback); return code === "machine_profile" ? dw.devices.machineProfile : message; };
 /** What this window made and the PC still takes, by the name the PC knows it by: with that it ends this one alone, and never a newer one of another window. */
@@ -80,7 +78,7 @@ export function DevicesSettings({ pcs, watchOnly, on }: { pcs: readonly PcView[]
   const [revokedAllNote, setRevokedAllNote] = useState(false), [signedOutNote, setSignedOutNote] = useState(false);
   const [audit, setAudit] = useState<AuditInfo | null | undefined>(undefined), [relay, setRelay] = useState<RelayStatus | null>(null);
   const [relayBusy, setRelayBusy] = useState(false), [relayError, setRelayError] = useState<Retryable | null>(null);
-  const [hidden, setHidden] = useState<readonly string[]>(() => settings.hiddenPcs), [relayUsages, setRelayUsages] = useState<Readonly<Record<string, RelayUsage>>>({});
+  const hidden = useSyncExternalStore(onHidden, () => settings.hiddenPcs), [relayUsages, setRelayUsages] = useState<Readonly<Record<string, RelayUsage>>>({});
   const knownIds = useRef<Set<string> | null>(null), [out, setOut] = useState(false);
 
   /** This browser is let in no more: nothing of before stays here, and the page goes where today's does, to the sign-in. */
@@ -238,9 +236,7 @@ export function DevicesSettings({ pcs, watchOnly, on }: { pcs: readonly PcView[]
         setConfirm(null); setRevokedAllNote(true); setPairedNote(null); knownIds.current = new Set(); setDevices([]);
         await lookAgain(auth?.via === "device" || auth?.via === "relay");
       } else if (confirm.kind === "signOut") {
-        // the PC takes this device's address for alerts back only from one that is still let in
-        await Promise.race([rest().catch((error: unknown) => { console.warn(error); }), new Promise((over) => { setTimeout(over, REST_MS); })]);
-        const r = await fetch(`${own.address}/api/auth`, { method: "DELETE" });
+        const r = await without(() => fetch(`${own.address}/api/auth`, { method: "DELETE" }));
         if (!r.ok) { void stayOn().catch(() => {}); return fail((await readError(r, dw.devices.signOutFailed)).message); }
         setConfirm(null); setSignedOutNote(true); await lookAgain(true);
       } else {
@@ -260,7 +256,7 @@ export function DevicesSettings({ pcs, watchOnly, on }: { pcs: readonly PcView[]
     const valid = hidden.filter((id) => allIds.includes(id)), cur = valid.length >= allIds.length ? [] : valid;
     const next = show ? cur.filter((id) => id !== key) : [...new Set([...cur, key])];
     if (allIds.filter((id) => !next.includes(id)).length === 0) return;
-    setHidden(next); remember("ovis:hidden-pcs", JSON.stringify(next)); window.dispatchEvent(new Event("pageshow"));
+    hideOnly(next);
     if (!show && pc.id !== null) {
       if (recall(LAST)?.startsWith(`${pc.address}/`)) remember(LAST, null);
       if (screenAt(location.href).startsWith(`${HOME}${pc.address}/`)) go(`${HOME}/`, true);

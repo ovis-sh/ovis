@@ -29,7 +29,7 @@ Object.assign(globalThis, {
   location: { href: "http://127.0.0.1/next/settings", pathname: "/next/settings", hash: "", search: "", origin: "http://127.0.0.1", protocol: "http:" },
   navigator: {
     language: "en-US", userAgent: "Bun", platform: "Linux x86_64", maxTouchPoints: 0,
-    locks: { request: async (_n: string, fn: () => Promise<unknown>) => await fn() },
+    locks: { request: async (...given: unknown[]) => await (given.at(-1) as () => Promise<unknown>)() },
     serviceWorker: {
       ready: Promise.resolve({ scope: "/", pushManager: { getSubscription: async () => pushRegistered ? subscription : null, subscribe: async () => subscription } }),
       getRegistration: async () => ({ scope: "/", pushManager: { getSubscription: async () => pushRegistered ? subscription : null, subscribe: async () => subscription } }),
@@ -69,6 +69,8 @@ const syncMod = await import("./settings-sync.ts");
 const takenMod = await import("./taken.ts");
 const chatMod = await import("./chat/settings.ts");
 const termMod = await import("./terminal/settings.ts");
+const { startsWith } = await import("./starts.ts");
+const { choice, choose, glanceAt } = await import("./allowance.ts");
 
 const realFetch = globalThis.fetch;
 
@@ -952,4 +954,131 @@ it("puts every choice of the limits back that this device had for itself when tw
   await Bun.sleep(700);
   expect(kept("ovis:next-usage")).toEqual({ count: "used", sort: "used", source: "*" });
   expect(store.get("ovis:usage-sort")).toBeUndefined();
+});
+
+it("goes by the PC alone for what an agent may do without asking, and by this device's own only where that lets it do less", async () => {
+  const keep = (all: Record<string, unknown>): void => { store.set("ovis:settings", JSON.stringify(all)); settingsMod.refresh(false); };
+  const ASKED = ["claudeLaunchMode", "codexLaunchMode", "piApprovals", "agentPermissions"] as const, own = { address: "", watch: false };
+  keep({ claudeLaunchMode: "bypassPermissions", codexLaunchMode: "fullAccess", piApprovals: false, agentPermissions: { omp: "yolo", grok: "always-ask" }, claudeLaunchModel: "opus[1m]", restoreLostScreen: false });
+  expect(startsWith("claude", {}, undefined)).toEqual({ permission: "", model: "opus[1m]", effort: "" });
+  expect([startsWith("codex", {}, {}).permission, startsWith("omp", {}, {}).permission, startsWith("grok", {}, {}).permission]).toEqual(["", "", "always-ask"]);
+  // the PC it runs on may be told more, but not by this device's word
+  expect([startsWith("claude", {}, { claudeLaunchMode: "auto" }).permission, startsWith("claude", { claudeLaunchMode: "bypassPermissions" }, {}).permission]).toEqual(["auto", "bypassPermissions"]);
+  keep({ claudeLaunchMode: "plan", codexLaunchMode: "readOnly", claudeLaunchModel: "opus[1m]" });
+  expect([startsWith("claude", {}, { claudeLaunchMode: "bypassPermissions" }).permission, startsWith("codex", undefined, undefined).permission]).toEqual(["plan", "readOnly"]);
+
+  keep({ claudeLaunchMode: "bypassPermissions", codexLaunchMode: "fullAccess", piApprovals: false, agentPermissions: { omp: "yolo" }, claudeLaunchModel: "opus[1m]", restoreLostScreen: false });
+  const pc = pcWith({ agentPermissions: { agy: "strict" } });
+  syncMod.loadPreferences(own, true);
+  await Bun.sleep(20);
+  expect(ASKED.map((key) => syncMod.sharedValue(key))).toEqual([undefined, undefined, undefined, { agy: "strict" }]);
+  expect([syncMod.sharedValue("restoreLostScreen"), syncMod.sharedValue("claudeLaunchModel")]).toEqual([undefined, "opus[1m]"]);
+  // what this device kept goes nowhere along with a change of another agent, and stays here for today's client
+  settingsMod.set("agentPermissions", { ...syncMod.sharedValue("agentPermissions") as Record<string, unknown>, grok: "always-ask" }, own);
+  await Bun.sleep(700);
+  expect(pc.settings).toEqual({ agentPermissions: { agy: "strict", grok: "always-ask" } });
+  expect(kept("ovis:settings")["claudeLaunchMode"]).toBe("bypassPermissions");
+
+  // the same once only the list of the PCs told it
+  syncMod.resetSyncForTest();
+  expect(syncMod.isHeard("claudeLaunchMode")).toBe(false);
+  takenMod.take({ codexLaunchMode: "auto" });
+  expect([syncMod.isHeard("claudeLaunchMode"), syncMod.isHeard("restoreLostScreen")]).toEqual([true, false]);
+  expect(ASKED.slice(0, 3).map((key) => syncMod.sharedValue(key))).toEqual([undefined, "auto", undefined]);
+});
+
+it("asks the PC whether this device may change settings again once it was refused that, and takes no other refusal for one", async () => {
+  const own = { address: "", watch: false }, health = { role: "watch", asked: 0 };
+  let why = "read_only";
+  const pc = pcWith({}, (method) => method === "PUT" && why ? Response.json({ error: { code: why, message: "not this way" } }, { status: 403 }) : null), rest = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!reqUrl(input).startsWith("/api/health")) return rest(input, init);
+    health.asked++;
+    return Response.json({ auth: { authenticated: true, role: health.role } });
+  }) as unknown as typeof fetch;
+  syncMod.syncPc({ ...own, connection: "live" });
+  settingsMod.set("theme", "light", own);
+  await Bun.sleep(700);
+  expect(syncMod.saveStateNow().blocked).toBe(true);
+  await syncMod.askAgain();
+  expect([syncMod.saveStateNow().blocked, health.asked]).toEqual([true, 1]);
+  health.role = "drive"; why = "";
+  await syncMod.askAgain();
+  expect([syncMod.saveStateNow().blocked, health.asked]).toEqual([false, 2]);
+  // nothing that was refused is saved by itself later
+  await Bun.sleep(700);
+  expect(pc.settings).toEqual({});
+  settingsMod.set("theme", "light", own);
+  await Bun.sleep(700);
+  expect(pc.settings).toEqual({ theme: "light" });
+
+  why = "cross_site";
+  settingsMod.set("theme", "dark", own);
+  await Bun.sleep(700);
+  expect(syncMod.saveStateNow()).toMatchObject({ blocked: false, failed: "not this way" });
+  why = "";
+  await syncMod.retrySave(own);
+  expect([pc.settings, syncMod.saveStateNow().failed]).toEqual([{ theme: "dark" }, null]);
+});
+
+it("does not take back what was saved here when an answer comes that the PC gave before that", async () => {
+  let answer!: () => void, gets = 0;
+  const late = new Promise<void>((done) => { answer = done; }), own = { address: "", watch: false };
+  pcWith({ claudeLaunchMode: "auto" }, async (method) => { if (method === "PUT" || ++gets > 1) return null; await late; return Response.json({ revision: 1, settings: { claudeLaunchMode: "auto" } }); });
+  syncMod.loadPreferences(own, true);
+  settingsMod.set("claudeLaunchMode", "plan", own);
+  await Bun.sleep(700);
+  expect(syncMod.sharedValue("claudeLaunchMode")).toBe("plan");
+  answer();
+  await Bun.sleep(20);
+  expect(syncMod.sharedValue("claudeLaunchMode")).toBe("plan");
+});
+
+it("has the limits beside the list go by what the PC says of them, but for what was chosen there for this device alone", async () => {
+  store.set("ovis:settings", JSON.stringify({ usageCount: "left", usageGlance: "session" }));
+  settingsMod.refresh(false);
+  pcWith({ usageCount: "used", usageGlance: "week", usageSort: "remaining", usageSource: "mini" });
+  syncMod.loadPreferences({ address: "", watch: false }, true);
+  await Bun.sleep(20);
+  expect([choice(), glanceAt()]).toEqual([{ count: "used", sort: "remaining", source: "mini" }, "week"]);
+  choose({ sort: "used" });
+  syncMod.loadPreferences({ address: "", watch: false }, true);
+  await Bun.sleep(20);
+  expect(choice()).toEqual({ count: "used", sort: "used", source: "mini" });
+});
+
+it("keeps a map that is being saved once more whole when something else of it is changed meanwhile", async () => {
+  const own = { address: "", watch: false };
+  let puts = 0;
+  const pc = pcWith({ agentPermissions: { agy: "strict" } }, async (method) => {
+    if (method !== "PUT") return null;
+    if (++puts === 1) return Response.json({ error: { message: "down" } }, { status: 500 });
+    if (puts === 2) await Bun.sleep(200);
+    return null;
+  }), of = (): Record<string, unknown> => syncMod.sharedValue("agentPermissions") as Record<string, unknown>;
+  syncMod.loadPreferences(own, true);
+  await Bun.sleep(20);
+  settingsMod.set("agentPermissions", { ...of(), pi: "on" }, own);
+  await Bun.sleep(700);
+  expect(syncMod.saveStateNow().failed).toBe("down");
+  const again = syncMod.retrySave(own);
+  await Bun.sleep(50);
+  settingsMod.set("agentPermissions", { ...of(), omp: "write" }, own);
+  await again;
+  await Bun.sleep(900);
+  expect(pc.settings["agentPermissions"]).toEqual({ agy: "strict", pi: "on", omp: "write" });
+});
+
+it("holds a choice about the limits until the page is closed where the browser stores nothing", () => {
+  const setItem = localStorage.setItem.bind(localStorage);
+  store.set("ovis:next-usage", JSON.stringify({ sort: "remaining" }));
+  localStorage.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };
+  try {
+    choose({ count: "used" });
+    choose({ source: "mini" });
+    expect(choice()).toEqual({ count: "used", sort: "remaining", source: "mini" });
+    // another window could store one after all: that is the newest
+    store.set("ovis:next-usage", JSON.stringify({ sort: "used" }));
+    expect(choice()).toMatchObject({ count: "left", sort: "used" });
+  } finally { localStorage.setItem = setItem; }
 });

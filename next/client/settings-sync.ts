@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from "react";
-import { NEXT_SHARED_KEYS, type PreferencesConflictBody, type SharedPreferencesDoc } from "../protocol/preferences.ts";
+import { NEXT_READ_KEYS, NEXT_SHARED_KEYS, type PreferencesConflictBody, type SharedPreferencesDoc } from "../protocol/preferences.ts";
 import { stayOn } from "./alerts.ts";
 import { DEFAULT_REPLIES } from "./chat/settings.ts";
 import { within } from "./outbox.ts";
 import { recall, remember } from "./remember.ts";
-import { all, apply, change, fields, heard, notifySettings, onSet, paint, pending, refresh, said, saved, TOOK } from "./settings.ts";
+import { all, apply, change, fields, heard, notifySettings, onSet, paint, pending, refresh, said, saved, TOOK, UNSAID } from "./settings.ts";
 import { previewSound } from "./sound.ts";
 import { smallScreen } from "./terminal/settings.ts";
 import { fetch } from "./way.ts";
@@ -17,10 +17,15 @@ export const storedRenderer = (raw: string | null): (typeof RENDERER_CHOICES)[nu
 };
 
 const SHARED = new Set<string>(NEXT_SHARED_KEYS), MAP_KEYS = new Set(["agentPermissions", "agentModels"]);
+type Shared = (typeof NEXT_SHARED_KEYS)[number];
+/** What stands at the PC or nowhere: what an agent may do without asking, and how the PC itself goes about things. */
+const AT_PC = new Set<string>(["claudeLaunchMode", "codexLaunchMode", "piApprovals", "agentPermissions", "restoreLostScreen", "agentLocks", "opencodeParentEnds", "ompHeldFiles"] satisfies Shared[]);
 /** What a PC goes by and not a page: this device keeps it, for its other windows and its next page, only once the PC has it. */
-const HELD = new Set<string>(["claudeLaunchMode", "codexLaunchMode", "piApprovals", "agentPermissions", "claudeLaunchModel", "claudeLaunchEffort", "codexLaunchModel", "codexLaunchEffort", "agentModels", "restoreLostScreen", "agentLocks", "opencodeParentEnds", "ompHeldFiles"] satisfies (typeof NEXT_SHARED_KEYS)[number][]);
+const HELD = new Set<string>([...AT_PC, ...["claudeLaunchModel", "claudeLaunchEffort", "codexLaunchModel", "codexLaunchEffort", "agentModels"] satisfies Shared[]]);
+const TOLD = new Set<string>(NEXT_READ_KEYS);
 const ALERT_KEYS = new Set(["alertInput", "alertDone", "alertFilters"]), FONT_KEYS = new Set(["uiFontFamily", "chatFontFamily", "terminalFontFamily"]);
 const USAGE_SEPARATE: Readonly<Record<string, string>> = { usageSort: "ovis:usage-sort", usageSource: "ovis:usage-source" };
+const USAGE = ["usageCount", "usageGlance", "usageSort", "usageSource"] as const satisfies Shared[];
 const USAGE_CHOICE_FIELD: Readonly<Record<string, "count" | "sort" | "source">> = { usageCount: "count", usageSort: "sort", usageSource: "source" };
 const SEPARATE: Readonly<Record<string, string>> = {
   uiFontFamily: "ovis:ui-font", fileFontSize: "ovis:file-font-size", pcLoad: "ovis:pc-load", enterSends: "ovis:enter-sends", expandThinking: "ovis:expand-thinking", composerArtifacts: "ovis:composer-artifacts",
@@ -38,7 +43,7 @@ let state: SaveState = { failed: null, retrying: false, blocked: false, saving: 
 /** What the PC has at `revision`, and what the lists and maps not sent yet were made from. */
 let server: Readonly<Record<string, unknown>> = {}, pcPrefs: Record<string, unknown> = {}, listBase: readonly string[] | undefined, mapBases = new Map<string, Record<string, unknown>>();
 let unsent: Record<string, unknown> = {}, retryable: Record<string, unknown> = {}, clearedCustom = new Set<"dark" | "light">(), failedCustom = new Set<"dark" | "light">();
-let rollback = new Map<string, Undo>(), timer: ReturnType<typeof setTimeout> | undefined, alertsDirty = false, alertSeq = 0, loadSeq = 0;
+let rollback = new Map<string, Undo>(), timer: ReturnType<typeof setTimeout> | undefined, alertsDirty = false, alertSeq = 0, loadSeq = 0, learned = 0, asks: ReturnType<typeof setTimeout> | undefined;
 /** The save under way, and whether the page was left since something was last changed here. */
 let saving: Promise<void> | undefined, left = false;
 let lastPc: { address: string; watch: boolean } | undefined, wasWatch: boolean | undefined, wasConn: string | undefined, readNext = 0;
@@ -48,11 +53,17 @@ export const saveStateNow = (): SaveState => state;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v), stringList = (v: unknown): string[] | null => Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null;
 const needsRevision = (batch: Record<string, unknown>): boolean => "customThemes" in batch || Object.values(batch).some(Array.isArray) || Object.keys(batch).some((k) => MAP_KEYS.has(k));
 
-/** Authoritative value of a shared setting: pending local edit, else PC's saved value, else device fallback. Never coerces unknown values. */
+/** Whether the PC said what it has of it, or that it has nothing. */
+export const isHeard = (key: Shared): boolean => revision !== undefined || (said.byPc !== UNSAID && TOLD.has(key));
+/**
+ * Authoritative value of a shared setting: pending local edit, else PC's saved value, else device fallback. Never coerces unknown
+ * values. Of what stands at the PC or nowhere this device's own counts only until the PC was heard: it may be another PC's.
+ */
 export function sharedValue(key: string): unknown {
   if (pending.has(key)) return all[key];
   if (key in pcPrefs) return pcPrefs[key];
   if (key in said.byPc) return said.byPc[key];
+  if (AT_PC.has(key) && isHeard(key as Shared)) return undefined;
   if (key in all) return all[key];
   if (key in USAGE_SEPARATE) return saved(USAGE_SEPARATE[key]!) ?? undefined;
   return undefined;
@@ -92,7 +103,7 @@ function mirrorUsage(name: string, value: unknown): void {
 }
 
 function learn({ revision: now, settings }: SharedPreferencesDoc): void {
-  revision = now; server = settings; serverCustom = isRecord(settings.customThemes) ? settings.customThemes : null;
+  revision = now; learned++; server = settings; serverCustom = isRecord(settings.customThemes) ? settings.customThemes : null;
   for (const [key, value] of Object.entries(settings)) if (!pending.has(key)) pcPrefs[key] = value;
 }
 const MERGED = ["quickReplies", ...MAP_KEYS];
@@ -104,7 +115,18 @@ const isRead = (key: string): boolean => { const theirs = theirsOf(key); return 
 function show(news: Record<string, unknown>): void {
   const own = Object.entries(news).filter(([key]) => !HELD.has(key));
   if (own.length > 0) change(Object.fromEntries(own));
-  for (const [key, value] of Object.entries(news)) if (HELD.has(key)) all[key] = value;
+  for (const [key, value] of Object.entries(news)) {
+    if (HELD.has(key)) all[key] = value;
+    if (SIDES[key]) remember("ovis:themes", JSON.stringify({ ...fields(saved("ovis:themes")), [key]: value }));
+    mirrorUsage(key, value);
+  }
+}
+/** The limits beside the list go by what this device keeps, as in today's client; what somebody chose there for this device alone stays. */
+function keepUsage(): void {
+  const news = Object.fromEntries(USAGE.flatMap((key) => key in pcPrefs && !pending.has(key) && JSON.stringify(pcPrefs[key]) !== JSON.stringify(key in USAGE_SEPARATE ? saved(USAGE_SEPARATE[key]!) : all[key]) ? [[key, pcPrefs[key]]] : []));
+  if (Object.keys(news).length === 0) return;
+  change(news);
+  for (const [key, value] of Object.entries(news)) if (key in USAGE_SEPARATE) remember(USAGE_SEPARATE[key]!, JSON.stringify(value));
 }
 /** Makes the lists and maps that wait here anew from those the PC has now. */
 function rebase(): void {
@@ -171,23 +193,44 @@ function commitShared(batch: Record<string, unknown>, docSettings: Record<string
 export function loadPreferences(pc: { address: string; watch: boolean }, force = false): void {
   lastPc = pc; readNext = Date.now() + READ_EVERY_MS;
   if (!force && revision !== undefined) return;
-  const mine = ++loadSeq, addr = pc.address;
+  const mine = ++loadSeq, addr = pc.address, before = learned;
   void fetch(`${addr}/api/preferences`, { signal: within(REQ_MS) }).then(async (res) => {
     if (!res.ok || mine !== loadSeq || lastPc?.address !== addr) return;
     const doc = await res.json() as SharedPreferencesDoc;
+    // it was asked before something was saved, and comes after
+    if (mine !== loadSeq || (learned !== before && doc.revision < revision!)) return;
     learn(doc);
     const next: Record<string, unknown> = { ...doc.settings };
     for (const key of pending) if (key in pcPrefs) next[key] = pcPrefs[key];
     pcPrefs = next;
     update({ loaded: true });
+    keepUsage();
     found(server);
     notifySettings();
-  }, () => {});
+  }).catch(() => {});
 }
+/** This device may only watch, says the PC. Nobody tells once it may do more again, so the PC is asked for that. */
+function block(): void {
+  update({ blocked: true });
+  clearTimeout(asks); asks = setTimeout(() => void askAgain(), READ_EVERY_MS);
+}
+/** Asks the PC whether this device may change its settings again, where it was refused that. */
+export async function askAgain(): Promise<void> {
+  clearTimeout(asks);
+  // of one that watches from the start the list says when that is over
+  if (!state.blocked || !lastPc || lastPc.watch || document.hidden) return;
+  const { address } = lastPc;
+  try {
+    const got = await fetch(`${address}/api/health?scope=bridge`, { cache: "no-store", signal: within(REQ_MS) }), { auth } = got.ok ? await got.json() as { auth?: { authenticated?: boolean; role?: string } } : {};
+    if (lastPc.address === address && auth?.authenticated && auth.role === "drive") return update({ blocked: false });
+  } catch { /* later */ }
+  if (state.blocked) block();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) void askAgain(); });
 export function syncPc(pc: { address: string; watch: boolean; connection: string }): void {
   const switched = lastPc !== undefined && pc.address !== lastPc.address, reconnected = wasConn !== undefined && wasConn !== "live" && pc.connection === "live", watchChanged = wasWatch !== undefined && pc.watch !== wasWatch;
   lastPc = pc; wasWatch = pc.watch; wasConn = pc.connection;
-  if (switched) { revision = undefined; serverCustom = undefined; server = {}; pcPrefs = {}; update({ loaded: false }); }
+  if (switched) { revision = undefined; serverCustom = undefined; server = {}; pcPrefs = {}; said.byPc = UNSAID; update({ loaded: false }); }
   if (!pc.watch && state.blocked && (watchChanged || reconnected || switched)) update({ blocked: false });
   // a setting that was not saved waits for whoever chose it: it may be long ago, and another device have chosen since
   if (reconnected && alertsDirty && !state.retrying) void syncAlerts();
@@ -199,7 +242,7 @@ export function syncPc(pc: { address: string; watch: boolean; connection: string
 export function write(name: string, value: unknown, pc?: { address: string; watch: boolean }): void {
   if (pc) lastPc = pc;
   const target = pc ?? lastPc;
-  if (SHARED.has(name) && (target?.watch || state.blocked)) return update({ blocked: true });
+  if (SHARED.has(name) && (target?.watch || state.blocked)) return block();
   if (left) giveUp("left");
   if (SHARED.has(name)) {
     delete retryable[name];
@@ -223,10 +266,8 @@ export function write(name: string, value: unknown, pc?: { address: string; watc
     if (name === "enterSends") change({ enterSends: value ?? true }); if (name === "terminalImages") remember("ovis:terminal-images", null);
   } else {
     show(name === "releasePaneAway" && value === false ? { releasePaneAway: false, followHerdrFocus: false } : { [name]: value });
-    mirrorUsage(name, value);
     if (name === "darkTheme" || name === "lightTheme") {
       const side = name === "darkTheme" ? "dark" : "light", custom = fields(saved("ovis:custom-themes"));
-      remember("ovis:themes", JSON.stringify({ ...fields(saved("ovis:themes")), [name]: value }));
       if (custom[side] || fields(said.byPc["customThemes"])[side] || serverCustom?.[side]) {
         if (side in custom) remember("ovis:custom-themes", JSON.stringify({ ...custom, [side]: null }));
         clearedCustom.add(side); failedCustom.delete(side); pending.add("customThemes");
@@ -298,9 +339,14 @@ export async function retrySave(pc?: { address: string; watch: boolean }): Promi
   const hasFailed = Object.keys(retryable).length > 0 || failedCustom.size > 0;
   if (!alertsDirty && (target?.watch || state.blocked || (!hasFailed && Object.keys(unsent).length === 0 && clearedCustom.size === 0))) return;
   if (hasFailed) {
-    for (const [k, v] of Object.entries(retryable)) if (!(k in unsent)) unsent[k] = v;
-    for (const s of failedCustom) clearedCustom.add(s);
+    const again = Object.fromEntries(Object.entries(retryable).filter(([key]) => !(key in unsent)));
+    // as when it was chosen: who changes something else of the same list or map meanwhile goes on from this
+    unsent = { ...unsent, ...again };
+    for (const key of Object.keys(again)) pending.add(key);
+    for (const s of failedCustom) { clearedCustom.add(s); pending.add("customThemes"); }
     retryable = {}; failedCustom.clear();
+    show(again); apply(); if (["theme", ...Object.keys(SIDES)].some((key) => key in again)) void paint();
+    notifySettings(); dispatchEvent(new Event(TOOK));
   }
   update({ retrying: true }); if (alertsDirty) await syncAlerts();
   if (!target?.watch && !state.blocked && (Object.keys(unsent).length > 0 || clearedCustom.size > 0)) await drain(target?.address ?? "");
@@ -318,7 +364,8 @@ function failBatch(batch: Record<string, unknown>, sides: readonly ("dark" | "li
   if (toUndo.length > 0) undoShared(toUndo);
 }
 
-const messageOf = async (res: Response): Promise<string> => { const err = await res.json().catch(() => null) as { error?: { message?: string } } | null; return err?.error?.message ?? `HTTP ${res.status}`; };
+const refusalOf = async (res: Response): Promise<{ code?: string | undefined; message: string }> => { const err = await res.json().catch(() => null) as { error?: { code?: string; message?: string } } | null; return { code: err?.error?.code, message: err?.error?.message ?? `HTTP ${res.status}` }; };
+const messageOf = async (res: Response): Promise<string> => (await refusalOf(res)).message;
 function drain(base: string): Promise<void> {
   return saving ??= send(base).finally(() => { saving = undefined; });
 }
@@ -377,22 +424,24 @@ async function put(url: string, batch: Record<string, unknown>, sides: readonly 
         continue;
       }
     }
-    if (res.status !== 403) return messageOf(res);
+    // whatever else refuses is no word about this device: it is not saved, and can be tried again
+    const { code, message } = await refusalOf(res);
+    if (res.status !== 403 || code !== "read_only") return message;
     const refused = new Set([...Object.keys(batch), ...Object.keys(unsent)]);
     unsent = {}; retryable = {}; clearedCustom.clear(); failedCustom.clear(); pending.clear();
     undoShared(refused); rollback.clear(); listBase = undefined; mapBases.clear();
-    update({ blocked: true, failed: null, retrying: false, saving: false });
+    update({ failed: null, retrying: false, saving: false }); block();
     return "read_only";
   }
   return "revision_conflict";
 }
 
 /** The PC said to a page that saves by itself that this device may only watch: it is so on every page then. */
-export const onlyWatches = (): void => { update({ blocked: true }); };
+export const onlyWatches = (): void => { block(); };
 
 /** Resets module sync state between isolated unit tests. */
 export function resetSyncForTest(): void {
-  clearTimeout(timer); timer = undefined; saving = undefined; left = false; alertsDirty = false; alertSeq = 0; loadSeq = 0; revision = undefined; serverCustom = undefined; server = {}; pcPrefs = {}; listBase = undefined; mapBases.clear(); readNext = 0;
+  clearTimeout(timer); clearTimeout(asks); said.byPc = UNSAID; learned = 0; timer = undefined; saving = undefined; left = false; alertsDirty = false; alertSeq = 0; loadSeq = 0; revision = undefined; serverCustom = undefined; server = {}; pcPrefs = {}; listBase = undefined; mapBases.clear(); readNext = 0;
   lastPc = undefined; wasWatch = undefined; wasConn = undefined; unsent = {}; retryable = {}; clearedCustom.clear(); failedCustom.clear(); pending.clear(); rollback.clear();
   state = { failed: null, retrying: false, blocked: false, saving: false, loaded: false };
 }

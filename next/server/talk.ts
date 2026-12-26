@@ -90,8 +90,8 @@ const rests = ({ status }: Look["state"]): boolean => status === "idle" || statu
 /** The one that types into the panes: one thing at a time in each, and never without having seen what it types into. */
 export class Talk {
   #stopped = new Map<string, number>();
-  /** By pane, what was sent there in this turn, in order: an agent that is stopped may put some of it back into its line. */
-  #said = new Map<string, readonly Said[]>();
+  /** By pane, what was sent there in this turn, in order: an agent that is stopped may put some of it back into its line. `before` is the resting mark before a message that was delivered before the runtime reported working. */
+  #said = new Map<string, { before: string | null; at: number; items: readonly Said[] }>();
   /** By pane, what it put back there, at which stop. */
   #put = new Map<string, { stop: string; line: string }>();
 
@@ -280,7 +280,9 @@ export class Talk {
       access?.throwIfAborted();
       typed = true;
       this.writes(pane);
-      this.#said.set(pane, [...rests(state) ? [] : this.#said.get(pane) ?? [], { request, text: words }]);
+      const command = words.startsWith("/"), prev = this.#said.get(pane);
+      const sameTurn = prev !== undefined && (!rests(state) || (prev.before !== null && prev.before === state.mark));
+      this.#said.set(pane, { before: sameTurn ? prev.before : null, at: sameTurn ? prev.at : 0, items: [...sameTurn ? prev.items : [], { request, text: words }] });
       this.#put.delete(pane);
       this.chats.sent.set(pane, { text: words, at: Date.now() });
       await this.runtime.type(pane, { text: words });
@@ -305,9 +307,8 @@ export class Talk {
       if (conversation && !(await this.#isIn(pane, conversation, words) && ready(await this.questions.look(pane)))) return { result: "unclear" };
       await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access);
 
-      const command = words.startsWith("/");
       let empty = 0;
-      const { seen } = await this.#see(pane, (now) => {
+      const { seen, look: after } = await this.#see(pane, (now) => {
         if (!now) return command;
         const left = line(now), { status, mark } = now.state;
         empty = left === "empty" ? empty + 1 : 0;
@@ -320,7 +321,11 @@ export class Talk {
         return command && (left === null ? status !== "blocked" || mark === state.mark : empty >= STAYS_EMPTY);
       });
       if (!seen) return { result: "unclear", place };
-      if (!command) return { result: "delivered", place };
+      if (!command) {
+        const current = this.#said.get(pane);
+        if (current) { current.before = rests(state) && after?.state.mark === state.mark ? state.mark : null; current.at = Date.now(); }
+        return { result: "delivered", place };
+      }
       // a view has come where the line stays away; not where a turn begins, or the chat has a card for what is asked there
       let gone = 0;
       await this.#see(pane, (now) => {
@@ -443,13 +448,24 @@ export class Talk {
       const keys = ({ agent, screen }: Look): string | null =>
         Date.now() < (this.#stopped.get(pane) ?? 0) + AGAIN_MS ? null : agent?.stop ? agent.stop(screen) : "esc";
       let look = await this.#look(pane);
+      const said = this.#said.get(pane);
+      // a message that began this turn may have been delivered before the runtime heard that the agent works
+      if (look && !look.question && !works(look) && said?.before !== null && said?.before === look.state.mark) {
+        // counted from that message, however often it is stopped
+        const left = said.at + TAKEN_MS - Date.now();
+        if (left > 0) look = (await this.#see(pane, (now) => !now || now.question !== null || now.state.mark !== said.before, 1, left)).look;
+      }
       // the status may be behind its screen, which then shows no work any more
       if (look && !look.question && works(look) && !keys(look)) look = (await this.#see(pane, (now) => !now || now.question !== null || !works(now) || keys(now) !== null, 1)).look;
+      // an agent that draws itself anew has no line for a moment: wait for it before deciding whether words stood there
+      if (look && !look.question && works(look) && said && look.agent?.input && line(look) === null) {
+        look = (await this.#see(pane, (now) => !now || now.question !== null || !works(now) || line(now) !== null, 1, BACK_MS)).look;
+      }
       if (!look) return { result: "refused", why: "no_agent" };
       // there the same key says no
       if (look.question || look.early) return { result: "refused", why: "question" };
       if (!works(look)) return { result: "delivered" };
-      const held = line(look), said = this.#said.get(pane);
+      const held = line(look);
       const key = keys(look);
       if (!key) return { result: "refused", why: "failed" };
       access?.throwIfAborted();
@@ -458,7 +474,7 @@ export class Talk {
       // one that has messages in its own queue goes on with the next at once, and nobody can tell whether it stopped
       if (!await this.#stops(pane, key, look, (now) => !works(now), access)) return { result: "unclear" };
       if (held !== "empty" || !said) return { result: "delivered" };
-      const { look: after } = await this.#see(pane, (now) => now !== null && line(now) === "draft", 2, BACK_MS), put = after && draftIn(after), back = put && madeOf(put, said);
+      const { look: after } = await this.#see(pane, (now) => now !== null && line(now) === "draft", 2, BACK_MS), put = after && draftIn(after), back = put && madeOf(put, said.items);
       if (!back) return { result: "delivered" };
       this.#put.set(pane, { stop: request, line: put });
       return { result: "delivered", back };

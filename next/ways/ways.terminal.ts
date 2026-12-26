@@ -1904,6 +1904,8 @@ export const TERMINAL_WAYS: Ways = {
     await left.getByRole("button", { name: "Split down" }).click();
     await until(() => pc.layouts.length > 0);
     deepEqual(pc.layouts.map((change) => "pane" in change && [change.do, change.pane]), [["split", "pay"]]);
+    // what is typed until that is answered is for the pane that it makes
+    await until(async () => await page.locator("body > textarea").count() === 0);
     // by the keyboard too the one that gets the whole tab is the one that is shown
     await right.getByRole("button", { name: "Zoom pane" }).press("Enter");
     await until(() => page.url().includes("/pane/export"));

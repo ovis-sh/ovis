@@ -89,7 +89,8 @@ const ADDR_ERR: Readonly<Record<string, [string, number]>> = {
 };
 
 /** What /api/health says of who asks and how they got in; `owner`: whether they are told of the runtime too, as apps/host/routes/health-routes.ts has it. */
-export function accessOf({ dev: d, watch }: ScriptedPc): { owner: boolean; told: object } {
+export function accessOf({ dev: d, watch: watches, preferences403 }: ScriptedPc): { owner: boolean; told: object } {
+  const watch = watches || preferences403;
   const auth = d.signedOut ? { required: true, authenticated: false }
     : { required: false, authenticated: true, via: d.authVia, role: watch ? "watch" : "drive", ...(d.authBearer ? { bearer: true } : {}), ...(d.ownWindow ? { own_window: true } : {}) };
   const security = d.signedOut ? undefined : { token_configured: d.tokenConfigured, pairing_gate: d.devices.length > 0 || d.gateClosed ? "closed" : "open", bind_scope: "loopback", observed_ingress: d.authVia === "relay" ? "relay" : "direct", public_exposure: "unknown" };
@@ -245,7 +246,7 @@ export async function handleDevicesApi(request: Request, pathname: string, query
       if (!b || typeof b.code !== "string") return fail(400, "missing_code", "code is required");
       if (!d.pendingCode || d.pendingCode.code !== b.code || d.pendingCode.expiresAt <= Date.now()) return fail(401, "invalid_code", "the code is wrong, spent or expired; start a new pairing on the PC");
       if (d.pairRefused) return fail(503, "device_store_unavailable", "Device store unavailable");
-      d.pendingCode = null; d.authVia = "device"; d.gateClosed = true;
+      d.pendingCode = null; d.authVia = "device"; d.gateClosed = true; d.signedOut = false;
       const id = String(d.devices.length + 1).padStart(16, "a");
       d.devices = [...d.devices.map((x) => ({ ...x, current: false })), { id, label: typeof b.label === "string" && b.label.trim() ? b.label.trim() : "Browser", role: "drive", created_at: new Date().toISOString(), last_seen_at: new Date().toISOString(), current: true }];
       return new Response(null, { status: 204 });
