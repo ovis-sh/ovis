@@ -222,11 +222,14 @@ const only = (value: Record<string, unknown>, keys: readonly string[]): boolean 
 /** An address the agent may open: any web page, as a panel's page is (browserPanelUrl). */
 export const controlUrl = (given: unknown): string | null => typeof given === "string" ? browserPanelUrl(given) : null;
 
+/** What shows nothing itself, and all of that but what makes another letter or sign of those around it, as Persian and emoji need it. */
+const JOINS = /[\u200c\u200d\p{Variation_Selector}]/gu, HIDES = /(?![\u200c\u200d\p{Variation_Selector}])[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+
 /** Why an agent hands its page over, as one line of plain text. The devices' alerts carry it too, and are not to say where the page is. */
 export function handOverReason(given: unknown): string | null {
-  // what does not show is taken out first: it hides an address from the check below, or turns what follows around
-  const reason = typeof given === "string" ? given.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "").replace(/\s+/gu, " ").trim() : "";
-  return isText(reason, MAX_REASON) && !/\p{Cc}|:\/\/|\bwww\./iu.test(reason) ? reason : null;
+  // what does not show hides an address from the check below, or turns what follows around
+  const reason = typeof given === "string" ? given.replace(HIDES, "").replace(/\s+/gu, " ").trim() : "", seen = reason.replace(JOINS, "").trim();
+  return seen && isText(reason, MAX_REASON) && !/\p{Cc}|:\/\/|\bwww\./iu.test(seen) ? reason : null;
 }
 
 export const NO_REASON = `A page is handed over with a reason: what the person is to do there, in up to ${MAX_REASON} characters of plain text and without an address.`;

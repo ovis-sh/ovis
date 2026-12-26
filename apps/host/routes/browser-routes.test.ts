@@ -444,16 +444,16 @@ it("takes a page that its agent hands over with a reason from that agent alone, 
     const { context } = server;
     const { at, call } = await controlled(server), { devices } = context.services;
     const { key } = (await call(at, {}, { method: "POST", body: { pane_id: "t1" } })).body as { key: string };
-    const over = (who: Who, body: unknown, by = key) => call(`${at}/hand-over`, who, { method: "POST", body, key: by }), please = { reason: "Sign in, please" };
+    const over = (who: Who, body: unknown, by = key) => call(`${at}/hand-over`, who, { method: "POST", body, key: by }), please = { reason: "Sign in, please \u26a0\ufe0f \u0645\u06cc\u200c\u0631\u0648\u0645" };
     expect(await Promise.all([over(relay, please), over({ address: "100.64.0.7" }, please), over({}, please, "not-the-key"), call(`${at}/hand-over`, {}, { method: "GET", key })]).then((all) => all.map(code)))
       .toEqual(["403 browser_control_elsewhere", "403 browser_control_elsewhere", "403 browser_control_not_yours", "405 method_not_allowed"]);
     // one line of plain words, and none that says where the page is
-    for (const reason of [undefined, 1, "", " \n ", "a".repeat(161), "Sign in at https://bank.test/reset?token=1", "See www.bank.test", "\u001b[31mSign in", "At https:\u200b//bank.test", "See w\u00adww\u2060.bank.test", "\u200b\u3164"]) {
+    for (const reason of [undefined, 1, "", " \n ", "a".repeat(161), "Sign in at https://bank.test/reset?token=1", "See www.bank.test", "\u001b[31mSign in", "At https:\u200b//bank.test", "See w\u00adww\u2060.bank.test", "At https:\u200d//bank.test", "See w\ufe0fww.bank.test", "\u200b\u3164", "\u200c \ufe0f"]) {
       expect([reason, code(await over({}, { reason }))]).toEqual([reason, "400 invalid_body"]);
     }
     expect(code(await over({}, { ...please, url: PAGE }))).toBe("400 invalid_body");
-    // what does not show is taken out: what turns the words around, and what only a machine would read
-    expect((await over({}, { reason: " \u202eSign\u200b in,\n  please\u{e0041}\ufe0f " })).body["control"]).toMatchObject({ holder: "person", url: "", title: "", last_action: { by: "agent", kind: "hand-over", ...please } });
+    // what does not show is taken out: what turns the words around, and what only a machine would read. What a sign or a language needs stays
+    expect((await over({}, { reason: " \u202eSign\u200b in,\n  please\u{e0041} \u26a0\ufe0f \u0645\u06cc\u200c\u0631\u0648\u0645\u200e " })).body["control"]).toMatchObject({ holder: "person", url: "", title: "", last_action: { by: "agent", kind: "hand-over", ...please } });
     expect(code(await over({}, please))).toBe("409 browser_control_paused");
 
     const watcher = devices.pair(devices.startPairing().code, "Viewer", "watch")!;
