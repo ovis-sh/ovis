@@ -12305,6 +12305,33 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => { await page.keyboard.press("Control+Shift+PageUp"); return terminal.typed.endsWith("\x1b[5~"); });
   } },
 
+  "the list of a phone is not drawn anew while it is away, and has all that was told meanwhile once it comes": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await see(box(page));
+    const list = page.locator(".list"), turn = (): Promise<void> => page.keyboard.press("ControlOrMeta+Shift+KeyB"), has = async (words: string): Promise<boolean> => (await list.textContent())!.includes(words);
+    const tells = async (words: string): Promise<void> => {
+      pc.change("retry", { title: words });
+      pc.change("pay", { title: `After ${words}` });
+      await until(async () => (await page.title()).endsWith(`After ${words} · Ovis`));
+    };
+    await list.waitFor({ state: "attached" });
+    await tells("First news");
+    equal(await has("First news"), false);
+    await turn();
+    await see(list.getByText("First news").first());
+    // in sight it hears all
+    pc.change("retry", { title: "Second news" });
+    await see(list.getByText("Second news").first());
+    await turn();
+    await page.waitForURL("**/next/pane/pay");
+    await list.waitFor({ state: "hidden" });
+    await tells("Third news");
+    equal(await has("Third news"), false);
+    await turn();
+    await see(list.getByText("Third news").first());
+  } },
+
   "from the list of a small window the keys lead to new work and back to the pane": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");

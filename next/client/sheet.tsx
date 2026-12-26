@@ -80,6 +80,10 @@ export function Side({ label, open, width, onClose, onGone, children }: { label:
     clear(parts());
     setHeld(false);
   }, [open]);
+  // away, it is as it was when it went, however much the PCs tell: all of it would be drawn time and again for nobody. As it begins to come it is made what it is by now
+  const isAway = useRef(!open), still = useRef(children);
+  if (open || held) isAway.current = false;
+  if (!isAway.current) still.current = children;
   const leaves = open && !!onClose;
   useEffect(() => {
     // Android's back is told to the list, also where a menu lies over it, and where the list is the first place of the browser's history
@@ -90,13 +94,13 @@ export function Side({ label, open, width, onClose, onGone, children }: { label:
   }, [leaves]);
   const moves = "duration-180 ease-[cubic-bezier(.2,0,0,1)]";
   return (
-    <Dialog.Root open={open || held} onOpenChange={(now) => { if (!now) { setHeld(false); if (open) onClose?.(); } }} onOpenChangeComplete={(now) => { if (!now) { clear(parts()); onGone(); } }}>
+    <Dialog.Root open={open || held} onOpenChange={(now) => { if (!now) { setHeld(false); if (open) onClose?.(); } }} onOpenChangeComplete={(now) => { if (!now) { isAway.current = true; clear(parts()); onGone(); } }}>
       <Dialog.Portal keepMounted>
         <Dialog.Backdrop ref={shade} className={`fixed inset-0 ${UNDER} touch-none bg-scrim transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${moves}`} />
         {/* opened by the key of the search, it has its field already */}
         <Dialog.Popup ref={list} initialFocus={() => document.querySelector<HTMLElement>(".list input[data-sought]") ?? document.querySelector<HTMLElement>(".list") ?? true} className={`fixed bottom-0 left-0 ${UNDER} ${width} touch-pan-y shadow-drawer outline-none transition-transform [transform:translateX(0)] data-starting-style:[transform:translateX(-100%)] data-ending-style:[transform:translateX(-100%)] ${moves}`}>
           <Dialog.Title className="sr-only">{label}</Dialog.Title>
-          {children}
+          {still.current}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
