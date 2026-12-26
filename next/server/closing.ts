@@ -26,7 +26,8 @@ export async function mayClose(wanted: Change, runtime: Runtime, list: Pick<List
   if (worst) throw new Refusal(`${WHY[worst]}.`, `cuts ${worst}`);
 }
 
-async function cutOff({ id, agent, status, background }: Pane, runtime: Runtime, chats: Pick<Chats, "closes">): Promise<Cuts | null> {
+async function cutOff({ id, agent, status, background, handed }: Pane, runtime: Runtime, chats: Pick<Chats, "closes">): Promise<Cuts | null> {
+  if (handed) return "asks";
   if (background) return "goes_on";
   if (status !== "idle" && status !== "done") return status === "working" ? "works" : status === "blocked" ? "asks" : "unknown";
   const { goesOn, record, unsaid } = await chats.closes(id);

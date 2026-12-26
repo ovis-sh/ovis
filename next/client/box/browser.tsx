@@ -39,7 +39,7 @@ const BUTTON = "flex h-7 flex-none items-center rounded-md px-2.5 text-xs font-s
 /** Who has the page, and what the person can do about that. */
 function Whose({ sign, says, more, asks, children }: { sign?: ReactNode; says: string; more?: string | undefined; /** The page waits for them. */ asks?: boolean; children: ReactNode }) {
   return <div className={`${ROW} ${asks ? "bg-blocked-soft" : ""}`}>
-    {sign}<p role="status" className="min-w-0 flex-1" title={more}><span className="block truncate font-medium text-strong">{says}</span>{more && <span className="block truncate text-dim">{more}</span>}</p>{children}
+    {sign}<p role="status" className="min-w-0 flex-1" title={[says, more].filter(Boolean).join("\n")}><span className="block truncate font-medium text-strong">{says}</span>{more && <span className="block truncate text-dim">{more}</span>}</p>{children}
   </div>;
 }
 
@@ -140,7 +140,7 @@ export function Browser({ pc, pane, ends }: BoxProps) {
       <Address url={url} goes={mine || page === null ? open : null} wrong={failed === "address"} changes={() => line.fails(null)} input={address} back={toPage} />
     </div>}
     {uses && page && (isLeft ? <Whose says={t.terminalClosed}>{act(t.closePage, "close")}</Whose>
-      : mine && page.driven ? <Whose asks sign={<Hand size={15} className="flex-none text-blocked" aria-hidden />} says={t.youHave} more={t.cannotSee(agent ?? t.anAgent)}>{act(t.giveBack, "give", FIRST)}</Whose>
+      : mine && page.driven ? <Whose asks sign={<Hand size={15} className="flex-none text-blocked" aria-hidden />} says={page.reason ? `“${page.reason}”` : t.youHave} more={t.cannotSee(agent ?? t.anAgent)}>{act(page.reason ? t.handDone : t.giveBack, "give", FIRST)}</Whose>
       : mine ? agent && <Whose says={t.youOpened}>{act(t.handTo(agent), "give")}</Whose>
       : page.driven ? <Whose sign={!rests && <StatusSign status={pane.status} background={pane.background} />} says={t[rests ? "used" : "uses"](agent ?? t.anAgent)}>{act(t.takeOver, "take")}</Whose>
       : <Whose says={t.nobodyUses} more={agent && t.goesOn(agent)}>{act(t.closePage, "close")}{act(t.useIt, "take")}</Whose>)}
