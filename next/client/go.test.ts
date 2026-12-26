@@ -30,17 +30,18 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     },
     go(delta: number) { at = Math.max(0, Math.min(entries.length - 1, at + delta)); },
   };
-  let mode: "silent" | "reject" | "slow" = "silent";
+  let mode: "silent" | "reject" | "slow" | "twice" = "silent";
   const navigation = {
     get currentEntry() { return { index: at, key: entries[at]!.key }; },
     entries: () => entries.map(({ key }) => ({ key })),
-    traverseTo(_key: string) {
+    traverseTo(key: string) {
       if (mode === "reject") {
         const err = Promise.reject(new Error("aborted"));
         err.catch(() => {});
         return { committed: err, finished: err };
       }
       if (mode === "slow") return { committed: new Promise(() => {}), finished: new Promise(() => {}) };
+      if (mode === "twice" && key !== entries[at]!.key) setTimeout(() => { at = entries.findIndex((one) => one.key === key); target.dispatchEvent(new FakePopState("popstate", { state: history.state })); }, 2);
       // Imitates Safari 27.3 fault 58: resolves committed and finished in 0 ms without moving or firing popstate
       return { committed: Promise.resolve(), finished: Promise.resolve() };
     },
@@ -139,6 +140,23 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     expect(isLeaving()).toBe(false);
     expect(location.pathname).toBe("/next/pane/other/chat");
     expect(entries.slice(-2).map(({ url }) => new URL(url).pathname)).toEqual(["/next/pane/pay/chat", "/next/pane/other/chat"]);
+
+    // 8. Where Safari has the place twice after a link opened the same page again, a step leads to the place before it, and not to where it is already
+    mode = "twice";
+    entries.push({ key: "k13", url: "http://pc/next/pane/other/chat", state: { from: "/next/pane/pay/chat", over: 1 } }, { key: "k13", url: "http://pc/next/pane/other/chat", state: { from: "/next/pane/pay/chat", over: 1 } });
+    at = entries.length - 1;
+    const before = [navigated, downstream];
+    uncover(1);
+    await Bun.sleep(150);
+    expect(isLeaving()).toBe(false);
+    expect(at).toBe(entries.length - 3);
+    expect([navigated, downstream]).toEqual([before[0]! + 1, before[1]! + 1]);
+    // and one key at two places that are not neighbours takes nothing out between them
+    entries.push({ key: "k14", url: "http://pc/next/pane/pay/chat", state: { from: "/next/" } }, { key: "k13", url: "http://pc/next/pane/pay/chat", state: { from: "/next/", over: 1 } });
+    at = entries.length - 1;
+    uncover(1);
+    await Bun.sleep(150);
+    expect(at).toBe(entries.length - 2);
 
     stop();
   } finally {

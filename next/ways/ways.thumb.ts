@@ -642,23 +642,34 @@ export const THUMB_WAYS: Ways = {
     await rested(link);
   } },
 
-  "a page loaded again with a menu open still navigates when traverseTo sends no popstate": { async walk({ page, pc, open }) {
+  "a page opened again with a menu open is one step from what was before it, also where Safari has one key for two places": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const pane = "/next/pane/pay/chat", more = page.locator("main > header").getByRole("button", { name: "More", exact: true }), sheet = page.getByRole("dialog", { name: "More" });
     await page.addInitScript(() => {
       if (!sessionStorage.getItem("silent-traverse")) return;
-      const entries = [{ key: "e0" }, { key: "e1" }, { key: "e2" }];
-      const fake = { currentEntry: { index: 2, key: "e2" }, entries: () => entries, traverseTo: () => ({ committed: Promise.resolve(), finished: Promise.resolve() }) };
+      // as Safari 27.3 has them then
+      const entries = [{ key: "e0" }, { key: "e1" }, { key: "e1" }];
+      const fake = { currentEntry: { index: 2, key: "e1" }, entries: () => entries, traverseTo: (key: string) => { if (key === "e0") history.go(-1); return { committed: Promise.resolve(), finished: Promise.resolve() }; } };
       Object.defineProperty(window, "navigation", { configurable: true, value: fake });
     });
-    await open(pane);
-    await tap(more);
-    await see(sheet);
-    await until(() => page.evaluate<boolean>("history.state?.over === 1"));
-    await page.evaluate("sessionStorage.setItem('silent-traverse', '1')");
-    await page.reload();
-    await see(more);
-    await until(() => page.evaluate<boolean>("!history.state?.over"));
+    await open("/next/");
+    await tap(list(page).locator(`a[href='${pane.replace("/chat", "")}']`).first());
+    const again = async (): Promise<void> => {
+      await tap(more);
+      await see(sheet);
+      await until(() => page.evaluate<boolean>("history.state?.over === 1"));
+      await page.evaluate("sessionStorage.setItem('silent-traverse', '1')");
+      await page.reload();
+      await see(more);
+      await until(() => page.evaluate<boolean>("!history.state?.over"));
+      await page.evaluate("sessionStorage.removeItem('silent-traverse')");
+    };
+    await again();
+    // one step back is one step
+    await page.goBack();
+    await until(() => path(page) === "/next/");
+    await page.goForward();
+    await again();
     await tap(page.locator(".back"));
     await until(() => path(page) === "/next/");
   } },

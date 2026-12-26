@@ -99,7 +99,9 @@ function back(places: number, other: () => void): void {
     dispatchEvent(missed = new PopStateEvent("popstate", { state: history.state }));
   };
   const { navigation } = window as { navigation?: { currentEntry: { index: number } | null; entries(): { key: string }[]; traverseTo(key: string): Record<"committed" | "finished", Promise<unknown>> } };
-  const to = navigation?.currentEntry && navigation.entries()[navigation.currentEntry.index - places];
+  // Safari 27.3 has a place twice in a row, by one key, once a link has opened the same page again there
+  const past = navigation?.currentEntry && navigation.entries().slice(0, navigation.currentEntry.index + 1).filter(({ key }, i, all) => key !== all[i + 1]?.key);
+  const to = past?.at(-1 - places);
   timer = setTimeout(miss, to ? TOLD_STEP_MS : STEP_MS);
   if (to) {
     try {
