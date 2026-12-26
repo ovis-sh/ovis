@@ -3,7 +3,7 @@ import type { Pane, Question } from "../protocol/v1.ts";
 import { answerTo, type Outbox } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { isAway, isOn, type Pcs, paneOf, pcOf, questionIn, workspacesOf } from "./pcs.ts";
-import { alertsOf, settings } from "./settings.ts";
+import { alertsOf, settings, subscribeSettings } from "./settings.ts";
 
 /** Something somebody is told of a pane they do not look at: its question, or else that it finished or stopped on an error. */
 export interface Item { key: string; address: string; pane: Pane; question: Question | undefined }
@@ -46,9 +46,12 @@ export class News {
    * `say` has a screen reader tell of each once, with where that is: also of short work, and while the alerts are off.
    * `before` is what the PCs told while this was on its way, one after the other: whatever came after the first is news, but for the pane that somebody `looks` at. `sounds` is there where somebody wants them.
    */
-  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly say: (item: Item, where: string) => void, private readonly sounds: Promise<typeof import("./sound.ts") | null> | null, before: readonly PcView[], looks: string | undefined) {
+  constructor(private readonly pcs: Pcs, private readonly outbox: Outbox, private readonly say: (item: Item, where: string) => void, private sounds: Promise<typeof import("./sound.ts") | null> | null, before: readonly PcView[], looks: string | undefined) {
     this.#looked = looks;
     const came = before.flatMap((view) => view.twin ? [] : this.#hear(view));
+    void sounds?.then((loaded) => { if (!loaded) this.sounds = null; });
+    // turned on later, also in another window: the next press on this page lets it sound, which has to find it here
+    subscribeSettings(() => { void this.#sound(); });
     pcs.subscribe(this.#follow);
     outbox.subscribe(this.#follow);
     document.addEventListener("visibilitychange", () => {
@@ -80,6 +83,9 @@ export class News {
     return !view || (view.connection === "live" && !pcOf(view)?.problem && !this.#now(item, view, false));
   }
   drop(key: string): void { this.#set(this.#items.filter((item) => item.key !== key)); }
+
+  /** What sounds, where somebody wants that. Where it did not come it is asked for again. */
+  #sound = (): typeof this.sounds => this.sounds ??= settings.sound ? import("./sound.ts").catch(() => this.sounds = null) : null;
 
   #follow = (): void => this.#add([]);
   #add(came: readonly Item[]): void {
@@ -121,7 +127,7 @@ export class News {
       const key = asked ?? `${address}|${pane.id} ${rest} ${pane.since}`, shown = !document.hidden && `${address}|${pane.id}` === this.#looked;
       if (aloud && !old && !this.#sees({ key, address, pane, question })) this.say({ key, address, pane, question }, [workspacesOf(view).find(({ panes }) => panes.includes(pane.id))?.name, this.pcs.views().length > 1 && view.name].filter(Boolean).join(" · "));
       if (!news) continue;
-      if (!shown || document.hasFocus()) void this.sounds?.then((loaded) => { loaded?.sound(question || pane.failed ? "question" : "done", key, shown, question !== undefined || pane.since !== undefined); });
+      if (!shown || document.hasFocus()) void this.#sound()?.then((loaded) => { loaded?.sound(question || pane.failed ? "question" : "done", key, shown, question !== undefined || pane.since !== undefined); });
       if (!old) found.push({ key, address, pane, question });
       else this.unseen?.({ key, address, pane, question });
     }

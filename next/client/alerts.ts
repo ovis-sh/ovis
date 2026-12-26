@@ -1,7 +1,7 @@
 import type { AlertDevice, AlertKey } from "../protocol/v1.ts";
 import { within } from "./outbox.ts";
 import { recall, remember } from "./remember.ts";
-import { alertsOf, alertsOff, setAlerts, settings } from "./settings.ts";
+import { alertsOf, alertsOff, refresh, setAlerts, settings } from "./settings.ts";
 import { fetch, SERVED, troubled } from "./way.ts";
 import { language } from "./words.ts";
 import { worker } from "./worker.ts";
@@ -22,7 +22,7 @@ export const canAlert = (): boolean => SERVED && "Notification" in window && "Pu
 /** Only Chrome and what is built from it, on Android and on a PC, may show less after a push than before. */
 const TAKES_BACK = "userAgentData" in navigator;
 
-const WISHES: AlertDevice["wishes"] = { off: settings.silentPcs, questions: alertsOf.question, permissions: alertsOf.permission, finished: alertsOf.done, failed: alertsOf.error, workers: alertsOf.workers };
+const wishes = (): AlertDevice["wishes"] => { refresh(); return { off: settings.silentPcs, questions: alertsOf.question, permissions: alertsOf.permission, finished: alertsOf.done, failed: alertsOf.error, workers: alertsOf.workers }; };
 
 /** What the PC was told, for the worker, in the cache it has: a browser may give the device a new address while no page is open. */
 const kept = (): Promise<Cache> => caches.open("ovis-next");
@@ -36,7 +36,7 @@ const inTurn = async <T>(turn: () => Promise<T>) => { try { return await navigat
 export const TURNED = "ovis-alerts";
 
 /** At each start, as the browser and the PC may both have forgotten this device. */
-export const stayOn = async (): Promise<void> => { if (wanted()) await inTurn(async () => wanted() && subscribe()); };
+export const stayOn = async (): Promise<void> => { if (wanted()) { const ok = await inTurn(async () => !wanted() || subscribe()); if (ok === false) throw new Error("The PC did not take this device"); } };
 
 /** Asks the browser and tells the PC; false where the person or the browser says no. */
 export async function turnOn(): Promise<boolean> {
@@ -61,7 +61,7 @@ async function subscribe(): Promise<boolean> {
     // what the browser or the PC refuses is known from now on, also where somebody turned them on long ago
     subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch((error: unknown) => { remember(FAILED, "push"); throw error; });
     const { endpoint, keys } = subscription.toJSON();
-    const device = { endpoint: endpoint!, keys: { p256dh: keys!["p256dh"]!, auth: keys!["auth"]! }, language, wishes: WISHES, ...TAKES_BACK ? { over: true } : {} } satisfies AlertDevice;
+    const device = { endpoint: endpoint!, keys: { p256dh: keys!["p256dh"]!, auth: keys!["auth"]! }, language, wishes: wishes(), ...TAKES_BACK ? { over: true } : {} } satisfies AlertDevice;
     const { ok, status } = await fetch(where(), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(device), signal: within(READY_MS) });
     if (ok) {
       remember(FAILED, null);

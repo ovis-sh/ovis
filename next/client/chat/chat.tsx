@@ -11,10 +11,10 @@ import { later } from "../later.ts";
 import type { PcView } from "../pc.ts";
 import { isOn } from "../pcs.ts";
 import type { FaceProps } from "../screens/pane.tsx";
-import { settings as app } from "../settings.ts";
+import { settings as app, settingsVersion, subscribeSettings } from "../settings.ts";
 import { chatSettings as settings } from "./settings.ts";
 import { t } from "./words.ts";
-import { Unfolded } from "./code.tsx";
+import { Answer, Unfolded } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
@@ -90,6 +90,7 @@ function heightOf(row: AnyRow, width: number): number {
 }
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
 export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, inSight, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; /** Nothing on this page covers it. */ inSight: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
+  useSyncExternalStore(subscribeSettings, settingsVersion);
   // what the PC said of the pane still holds for a moment after a cut
   const connected = pc.connection === "live", known = isOn(pc);
   // while the PC is gone the line below says so, and what it could not answer meanwhile is asked again once it is back
@@ -400,7 +401,7 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
               return <Box key={`${conversation}|${nameOf(row)}`} comes={row.kind !== "foot" && (within === undefined ? looksOn && behind < SCREEN : isThere.current && i - turnAt <= screen.height / STEP)} rests={rests && behind >= OFF} high={() => heightOf(row, content.current?.clientWidth || innerWidth)} data-id={row.id} data-within={within} data-out={out} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : within ? "ml-2.5 border-l border-line pt-3 pl-3" : i === 0 ? "" : mine && first ? "mt-8" : row.kind === "unread" ? "" : isUnread(row) ? "mt-1.5" : "mt-3"}`}>
                 {names && !unnamed && who}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="wrap-anywhere whitespace-pre-wrap text-xs/normal"><Drawing text={row.entry.text} /></pre>
-                  : <Unfolded.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} agent={pane.agent ? shortOf(pane.agent) : undefined} reader={reader} act={act} within={within !== undefined} onFold={toggle} /></Unfolded.Provider>}
+                  : <Answer.Provider value={`${conversation}|${nameOf(row)}`}><Unfolded.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} agent={pane.agent ? shortOf(pane.agent) : undefined} reader={reader} act={act} within={within !== undefined} onFold={toggle} /></Unfolded.Provider></Answer.Provider>}
               </Box>;
             })}
             {/* where a row of work has it, which may stand here next. An agent can be done a moment before its answer is there: that finds its name and its room, until nobody waits for one any more */}

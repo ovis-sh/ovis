@@ -6433,7 +6433,9 @@ export const WAYS: Ways = {
 
   "whoever leaves in the middle of an answer that is written finds their line where it was, also once that is finished, and the end of the chat where it was never said": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const link = (name: string): Locator => page.getByRole("link", { name, exact: true }), tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), row = page.locator(".row"), toNewest = page.getByRole("button", { name: "To the newest" });
-    const lines = (what: string, many: number): string => Array.from({ length: many }, (_, i) => `${what} ${i}.`).join("\n\n");
+    // of code that is as long as this only the beginning is shown, unless somebody saw it being written
+    const code = `\`\`\`\n${Array.from({ length: 40 }, (_, i) => `row ${i}`).join("\n")}\n\`\`\``;
+    const lines = (what: string, many: number): string => [code, ...Array.from({ length: many }, (_, i) => `${what} ${i}.`)].join("\n\n");
     let line = page.getByText("Step 10.", { exact: true }), at = 0;
     const reads = async (): Promise<void> => { await line.waitFor({ state: "attached" }); await line.evaluate((line) => line.scrollIntoView()); at = await rest(line); };
     const stays = async (last: string): Promise<void> => { await page.getByText(last, { exact: true }).waitFor({ state: "attached" }); ok(Math.abs(await rest(line) - at) <= 2, last); };
@@ -6484,17 +6486,36 @@ export const WAYS: Ways = {
     await goes("terminal", () => { pc.say("pay", ...talk({ type: "text", id: "whole", text: lines("Step", 80) })); pc.writes("pay", ""); pc.change("pay", { status: "idle" }); });
     await stays("Step 79.");
 
-    line = page.getByText("Never 10.", { exact: true });
-    const begins = async (): Promise<void> => { pc.change("pay", { status: "working" }); pc.writes("pay", lines("Never", 60)); await reads(); };
+    const begins = async (what: string): Promise<void> => { line = page.getByText(`${what} 10.`, { exact: true }); pc.change("pay", { status: "working" }); pc.writes("pay", lines(what, 60)); await reads(); };
+    // its record gets the answer only a moment after it came to rest
+    await begins("Late");
+    pc.forgets("pay");
+    pc.change("pay", { status: "idle" });
+    await Bun.sleep(700);
+    pc.say("pay", ...talk({ type: "text", id: "late", text: lines("Late", 60) }));
+    await until(async () => await page.locator("[data-id=late]").count() === 1);
+    await stays("Late 59.");
+    await goes("tab", () => {});
+    // also where they folded that code themselves
+    await page.locator("[data-id=late]").getByRole("button", { name: "Show less" }).click();
+    await reads();
+    await goes("tab", () => {});
+
     const ends = async (): Promise<void> => {
-      await until(async () => await line.count() === 0 && await inView(page.getByText("Step 79.", { exact: true })));
+      await until(async () => await line.count() === 0 && await inView(page.getByText("Late 59.", { exact: true })));
       equal(await page.locator(".chat > button").count(), 0);
     };
-    await begins();
+    await begins("Never");
+    // folded while it is still written it stays so too, and the same code in the answers before it is as it was there
+    const folds = page.locator("figure > button");
+    await folds.last().click();
+    await reads();
+    await goes("tab", () => {});
+    await until(async () => (await folds.evaluateAll((all) => all.map((one) => one.getAttribute("aria-expanded")))).join() === "true,false,false");
     await goes("terminal", () => { pc.forgets("pay"); pc.change("pay", { status: "idle" }); });
     await ends();
     // also for whoever stays there
-    await begins();
+    await begins("Never");
     pc.writes("pay", "");
     pc.change("pay", { status: "idle" });
     await ends();
@@ -10967,7 +10988,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/export");
     const other = await context.newPage();
     await other.goto(new URL("/next/", page.url()).href);
-    for (const each of [page, other]) { await see(each.locator("body")); await each.keyboard.press("Shift"); }
+    for (const each of [page, other]) { await see(each.locator("body")); await wakes(each); }
     await see(other.getByText("landing"));
     asks(pcs.get("mini")!, "flag");
     await until(async () => (await heard(page, other)).length > 0);
@@ -10980,6 +11001,45 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(await heard(page, other), [660, 880]);
   } },
 
+  "a window that was open before sounds were turned on in another one sounds after the next press": { async walk({ page, pcs, open }) {
+    const context = page.context();
+    await context.addInitScript(played);
+    await context.addInitScript(() => { localStorage.setItem("ovis:settings", '{"alertDone":"always"}'); });
+    await open("/next/pane/export");
+    await see(page.locator("[role=log]"));
+    const other = await context.newPage();
+    await other.goto(new URL("/next/settings/alerts", page.url()).href);
+    await other.getByRole("switch", { name: "Play sounds" }).click();
+    await until(async () => (await heard(other)).length === 2);
+    await other.close();
+    await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd }) => /\\/assets\\/sound-/.test(name) && responseEnd > 0)`));
+    await wakes(page);
+    asks(pcs.get("mini")!, "flag");
+    await until(async () => (await heard(page)).length > 0);
+    deepEqual(await heard(page), [660, 880]);
+  } },
+
+  "sounds that did not load at first are fetched again with the next news": { async walk({ page, pc, pcs, open }) {
+    await page.addInitScript(played);
+    pc.lacks = /\/sound-/;
+    await open("/next/pane/export");
+    await until(() => pc.came.some((path) => /\/sound-/.test(path)));
+    await see(page.locator("[role=log]"));
+    await Bun.sleep(300);
+    pc.lacks = null;
+    // news that comes before the page has heard of the failure asks for nothing: then the next does
+    let news = 0;
+    await until(async () => {
+      if (await page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd, decodedBodySize }) => /\\/assets\\/sound-/.test(name) && responseEnd > 0 && decodedBodySize > 500)`)) return true;
+      if (news++ % 20 === 0) asks(pcs.get("mini")!, "flag", { id: `news ${news}` });
+      return false;
+    });
+    await wakes(page);
+    asks(pcs.get("mini")!, "flag", { id: "again?" });
+    await until(async () => (await heard(page)).length > 0);
+    deepEqual(await heard(page), [660, 880]);
+  } },
+
   "of two windows one sounds also where the browser keeps nothing": { async walk({ page, pcs, open }) {
     const context = page.context();
     await context.addInitScript(`Object.defineProperty(globalThis, "indexedDB", { get() { throw new Error("denied"); } })`);
@@ -10990,7 +11050,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/");
     const other = await context.newPage();
     await other.goto(page.url());
-    for (const each of [page, other]) { await see(each.getByText("landing")); await each.keyboard.press("Shift"); }
+    for (const each of [page, other]) { await see(each.getByText("landing")); await wakes(each); }
     await page.clock.pauseAt(Date.now() + 60_000);
     asks(pcs.get("mini")!, "flag");
     for (const each of [page, other]) await until(async () => { await page.clock.runFor(1); return await each.evaluate<number>("said") > 0; });
@@ -11009,7 +11069,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.clock.install();
     await open("/next/");
     await see(page.getByText("landing"));
-    await page.keyboard.press("Shift");
+    await wakes(page);
     await page.clock.pauseAt(Date.now() + 60_000);
     for (const [one, pane, isOther] of [[pcs.get("mini")!, "flag", true], [pc, "export", false]] as const) {
       await page.evaluate("others.said = undefined");
@@ -11030,7 +11090,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.addInitScript(played);
     await open("/next/");
     await see(page.getByText("landing"));
-    await page.keyboard.press("Shift");
+    await wakes(page);
     for (const times of [1, 2]) {
       pc.change("export", { status: "working", since: undefined });
       await Bun.sleep(300);
@@ -11863,7 +11923,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await press("KeyO");
     await page.waitForURL("**/next/new");
     await press("Comma");
-    await page.waitForURL(({ pathname }) => !pathname.startsWith("/next"));
+    await page.waitForURL("**/next/settings");
   } },
 
   "a browser on a Mac keeps the usual keys of tabs for its own, and there Control does it": { size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
@@ -12290,6 +12350,379 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await row.locator("a").tap();
     await page.waitForURL("**/next/pane/export");
   } },
+
+  "settings open from the list, by address and by key, keep the chat place on return, and lead to other settings": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: i % 8 === 0 ? "user" as const : "text" as const, text: `Turn line ${i} with enough words to take space.` }))));
+    await open("/next/pane/pay");
+    const log = page.locator("[role=log]");
+    await see(log.getByText("Turn line 119"));
+    await log.evaluate((el) => { el.scrollTop = getComputedStyle(el).flexDirection === "column-reverse" ? -800 : 800; });
+    const beforeScroll = await leftBelow(log);
+    ok(beforeScroll > 200);
+    await page.getByRole("link", { name: "Settings" }).click();
+    await page.waitForURL("**/next/settings");
+    await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
+    // the workspace list stays beside settings on a PC
+    await see(page.locator(".list"));
+    await page.getByRole("link", { name: "Chat" }).click();
+    await page.waitForURL("**/next/settings/chat");
+    await see(page.getByRole("heading", { name: "Chat", level: 1 }));
+    await page.getByRole("link", { name: "About" }).click();
+    await see(page.getByText("Running v0.5.19"));
+    await see(page.getByText(/herdr/));
+    equal(await page.getByText("new client").count(), 0);
+    const otherHref = await page.getByRole("link", { name: "Other settings" }).getAttribute("href");
+    match(otherHref ?? "", /\/\?settings=menu|\/$/);
+    await page.getByRole("button", { name: "Close settings" }).click();
+    await page.waitForURL("**/next/pane/pay");
+    await see(log);
+    await until(async () => Math.abs((await leftBelow(log)) - beforeScroll) < 80);
+    // direct address opens that group, and Escape returns
+    await open("/next/settings/shortcuts");
+    await see(page.getByRole("heading", { name: "Shortcuts", level: 1 }));
+    await see(page.getByText("Command palette"));
+    await page.keyboard.press("Escape");
+    await until(() => !new URL(page.url()).pathname.startsWith("/next/settings"));
+  } },
+
+  "settings change live, persist across reload, and write the old client's storage keys": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // Point 7: PC already turned showUsage on from another device while this browser has no local value
+    const ownPc = pc.entities.get("pc") as Pc;
+    pc.put({ ...ownPc, usage: true });
+    await open("/next/settings/appearance");
+    await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
+    // Point 7: Plan limits reflects PC's true and turns off in one press
+    const usageSwitch = page.getByRole("switch", { name: "Plan limits" });
+    equal(await usageSwitch.getAttribute("aria-checked"), "true");
+    await usageSwitch.click();
+    equal(await usageSwitch.getAttribute("aria-checked"), "false");
+    await until(() => pc.preferencesPut.some((p) => p["showUsage"] === false));
+
+    await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Light" }).click();
+    await see(page.locator('html[data-theme="light"]'));
+    await until(() => pc.preferencesPut.some((p) => p["theme"] === "light"));
+    // Point 1: non-list shared saves omit expected_revision
+    equal(pc.preferencesPuts.find((p) => p.settings["theme"] === "light")?.expected_revision, undefined);
+
+    await page.getByRole("radiogroup", { name: "Light theme" }).getByRole("radio", { name: "Amber" }).click();
+    await see(page.locator('html[data-palette="amber"]'));
+    await page.getByRole("button", { name: "Increase Interface font size" }).click();
+    // Point 11: switching custom UI fonts does not pile up --font-ui
+    await page.getByRole("combobox", { name: "Interface font" }).click();
+    await page.getByRole("option", { name: "Custom" }).click();
+    const customInput = page.getByRole("textbox", { name: "Custom interface font" });
+    await customInput.fill('"FontA"');
+    await customInput.press("Enter");
+    await customInput.fill('"FontB"');
+    await customInput.press("Enter");
+    const fontUi = await page.evaluate(() => document.documentElement.style.getPropertyValue("--font-ui"));
+    ok(fontUi.startsWith('"FontB", '));
+    ok(!fontUi.includes("FontA"));
+    await page.getByRole("combobox", { name: "Interface font" }).click();
+    await page.getByRole("option", { name: "Noto Sans" }).click();
+
+    // Point 14: Japanese shows its own name and can be chosen again
+    await page.getByRole("combobox", { name: "Language" }).click();
+    await page.getByRole("option", { name: "日本語" }).click();
+    await see(page.getByRole("combobox", { name: "Language" }).getByText("日本語"));
+    await page.getByRole("combobox", { name: "Language" }).click();
+    await page.getByRole("option", { name: "System" }).click();
+
+    await page.getByRole("link", { name: "Chat" }).click();
+    await page.getByRole("radiogroup", { name: "Chat width" }).getByRole("radio", { name: "Wide" }).click();
+    await see(page.locator('html[data-chat="wide"]'));
+    const quick = page.getByRole("switch", { name: "Show quick replies" });
+    await quick.click();
+    equal(await quick.getAttribute("aria-checked"), "true");
+    // Point 17: quick replies allow up to 200 chars (past 80)
+    const longReply = "x".repeat(120);
+    const firstReply = page.getByRole("textbox", { name: "Quick reply 1" });
+    await firstReply.fill(longReply);
+    equal(await firstReply.inputValue(), longReply);
+
+    await page.getByRole("link", { name: "Alerts" }).click();
+    const putsBeforeAlerts = pc.preferencesPut.length;
+    // toggling Long turn / Any turn must never clear alertInput and must never PUT /api/preferences (Point 5)
+    const needsInput = page.getByRole("button", { name: "Needs input" });
+    const anyTurn = page.getByRole("button", { name: "Any turn finished" });
+    equal(await needsInput.getAttribute("aria-pressed"), "true");
+    await anyTurn.click();
+    equal(await anyTurn.getAttribute("aria-pressed"), "true");
+    equal(await needsInput.getAttribute("aria-pressed"), "true");
+    const sound = page.getByRole("switch", { name: "Play sounds" });
+    await sound.click();
+    equal(await sound.getAttribute("aria-checked"), "true");
+    ok(await sound.locator("[data-checked]").count() > 0);
+    // Point 10: zero telemetry POSTs from Settings, and wait past debounce for quickReplies PUT
+    await until(() => pc.preferencesPut.some((p) => Array.isArray(p["quickReplies"])));
+    equal(pc.telemetryReadings.length, 0);
+    // Point 5: alertInput/alertDone never sent to /api/preferences
+    ok(!pc.preferencesPut.slice(putsBeforeAlerts).some((p) => "alertDone" in p || "alertInput" in p));
+
+    // old client's storage keys hold the exact values and persist after reload
+    const stored = await page.evaluate(() => ({
+      settings: JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"),
+      uiFont: JSON.parse(localStorage.getItem("ovis:ui-font") ?? "null"),
+      themes: JSON.parse(localStorage.getItem("ovis:themes") ?? "{}"),
+    }));
+    equal(stored.settings.theme, "light");
+    equal(stored.settings.chatWidth, "wide");
+    equal(stored.settings.alertInput, undefined);
+    equal(stored.settings.alertDone, "always");
+    equal(stored.uiFont, '"Noto Sans"');
+    equal(stored.themes.lightTheme, "amber");
+    await page.reload();
+    await see(page.locator('html[data-theme="light"][data-palette="amber"][data-chat="wide"]'));
+    equal(await page.getByRole("button", { name: "Any turn finished" }).getAttribute("aria-pressed"), "true");
+    equal(await page.getByRole("button", { name: "Needs input" }).getAttribute("aria-pressed"), "true");
+  } },
+
+  "settings block shared edits on a watch-only device, roll back on 403, and retry failed saves": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.watch = true;
+    // Point 16: with showThinking on, watching device can still switch Folded / Expanded (expandThinking is device-only)
+    const ownPc = pc.entities.get("pc") as Pc;
+    pc.put({ ...ownPc, settings: { showThinking: true } });
+    await open("/next/settings/appearance");
+    await see(page.getByText("This device can only watch."));
+    equal(await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Light" }).isDisabled(), true);
+    await page.getByRole("radiogroup", { name: "Density" }).getByRole("radio", { name: "Compact" }).click();
+    equal(pc.preferencesPut.length, 0);
+    await page.getByRole("link", { name: "Chat" }).click();
+    const thinking = page.getByRole("radiogroup", { name: "Show thinking" });
+    equal(await thinking.getByRole("radio", { name: "Hidden" }).isDisabled(), true);
+    equal(await thinking.getByRole("radio", { name: "Expanded" }).isDisabled(), false);
+    await thinking.getByRole("radio", { name: "Expanded" }).click();
+    equal(await thinking.getByRole("radio", { name: "Expanded" }).getAttribute("aria-checked"), "true");
+    // Point 5: alert chips stay enabled on a watch-only device
+    await page.getByRole("link", { name: "Alerts" }).click();
+    const anyTurn = page.getByRole("button", { name: "Any turn finished" });
+    equal(await anyTurn.isDisabled(), false);
+    await anyTurn.click();
+    equal(await anyTurn.getAttribute("aria-pressed"), "true");
+    equal(pc.preferencesPut.length, 0);
+
+    // Point 12: PC newly becomes read-only (403 on PUT) -> rolls back local theme and shows watch-only banner
+    pc.watch = false;
+    pc.preferences403 = true;
+    await open("/next/settings/appearance");
+    await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
+    await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Dark" }).click();
+    await see(page.locator('html[data-theme="dark"]'));
+    await see(page.getByText("This device can only watch."));
+    await see(page.locator('html[data-theme="light"]'));
+    equal(await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "System" }).getAttribute("aria-checked"), "true");
+
+    // Now writable, but saving fails 500 first then succeeds on Retry
+    pc.preferences403 = false;
+    pc.preferencesFail = true;
+    await open("/next/settings/appearance");
+    await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Light" }).click();
+    const alert = page.getByRole("alert");
+    await see(alert);
+    pc.preferencesFail = false;
+    await alert.getByRole("button", { name: "Retry" }).click();
+    await gone(alert);
+    equal(pc.preferences["theme"], "light");
+  } },
+
+  "settings merge 409 conflicts, clear imported themes, sync two windows, handle multi-PC options, and step radios by key": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    // Point 15: a second PC runs herdr-core while this PC runs herdr
+    const mini = pcs.get("mini")!;
+    mini.put({ ...(mini.entities.get("pc") as Pc), runtime: "herdr-core" });
+    // Point 3: PC and browser hold an imported dark theme
+    const imported = { themes: [{ id: "imp1", name: "Mine" }], dark: "imp1", light: null };
+    pc.preferencesRev = 1;
+    pc.preferences = { customThemes: imported, showQuickReplies: true, quickReplies: ["one", "two"] };
+    pc.put({ ...(pc.entities.get("pc") as Pc), settings: { customThemes: { dark: "imp1", light: null }, showQuickReplies: true, quickReplies: ["one", "two"] } });
+    await page.addInitScript((custom) => {
+      localStorage.setItem("ovis:custom-themes", JSON.stringify(custom));
+      localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "codex", releasePaneAway: true, followHerdrFocus: true }));
+    }, imported);
+
+    await open("/next/settings/appearance");
+    await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
+    // Point 3: no built-in card marked checked while imported theme is drawn
+    const strip = page.getByRole("radiogroup", { name: "Dark theme" });
+    equal(await strip.locator('[role="radio"][aria-checked="true"]').count(), 0);
+    // Point 18: roving tabIndex (single tab stop) and arrow keys step radio groups
+    const themeGroup = page.getByRole("radiogroup", { name: "Theme", exact: true });
+    equal(await themeGroup.locator('[role="radio"][tabindex="0"]').count(), 1);
+    equal(await strip.locator('[role="radio"][tabindex="0"]').count(), 1);
+    const darkRadio = themeGroup.getByRole("radio", { name: "Dark" });
+    await darkRadio.focus();
+    await page.keyboard.press("ArrowRight");
+    await see(page.locator('html[data-theme="light"]'));
+    await page.keyboard.press("Home");
+    await see(page.locator('html[data-theme="dark"]'));
+
+    // Point 3: picking built-in Amber clears dark imported theme on PC while keeping themes list
+    await strip.getByRole("radio", { name: "Amber" }).click();
+    await until(() => pc.preferencesPut.some((p) => p["darkTheme"] === "amber"));
+    deepEqual(pc.preferences["customThemes"], { themes: [{ id: "imp1", name: "Mine" }], dark: null, light: null });
+    await see(page.locator('html[data-palette="amber"]'));
+
+    // Point 1 & 2: debounced typing ignores stale echoes and merges remote + local quickReplies on 409 revision_conflict
+    await page.getByRole("link", { name: "Chat" }).click();
+    await page.getByRole("button", { name: "Add reply" }).click();
+    const third = page.getByRole("textbox", { name: "Quick reply 3" });
+    await third.fill("local-add");
+    // Stale PC echo while unsent must not clobber typed text
+    pc.put({ ...(pc.entities.get("pc") as Pc), settings: { ...(pc.entities.get("pc") as Pc).settings, quickReplies: ["one", "two"] } });
+    equal(await third.inputValue(), "local-add");
+    // Another device bumps revision and adds a reply before our debounced PUT lands
+    pc.preferencesRev++;
+    pc.preferences = { ...pc.preferences, quickReplies: ["one", "two", "remote-add"] };
+    await until(() => Array.isArray(pc.preferences["quickReplies"]) && (pc.preferences["quickReplies"] as string[]).includes("local-add") && (pc.preferences["quickReplies"] as string[]).includes("remote-add"));
+    deepEqual(pc.preferences["quickReplies"], ["one", "two", "remote-add", "local-add"]);
+
+    // Point 8, 13, 15: Terminal shows Scrollback & Pictures (from mac herdr-core) AND herdr window (from own herdr), hides Bar style for Lean bar, and clears followHerdrFocus
+    await page.getByRole("link", { name: "Terminal" }).click();
+    await see(page.getByRole("combobox", { name: "Scrollback" }));
+    await see(page.getByRole("switch", { name: "Show pictures in the terminal" }));
+    equal(await page.getByRole("radiogroup", { name: "Bar style" }).count(), 0);
+    const herdrSwitch = page.getByRole("switch", { name: "Use alongside herdr's own window" });
+    equal(await herdrSwitch.getAttribute("aria-checked"), "true");
+    await herdrSwitch.click();
+    equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").followHerdrFocus), false);
+
+    // Point 4: another window edits ovis:alert-filters, toggling another chip here preserves it
+    await page.getByRole("link", { name: "Alerts" }).click();
+    await page.evaluate(() => {
+      localStorage.setItem("ovis:alert-filters", JSON.stringify({ permission: false }));
+      window.dispatchEvent(new StorageEvent("storage", { key: "ovis:alert-filters", newValue: JSON.stringify({ permission: false }) }));
+    });
+    await page.getByRole("button", { name: "Stopped on an error" }).click();
+    const filters = await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:alert-filters") ?? "{}"));
+    equal(filters.permission, false);
+    equal(filters.error, false);
+  } },
+
+  "settings keep edits across two windows, a second device's theme or reply, reconnect, and watch-only recovery": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // 60e A & B: PC starts at rev 1 with one imported theme and one quick reply
+    const imported1 = { themes: [{ id: "imp1", name: "One" }], dark: "imp1", light: null };
+    pc.preferencesRev = 1;
+    pc.preferences = { customThemes: imported1, showQuickReplies: true, quickReplies: ["alpha"] };
+    pc.put({ ...(pc.entities.get("pc") as Pc), settings: { customThemes: { dark: "imp1", light: null }, showQuickReplies: true, quickReplies: ["alpha"] } });
+    await page.addInitScript((custom) => {
+      localStorage.setItem("ovis:custom-themes", JSON.stringify(custom));
+      localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "codex" }));
+    }, imported1);
+
+    await open("/next/settings/appearance");
+    await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
+    // Wait for initial GET /api/preferences so client caches rev 1 & imported1
+    await until(() => pc.came.some((p) => p === "/api/preferences"));
+
+    // 60e A: second device imports imp2 on PC; picking Amber here must NOT delete imp2
+    pc.preferencesRev = 2;
+    pc.preferences = { ...pc.preferences, customThemes: { themes: [{ id: "imp1", name: "One" }, { id: "imp2", name: "Two" }], dark: "imp1", light: null } };
+    await page.getByRole("radiogroup", { name: "Dark theme" }).getByRole("radio", { name: "Amber" }).click();
+    await until(() => pc.preferences["darkTheme"] === "amber");
+    deepEqual(pc.preferences["customThemes"], { themes: [{ id: "imp1", name: "One" }, { id: "imp2", name: "Two" }], dark: null, light: null });
+
+    // 60e B: second device adds "gamma" and pushes it; removing "gamma" here must NOT bring it back on 409
+    await page.getByRole("link", { name: "Chat" }).click();
+    await see(page.getByRole("textbox", { name: "Quick reply 1" }));
+    pc.preferencesRev++;
+    pc.preferences = { ...pc.preferences, quickReplies: ["alpha", "gamma"] };
+    pc.put({ ...(pc.entities.get("pc") as Pc), settings: { ...(pc.entities.get("pc") as Pc).settings, quickReplies: ["alpha", "gamma"] } });
+    await see(page.getByRole("textbox", { name: "Quick reply 2" }));
+    await page.getByRole("button", { name: "Remove quick reply 2" }).click();
+    await until(() => Array.isArray(pc.preferences["quickReplies"]) && (pc.preferences["quickReplies"] as string[]).length === 1);
+    deepEqual(pc.preferences["quickReplies"], ["alpha"]);
+
+    // 60e C: two real browser windows — typing in window A while window B receives an older echo does not lose letters
+    const other = await page.context().newPage();
+    await other.goto(new URL("/next/pane/pay", page.url()).href);
+    await see(other.locator("[role=log]"));
+    const firstBox = page.getByRole("textbox", { name: "Quick reply 1" });
+    await firstBox.fill("hello");
+    await until(() => (pc.preferences["quickReplies"] as string[] | undefined)?.[0] === "hello");
+    const holdSecond = pc.hold(/\/api\/preferences/);
+    await firstBox.fill("hello world");
+    // PC echoes older "hello" (from before "hello world"); window B has nothing pending and writes it to storage
+    pc.put({ ...(pc.entities.get("pc") as Pc), settings: { ...(pc.entities.get("pc") as Pc).settings, quickReplies: ["hello"] } });
+    await until(async () => (await other.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").quickReplies?.[0])) === "hello");
+    equal(await firstBox.inputValue(), "hello world");
+    holdSecond();
+    await until(() => (pc.preferences["quickReplies"] as string[] | undefined)?.[0] === "hello world");
+    await other.close();
+
+    // 60e F & H: 403 block clears when PC reconnects writable, and a failed 500 save auto-retries on reconnect
+    await page.getByRole("link", { name: "Appearance" }).click();
+    pc.preferences403 = true;
+    await page.getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio", { name: "Light" }).click();
+    await see(page.getByText("This device can only watch."));
+    pc.preferences403 = false;
+    pc.off = true; pc.cut();
+    await Bun.sleep(200);
+    pc.off = false;
+    await gone(page.getByText("This device can only watch."));
+
+    pc.preferencesFail = true;
+    await page.getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio", { name: "Light" }).click();
+    await see(page.getByRole("alert"));
+    pc.preferencesFail = false;
+    pc.off = true; pc.cut();
+    await Bun.sleep(200);
+    pc.off = false;
+    await gone(page.getByRole("alert"));
+    equal(pc.preferences["theme"], "light");
+  } },
+
+  "settings let the keyboard reach the themes also with one that only the old Ovis draws, and say which languages are only for that one": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "gruvbox", lightTheme: "codex" })); });
+    await open("/next/settings/appearance");
+    const strip = page.getByRole("radiogroup", { name: "Dark theme" });
+    await see(strip);
+    equal(await strip.locator('[role="radio"][aria-checked="true"]').count(), 0);
+    equal(await strip.locator('[role="radio"][tabindex="0"]').count(), 1);
+    await strip.locator('[role="radio"][tabindex="0"]').focus();
+    await page.keyboard.press("ArrowRight");
+    await see(strip.locator('[role="radio"][aria-checked="true"][tabindex="0"]:focus'));
+    await see(page.locator('html[data-palette="charcoal"]'));
+    const language = page.getByRole("combobox", { name: "Language" });
+    await language.click();
+    for (const name of ["日本語", "简体中文"]) await see(page.getByRole("option", { name: `${name} (old Ovis only)` }));
+    for (const name of ["English", "한국어"]) await see(page.getByRole("option", { name, exact: true }));
+    await page.getByRole("option", { name: "日本語" }).click();
+    await see(language.getByText("日本語 (old Ovis only)"));
+  } },
+
+  "settings on a phone fill the screen without sideways scroll and retry when the chunk fails": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.lacks = /settings-screen-/;
+    await open("/next/settings");
+    const retry = page.getByRole("button", { name: "Try again" });
+    await see(retry);
+    pc.lacks = null;
+    await retry.tap();
+    await see(page.getByRole("heading", { name: "Settings", level: 1 }));
+    // Shortcuts is hidden on a touch phone
+    equal(await page.getByRole("link", { name: "Shortcuts" }).count(), 0);
+    for (const group of ["Appearance", "Chat", "Terminal", "Alerts", "About"]) {
+      await page.getByRole("link", { name: group }).tap();
+      await see(page.getByRole("heading", { name: group, level: 1 }));
+      equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
+      // Point 9: touch phone omits "Fit to screen" and keeps Wrap / Original
+      if (group === "Terminal") {
+        const display = page.getByRole("radiogroup", { name: "Terminal display mode" });
+        equal(await display.getByRole("radio", { name: "Fit to screen" }).count(), 0);
+        await display.getByRole("radio", { name: "Original width" }).tap();
+        equal(await display.getByRole("radio", { name: "Original width" }).getAttribute("aria-checked"), "true");
+      }
+      await page.getByRole("link", { name: "Back to settings" }).tap();
+      await see(page.getByRole("heading", { name: "Settings", level: 1 }));
+    }
+    await page.getByRole("button", { name: "Close settings" }).tap();
+    await until(() => !new URL(page.url()).pathname.startsWith("/next/settings"));
+  } },
 };
 
 /** The row of an agent below the workspaces. */
@@ -12338,13 +12771,17 @@ async function beside(page: Page): Promise<void> {
   await page.goBack();
   await see(card(page));
 }
+/** Presses a key until the page may sound: a press before what sounds is there, as on a busy machine, does nothing. */
+const wakes = (page: Page): Promise<void> => until(async () => { await page.keyboard.press("Shift"); return page.evaluate<boolean>("globalThis.woken === true"); });
 /** Runs in a page before its own scripts: sounds are on, and what would be played is written down instead. */
 function played(): void {
   localStorage.setItem("ovis:settings", JSON.stringify({ alertSound: true, alertDone: "always" }));
   const all: number[] = [], param = { setValueAtTime() {}, exponentialRampToValueAtTime() {} };
   const node = { connect: (next: unknown) => next, gain: param };
   Object.assign(globalThis, { heard: all, AudioContext: class {
+    constructor() { Object.assign(globalThis, { woken: true }); }
     state = "running"; get currentTime() { return Date.now() / 1_000; } destination = node;
+    async resume() {}
     createGain() { return node; }
     createOscillator() { const tone = { ...node, frequency: { value: 0 }, start() { all.push(tone.frequency.value); }, stop() {} }; return tone; }
   } });

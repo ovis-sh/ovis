@@ -3,7 +3,7 @@ import { type ReactNode, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Edge, useSize } from "./edge.tsx";
 import { Held } from "./held.tsx";
-import { exit, go } from "./go.ts";
+import { go } from "./go.ts";
 import { press, useKey, written } from "./keys.ts";
 import { stands } from "./moves.ts";
 import { Mark, SettingsLink, StatusSign, TOOL } from "./parts.tsx";
@@ -11,7 +11,7 @@ import type { PcView } from "./pc.ts";
 import { canBegin, isAway, isOn, linkTo, ownOf, panesOf, pcAt, shownOf, workspacesOf } from "./pcs.ts";
 import { standOf, type ReadMarks } from "./read.ts";
 import { use } from "./used.ts";
-import { FIRST_HERE, HOME, SERVED, settingsAt } from "./way.ts";
+import { HOME } from "./way.ts";
 import { t } from "./words.ts";
 
 interface StripProps { pcs: readonly PcView[]; read: ReadMarks; chosen: string | undefined }
@@ -24,8 +24,7 @@ export function Beside({ list, toList, folded, fold, children, ...strip }: Strip
   const begins = canBegin(pcs, on) && on.connection !== "signed_out";
   useKey("list", list ? fold(!folded) : toList);
   useKey("begin", begins ? () => go(`${HOME}${on.address}/new`) : undefined);
-  // as its button does (settingsLink)
-  useKey("settings", () => { if (FIRST_HERE && (SERVED || pcs.some(({ connection }) => connection === "live"))) exit(settingsAt(), true); else location.assign(settingsAt()); });
+  useKey("settings", () => go(`${HOME}/settings`));
   const plus = begins && <a className={`${TOOL} text-dim`} href={`${HOME}${on.address}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
   const open = <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={written("list", t.showList)} onClick={fold(false)}><PanelLeftOpen size={16} /></button>;
   return (

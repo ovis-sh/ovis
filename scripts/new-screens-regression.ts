@@ -31,6 +31,13 @@ const AT_REST = { reducedMotion: "reduce" } as const;
 const phone = (session: LiveBrowserSession, knows: boolean, walk: (page: Page) => Promise<void>, serviceWorkers: "allow" | "block" = "block"): Promise<void> =>
   session.openPage({ contextOptions: { ...AT_REST, serviceWorkers }, url: undefined, phone: true, timeoutMs: 15_000, checkErrors: true, language: "en", ...knows ? { settings: {}, preserveSettings: true, storage: { "ovis:last-viewed-pane": "[]" } } : {} }, ({ page }) => walk(page));
 const at = (page: Page, path: string): Promise<void> => page.waitForURL((url) => url.pathname + url.search === path);
+// the way to today's settings: the new ones, then "Other settings"
+const todays = async (page: Page, origin: string): Promise<void> => {
+  await page.goto(`${origin}/next/`);
+  await page.getByRole("link", { name: "Settings", exact: true }).tap();
+  await at(page, "/next/settings");
+  await page.getByRole("link", { name: "Other settings" }).tap();
+};
 /** Today's app is there, and at this pane, which it has also written down for the next time. */
 async function today(page: Page, pane: string): Promise<void> {
   await page.locator(".conn-live").waitFor();
@@ -75,29 +82,28 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     }
     assert.equal(await page.getByText("New screens.").count(), 0, "it is said once");
 
-    // the settings, from a pane and back to it, by their button and by the phone's Back
+    // the new screens have settings of their own; today's, for what these lack, are opened from there and lead back there, by their button and by the phone's Back
     for (const close of [() => page.getByRole("button", { name: "Close settings" }).tap(), async () => { await page.goBack(); }]) {
-      await page.goto(`${origin}/next/`);
-      await page.getByRole("link", { name: "Settings" }).tap();
+      await todays(page, origin);
       await page.locator(".settings-dialog").waitFor();
       await page.getByRole("tab", { name: "Appearance" }).waitFor();
       await close();
-      await at(page, "/next/");
-      await page.getByRole("link", { name: "Settings" }).waitFor();
+      await at(page, "/next/settings");
+      await page.getByRole("link", { name: "Other settings" }).waitFor();
     }
     // a reload in them closes them, and the setup guide is opened from them in today's, whose end leads back
-    await page.getByRole("link", { name: "Settings" }).tap();
+    await todays(page, origin);
     await page.getByRole("tab", { name: "Appearance" }).waitFor();
     // they have an entry of their own by then, and the one under it no longer asks for them
     await page.waitForFunction(() => (history.state as Record<string, unknown> | null)?.["ovis:settings"] !== undefined && !location.search.includes("settings="));
     await page.reload();
-    await at(page, "/next/");
-    await page.getByRole("link", { name: "Settings" }).tap();
+    await at(page, "/next/settings");
+    await todays(page, origin);
     await page.getByRole("tab", { name: "Agents" }).tap();
     await page.getByRole("button", { name: "Setup guide" }).tap();
     await page.getByRole("button", { name: "Close setup" }).tap();
-    await at(page, "/next/");
-    await page.getByRole("link", { name: "Settings" }).waitFor();
+    await at(page, "/next/settings");
+    await page.getByRole("link", { name: "Other settings" }).waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem("ovis:screens")), null, "the settings are no choice of today's screens");
 
     // today's by choice, from then on, and the new ones again
@@ -150,11 +156,12 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await page.goto(`${origin}/next/`);
     assert.deepEqual(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map(({ scope }) => new URL(scope).pathname)), ["/"]);
     // who only looks into the settings changes nothing of who tells them
-    const [heard] = await Promise.all([page.waitForResponse((answer) => answer.url().endsWith("/api/push/subscribe")), page.getByRole("link", { name: "Settings" }).tap()]);
+    const [heard] = await Promise.all([page.waitForResponse((answer) => answer.url().endsWith("/api/push/subscribe")), todays(page, origin)]);
     assert.equal(heard.status(), 204);
     await alerted({ today: 1, next: 1 });
     await page.getByRole("button", { name: "Close settings" }).tap();
-    await at(page, "/next/");
+    await at(page, "/next/settings");
+    await page.goto(`${origin}/next/`);
     // off in one is off in both
     await (await alerts("On")).tap();
     await page.getByText("Alerts are off.").waitFor();
@@ -191,10 +198,9 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await page.getByRole("button", { name: "More", exact: true }).tap();
     await page.getByRole("button", { name: "Back to the earlier screens" }).or(page.getByRole("menuitem", { name: "Back to the earlier screens" })).tap();
     await today(page, pane);
-    await page.goto(`${origin}/next/`);
-    await page.getByRole("link", { name: "Settings" }).tap();
+    await todays(page, origin);
     await page.getByRole("button", { name: "Close settings" }).tap();
-    await at(page, "/next/");
+    await at(page, "/next/settings");
   });
   // a link to pair with ends at the new screens, unless it names something else as well
   await phone(session, true, async (page) => {

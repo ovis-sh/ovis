@@ -41,7 +41,7 @@ export { extendTouchRange, edgeScrollDelta } from "./touchSelection.ts";
 export { createTouchFling, createVelocityTracker, FLING_SLOP_PX, TOUCH_GLIDE_STEP_INTERVAL_MS } from "./touchFling.ts";
 export { createTouchWheelPacer } from "./touchWheelPacer.ts";
 export { finalStep, HERDR_MOUSE_SCROLL_LINES, wheelSteps } from "./wheelSteps.ts";
-export { type KeyBarItem, keyBarFloats, keyBarItemId, keyBarItemLabel, recordedKeyBar, storedKeyBar } from "./keyBar.ts";
+export { type KeyBarItem, keyBarFloats, keyBarItemId, keyBarItemLabel, keyBarLayoutOf, recordedKeyBar, storedKeyBar } from "./keyBar.ts";
 export { createKeyRepeat, isRepeatableKeyBarItem } from "./keyRepeat.ts";
 export { KeyboardControlStore } from "./keyboardControl.ts";
 export { clearSentHistory, sentHistory, setSentHistoryRecording, subscribeSentHistory } from "./sentHistory.ts";

@@ -7,7 +7,7 @@ import { exit } from "./go.ts";
 import { later } from "./later.ts";
 import { marksOf } from "./marks-of.ts";
 import { use } from "./used.ts";
-import { FIRST_HERE, SERVED, settingsAt } from "./way.ts";
+import { FIRST_HERE, HOME, SERVED, settingsAt } from "./way.ts";
 import { t } from "./words.ts";
 
 /** A button that is only its icon: 44px under a finger, less with a mouse. */
@@ -25,7 +25,7 @@ export const settingsLink = (on: boolean, page?: string, section?: string, href 
   event.preventDefault();
   exit(href, true);
 } });
-export const SettingsLink = ({ size, on }: { size: number; on: boolean }) => <a className={`${TOOL} text-dim`} {...use("settings_by_button")} aria-label={t.settings} title={t.settings} {...settingsLink(on)}><Settings size={size} /></a>;
+export const SettingsLink = ({ size }: { size: number; on?: boolean }) => <a className={`${TOOL} text-dim`} {...use("settings_by_button")} aria-label={t.settings} title={t.settings} href={`${HOME}/settings`}><Settings size={size} /></a>;
 
 /** How many lines came and went. */
 export const Counts = ({ added, removed }: { added: number; removed: number }) => <span className="flex-none font-mono text-xs"><span className="text-done">+{added}</span> <span className="text-blocked">−{removed}</span></span>;
