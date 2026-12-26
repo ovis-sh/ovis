@@ -1313,6 +1313,22 @@ export const WAYS: Ways = {
     equal(asked.filter((path) => /\/(?:face|markdown)-.*\.js$/.test(path)).length, 2);
   } }])),
 
+  "a page opened at a chat asks for what the device kept of it before what draws it is here": { async walk({ page, pc, open }) {
+    await page.addInitScript(`{
+      const { get } = IDBObjectStore.prototype;
+      globalThis.askedFor = [];
+      // what is kept anew looks first at what stands there, as part of its writing
+      IDBObjectStore.prototype.get = function (key) { if (this.transaction.mode === "readonly") askedFor.push(key); return get.call(this, key); };
+    }`);
+    const face = pc.hold(/\/face-/), opened = open();
+    await until(() => page.evaluate<boolean>("globalThis.askedFor?.includes('chat:|pay') === true").catch(() => false));
+    face();
+    await opened;
+    await see(page.locator(".chat .row"));
+    // and it is asked for once
+    equal(await page.evaluate("askedFor.filter((key) => key === 'chat:|pay').length"), 1);
+  } },
+
   "a part that an update took away is said to be missing, and comes with the new page": { async walk({ page, pc, open }) {
     pc.lacks = /\/face-/;
     await open();
