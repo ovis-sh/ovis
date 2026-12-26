@@ -1,6 +1,6 @@
 import { followLateFaces } from "../terminalGlyphs.ts";
 import { cellPaint, keepsGlyphColor } from "./cellPaint.ts";
-import { glyphBox, mayBePrivateUse, mayMisfit } from "./glyphBox.ts";
+import { drawnGlyph, glyphBox, mayBePrivateUse, mayMisfit } from "./glyphBox.ts";
 import type { DrawnRun, RendererStyle } from "./renderer.ts";
 import { sameRuns, type RowSelection, type TextLayer } from "./textLayer.ts";
 import type { WheelFrame } from "./wheelMotion.ts";
@@ -123,8 +123,9 @@ export function createDomRows(
     faceArrived();
   });
   const fitBox = (cell: GhosttyRun["cells"][number], flags: number): ReturnType<typeof glyphBox> => {
-    const { text: glyph, wide } = cell;
-    if (!wide && !mayBePrivateUse(glyph) && !mayMisfit(glyph)) return null;
+    const { text, wide } = cell;
+    if (!wide && !mayBePrivateUse(text) && !mayMisfit(text)) return null;
+    const glyph = drawnGlyph(text);
     if (!asked.has(glyph)) {
       if (asked.size >= MEASURED_MAX) asked.clear();
       asked.add(glyph);
@@ -135,7 +136,7 @@ export function createDomRows(
   };
   const renderFitBox = (glyph: string, flags: number, box: NonNullable<ReturnType<typeof fitBox>>, own: string): string => {
     const bold = flags & STYLE_BOLD ? " xterm-bold" : "";
-    const escaped = escapeHtml(glyph);
+    const escaped = escapeHtml(drawnGlyph(glyph));
     if (glyph === "\ue0b0" || glyph === "\ue0b2") {
       // Keep the original character in the row while joining the two prompt backgrounds edge to edge.
       const points = glyph === "\ue0b0" ? "0 0,100% 50%,0 100%" : "100% 0,0 50%,100% 100%";
@@ -203,7 +204,7 @@ export function createDomRows(
     }
     if (!needsComplex) {
       let plain = "";
-      for (let i = 0; i < n; i++) plain += cells[i]!.text;
+      for (let i = 0; i < n; i++) plain += drawnGlyph(cells[i]!.text);
       const outer = glyphStyle ? `${boxStyle};${glyphStyle}` : boxStyle;
       return `<span${marker} style="${outer}">${escapeHtml(plain)}</span>`;
     }
@@ -239,9 +240,9 @@ export function createDomRows(
         body += renderFitBox(cell.text, flags, box ?? { kind: "cell" }, own);
       } else if (keeps) {
         if (plain) { body += escapeHtml(plain); plain = ""; }
-        body += `<span style="${keptCss}">${escapeHtml(cell.text)}</span>`;
+        body += `<span style="${keptCss}">${escapeHtml(drawnGlyph(cell.text))}</span>`;
       } else {
-        plain += cell.text;
+        plain += drawnGlyph(cell.text);
       }
     }
     if (plain) body += escapeHtml(plain);

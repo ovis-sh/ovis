@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { isLeaving, overlays, uncover } from "./go.ts";
+import { cover, isLeaving, overlays, uncover } from "./go.ts";
 import { touch } from "./settings.ts";
 
 /** What lies over the screen, each with what closes it; the last one opened is the last. */
@@ -10,7 +10,7 @@ let due: ReturnType<typeof setTimeout> | undefined;
 let mine = false;
 
 /** Each has a place in the browser's history, which a phone's back takes away. On the way to another one it waits until that is there. */
-function take(): void { while (!isLeaving() && overlays() < lies.length) history.pushState({ ...history.state, over: overlays() + 1 }, "", location.href); }
+function take(): void { while (!isLeaving() && overlays() < lies.length) cover(); }
 /** They are given back a moment later: what comes instead of another one, as a question after a menu, takes over its place, and a link in it leads on by itself. */
 function settle(): void {
   clearTimeout(due);
