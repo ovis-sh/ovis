@@ -1,7 +1,32 @@
 import { HOME, screenAt } from "./way.ts";
 
 /** The screen this one was opened from, kept with its place in the browser's history: to go there is to go back, so that a phone's own back leads out and not through the list again. */
-export const cameFrom = (): string | undefined => (history.state as { from?: string } | null)?.from;
+export const cameFrom = (): string | undefined => place().from;
+/** `over`: how many things lie over the screen. `under`: which screen the settings lie over, and `deep` how many places back that is. */
+const place = (): { from?: string; over?: number; under?: string; deep?: number } => (history.state ?? {}) as object;
+
+/** The settings lie over a screen, which stays as it is. */
+const SETTINGS = `${HOME}/settings`, areSettings = (screen: string): boolean => `${screen}/`.startsWith(`${SETTINGS}/`);
+/** What has come under them since they were opened over `over`, as the pane beside one that ended. */
+let since: { over: string | undefined; is: string } | undefined;
+/** Where they lead that are on their way out. */
+let closes: string | undefined;
+/** What had the keyboard when they were opened. */
+export let opener: Element | null = null;
+export const isSet = (): boolean => areSettings(screenAt(location.href));
+/** The screen that is drawn: the one of the address, or the one under the settings. Whoever opened them by their address has the list there. */
+export function drawn(): string {
+  const { under } = place();
+  return !isSet() ? screenAt(location.href) : since && since.over === under ? since.is : under ?? `${HOME}/`;
+}
+/** They lead back to what they lie over, past their own places in the history. */
+export function closeSettings(): void {
+  if (leaving || !isSet()) return;
+  const to = closes = drawn(), places = (place().deep ?? 0) + overlays();
+  if (places) return back(places, () => { history.replaceState({ ...history.state, over: 0 }, "", to); });
+  late = undefined;
+  dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+}
 /** On the way back, which takes the browser a moment: a second click in it must not lead out of the app. */
 let leaving = false;
 /** It leads only from what lay over the screen to the screen. */
@@ -31,11 +56,16 @@ addEventListener("popstate", (event) => {
   step = undefined;
   if (!leaving) alone = false;
   leaving = uncovering = false;
+  if (closes || !isSet()) {
+    const here = screenAt(location.href), to = closes ?? (since?.over === here ? since.is : here);
+    closes = since = undefined;
+    if (to !== here) history.replaceState(history.state, "", to);
+  }
   changed();
 }, true);
 
 /** How many things lie over the screen that a phone's back closes first (`useBack`). */
-export const overlays = (): number => (history.state as { over?: number } | null)?.over ?? 0;
+export const overlays = (): number => place().over ?? 0;
 
 /** So long a step takes at most where the browser does not say what became of it, as in the old client. */
 const STEP_MS = 1_000;
@@ -103,15 +133,24 @@ export const led = { at: -Infinity };
 
 /** Goes to a screen; with `replace` it is another face of the same place. `byItself`: nobody asked for it. */
 export function go(href: string, replace = false, byItself = false): void {
-  const screen = screenAt(href), here = screenAt(location.href);
+  const screen = screenAt(href), here = screenAt(location.href), set = isSet(), opens = areSettings(screen), { under, deep = 0 } = place();
   if ((leaving && !uncovering) || screen === here) return;
+  if (set && !opens && !uncovering) {
+    const is = drawn();
+    // what lies under the settings leads on by itself, and they stay
+    if (replace && screen !== is) { alone = true; since = { over: under, is: screen }; changed(); }
+    if (!replace && screen === is) closeSettings();
+    if (replace || screen === is) return;
+  }
   // what lies over this screen goes first, and its places in the history with it
   if (!leaving && overlays()) uncover(overlays());
   if (uncovering) return addEventListener("popstate", () => go(href, replace, byItself), { once: true });
   alone = byItself;
-  if (screen === cameFrom()) return back(1, () => { if (screenAt(location.href) !== screen) history.pushState({ from: here }, "", href); });
+  if (opens && !set) { since = undefined; opener = document.activeElement; }
+  const next = { from: here, ...opens && { under: set ? under : here, deep: set ? deep + 1 : 1 } };
+  if (screen === cameFrom()) return back(1, () => { if (screenAt(location.href) !== screen) history.pushState(next, "", href); });
   late = undefined;
-  if (replace) history.replaceState(history.state, "", href); else history.pushState({ from: here }, "", href);
+  if (replace) history.replaceState(history.state, "", href); else history.pushState(next, "", href);
   changed();
 }
 
