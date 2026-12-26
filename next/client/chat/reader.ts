@@ -166,7 +166,7 @@ export class ChatReader {
       }
     });
     // the first reading brings what was said since, and waits for this, but not on a line that was cut meanwhile
-    this.#last = Promise.race([early, new Promise((done) => { setTimeout(done, AHEAD_MS); })]).then(() => { over = true; });
+    this.#last = Promise.race([early, new Promise((done) => { setTimeout(done, AHEAD_MS); })]).catch((error: unknown) => { console.warn(error); }).then(() => { over = true; });
   }
 
   /** The conversation; null until something of it is known. */
@@ -239,11 +239,12 @@ export class ChatReader {
 
   /** Reads what is new. Who asks while a reading waits for its turn shares that one: it begins later, and brings what they ask for too. */
   read(): Promise<void> {
-    this.#asked += 1;
+    const first = ++this.#asked;
     return this.#waiting ??= this.#turn(async () => {
       this.#waiting = undefined;
-      const which = this.#asked, now = this.#view;
-      let chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {}), since: readonly Entry[] = [];
+      const which = this.#asked, now = this.#view, news = (): Promise<Chat> => this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {});
+      // where several ask, one failure is not the end for all of them
+      let chat = await news().catch((error: unknown) => { if (which === first) throw error; return news(); }), since: readonly Entry[] = [];
       // another program goes on with the same conversation: what the last one ran says nothing of it
       if (!chat.fresh && chat.program !== now?.program) {
         since = chat.entries;
@@ -337,7 +338,8 @@ export class ChatReader {
 
   #turn(ask: () => Promise<void>): Promise<void> {
     const turn = this.#last.then(ask).catch((error: unknown) => { console.warn(error); this.#fail(true); });
-    this.#last = turn;
+    // whoever listens may throw: the next one has its turn all the same
+    this.#last = turn.catch(() => {});
     return turn;
   }
 
