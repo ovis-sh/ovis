@@ -24,13 +24,13 @@ function seen(): readonly string[] {
 const useBeside = matching("(min-width: 980px)");
 
 const Line = ({ sign, children }: { sign: ReactNode; children: ReactNode }) =>
-  <div className="opened mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] flex-none px-safe-3 pb-2"><div className="flex min-h-9 items-center gap-2 rounded-md border border-hair bg-panel pl-3 text-sm text-dim touch:min-h-11">{sign}{children}</div></div>;
+  <div className="opened mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] flex-none px-safe-3 pb-2"><p className="flex min-h-9 items-center gap-2 rounded-md border border-hair bg-panel pl-3 text-sm text-dim touch:min-h-11">{sign}{children}</p></div>;
 
 /** What its agent asks somebody to do in the page that it handed over. */
 export function Handed({ pc, pane }: { pc: PcView; pane: Pane }) {
   const handed = useHanded(pc, pane);
   return handed && <Line sign={<Hand size={14} className="flex-none text-blocked" aria-hidden />}>
-    <p className="min-w-0 flex-1 py-1.5 [overflow-wrap:anywhere]" role="status"><span className="text-strong">“{handed.reason}”</span>{!handed.href && !pc.watch && ` ${t.atComputer}`}</p>
+    <span className="min-w-0 flex-1 py-1.5 [overflow-wrap:anywhere]" role="status"><span className="text-strong">“{handed.reason}”</span>{!handed.href && !pc.watch && ` ${t.atComputer}`}</span>
     {handed.href && <a className="flex-none px-3 py-1.5 text-accent" href={handed.href}>{t.showIt}</a>}
   </Line>;
 }

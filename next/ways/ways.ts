@@ -13921,12 +13921,12 @@ async function ready(what: Locator): Promise<void> {
   await until(async () => await what.getAttribute("aria-disabled") !== "true");
 }
 
-/** Taps, or clicks on a computer, once the card has been there long enough to be read: it counts that from the second picture on, which a slow machine draws late. */
+/** Taps once the card has been there long enough to be read: it counts that from the second picture on, which a slow machine draws late. */
 export async function tap(what: Locator): Promise<void> {
   await see(what);
   await what.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 650))); }));
   await ready(what);
-  await (await what.evaluate(() => navigator.maxTouchPoints > 0) ? what.tap() : what.click());
+  await what.tap();
 }
 
 /** What is to be read of each file: its name, without its sign and the folder that is there for a copy. */

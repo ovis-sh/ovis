@@ -52,6 +52,11 @@ function hasBack(pc: ScriptedPc, browser: ScriptedBrowser, pane = "pay"): void {
 const REASON = "Check it, then press Apply", quoted = `“${REASON}”`, AT_COMPUTER = "You can do this at a computer.";
 /** What a pane that nobody looks at says over the one that is there, and what a chat says of its web page. */
 const note = (page: Page): Locator => page.getByRole("region", { name: "News from other panes" }), line = (page: Page): Locator => page.locator(".opened");
+/** Goes with the mouse where that note leads, once it takes a press: it takes none before it can have been read. */
+async function view(page: Page): Promise<void> {
+  await until(async () => await note(page).locator("a[aria-disabled]").count() === 0);
+  await note(page).getByRole("link", { name: "View", exact: true }).click();
+}
 const waits = (page: Page): Locator => page.locator(".agents h3", { hasText: /^Needs you\s*1/ });
 
 /** It is drawn in the room that somebody has for it, as soon as that stays the same. */
@@ -334,7 +339,7 @@ export const BROWSER_WAYS: Ways = {
     pc.gone("question:q2");
     await see(note(page).getByText(quoted));
     // it leads into the page, which stands beside its chat and says all of it by itself
-    await tap(note(page).getByRole("link", { name: "View", exact: true }));
+    await view(page);
     await see(picture(page));
     const box = page.getByRole("region", { name: "Apply for the job" });
     await see(box.getByRole("status").getByText(quoted));
@@ -418,7 +423,7 @@ export const BROWSER_WAYS: Ways = {
     await see(page.locator(".agents").getByRole("link", { name: "결제 중복 막기" }));
     handsOver(pc, browser, REASON);
     await see(note(page).getByText(quoted));
-    await tap(note(page).getByRole("link", { name: "View", exact: true }));
+    await view(page);
     await see(line(page).getByText(quoted));
     equal(await line(page).getByRole("link").count(), 0);
     equal(await page.getByText(AT_COMPUTER).count(), 0);
