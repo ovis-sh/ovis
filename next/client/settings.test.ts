@@ -673,3 +673,16 @@ it("shows what the PC took also after another window had written an older value 
   expect(settingsMod.chosen("dark")).toBe("amber");
   expect(kept("ovis:settings")).toMatchObject({ darkTheme: "amber", showThinking: true });
 });
+
+it("keeps the size and the wrapping of a terminal for the page where the browser stores nothing, until another window stores them", () => {
+  const setItem = localStorage.setItem.bind(localStorage);
+  store.set("ovis:terminal-display-mode", '"wrap"');
+  localStorage.setItem = () => { throw new Error("QuotaExceededError"); };
+  try { termMod.keepSize(17); termMod.keepWrap(false); } finally { localStorage.setItem = setItem; }
+  expect(termMod.terminalSettings.size).toBe(17);
+  expect(termMod.terminalSettings.wide).toBe("original");
+  store.set("ovis:terminal-font-size", JSON.stringify({ value: 11, mirrored: null }));
+  store.set("ovis:terminal-display-mode", '"fit"');
+  expect(termMod.terminalSettings.size).toBe(11);
+  expect(termMod.terminalSettings.wide).toBe("fit");
+});

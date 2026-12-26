@@ -1,9 +1,18 @@
 import { type Colors, type KeyBarItem, keyBarFloats, keyBarLayoutOf, recordedKeyBar, storedKeyBar } from "../../../packages/terminal/index.ts";
-import { remember } from "../remember.ts";
+import { recall, remember } from "../remember.ts";
 import { all, brought, font, saved, touch } from "../settings.ts";
 
 /** The settings of the terminal a person made in either client, from where both keep them, and read as they read them. */
 const within = (value: unknown, least: number, most: number): number | null => typeof value === "number" && Number.isFinite(value) ? Math.min(most, Math.max(least, value)) : null;
+/** What the browser would not store, with what it has in its place: it counts until the page is closed, or something else is stored there. */
+const unstored = new Map<string, { value: unknown; over: string | null }>();
+function keep(key: string, value: unknown): void {
+  const text = JSON.stringify(value);
+  remember(key, text);
+  const over = recall(key);
+  if (over === text) unstored.delete(key); else unstored.set(key, { value, over });
+}
+const kept = (key: string): unknown => { const one = unstored.get(key); return one && one.over === recall(key) ? one.value : saved(key); };
 const chosen = <T,>(key: string, otherwise: T): boolean | T => { const value = saved(key); return typeof value === "boolean" ? value : otherwise; };
 const isKept = (stored: unknown): stored is Record<string, unknown> => typeof stored === "object" && stored !== null && "value" in stored;
 
@@ -14,7 +23,7 @@ const sizeOf = (value: unknown): number | null => { const size = within(value, S
 const WRITTEN = [11, 12, 13, 14];
 /** The size somebody chose. An older tab knows only the record: what that says is a choice where it is not what this one's own key last said it was. */
 function chosenSize(): number | null {
-  const size = saved(SIZE_KEY), recorded = sizeOf(all["terminalFontSize"]);
+  const size = kept(SIZE_KEY), recorded = sizeOf(all["terminalFontSize"]);
   if (!isKept(size)) return recorded === 13 || recorded === 14 ? null : recorded;
   const mirrored = sizeOf(size["mirrored"]);
   return recorded !== null && mirrored !== null && recorded !== mirrored && !WRITTEN.includes(recorded) ? recorded : sizeOf(size["value"]);
@@ -55,8 +64,8 @@ export const terminalSettings = {
    * there: every save of the old client wrote it.
    */
   get wide(): "fit" | "wrap" | "original" {
-    const mode = saved(MODE_KEY);
-    return mode === "original" || mode === "wrap" ? mode : !touch ? "fit" : saved(SIDEWAYS_KEY) === false ? "original" : "wrap";
+    const mode = kept(MODE_KEY);
+    return mode === "original" || mode === "wrap" ? mode : !touch ? "fit" : kept(SIDEWAYS_KEY) === false ? "original" : "wrap";
   },
   /** What is typed goes into a line of its own first, and to the terminal once it is whole. */
   get line(): boolean { return (all["terminalInputMode"] ?? saved(LINE_KEY)) === "line"; },
@@ -92,15 +101,15 @@ export function keepLine(line: boolean): void {
 export function keepWrap(wraps: boolean): void {
   const wide = wraps ? "wrap" : "original";
   // as it is now: the old client may have said something since
-  const mode = saved(MODE_KEY);
-  if (mode === "original" || mode === "wrap") remember(MODE_KEY, JSON.stringify(wide));
-  else remember(SIDEWAYS_KEY, JSON.stringify(wraps));
+  const mode = kept(MODE_KEY);
+  if (mode === "original" || mode === "wrap") keep(MODE_KEY, wide);
+  else keep(SIDEWAYS_KEY, wraps);
 }
 
 /** Keeps a size made with two fingers where the old client looks for it too. */
 export function keepSize(made: number): void {
   const now = saved("ovis:settings");
-  remember(SIZE_KEY, JSON.stringify({ value: made, mirrored: sizeOf((now as Record<string, unknown> | null)?.["terminalFontSize"]) }));
+  keep(SIZE_KEY, { value: made, mirrored: sizeOf((now as Record<string, unknown> | null)?.["terminalFontSize"]) });
 }
 
 const NAMES = ["background", "foreground", "cursor", "selectionBackground", "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
