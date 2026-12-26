@@ -389,6 +389,25 @@ export const BROWSER_WAYS: Ways = {
     equal(await page.getByRole("link", { name: /Apply|jobs|Web page/ }).count(), 0);
   } },
 
+  "a web page beside a chat: what a page is that a person has still is told in the list once its PC is there, and anew as they come from it": { ...PC, async walk({ page, pcs, open }) {
+    const mini = pcs.get("mini")!, row = (name: string): Locator => page.getByRole("link", { name });
+    mini.held = [{ id: "page1", url: SITE, title: "Apply for the job" }];
+    mini.put({ ...mini.entities.get("pc") as Pc, browses: true, pages: [{ id: "page1", pane: "gone" }] });
+    await open("/next/pane/pay");
+    await see(row("Apply for the job"));
+    mini.off = true;
+    mini.cut();
+    await page.reload();
+    await see(row("Web page"));
+    mini.off = false;
+    await see(row("Apply for the job"));
+    await row("Apply for the job").click();
+    await until(() => new URL(page.url()).pathname === "/next/pc/mini/pane/page1/web/-");
+    mini.held = [{ id: "page1", url: "https://jobs.example.com/thanks", title: "Thank you" }];
+    await page.locator(".agents").getByRole("link", { name: "결제 중복 막기" }).click();
+    await see(row("Thank you"));
+  } },
+
   "a web page beside a chat: a PC with an older Ovis says that it shows none, and a device that only watches keeps what it had": { ...PC, async walk({ page, pc, open }) {
     const asks = page.getByRole("textbox", { name: "Address on this PC" }), menu = async (): Promise<void> => {
       await page.getByRole("button", { name: "More", exact: true }).first().click();

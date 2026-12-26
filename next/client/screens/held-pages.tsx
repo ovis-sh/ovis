@@ -10,12 +10,14 @@ import { Behind, ROW, SIGN } from "./rows.tsx";
 
 /** The web pages of a PC that a person has though their panes are gone. What they are is told to nobody who only watches, and so not with all the rest. */
 export function HeldPages({ pc, chosen, look }: { pc: PcView; chosen: string | undefined; look: string }) {
-  const ids = pcOf(pc)?.pages?.map(({ id }) => id) ?? [], [known, setKnown] = useState<Pages["pages"]>([]);
+  const ids = pcOf(pc)?.pages?.map(({ id }) => id) ?? [], live = pc.connection === "live", [known, setKnown] = useState<Pages["pages"]>([]);
+  // nothing tells of a page that goes to another address: it is asked again as somebody comes from there
   useEffect(() => {
+    if (!live) return;
     const over = new AbortController();
     fetch(`${pc.address}/v1/pages`, { method: "POST", signal: over.signal }).then(async (answer) => { if (answer.ok) setKnown(Told.parse(await answer.json()).pages); }).catch(() => {});
     return () => over.abort();
-  }, [pc.address, ids.join(" ")]);
+  }, [pc.address, live, ids.join(" "), chosen]);
   return <ul>{ids.map((id) => {
     const page = known.find((one) => one.id === id), site = page?.url.replace(/^https?:\/\//i, "").replace(/\/.*$/s, ""), lit = chosen === `${pc.address}|${id}`;
     return <li key={id}><a href={linkTo(pc, id, BROWSER)} title={page?.url} aria-current={lit ? "page" : undefined} className={`${ROW} ${look} min-h-7 text-text`}>
