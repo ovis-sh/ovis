@@ -150,7 +150,7 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     expect(location.pathname).toBe("/next/pane/other/chat");
     expect(entries.slice(-2).map(({ url }) => new URL(url).pathname)).toEqual(["/next/pane/pay/chat", "/next/pane/other/chat"]);
 
-    // 8. Where Safari has the place twice after a link opened the same page again, a step leads to the place before it, and not to where it is already
+    // 9. Where Safari has the place twice after a link opened the same page again, a step leads to the place before it, and not to where it is already
     mode = "twice";
     entries.push({ key: "k13", url: "http://pc/next/pane/other/chat", state: { from: "/next/pane/pay/chat", over: 1 } }, { key: "k13", url: "http://pc/next/pane/other/chat", state: { from: "/next/pane/pay/chat", over: 1 } });
     at = entries.length - 1;
