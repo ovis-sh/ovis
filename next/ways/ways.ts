@@ -12334,10 +12334,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const words = page.locator(".composer").getByText("Opus 5.6").first(), fits = (): Promise<number> => page.evaluate<number>("fits");
     await see(words);
     await box(page).tap();
+    // a font that came since is measured once, with the first letter
+    await page.keyboard.type("L");
     let before = -1, same = 0;
     await until(async () => { const now = await fits(); same = now === before ? same + 1 : 0; before = now; return same >= 8; });
     ok(before > 0);
-    await page.keyboard.type("Look at it");
+    await page.keyboard.type("ook at it");
     equal(await box(page).inputValue(), "Look at it");
     equal(await fits(), before);
     // other words are measured, and the ground is theirs
