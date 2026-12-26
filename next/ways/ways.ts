@@ -11747,9 +11747,156 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(pc.preferences["theme"], "light");
   } },
 
+  "the settings lie over a chat or a terminal, which stays as it is, and every way out leads back to what opened them": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Turn line ${i} with enough words to take space.` }))));
+    await open("/next/pane/pay");
+    const log = page.locator("[role=log]"), settings = page.getByRole("dialog", { name: "Settings" }), path = (): string => new URL(page.url()).pathname, link = page.locator("a[href='/next/settings']");
+    await see(log.getByText("Turn line 119"));
+    await box(page).fill("half a message");
+    await log.evaluate((el) => { el.scrollTop = getComputedStyle(el).flexDirection === "column-reverse" ? -800 : 800; Object.assign(el, { kept: true }); });
+    // what stands above has its own height once it was in sight
+    await Bun.sleep(300);
+    const place = await leftBelow(log), stays = async (): Promise<void> => {
+      equal(await log.evaluate((el) => (el as unknown as { kept?: boolean }).kept), true, "the chat was made anew");
+      equal(Math.round(await leftBelow(log)), Math.round(place));
+      equal(await box(page).inputValue(), "half a message");
+    };
+    const opens = async (): Promise<void> => { await link.click(); await see(settings); await see(settings.getByRole("heading", { name: "Appearance", level: 1 })); };
+    await opens();
+    equal(path(), "/next/settings");
+    await stays();
+    // in the middle, as large as today's, over all of the page
+    await until(async () => (await settings.boundingBox())!.width === 1025);
+    const { x, y, width, height } = (await settings.boundingBox())!;
+    deepEqual([width, height, Math.abs(x + width / 2 - 650) <= 1, Math.abs(y + height / 2 - 450) <= 1], [1025, 800, true, true]);
+    // nobody gets under them, neither with Tab nor with a screen reader
+    equal(await log.evaluate((el) => el.closest("[inert]") !== null), true);
+    for (let i = 0; i < 40; i++) { await page.keyboard.press("Tab"); if (i % 5 === 0) equal(await settings.evaluate((el) => el.contains(el.ownerDocument.activeElement) || el.ownerDocument.activeElement!.matches("[data-base-ui-focus-guard]")), true); }
+    const outs: Record<string, () => Promise<unknown>> = { "the button": () => settings.getByRole("button", { name: "Close settings" }).click(), Escape: () => page.keyboard.press("Escape"), "a press beside them": () => page.mouse.click(8, 450), Back: () => page.goBack() };
+    for (const [name, out] of Object.entries(outs)) {
+      if (!await settings.count()) await opens();
+      await settings.getByRole("link", { name: "Chat" }).click();
+      await see(settings.getByRole("heading", { name: "Chat", level: 1 }));
+      await out();
+      await gone(settings);
+      equal(path(), "/next/pane/pay", name);
+      await stays();
+      await until(() => link.evaluate((link) => link === link.ownerDocument.activeElement));
+    }
+    // opened by its key, it goes back into the box
+    await box(page).focus();
+    await page.keyboard.press("Control+Shift+Comma");
+    await see(settings);
+    // what those keys do to the pane is not for now
+    await page.keyboard.press("Control+Shift+J");
+    await page.keyboard.press("Escape");
+    await gone(settings);
+    equal(path(), "/next/pane/pay");
+    await until(() => box(page).evaluate((field) => field === field.ownerDocument.activeElement));
+    await stays();
+
+    const terminal = pc.terminal("pay");
+    await open("/next/pane/pay/terminal");
+    const screen = page.locator("section.terminal").first();
+    await until(() => terminal.sizes.length > 0);
+    await Bun.sleep(500);
+    await screen.evaluate((el) => { Object.assign(el, { kept: true }); });
+    const before = [terminal.opened, terminal.sizes.join()];
+    await opens();
+    terminal.print("said meanwhile\r\n");
+    await until(async () => (await screen.textContent())!.includes("said meanwhile"));
+    await page.keyboard.press("Escape");
+    await gone(settings);
+    await Bun.sleep(300);
+    deepEqual([terminal.opened, terminal.sizes.join()], before);
+    equal(await screen.evaluate((el) => (el as unknown as { kept?: boolean }).kept), true);
+  } },
+
+  "Escape is first for a field somebody typed into and for an open menu in the settings": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await see(page.locator("[role=log]"));
+    await page.locator("a[href='/next/settings']").click();
+    const settings = page.getByRole("dialog", { name: "Settings" }), stays = async (): Promise<void> => { await Bun.sleep(200); equal(await settings.isVisible(), true); equal(new URL(page.url()).pathname.startsWith("/next/settings"), true); };
+    await settings.getByRole("combobox", { name: "Language" }).click();
+    await see(page.getByRole("option", { name: "English" }));
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("option", { name: "English" }));
+    await stays();
+    // a name half typed is given up, and not kept
+    const font = settings.getByRole("textbox", { name: "Chat font" });
+    await font.fill("Half a na");
+    await page.keyboard.press("Escape");
+    await stays();
+    equal(await font.inputValue(), "");
+    // what is kept with each letter stays, and the field is left
+    await settings.getByRole("link", { name: "Chat" }).click();
+    await settings.getByRole("switch", { name: "Show quick replies" }).click();
+    await settings.getByRole("textbox", { name: "Quick reply 1" }).fill("go on");
+    await page.keyboard.press("Escape");
+    await stays();
+    equal(await settings.getByRole("textbox", { name: "Quick reply 1" }).inputValue(), "go on");
+    await page.keyboard.press("Escape");
+    await gone(settings);
+    equal(new URL(page.url()).pathname, "/next/pane/pay");
+  } },
+
+  "the settings opened by their address lie over the list, and loaded again over what they were opened from": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const settings = page.getByRole("dialog", { name: "Settings" }), path = (): string => new URL(page.url()).pathname, close = settings.getByRole("button", { name: "Close settings" });
+    await open("/next/settings/terminal");
+    await see(settings.getByRole("heading", { name: "Terminal", level: 1 }));
+    await see(page.locator(".list"));
+    await page.keyboard.press("Escape");
+    await gone(settings);
+    // beside the list a wide window shows what was looked at last
+    await until(() => path().startsWith("/next/pane/"));
+    await open("/next/pane/export");
+    await see(page.locator("[role=log]"));
+    await page.locator("a[href='/next/settings']").click();
+    await settings.getByRole("link", { name: "About" }).click();
+    await see(settings.getByRole("heading", { name: "About", level: 1 }));
+    await page.reload();
+    await see(settings.getByRole("heading", { name: "About", level: 1 }));
+    await see(page.locator("[role=log]"));
+    await close.click();
+    await gone(settings);
+    equal(path(), "/next/pane/export");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open("/next/settings/chat");
+    await see(settings.getByRole("heading", { name: "Chat", level: 1 }));
+    await see(page.locator(".list"));
+    await settings.getByRole("link", { name: "Back to settings" }).click();
+    await see(settings.getByRole("heading", { name: "Settings", level: 1 }));
+    await close.click();
+    await gone(settings);
+    equal(path(), "/next/");
+  } },
+
+  "the settings stay where the pane under them ends, and lead to the one beside it": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const settings = page.getByRole("dialog", { name: "Settings" }), path = (): string => new URL(page.url()).pathname;
+    for (const [pane, out] of [["pay", () => page.keyboard.press("Escape")], ["retry", () => page.goBack()]] as const) {
+      await open(`/next/pane/${pane}`);
+      await see(page.locator("[role=log]"));
+      await page.locator("a[href='/next/settings']").click();
+      await see(settings.getByRole("heading", { name: "Appearance", level: 1 }));
+      pc.gone(`pane:${pane}`);
+      await Bun.sleep(500);
+      equal(path(), "/next/settings");
+      equal(await settings.evaluate((el) => el.contains(el.ownerDocument.activeElement)), true, "the pane that came took the keyboard");
+      await out();
+      await gone(settings);
+      ok(path().startsWith("/next/pane/") && path() !== `/next/pane/${pane}`, path());
+      // it can be used again
+      equal(await page.locator("main").evaluate((el) => el.closest("[inert], [aria-hidden=true]")), null);
+    }
+  } },
+
   "settings on a phone fill the screen without sideways scroll and retry when the chunk fails": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.lacks = /settings-screen-/;
+    pc.lacks = /settings-dialog-/;
     await open("/next/settings");
     const retry = page.getByRole("button", { name: "Try again" });
     await see(retry);
