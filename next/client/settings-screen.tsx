@@ -144,7 +144,7 @@ function AppearancePage({ w, own, watchOnly, phone, on }: { w: SettingsWords; ow
       {!phone && <StillRow of="peek" icon={MousePointer2} value={kept("sidebarPeek")} />}
       <StillRow of="background" icon={Layers} value={kept("sidebarBackgroundWorkspaces")} />
       <StillRow of="context" icon={Gauge} value={kept("ovis:sidebar-context")} />
-      <StillRow of="agentTree" icon={ListTree} value always />
+      <StillRow of="agentTree" icon={ListTree} value={tree} />
       {tree && <StillRow of="hideAgents" icon={ListTree} value={listless} />}
       {!listless && <StillRow of="listSwitch" icon={PanelTop} value={kept("ovis:sidebar-list-switch")} />}
       <StillRow of="foldHelpers" icon={FoldHorizontal} value always />
@@ -155,7 +155,7 @@ function AppearancePage({ w, own, watchOnly, phone, on }: { w: SettingsWords; ow
 }
 
 function ChatPage({ w, own, watchOnly, phone, beside }: { w: SettingsWords; own: PcView; watchOnly: boolean; phone: boolean; /** A file has room beside its pane. */ beside: boolean }) {
-  const o = w.old, { collapse, webLinks } = w.rows;
+  const o = w.old, { collapse, webLinks } = w.rows, narrow = useNarrow();
   const thinking = !chatSettings.thinking ? "hidden" : chatSettings.thoughtsOpen ? "expanded" : "folded", back = (name: string, usual: unknown, isOther: boolean) => isOther && (() => set(name, usual, own));
   const replies = Array.isArray(all["quickReplies"]) ? all["quickReplies"].filter((x): x is string => typeof x === "string") : [...DEFAULT_REPLIES];
   return <>
@@ -187,7 +187,7 @@ function ChatPage({ w, own, watchOnly, phone, beside }: { w: SettingsWords; own:
       <Card title={w.sections.files}>
         <SwitchRow icon={WrapText} label={w.chat.wrapCode} help={w.help.wrapCode} preview={<span className={`relative block h-7.5 w-22 overflow-hidden rounded-sm border border-hair bg-well px-1 py-0.5 text-2xs leading-tight ${settings.wraps ? "wrap-anywhere whitespace-pre-wrap" : "whitespace-pre"}`}><code className="font-mono">const total = items.reduce(sum, 0);</code></span>} usual={false} checked={settings.wraps} onChange={(v) => set("wrapCode", v, own)} />
         <StillRow of="editFiles" icon={FilePen} value always />
-        <StillRow of="reopenFile" icon={FileClock} value={beside || kept("reopenFileOnReturn")} always={beside} />
+        <StillRow of="reopenFile" icon={FileClock} value={!narrow || kept("reopenFileOnReturn")} always={!narrow} />
         {SERVED && !/\bOvisMac\//.test(navigator.userAgent) && <StillRow of="reuseTab" icon={ExternalLink} value={kept("ovis:reuse-external-link-tab")} state={o.reuseNote} />}
       </Card>
     </Fold>
