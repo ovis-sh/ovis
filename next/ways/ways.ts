@@ -6177,16 +6177,21 @@ export const WAYS: Ways = {
       await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
       await until(async () => Math.abs(await offsetOf()) <= 6).catch(async () => { throw new Error(`Point 15 stood at ${await offsetOf()} px, ${width} px wide`); });
     }
-    // a busy browser tells of one some pictures after the other
-    for (const first of ["height", "width"] as const) for (const [width, height] of [[600, 390], [390, 844]] as const) {
-      await page.evaluate(async ({ first, ...sizes }) => {
-        for (const one of [first, first === "height" ? "width" : "height"] as const) {
-          document.getElementById("root")!.style[one] = `${sizes[one]}px`;
-          for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame);
-        }
-      }, { first, width, height });
-      await until(async () => Math.abs(await offsetOf()) <= 6).catch(async () => { throw new Error(`Point 15 stood at ${await offsetOf()} px, ${width} px wide, the ${first} first`); });
-    }
+    /** One some pictures after the other, as a busy browser tells of them. */
+    const gets = (...sizes: ["width" | "height", number][]): Promise<void> => page.evaluate(async (sizes) => {
+      for (const [one, size] of sizes) {
+        document.getElementById("root")!.style[one] = `${size}px`;
+        for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame);
+      }
+    }, sizes);
+    const stays = (after: string): Promise<void> => until(async () => Math.abs(await offsetOf()) <= 6).catch(async () => { throw new Error(`Point 15 stood at ${await offsetOf()} px after ${after}`); });
+    for (const [width, height] of [[600, 390], [390, 844]] as const) { await gets(["height", height], ["width", width]); await stays(`a height of ${height} and then a width of ${width}`); }
+    for (const [width, height] of [[600, 390], [390, 844]] as const) { await gets(["width", width], ["height", height]); await stays(`a width of ${width} and then a height of ${height}`); }
+    // a keyboard that comes right after that is no part of it, and goes again
+    await gets(["height", 544]);
+    await Bun.sleep(1_200);
+    await gets(["height", 844]);
+    await stays("a keyboard");
   } },
 
   "a phone turned while the code block being read still grows keeps its lines at the upper edge": { async walk({ page, pc, open }) {
