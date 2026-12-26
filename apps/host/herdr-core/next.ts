@@ -5,6 +5,7 @@ import { herdr } from "../../../next/server/herdr.ts";
 import { createNext, type Host, type Next } from "../../../next/server/index.ts";
 import type { Runtime } from "../../../next/server/runtime.ts";
 import { herdrSocketPath } from "../herdr/client.ts";
+import { leaveOut } from "../herdr/left-out.ts";
 import { dialAddress } from "../herdr/runtime-select.ts";
 import { stateDirNames } from "../platform/update-state.ts";
 import { coreSocketPath, hcMachine, openingEnv, runtime } from "./runtime.ts";
@@ -20,6 +21,7 @@ export function nextOvis(stateDir: string, { lost, ...given }: Omit<Host, "kept"
   const now = (pane: string): string => own.own?.(pane) ?? pane, { counts, stopped } = host;
   // it needs a named pipe, which Windows has otherwise
   const collie = process.env["OVIS_COLLIE"] === "1" && process.platform !== "win32" ? new Collie(own, join(stateDir, "collie")) : null;
+  if (collie) leaveOut(collie.runsIn);
   return createNext(collie?.runtime ?? own, stateDir, { ...host, muted: (pane, pc) => (pc === undefined && collie?.isQuiet(pane)) || host.muted(pc === undefined ? now(pane) : pane, pc), finish: (pane) => host.finish(now(pane)), typed: (pane) => host.typed(now(pane)), seen: (pane) => host.seen(now(pane)), ...host.starter && { starter: (pane) => { const by = host.starter?.(now(pane)); return by === undefined || !own.told ? by : own.told(by); } }, ...host.page && { page: (pane) => host.page?.(now(pane)) }, ...counts && { counts: { ...counts, answering: (pane) => counts.answering(now(pane)) } }, ...stopped && { stopped: stoppedAs(stopped, own) } }, collie?.chats, collie?.questions, undefined, collie);
 }
 
