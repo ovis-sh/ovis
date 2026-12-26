@@ -29,11 +29,7 @@ const PAUSED_RETRY_MAX_MS = 5 * 60_000;
  * the browser may drop the request sent on the way out, and the change would be lost (#2374).
  */
 const CARRIED_KEY = "ovis:preferences-unsent";
-interface Carried { revision: number; settings: Shared; /** The groups as they were before they were changed here, and when the page went. */ groups?: { from: Shared; at: number } }
-/** Everybody's agent groups, with what each is while nobody has any: they never go out without the revision they were made from. */
-const NO_GROUPS = { agentGroupNames: [], agentGroupOf: {} } satisfies Shared;
-/** A reload, and not a tab that is opened again later: by then others may have taken back what was changed here. */
-const CARRIED_GROUPS_MS = 60_000;
+interface Carried { revision: number; settings: Shared }
 
 function takeCarried(): Carried | null {
   try {
@@ -331,12 +327,9 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
     carried.current = null;
     // a change the page before this one sent on its way out, where the server holds nothing newer than that page
     // knew: the request may have been lost, so each value still here as it went is this page's edit and goes again
-    if (before && !loadedRef.current) {
+    if (before && !loadedRef.current && remote.revision <= before.revision) {
       for (const [key, value] of Object.entries(before.settings)) {
-        if (!same(local.settings[key as SharedSettingKey], value)) continue;
-        if (remote.revision <= before.revision) delete base.current.settings[key as SharedSettingKey];
-        // the groups are laid over what somebody saved since, one at a time
-        else if (before.groups !== undefined && key in before.groups.from && Date.now() - before.groups.at < CARRIED_GROUPS_MS) Object.assign(base.current.settings, { [key]: before.groups.from[key as SharedSettingKey] });
+        if (same(local.settings[key as SharedSettingKey], value)) delete base.current.settings[key as SharedSettingKey];
       }
     }
     revision.current = remote.revision;
@@ -450,11 +443,6 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
     else setAttempt((count) => count + 1);
   }, []);
 
-  const carryUnsent = useCallback(({ settings }: PreferencesChange): void => {
-    const { agentGroupNames, agentGroupOf } = { ...NO_GROUPS, ...base.current.settings };
-    carry({ revision: revision.current, settings, groups: { from: { agentGroupNames, agentGroupOf }, at: Date.now() } });
-  }, []);
-
   const sendNow = useCallback((keepalive: boolean): void => {
     // what is unsent when it goes, not when this wait began: a document or an edit since then counts, drawn or not
     const body = preferencesChange(base.current, here());
@@ -497,8 +485,6 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
         // A conflict did not accept our write. Rebase against the old baseline, not the sent list.
         absorb(takeArrived ? arrived : error.current, restart);
         if (rest()) return;
-        const left = keepalive ? preferencesChange(base.current, here()) : null;
-        if (left !== null) carryUnsent(left);
         if (++conflicts.current <= MAX_CONFLICT_RETRIES) {
           userRetry.current ||= manual;
           setAttempt((count) => count + 1);
@@ -536,7 +522,7 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
         } else if (live.current && !streamLostRef.current && !streamClosed.current && !awaitingDocumentRef.current) retryTimer.current = window.setTimeout(() => setAttempt((count) => count + 1), RETRY_MS);
       }
     });
-  }, [absorb, carryUnsent, here, rest, setPausedState, settled, standDown]);
+  }, [absorb, here, rest, setPausedState, settled, standDown]);
 
   // against this tab's settings as of now, not the ones this render draws: the baseline beside them is as of now too
   const change = loaded ? preferencesChange(base.current, { settings: own(), pins, muted, tabLabels }) : null;
@@ -560,29 +546,25 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
     // one: what is unsent goes now, in a request that outlives the page. Kept attached while sync is active so
     // an edit made just before pagehide/visibilitychange (before React renders) still flushes and carries. While
     // a change is on its way (its request may not outlive the page), what is unsent goes beside it without a
-    // precondition: the first write can have advanced the revision while its answer is still on the way. But the
-    // groups never go without one: where the first write was taken the page after this one lays them over what it
-    // reads, and where the page stays its next save does.
+    // precondition: the first write can have advanced the revision while its answer is still on the way.
     const leaving = (event: Event): void => {
       if (event.type === "visibilitychange" && document.visibilityState !== "hidden") return;
       if (!loadedRef.current || off.current || readOnly.current || pausedRef.current) return;
       // what is unsent as the page goes: an edit since the last render may not be drawn yet
       const unsent = preferencesChange(base.current, here());
       if (unsent === null) return;
-      carryUnsent(unsent);
       if (inFlight.current !== null) {
         const going = JSON.stringify(unsent);
         if (outlives.current === going) return;
         outlives.current = going;
-        const part = (ofGroups: boolean): Shared => Object.fromEntries(Object.entries(unsent.settings).filter(([key]) => key in NO_GROUPS === ofGroups));
-        const groups = { settings: part(true) }, rest = { ...unsent, settings: part(false) };
-        if (Object.keys(groups.settings).length > 0) savePreferences(withExpectedRevision(groups, revision.current), true).catch(() => undefined);
-        if (Object.keys(rest.settings).length > 0 || Object.keys(rest).length > 1) savePreferences(rest, true).catch(() => undefined);
+        carry({ revision: revision.current, settings: unsent.settings });
+        savePreferences(unsent, true).catch(() => undefined);
         return;
       }
       if ((streamLostRef.current || awaitingDocumentRef.current || (streamClosed.current && refused.current !== null)) && !userRetry.current) return;
       window.clearTimeout(sendTimer.current);
       window.clearTimeout(retryTimer.current);
+      carry({ revision: revision.current, settings: unsent.settings });
       sendNow(true);
     };
     window.addEventListener("pagehide", leaving);
@@ -591,7 +573,7 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
       window.removeEventListener("pagehide", leaving);
       document.removeEventListener("visibilitychange", leaving);
     };
-  }, [carryUnsent, enabled, here, sendNow]);
+  }, [enabled, here, sendNow]);
   useEffect(() => {
     if (!enabled || !loaded || off.current || readOnly.current || paused || pending === null) return;
     if (inFlight.current !== null) return;
