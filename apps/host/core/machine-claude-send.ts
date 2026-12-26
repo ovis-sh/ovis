@@ -1,7 +1,7 @@
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import type { ClientMessage } from "../../../packages/protocol/protocol.ts";
 import { canQueueText } from "../../../packages/protocol/submit.ts";
-import { AGENT_INPUT_DRAFT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
+import { AGENT_INPUT_DRAFT_MESSAGE, MACHINE_SWITCHED_MESSAGE, MACHINE_UNCONFIRMED_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
 import { claudeInputDraft } from "../agents/claude/claude-input.ts";
 import { claudeGeneration, machineClaudeNow, onMachineClaude } from "../agents/claude/claude-selection.ts";
@@ -18,8 +18,13 @@ export const MACHINE_HOLD_MESSAGE = "Ovis cannot keep a message for later for Cl
 export const MACHINE_COMMAND_MESSAGE = "Claude is working, and Ovis cannot keep a command for later on another PC. Send it when Claude is done.";
 const MACHINE_SILENT_MESSAGE = "The other PC did not say which conversation is open in this terminal; nothing was typed. Send it again.";
 const MACHINE_BOX_MESSAGE = "Claude Code shows no input box in the terminal, as under a menu or a question. Close it there, then send.";
-const UNCONFIRMED_MESSAGE = "Delivery to the other PC could not be confirmed. Check the terminal before sending again.";
-const SWITCHED_MESSAGE = "The terminal switched to another conversation while this was sent. Check the terminal before sending again.";
+/** Claude's commands that change the conversation in the terminal themselves. */
+const SWITCHES = /^\s*\/(?:clear|new|reset|resume|continue|branch|fork)(?:\s|$)/u;
+/**
+ * An answer that took longer than this (a send over ssh takes some 0.5 s) may be to a send hc held for somebody typing
+ * there, who may have opened a menu since the box was read. hc does not tell: it calls a send that a menu took `started`.
+ */
+const HELD_MS = 1_500;
 
 type Submit = Extract<ClientMessage, { type: "submit" }>;
 
@@ -31,7 +36,7 @@ const plain = (message: Submit): boolean => message.typed !== true && message.re
 async function boxTaken(paneId: string): Promise<HerdrError | null> {
   const colors = (await paneRead({ paneId, source: "visible", format: "ansi" })).text;
   const screen = Bun.stripANSI(colors), box = claudeBox(screen, colors, undefined);
-  if (box === "none" || box === "waits") return new HerdrError("agent_blocked", MACHINE_BOX_MESSAGE);
+  if (box === "none" || box === "waits") return new HerdrError("agent_not_ready", MACHINE_BOX_MESSAGE);
   return box === "empty" || !claudeInputDraft(screen, colors) ? null : new HerdrError("input_draft", AGENT_INPUT_DRAFT_MESSAGE);
 }
 
@@ -71,28 +76,29 @@ export async function sendToMachineClaude(message: Submit, text: string, send: S
     if (now === null) return null;
     return target !== undefined ? sessionBinding(now, send.lifetime()) === target : send.arrived !== undefined && claudeGeneration(paneId) === send.arrived;
   };
-  let refused: unknown, wrote = false;
-  const guard = (): boolean => { try { mayType(); return wrote = true; } catch (error) { refused = error; return false; } };
+  let refused: unknown, wroteAt: number | null = null;
+  const guard = (): boolean => { try { mayType(); wroteAt = performance.now(); return true; } catch (error) { refused = error; return false; } };
   const confirm = async (): Promise<boolean> => {
     const [conversation, taken] = await Promise.all([same(), boxTaken(paneId).catch(() => new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE))]);
     refused = conversation === null ? new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE)
       : conversation ? taken : targetChanged("machine-claude-changed");
     return refused === null;
   };
+  const unsure = (why: string): HerdrError => { send.uncertain(); return new HerdrError("submit_changed", why); };
   const sentAt = Date.now();
   try { await inputController.promptAgent(send.writer(), paneId, closeMention(closeBackslash("claude", text)), guard, confirm); }
   catch (error) {
     if (refused) throw refused;
     // a send dropped after a wait (input_draft) is answered by the core here, while the machine may still type it (hc 0.1.23)
-    if (!wrote || (refusedFirstWrite(error) && (error as HerdrError).code !== "input_draft")) throw error;
-    send.uncertain();
-    throw new HerdrError("submit_changed", UNCONFIRMED_MESSAGE);
+    if (wroteAt === null || (refusedFirstWrite(error) && (error as HerdrError).code !== "input_draft")) throw error;
+    // the call ended before it left here; hc's own `cancelled` comes as input_draft
+    if (error instanceof HerdrError && error.code === "cancelled") throw new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE);
+    throw unsure(MACHINE_UNCONFIRMED_MESSAGE);
   }
+  const held = wroteAt === null || performance.now() - wroteAt > HELD_MS;
   noteSubmitted(paneId, text, command, sentAt);
-  // hc can hold a send for somebody typing there, who may have changed the conversation; a command may change it itself
-  if (canQueueText("claude", text) && await same() !== true) {
-    send.uncertain();
-    throw new HerdrError("submit_changed", SWITCHED_MESSAGE);
-  }
+  const still = SWITCHES.test(text) || await same();
+  if (!still) throw unsure(still === null ? MACHINE_UNCONFIRMED_MESSAGE : MACHINE_SWITCHED_MESSAGE);
+  if (held) throw unsure(MACHINE_UNCONFIRMED_MESSAGE);
   return true;
 }

@@ -10,6 +10,10 @@ export const NO_AGENT_MESSAGE = "No agent is in front of this pane now; nothing 
 /** The bridge's `agent_not_ready` message on a first message whose agent did not come up in time (apps/host/core/claude-start.ts). */
 export const AGENT_NOT_STARTED_MESSAGE = "The agent has not finished starting; check it in the terminal, then send this message";
 
+/** The bridge's `submit_changed` messages on a send to a Claude Code on another machine of the core that may have been typed (apps/host/core/machine-claude-send.ts). */
+export const MACHINE_UNCONFIRMED_MESSAGE = "Delivery to the other PC could not be confirmed. Check the terminal before sending again.";
+export const MACHINE_SWITCHED_MESSAGE = "The terminal switched to another conversation while this was sent. Check the terminal before sending again.";
+
 /** The fallback paste finished, but the bridge deliberately did not send its separate Enter. */
 export const FALLBACK_ENTER_WITHHELD_MESSAGE = "The message was pasted, but the terminal menu could not be ruled out before Enter. Check the terminal before sending again.";
 

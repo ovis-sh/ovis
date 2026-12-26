@@ -7,7 +7,7 @@ import { isAgentAtRest } from "../../../packages/protocol/agent-status.ts";
 import { MAX_FIRST_MESSAGE_CHARS, hasNoControlCharacters } from "../../../packages/protocol/launch-rules.ts";
 import { HcError, HcReplyError } from "../../../packages/hc/connection.ts";
 import type { Terminal } from "../../../packages/hc/hc-api.generated.ts";
-import { coreConnection } from "../herdr-core/runtime.ts";
+import { coreConnection, hcMachine } from "../herdr-core/runtime.ts";
 import { ovisWriter, type Writer, admitted, inputController } from "../terminal/input-ledger.ts";
 import type { CommandRefusal, CommandRefusalCode } from "../agents/common/model-control.ts";
 
@@ -132,8 +132,10 @@ export function typeTerminalCommand(pane: string, harness: string, text: string,
       });
     } catch (error) {
       if (late) return late;
-      // only the core's own refusal, or a line that never left here, says that nothing was typed
-      if (went && !(error instanceof HcReplyError)) return refusal("unconfirmed", "The core did not confirm the command. Check the agent's terminal.");
+      // only the core's own refusal, or a line that never left here, says that nothing was typed. For another machine the
+      // core here also answers for a link that ended, whatever was typed there
+      const refused = error instanceof HcReplyError && (hcMachine() === null || (error.kind !== "unavailable" && error.kind !== "cancelled"));
+      if (went && !refused) return refusal("unconfirmed", "The core did not confirm the command. Check the agent's terminal.");
       return error instanceof Error && /is blocked/.test(error.message)
         ? refusal("waiting_human", "A person must answer the agent first.")
         : refusal("unavailable", "The command could not be typed. Check the agent's terminal.");

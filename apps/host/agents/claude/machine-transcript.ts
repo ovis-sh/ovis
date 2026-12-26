@@ -110,6 +110,7 @@ export class MachineTranscripts {
   private cleared: Promise<void> | null = null;
   /** One write at a time: two terminals can show one session, whose copy is one file. */
   private writing: Promise<unknown> = Promise.resolve();
+  private closed = false;
   constructor(private readonly home: string) {}
 
   /** The copy of the transcript of the Claude in front of terminal `terminal`, brought up to date. */
@@ -138,6 +139,7 @@ export class MachineTranscripts {
 
   /** Writes what was read to the copy. False: it does not go on from the copy there is, which is then read afresh. */
   private async keep(terminal: string, copy: Copy | undefined, path: string, file: NonNullable<Part["file"]>): Promise<boolean> {
+    if (this.closed) throw new ConversationUnavailable("transcript_missing");
     let { bytes } = file;
     this.copies.delete(terminal);
     if (copy !== undefined && copy.path === path && copy.identity === file.identity && file.from === copy.length - copy.end.byteLength
@@ -157,17 +159,22 @@ export class MachineTranscripts {
     return true;
   }
 
-  /** Removes every copy: none outlives the server that made it. */
-  clear(): Promise<void> {
-    this.copies.clear();
-    return rm(join(this.home, ".claude", "projects"), { recursive: true, force: true });
+  /** Removes every copy, once a write under way is done: none outlives the server that made it. `last`: nothing is written after it. */
+  clear(last = false): Promise<void> {
+    this.closed ||= last;
+    const cleared = this.writing.catch(() => {}).then(() => {
+      this.copies.clear();
+      return rm(join(this.home, ".claude", "projects"), { recursive: true, force: true });
+    });
+    this.writing = cleared;
+    return cleared;
   }
 }
 
 let transcripts: MachineTranscripts | null = null;
 
 /** Removes the copies of this server and of an earlier one that was killed. */
-export const clearMachineTranscripts = (): Promise<void> => (transcripts ??= new MachineTranscripts(userHome())).clear();
+export const clearMachineTranscripts = (last = false): Promise<void> => (transcripts ??= new MachineTranscripts(userHome())).clear(last);
 
 /** The transcript of the Claude in terminal `terminal` of the machine this server shows (hcMachine), as a file here. */
 export function machineClaudeTranscript(terminal: string): Promise<string> {

@@ -15,7 +15,7 @@ import { knownStatus, STATUS_WORD } from "./status.ts";
 import { t, type Vars } from "./i18n.ts";
 import type { ActiveTrigger } from "./mentions.ts";
 import { bracketTextForPaste, withoutPasteMarkers } from "../../../../packages/terminal/terminalInput/clipboard.ts";
-import { AGENT_INPUT_DRAFT_MESSAGE, AGENT_NOT_STARTED_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, GROK_QUEUED_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, grokQueuedAhead, NO_AGENT_MESSAGE, submitNotTyped } from "../../../../packages/protocol/submit-outcome.ts";
+import { AGENT_INPUT_DRAFT_MESSAGE, AGENT_NOT_STARTED_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, GROK_QUEUED_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, MACHINE_SWITCHED_MESSAGE, MACHINE_UNCONFIRMED_MESSAGE, grokQueuedAhead, NO_AGENT_MESSAGE, submitNotTyped } from "../../../../packages/protocol/submit-outcome.ts";
 export { submitNotTyped } from "../../../../packages/protocol/submit-outcome.ts";
 
 /** This cap keeps one composer message inside a single WS frame. */
@@ -176,7 +176,7 @@ export function submitNote(code: string, message: string, agent?: string | null)
   if (code === "session_target_unsupported") return t("This PC can't send to the selected conversation. Your draft stayed here. Use the terminal.");
   if (code === "pending_target_changed") return t("Not sent: the pane's terminal or agent session changed. Review the message before sending it again.");
   if (code === "typed_while_waiting") return t("Not sent: something was typed in the terminal while {agent} was starting. Check its input line there, then send this message.", { agent: startingName(agent) });
-  if (code === "disconnected" || code === "timeout" || (code === "submit_changed" && (agent === "codex" || message === GROK_SEND_UNCONFIRMED_MESSAGE))) {
+  if (code === "disconnected" || code === "timeout" || (code === "submit_changed" && (agent === "codex" || message === GROK_SEND_UNCONFIRMED_MESSAGE || message === MACHINE_UNCONFIRMED_MESSAGE || message === MACHINE_SWITCHED_MESSAGE))) {
     return t("Not confirmed: the pane did not confirm this message. Check the terminal before sending it again.");
   }
   return t("Not sent: {message}", { message });

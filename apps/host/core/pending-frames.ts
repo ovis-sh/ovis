@@ -23,6 +23,7 @@ import { codexChatOn } from "../panes/codex-chat-shown.ts";
 import type { PendingInputs, FirstMessageAsk, PendingIdentity } from "../panes/pending-input.ts";
 import { canQueueText, isQueueAgent } from "../../../packages/protocol/submit.ts";
 import { submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
+import { hcMachine } from "../herdr-core/runtime.ts";
 import { sendToMachineClaude } from "./machine-claude-send.ts";
 import { adoptHeldPiPin, piBoundTo, submittedPi } from "./pi-target.ts";
 import type { PendingRequestBook } from "../panes/pending-requests.ts";
@@ -519,6 +520,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           };
           if (waitsForOmp()) return queueForOmp();
           const goesAt = new Date().toISOString();
+          if (way?.left && hcMachine() !== null) throw new HerdrError("pending_lease_lost", "This message's page left the pane while it waited its turn; nothing was typed");
           if (await toMachineClaude(framed.text, arrived)) { sendingAt = goesAt; return; }
           if (message.typed === true && ompStarts.has(message.pane_id)) linesTyped.set(message.pane_id, (linesTyped.get(message.pane_id) ?? 0) + 1);
           const current = message.typed === true ? null : await currentIdentity(message.pane_id, null, null, originalPi);

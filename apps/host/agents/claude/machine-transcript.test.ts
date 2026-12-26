@@ -146,6 +146,15 @@ describe("Claude Code's transcript on another machine of herdr-core (#4994)", ()
     expect(readFileSync(await transcripts.read(hc, "t1"), "utf8")).toBe("1\n2\n3\n");
   });
 
+  it("keeps no copy that a read under way would write after the last clearing", async () => {
+    record(SESSION);
+    writeFileSync(join(project(), `${SESSION}.jsonl`), "1\n");
+    const reading = read().catch((error: unknown) => error);
+    await transcripts.clear(true);
+    expect(await reading).toBeInstanceOf(ConversationUnavailable);
+    expect(existsSync(join(here, ".claude", "projects"))).toBe(false);
+  });
+
   it.skipIf(process.getuid?.() === 0)("starts afresh after this PC refused a write", async () => {
     record(SESSION);
     const file = join(project(), `${SESSION}.jsonl`);

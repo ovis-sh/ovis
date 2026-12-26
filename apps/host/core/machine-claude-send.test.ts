@@ -90,7 +90,7 @@ it("leaves every other message, and every Claude of this PC, to the path it had"
 
 it("types nothing into a menu, a draft or a screen it cannot read", async () => {
   const bound = await target();
-  for (screen of MENUS) expect(await send({ expected_target: bound })).toBe("agent_blocked");
+  for (screen of MENUS) expect(await send({ expected_target: bound })).toBe("agent_not_ready");
   screen = box("half a thought");
   expect(await send({ expected_target: bound })).toBe("input_draft");
   const read = spyOn(herdr, "paneRead").mockImplementation(async () => { throw new Error("no answer"); });
@@ -148,4 +148,27 @@ it("closes a trailing backslash and a file mention, which would keep Enter from 
   await send({ expected_target: bound, text: "C:\\dir\\" });
   await send({ expected_target: bound, text: "see @src/a.ts" });
   expect(typed).toEqual(["C:\\dir\\ ", "see @src/a.ts "]);
+});
+
+it("is unsure of a message hc held, as a menu opened there meanwhile may have taken it", async () => {
+  const bound = await target(), now = spyOn(performance, "now");
+  restore.push(() => now.mockRestore());
+  now.mockReturnValue(1_000);
+  afterwards = () => { now.mockReturnValue(4_000); };
+  expect(await send({ expected_target: bound })).toBe("submit_changed");
+  expect(unsure).toBe(1);
+});
+
+it("looks for a changed conversation after any command but those that change it", async () => {
+  const bound = await target();
+  afterwards = () => { session = "two"; };
+  expect(await send({ expected_target: bound, text: "/deploy prod" })).toBe("submit_changed");
+  expect(unsure).toBe(1);
+});
+
+it("says that nothing was typed where the call never left this PC", async () => {
+  const bound = await target();
+  afterwards = () => { throw new HerdrError("cancelled", "gave up"); };
+  expect(await send({ expected_target: bound })).toBe("agent_not_ready");
+  expect(unsure).toBe(0);
 });
