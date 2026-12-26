@@ -200,6 +200,33 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     equal(await page.getByText("Old phone").count(), 0);
   } },
 
+  "devices that were all revoked are not told as paired anew by a check from before": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.authVia = "token";
+    pc.dev.tokenConfigured = true;
+    pc.dev.devices = [{ id: "0000000000000002", label: "Old phone", role: "drive", created_at: "2026-12-21T00:00:00Z", last_seen_at: new Date().toISOString(), current: false, via_relay: true }];
+    await open("/next/settings/environments");
+    await see(page.getByText("Old phone"));
+    const check = Promise.withResolvers<void>(), list = Promise.withResolvers<void>();
+    pc.dev.checkTakes = check.promise;
+    pc.dev.listTakes = list.promise;
+    const checked = page.waitForResponse((answer) => answer.url().endsWith("/api/devices?check=1"));
+    await page.getByRole("button", { name: "Check now" }).click();
+    await until(() => pc.dev.deviceChecks === 1);
+    await page.getByText("More settings").click();
+    await page.getByRole("button", { name: "Revoke all" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Revoke all" }).click();
+    await see(page.getByText("Every paired device was revoked."));
+    // the check comes first, and only then the list as it is now, with one that the account lets in
+    pc.dev.devices = [{ id: "0000000000000003", label: "Account phone", role: "drive", created_at: "2026-12-22T00:00:00Z", last_seen_at: new Date().toISOString(), current: false, through_account: true }];
+    check.resolve();
+    await (await checked).finished();
+    list.resolve();
+    await see(page.getByText("Account phone"));
+    equal(await page.getByText("Old phone").count(), 0);
+    await see(page.getByText("Every paired device was revoked."));
+  } },
+
   "settings devices handle refusals with retry, watch-only mode, and an away PC": { ...DESKTOP, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     pc.dev.authVia = "device";

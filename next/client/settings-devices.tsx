@@ -240,6 +240,8 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
         const r = await fetch(`${own.address}/api/devices/revoke-all`, { method: "POST", headers: MUTATE_HEADERS, body: "{}" });
         if (!r.ok) return fail((await readError(r, dw.devices.revokeAllFailed)).message);
         setConfirm(null); setRevokedAllNote(true); setPairedNote(null); knownIds.current = new Set(); setDevices([]);
+        // nothing that was asked for before tells who is let in now
+        asked.current.shown = ++asked.current.begun;
         await lookAgain(auth?.via === "device" || auth?.via === "relay");
       } else if (confirm.kind === "signOut") {
         const r = await without(() => fetch(`${own.address}/api/auth`, { method: "DELETE" }));
