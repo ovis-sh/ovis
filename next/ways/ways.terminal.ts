@@ -3121,6 +3121,38 @@ export const TERMINAL_WAYS: Ways = {
     equal(new URL(page.url()).pathname, TERMINAL);
     equal(terminal.typed, "");
   } },
+  "the rows of a phone's open menu stay where they are as others come, also where it is higher than the screen": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), menu = page.getByRole("dialog", { name: "More" }), late = menu.getByRole("button", { name: "Original width" });
+    terminal.print("$ here");
+    for (const height of [844, 400]) {
+      await page.setViewportSize({ width: 390, height });
+      // the rows for its size are there once the terminal has told that
+      terminal.late = true;
+      const { opened } = terminal;
+      await open(TERMINAL);
+      await until(() => terminal.opened === opened + 1);
+      await tap(page.getByRole("button", { name: "More" }));
+      const rows = (): Promise<Record<string, number>> => menu.locator("button, a").evaluateAll((all) => Object.fromEntries(all.map((one) => [one.textContent, Math.round(one.getBoundingClientRect().top)])));
+      await see(menu.getByRole("button", { name: "Find in terminal" }));
+      await see(menu.getByText("Copy link"));
+      const before = await until(async () => { const one = await rows(); await Bun.sleep(100); return JSON.stringify(one) === JSON.stringify(await rows()); }).then(rows);
+      equal(await late.count(), 0);
+      terminal.redraw();
+      await late.waitFor({ state: "attached" });
+      const after = await rows();
+      deepEqual(Object.fromEntries(Object.keys(before).map((name) => [name, after[name]])), before, `${height} px high`);
+      // and the next time all stand where they always do
+      await page.goBack();
+      await gone(menu);
+      await tap(page.getByRole("button", { name: "More" }));
+      await see(menu.getByText("Copy link"));
+      const all = Object.keys(await rows());
+      ok(all.indexOf("Original width") > 0, all.join());
+      await page.goBack();
+      await gone(menu);
+    }
+  } },
+
   "a press on a row of a phone's menu is for that row, though others come in the middle of it": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), more = page.getByRole("button", { name: "More" }), search = page.getByRole("search");
     terminal.print("$ here");
