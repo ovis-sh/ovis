@@ -281,9 +281,10 @@ that takes the control's key in the `x-ovis-browser-key` header, for Playwright'
 `chromium.connectOverCDP(url, { headers })` and other tools that speak it (`driver.cdp` in the SDK, with the header
 filled in). The tool sees one browser that holds that one page: its cookie reads are refused and the cookies requests
 carry are left out of the network events it hears (a script it runs in the page still sees what `document.cookie`
-shows), it sends no file, opens no other page and keeps the page's 1280x800 view. While the person holds the page every
-command fails with `browser_control_paused`, reads too, and no event comes. The connection closes once the page is the
-agent's again, and the tool connects anew; it also closes when the control ends.
+shows), it sends no file, opens no other page and does not size this one: it is 1280x800, or as large as the window that
+shows it to the person. While the person holds the page every command fails with `browser_control_paused`, reads too, and
+no event comes. The connection closes once the page is the agent's again, and the tool connects anew; it also closes when
+the control ends.
 
 The ovis-workspace skill's [browser guide](../skills/ovis-workspace/references/browser.md) walks an agent through it, refusals included.
 Ovis installs that skill for the agents on its PC and keeps it current with the running version

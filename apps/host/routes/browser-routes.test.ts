@@ -12,7 +12,7 @@ import { startCoreWire } from "../herdr-core/core-wire.ts";
 import { withTestServer } from "../server-test-helpers.ts";
 import { BrowserControls } from "../services/browser/browser-control.ts";
 import type { ControlledPage } from "../services/browser/headless-page.ts";
-import { fakeWire } from "../services/browser/page-wire.test-helpers.ts";
+import { fakePage } from "../services/browser/page-wire.test-helpers.ts";
 import { handleRequest, type ServerContext } from "./dispatch.ts";
 
 interface Served {
@@ -214,13 +214,7 @@ const code = ({ status, body }: Answer): string => `${status} ${(body["error"] a
 it("drives a panel's page for the agent of its tab with the key alone, gives it to the person on their input, and ends it with the panel", () =>
   served(async ({ origin, token, context, sdk }) => {
     const sent: string[] = [];
-    const page = (): ControlledPage => ({
-      targetId: "target-1", wire: fakeWire("target-1").wire, url: () => PAGE, title: () => "App",
-      navigate: async () => undefined, evaluate: async () => ({ url: PAGE, title: "App", text: "", cut: false, elements: [] }),
-      click: async (x, y) => { sent.push(`click ${x},${y}`); }, type: async (text) => { sent.push(`type ${text}`); },
-      press: async (key) => { sent.push(`press ${key}`); }, scroll: async (dx, dy) => { sent.push(`scroll ${dx},${dy}`); },
-      screenshot: async () => "", close: () => { sent.push("closed"); },
-    });
+    const page = (): ControlledPage => fakePage(PAGE, (line) => sent.push(line), { view: () => undefined, navigate: async () => undefined });
     const { browserPanels, core } = context.services;
     const controls = new BrowserControls({ panels: browserPanels!, machines: () => core.machines!.list(), localSnapshot: core.passiveSnapshot, openPage: async () => page() });
     const asked: ServerContext = { ...context, requestIP: () => ({ address: "127.0.0.1" }), services: { ...context.services, browserControls: controls } };
@@ -311,12 +305,7 @@ const click = { method: "POST", body: { input: { kind: "click", x: 1, y: 1 } } }
 async function controlled({ origin, token, context, sdk }: Served) {
   const navigated: string[] = [];
   let frame: ((shown: ControlFrame) => void) | null = null;
-  const page = (): ControlledPage => ({
-    targetId: "target-1", wire: fakeWire("target-1").wire, url: () => PAGE, title: () => "App",
-    navigate: async (to) => { navigated.push(to); }, evaluate: async () => ({ url: PAGE, title: "App", text: "", cut: false, elements: [] }),
-    click: async () => undefined, type: async () => undefined, press: async () => undefined, scroll: async () => undefined,
-    screenshot: async () => "", close: () => undefined,
-  });
+  const page = (): ControlledPage => fakePage(PAGE, () => undefined, { navigate: async (to) => { navigated.push(to); } });
   const { browserPanels, core } = context.services;
   const controls = new BrowserControls({ panels: browserPanels!, machines: () => core.machines!.list(), localSnapshot: core.passiveSnapshot,
     openPage: async ({ onFrame }) => { frame = onFrame; return page(); } });

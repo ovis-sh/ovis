@@ -56,6 +56,8 @@ export interface OpenPanel {
   placement?: BrowserPanelPlacement | undefined;
   /** the pane whose agent asked for it, wherever it is put; none where a person did at a window */
   agentPane?: string | undefined;
+  /** the ID (`newId`) of a page that is open already: a panel of its own, whatever others show that address and however many there are */
+  id?: string | undefined;
 }
 
 export interface BrowserPanelsOptions {
@@ -112,7 +114,8 @@ export class BrowserPanels {
   private recheck: ReturnType<typeof setTimeout> | undefined;
   private readonly path: string;
   private readonly now: () => number;
-  private readonly newId: () => string;
+  /** an ID that no panel has */
+  readonly newId: () => string;
   /** the file is one this release must not write: a newer Ovis's, or one it cannot read */
   private readOnly = false;
   private damaged = false;
@@ -251,7 +254,7 @@ export class BrowserPanels {
    * a new one. A localhost page is the pane's own PC's; a site opens on this PC alone, whose agent browser draws it.
    * Every refusal leaves what is kept as it was.
    */
-  async open({ machineId, paneId, url: given, profile, placement, agentPane }: OpenPanel): Promise<BrowserPanel> {
+  async open({ machineId, paneId, url: given, profile, placement, agentPane, id }: OpenPanel): Promise<BrowserPanel> {
     const url = browserPanelUrl(given);
     if (url === null) throw new BrowserPanelRefused("browser_not_web");
     const drawn = drawnBy(url);
@@ -262,10 +265,10 @@ export class BrowserPanels {
     const found = await this.owner(machine, paneId);
     const { ahead } = found;
     const owner: KeptOwner = { ...found.owner, ...(placement === undefined ? {} : { placement }) };
-    let panel = [...this.panels.values()].find((kept) => kept.machine_id === machineId && kept.url === url);
+    let panel = [...this.panels.values()].find((kept) => id === undefined ? kept.machine_id === machineId && kept.url === url : kept.id === id);
     if (panel === undefined) {
-      if (this.list(machineId).length >= MAX_PANELS_PER_PC) throw new BrowserPanelRefused("browser_panels_full");
-      panel = { id: this.newId(), machine_id: machineId, url, ...drawn, owners: [], opened_at: this.now() };
+      if (id === undefined && this.list(machineId).length >= MAX_PANELS_PER_PC) throw new BrowserPanelRefused("browser_panels_full");
+      panel = { id: id ?? this.newId(), machine_id: machineId, url, ...drawn, owners: [], opened_at: this.now() };
       this.panels.set(panel.id, panel);
     }
     this.listed.add(machineId);
