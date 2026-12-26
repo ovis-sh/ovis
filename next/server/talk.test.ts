@@ -85,6 +85,38 @@ it("presses again what stops an agent where an open list took it, and never at r
   }));
 }, 30_000);
 
+it("stops Claude even when closing an open list reveals an older Interrupted line, and still leaves a next turn alone", async () => {
+  const slash = await recorded("claude/recordings/2.1.354-input-slash.ansi"), plain = slash.replace(/^.*(?:\/model|\/mobile|\/auto-mode-setup|\/memory|\/update-config).*$/gm, "");
+  const spin = (at: number): string => `${"✢✳✶✻"[at % 4]} Baking…`, interrupted = "  ⎿  Interrupted · What should Claude do instead?";
+  // before the first Esc, the list hides the previous turn's Interrupted line; closing the list reveals it while the current turn works on
+  let tick = 0;
+  const open = slash.replace(/^.*Understood: hello.*$/m, spin(0)), closed = plain.replace(/^.*Understood: hello.*$/m, `${interrupted}\n❯ second prompt\n${spin(0)}`);
+  const stops = pane("claude", (typed) => typed === 0 ? open : typed === 1 ? closed.replace(spin(0), spin(++tick)) : "", (typed) => ({ status: typed >= 2 ? "idle" : "working" }));
+  expect([await stops.stop(), stops.typed]).toEqual(["delivered", [{ key: "esc" }, { key: "esc" }]]);
+  // after the second Esc stops this turn and a queued turn begins with a second Interrupted line, no third Esc goes in
+  tick = 0;
+  const next = plain.replace(/^.*Understood: hello.*$/m, `${interrupted}\n❯ second prompt\n${interrupted}\n❯ queued\n${spin(0)}`);
+  const queued = pane("claude", (typed) => typed === 0 ? open : typed === 1 ? closed.replace(spin(0), spin(++tick)) : next.replace(spin(0), spin(++tick)), () => ({ status: "working" }));
+  expect([await queued.stop(), queued.typed]).toEqual(["unclear", [{ key: "esc" }, { key: "esc" }]]);
+  // the same for Claude's @ file list, whose grey rows have no ❯ until an arrow is pressed
+  tick = 0;
+  const atOpen = plain
+    .replace(/^.*Understood: hello.*$/m, spin(0))
+    .replace("\x1b[0m\x1b[38;2;136;136;136m─", "\x1b[0m\x1b[38;2;168;168;168m    + 옛-글/\x1b[0m\n\x1b[0m\x1b[38;2;168;168;168m    + README.md\x1b[0m\n\x1b[0m\x1b[38;2;168;168;168m    * Explore (agent)   Fast agent\x1b[0m\n\x1b[0m\x1b[38;2;136;136;136m─")
+    .replace("/mo", "@");
+  const atStops = pane("claude", (typed) => typed === 0 ? atOpen : typed === 1 ? closed.replace(spin(0), spin(++tick)) : "", (typed) => ({ status: typed >= 2 ? "idle" : "working" }));
+  expect([await atStops.stop(), atStops.typed]).toEqual(["delivered", [{ key: "esc" }, { key: "esc" }]]);
+  // a frame drawn without a recognised message box is not an open list: one Esc stops the turn and leaves a queued turn alone
+  tick = 0;
+  const boxless = pane("claude", (typed) => typed === 0 ? `${spin(0)}\n` : closed.replace(spin(0), spin(++tick)), () => ({ status: "working" }));
+  expect([await boxless.stop(), boxless.typed]).toEqual(["unclear", [{ key: "esc" }]]);
+  const codexIdle = await recorded("codex/recordings/0.179.0-input-idle.ansi");
+  const codexQueued = codexIdle.replace("  >_ OpenAI Codex", "■ Conversation interrupted - use /feedback if something went wrong\n◦ Working");
+  tick = 0;
+  const codexBoxless = pane("codex", (typed) => typed === 0 ? "◦ Working\n" : codexQueued.replace("◦ Working", `◦ Working ${++tick}`), () => ({ status: "working" }));
+  expect([await codexBoxless.stop(), codexBoxless.typed]).toEqual(["unclear", [{ key: "esc" }]]);
+}, 20_000);
+
 it("presses no second key at rest where the PC was slow to press the first, or to look", async () => {
   await Promise.all([{ key: 1_200, look: 0 }, { key: 0, look: 800 }].map(async (takes) => {
     let since = 0;

@@ -104,6 +104,8 @@ try {
         await page.goto(root);
         const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
         await dialog.waitFor();
+        // while it still looks for agents: the list that comes into it moves its buttons from under no finger
+        if (phone) assert.equal(await dialog.evaluate((sheet: HTMLElement) => sheet.offsetHeight), Math.round(size.height * 0.92), `as high from the start as it gets ${at}`);
         await settled(page);
         assert.equal(await dialog.getAttribute("aria-modal"), "true", `the guide is a modal dialog ${at}`);
         assert.equal(await page.getByRole("region", { name: "Setup guide", exact: true }).count(), 0, `no in-page guide ${at}`);
@@ -1000,6 +1002,34 @@ try {
     assert.ok(await dialog.locator(".setup-side").getByText("Install one to begin.", { exact: true }).count() > 0, "side panel prompts to install an agent");
     await context.close();
     console.log("PASS Look again finding an empty catalog returns to Install an agent with Continue disabled (1920x1080)");
+  }
+
+  // Close stays still while the catalog arrives on an upright iPad and in a wide window without agents
+  if (part.next()) {
+    for (const [label, w, h, q, heading] of [["iPad", 768, 1024, "", "Pick an agent"], ["wide none", 1280, 720, "?demo_agents=none", "Install an agent"]] as const) {
+      const ctx = await appContext(browser!, { viewport: { width: w, height: h }, colorScheme: "dark" });
+      await ctx.addInitScript(([g]) => {
+        if (!sessionStorage.getItem("seeded")) { localStorage.setItem("ovis:setup-guide", g); sessionStorage.setItem("seeded", "1"); }
+        const own = window.fetch.bind(window);
+        let go!: () => void, f = own;
+        const hold = new Promise<void>((r) => { go = r; });
+        (window as unknown as { go: () => void }).go = () => go();
+        const gated = ((i: RequestInfo | URL, init?: RequestInit) => (typeof i === "string" ? i : i instanceof URL ? i.href : i.url).includes("/api/agent-catalog") ? hold.then(() => f(i, init)) : f(i, init)) as typeof own;
+        Object.defineProperty(window, "fetch", { configurable: true, get: () => f === own ? own : gated, set: (n: typeof own) => { f = n; } });
+      }, [WELCOME] as const);
+      const p = await ctx.newPage();
+      await p.goto(`${root}${q}`);
+      const d = p.getByRole("dialog", { name: DIALOG, exact: true }), x = d.getByRole("button", { name: "Close setup", exact: true });
+      await d.getByRole("heading", { name: "Looking for agents…", exact: true }).waitFor();
+      await settled(p);
+      const y0 = (await x.boundingBox())!.y;
+      await p.evaluate(() => (window as unknown as { go: () => void }).go());
+      await d.getByRole("heading", { name: heading, exact: true }).waitFor();
+      await settled(p);
+      assert.ok(Math.abs((await x.boundingBox())!.y - y0) <= 1, `Close moved (${label}): ${y0} -> ${(await x.boundingBox())!.y}`);
+      await ctx.close();
+    }
+    console.log("PASS Close stays still on upright iPad and wide window without agents");
   }
 
 } finally {

@@ -213,7 +213,7 @@ function SetupGuidePopup({ hidden, onClose, firstFocus, surfaceRef, children }: 
         ref={setSurface}
         initialFocus={false}
         finalFocus={false}
-        className="modal setup-dialog flex flex-col overflow-hidden rounded-xl border border-border-hairline-active bg-panel shadow-dialog max-[640px]:rounded-b-none w-[min(100%,1200px)] min-[641px]:h-auto min-[641px]:min-h-[min(100%,440px)] min-[641px]:max-h-[min(100%,675px)] focus:outline-none"
+        className="modal setup-dialog flex flex-col overflow-hidden rounded-xl border border-border-hairline-active bg-panel shadow-dialog max-[640px]:rounded-b-none [@media(max-width:640px)]:h-[92%] w-[min(100%,1200px)] min-[641px]:h-[min(100%,675px)] focus:outline-none"
         render={(popupProps) => (
           // stepped aside (hidden) it is no dialog: the app's checks for an open modal (typing, the drawer, Escape) must not
           // find it, as the drawer and the docked WebPanel drop theirs
@@ -234,7 +234,7 @@ function SetupGuidePopup({ hidden, onClose, firstFocus, surfaceRef, children }: 
 type FirstFocus = MutableRefObject<HTMLElement | null>;
 
 const BODY_TWO_CLS =
-  "modal-body setup-body flex-1 min-h-0 overflow-y-auto grid grid-cols-[minmax(0,5fr)_minmax(0,6fr)] max-[960px]:grid-cols-[minmax(0,1fr)] max-[960px]:gap-y-[var(--space-6)] items-start gap-x-[var(--space-8)] p-[var(--space-8)] max-[640px]:p-[var(--space-5)]";
+  "modal-body setup-body flex-1 min-h-0 overflow-y-auto grid grid-cols-[minmax(0,5fr)_minmax(0,6fr)] max-[960px]:grid-cols-[minmax(0,1fr)] max-[960px]:gap-y-[var(--space-6)] items-start content-start gap-x-[var(--space-8)] p-[var(--space-8)] max-[640px]:p-[var(--space-5)]";
 const BODY_SINGLE_CLS =
   "modal-body setup-body setup-body-single flex-1 min-h-0 overflow-y-auto grid grid-cols-[minmax(0,1fr)] items-start p-[var(--space-8)] max-[640px]:p-[var(--space-5)]";
 const MAIN_CLS = "setup-main flex flex-col gap-[var(--space-4)] min-w-0";

@@ -8,7 +8,7 @@ import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import { joins } from "../moves.ts";
-import { SettingsLink, TOOL, useNarrow } from "../parts.tsx";
+import { Mark, SettingsLink, TOOL, useNarrow, useUpdates } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { canBegin, isAway, isOn, linkTo, needs, ownOf, panesOf as panesNow, pcAt, pcOf, pinsIn, shownOf, tabOf, todays, workspacesOf } from "../pcs.ts";
 import { placings } from "../placing.ts";
@@ -53,7 +53,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
   const isUnfolded = (pc: PcView, { id, repo }: Workspace): boolean => isOpen(`${pc.address}|${id}`, recall(`ovis:worktree-group-collapsed:${oldName(pc.address)}:${repo?.id}`) !== "1");
   /** What the menu of a row is known by. A device that may only watch gets none, but to hide a PC. */
   const menuOf = (kind: "pc" | "workspace" | "agent", pc: PcView, id = ""): string | undefined => (kind === "pc" && pc.id !== null || isOn(pc) && canBegin(all, pc)) ? `${kind}:${pc.address}|${id}` : undefined;
-  const narrow = useNarrow();
+  const narrow = useNarrow(), updates = useUpdates(narrow && covered && all.some((one) => one.connection === "live" && !one.watch));
   /** How high the workspaces are above the agents, once somebody moved the edge between them. */
   const [height, resize] = useSize("ovis:next-folders-height", "ovis:sidebar-split");
   /** One that stands alone needs no name, but for another one than the PC the page came from. */
@@ -100,7 +100,8 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
     return <><a href={linkTo(pc, opens.pane.id)} data-menu={ofRow} title={[nameOf(workspace), workspace.folder, onOf(workspace)].filter(Boolean).join(" · ") || undefined} aria-current={lit ? "page" : undefined}
       className={`peer ${ROW} ${OPENS} touch:min-h-11 ${menu && ofRow ? "touch:pr-11" : ""} ${place === "under" ? "min-h-6.5 pl-8 text-name" : "min-h-7 text-text"}`}>
       {/* where others are under it, its sign is the button that folds them */}
-      {place === "under" ? <GitBranch size={14} className={sign} /> : <span className={SIGN}>{place === "top" && (workspace.repo?.linked ? <GitBranch size={15} className={sign} /> : <Tag id={workspace.id} />)}</span>}
+      {/* of a worktree: the agent a press on it opens, as today's list has it */}
+      {place === "under" ? opens.pane.agent ? <Mark agent={opens.pane.agent} size={14} tint="text-text" /> : <GitBranch size={14} className={sign} /> : <span className={SIGN}>{place === "top" && (workspace.repo?.linked ? <GitBranch size={15} className={sign} /> : <Tag id={workspace.id} />)}</span>}
       <span className="title min-w-0 truncate leading-5">{nameOf(workspace)}</span>
       {folded.length > 0 && <small className={`flex-none tabular-nums ${SMALL} ${lit ? "text-dim" : "text-faint"}`}>+{folded.length}</small>}
       <Behind lit={lit}>{workspace.detached ? t.detached : branchNote(workspace)}</Behind>
@@ -119,16 +120,16 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
 
   const on = pcAt(all, chosen) ?? own, keys = written("search")?.replaceAll("+", " ").replace("Shift", "⇧");
   const plus = isOn(on) && canBegin(all, on) && <a className={`${BUTTON} text-dim`} href={`${HOME}${on.address}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
-  const folds = hide && <button type="button" {...use("sidebar_by_button")} className={`${BUTTON} text-dim`} aria-label={t.hideList} title={[t.hideList, written("list")].filter(Boolean).join(" ")} onClick={hide}><PanelLeft size={16} /></button>;
+  const folds = hide && <button type="button" {...use("sidebar_by_button")} className={`${BUTTON} text-dim`} aria-label={t.hideList} title={written("list", t.hideList)} onClick={hide}><PanelLeft size={16} /></button>;
   if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-2">{folds && <div className="flex justify-end">{folds}</div>}<p className="p-6">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></p></section>;
   return (
     <section ref={list} tabIndex={-1} className="list flex h-full min-h-0 flex-col border-hair bg-chrome pl-safe text-sm outline-none max-wide:border-r touch:text-base" aria-label={t.workspaces}>
-      {narrow && <Restarted pcs={all} />}
+      {narrow && <Restarted pcs={all} inList />}
       {menu && <menu.ListMenu {...{ pcs: all, list, drafts, fold }} chosen={covered ? undefined : chosen} isOpen={word ? undefined : isUnfolded} />}
       <div className="flex flex-none items-center gap-1 px-2 py-2 touch:pt-2.5">
         <label className="flex h-7.5 min-w-0 flex-1 cursor-text items-center gap-2 rounded-md bg-row-hover px-2 text-faint outline-accent has-[input:focus]:outline-1 touch:h-11">
           <img src={sheep} alt="" width={16} height={16} className="flex-none" />
-          <input ref={field} type="search" data-sought={wanted === null ? undefined : ""} className="h-full min-w-0 flex-1 bg-transparent text-text outline-none placeholder:text-faint touch:text-field" value={wanted ?? ""} placeholder={t.searchOvis} aria-label={t.search}
+          <input ref={field} type="search" data-sought={wanted === null ? undefined : ""} className="h-full min-w-0 flex-1 bg-transparent text-text outline-none placeholder:text-faint touch:text-field" value={wanted ?? ""} placeholder={t.searchOvis} aria-label={t.search} title={written("search", t.search)}
             onFocus={({ relatedTarget }) => { if (relatedTarget) before.current = relatedTarget as HTMLElement; setWanted(wanted ?? ""); }} onBlur={() => { if (wanted === "") setWanted(null); }} onChange={({ target: { value } }) => { if (!wanted && value !== "") used("sidebar_filter"); setWanted(value); }}
             onKeyDown={({ key, nativeEvent, currentTarget }) => {
               if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
@@ -182,6 +183,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
         className="relative z-10 h-px flex-none cursor-row-resize bg-line outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 hover:bg-line-strong focus-visible:bg-accent active:bg-accent touch:before:inset-x-[calc(50%-3rem)] touch:before:-top-6 touch:before:h-8 touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
       {everyone.length > 0 && <Agents places={everyone} pinned={pins.flatMap(({ on, kind, id }) => kind === "pane" ? everyone.filter(({ pc, pane }) => pc === on && todays(pane) === id).map(keyOf) : [])} searching={word !== ""} open={agents} turn={() => fold(half, !isOpen(half))} menuOf={({ pc, pane }) => menuOf("agent", pc, pane.id)} {...{ statusOf, chosen, sent, isOpen, fold }} asks={menu !== null} />}
       {notice && !away && <notice.Notice pc={own} pcs={all} newHere={NEW_HERE} />}
+      {narrow && covered && updates && <updates.UpdatesRow pcs={all} current={on} />}
       <footer className="flex-none border-t border-line pb-safe">
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">
           <SettingsLink size={16} on={all.some(({ connection }) => connection === "live")} />

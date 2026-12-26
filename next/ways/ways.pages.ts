@@ -17,6 +17,8 @@ async function beside({ page, pc, open }: Way): Promise<void> {
   await open();
   await page.getByRole("link", { name: "out/report.html" }).click();
 }
+/** What somebody is told beside "Run scripts" where the browser cannot keep such a page to itself. */
+const SENDS = " While they run, this page can send out what is in it and in files of its folder.";
 const run = (page: Page): Promise<void> => page.getByRole("button", { name: "Run scripts" }).click();
 
 /** A report as agents write them, with what such pages do by themselves. */
@@ -45,7 +47,8 @@ async function reads({ page, pc }: Way): Promise<void> {
   equal(await seen(), false);
   await it.getByRole("link", { name: "To the end" }).click();
   await until(seen);
-  await see(page.getByText("Scripts in this page are off."));
+  // only Chromium keeps such a page from connecting to a server, whose name can say what the page has read
+  await see(page.getByText(`Scripts in this page are off.${page.context().browser()!.browserType().name() === "chromium" ? "" : SENDS}`, { exact: true }));
   await run(page);
   await see(it.getByText("drawn by its library in order"));
   await see(it.getByText("the year 2026."));
@@ -236,6 +239,21 @@ export const PAGE_WAYS: Ways = {
     await reads(way);
   } },
 
+  "in a narrow box the button to run scripts stands under its words": { size: { width: 190, height: 405 }, async walk({ page, pc, open }) {
+    has(pc, WRITTEN, WHOLE);
+    await open(AT);
+    const words = page.getByText(/Scripts in this page are off\./), button = page.getByRole("button", { name: "Run scripts" });
+    await see(words);
+    await see(button);
+    const narrow = { words: (await words.boundingBox())!, button: (await button.boundingBox())! };
+    ok(narrow.words.width >= 140, `words width ${narrow.words.width}`);
+    ok(narrow.button.y >= narrow.words.y + narrow.words.height - 2, `button y ${narrow.button.y} vs words bottom ${narrow.words.y + narrow.words.height}`);
+    equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    await page.setViewportSize({ width: 320, height: 405 });
+    const wide = { words: (await words.boundingBox())!, button: (await button.boundingBox())! };
+    ok(wide.button.y < wide.words.y + wide.words.height, `wide button y ${wide.button.y} vs words bottom ${wide.words.y + wide.words.height}`);
+  } },
+
   "the source of a page is one press away, and to load it again is to begin anew": { size: { width: 360, height: 740 }, async walk(way) {
     has(way.pc, WRITTEN, WHOLE);
     await way.open(AT);
@@ -274,10 +292,11 @@ export const PAGE_WAYS: Ways = {
     const past: string[] = [];
     page.on("request", (request) => { const { pathname, search } = new URL(request.url()); if (/^\/(?:v1|api)\//.test(pathname) && !search.includes("handed")) past.push(pathname); });
     await page.addInitScript(`{ const handed = (url, init) => fetch(url + (url.includes("?") ? "&" : "?") + "handed", init);
-      globalThis.ovisWay = { home: "/next/app/#", served: false, page: "0123", drawsIn: "/s/0123/~render", fetch: handed, openSocket: () => { throw new Error("none here"); }, address: async (url) => url, today: () => "/" }; }`);
+      globalThis.ovisWay = { home: "/next/app/#", app: "android", served: false, page: "0123", drawsIn: "/s/0123/~render", fetch: handed, openSocket: () => { throw new Error("none here"); }, address: async (url) => url, today: () => "/" }; }`);
     await open(AT.replace("/next/", "/next/app/#/"));
     const it = inside(page);
     await see(it.getByText("as written"));
+    await see(page.getByText(`Scripts in this page are off.${SENDS}`, { exact: true }));
     await run(page);
     await see(it.getByText("drawn by its library in order"));
     deepEqual([past, pc.came.filter((url) => url.startsWith("/s/")).length > 0], [[], true]);
@@ -359,9 +378,9 @@ export const PAGE_WAYS: Ways = {
       await see(took);
       await until(() => field.evaluate((field) => field === document.activeElement));
     };
-    // nor does somebody type who has left the field for nothing
+    // nor does somebody type who has left the field for nothing. That it was for nothing is known a turn later; a page that takes the keyboard within that turn loses its scripts all the same
     await field.focus();
-    await field.blur();
+    await field.evaluate((field) => new Promise<void>((done) => { field.blur(); setTimeout(done); }));
     await grabs();
     await Bun.sleep(500);
     equal(await off.count(), 0);

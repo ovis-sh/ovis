@@ -1,5 +1,5 @@
 import { PanelLeftOpen, Plus, Search, Terminal } from "lucide-react";
-import { type ReactNode, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Edge, useSize } from "./edge.tsx";
 import { Held } from "./held.tsx";
@@ -10,20 +10,15 @@ import { Mark, SettingsLink, StatusSign, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { canBegin, isAway, isOn, linkTo, ownOf, panesOf, pcAt, shownOf, workspacesOf } from "./pcs.ts";
 import { standOf, type ReadMarks } from "./read.ts";
-import { recall, remember } from "./remember.ts";
 import { use } from "./used.ts";
 import { FIRST_HERE, HOME, SERVED, settingsAt } from "./way.ts";
 import { t } from "./words.ts";
 
 interface StripProps { pcs: readonly PcView[]; read: ReadMarks; chosen: string | undefined }
 
-const FOLDED = "ovis:next-list-folded";
-
 /** The list beside the screen on a PC: as wide as somebody wants it, or folded to a strip of marks. Without a list the screen has all of it. */
-export function Beside({ list, toList, children, ...strip }: StripProps & { /** Where there is no room beside the screen: opens the list over it, or closes it. */ toList: () => void; /** It has the button that folds it away. */ list: ((hide: () => void) => ReactNode) | null; children: ReactNode }) {
-  const [folded, setFolded] = useState(() => recall(FOLDED) === "1");
+export function Beside({ list, toList, folded, fold, children, ...strip }: StripProps & { /** Where there is no room beside the screen: opens the list over it, or closes it. */ toList: () => void; folded: boolean; fold: (now: boolean) => () => void; /** It has the button that folds it away. */ list: ((hide: () => void) => ReactNode) | null; children: ReactNode }) {
   const [width, resize] = useSize("ovis:next-list-width", "ovis:sidebar-width");
-  const fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };
   // on the PC of what is open beside the list
   const { pcs, chosen } = strip, on = pcAt(pcs, chosen) ?? ownOf(pcs);
   const begins = canBegin(pcs, on) && on.connection !== "signed_out";
@@ -32,7 +27,7 @@ export function Beside({ list, toList, children, ...strip }: StripProps & { /** 
   // as its button does (settingsLink)
   useKey("settings", () => { if (FIRST_HERE && (SERVED || pcs.some(({ connection }) => connection === "live"))) exit(settingsAt(), true); else location.assign(settingsAt()); });
   const plus = begins && <a className={`${TOOL} text-dim`} href={`${HOME}${on.address}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
-  const open = <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={[t.showList, written("list")].filter(Boolean).join(" ")} onClick={fold(false)}><PanelLeftOpen size={16} /></button>;
+  const open = <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={written("list", t.showList)} onClick={fold(false)}><PanelLeftOpen size={16} /></button>;
   return (
     <div className="flex h-full overflow-clip bg-chrome">
       {list && (folded ? <Held instead={() => <div className="pt-[calc(.5rem+var(--top))]">{open}</div>}><Strip {...strip} open={open} plus={plus} unfold={fold(false)} /></Held> : <>
@@ -71,7 +66,7 @@ function Strip({ pcs, read, chosen, open, plus, unfold }: StripProps & { open: R
         })))}
       </ul>
       {line}
-      <button type="button" className={`${TOOL} text-dim`} aria-label={t.search} title={[t.search, written("search")].filter(Boolean).join(" ")} onClick={find}><Search size={16} /></button>
+      <button type="button" className={`${TOOL} text-dim`} aria-label={t.search} title={written("search", t.search)} onClick={find}><Search size={16} /></button>
       <SettingsLink size={16} on={pcs.some(({ connection }) => connection === "live")} />
     </nav>
   );

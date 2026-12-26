@@ -27,6 +27,7 @@ const (
 	goodbye    = 700 * time.Millisecond // so long the last bytes of an end that says so may take
 	headStart  = 1500 * time.Millisecond
 	mostRest   = 30 * time.Second // between two attempts, while somebody waits: a PC may be off for the night
+	stoodStill = 2 * time.Second  // if nothing of the app ran for so long, the line is dead: Android cuts what an app that it stops has open
 )
 
 // attempts is how long the first and the later attempts to connect may take. It takes about eight round trips.
@@ -115,6 +116,7 @@ func (w *way) ends(told bool) {
 }
 
 func newLine(p *Ways, id string, k kept) *line {
+	k.Addresses = few(k.Addresses)
 	one := &line{phone: p, id: id, kept: k, state: state{Phase: "off"}, changed: make(chan struct{})}
 	one.door, one.files = newDoor(p.origin, page{one}), newDoor(p.origin, page{one})
 	go one.run()
@@ -347,8 +349,8 @@ func (c *line) greet(ctx context.Context, w *way) error {
 		return err
 	}
 	w.ahead.Store(there.UnixMilli() - began.Add(time.Since(began)/2).UnixMilli())
-	if len(hello.Addresses) > 0 { // none for a moment, while its relays do not answer it
-		c.phone.keep(c.id, hello.Addresses)
+	if len(few(hello.Addresses)) > 0 { // none for a moment, while its relays do not answer it
+		c.phone.keep(c, hello.Addresses)
 	}
 	return nil
 }
@@ -407,7 +409,7 @@ func (c *line) hold(ctx context.Context, w *way) (well bool, err error) {
 			}
 		case <-time.After(500 * time.Millisecond):
 		}
-		if time.Now().Round(0).Sub(before) > 5*time.Second {
+		if time.Now().Round(0).Sub(before) > stoodStill {
 			return false, errors.New("the phone slept")
 		}
 		if n := w.Heard(); n != heard {

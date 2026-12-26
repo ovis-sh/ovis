@@ -104,7 +104,7 @@ func (o *ovis) starts() {
 	ended := o.ended
 	o.at.Store(&[]string{})
 	up := make(chan struct{}, 10)
-	go func() { ended <- pc.Run(in, out); out.Close() }()
+	go func() { ended <- pc.Run(in, out, func(func(string)) pc.Reaches { return nil }); out.Close() }()
 	go func() {
 		for lines := bufio.NewScanner(hear); lines.Scan(); {
 			var l struct{ Lines []pc.Line }
@@ -301,6 +301,9 @@ func TestAnotherProgramAtTheDoorIsToldNothing(t *testing.T) {
 	if now == at || now[len(now)-26:] == at[len(at)-26:] {
 		t.Errorf("still %s", now)
 	}
+	if moved, _ := url.Parse(now); p.Doors() != moved.Port() {
+		t.Errorf("pages may ask at %s, and the door is at %s", p.Doors(), moved.Port())
+	}
 	gets(t, now+"/b", "/b")
 	for len(heard) > 0 {
 		if said := <-heard; said != "" {
@@ -374,9 +377,11 @@ func TestNothingHangsWhereTheNetworkChanges(t *testing.T) {
 		eventually(t, 5*time.Second, p, `"connected"`)
 		gets(t, at+"/a", "/a")
 		var all sync.WaitGroup
+		var over atomic.Int32
 		before := o.sent.Load()
 		for range 6 {
 			all.Go(func() {
+				defer over.Add(1)
 				ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
 				defer cancel()
 				r, _ := http.NewRequestWithContext(ctx, "GET", at+"/v1/slow", nil)
@@ -386,7 +391,8 @@ func TestNothingHangsWhereTheNetworkChanges(t *testing.T) {
 				}
 			})
 		}
-		for o.sent.Load() < before+6 {
+		// they wait at the PC, or gave up before they came there, as on a machine that has much to do
+		for o.sent.Load() < before+6 && over.Load() < 6 {
 			time.Sleep(time.Millisecond)
 		}
 		p.Network()
@@ -593,15 +599,15 @@ func TestAnAnswerGoesOverThePairingThatMayGiveIt(t *testing.T) {
 	o.looks = o.keys[0]
 	o.starts()
 	// the one that may only watch is asked first: its line stands before there is another
-	p.keep("pc.1", *o.at.Load())
+	p.keep(p.lines["pc.1"], *o.at.Load())
 	if got := p.Send("pc", "/v1/answer", "{}", 10); got != http.StatusForbidden {
 		t.Errorf("one that may only watch: %d", got)
 	}
-	p.keep("pc.gone", *o.at.Load())
+	p.keep(p.lines["pc.gone"], *o.at.Load())
 	if got := p.Send("pc", "/v1/answer", "{}", 3); got != http.StatusForbidden {
 		t.Errorf("and no other gets through: %d", got)
 	}
-	p.keep("pc.2", *o.at.Load())
+	p.keep(p.lines["pc.2"], *o.at.Load())
 	for range 3 {
 		if got := p.Send("pc", "/v1/answer", "{}", 10); got != http.StatusOK {
 			t.Error(got)
@@ -636,7 +642,21 @@ func TestWhatIsKept(t *testing.T) {
 	if _, err := p.Open("one"); err == nil {
 		t.Error("opened without an address")
 	}
+	// what a PC says of itself may be anything
+	p.Keep("one", `["tcx","tcx","tc`+strings.Repeat("a", 2000)+`","tcy","tc1","tc2","tc3","tc4","tc5","tc6","tc7"]`)
+	if got := p.Addresses("one"); got != `["tcx","tcy","tc1","tc2","tc3","tc4","tc5","tc6"]` {
+		t.Errorf("kept %s", got)
+	}
 	p.Keep("one", `["tcx"]`)
+	// a greeting that comes over a line which is another one by now
+	p.keep(p.lines["other"], []string{"tcy"})
+	was := p.lines["other"]
+	p.Drop("other")
+	other, _ = p.Key("other")
+	p.keep(was, []string{"tcz"})
+	if knows("other") {
+		t.Error("a line that is gone says where the PC is")
+	}
 	p = start()
 	if again, _ := p.Key("one"); again != one || !knows("one") || knows("other") {
 		t.Error("another one after a start")
@@ -655,7 +675,11 @@ func TestWhatIsKept(t *testing.T) {
 		t.Error("a PC that has no such way any more")
 	}
 	p.Keep("other", `["tcx"]`)
-	if p.Drop("other") != nil || p.Drop("nobody") != nil || knows("other") {
+	p.File("other", "/a")
+	if len(strings.Split(p.Doors(), ",")) != 1 || p.Doors() == "" {
+		t.Errorf("one door for the files, and pages may ask at %q", p.Doors())
+	}
+	if p.Drop("other") != nil || p.Doors() != "" || p.Drop("nobody") != nil || knows("other") {
 		t.Error("the key is there still")
 	}
 	fresh, _ := p.Key("other")

@@ -224,15 +224,52 @@ export function press(screen: Screen, { options, text, over: was }: Choice): Pre
   return on(many ? submit! : text ? write! : chosen[0]!, { key: take, last: true });
 }
 
-/** The box a message is typed into: the rows between the screen's last two rules, and none where a dialog has its place. */
-function box(screen: Screen): Cell[][] | null {
-  const raw = screen.split(/\r?\n/), plain = linesOf(screen);
+/** The rows of the rules above and below the input box; null where no box stands there. */
+function rules(plain: readonly string[]): [top: number, end: number] | null {
   const isRule = (line: string): boolean => openingRule(line) !== null || /^─{2,} .*─$/.test(line);
   const end = plain.findLastIndex(isRule);
   const top = plain.findLastIndex((line, at) => at < end && isRule(line));
-  if (top < 0 || !/^[❯!]/.test(plain[top + 1]!)) return null;
-  const width = openingRule(plain[end]!) ?? Infinity;
+  return top >= 0 && /^[❯!]/.test(plain[top + 1]!) ? [top, end] : null;
+}
+
+/** The box a message is typed into: the rows between the screen's last two rules, and none where a dialog has its place. */
+function box(screen: Screen): Cell[][] | null {
+  const raw = screen.split(/\r?\n/), plain = linesOf(screen), found = rules(plain);
+  if (!found) return null;
+  const [top, end] = found, width = openingRule(plain[end]!) ?? Infinity;
   return raw.slice(top + 1, end).map((line) => within(line, width));
+}
+
+/** Whether `above` right over the box is Claude's `@` file list (`    + file`, `    * agent`), all in the same grey. */
+function atList(screen: Screen, raw: readonly string[], above: readonly string[], width: number): boolean {
+  if (above.length === 0 || !/^ {4}[+*] \S/.test(above[0]!) || !above.every((line) => /^ {4}(?:[+*] | {2,})\S/.test(line))) return false;
+  const typed = written(screen);
+  if (!typed || !/(?:^|\s)@/.test(typed) || input(screen) === "empty") return false;
+  if (!screen.includes("\x1b[")) return true;
+  const under = colorsUnder(screen), tints = new Set<string>();
+  return raw.every((line, at) => {
+    const shown = within(line, width).filter(({ char }) => char.trim());
+    if (shown.length === 0 || shown.some(({ back }) => back)) return false;
+    if (/^ {4}[+*] /.test(above[at]!) && (shown[0]!.bold || !(shown[0]!.dim || under.has(shown[0]!.color)))) return false;
+    let grey = false;
+    for (const { dim, bold, color } of shown) {
+      if (bold) { if (color && !under.has(color)) return false; continue; }
+      if (!dim && !under.has(color)) return false;
+      grey = true;
+      tints.add(`${dim ? "2" : ""}:${color}`);
+    }
+    return grey;
+  }) && tints.size === 1;
+}
+
+/** Whether a recognised list or view covers part of the screen and takes the first Esc. */
+export function covers(screen: Screen): boolean {
+  const plain = linesOf(screen), found = rules(plain);
+  if (!found) return bottomOf(screen) !== null || /\besc to (?:close|cancel|exit|back|dismiss|decline)\b/i.test(joined(plain.filter(Boolean).slice(-3)));
+  const [top, end] = found, width = openingRule(plain[end]!) ?? Infinity;
+  const over = plain.slice(0, top).map((line) => upTo(line, width)), from = over.findLastIndex((line) => !line) + 1, above = over.slice(from);
+  if (above.some((line) => /^ +❯ /.test(line)) || plain.slice(end + 1).some((line) => /^ +❯ /.test(line))) return true;
+  return plain[top + 1]!.startsWith("❯") && atList(screen, screen.split(/\r?\n/).slice(from, top), above, width);
 }
 
 /** Beside it may stand a panel. */

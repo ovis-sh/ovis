@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
-import { drawsIn, fetch } from "../way.ts";
+import { APP, drawsIn, fetch } from "../way.ts";
 import { say } from "../spoken.tsx";
 import { nameOf, urlOf } from "./files.ts";
 import { Note } from "./frame.tsx";
@@ -31,16 +31,19 @@ function useWhole(pc: PcView, pane: Pane, path: string, text: string): { html: s
   return whole;
 }
 
+/** Whether a page whose scripts run can send out what it reads, by the names of the servers it has the browser connect to. Chromium from 152 on lets it reach none but the one this page is from (`NO_CONNECTION` in next/protocol/page.ts); no other browser can be told so, and an app that brings its own copy of this client may not. */
+const SENDS = APP !== undefined || !(Number(/Chrome\/(\d+)/.exec(navigator.userAgent)?.[1]) >= 152);
+
 /** So long after Tab the keyboard may have gone into the page by that. */
 const TAB_MS = 150;
 /** Where somebody types. */
 const TYPED = "textarea, input, [contenteditable]";
 /**
  * A page whose scripts run can take the keyboard, and again as often as it is taken back: what somebody types to an agent
- * then goes to the page, which can send it nowhere, but it is lost. With the mouse elsewhere, and no finger that could have
+ * then goes to the page, and is lost; where such a page `SENDS`, it can send that out too. With the mouse elsewhere, and no finger that could have
  * been there, nobody has pressed in the page. Otherwise the document around it is asked, which knows it of the last seconds.
  * Where nobody has, `took` is called, which has to take the scripts away, and the keyboard goes back to where it was.
- * In doubt the page has it: an honest one that loses its scripts is worse than letters that lead nowhere.
+ * In doubt the page has it: honest ones that lose their scripts would be many, and those that set out to take letters are few.
  */
 function useKeyboard(frame: RefObject<HTMLIFrameElement | null>, scripts: boolean, took: () => void): void {
   const back = useRef<HTMLElement | null>(null);
@@ -94,9 +97,9 @@ export function Page({ pc, pane, path, text, cut }: { pc: PcView; pane: Pane; pa
   // the button that was pressed is gone
   useLayoutEffect(() => { if (on) frame.current?.focus({ preventScroll: true }); }, [on]);
   return <>
-    {runs && !on && <div className="flex flex-none items-center gap-3 border-b border-hair px-safe-3 py-1 text-sm text-dim">
-      <p className="min-w-0 flex-1">{scripts === "took" ? t.tookKeyboard : t.scriptsOff}</p>
-      <button type="button" className="min-h-8.5 flex-none rounded-md px-2 font-semibold text-accent hover:bg-hover touch:min-h-11" onClick={() => setScripts("on")}>{t.runScripts}</button>
+    {runs && !on && <div className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1 border-b border-hair px-safe-3 py-1 text-sm text-dim">
+      <p className="min-w-[min(100%,11rem)] flex-1">{scripts === "took" ? t.tookKeyboard : t.scriptsOff}{SENDS && ` ${t.scriptsSend}`}</p>
+      <button type="button" className="ml-auto min-h-8.5 flex-none rounded-md px-2 font-semibold text-accent hover:bg-hover touch:min-h-11" onClick={() => setScripts("on")}>{t.runScripts}</button>
     </div>}
     {whole ? <iframe key={key} ref={frame} className="min-h-0 w-full flex-1 bg-[#fff]" src={drawsIn} sandbox="allow-scripts" referrerPolicy="no-referrer" title={nameOf(path)}
       onLoad={({ currentTarget }) => { if (sent.current !== key) currentTarget.contentWindow!.postMessage({ type: "ovis-page", html: whole.html, scripts: on }, "*"); sent.current = key; }} /> : <Note>{t.opening}</Note>}

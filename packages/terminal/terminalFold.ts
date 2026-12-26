@@ -7,6 +7,8 @@ import type { HeldCells } from "./terminalInput/composition.ts";
 import { canPanTerminalGrid, forwardWheel } from "./terminalWheel.ts";
 import { viewRows, type ScreenCell, type ScreenLine, type ScreenRows } from "./terminalScreen.ts";
 import { GHOSTTY_DREW_EVENT } from "./ghostty/viewMoved.ts";
+import { drawnGlyph } from "./ghostty/glyphBox.ts";
+import { addressIn } from "./terminalSelection/webLinks.ts";
 
 /*
  * The folded view of a grid wider than its screen that this browser does not size. A Windows PC's
@@ -278,7 +280,7 @@ const isKittyPlaceholder = (text: string): boolean => text.startsWith("\u{10eeee
 /** a cell's text as a folded row draws it: a Kitty graphics placeholder is the image layer's, a blank here */
 const drawnText = (cell: ScreenCell): string => {
   const chars = cell.getChars();
-  return isKittyPlaceholder(chars) ? " " : chars || " ";
+  return isKittyPlaceholder(chars) ? " " : drawnGlyph(chars) || " ";
 };
 const run = (text: string, style: string): string => !text ? "" : style ? `<span style="${style}">${escapeHtml(text)}</span>` : escapeHtml(text);
 const blank = (cell: ScreenCell): boolean => {
@@ -404,8 +406,10 @@ const trimUrl = (url: string): string => {
 };
 
 export function webLinkAt(text: string, offset: number): { url: string; start: number; end: number } | null {
-  for (const match of text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
-    const url = trimUrl(match[0]);
+  const search = /https?:\/\/[^\s<>"'`]+/gi;
+  for (let match = search.exec(text); match; match = search.exec(text)) {
+    const url = trimUrl(addressIn(trimUrl(match[0])));
+    if (url.length < match[0].length && url.length > 0) search.lastIndex = match.index + url.length;
     if (offset >= match.index && offset < match.index + url.length) return { url, start: match.index, end: match.index + url.length };
   }
   return null;
@@ -728,26 +732,48 @@ export function createTerminalFold(term: GhosttyTerminal, host: HTMLElement, { f
     event.preventDefault();
     if (term.element) forwardWheel(term.element, event);
   };
+  /** Maps a DOM selection inside a folded row back to original buffer text when paint-time U+FE0E was added. */
+  const offsetIn = (row: HTMLElement, target: Node, offset: number): number => {
+    const probe = document.createRange();
+    probe.setStart(row, 0);
+    probe.setEnd(target, offset);
+    return probe.toString().length;
+  };
+  const copiedRow = (row: HTMLElement, part: Range, line: ScreenLine | undefined, scratch: ScreenCell): string => {
+    const text = part.toString();
+    if (!text.includes("\ufe0e") || !line) return text;
+    const start = offsetIn(row, part.startContainer, part.startOffset), end = start + text.length;
+    let at = 0, out = "";
+    for (let x = 0; x < term.cols && at < end; x++) {
+      const cell = line.getCell(x, scratch);
+      if (!cell || cell.getWidth() === 0) continue;
+      const chars = cell.getChars(), orig = isKittyPlaceholder(chars) ? " " : chars || " ", drawn = drawnGlyph(orig);
+      if (at + drawn.length > start) out += orig === drawn ? drawn.slice(Math.max(0, start - at), Math.min(drawn.length, end - at)) : orig;
+      at += drawn.length;
+    }
+    return out;
+  };
   /** What is marked in the rows, as they are in the grid: a row the program broke itself is one line again. */
   const copy = (event: ClipboardEvent): void => {
     const selection = document.getSelection(), range = selection?.rangeCount ? selection.getRangeAt(0) : null;
     if (!active || !range || range.collapsed || !view.contains(range.commonAncestorContainer)) return;
-    const buffer = reader(), lines: string[] = [];
+    if (!shapes && !range.toString().includes("\ufe0e")) return;
+    const buffer = reader(), scratch = buffer.getNullCell(), lines: string[] = [];
     for (const [y, row] of rows.entries()) {
       if (!range.intersectsNode(row)) continue;
       const part = document.createRange();
       part.selectNodeContents(row);
       if (row.contains(range.startContainer)) part.setStart(range.startContainer, range.startOffset);
       if (row.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset);
-      const goesOn = lines.length > 0 && buffer.getLine(buffer.viewportY + y)?.isWrapped === true;
+      const line = buffer.getLine(buffer.viewportY + y), goesOn = lines.length > 0 && line?.isWrapped === true;
       // the mark ends before this row
       if (lines.length > 0 && part.collapsed && row.textContent) continue;
-      lines.push((goesOn ? lines.pop()! : "") + part.toString());
+      lines.push((goesOn ? lines.pop()! : "") + copiedRow(row, part, line, scratch));
     }
     event.clipboardData?.setData("text/plain", lines.map((line) => line.trimEnd()).join("\n"));
     event.preventDefault();
   };
-  if (shapes) host.addEventListener("copy", copy);
+  host.addEventListener("copy", copy);
   view.addEventListener("click", tap);
   view.addEventListener("wheel", wheel, { passive: false });
   return {

@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { type FileHandle, lstat, mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { type FileHandle, lstat, mkdir, open, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolve, sep } from "node:path";
 import type { Folder } from "../protocol/v1.ts";
@@ -229,8 +229,9 @@ export class Files {
 
   /** Whether one of `names` is in such a folder by its name: one that is not there has no number, and would be made with rights for everybody. */
   async #isKept(names: readonly string[]): Promise<boolean> {
+    const fold = (path: string): string => path.normalize("NFC").toLowerCase().toUpperCase();
     const closed = this.#closed([...homes(), ...await Promise.all(homes().map((home) => realpath(home).catch(() => home)))]);
-    return closed.some((folder) => names.some((name) => inside(folder.toLowerCase(), name.toLowerCase())));
+    return closed.some((folder) => names.some((name) => inside(fold(folder), fold(name))));
   }
 
   /** Whether something new may stand at `real`: below the pane's folder, or without a pane, as for new work, anywhere but in Git's. */
@@ -295,7 +296,11 @@ async function identity(path: string): Promise<string | null> {
     const { dev, ino } = await stat(path, { bigint: true });
     return `${dev}:${ino}`;
   } catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return null;
+    const { code = "" } = error as NodeJS.ErrnoException;
+    if (["ENOENT", "ENOTDIR"].includes(code)) return null;
+    // Windows follows no link there that it does not trust, as the one an Ovis of the earlier name left: it is asked where that leads
+    const to = WINDOWS && code === "EUNKNOWN" ? await readlink(path).catch(() => null) : null;
+    if (to) return identity(resolve(dirname(path), to));
     throw error;
   }
 }

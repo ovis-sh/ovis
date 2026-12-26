@@ -469,13 +469,13 @@ export class Talk {
 
   /** Whether the terminal shows for certain that the pane is in this conversation, whatever `words` stand in its line. */
   async #isIn(pane: string, conversation: string, words?: string): Promise<boolean> {
-    const { chat } = await this.chats.find(pane, words);
+    const { chat } = await this.chats.find(pane, words, true);
     return chat !== null && chat.sure && chat.conversation === conversation;
   }
 
   /** The conversation that the pane is in and the newest entry there; undefined where its terminal does not show that for certain. */
   async #placeIn(pane: string): Promise<Place> {
-    const { chat } = await this.chats.find(pane);
+    const { chat } = await this.chats.find(pane, "", true);
     return chat?.sure ? { conversation: chat.conversation, after: (await chat.records.read(chat.record))?.entries.at(-1)?.id ?? null } : undefined;
   }
 
@@ -499,8 +499,9 @@ export class Talk {
       await this.#see(pane, (now, from) => {
         over = isOver(now) ? over + 1 : 0;
         if (more > 0 && over === 0 && now && !now.question && !now.early && now.screen !== last) {
-          const { seconds, stops } = agent!.turn!(now.screen), counted = seconds === null ? null : seconds * 1_000 - (Date.now() - first);
-          isNext ||= stops > agent!.turn!(last).stops || (counted !== null && counted <= 0);
+          const was = agent!.turn!(last), { seconds, stops, open } = agent!.turn!(now.screen), counted = seconds === null ? null : seconds * 1_000 - (Date.now() - first);
+          // closing a list or view can bring an earlier turn's stop back into sight, so count stops anew after it
+          isNext ||= (!(was.open && !open) && stops > was.stops) || (counted !== null && counted <= 0);
           last = now.screen;
           if (from - pressed >= DRAWN_MS && (counted === null ? !isNext : counted > ROUND_MS)) draws++;
         }

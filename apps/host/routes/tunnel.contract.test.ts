@@ -5,12 +5,14 @@
  */
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACCOUNT, createListedPc } from "../account/listed-pc.test-helpers.ts";
 import { createServer } from "../index.ts";
 import { openTunnel } from "./tunnel.ts";
+import { readPcCode } from "../../../next/server/pc-code.ts";
+import { Tunnel } from "../../../next/server/tunnel.ts";
 import { relayConnection, relayDevice, relayFixture } from "../relay/test-helpers.ts";
 
 const cleanups: (() => void | Promise<void>)[] = [];
@@ -115,6 +117,14 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     expect([refused.status, await code(refused)]).toEqual([403, "read_only"]);
   });
 
+  it("shows a code that another PC takes, however many relays it stands on, one of them named twice", async () => {
+    env("OVIS_TUNNEL", "1");
+    env("OVIS_TUNNEL_RELAYS", "r0 r0 r1 r2 r3 r4 r5 r6 r7 r8");
+    const ovis = start(folder());
+    await until(() => ovis.tunnel!.addresses()[0]);
+    expect(readPcCode(ovis.tunnel!.invite(ovis.devices.startPairing().code)!)!.addresses).toEqual([0, 1, 2, 3, 4, 5, 6, 7].map((n) => `tc-r${n}`));
+  });
+
   it("lets nobody in who is not the program, nor whom the program does not know", async () => {
     env("OVIS_TUNNEL", "1");
     const ovis = start(folder()), phone = await ovis.pair("phone", "drive");
@@ -184,6 +194,39 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     expect((await again.ask("/v1/way", { key: key("c") })).status).toBe(200);
     expect((await again.ask("/v1/way", { key: key("d") })).status).toBe(429);
     await until(() => String(next.told().at(-1)?.keys) === key("c"));
+  });
+
+  it("lets the holder of a code do nothing but name its own key, once and while the code stands", async () => {
+    env("OVIS_TUNNEL", "1");
+    const ovis = start(folder()), phone = await ovis.pair("phone", "drive");
+    await until(() => ovis.tunnel!.addresses()[0]);
+    const guestOf = async (): Promise<string> => {
+      const known = ovis.told().at(-1)!.keys;
+      expect(ovis.tunnel!.invite(ovis.devices.startPairing().code)).toStartWith("ovis-pc:");
+      return until(() => ovis.told().at(-1)!.keys.find((each) => !known.includes(each)));
+    };
+    const names = (guest: string, body: unknown) => ovis.through(guest, "/v1/way", { method: "POST", body: JSON.stringify(body) });
+
+    const guest = await guestOf();
+    expect(await (await ovis.through(guest, "/v1/way")).json()).toEqual({ addresses: [] });
+    for (const path of ["/api/session", "/v1/events", "/v1/load", "/api/health", "/api/devices"]) expect([path, (await ovis.through(guest, path)).status]).toEqual([path, 403]);
+    // a word that is none, and a key that is or was somebody's: no device is made of it
+    await phone.ask("/v1/way", { key: key("a") });
+    for (const none of [{ label: "x" }, { key: "x", label: "x" }, { key: "x".repeat(100_000), label: "x" }]) expect((await names(guest, none)).status).toBe(403);
+    expect(ovis.devices.list(null)).toHaveLength(1);
+    expect((await names(guest, { key: key("p"), label: "Ovis on attic" })).status).toBe(200);
+    expect(ovis.devices.list(null).map(({ label, role, kind }) => [label, role, kind])).toContainEqual(["Ovis on attic", "drive", "computer"]);
+    expect((await ovis.through(key("p"), "/v1/way")).status).toBe(200);
+    expect([(await names(guest, { key: key("q"), label: "again" })).status, (await ovis.through(guest, "/v1/way")).status]).toEqual([403, 403]);
+
+    const second = await guestOf();
+    expect((await names(second, { key: key("a"), label: "a thief of the phone's name" })).status).toBe(403);
+    const third = await guestOf();
+    ovis.devices.endPairing();
+    expect((await names(third, { key: key("r"), label: "late" })).status).toBe(403);
+    expect(ovis.devices.list(null)).toHaveLength(2);
+    // and then not even a word more
+    await until(() => !ovis.told().at(-1)!.keys.includes(third));
   });
 
   it("stays off on Windows", () => {
@@ -311,5 +354,35 @@ describe.skipIf(process.platform === "win32")("the way to this PC from any netwo
     const ovis = start(stateDir), phone = await ovis.pair("phone", "drive");
     expect((await phone.ask("/v1/way")).status).toBe(404);
     expect(readFileSync(file, "utf8")).toBe('{"secret":');
+  });
+
+  it("lets no other person of this PC write where its keys and its program are", async () => {
+    env("OVIS_TUNNEL", "1");
+    const stateDir = folder(), file = join(stateDir, "next-tunnel.json"), first = start(stateDir);
+    await until(() => first.told()[0]);
+    await first.stop();
+    for (const one of [stateDir, file]) chmodSync(one, 0o707);
+    const ovis = start(stateDir);
+    await until(() => ovis.told()[0]);
+    expect([stateDir, file].map((one) => statSync(one).mode & 0o002)).toEqual([0, 0]);
+    await ovis.stop();
+    // what is no file of this person is not read, and nothing is started
+    renameSync(file, `${file}.old`); symlinkSync(join(stateDir, "nowhere"), file);
+    using warns = spyOn(console, "warn").mockImplementation(() => {});
+    const off = start(stateDir);
+    expect(warns.mock.calls.flat()).toContain(`tunnel: it is off, as ${file} could not be followed (ENOENT)`);
+    expect(off.told()).toEqual([]);
+  });
+
+  it("reaches a PC no more that is gone, also where that cannot be written down", () => {
+    const dir = folder(), file = join(dir, "next-tunnel.json"), begin = (): Tunnel => new Tunnel(file, ["true"], [], () => true), tunnel = begin();
+    tunnel.reach("desk", { secret: randomBytes(32).toString("base64url"), addresses: ["tc-desk"] });
+    chmodSync(dir, 0o500);
+    cleanups.push(() => { chmodSync(dir, 0o700); });
+    using warns = spyOn(console, "warn").mockImplementation(() => {});
+    tunnel.leave("desk");
+    expect([tunnel.pcs, tunnel.at(["tc-desk"]), warns.mock.calls.length]).toEqual([[], undefined, 1]);
+    // the next one asks for each whether it is in the list
+    expect(begin().pcs).toEqual(["desk"]);
   });
 });

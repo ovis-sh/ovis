@@ -14,7 +14,7 @@ import { type Later, later } from "./later.ts";
 import { letters } from "./letters.ts";
 import type { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
-import { Logo, UNDER, useNarrow } from "./parts.tsx";
+import { Logo, UNDER, useMarks, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
 import { besideOf, canBegin, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
@@ -36,7 +36,7 @@ import { view } from "./workspaces.ts";
 import "./style.css";
 
 /** What every screen is given: the PCs as they are known now, what its path names (`/pane/:pane` gives `pane`, and `pc` is the address of its PC), and what this device keeps. */
-export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; /** Its own path after HOME, which is not the address while it is `covered`. */ path: string; outbox: Outbox; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean }
+export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; /** Its own path after HOME, which is not the address while it is `covered`. */ path: string; outbox: Outbox; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean; /** On a PC, the list beside the screen is folded to its strip of marks. */ folded: boolean }
 
 /** Every screen beside the list and the path it stands at, after the address of its PC. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
@@ -71,7 +71,7 @@ let looks: string | undefined;
  * meant for the pane that ended, and would end the next one too.
  */
 let ended: { at: number; box: Element } | undefined, pressed = 0;
-const ENDS_MS = 3_000, SEEN_MS = 500;
+const ENDS_MS = 3_000, SEEN_MS = 500, WAIT_PC_MS = 3_000;
 window.addEventListener("keydown", (event) => {
   const { target, timeStamp, keyCode } = event;
   if (!event.repeat) pressed = timeStamp;
@@ -101,7 +101,16 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   const gone = leads || (pc && missing && (was?.key === key || was?.next === key)) ? was : undefined, pcs = gone && here ? gone.views : views;
   // where nothing stands beside the list of a wide window, what was looked at last does; and what was before that, where its PC now says that it has ended, or does not answer while others do
   const opened = useRef<string>(undefined), came = opened.current === HOME + path;
-  const last = !narrow && (!shown || (came && (missing || isAway(views, pc!)))) ? lastLooked(views) : undefined;
+  const seeks = !narrow && (!shown || (came && (missing || isAway(views, pc!))));
+  const [waited, setWaited] = useState(false);
+  const last = seeks ? lastLooked(views, !waited) : undefined;
+  const waits = seeks && last === undefined && !waited && lastLooked(views, false) !== undefined;
+  useEffect(() => {
+    if (!waits) return;
+    const timer = setTimeout(() => setWaited(true), WAIT_PC_MS);
+    return () => clearTimeout(timer);
+  }, [waits]);
+  useEffect(() => { if (!seeks && waited) setWaited(false); }, [seeks, waited]);
   useLayoutEffect(() => {
     // its keyboard is for who types nowhere else, nor had begun to in the one before it
     if (last !== undefined) return go(opened.current = last, true, came || cameAlone() || document.activeElement !== document.body);
@@ -138,7 +147,8 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
     go(HOME + next, true, !mine);
   });
   useEffect(() => { if (here && !gone && pc) remember(LAST, path); });
-  const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here };
+  const FOLDED = "ovis:next-list-folded", [folded, setFolded] = useState(() => recall(FOLDED) === "1"), fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };
+  const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here, folded };
   // a pane opened by its address comes first; the list behind it is made ready once it stands
   const [ready, setReady] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
@@ -168,7 +178,7 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   const top = useNote(useSyncExternalStore(news?.subscribe ?? never, () => (news?.items().length ?? 0) > 0)), note = news && top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
   const spoken = useSpoken(), links = useLinks(NO_LINK_MENU);
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
-  return <>{spoken && <spoken.Spoken />}{links && <links.LinkMenu />}<Left all={all} pcs={views} /><Beside {...{ pcs, read, chosen, list: narrow ? null : list }} toList={() => { if (here) go(`${HOME}/`); else if (shown) go(`${HOME}${shown.path}`); }}><div className="relative flex h-full min-w-0 flex-col">
+  return <>{spoken && <spoken.Spoken />}{links && <links.LinkMenu />}<Left all={all} pcs={views} /><Beside {...{ pcs, read, chosen, folded, fold, list: narrow ? null : list }} toList={() => { if (here) go(`${HOME}/`); else if (shown) go(`${HOME}${shown.path}`); }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} onClose={shown && (() => go(`${HOME}${shown.path}`))}>{list()}</Over>}{note}
@@ -202,7 +212,7 @@ function Over({ open, onClose, children }: { open: boolean; /** Without it nothi
   // never while somebody looks at the list: what is under the finger would be made anew
   if (!open && sheet !== come) { setSheet(come); setWhole(false); }
   if (sheet) return <sheet.Side label={t.workspaces} {...{ open, onClose, width }} onGone={() => setWhole(false)}>{children}</sheet.Side>;
-  return open && <div role="dialog" aria-modal aria-label={t.workspaces} tabIndex={-1} ref={focus} className={`fixed inset-0 bg-scrim outline-none ${UNDER}`} onKeyDown={({ key }) => { if (key === "Escape") onClose?.(); }}
+  return open && <div role="dialog" aria-modal aria-label={t.workspaces} tabIndex={-1} ref={focus} className={`fixed inset-0 z-30 bg-scrim outline-none ${UNDER}`} onKeyDown={({ key }) => { if (key === "Escape") onClose?.(); }}
     onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose?.(); }}><div className={`h-full ${width}`}>{children}</div></div>;
 }
 
@@ -250,7 +260,7 @@ async function start(): Promise<void> {
     arrive();
     go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
   });
-  const [before, outbox, drafts, read] = await Promise.all([soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, new Promise((resolve) => { setTimeout(resolve, 500); })])]);
+  const [before, outbox, drafts, read] = await Promise.all([soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, wait(500)])]);
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 
@@ -287,7 +297,7 @@ async function start(): Promise<void> {
   read.subscribe(() => read.follow(all.views()));
   document.addEventListener("visibilitychange", () => { say(); if (document.hidden) all.keepNow(); else { all.wake(); outbox.wake(); } });
   window.addEventListener("pagehide", all.keepNow);
-  window.addEventListener("online", () => { all.wake(); outbox.wake(); });
+  window.addEventListener("online", () => { all.wake(true); outbox.wake(); });
 
   tellHere();
   const warn = (error: unknown): void => { console.warn(error); };
@@ -316,26 +326,34 @@ async function start(): Promise<void> {
   document.addEventListener("visibilitychange", ask);
   root.render(<StrictMode><Held as="page"><App all={all} useNews={useNews} outbox={outbox} drafts={drafts} read={read} /></Held></StrictMode>);
 }
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const at = screenAt(location.href).slice(HOME.length), opened = match("/pane/:pane", at);
 // opened at a chat, as from an alert: what is said in it comes beside what draws it
 if (opened) askAhead(opened["pc"]!, opened["pane"]!);
 /** What draws the chat or the terminal that was opened has the line to itself, for so long at most: all that nobody waits for comes after it. */
 const first = learned.then(() => {
   const drawn = opened ? useChat.get() : match("/pane/:pane/terminal", at) && useTerminal.get().then(({ engine }) => engine);
-  return drawn && Promise.race([drawn.catch(() => {}), new Promise((done) => setTimeout(done, 10_000))]);
+  return drawn && Promise.race([drawn.catch(() => {}), wait(10_000)]);
 });
 start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
 // they come beside a chat. Until they are here, or without a connection, the browser draws them with the device's own
-void (opened ? learned : first).then(letters).catch(() => {});
+const typed = (opened ? learned : first).then(letters).catch(() => {});
 // a font somebody chose may be on the PC alone; until it is here the words are drawn as on a device without it
 const { uiFont, chatFont } = settings;
 if (uiFont || chatFont) void first.then(() => import("./pc-fonts.ts")).then(({ fontsOfPc }) => fontsOfPc([uiFont, chatFont].filter(Boolean).join())).catch(() => {});
+const { userAgent, maxTouchPoints } = navigator;
+if (/Macintosh/.test(userAgent) && /Version\/[\d.]+ Safari\//.test(userAgent) && !/Chrom|Edg|OPR/.test(userAgent) && maxTouchPoints === 0) void first.then(() => import("./lost-press.ts")).catch(() => {});
 // these come one after the other, for whoever opens something meanwhile needs the line too, and at the first visit once what is read has come
 void first.then(async () => {
   await withOld().catch(() => {});
-  if (!navigator.serviceWorker?.controller) await new Promise((done) => setTimeout(done, 3_000));
+  if (!navigator.serviceWorker?.controller) await wait(3_000);
   await import("./count.tsx").catch(() => {});
-  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice]) await part.get().catch(part.want);
+  for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice, useMarks]) await part.get().catch(part.want);
 });
-// it keeps this page for a time without a connection, but none that broke
-if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => { await standing; await first; active?.postMessage({ keep: `${HOME}/` }); }).catch((error: unknown) => { console.warn(error); });
+// it keeps this page for a time without a connection, but none that broke; after the fonts, lest they share a slow line
+if (import.meta.env.PROD && SERVED && "serviceWorker" in navigator) void worker().then(async ({ active }) => {
+  await standing; await first;
+  // one frame lets the drawn screen begin its font files before fonts.ready settles; a hanging sheet does not hold caching for ever
+  await Promise.race([typed.then<unknown>(() => document.hidden || new Promise<number>(requestAnimationFrame)).then(() => { void document.body.offsetWidth; return document.fonts.ready; }), wait(10_000)]);
+  active?.postMessage({ keep: `${HOME}/` });
+}).catch((error: unknown) => { console.warn(error); });

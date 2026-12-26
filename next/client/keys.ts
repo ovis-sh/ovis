@@ -45,7 +45,7 @@ const SIGNS: Readonly<Record<string, string>> = { Comma: ",", Period: ".", Slash
 function nameOf({ key, code, altKey }: KeyboardEvent): string {
   const place = /^(?:Key|Digit)(.)$/.exec(code)?.[1]!.toLowerCase() ?? SIGNS[code], typed = key.length === 1 ? key.toLowerCase() : key, letter = code.startsWith("Key");
   const latin = letter ? !altKey && /^(?:\p{Script=Latin}|[!-/:-@[-`{-~])$/u.test(typed) : /^[a-z]$/.test(typed);
-  return latin ? typed : place ?? typed;
+  return latin ? typed : place ?? (typed === "Process" ? code : typed);
 }
 const pressed = (event: KeyboardEvent): string =>
   [event.ctrlKey && "ctrl", event.altKey && "alt", event.shiftKey && "shift", event.metaKey && "meta", nameOf(event)].filter(Boolean).join("+");
@@ -54,12 +54,13 @@ const pressed = (event: KeyboardEvent): string =>
 export const composes = ({ isComposing, keyCode }: KeyboardEvent): boolean => isComposing || keyCode === 229;
 
 /** With such a key somebody marks what they wrote, up to where there is nothing more to mark. A terminal's own field has nothing to mark. */
-function marks({ key, target }: KeyboardEvent): boolean {
-  if (!/^(?:Arrow|Home$|End$)/.test(key) || !(target instanceof HTMLElement) || target.matches(".terminal .pane-canvas textarea")) return false;
+function marks({ key, code, target }: KeyboardEvent): boolean {
+  const named = key === "Process" ? code : key;
+  if (!/^(?:Arrow|Home$|End$)/.test(named) || !(target instanceof HTMLElement) || target.matches(".terminal .pane-canvas textarea")) return false;
   if (target.isContentEditable) return true;
   if (!(target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) || !target.value) return false;
   const { selectionStart: from, selectionEnd: to, selectionDirection } = target, moving = selectionDirection === "backward" ? from : to;
-  return moving === null || (/Up|Left|Home/.test(key) ? moving > 0 : moving < target.value.length);
+  return moving === null || (/Up|Left|Home/.test(named) ? moving > 0 : moving < target.value.length);
 }
 // Safari leaves the focus on the page when a menu opens under a mouse
 const MODAL = "[aria-modal=true], [role=alertdialog]:not([aria-modal=false]), [role=menu]", OVER = `dialog, [role=dialog], [role=listbox], ${MODAL}`;
@@ -68,10 +69,28 @@ function isUnder({ target }: KeyboardEvent, key: Key): boolean {
   return [...document.querySelectorAll(MODAL)].some((over) => !isList(over)) || target instanceof Element && target.closest(OVER) !== null && !isList(target.closest(OVER));
 }
 
-/** Which of them it is. */
-export const keyIn = (event: KeyboardEvent): Key | undefined => composes(event) ? undefined : chords.get(pressed(event));
+/** Which of them it is. In Chrome a shortcut with Ctrl or ⌘ still arrives as 229 right after a syllable. */
+export const keyIn = (event: KeyboardEvent): Key | undefined => composes(event) && !(event.metaKey || event.ctrlKey) ? undefined : chords.get(pressed(event));
 
 const acts = new Map<Key, () => void>();
+/** The field whose input method holds an open syllable, and the shortcuts that wait for its commit before they move focus. */
+let composing: EventTarget | null = null, waiting: (() => void)[] = [];
+if (typeof window !== "undefined") {
+  window.addEventListener("compositionstart", (event) => { composing = event.target; }, true);
+  window.addEventListener("compositionend", () => { composing = null; }, true);
+  window.addEventListener("blur", (event) => { if (event.target === composing) composing = null; }, true);
+}
+/** So long a 229 shortcut waits for the input method's own compositionend before acting anyway. */
+const COMPOSE_END_MS = 80;
+
+function afterComposition(): void {
+  let timer = setTimeout(fire, COMPOSE_END_MS);
+  function fire(): void { clearTimeout(timer); window.removeEventListener("compositionend", ended); for (const run of waiting.splice(0)) run(); }
+  // let the field's own compositionend and any deferred terminal commit finish before focus moves
+  function ended(): void { window.removeEventListener("compositionend", ended); clearTimeout(timer); timer = setTimeout(fire, 0); }
+  window.addEventListener("compositionend", ended);
+}
+
 /** Comes before the terminal and the message box: what is a key here is none there. */
 export function onKey(event: KeyboardEvent): void {
   const key = keyIn(event), act = key && acts.get(key);
@@ -80,9 +99,17 @@ export function onKey(event: KeyboardEvent): void {
   event.preventDefault();
   event.stopPropagation();
   if (!act || event.repeat && !HELD.has(key)) return;
-  act();
-  // one somebody chose for themselves
-  if (isOwn(key)) used("own_shortcut");
+  const at = location.pathname, run = (): void => {
+    // what was meant for one pane is not done to the next, which the page may show since
+    if (location.pathname !== at) return;
+    acts.get(key)?.();
+    // one somebody chose for themselves
+    if (isOwn(key)) used("own_shortcut");
+  };
+  // in Chrome an input method may commit its open syllable right behind a 229 shortcut: moving focus first would double it into the new field
+  if (waiting.length) waiting.push(run);
+  else if (event.isComposing || composing === event.target) { waiting = [run]; afterComposition(); }
+  else run();
 }
 
 /** What `key` does while this is on the page, from the moment it is drawn; without `act` it does nothing. */
@@ -96,8 +123,11 @@ export function useKey(key: Key, act: (() => void) | undefined): void {
 /** Does what the key does. */
 export const press = (key: Key): void => acts.get(key)?.();
 
-/** The key as it is written on a keyboard: `Ctrl+Shift+K`, or `⇧⌘K` on a Mac. None is, where somebody chose it for another one. */
-export function written(key: Key): string | undefined {
+/** The key as it is written on a keyboard: `Ctrl+Shift+K`, or `⇧⌘K` on a Mac. None is, where somebody chose it for another one. With `label`, that label with the key beside it. */
+export function written(key: Key): string | undefined;
+export function written(key: Key, label: string): string;
+export function written(key: Key, label?: string): string | undefined {
   const chord = chordOf(key);
-  return chords.get(chord) !== key ? undefined : chord?.split("+").map((part) => NAMES[part] ?? (part.length === 1 ? part.toUpperCase() : part)).join(MAC ? "" : "+");
+  const text = chords.get(chord) !== key ? undefined : chord?.split("+").map((part) => NAMES[part] ?? (part.length === 1 ? part.toUpperCase() : part)).join(MAC ? "" : "+");
+  return label === undefined ? text : text ? `${label} ${text}` : label;
 }

@@ -751,6 +751,14 @@ export function createServer(
       seen: (pane) => { core.workers.seen(pane); },
       asks,
       stopped: nextStopped(stoppedSessions),
+      installedAgents: async () => {
+        const platform = catalogPlatform(process.platform);
+        const rows = await Promise.all(AGENT_CATALOG.map(async (entry) => {
+          const { executable, reportedVersion, state } = await agentDetector.probe(entry, platform, false);
+          return executable ? { id: entry.id, executable, version: reportedVersion ?? state.version, path: agentDetector.commandPath(executable) } : null;
+        }));
+        return rows.filter((row) => row !== null);
+      },
       pins: nextPins(preferences),
       ...nextHost(machines),
       alerts: {
@@ -791,7 +799,9 @@ export function createServer(
     drop: (endpoint) => { newAlerts.drop(endpoint); },
   });
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
-  if (options.profile !== "machine" && !options.bridgeOnly) tunnel = openTunnel(stateDir, devices, { services, port: server.port }, () => ovisRelay.serverId(), handleRequest, { websocket: core.websocket, maxRequestBodySize: BUN_BODY_CEILING });
+  if (options.profile !== "machine" && !options.bridgeOnly) tunnel = openTunnel(stateDir, devices, { services, port: server.port }, () => ovisRelay.serverId(), handleRequest, { websocket: core.websocket, maxRequestBodySize: BUN_BODY_CEILING }, process.env,
+    { known: (id) => machines?.kindOf(id) !== undefined, back: (id) => { machines?.wayBack(id); } });
+  if (machines) machines.ways = tunnel;
   accountMove?.resume();
   accountMailbox.start();
 

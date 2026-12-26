@@ -125,8 +125,9 @@ export interface Agent {
   /**
    * For how many seconds it says that it works, null where it does not, and how many times that it was stopped: for an
    * agent whose lists, records or way of typing take the key that stops it first. By these it shows whether one did.
+   * `open`: a list or view covers part of the screen and takes the key first, so closing it may uncover an earlier stop.
    */
-  turn?(screen: Screen): { seconds: number | null; stops: number };
+  turn?(screen: Screen): { seconds: number | null; stops: number; open?: boolean };
 
   /** The model and the effort it runs, by what its terminal shows and what its record said last; null where the record says nothing new. */
   runs?(screen: Screen, recorded: Runs | null): Runs;
@@ -223,8 +224,14 @@ export interface Picture { type: string; data: string }
 export interface Records {
   /** Records that may be the pane's, likeliest first. Which one it is, the screen decides: `read` it and compare. */
   of(running: Running): Promise<string[]>;
-  /** Which of these the pane's program itself says it is in, where it tells that. */
-  own?(running: Running, records: readonly string[]): Promise<string | undefined>;
+  /**
+   * Which of these the pane's program itself says it is in, where it tells that. With `holds` it speaks for itself even
+   * before the screen is read: a path is its record, `""` is an unwritten conversation, and `undefined` leaves it to the
+   * screen. With `fresh`, any cached answer is set aside (for a check before typing).
+   */
+  own?(running: Running, records: readonly string[], fresh?: boolean): Promise<string | undefined>;
+  /** Its `own` tracks every change of conversation itself (such as a live process lock), so `Chats` asks it first. */
+  holds?: true;
   /**
    * A stretch of a record: the newest entries, those before `before`, or what came after `after`. null when what stood
    * before `after` is not so any more, as somebody went back to an earlier message: read the newest again. With `files` a

@@ -168,7 +168,11 @@ export class PhonePc {
       const transport = this.#transport ?? await ready(this.#up(signal), init);
       if (transport instanceof Response) return transport;
       try {
-        if (listens && !await this.#carrier(transport, signal)) return says(503, "machine_offline");
+        if (listens && !await this.#carrier(transport, signal)) {
+          // over to another way: that one is asked at once, or whoever listens rests first though it stands
+          if (this.#closed.signal.aborted || this.#failed || --tries === 0) return says(503, "machine_offline");
+          continue;
+        }
         if (isBefore(transport)) return this.#tooOld();
         const answer = await transport.fetch(target, init);
         if (!listens || !answer.ok || answer.headers.get("content-type")?.startsWith("text/event-stream")) return answer;

@@ -9,12 +9,18 @@
  *   answers to it can be read; no form, window, download or dialog, and the window it stands in goes nowhere.
  * - `NOWHERE`: the page may fetch nothing, from this PC or from anywhere. The inner frame has the policy of the outer one,
  *   and as that one frames nothing, the page cannot leave for an address either: an answer to it would carry cookies.
- * - `Connection-Allowlist`: what no policy covers. For a hint such as `<link rel=prerender>` Chrome asks an address all the same.
+ * - `Connection-Allowlist`: what no policy covers. For a hint such as `<link rel=prerender>` Chrome asks an address all the same,
+ *   and for `<link rel=preconnect>` it connects to one, as Safari does.
  * - `GUARD`: what no sandbox takes away. `history.back()` moves the whole window in Safari, and WebRTC sends without asking
  *   any policy. A page may be written into another of its own in many ways, and each would have a new `history`; so by a
  *   second policy a script begins only with a word made up for this one page. The guard has it and gives it to the page's
  *   scripts, and no script of the page finds out what it is: they stand where nothing of the page leads. (`strict-dynamic` is made for this, but where a policy has it
  *   Safari lets a page import and preload from any address.)
+ *
+ * One thing is open: only Chromium from 152 on heeds `Connection-Allowlist`. In Safari a page whose scripts run can have the
+ * browser connect to a server whose name is made of what it read, again and again, and so send out all of itself and of what
+ * the PC put into it. No header and no policy ends that there; Firefox was not measured. Whoever is to run its scripts is
+ * told so first (next/client/box/page.tsx). With its scripts off a page can tell somebody only that it was opened.
  */
 
 /** Runs first in a page with scripts, takes those things away and then begins what the page has: its scripts in their order, and what its attributes say (`onclick`), which the policy lets nobody else do. */

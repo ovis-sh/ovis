@@ -73,7 +73,7 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
     expect(await one.size()).toBe("90x30");
     expect(one.words.slice(0, 3)).toEqual([{ type: "here", mark: one.mark, typed: null, goes_on: false, types: true }, { type: "screen", columns: 90, rows: 30, yours: true }, { type: "shown" }]);
     expect(typedInto).not.toContain(pane);
-    const start = "stty size; stty raw -echo; printf '\\033[?2004h'; exec cat -v\r";
+    const start = "stty size; stty raw -echo; printf '\\033[?2004h'; exec env LC_ALL=C cat -v\r";
     one.type(start);
     await one.shows("30 90 ");
     expect(typedInto).toContain(pane);
@@ -353,10 +353,10 @@ for (const { name, here, start } of [...LIVE, LIVE_ON_WINDOWS]) describe.skipIf(
   it("shows one who is far behind the screen as it is, and not all that came before", async () => {
     const pane = await shell();
     await using _ = { [Symbol.asyncDispose]: async () => one.leave() };
-    const one = look(terminals, pane, { fit: "always", history: "5000" }, true, 300);
+    const one = look(terminals, pane, { fit: "always", history: "5000" }, true, 1_000);
     await one.size();
-    // 3 MB, and at most 256 KiB of it in each 300 ms. herdr draws only the cells that change: no digit is in its last word
-    one.type("seq 1 450000; echo e''nd\r");
+    // 3 MB, and at most 256 KiB of it in each second. herdr draws only the cells that change: no digit is in its last word
+    one.type("seq -f '%060.0f' 1 50000 && echo e''nd\r");
     await one.shows("end");
     expect(one.bytes).toBeLessThan(2_000_000);
   }, 20_000);
@@ -421,7 +421,11 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: leaves the 
     await until(all, (sizes) => sizes.at(-1) === size);
     // as it is on the disk when a server ends with them there
     const kept = await until(() => Bun.file(file).text(), (kept) => kept.includes("pc") && kept.includes("phone"));
+    before.stop();
     for (const viewer of [one, two]) viewer.leave();
+    // wait until the previous server has let go of the pane before the next one attaches
+    await Promise.resolve();
+    await before.giveWay(live.runtime.own?.(pane) ?? pane);
     await Bun.write(`${file}-again`, kept);
     const { length } = await all(), after = new Terminals(live.runtime, new Turns(), undefined, `${file}-again`);
     const first = look(after, pane, { ...other, mark: one.mark });
@@ -435,6 +439,7 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: leaves the 
     last.leave();
     await until(all, (sizes) => sizes.at(-1) === `${other.rows} ${other.columns}`);
     first.leave();
+    after.stop();
   }
 }, 30_000);
 

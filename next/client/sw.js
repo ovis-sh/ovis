@@ -92,9 +92,12 @@ async function keepPage(answer) {
   const named = [...new Set([...code.join().matchAll(/(?:assets|[`"']\.)\/([\w.-]+\.(?:png|svg|js|css|wasm))/g)].map(([, name]) => `/next/assets/${name}`))];
   // what draws terminals is as large as all of these together, and the last
   await take(named.filter((path) => !LARGE.test(path)).sort((a, b) => a.endsWith(".wasm") - b.endsWith(".wasm")));
+  const more = await Promise.all(named.filter((path) => /\.(?:css|js)$/.test(path)).map(async (path) => (await all.match(path))?.text() ?? ""));
+  // fonts are kept as the browser asks for them, and dropped once no file of this page names them any more
+  const fonts = [...[...code, ...more].join().matchAll(/(?:assets|[(`"']\.)\/([\w.-]+\.woff2)/g)].map(([, name]) => `/next/assets/${name}`);
+  const kept = new Set([PAGE, DEVICE, ...files, ...named, ...fonts]);
   await all.put(PAGE, answer);
-  // letters stay: they are many files, and the same in the next page
-  for (const { url } of await all.keys()) if (!url.endsWith(".woff2") && ![PAGE, DEVICE, ...files, ...named].includes(new URL(url).pathname)) await all.delete(url);
+  for (const { url } of await all.keys()) if (!kept.has(new URL(url).pathname)) await all.delete(url);
 }
 
 // ── Alerts (next/server/alerts.ts sends them, `Alert` in next/protocol/v1.ts says what is in one) ─────────────────────
