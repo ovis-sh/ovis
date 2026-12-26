@@ -1,5 +1,6 @@
 import { BellOff, ChevronDown, ChevronRight, Clock } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { leftOf } from "../../protocol/context.ts";
 import type { Status } from "../../protocol/v1.ts";
 import { familiesOf, inOrder, keepOrder, type Order, orderNow } from "../agent-order.ts";
 import { saved, subscribeSettings } from "../settings.ts";
@@ -15,7 +16,7 @@ import { shows } from "../used.ts";
 import { isOwn } from "../way.ts";
 import { age, t } from "../words.ts";
 import { nameOf } from "../workspaces.ts";
-import { Asks, Behind, BUTTON, keyOf, type Place, ROW, SMALL, State, TREE } from "./rows.tsx";
+import { Asks, Behind, BUTTON, keyOf, type Place, ROW, SMALL, State, Time, TREE } from "./rows.tsx";
 
 /** How agents stand, as they are grouped: who waits for somebody first. */
 const GROUPS = ["blocked", "done", "working", "unknown", "idle"] as const;
@@ -38,7 +39,8 @@ interface Stood { part: string; at: number; seen: boolean }
 /** The rows as they stood when the pointer or a finger came, and what somebody has unfolded since: where each agent stood, whom there was, and who showed though it was folded away. */
 interface Held { at: Map<string, Stood>; /** Whoever comes stands behind all of those. */ next: number; /** The heads there were. */ heads: ReadonlySet<string>; known: ReadonlySet<string>; asking: ReadonlySet<string>; chosen: string | undefined }
 
-const useRing = later(() => import("../ring.tsx"));
+/** The words of what is left of its context. */
+const useTold = later(() => import("../ring.tsx"));
 const showsContext = (): boolean => saved("ovis:sidebar-context") === true;
 
 /** Every agent, by how it stands or as somebody chose, each with its helpers under it. `searching`: what is looked for shows also where it was folded away. */
@@ -46,14 +48,14 @@ export function Agents({ places, pinned, statusOf, chosen, searching, sent, open
   places: readonly Place[]; /** By their keys, in their order. */ pinned: readonly string[]; statusOf: (place: Place) => Status; chosen: string | undefined; searching: boolean; sent: readonly Sent[];
   open: boolean; turn: () => void; isOpen: (key: string, usual?: boolean) => boolean; fold: (key: string, open: boolean) => void; menuOf: (place: Place) => string | undefined; /** That menu is here. */ asks: boolean;
 }) {
-  const now = useNow(), [order, setOrder] = useState(orderNow), rings = useSyncExternalStore(subscribeSettings, showsContext), ring = useRing(rings), [held, setHeld] = useState<Held | null>(null), letting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const now = useNow(), [order, setOrder] = useState(orderNow), shares = useSyncExternalStore(subscribeSettings, showsContext), told = useTold(shares), [held, setHeld] = useState<Held | null>(null), letting = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [groups, setGroups] = useState(groupsNow), [folded, setFolded] = useState(foldedGroups);
   // the settings lie over the list, and have the same choice
   useEffect(() => subscribeSettings(() => { setOrder(orderNow()); setGroups(groupsNow()); setFolded(foldedGroups()); }), []);
   const foldGroup = (name: string, open: boolean): void => { const next = [...foldedGroups().filter((one) => one !== name), ...open ? [] : [name]]; remember(FOLDED, JSON.stringify(next)); setFolded(next); };
   // whoever puts one into another group sees it go at once
   useEffect(() => {
-    const went = (event: Event): void => { setHeld(null); const name = (event as CustomEvent<string | null>).detail; if (name !== null) foldGroup(name, true); };
+    const went = (event: Event): void => { setHeld(null); foldGroup((event as CustomEvent<string | null>).detail ?? "", true); };
     addEventListener(REGROUPED, went);
     return () => removeEventListener(REGROUPED, went);
   }, []);
@@ -134,16 +136,16 @@ export function Agents({ places, pinned, statusOf, chosen, searching, sent, open
   };
   const row = (place: Place, helpers?: readonly Place[], open = false): ReactNode => {
     const { pc, workspace, pane } = place, key = keyOf(place), status = statusOf(place), current = chosen === key, helps = helpers === undefined, id = `agent-${encodeURIComponent(key)}`;
-    const behind = [...by === "workspace" && !isPinned(place) ? [] : [nameOf(workspace), pc.id !== null && pc.name], pane.topic].filter((text) => text && text !== pane.title).join(" · "), time = pane.since !== undefined && status !== "unknown" && age(now - pane.since), context = rings ? pane.context : undefined;
+    const behind = [...by === "workspace" && !isPinned(place) ? [] : [nameOf(workspace), pc.id !== null && pc.name], pane.topic].filter((text) => text && text !== pane.title).join(" · "), time = pane.since !== undefined && status !== "unknown" && age(now - pane.since), context = shares ? pane.context : undefined, left = context && leftOf(context);
     // the link lies over all of the row, and under the button in it
     return <div data-menu={menuOf(place)} className={`${ROW} relative touch:min-h-11 ${current ? "bg-row font-semibold text-strong" : "hover:bg-row-hover"} ${helps ? "min-h-6.5 pl-8" : "min-h-7"}`}>
-      <a id={id} href={linkTo(pc, pane.id)} aria-labelledby={`${id} ${id}-now`} aria-current={current ? "page" : undefined} title={[[pane.title, behind, time].filter(Boolean).join(" · "), context && ring?.says(context), asksOf(place)].filter(Boolean).join("\n")} className={`flex min-w-0 flex-1 items-center gap-2 rounded-md after:absolute after:inset-0 after:rounded-md ${current ? "" : helps || (status === "idle" && !pane.failed && (isPinned(place) || (by !== "state" && by !== "waiting"))) ? "text-name" : "text-text"}`}>
-        <Mark agent={pane.agent} size={helps ? 14 : 16} tint="text-text" /><span className="title min-w-0 truncate leading-5">{pane.title}</span><Behind lit={current}>{!helps && behind}</Behind>
+      <a id={id} href={linkTo(pc, pane.id)} aria-labelledby={`${id} ${id}-now`} aria-current={current ? "page" : undefined} title={[[pane.title, behind, time].filter(Boolean).join(" · "), context && told?.says(context), asksOf(place)].filter(Boolean).join("\n")} className={`flex min-w-0 flex-1 items-center gap-2 rounded-md after:absolute after:inset-0 after:rounded-md ${current ? "" : helps || (status === "idle" && !pane.failed && (isPinned(place) || (by !== "state" && by !== "waiting"))) ? "text-name" : "text-text"}`}>
+        <Mark agent={pane.agent} size={helps ? 14 : 16} tint="text-text" /><span className="title min-w-0 truncate leading-5">{pane.title}</span><Behind lit={current} time={shares && !helps && time}>{!helps && behind}</Behind>
       </a>
       {helpers && helpers.length > 0 && <button type="button" className="relative -mx-1 grid size-6 flex-none place-items-center rounded-sm text-dim hover:bg-hover touch:size-11" aria-label={t.helpersOf(pane.title)} aria-expanded={open} onClick={() => fold(`helpers:${key}`, !open)}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>}
-      <span id={`${id}-now`} className="contents">{pane.quiet && <BellOff size={12} className="flex-none text-faint" role="img" aria-label={t.muted} />}{!helps && time && <small className={`flex-none tabular-nums ${SMALL} ${current ? "text-dim" : "text-faint"}`}>{time}</small>}
-        {/* its place is kept where nobody knows it, so that they stand in one line */}
-        {rings && <span className="grid size-3.5 flex-none place-items-center">{context && ring && <ring.Small context={context} />}</span>}<State place={place} status={status} sent={sent} /></span>
+      <span id={`${id}-now`} className="contents">{pane.quiet && <BellOff size={12} className="flex-none text-faint" role="img" aria-label={t.muted} />}{!shares && !helps && time && <Time lit={current}>{time}</Time>}
+        {/* behind a time its place is kept where nobody knows it, so that those stand in one line */}
+        {shares && (left !== undefined || time) && <small className={`flex-none text-right tabular-nums ${SMALL} ${!helps && time ? "min-w-[2.7em]" : ""} ${left !== undefined && left <= 20 ? "text-blocked" : "text-dim"}`} {...context && { role: "img", "aria-label": told?.says(context) }}>{left !== undefined && `${left}%`}</small>}<State place={place} status={status} sent={sent} /></span>
       {asks && menuOf(place) && <Asks name={pane.title} />}
     </div>;
   };

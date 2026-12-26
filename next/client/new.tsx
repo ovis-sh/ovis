@@ -8,7 +8,7 @@ import { t as chat } from "./chat/words.ts";
 import { ROW } from "./box/frame.tsx";
 import { t as files } from "./box/words.ts";
 import { cameFrom, go } from "./go.ts";
-import { assign, groupIn, keepGroup } from "./group-edit.ts";
+import { assign, goneIn, groupIn, keepGroup } from "./group-edit.ts";
 import { groupsNow, machineOf } from "./groups.ts";
 import { composes } from "./keys.ts";
 import { change as ask } from "./layout.ts";
@@ -163,6 +163,7 @@ function Form({ pcs, pc, own, workspace, covered, earlier, tree: wants, setTree,
     const change: Change = asked === maybe && "start" in asked && asked.start?.first ? { ...asked, start: { ...asked.start, first: { ...asked.start.first, request: uuid() } } } : asked;
     unname(() => null);
     setState({ sending: true });
+    const gone = groups ? goneIn(pcs) : [];
     // what may have been started once may be so still, whatever comes of this
     const again = asked === maybe ? { maybe } : {}, wanted = resumed(change), path = talksIn(folder);
     // it may be open by now, where another device went on with it or an agent changed to it
@@ -182,7 +183,7 @@ function Form({ pcs, pc, own, workspace, covered, earlier, tree: wants, setTree,
     if ("pane" in outcome && outcome.pane && groups && change.do !== "open_worktree") {
       keepGroup(pc.address, folder, group);
       // also into none: its id may have been that of another one before
-      void assign(pcs, own, pc, { id: outcome.pane }, group);
+      void assign(gone, own, pc, { id: outcome.pane }, group);
     }
     // it was started with that: this is where one sees it, until it is in the record, and gets it back where that could not be
     const told = "start" in change ? change.start?.first : undefined;

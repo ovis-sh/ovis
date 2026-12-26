@@ -12,7 +12,7 @@ const given = {
   addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events), dispatchEvent: events.dispatchEvent.bind(events),
 };
 Object.assign(globalThis, given);
-const { foldedGroups, groupNameOf, groupsIn, groupsNow, keyIn, NOT_REGROUPED, REGROUPED } = await import("./groups.ts"), { add, assign, groupIn, keepGroup, move, rename } = await import("./group-edit.ts"), { all } = await import("./settings.ts");
+const { foldedGroups, groupNameOf, groupsIn, groupsNow, keyIn, NOT_REGROUPED, REGROUPED, unread } = await import("./groups.ts"), { add, assign, goneIn, groupIn, keepGroup, move, rename } = await import("./group-edit.ts"), { all } = await import("./settings.ts");
 await (await import("./words.ts")).learn();
 afterAll(() => { for (const key of Object.keys(given)) if (key in before) Object.assign(globalThis, { [key]: before[key] }); else Reflect.deleteProperty(globalThis, key); });
 
@@ -59,19 +59,30 @@ it("puts an agent into a group beside what another device did there meanwhile, a
   all["agentGroupOf"] = { "local:w1:p1": "Tasks", "mini:w1:p1": "Agents", "local:w9:p9": "Tasks" };
   Object.assign(pc.settings, { agentGroupOf: all["agentGroupOf"] });
   pc.meanwhile = [change({ agentGroupOf: { "local:w1:p1": "Agents", "mini:w1:p1": "Agents", "local:w9:p9": "Tasks", "local:w3:p1": "Tasks" } })];
-  expect(await assign([desk], desk, desk, { id: "w2:p1" }, "Tasks")).toBe(true);
+  expect(await assign(goneIn([desk]), desk, desk, { id: "w2:p1" }, "Tasks")).toBe(true);
   // of a PC that is not listed here nothing is said, nor of a pane this page has not heard of yet
   expect(pc.settings["agentGroupOf"]).toEqual({ "local:w1:p1": "Agents", "mini:w1:p1": "Agents", "local:w3:p1": "Tasks", "local:w2:p1": "Tasks" });
   expect(groupsNow()).toEqual({ names: ["Agents", "Tasks"], of: pc.settings["agentGroupOf"] as Record<string, string> });
-  expect(await assign([desk], desk, desk, { id: "w2:p1" }, null)).toBe(true);
+  expect(await assign(goneIn([desk]), desk, desk, { id: "w2:p1" }, null)).toBe(true);
   expect(pc.settings["agentGroupOf"]).not.toHaveProperty("local:w2:p1");
   // what is so already is not written again
   const { puts } = pc;
-  await assign([desk], desk, desk, { id: "w2:p1" }, null);
-  await assign([desk], desk, desk, { id: "w1:p1" }, "Agents");
-  await assign([desk], desk, desk, { id: "w1:p1" }, "No such group");
+  await assign(goneIn([desk]), desk, desk, { id: "w2:p1" }, null);
+  await assign(goneIn([desk]), desk, desk, { id: "w1:p1" }, "Agents");
   expect(pc.puts).toBe(puts);
-  expect(told).toEqual(["Tasks", null, null, "Agents", "No such group"]);
+  expect(told).toEqual(["Tasks", null, null, "Agents"]);
+});
+
+it("keeps the group of an agent that came after somebody looked who is gone", async () => {
+  const desk = view("", pane("w1:p1"));
+  all["agentGroupOf"] = { "local:w1:p1": "Tasks", "local:w9:p9": "Tasks" };
+  const gone = goneIn([desk]);
+  expect(gone).toEqual(["local:w9:p9"]);
+  // a request goes on for a while, in which another device begins something
+  Object.assign(all, { agentGroupOf: { "local:w1:p1": "Tasks", "local:w9:p9": "Tasks", "local:w2:p1": "Agents" } });
+  Object.assign(pc.settings, { agentGroupOf: all["agentGroupOf"] });
+  await assign(gone, desk, desk, { id: "w3:p1" }, "Tasks");
+  expect(pc.settings["agentGroupOf"]).toEqual({ "local:w1:p1": "Tasks", "local:w2:p1": "Agents", "local:w3:p1": "Tasks" });
 });
 
 it("renames, orders, adds and removes a group from what the PC has now, and its agents stay or are in none", async () => {
@@ -83,7 +94,9 @@ it("renames, orders, adds and removes a group from what the PC has now, and its 
   expect(await rename(desk, "Tasks", "Work")).toBeNull();
   expect(pc.settings).toMatchObject({ agentGroupNames: ["Agents", "Work"], agentGroupOf: { "local:w1:p1": "Work", "local:w1:p2": "Work", "mini:w1:p1": "Agents" } });
   expect([foldedGroups(), groupIn("", "/home/me/shop", ["Work"]), store.get("ovis:agent-group-by-folder")]).toEqual([["Work", ""], "Work", JSON.stringify({ "local\n/home/me/shop": "Work" })]);
-  await rename(desk, "Work", "Agents");
+  expect(await rename(desk, "Work", "Agents")).toBe("Not done.");
+  // another device was first with the same
+  expect(await rename(desk, "Tasks", "Work")).toBeNull();
   expect([pc.settings["agentGroupNames"], foldedGroups()]).toEqual([["Agents", "Work"], ["Work", ""]]);
   await add(desk, "Replies");
   await add(desk, "Replies");
@@ -95,19 +108,31 @@ it("renames, orders, adds and removes a group from what the PC has now, and its 
   await rename(desk, "Work", null);
   expect(pc.settings).toMatchObject({ agentGroupNames: ["Agents", "Replies"], agentGroupOf: { "mini:w1:p1": "Agents" } });
   expect([foldedGroups(), groupIn("", "/home/me/shop", ["Work"])]).toEqual([[""], null]);
-  for (let i = 0; i < 14; i++) await add(desk, `G${i}`);
+  expect([await rename(desk, "Work", null), await move(desk, "Work", 1)]).toEqual([null, "Not done."]);
+  for (let i = 0; i < 10; i++) expect(await add(desk, `G${i}`)).toBeNull();
+  expect(await add(desk, "One more")).toBe("Not done.");
   expect(pc.settings["agentGroupNames"]).toHaveLength(12);
 });
 
 it("changes nothing for a device that may only watch, and says why something was not done", async () => {
   const desk = view("", pane("w1:p1")), said: unknown[] = [];
-  addEventListener(NOT_REGROUPED, (event) => said.push((event as CustomEvent).detail));
+  addEventListener(NOT_REGROUPED, () => said.push(unread.why));
   expect(await rename({ ...desk, watch: true }, "Tasks", null)).toBe("This device can only watch.");
   expect(fetched).not.toHaveBeenCalled();
   fetched.mockImplementation((async () => Response.json({ error: { code: "read_only", message: "This device can only watch" } }, { status: 403 })) as unknown as typeof fetch);
-  expect(await assign([desk], desk, desk, { id: "w1:p1" }, "Agents")).toBe(false);
+  expect(await assign(goneIn([desk]), desk, desk, { id: "w1:p1" }, "Agents")).toBe(false);
   fetched.mockImplementation((async () => { throw new Error("gone"); }) as unknown as typeof fetch);
-  expect(await assign([desk], desk, desk, { id: "w1:p1" }, null)).toBe(false);
+  expect(await assign(goneIn([desk]), desk, desk, { id: "w1:p1" }, null)).toBe(false);
   expect(said).toEqual(["Agents: Not done. This device can only watch", "No answer from the PC. It may have been done all the same."]);
+  expect(pc.puts).toBe(0);
+});
+
+it("says so where there is no such group any more, or no room for one more agent", async () => {
+  const desk = view("", pane("w1:p1"), pane("w2:p1"));
+  expect(await assign([], desk, desk, { id: "w2:p1" }, "No such group")).toBe(false);
+  expect(unread.why).toBe("No such group: Not done.");
+  pc.settings["agentGroupOf"] = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`mini:w${i}:p1`, "Agents"]));
+  expect(await assign([], desk, desk, { id: "w2:p1" }, "Tasks")).toBe(false);
+  expect(await assign([], desk, desk, { id: "w2:p1" }, null)).toBe(true);
   expect(pc.puts).toBe(0);
 });

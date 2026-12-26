@@ -14,7 +14,7 @@ const unfolded = async (page: Page): Promise<void> => {
   await sheet(page).locator("details").evaluateAll((all) => { for (const one of all) one.setAttribute("open", ""); });
 };
 const rowOf = (page: Page, title: string): Locator => page.locator(".agents li > div").filter({ has: page.locator(".title", { hasText: title }) });
-const ringOf = (row: Locator): Locator => row.getByRole("img", { name: /^Context / });
+const leftOf = (row: Locator): Locator => row.getByRole("img", { name: /^Context / });
 /** Whether it is drawn in the colour that has this name. */
 const inked = (what: Locator, name: string): Promise<boolean> => what.evaluate((one, name) => {
   const probe = Object.assign(document.createElement("i"), { className: name }), same = (one.append(probe), getComputedStyle(one.parentElement!).color !== "" && getComputedStyle(one).color === getComputedStyle(probe).color);
@@ -38,12 +38,14 @@ export const AGENT_WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("pay", { status: "working", context: { used: 124_000, window: 200_000 } });
     pc.change("export", { context: { used: 160_000, window: 200_000 } });
-    pc.change("refund", { context: { used: 158_000, window: 200_000 } });
+    pc.change("refund", { context: { used: 158_000, window: 200_000 }, title: "환불 단추를 만들고 그 단추가 하는 일을 적기" });
+    pc.change("count", { status: "working", title: "영수증과 재고를 함께 세는 작업" });
     pcs.get("mini")!.change("flag", { context: { used: 40_000, window: 1_000_000 } });
     await open("/next/pane/pay");
     const pay = rowOf(page, "결제 중복 막기"), retry = rowOf(page, "재시도 테스트"), all = page.locator(".agents").getByRole("img", { name: /^Context / });
     await see(pay);
     equal(await all.count(), 0);
+    const widths = (): Promise<number[]> => page.locator(".agents .title").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().width)), before = await widths();
     await open("/next/settings/appearance");
     await unfolded(page);
     const turn = sheet(page).getByRole("switch", { name: "Context left on agent rows" });
@@ -53,24 +55,30 @@ export const AGENT_WAYS: Ways = {
     // the list behind the settings has them at once
     await until(async () => await page.locator(".agents [aria-label^='Context ']").count() === 4);
     await open("/next/pane/pay");
-    await see(ringOf(pay));
-    equal(await ringOf(pay).getAttribute("aria-label"), "Context 38% left · 124k of 200k tokens");
+    await see(leftOf(pay));
+    equal(await leftOf(pay).getAttribute("aria-label"), "Context 38% left · 124k of 200k tokens");
     // so does whoever rests on the row, and a screen reader with the name of the agent
     match((await pay.getByRole("link").getAttribute("title"))!, /\nContext 38% left · 124k of 200k tokens/);
     await see(page.locator(".agents").getByRole("link", { name: /^결제 중복 막기.*Context 38% left/ }));
-    equal(await ringOf(rowOf(page, "--retry 옵션")).getAttribute("aria-label"), "Context 96% left · 40k of 1M tokens");
+    equal(await leftOf(rowOf(page, "--retry 옵션")).getAttribute("aria-label"), "Context 96% left · 40k of 1M tokens");
     // 20% is little, 21% is not yet
-    ok(await inked(ringOf(rowOf(page, "내보내기 버튼")), "text-blocked"));
-    ok(await inked(ringOf(rowOf(page, "환불 단추 만들기")), "text-notice"));
-    ok(await inked(ringOf(pay), "text-dim"));
+    ok(await inked(leftOf(rowOf(page, "내보내기 버튼")), "text-blocked"));
+    deepEqual([await leftOf(rowOf(page, "내보내기 버튼")).textContent(), await leftOf(rowOf(page, "환불 단추를")).textContent()], ["20%", "21%"]);
+    ok(await inked(leftOf(rowOf(page, "환불 단추를")), "text-dim"));
+    ok(await inked(leftOf(pay), "text-dim"));
     // of one whose size nobody knows there is none, and its row moves nothing as it is known
-    equal(await ringOf(retry).count(), 0);
-    const time = retry.locator("small").last(), { x } = (await time.boundingBox())!;
+    equal(await leftOf(retry).count(), 0);
+    const time = retry.getByText(/^\d+m$/), { x } = (await time.boundingBox())!;
     pc.change("retry", { context: { used: 10_000, window: 200_000 } });
-    await see(ringOf(retry));
+    await see(leftOf(retry));
     equal((await time.boundingBox())!.x, x);
     pc.change("retry", { context: undefined });
-    await gone(ringOf(retry));
+    await gone(leftOf(retry));
+    // in a row with little room the name of the place goes first and then the time, so that the name of the agent loses a letter at most
+    const isSeen = (what: Locator): Promise<boolean> => what.evaluate((one) => { const { top } = one.getBoundingClientRect(), box = one.parentElement!.getBoundingClientRect(); return top < box.bottom - 4; });
+    ok(await isSeen(time));
+    ok(!await isSeen(rowOf(page, "환불 단추를").locator("small").first()));
+    (await widths()).forEach((width, i) => { ok(width > before[i]! - 16, `${width} of ${before[i]}`); });
     // another window of this browser turned it off
     await page.evaluate(() => { localStorage.setItem("ovis:sidebar-context", "false"); dispatchEvent(new StorageEvent("storage", { key: "ovis:sidebar-context" })); });
     await until(async () => await all.count() === 0);
@@ -80,10 +88,13 @@ export const AGENT_WAYS: Ways = {
     await page.addInitScript(() => localStorage.setItem("ovis:sidebar-context", "true"));
     pc.gone("question:q1");
     pc.change("pay", { context: { used: 170_000, window: 200_000 } });
-    pcs.get("mini")!.change("flag", { context: { used: 40_000, window: 1_000_000 } });
+    pcs.get("mini")!.change("flag", { context: { used: 3_000, window: 1_000_000 } });
     await open("/next/");
     const all = page.locator(".agents").getByRole("img", { name: /^Context / });
     await until(async () => await all.count() === 2);
+    // all of it is one number, which takes no more room than another
+    deepEqual((await all.allTextContents()).sort(), ["100%", "15%"]);
+    equal(new Set(await all.evaluateAll((every) => every.map((one) => one.getBoundingClientRect().width))).size, 1);
     // nothing of the row is wider than the phone
     ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     pcs.get("mini")!.off = true;
@@ -113,6 +124,14 @@ export const AGENT_WAYS: Ways = {
     await page.keyboard.press("Escape");
     deepEqual((await menuOf(page, row(page, "agent", "|pay"))).filter((one) => /^(?:Move to|Remove from) (?:Tasks|Replies)$/.test(one)), ["Move to Tasks", "Remove from Replies"]);
     await entry(page, "Remove from Replies").click();
+    await stand(page, "Tasks: --retry 옵션, 환불 단추 만들기", "Replies: 재시도 테스트, 재고 세기", "No group: 결제 중복 막기, 내보내기 버튼, 첫 화면 문구");
+
+    // whoever leaves a group is seen to go, where those in none were folded away too
+    await pick("|pay", "Move to Tasks");
+    const none = page.locator(".agents").getByRole("region", { name: "No group" });
+    await none.getByRole("button", { name: /^No group/ }).click();
+    await stand(page, "Tasks: 결제 중복 막기, --retry 옵션, 환불 단추 만들기", "Replies: 재시도 테스트, 재고 세기", "No group: ");
+    await pick("|pay", "Remove from Tasks");
     await stand(page, "Tasks: --retry 옵션, 환불 단추 만들기", "Replies: 재시도 테스트, 재고 세기", "No group: 결제 중복 막기, 내보내기 버튼, 첫 화면 문구");
 
     // folded, it says how the one stands that most needs somebody, and whoever goes there is seen
@@ -215,6 +234,18 @@ export const AGENT_WAYS: Ways = {
     await listed("Watch", "Work", "Replies");
     // the row is the same one, so the keyboard stays in it
     await at("Move group Watch down");
+    // whoever writes another name and goes straight to a button of that row does it to the one with the new name
+    const held = pc.hold(/preferences/);
+    await watch.fill("Seen");
+    await own.getByRole("button", { name: "Move group Watch down" }).click();
+    await page.waitForTimeout(200);
+    held();
+    await listed("Work", "Seen", "Replies");
+    await at("Move group Seen down");
+    await own.getByRole("button", { name: "Move group Seen up" }).click();
+    await own.getByRole("textbox", { name: "Group name: Seen" }).fill("Watch");
+    await page.keyboard.press("Tab");
+    await listed("Watch", "Work", "Replies");
     // the list behind has them already, and the agents of a deleted one stand there with the others
     await stand(page, "Work: 결제 중복 막기, 내보내기 버튼", "Replies: 환불 단추 만들기", "No group: --retry 옵션, 재시도 테스트, 재고 세기, 첫 화면 문구");
     await own.getByRole("button", { name: "Remove group Work" }).focus();
@@ -262,6 +293,17 @@ export const AGENT_WAYS: Ways = {
     equal(await group.inputValue(), "");
     equal(groups()[`local:${second}`], undefined);
     equal(groups()[`local:${first}`], "Replies");
+    // what the PC did not keep is said as soon as there is a list again
+    pc.preferencesFail = true;
+    await group.selectOption("Tasks");
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
+    await start();
+    await page.waitForTimeout(500);
+    await page.getByRole("button", { name: "Show workspace list" }).click();
+    await see(page.getByRole("alert").getByText("Tasks: Not done. save failed"));
+    pc.preferencesFail = false;
+    await open("/next/new/checkout");
+    await see(group);
     // where nobody splits them there is nothing to choose
     shares(pc, { agentNamedGroups: false });
     await gone(group);

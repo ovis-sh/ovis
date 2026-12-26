@@ -48,7 +48,7 @@ function carry(carried: Carried): void {
 const pausedWait = (failures: number): number => Math.min(PAUSED_RETRY_MS * 2 ** Math.max(0, failures - PAUSE_AFTER), PAUSED_RETRY_MAX_MS);
 
 function withExpectedRevision(change: PreferencesChange, revision: number): PreferencesPut {
-  return change.pins !== undefined || change.muted_panes !== undefined || Object.values(change.settings).some(Array.isArray)
+  return change.pins !== undefined || change.muted_panes !== undefined || "agentGroupOf" in change.settings || Object.values(change.settings).some(Array.isArray)
     ? { ...change, expected_revision: revision }
     : change;
 }

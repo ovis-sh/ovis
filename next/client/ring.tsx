@@ -13,15 +13,9 @@ const WORDS = {
 
 const short = (tokens: number): string => tokens < 1_000 ? String(Math.round(tokens)) : tokens < 999_500 ? `${Math.round(tokens / 1_000)}k` : `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
 const RADIUS = 6, ROUND = 2 * Math.PI * RADIUS;
-export const says = (context: Context): string => WORDS.left(leftOf(context), short(context.used), short(context.window));
-const inkOf = (left: number): string => left <= 20 ? "text-blocked" : left <= 35 ? "text-notice" : "text-dim";
-const Drawn = ({ left }: { left: number }) => <svg viewBox="0 0 16 16" className="size-3.5" fill="none" strokeWidth={2.5} aria-hidden>
-  <circle cx={8} cy={8} r={RADIUS} className="stroke-line-strong" />
-  <circle cx={8} cy={8} r={RADIUS} stroke="currentColor" strokeLinecap="round" strokeDasharray={`${ROUND * (100 - left) / 100} ${ROUND}`} transform="rotate(-90 8 8)" />
-</svg>;
 
-/** The same in a row of the list, which itself tells the number to who rests on it. */
-export const Small = ({ context }: { context: Context }) => <span className={inkOf(leftOf(context))} role="img" aria-label={says(context)}><Drawn left={leftOf(context)} /></span>;
+/** How much is left, in words: the list has them too, for its number. */
+export const says = (context: Context): string => WORDS.left(leftOf(context), short(context.used), short(context.window));
 
 /** What stands behind the model: that it only plans, and how full its memory of the conversation is. */
 export const Standing = ({ plans, context }: Pick<Runs, "plans" | "context">) => <>
@@ -43,10 +37,13 @@ function Ring(context: Context) {
   }, [open]);
   useBack(() => setOpen(false), open && handy());
   return <Popover.Root open={open} onOpenChange={setOpen}>
-    <Popover.Trigger className={`relative flex-none rounded-full after:absolute after:-inset-2 touch:after:-inset-x-2.5 touch:after:-inset-y-3.75 ${inkOf(left)} ${left > 35 ? "hover:text-strong" : ""}`} aria-label={told} title={told}
+    <Popover.Trigger className={`relative flex-none rounded-full after:absolute after:-inset-2 touch:after:-inset-x-2.5 touch:after:-inset-y-3.75 ${left <= 20 ? "text-blocked" : left <= 35 ? "text-notice" : "text-dim hover:text-strong"}`} aria-label={told} title={told}
       // the keyboard of the box stays where it is
       onMouseDown={(event) => event.preventDefault()}>
-      <Drawn left={left} />
+      <svg viewBox="0 0 16 16" className="size-3.5" fill="none" strokeWidth={2.5} aria-hidden>
+        <circle cx={8} cy={8} r={RADIUS} className="stroke-line-strong" />
+        <circle cx={8} cy={8} r={RADIUS} stroke="currentColor" strokeLinecap="round" strokeDasharray={`${ROUND * (100 - left) / 100} ${ROUND}`} transform="rotate(-90 8 8)" />
+      </svg>
     </Popover.Trigger>
     <Popover.Portal><Popover.Positioner side="top" align="end" sideOffset={10}>
       <Popover.Popup initialFocus={false} className="max-w-[calc(100vw-1rem)] rounded-md border border-hair-strong bg-pop px-2.5 py-1.5 text-xs text-text tabular-nums shadow-menu outline-none">{told}</Popover.Popup>

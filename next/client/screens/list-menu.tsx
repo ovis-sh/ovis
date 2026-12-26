@@ -5,8 +5,8 @@ import type { Mute, PinChange, Tab, Workspace } from "../../protocol/v1.ts";
 import { peersOf, putRow } from "../arranged.ts";
 import { AskedMenu, type Subject, useAsked } from "../asked.tsx";
 import type { Drafts } from "../drafts.ts";
-import { assign } from "../group-edit.ts";
-import { groupNameOf, groupsNow, keyIn, NOT_REGROUPED } from "../groups.ts";
+import { assign, goneIn } from "../group-edit.ts";
+import { groupNameOf, groupsNow, keyIn, NOT_REGROUPED, unread } from "../groups.ts";
 import type { Choice } from "../more.tsx";
 import type { PcView } from "../pc.ts";
 import { linkToNew, ownOf, paneOf, pcOf, pinsIn, tabOf, tabsOf, todays, workspacesOf } from "../pcs.ts";
@@ -47,9 +47,10 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold }: { pcs: rea
   // what is found stands as it was found
   useEffect(() => searching ? undefined : ordersRows(list.current!, (menu) => given.current!.peers(menu), (menu, before) => given.current!.put(menu, before)), [searching, list]);
 
-  // also from the form of new work, which is gone by then
+  // also from the form of new work, which is gone by then, and of what failed while there was no list
   useEffect(() => {
-    const say = (event: Event): void => setFailed((event as CustomEvent<string>).detail);
+    const say = (): void => { if (unread.why !== null) setFailed(unread.why); unread.why = null; };
+    say();
     addEventListener(NOT_REGROUPED, say);
     return () => removeEventListener(NOT_REGROUPED, say);
   }, []);
@@ -88,7 +89,7 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold }: { pcs: rea
     // a helper stands under its agent, whichever group that is in
     const helps = pane.parent !== undefined && paneOf(pc, pane.parent)?.agent && !pins.some((one) => one.kind === "pane" && one.id === todays(pane));
     const groups = pane.agent && !helps && !ownOf(pcs).watch ? groupsNow() : null, stands = groups && groupNameOf(groups, pc, pane), its = groups?.of[keyIn(pc.address, todays(pane))];
-    const regroup = (group: string | null): void => { setFailed(null); void assign(pcs, ownOf(pcs), pc, pane, group).then((done) => { if (done && isOwn(pc.address)) used("agent_group"); }); };
+    const regroup = (group: string | null): void => { setFailed(null); void assign(goneIn(pcs), ownOf(pcs), pc, pane, group).then((done) => { if (done && isOwn(pc.address)) used("agent_group"); }); };
     const moves: Choice[] = !groups ? [] : [
       ...groups.names.filter((name) => name !== stands).map((name) => ({ icon: FolderInput, label: words.moveToGroup(name), act: () => regroup(name) })),
       ...its !== undefined && groups.names.includes(its) ? [{ icon: FolderOutput, label: words.leaveGroup(its), act: () => regroup(null) }] : [],

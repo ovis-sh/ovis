@@ -37,4 +37,6 @@ export function groupNameOf({ names, of }: Groups, pc: PcView, pane: Pane): stri
 export const FOLDED = "ovis:agent-group-folds";
 export const foldedGroups = (): readonly string[] => { const kept = saved(FOLDED); return Array.isArray(kept) ? kept.filter((one) => typeof one === "string") : []; };
 /** Somebody put an agent into a group here, whose name is in `detail`, or null out of all: they want to see it go. */
-export const REGROUPED = "ovis:regrouped", /** `detail` says why not. */ NOT_REGROUPED = "ovis:not-regrouped";
+export const REGROUPED = "ovis:regrouped", /** `unread` says why not. */ NOT_REGROUPED = "ovis:not-regrouped";
+/** Kept until the list says it: that may be folded away. */
+export const unread: { why: string | null } = { why: null };

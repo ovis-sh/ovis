@@ -1,6 +1,6 @@
 import type { SharedPreferencesDoc } from "../protocol/preferences.ts";
 import type { Pane } from "../protocol/v1.ts";
-import { FOLDED, foldedGroups, type Groups, groupsIn, keyIn, machineOf, NOT_REGROUPED, REGROUPED } from "./groups.ts";
+import { FOLDED, foldedGroups, type Groups, groupsIn, keyIn, machineOf, NOT_REGROUPED, REGROUPED, unread } from "./groups.ts";
 import { within } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { pcOf, todays } from "./pcs.ts";
@@ -28,9 +28,9 @@ function take(settings: Readonly<Record<string, unknown>>): void {
 /**
  * Changes the groups at the PC that keeps them, `own`: `to` makes the new ones from those it has now, and anew where
  * another device or today's Ovis was first, so that neither loses what the other did. Nothing is changed where it says
- * null. Answers why it was not done, or null once it was.
+ * null, as it is so already, or false, as it cannot be. Answers why it was not done, or null once it was.
  */
-export async function edit(own: PcView, to: (now: Groups) => Partial<Groups> | null): Promise<string | null> {
+export async function edit(own: PcView, to: (now: Groups) => Partial<Groups> | null | false): Promise<string | null> {
   const url = `${own.address}/api/preferences`;
   if (own.watch) return t.onlyWatches;
   try {
@@ -40,7 +40,7 @@ export async function edit(own: PcView, to: (now: Groups) => Partial<Groups> | n
     for (let left = TRIES; ; left--) {
       // what nobody changed yet for all of them is as this device has it
       const next = to(groupsIn({ ...all, ...doc.settings }));
-      if (!next) { take(doc.settings); return null; }
+      if (!next) { take(doc.settings); return next === false ? t.notDone : null; }
       const { names: agentGroupNames, of: agentGroupOf } = next;
       answer = await fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, signal: within(REQ_MS), body: JSON.stringify({ settings: { agentGroupNames, agentGroupOf }, expected_revision: doc.revision }) });
       const body = await answer.json() as SharedPreferencesDoc & { current?: SharedPreferencesDoc };
@@ -57,23 +57,28 @@ function isGone(pcs: readonly PcView[], key: string): boolean {
   return pc?.connection === "live" && pcOf(pc)?.problem === null && ![...pc.entities.values()].some((one) => one.kind === "pane" && todays(one) === key.slice(at + 1));
 }
 
-/** Puts the agent in `pane` into a group, or out of all with null. The list says why where that was not done: whoever asked for it may look at something else by then. */
-export async function assign(pcs: readonly PcView[], own: PcView, pc: PcView, pane: Pick<Pane, "id" | "own">, name: string | null): Promise<boolean> {
-  const key = keyIn(pc.address, pane.own ?? pane.id), gone = Object.keys(fields(all["agentGroupOf"])).filter((one) => one !== key && isGone(pcs, one));
+/** All that are, as this page knows the groups and the panes at one moment: who comes later and is put into a group is not among them. */
+export const goneIn = (pcs: readonly PcView[]): readonly string[] => Object.keys(fields(all["agentGroupOf"])).filter((one) => isGone(pcs, one));
+
+/** Puts the agent in `pane` into a group, or out of all with null, and takes out who is `gone`. The list says why where that was not done: whoever asked for it may look at something else by then. */
+export async function assign(gone: readonly string[], own: PcView, pc: PcView, pane: Pick<Pane, "id" | "own">, name: string | null): Promise<boolean> {
+  const key = keyIn(pc.address, pane.own ?? pane.id);
   const why = await edit(own, ({ names, of }) => {
-    if (name === null ? !(key in of) : of[key] === name || !names.includes(name)) return null;
+    if (name === null ? !(key in of) : of[key] === name) return null;
+    if (name !== null && !names.includes(name)) return false;
     const kept = Object.entries(of).filter(([one]) => one !== key && !gone.includes(one));
-    return name === null ? { of: Object.fromEntries(kept) } : kept.length < MOST_AGENTS ? { of: Object.fromEntries([...kept, [key, name]]) } : null;
+    return name === null ? { of: Object.fromEntries(kept) } : kept.length < MOST_AGENTS ? { of: Object.fromEntries([...kept, [key, name]]) } : false;
   });
-  dispatchEvent(why === null ? new CustomEvent(REGROUPED, { detail: name }) : new CustomEvent(NOT_REGROUPED, { detail: `${name === null ? "" : `${name}: `}${why}` }));
+  if (why !== null) unread.why = `${name === null ? "" : `${name}: `}${why}`;
+  dispatchEvent(why === null ? new CustomEvent(REGROUPED, { detail: name }) : new Event(NOT_REGROUPED));
   return why === null;
 }
 
-export const add = (own: PcView, name: string): Promise<string | null> => edit(own, ({ names }) => names.includes(name) || names.length >= MOST_GROUPS ? null : { names: [...names, name] });
+export const add = (own: PcView, name: string): Promise<string | null> => edit(own, ({ names }) => names.includes(name) ? null : names.length >= MOST_GROUPS ? false : { names: [...names, name] });
 /** Moves one before the one above it, or behind the one below. */
 export const move = (own: PcView, name: string, by: 1 | -1): Promise<string | null> => edit(own, ({ names }) => {
   const at = names.indexOf(name), other = names[at + by];
-  return at < 0 || other === undefined ? null : { names: names.map((one) => one === name ? other : one === other ? name : one) };
+  return at < 0 ? false : other === undefined ? null : { names: names.map((one) => one === name ? other : one === other ? name : one) };
 });
 /** The group that work in a folder was begun in last on this device, by `<PC>\n<folder>`. */
 const BY_FOLDER = "ovis:agent-group-by-folder", MOST_FOLDERS = 100;
@@ -96,7 +101,8 @@ export async function rename(own: PcView, from: string, to: string | null): Prom
   const names = (all: readonly string[]): string[] => renamed(all, (name) => name, (_, name) => name);
   const why = await edit(own, (now) => {
     done = now.names.includes(from) && (to === null || !now.names.includes(to));
-    return done ? { names: names(now.names), of: pairs(Object.entries(now.of)) } : null;
+    // another device may have done the same
+    return done ? { names: names(now.names), of: pairs(Object.entries(now.of)) } : now.names.includes(from) || (to !== null && !now.names.includes(to)) ? false : null;
   });
   if (why !== null || !done) return why;
   remember(FOLDED, JSON.stringify(names(foldedGroups())));
