@@ -237,6 +237,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
   await check("the panel shows a window that the page opens in its place, where the person signs in, and closes one", async () => {
     const sites = signInSites(), closes = page.getByRole("button", { name: "Close the window" }), shown = (): Promise<string | null> => page.locator(".browser-control-page img").getAttribute("src");
     const at = async (x: number, y: number): Promise<[number, number]> => { const box = (await page.locator(".browser-control-page").boundingBox())!; return [box.x + box.width * x / 1_280, box.y + box.height * y / 800]; };
+    const address = async (): Promise<string> => await page.locator(".web-panel-address").textContent() ?? "";
     await driver.navigate(sites.shop);
     assert.equal(await closes.count(), 0);
     const before = await shown();
@@ -251,6 +252,8 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
       last = now;
     }
     if (evidence) await page.screenshot({ path: `${evidence}/b2-panel-window.png` });
+    // who types a password there reads whose window it is
+    assert.ok((await address()).startsWith(sites.accounts), await address());
     await page.mouse.click(...await at(100, 130));
     await page.getByText("You have this page. The agent waits.").waitFor();
     await page.keyboard.type("Kim");
