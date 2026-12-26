@@ -7677,6 +7677,20 @@ export const WAYS: Ways = {
     await rowOf(page.locator(".agents"), "내보내기 버튼").click();
     await page.keyboard.press("Shift");
     await until(() => status("export") === "idle");
+    // what one says late makes no row higher while the pointer is on one below it
+    await rowOf(page.locator(".agents"), "결제 중복 막기").click();
+    pc.change("export", { status: "done", since: Date.now(), quiet: undefined, said: undefined });
+    pc.change("retry", { status: "working", said: undefined });
+    pc.change("retry", { status: "done", since: Date.now(), said: undefined });
+    await until(async () => await pending(page).getByRole("listitem").count() === 2);
+    const below = pending(page).getByRole("listitem").nth(1), top = async (): Promise<number> => (await below.boundingBox())!.y, stood = await top();
+    await below.hover();
+    pc.change("retry", { said: "늦게 온 말" });
+    await Bun.sleep(500);
+    equal(await top(), stood);
+    await page.mouse.move(700, 400);
+    await see(pending(page).getByText("늦게 온 말"));
+    pc.change("retry", { status: "idle" });
     // what another tab is told holds here at once
     const other = await page.context().newPage();
     await other.goto(page.url());
@@ -7684,6 +7698,22 @@ export const WAYS: Ways = {
     await until(async () => !await keep(page).isChecked());
     await keep(other).check();
     await until(() => keep(page).isChecked());
+  } },
+
+  "where somebody closes the rows themselves, one without a row is read by a look, also while the panel is not there": { size: { width: 1440, height: 800 }, async walk({ page, pc, open }) {
+    const status = (): string => (pc.entities.get("pane:export") as Pane).status;
+    await page.addInitScript(`localStorage.setItem("ovis:next-pending-keeps", "1")`);
+    pc.lacks = /\/pending-/;
+    await open("/next/pane/export");
+    await page.mouse.move(700, 400);
+    await page.keyboard.press("Shift");
+    await Bun.sleep(1_000);
+    equal(status(), "done");
+    equal(await page.locator("button[data-pending]").count(), 0);
+    pc.change("export", { quiet: true });
+    await Bun.sleep(300);
+    await page.keyboard.press("Shift");
+    await until(() => status() === "idle");
   } },
 
   "a row that is held does not lead to another terminal once its runtime was started anew": { size: { width: 1440, height: 800 }, async walk({ page, pc, open }) {
@@ -7749,12 +7779,13 @@ export const WAYS: Ways = {
     await open("/next/pane/log");
     await see(page.locator("main.pane").getByRole("button", { name: /^Pending/ }));
     await Bun.sleep(500);
+    // what came just now takes no press yet. Pressed as it comes: a busy runner is too slow for a click from outside
+    await page.evaluate(`void (globalThis.pressed = new Promise((done) => { const comes = new MutationObserver(() => { const more = [...document.querySelectorAll("section.note button")].find(({ textContent }) => textContent === "1 more"); if (!more) return; comes.disconnect(); more.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); more.click(); done(); }); comes.observe(document.body, { childList: true, subtree: true, characterData: true }); }))`);
     asks(pc, "count");
     asks(pc, "refund");
     const more = note(page).getByRole("button", { name: "1 more" });
-    await see(more);
-    // what came just now takes no press yet
-    await more.click();
+    await page.evaluate("pressed");
+    await Bun.sleep(300);
     equal(await pending(page).count(), 0);
     await Bun.sleep(1_500);
     await more.click();

@@ -6,7 +6,7 @@ import type { Arrivals as Rows } from "./pending.ts";
 // it belongs to a browser: what it reads of one while it loads
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
-const { Arrivals, rowOf } = await import("./pending.ts");
+const { Arrivals } = await import("./pending.ts"), { rowOf } = await import("./pcs.ts");
 type Arrivals = Rows;
 
 const claude = { id: "claude", name: "Claude Code" };

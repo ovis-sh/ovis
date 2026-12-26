@@ -8,7 +8,7 @@ import { answerTo, type Outbox } from "../outbox.ts";
 import { Mark, SMALL as SMALL_TOOL, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
 import { linkTo, paneOf, pcOf, type Pcs } from "../pcs.ts";
 import type { Pane } from "../../protocol/v1.ts";
-import { Arrivals, type Pending, rowOf } from "../pending.ts";
+import { Arrivals, type Pending } from "../pending.ts";
 import { isOpen, keep, keeps, onOpen, show } from "../pending-open.ts";
 import type { ReadMarks } from "../read.ts";
 import { runOf } from "../run.ts";
@@ -32,10 +32,8 @@ let heard: Pcs | undefined, all: readonly Pending[] = [];
 const finishOf = ({ turn, pane }: Pending): string => `${turn}|${pane.since}`;
 /** The finish of each pane that somebody looked at. */
 const looked = new Map<string, string>();
-/** Somebody looked at a finish which `keeps` leaves here until they close it. False for one that is never in a row, as that of an agent whose alerts are off: nobody could close it. */
-export function saw(address: string, pane: Pane): boolean {
-  const key = rowOf(heard!.views(), address, pane);
-  if (key === undefined) return false;
+/** Somebody looked at a finish which `keeps` leaves in the row `key` until they close it. */
+export function saw(key: string, pane: Pane): void {
   // the same PC by another address may say something older
   const row = all.find((one) => one.key === key && one.pane.since === pane.since);
   if (row && looked.get(key) !== finishOf(row)) {
@@ -43,7 +41,6 @@ export function saw(address: string, pane: Pane): boolean {
     all = [...all];
     for (const tell of changed) tell();
   }
-  return true;
 }
 /** Hears of every change from here on, also while nobody sees the page. */
 function begin(pcs: Pcs, read: ReadMarks): void {
@@ -126,6 +123,9 @@ const STAYS_MS = 1_000;
 interface Given { read: ReadMarks; news: News | null; outbox: Outbox }
 const NEVER = () => () => {};
 
+/** What it asks, or said last. */
+const saidOf = ({ question, pane }: Pending): string | null | undefined => question?.text || question?.about || pane.said;
+
 /** Everyone who waits. No row moves or goes under a pointer or a finger: they settle once it has left. */
 function Rows({ read, news, outbox, chose }: Given & { chose: (() => void) | undefined }): ReactNode {
   const now = useNow(), waiting = useRows(), [held, setHeld] = useState<readonly Pending[] | null>(null), letting = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -146,8 +146,10 @@ function Rows({ read, news, outbox, chose }: Given & { chose: (() => void) | und
   };
   return <>{those.length === 0 ? <p className="min-h-0 flex-1 px-4 py-2 text-dim">{WORDS.none}</p> : <ul className="scrolls min-h-0 flex-1 pb-safe pl-2 touch:text-base" onPointerEnter={hold} onPointerDown={hold} onPointerLeave={({ pointerType }) => { if (pointerType !== "touch") letGo(0); }} onTouchEnd={() => letGo(STAYS_MS)} onTouchCancel={() => letGo(STAYS_MS)}>
     {those.map((stood) => {
-      const one = live.get(stood.key) ?? stood, { key, pc, workspace, pane, kind, question } = one, isOver = !live.has(key);
-      const starter = pane.parent === undefined ? undefined : paneOf(pc, pane.parent), said = question?.text || question?.about || pane.said;
+      const one = live.get(stood.key) ?? stood, { key, pc, workspace, pane, kind } = one, isOver = !live.has(key);
+      const starter = pane.parent === undefined ? undefined : paneOf(pc, pane.parent);
+      // as high as it was when the rows were held, or those below would move
+      const said = saidOf(one), hasLine = held ? saidOf(stood) : said;
       // one that waits no more may have ended, and its id be that of another terminal by now: it leads nowhere then
       const href = isOver && !isStill(stood) ? undefined : linkTo(pc, pane.id);
       const press = (event: MouseEvent): void => {
@@ -161,7 +163,7 @@ function Rows({ read, news, outbox, chose }: Given & { chose: (() => void) | und
           <span className="flex items-center gap-2"><b className={`title min-w-0 truncate leading-5 ${isLooked ? "text-dim" : "font-medium text-text"}`}>{pane.title}</b><Behind lit={false}>{[starter && WORDS.from(starter.title), nameOf(workspace), pc.id !== null && pc.name].filter(Boolean).join(" · ")}</Behind>
             {pane.since !== undefined && <small className={`flex-none text-faint tabular-nums ${SMALL}`}>{age(now - pane.since)}</small>}
             <span className="grid w-3.5 flex-none place-items-center"><StatusSign status={kind === "question" ? "blocked" : "done"} failed={kind === "failed"} /></span></span>
-          {said && <span className={`block truncate text-dim ${SMALL}`}>{said}</span>}
+          {hasLine && <span className={`block truncate text-dim ${SMALL}`}>{said || "\u00a0"}</span>}
         </span>
       </a>
         {/* a question is done with by its answer, and a failure once its agent goes on: nothing here can say that of them. Nor of one that finished again under the pointer */}

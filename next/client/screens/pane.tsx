@@ -22,7 +22,7 @@ import icon from "../icon.png?no-inline";
 import { useAwake } from "../awake.ts";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy, useUpdates } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
+import { faceOf, isAway, isOn, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, rowOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullFoot } from "../pull.tsx";
 import { standOf } from "../read.ts";
 import { recall, remember } from "../remember.ts";
@@ -90,7 +90,11 @@ export function PaneScreen(props: ScreenProps) {
   useEffect(() => {
     const place = pane && `${address}|${pane.id}`;
     // where somebody wants to say themselves when they are done with one, to look is not enough (pending.tsx)
-    const add = (): void => { if (place && done && !covered && !isSet() && !(keeps() && (!pending || pending.saw(address, pane)))) read.add(place, pane); };
+    const add = (): void => {
+      if (!place || !done || covered || isSet()) return;
+      const row = keeps() ? rowOf(pcs, address, pane) : undefined;
+      if (row === undefined) read.add(place, pane); else pending?.saw(row, pane);
+    };
     const look = (): void => {
       if (!place || covered || isSet() || !inFront()) { came.current = undefined; return; }
       if (came.current?.place !== place) came.current = { place, at: Date.now() };

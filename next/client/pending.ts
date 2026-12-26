@@ -59,14 +59,6 @@ export class Arrivals {
   }
 }
 
-/** The key of the row in which a finish of `pane` stands, or would once its PC is heard again; undefined where it never has one. */
-export function rowOf(pcs: readonly PcView[], address: string, pane: Pane): string | undefined {
-  const at = pcs.find((pc) => pc.address === address);
-  // the list has the same PC by its other address
-  const pc = shownOf(pcs).find((pc) => at?.twin ? pc.server === at.server : pc === at);
-  return pc && pane.agent && !pane.quiet && !pane.failed ? `${pc.address}|${pane.id}` : undefined;
-}
-
 /** What it asks now, and whether that is another question than before. Where nobody can say it is the same one, and its row stays where it is. */
 function askedNow(was: Asked | undefined, cut: boolean, question: Question | undefined, asks: number): { now: Asked; other: boolean } {
   const { read, seen }: Pick<Asked, "read" | "seen"> = was && !cut ? was : { read: undefined, seen: [] }, id = question?.id, isRead = question !== undefined && isReadable(question), words = isRead ? wordsIn(question) : undefined;
