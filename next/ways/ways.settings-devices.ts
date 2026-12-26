@@ -379,6 +379,26 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await ended();
   } },
 
+  "the list of the settings on a phone and each page about agents, connections and Ovis itself go down to their last row": { size: { width: 390, height: 480 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.relayStatus = { phase: "online", blocked: null, error: null, sessions: 0, direct: { on: false } };
+    const sheet = page.getByRole("dialog", { name: "Settings", exact: true }), stuck: string[] = [];
+    for (const each of ["", "/agents", "/permissions", "/models", "/usage", "/runtime", "/devices", "/github", "/experimental", "/about"]) {
+      await open(`/next/settings${each}`);
+      await see(each ? sheet.locator("section").first() : sheet.getByRole("link", { name: "About" }));
+      if (each === "/devices") { await sheet.getByText("More settings").click(); await see(sheet.getByText("Show in sidebar")); }
+      // what a script alone can move does not count
+      const ends = (): Promise<boolean> => sheet.evaluate((all) => {
+        const box = [...all.querySelectorAll("*")].find((one) => ["auto", "scroll"].includes(getComputedStyle(one).overflowY));
+        if (!box) return false;
+        box.scrollTop = box.scrollHeight;
+        return Math.max(...[...box.children].map((one) => one.getBoundingClientRect().bottom)) <= innerHeight + 1;
+      });
+      if (!await ends()) { await Bun.sleep(500); if (!await ends()) stuck.push(each || "the list"); }
+    }
+    deepEqual(stuck, []);
+  } },
+
   "a code that this browser took to pair itself in the settings' devices, and could not use, ends at once": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.dev.devices = [];
