@@ -118,6 +118,23 @@ runs("shows how far an answer came whose program ended in the middle of it, wher
   }
 }, 30_000);
 
+runs("tells an answer once that was cut off when it was whole, whether its record has it by then or not", async () => {
+  const event = (event: object) => ({ type: "stream_event", event }), line = (message: { role: string; id?: string; content: unknown }, n: number): string => `${JSON.stringify({ type: message.role, uuid: `u${n}`, parentUuid: n ? `u${n - 1}` : null, sessionId: "one", timestamp: new Date(Date.UTC(2026, 11, 20, 0, n)).toISOString(), message })}\n`;
+  for (const isRecorded of [true, false]) {
+    const program = collieFolder(), record = join(program.folder, "../one.jsonl");
+    open.push(program.clear);
+    appendFileSync(record, line({ role: "user", content: "say OK" }, 0));
+    program.notes({ session: "one", record });
+    program.says({ type: "system", subtype: "init", session_id: "one" }, event({ type: "message_start", message: { id: "msg_1" } }), event({ type: "content_block_start", content_block: { type: "text" } }), event({ type: "content_block_delta", delta: { type: "text_delta", text: "OK" } }), event({ type: "content_block_stop" }));
+    if (isRecorded) appendFileSync(record, line({ role: "assistant", id: "msg_1", content: [{ type: "text", text: "OK" }] }, 1));
+    const collie = new Collie(runtimeOf(), program.place);
+    open.push(() => collie.stop());
+    program.ends();
+    await until(() => collie.runtime.state(COLLIE).then((state) => state!.status === "done"));
+    expect((await collie.chats.read(COLLIE)).entries.map((entry) => "text" in entry ? entry.text : entry.type)).toEqual(["say OK", "OK", "The answer was cut off here"]);
+  }
+});
+
 runs("does nothing for a device that has no access any more", async () => {
   const { program, talk, question, first } = there(), access = AbortSignal.abort();
   program.says(program.asks("a", "Bash", { command: "rm -r build" }));

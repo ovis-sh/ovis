@@ -72,12 +72,16 @@ const Asked = z.object({ id: z.string(), use: z.optional(z.string()), tool: z.st
 
 const Said = z.object({
   type: z.string(), subtype: z.optional(z.string()), session_id: z.optional(z.string()), parent_tool_use_id: z.nullish(z.string()), error: z.optional(z.unknown()), why: z.optional(z.string()),
-  event: z.optional(z.object({ type: z.string(), content_block: z.optional(z.object({ type: z.string() })), delta: z.optional(z.object({ type: z.optional(z.string()), text: z.optional(z.string()) })) })),
+  event: z.optional(z.object({ type: z.string(), message: z.optional(z.object({ id: z.optional(z.string()) })), content_block: z.optional(z.object({ type: z.string() })), delta: z.optional(z.object({ type: z.optional(z.string()), text: z.optional(z.string()) })) })),
   request_id: z.optional(z.string()), response: z.optional(z.object({ request_id: z.optional(z.string()) })),
   request: z.optional(z.object({ subtype: z.string(), tool_name: z.optional(z.string()), input: z.optional(z.record(z.string(), z.unknown())), description: z.optional(z.string()), tool_use_id: z.optional(z.string()) })),
   message: z.optional(z.object({ content: z.optional(z.unknown()) })),
 });
 const Results = z.array(z.object({ tool_use_id: z.optional(z.string()) }));
+/** A line of the record with something that it answered. The message has the number there that it had when it was said. */
+const Answered = z.object({ type: z.literal("assistant"), message: z.object({ id: z.string(), content: z.array(z.object({ text: z.optional(z.string()) })) }) });
+/** The message it is at, and the one that its words are of: with the next it may use a tool without a word. */
+const Message = z.object({ now: z.optional(z.string()), words: z.optional(z.string()) });
 const MARK = /^[0-9a-f]{8}$/;
 /** What an Ovis that starts anew has to know beside what was said. `cut`: a line may have gone in by half, and nobody has the rest of it. */
 const Kept = z.object({
@@ -87,7 +91,7 @@ const Kept = z.object({
   /** Its process, and when that began. */
   began: z.optional(z.object({ pid: z.number(), born: z.number() })),
   /** What was known at a place in what it says: whoever starts anew reads on from there. */
-  from: z.optional(z.object({ file: z.number(), at: z.number(), works: z.boolean(), asks: z.array(Asked), words: z.nullable(z.object({ part: z.number(), text: z.string(), over: z.exactOptional(z.boolean()) })) })),
+  from: z.optional(z.object({ file: z.number(), at: z.number(), works: z.boolean(), asks: z.array(Asked), message: z.optional(Message), words: z.nullable(z.object({ part: z.number(), text: z.string(), over: z.exactOptional(z.boolean()) })) })),
   /** The requests that were answered since, and what was said so far to one that asks several things. */
   answered: z.optional(z.array(z.string())),
   /** Answers that were never finished, as their program ended. `place`: how long the record was then. `text`: what the record has not. `stopped`: somebody wanted it so. */
@@ -99,6 +103,10 @@ const SOME = Buffer.allocUnsafe(262_144);
 interface Due { bytes: Buffer; at: number; rank: number; until: number; access: AbortSignal | undefined; late?: true; over: (went: Went | "question") => void }
 
 const read = (path: string): string => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
+/** Whether it has `text` as words of that message: the same may stand in it elsewhere, as where the person asks to have it said. */
+const hasSaid = (record: string, message: string | undefined, text: string): boolean => message !== undefined && record.split("\n").some((line) => {
+  try { const { id, content } = Answered.parse(line.includes(message) ? JSON.parse(line) : null).message; return id === message && content.some((part) => part.text === text); } catch { return false; }
+});
 const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
 
 /** `folder`: where what goes between the two lies. `home`: where it works, and what it remembers; it is in none of the `closed` ones, which it never reads. `born`: when the process with a number began, which tells it from another one that has the number later; null where nobody knows. */
@@ -119,6 +127,7 @@ export class Channel {
   asks: readonly Ask[] = [];
   /** The words it writes now, or wrote last. */
   words: Written | null = null;
+  #message: z.infer<typeof Message> = {};
   /** How often its state has changed. */
   #changes = 0; #turns = 0;
   /** Its pipe holds half a line that an Ovis before this one wrote: whatever comes after it, the program ends at it. */
@@ -151,7 +160,7 @@ export class Channel {
     const { cut, from, answered } = this.#known;
     this.#isBroken = cut === true;
     if (from) {
-      ({ file: this.#file, at: this.#at, works: this.#works, words: this.words } = from);
+      ({ file: this.#file, at: this.#at, works: this.#works, message: this.#message = {}, words: this.words } = from);
       this.#whole = { file: from.file, at: from.at };
       this.asks = from.asks.filter(({ id }) => !answered?.includes(id));
     }
@@ -400,7 +409,7 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
     const pid = Number(read(join(this.#run, "pid"))), born = pid > 0 ? this.#born(pid) : null;
     if (born !== null) this.#keep({ began: { pid, born } });
   }
-  /** What of all that it would read at its start is a link, also a hard one, or not its owner's: what that leads to, as a key, it would be told without a question. */
+  /** What of all that it would read at its start is a link, also a hard one, or not its owner's: what that leads to, as a key, it would be told without a question. Between this look and its start, and that at its home, only a program of the same person can put one there, which can read the key by itself. */
   #linked(): string | undefined {
     for (const names = [...FIRST]; names.length > 0;) {
       const name = names.pop()!, path = join(this.home, name), now = lstatSync(path, { throwIfNoEntry: false });
@@ -461,7 +470,7 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
     this.asks = [];
     this.words = words && { ...words, text: "", over: true };
     // on a full disk the record may lack also what is whole
-    const half = { run, at: Date.now(), place: known.length, text: words?.over && known.includes(JSON.stringify(text).slice(1, -1)) ? "" : text, stopped: this.#isStopped };
+    const half = { run, at: Date.now(), place: known.length, text: hasSaid(known.toString(), this.#message.words, text) ? "" : text, stopped: this.#isStopped };
     this.#keep({ from: { ...this.#whole, works: false, asks: [], words: this.words }, answered: [], ...session !== null && { halves: [...this.halves.slice(-4), { ...half, session }] } });
     this.#tell("words");
     this.#tell("state");
@@ -537,7 +546,7 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
     this.#file += 1;
     this.#at = 0;
     if (this.#long === 0) this.#whole = { file: this.#file, at: 0 };
-    if (!this.#keep({ from: { ...this.#whole, works: this.#works, asks: [...this.asks], words: this.words }, answered: [] })) return;
+    if (!this.#keep({ from: { ...this.#whole, works: this.#works, asks: [...this.asks], message: this.#message, words: this.words }, answered: [] })) return;
     for (let old = this.#whole.file - 1; existsSync(this.#said(old)); old -= 1) rmSync(this.#said(old), { force: true });
   }
 
@@ -555,7 +564,8 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
       if (said.session_id && said.session_id !== this.session) this.keep(said.session_id);
     } else if (type === "stream_event" && own && event) {
       const { words } = this, { content_block: block, delta } = event;
-      if (event.type === "content_block_start" && block?.type === "text") this.words = { part: (words?.part ?? 0) + 1, text: "" };
+      if (event.type === "message_start") this.#message = { ...this.#message, now: event.message?.id };
+      else if (event.type === "content_block_start" && block?.type === "text") { this.words = { part: (words?.part ?? 0) + 1, text: "" }; this.#message = { ...this.#message, words: this.#message.now }; }
       else if (delta?.type === "text_delta" && words && !words.over) this.words = { ...words, text: words.text.length < MOST_WORDS ? words.text + (delta.text ?? "") : words.text };
       else if (event.type === "content_block_stop" && words) this.words = { ...words, over: true };
     } else if (type === "assistant" && own) {
