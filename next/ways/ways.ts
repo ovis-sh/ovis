@@ -14041,9 +14041,9 @@ export const gone = (what: Locator): Promise<void> => what.first().waitFor({ sta
 /** Until a screen reader was told this, `times` times. */
 const said = (page: Page, words: string, times = 1): Promise<void> => page.locator("[aria-live=polite]").getByText(words, { exact: true }).nth(times - 1).waitFor({ state: "attached" });
 
-/** Until the device has kept the page itself, and what it shows. */
+/** Until the device has kept the page itself with all its parts, a blank at its end says that some are missing (next/client/sw.js), and what it shows. */
 async function written(page: Page): Promise<void> {
-  await until(() => page.evaluate<boolean>(`caches.open("ovis-next").then((all) => all.match("/next/")).then((kept) => kept !== undefined)`));
+  await until(() => page.evaluate<boolean>(`caches.open("ovis-next").then((all) => all.match("/next/")).then((kept) => kept?.text()).then((html) => html !== undefined && !html.endsWith(" "))`));
   await Bun.sleep(1_200);
 }
 
