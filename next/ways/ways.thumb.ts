@@ -6,8 +6,11 @@ import { gone, see, tap, until, type Ways } from "./ways.ts";
 
 type At = [x: number, y: number];
 const list = (page: Page): Locator => page.getByRole("dialog", { name: "Workspaces" });
-/** So far the list stands in sight, in parts of its width; null where it is not there. */
-const out = (page: Page): Promise<number | null> => page.locator("[role=dialog]:has(.list)").evaluateAll(([list]) => { const { right, width } = list?.getBoundingClientRect() ?? { right: 0, width: 0 }; return width ? right / width : null; });
+/**
+ * So far the list stands in sight, in parts of its width; null where it is not there, and -1 while it is on its way by
+ * itself: as that ends, WebKit may say between two frames that it stands somewhere else, though every frame shows it right.
+ */
+const out = (page: Page): Promise<number | null> => page.locator("[role=dialog]:has(.list)").evaluateAll(([list]) => { const { right, width } = list?.getBoundingClientRect() ?? { right: 0, width: 0 }; return !width ? null : list!.getAnimations().length > 0 ? -1 : right / width; });
 const path = (page: Page): string => new URL(page.url()).pathname;
 /** So many pixels of it are in sight. */
 const shown = (page: Page): Promise<number> => page.locator("[role=dialog]:has(.list)").evaluateAll(([list]) => Math.round(Math.max(0, list?.getBoundingClientRect().right ?? 0)));
@@ -191,7 +194,8 @@ export const THUMB_WAYS: Ways = {
     await page.touchscreen.tap(whole - 20, 500);
     await there();
     for (const pane of ["pay", "retry", "export"]) pc.ends(pane);
-    await until(async () => path(page) === "/next/" && await shown(page) === whole);
+    await until(async () => path(page) === "/next/" && await out(page) === 1);
+    equal(await shown(page), whole);
     await ready(page);
     await finger(page, ["down", 300], ["to", 280], ["to", 20]);
     equal(await shown(page), whole);
