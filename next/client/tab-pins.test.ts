@@ -64,6 +64,8 @@ it("pins a tab beside what another device pinned meanwhile, and takes the pin aw
   expect(pc.settings["pinnedTabs"]).toEqual(["mini||term_9", "local||term_1", "local||term_2", "local||term_3"]);
   expect(row(desk)).toBe("t1,t2,t3");
   expect(isPinned(desk, tabs[2])).toBe(false);
+  // today's Ovis finds them on this device where it looks for them
+  expect(JSON.parse(store.get("ovis:pinned-tabs")!)).toEqual(pc.settings["pinnedTabs"]);
   // what is so already is not written again
   const { puts } = pc;
   expect(await pinTab(desk, desk, tabs[1], true)).toBeNull();
@@ -76,6 +78,14 @@ it("pins a tab beside what another device pinned meanwhile, and takes the pin aw
   expect(await pinTab(desk, view("/pc/mini"), tabs[2], true)).toBeNull();
   expect(pc.settings["pinnedTabs"]).toEqual(["mini||term_9", "mini||term_4"]);
   expect(await pinTab(view("", [], true), desk, tabs[0], true)).not.toBeNull();
+});
+
+it("keeps the pin of a tab that came while the PC was asked", async () => {
+  const desk = view("");
+  // another device pins it, and this page shows it, before the answer is here
+  pc.meanwhile = [() => { pc.revision++; pc.settings["pinnedTabs"] = ["local||term_new"]; met.add("local||term_new"); }];
+  expect(await pinTab(desk, desk, tabs[0], true)).toBeNull();
+  expect(pc.settings["pinnedTabs"]).toEqual(["local||term_new", "local||term_1"]);
 });
 
 it("lets go of a pin whose terminal it has seen go, and of no other; past the most of them first of one nobody answers to", () => {

@@ -683,6 +683,40 @@ export const MENU_WAYS: Ways = {
     await until(async () => { const all = await menuOf(page, tab("pay")); await page.keyboard.press("Escape"); return !all.includes("Pin tab"); });
   } },
 
+  "a tab that another device pins while others are being closed is not closed with them": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    for (const id of ["pay", "export", "retry"]) pc.change(id, { term: `term_${id}`, status: "idle" });
+    const closed: string[] = [], tab = (id: string): Locator => row(page, "tab", `${id}-tab`);
+    pc.onChange = async (change) => {
+      if (change.do !== "close_tab") return null;
+      closed.push(change.tab);
+      if (closed.length > 1) return null;
+      const other = change.tab === "export-tab" ? "retry" : "export";
+      pc.preferencesRev++;
+      Object.assign(pc.preferences, { pinnedTabs: [`local||term_${other}`] });
+      pc.put({ ...pc.entities.get("pc") as Pc, settings: projectNextSettings(pc.preferences) });
+      await tab(other).and(page.locator("[data-pinned]")).waitFor();
+      const home = pc.entities.get("workspace:checkout") as Workspace, id = change.tab.replace("-tab", "");
+      pc.put({ ...home, panes: home.panes.filter((pane) => pane !== id), tabs: home.tabs.filter((tab) => tab !== change.tab) });
+      pc.gone(`tab:${change.tab}`, `pane:${id}`);
+      return null;
+    };
+    await open("/next/pane/pay");
+    await menuOf(page, tab("pay"));
+    await entry(page, "Close other tabs").click();
+    await asks(page).getByRole("button", { name: "Close 2 tabs", exact: true }).click();
+    await until(async () => await page.locator("[data-tab]").count() === 2);
+    await page.waitForTimeout(300);
+    equal(closed.length, 1);
+  } },
+
+  "the menu of the PC of the page says that it is reached through a relay, once it is": { ...PC, async walk({ page, open }) {
+    await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, pcs: { list: () => [{ address: "", id: null, name: "", relayed: true }], follow: () => {} } });`);
+    await open("/next/pane/pay");
+    await menuOf(page, page.locator('[data-menu^="pc:|"]').first());
+    await see(menu(page).getByText("On · through the relay", { exact: true }));
+  } },
+
   "a right click in a terminal is for its menu and not for the program, and where one types the browser has its own": { ...PC, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     terminal.print("\x1b[?1000h\x1b[?1006h$ here");

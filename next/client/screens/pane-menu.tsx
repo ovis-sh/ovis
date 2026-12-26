@@ -79,8 +79,8 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
   const closeAll = async (stays: Tab): Promise<void> => {
     end(null);
     if (going.some(({ shape }) => panesIn(shape).includes(shown.id))) go(linkTo(pc, lastOf(pc.address, panesIn(stays.shape))!), true);
-    // where one is not closed the others stay too, and it is said why
-    for (const { id } of going) if (!await layout.change({ do: "close_tab", tab: id })) return;
+    // where one is not closed the others stay too, and it is said why. One that another device pins meanwhile stays
+    for (const tab of going) if (!isPinned(pc, tab) && !await layout.change({ do: "close_tab", tab: tab.id })) return;
   };
   return <>
     {asked?.open && <AskedMenu asked={asked} subject={subject()} onClose={close} />}
