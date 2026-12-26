@@ -193,12 +193,15 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       if (isSame && to < Math.min(at, end) - 2) hold(); else if (!isSame || end !== last) toFoot(rest);
       return true;
     }
-    const isWide = now.width > 0 && box.clientWidth > 0 && box.clientWidth !== now.width;
-    if (isWide || Math.abs(footOf(box) - now.foot) >= 1) {
-      // a phone that is turned may tell of its height and its width one after the other: what was read before both is what is read
-      const turn = turns.current, isOn = turn !== null && performance.now() < turn.until && turn.from.row.isConnected, from = isOn ? turn.from : { ...now }, wide = isWide || (isOn && turn.wide);
-      // once it has told of both that is over, and a height that changes is a keyboard again
-      turns.current = wide && pageHeight() !== from.page ? null : { from, wide, until: performance.now() + TURNS_MS };
+    const isWide = now.width > 0 && box.clientWidth > 0 && box.clientWidth !== now.width, page = pageHeight(), isHigh = page !== now.page;
+    if (isWide || isHigh) {
+      const turn = turns.current && performance.now() < turns.current.until && turns.current.from.row.isConnected ? turns.current : null;
+      // a phone that is turned may tell of its height and its width one after the other: what was read before both is what is read.
+      // Where they come at once, a height from before them was that of a keyboard
+      const from = turn && !(isWide && isHigh) ? turn.from : { ...now }, wide = isWide || turn?.wide === true;
+      // and once both are told, the next one is that of a keyboard again
+      turns.current = wide && isHigh ? null : { from, wide, until: performance.now() + TURNS_MS };
+      now.page = page;
       // width changed (turned phone, narrower window, box opened beside): hold the block at the upper edge instead of shifting with the foot
       if (wide && from.row.isConnected) {
         const { row, top, block } = from, isHere = block.element.isConnected, rect = isHere ? spanOf(block) : row.getBoundingClientRect(), edge = box.getBoundingClientRect().top;
@@ -206,7 +209,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
         const moved = rect.top - edge - wanted;
         if (Math.abs(moved) >= 1) put(box, box.scrollTop + moved);
         const nextTop = topOf(row);
-        held.current = { ...from, went: now.went, top: nextTop, foot: footOf(box), at: box.scrollTop, last: lastOf(box), width: box.clientWidth, page: pageHeight() };
+        held.current = { ...from, went: now.went, top: nextTop, foot: footOf(box), at: box.scrollTop, last: lastOf(box), width: box.clientWidth, page };
         left.current = null;
         const place = placeOf(row, nextTop - topOf(box));
         if (place && key !== null && places.has(key)) leave(key, place);
@@ -239,7 +242,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (Math.abs(moved) >= 2) put(box, to + moved);
     // the wanted place and not the one it got: WebKit scrolls by whole pixels, and what it drops would add up. And what
     // cannot be reached at the very beginning can be once older ones have come in
-    held.current = { ...now, top: wanted, foot: footOf(box), at: box.scrollTop, last: lastOf(box), page: pageHeight(), went, block: went ? now.block : blockIn(box, row) };
+    held.current = { ...now, top: wanted, foot: footOf(box), at: box.scrollTop, last: lastOf(box), went, block: went ? now.block : blockIn(box, row) };
     setAtEnd(restIn(box) < NEAR);
     return went;
   }, [scroller, key, hold, isBack, setAtEnd, put, toFoot, toEnd]);
