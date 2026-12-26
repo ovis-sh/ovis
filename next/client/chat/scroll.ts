@@ -69,7 +69,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
    * as `last`. `nameless`: it was still written, and the place could not be noted by it.
    */
   const held = useRef<Holding | null>(null);
-  /** What was held as the box began to get another size, until no more is told of that. `wide`: it got another width, which no keyboard does. */
+  /** What was held as the box began to get another size, until no more is told of that or somebody goes elsewhere. `wide`: it got another width, which no keyboard does. */
   const turns = useRef<{ from: Holding; wide: boolean; until: number } | null>(null);
   /** Where a box that stands was at its end last. While a row is held nobody asks for it. */
   const ended = useRef<End>({ at: 0, last: 0, rest: 0, width: 0, height: 0 });
@@ -197,8 +197,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (isWide || isHigh) {
       const turn = turns.current && performance.now() < turns.current.until && turns.current.from.row.isConnected ? turns.current : null;
       // a phone that is turned may tell of its height and its width one after the other: what was read before both is what is read.
-      // Where they come at once, a height from before them was that of a keyboard
-      const from = turn && !(isWide && isHigh) ? turn.from : { ...now }, wide = isWide || turn?.wide === true;
+      // Where they come at once, a height from before them was that of a keyboard. And once a width has come, what is held stands right, and goes on with what grows
+      const from = turn && !turn.wide && !(isWide && isHigh) ? turn.from : { ...now }, wide = isWide || turn?.wide === true;
       // and once both are told, the next one is that of a keyboard again
       turns.current = wide && isHigh ? null : { from, wide, until: performance.now() + TURNS_MS };
       now.page = page;
@@ -343,7 +343,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const toRow = useCallback((id: string, below?: (row: HTMLElement) => number | undefined): boolean => {
     const row = rowOf(id);
     if (!row || stand({ row: id, below: below?.(row) ?? UPPER }) === null) return false;
-    left.current = pressed.current = fromEnd.current = follows.current = null;
+    left.current = pressed.current = fromEnd.current = follows.current = turns.current = null;
     if (key !== null && held.current) leave(key, placeOf(held.current.row, held.current.top - topOf(scroller.current!)));
     return true;
   }, [scroller, key, rowOf, stand]);

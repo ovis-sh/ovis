@@ -6199,6 +6199,13 @@ export const WAYS: Ways = {
     // nor is one that has just gone
     await gets({ width: 600, height: 390 });
     await stays("a keyboard that went and then a turn");
+    // and whoever goes elsewhere meanwhile is not led back
+    const own = log.getByText("Explain everything");
+    await gets({ height: 300 });
+    await page.keyboard.press("ControlOrMeta+Shift+KeyM");
+    await until(() => inView(own));
+    await gets({ width: 390 });
+    ok(await inView(own), "led back to Point 15");
   } },
 
   "a phone turned while the code block being read still grows keeps its lines at the upper edge": { async walk({ page, pc, open }) {
@@ -6229,6 +6236,15 @@ export const WAYS: Ways = {
     await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     const afterTurn = await preTop();
     ok(Math.abs(afterTurn - afterGrow) <= 24, `jumped after turning while code block grew: ${afterTurn} vs ${afterGrow}`);
+    // nor does it go while a window is drawn narrower step by step and the block goes on
+    for (let step = 1; step <= 4; step += 1) {
+      pc.writes("pay", lines(400 + 40 * step));
+      await page.setViewportSize({ width: 844 - 10 * step, height: 390 });
+      await until(async () => await pre.evaluate((el, last) => el.textContent?.includes(last) ?? false, `line_${400 + 40 * step}`));
+    }
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const afterSteps = await preTop();
+    ok(Math.abs(afterSteps - afterTurn) <= 24, `jumped while the window got narrower and the code block grew: ${afterSteps} vs ${afterTurn}`);
   } },
 
   "reopening a chat left mid-answer and turning the phone within 5 seconds keeps its place": { async walk({ page, pc, open }) {
