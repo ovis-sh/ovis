@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { isObject, type Json } from "./codex-server-wire.ts";
 
 export const VIEW_CHOICE = "selection.json";
-export interface ViewerChoice { readonly threadId: string; readonly selection: string; readonly fresh: boolean }
+export interface ViewerChoice { readonly threadId: string; readonly selection: string; readonly fresh: boolean; readonly fast?: boolean }
 
 export function parseViewerMessage(text: string): Json | null {
   try {
@@ -32,8 +32,9 @@ export function viewerSelection(dir: string): ViewerChoice | null {
     if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o777) !== 0o600 || stat.size > 512) return null;
     const choice = parseViewerMessage(readFileSync(file, "utf8"));
     if (!choice) return null;
-    const { threadId, selection, fresh } = choice;
-    return validViewerId(threadId) && validViewerId(selection) && typeof fresh === "boolean" ? { threadId, selection, fresh } : null;
+    const { threadId, selection, fresh, fast } = choice;
+    return validViewerId(threadId) && validViewerId(selection) && typeof fresh === "boolean"
+      ? { threadId, selection, fresh, ...(typeof fast === "boolean" && { fast }) } : null;
   } catch { return null; }
   finally { if (file !== undefined) closeSync(file); }
 }

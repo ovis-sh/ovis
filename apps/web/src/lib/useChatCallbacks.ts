@@ -99,6 +99,7 @@ export function useChatCallbacks(deps: ChatCallbacksDeps) {
   const onChatMetadata = useCallback((pane: string, value: ConversationMetadata | null, source: ConversationResponse["source"]) => {
     setChatMetadata((previous) => previous?.pane === pane && previous.target === codexTarget && previous.source === source && previous.value?.model === value?.model
       && previous.value?.reasoning_effort === value?.reasoning_effort
+      && previous.value?.fast_mode === value?.fast_mode
       && previous.value?.provider === value?.provider
       && previous.value?.permission_mode === value?.permission_mode
       && previous.value?.usage_key === value?.usage_key

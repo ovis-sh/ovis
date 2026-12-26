@@ -1203,7 +1203,7 @@ describe("Ovis on the pane's Codex server", () => {
     await expect(conversation()).rejects.toThrow("no_session_path");
   });
 
-  it("refreshes chat model, effort and Plan mode from its own Codex thread without a rollout write", async () => {
+  it("refreshes chat model, effort, Plan and Fast from its own Codex thread without a rollout write", async () => {
     const { codex } = launched();
     const { paneId, dir, show, conversation } = chatRollouts();
     show(MAIN);
@@ -1212,12 +1212,12 @@ describe("Ovis on the pane's Codex server", () => {
     cleanups.push(() => monitor.stop());
 
     // A fixture from Codex 0.171.0's generated ThreadSettingsUpdatedNotification and ThreadSettings.
-    const settings = (threadId: string, effort: string | null, mode: "plan" | "default", model = "gpt-6.2-sol") => ({
+    const settings = (threadId: string, effort: string | null, mode: "plan" | "default", model = "gpt-6.2-sol", serviceTier: string | null = null) => ({
       method: "thread/settings/updated",
       params: { threadId, threadSettings: {
         disabledPluginIds: [], cwd: dir, approvalPolicy: "on-request", approvalsReviewer: "user",
         sandboxPolicy: { type: "readOnly", networkAccess: false }, activePermissionProfile: null,
-        model, modelProvider: "openai", serviceTier: null, effort, summary: null,
+        model, modelProvider: "openai", serviceTier, effort, summary: null,
         collaborationMode: { mode, settings: { model, reasoning_effort: effort, developer_instructions: null } },
         personality: null,
       } },
@@ -1229,13 +1229,19 @@ describe("Ovis on the pane's Codex server", () => {
     expect(before.metadata).toEqual({ model: "gpt-6.2-sol", reasoning_effort: "low" });
 
     update = Promise.withResolvers<string>();
-    codex.send(settings(MAIN, "high", "plan", "gpt-6.2-astra"));
+    codex.send(settings(MAIN, "high", "plan", "gpt-6.2-astra", "priority"));
     codex.send(settings("another-thread", "medium", "default"));
     await read(codex);
     const planned = await conversation();
-    expect(planned.metadata).toEqual({ model: "gpt-6.2-astra", reasoning_effort: "high", permission_mode: "plan" });
+    expect(planned.metadata).toEqual({ model: "gpt-6.2-astra", reasoning_effort: "high", permission_mode: "plan", fast_mode: true });
     expect(planned.version).not.toBe(before.version);
     expect(await update.promise).not.toBe(beforeSignature);
+
+    codex.send(settings(MAIN, "high", "plan", "gpt-6.2-astra"));
+    await read(codex);
+    const ordinary = await conversation();
+    expect(ordinary.metadata).toEqual({ ...planned.metadata, fast_mode: false });
+    expect(ordinary.version).not.toBe(planned.version);
 
     codex.send({ method: "turn/started", params: { threadId: MAIN, turn: { id: "turn" } } });
     codex.send({ method: "model/rerouted", params: { threadId: MAIN, turnId: "turn", toModel: "rerouted" } });
@@ -1244,7 +1250,7 @@ describe("Ovis on the pane's Codex server", () => {
     expect((await conversation()).metadata.model).toBe("rerouted");
     codex.send(settings(MAIN, null, "default"));
     await read(codex);
-    expect((await conversation()).metadata).toEqual(before.metadata);
+    expect((await conversation()).metadata).toEqual({ ...before.metadata, fast_mode: false });
   });
 
   it("shows start settings, then picks up a greeting's unsent Plan change on the first successful resume", async () => {

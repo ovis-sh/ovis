@@ -27,6 +27,7 @@ import { watch, type FSWatcher } from "node:fs";
 import type { PaneContext } from "../../../packages/protocol/protocol.ts";
 import type { TaskOutcome } from "../../../packages/protocol/session-turn.ts";
 import { VIEW_CHOICE, parseViewerMessage, publishChoice, validViewerId, viewerSelection, type ViewerChoice } from "./codex-selection.ts";
+import { fastServiceTier } from "../agents/common/fast-mode.ts";
 import { askOf, tokenContext, type CodexAsk, type ServedStatus, type ServedThreadSettings } from "./codex-status.ts";
 import { readCodexModels, type CodexModel } from "./codex-models.ts";
 import type { ModelChange, PaneModelState } from "../../../packages/protocol/pane-model.ts";
@@ -76,7 +77,8 @@ export function createViewerSelection(dir: string) {
       if (packet["error"] || !isObject(thread) || thread["ephemeral"] === true || thread["parentThreadId"] != null) return;
       const threadId = thread["id"];
       if (!validViewerId(threadId) || (which.resume && which.resume !== threadId)) return;
-      publish({ threadId, selection: crypto.randomUUID(), fresh: which.fresh });
+      const fast = isObject(result) ? fastServiceTier(result["serviceTier"]) : undefined;
+      publish({ threadId, selection: crypto.randomUUID(), fresh: which.fresh, ...(fast === undefined ? {} : { fast }) });
     },
     close() {
       pending = null;
@@ -159,6 +161,7 @@ export class Connection {
       return;
     }
     this.own(choice.threadId, true);
+    if (choice.fast !== undefined) this.tellSettings({ serviceTier: choice.fast ? "priority" : null }, "start");
     this.subscribed.delete(choice.threadId);
     this.resumed.delete(choice.threadId);
     void this.subscribe(choice.threadId).catch(() => this.close());
@@ -317,7 +320,7 @@ export class Connection {
     if (thread === null || thread["id"] !== threadId || this.thread !== threadId || selected !== this.selected) return null;
     if (this.settings !== before) return thread;
     const plan = this.settings?.plan ?? null;
-    this.tellSettings({ model: thread["model"], effort: thread["reasoningEffort"], ...(plan === null ? {} : { collaborationMode: { mode: plan ? "plan" : "default" } }) }, "update");
+    this.tellSettings({ model: thread["model"], effort: thread["reasoningEffort"], ...(plan === null ? {} : { collaborationMode: { mode: plan ? "plan" : "default" } }) }, "read");
     return thread;
   }
 
@@ -649,20 +652,21 @@ export class Connection {
     });
   }
 
-  private tellSettings(value: Json, source: "start" | "resume" | "update"): void {
+  private tellSettings(value: Json, source: "start" | "resume" | "update" | "read"): void {
     const model = text(value["model"]) ?? this.model;
-    const effort = text(value[source === "update" ? "effort" : "reasoningEffort"]);
+    const effort = text(value[source === "update" || source === "read" ? "effort" : "reasoningEffort"]);
     const mode = value["collaborationMode"];
     const kind = isObject(mode) ? mode["mode"] : null;
     const plan = kind === "plan" ? true : kind === "default" ? false : null;
-    const initial = source === "start" ? true as const : undefined;
+    const fast = source === "read" ? this.settings?.fast : fastServiceTier(value["serviceTier"]);
+    const initial = source === "start" || (source === "read" && this.settings?.initial) ? true as const : undefined;
     // A completed turn's reroute cannot name the model selected from the menu for the next turn.
-    if (source === "update" && this.runs === false && model !== this.model) this.rerouted = null;
+    if ((source === "update" || source === "read") && this.runs === false && model !== this.model) this.rerouted = null;
     this.model = model;
     if (model === (this.settings?.model ?? null) && effort === (this.settings?.effort ?? null)
-      && plan === (this.settings?.plan ?? null) && initial === this.settings?.initial) return;
-    this.settings = model === null && effort === null && plan === null ? undefined
-      : { model, effort, plan, ...(initial === undefined ? {} : { initial }) };
+      && plan === (this.settings?.plan ?? null) && fast === this.settings?.fast && initial === this.settings?.initial) return;
+    this.settings = model === null && effort === null && plan === null && fast === undefined ? undefined
+      : { model, effort, plan, ...(fast === undefined ? {} : { fast }), ...(initial === undefined ? {} : { initial }) };
     changed(this.paneId);
   }
 

@@ -69,6 +69,7 @@ export interface ServedThreadSettings {
   readonly effort: string | null;
   /** False means Codex explicitly left Plan mode; null leaves the fallback alone. */
   readonly plan: boolean | null;
+  readonly fast?: boolean;
   /** A greeting can change again in the TUI before Ovis can subscribe; prefer the live screen. */
   readonly initial?: true;
 }

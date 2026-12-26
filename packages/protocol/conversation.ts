@@ -115,6 +115,8 @@ export interface ConversationMetadata {
   model: string | null;
   /** Recorded reasoning effort / thinking level; null means not reported. */
   reasoning_effort: string | null;
+  /** True for Fast mode, false for a reported non-Fast mode, absent when unknown. */
+  fast_mode?: boolean;
   /**
    * How much of the model's context the last request filled, in tokens; absent until a
    * response reports its usage. `window` is null when the transcript does not say it.
@@ -212,10 +214,8 @@ export interface ConversationResponse {
   turns: ConversationTurn[];
   metadata?: ConversationMetadata;
   /**
-   * `metadata` was read off the agent's own screen: a conversation not begun, a Codex that has
-   * reported no session (whose scrollback answer carries `metadata` only so), or an Antigravity
-   * conversation, whose ledger never records the model. No file records it and the pane's output
-   * can change it, so the chat re-reads on terminal output.
+   * Terminal output can change live metadata without a transcript write. Chat re-reads the
+   * conversation on output, including changes to the model, reasoning effort or Fast mode.
    */
   screen?: true;
   /**

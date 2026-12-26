@@ -996,7 +996,7 @@ export function Composer({
     : hint === "no-room" ? t("{max}-character limit · {count} over", { max: formatChars(MAX_COMPOSER_CHARS), count: formatChars(roomless?.missing ?? 0) })
     : hint === "near-limit" ? composerFull(outgoing.length, MAX_COMPOSER_CHARS) ? t("{max}-character limit", { max: formatChars(MAX_COMPOSER_CHARS) }) : t("{count} characters left", { count: MAX_COMPOSER_CHARS - outgoing.length })
     : hint === "uploading" ? t("Uploading file…") : offlineSentence;
-  useLayoutEffect(fitStatus, [fitStatus, agent, paneModel.shown.model, paneModel.shown.effort, paneModel.state, paneModel.trouble, metadata?.permission_mode,
+  useLayoutEffect(fitStatus, [fitStatus, agent, paneModel.shown.model, paneModel.shown.effort, paneModel.state, paneModel.trouble, metadata?.permission_mode, metadata?.fast_mode,
     metadata?.context?.window, mobile, usageCaption, usage?.problem, hintText, backgroundTasks,
     plan?.done, plan?.total, plan?.current, statusCompact, facesLoaded, t]);
   const menuId = `composer-menu-${paneId}`;

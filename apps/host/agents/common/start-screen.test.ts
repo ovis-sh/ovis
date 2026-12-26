@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { agyInterruptedAtRest, agyStatusRowAtRest, agyStartScreenCleared, agyStartScreenUnused, codexStartScreenUnused, codexUsageNotice, opencodeStartScreenUnused, promptBoxEmpty, promptBoxHintOnly, readsStartScreen, startScreenMetadata } from "./start-screen.ts";
+import { agyInterruptedAtRest, agyStatusRowAtRest, agyStartScreenCleared, agyStartScreenUnused, codexLiveFooter, codexStartScreenUnused, codexUsageNotice, opencodeStartScreenUnused, promptBoxEmpty, promptBoxHintOnly, readsStartScreen, startScreenMetadata } from "./start-screen.ts";
 import { isCustomAgyStatusRow } from "../../dialogs/agy.ts";
 
 const AGY = [
@@ -68,8 +68,8 @@ describe("startScreenMetadata", () => {
   });
 
   it("reads Codex's model and effort from the line under its composer", () => {
-    expect(startScreenMetadata("codex-transcript", CODEX)).toEqual({ model: "gpt-6-luna", reasoning_effort: "medium" });
-    expect(startScreenMetadata("codex-transcript", CODEX.replace("GPT-6-Luna medium fast", "GPT-5.6 xhigh"))).toEqual({ model: "gpt-5.6", reasoning_effort: "xhigh" });
+    expect(startScreenMetadata("codex-transcript", CODEX)).toEqual({ model: "gpt-6-luna", reasoning_effort: "medium", fast_mode: true });
+    expect(startScreenMetadata("codex-transcript", CODEX.replace("GPT-6-Luna medium fast", "GPT-5.6 xhigh"))).toEqual({ model: "gpt-5.6", reasoning_effort: "xhigh", fast_mode: false });
   });
 
   it("reads the model a custom provider names in Codex's footer, as written (#3263)", () => {
@@ -80,7 +80,7 @@ describe("startScreenMetadata", () => {
       ["qwen3-coder:30b xhigh", "qwen3-coder:30b", "xhigh"],
     ] as const) {
       const screen = CODEX.replace("GPT-6-Luna medium fast", footer);
-      expect(startScreenMetadata("codex-transcript", screen)).toEqual({ model, reasoning_effort: effort });
+      expect(startScreenMetadata("codex-transcript", screen)).toEqual({ model, reasoning_effort: effort, fast_mode: footer.endsWith("fast") });
       expect(codexStartScreenUnused(screen)).toBeTrue();
     }
     expect(startScreenMetadata("codex-transcript", CODEX.replace("GPT-6-Luna medium fast", "DeepSeek4.1flash(OpenCode)"))).toEqual({ model: null, reasoning_effort: null });
@@ -88,9 +88,124 @@ describe("startScreenMetadata", () => {
     expect(codexStartScreenUnused(CODEX.replace("GPT-6-Luna medium fast", "DeepSeek4.1flash(OpenCode) low").replace("  \u2190 for agents \u00b7 ? for shortcuts", ""))).toBeFalse();
   });
 
+  it("reads a standalone or reordered model-with-reasoning item from Codex 0.180", () => {
+    for (const [row, model] of [
+      ["GPT-6.3 Astra high fast", "gpt-6.3-astra"],
+      ["~ · GPT-6 Sol high fast · Context 100% left", "gpt-6-sol"],
+    ] as const) {
+      const screen = CODEX.replace("GPT-6-Luna medium fast · /tmp/test-project", row);
+      expect(startScreenMetadata("codex-transcript", screen)).toEqual({ model, reasoning_effort: "high", fast_mode: true });
+      expect(codexLiveFooter(screen).fast_mode).toBe(true);
+      expect(codexLiveFooter(screen.replace(" high fast", " high")).fast_mode).toBe(false);
+    }
+  });
+
+  it("skips a current directory that looks like a Codex model and Fast setting", () => {
+    const row = "~/work high fast · GPT-6 Sol high · Context 100% left";
+    const screen = CODEX.replace("GPT-6-Luna medium fast · /tmp/test-project", row);
+    const standard = { model: "gpt-6-sol", reasoning_effort: "high", fast_mode: false };
+    expect(codexLiveFooter(screen)).toEqual(standard);
+    expect(startScreenMetadata("codex-transcript", screen)).toEqual(standard);
+    expect(codexLiveFooter(screen.replace("GPT-6 Sol high · ", "")).fast_mode).toBeUndefined();
+  });
+
+  it.each(["\n  third line", "      indented code"])("keeps Fast while editing a boxed multiline Codex draft (%#)", (continuation) => {
+    const rule = "─".repeat(80);
+    const screen = [rule, "› test", continuation, rule, "  GPT-6.3 Astra high fast · ~"].join("\n");
+    expect(codexLiveFooter(screen)).toEqual({ model: "gpt-6.3-astra", reasoning_effort: "high", fast_mode: true });
+    expect(codexLiveFooter(screen.replace(rule, "")).fast_mode).toBeUndefined();
+  });
+
+  it("reads the live Fast footer after the Codex banner has scrolled away", () => {
+    const fast = [
+      "• The quoted footer was:",
+      "  GPT-6.1 Terra high Fast · folder",
+      "",
+      "› Ask Codex to do anything",
+      "",
+      "  GPT-6.3 Astra high Fast · main · Context 95% left",
+      "  ← for agents · ? for shortcuts",
+    ].join("\n");
+    expect(codexLiveFooter(fast)).toEqual({ model: "gpt-6.3-astra", reasoning_effort: "high", fast_mode: true });
+    expect(codexLiveFooter(fast.replace("Astra high Fast", "Astra high")).fast_mode).toBe(false);
+    expect(codexLiveFooter(fast.split("\n").slice(0, 4).join("\n")).fast_mode).toBeUndefined();
+    expect(codexLiveFooter(fast.replace("← for agents · ? for shortcuts", "enter choose · esc back")).fast_mode).toBeUndefined();
+  });
+
+  it.each([
+    "Context 76% used ·\n  weekly 77% left · 946K used · Main [default]",
+    "Context 76% used · weekly 77% left · 946K used · Main\n  [default]",
+    "Context 76% used ·\n  weekly 77% left ·\n  946K used · Main\n  [default]",
+  ])("reads Fast from the first row of a wrapped Codex footer (%#)", (status) => {
+    const screen = `› Ask Codex to do anything\n\n  GPT-6.3 Astra max fast · ~ · ${status}\n  ← for agents · ? for shortcuts`;
+    expect(codexLiveFooter(screen)).toEqual({ model: "gpt-6.3-astra", reasoning_effort: "max", fast_mode: true });
+    expect(codexLiveFooter(screen.replace("max fast", "max")).fast_mode).toBe(false);
+  });
+
+  it.each([
+    "GPT-6.3 Astra max\n  fast · ~",
+    "GPT-6.3 Astra max fast ·\n  ~",
+    "Context 76% used ·\n  GPT-6.3 Astra max fast · ~",
+    "Context 0% used ·\n  GPT-6.3 Astra max\n  fast · ~",
+    "Context 0% used · GPT-\n  6.3 Astra max fast · ~",
+    "Context 0% used · GPT-6.3\n  Astra max fast · ~",
+    "Context 0% used · GPT-6.3 Astra\n  max fast · ~",
+  ])("reads the complete model across Codex status rows (%#)", (status) => {
+    const screen = `› Ask Codex to do anything\n\n  ${status}\n  ← for agents`;
+    expect(codexLiveFooter(screen)).toEqual({ model: "gpt-6.3-astra", reasoning_effort: "max", fast_mode: true });
+    expect(codexLiveFooter(screen.replace("fast ·", "·")).fast_mode).toBe(false);
+  });
+
+  it("distinguishes a wrapped folder name from a second Codex model and effort", () => {
+    const screen = "› Ask Codex to do anything\n\n  GPT-6.3 Astra max fast · ~/review\n  GPT-6-fix\n  ← for agents";
+    expect(codexLiveFooter(screen).fast_mode).toBe(true);
+    expect(codexLiveFooter(screen.replace("max fast", "max")).fast_mode).toBe(false);
+    expect(codexLiveFooter(screen.replace("GPT-6-fix", "GPT-6.1 Terra\n  high · ~")).fast_mode).toBeUndefined();
+  });
+
+  it("requires the full Fast label before a Codex status line ellipsis", () => {
+    const screen = "› Ask Codex to do anything\n\n  Context 100% left · GPT-6.3 Astra max";
+    for (const tail of [" fast…", " fast …", " fast ·…"]) {
+      expect(codexLiveFooter(`${screen}${tail}\n  ← for agents`).fast_mode).toBe(true);
+    }
+    for (const tail of ["…", " …", " fa…", " fas…"]) {
+      expect(codexLiveFooter(`${screen}${tail}\n  ← for agents`).fast_mode).toBeUndefined();
+    }
+  });
+
+  it("reads Fast beside a right-aligned Codex goal but rejects extra text", () => {
+    const screen = "› Ask Codex to do anything\n\n  GPT-6.3-Astra max fast · ~\n  ← for agents · ? for shortcuts        Goal achieved (20m)";
+    expect(codexLiveFooter(screen).fast_mode).toBe(true);
+    expect(codexLiveFooter(screen.replace("? for shortcuts", "? for shortcuts · ctrl+/ for side")).fast_mode).toBe(true);
+    expect(codexLiveFooter(screen + " · Press enter to confirm").fast_mode).toBeUndefined();
+  });
+
+  it("ignores a Codex model quoted in a draft or outside a visible status block", () => {
+    const model = "  GPT-6.3 Astra max fast · ~";
+    const prompt = "› Ask Codex to do anything\n\n";
+    const hint = "\n  ← for agents · ? for shortcuts";
+    for (const screen of [
+      `${prompt}  Session title ·\n${model}${hint}`,
+      `${prompt}  Session title · GPT-6.3\n  Astra max fast · ~${hint}`,
+      `${prompt}  Context 76% used\n${model}${hint}`,
+      `${prompt}  GPT-6.3 Astra max ·\n${model}${hint}`,
+      `${prompt}  GPT-6.3 Astra max fast ·\n  GPT-6.1 Terra high · ~${hint}`,
+      `${prompt}${model}\n  GPT-6.3 Astra max · ~${hint}`,
+      `› draft\n${model}${hint}        Goal achieved (20m)`,
+      `› draft\n${model}\n  weekly 77% left · Main${hint}`,
+      `${prompt}${model}\n\n  weekly 77% left · Main${hint}`,
+      `${prompt}${model}\n weekly 77% left · Main${hint}`,
+      `${prompt}${model}\n  Press enter to confirm${hint}`,
+      `${prompt}${model}\n  Select Model and Effort${hint}`,
+      `${prompt}${model}\n  one ·\n  two ·\n  three ·\n  four${hint}`,
+      `${prompt}${model}\n  weekly 77% left · Main`,
+      `${prompt}${model}\n  weekly 77% left · Main\n  enter choose · esc back`,
+    ]) expect(codexLiveFooter(screen).fast_mode, screen).toBeUndefined();
+  });
+
   it("reads Codex's start screen at Ultra reasoning effort, where the composer's mark is » (Codex 0.164 on)", () => {
     const ultra = CODEX.replace("› Ask Codex to do anything", "» Ask Codex to do anything").replace("GPT-6-Luna medium fast", "GPT-6-Sol ultra");
-    expect(startScreenMetadata("codex-transcript", ultra)).toEqual({ model: "gpt-6-sol", reasoning_effort: "ultra" });
+    expect(startScreenMetadata("codex-transcript", ultra)).toEqual({ model: "gpt-6-sol", reasoning_effort: "ultra", fast_mode: false });
     expect(codexStartScreenUnused(ultra)).toBeTrue();
     expect(codexStartScreenUnused(ultra.replace("» Ask Codex to do anything", "» fix the\n  build"))).toBeTrue();
     expect(codexStartScreenUnused(ultra.replace("» Ask", "› hello\n\n• Hi! What should we work on?\n\n» Ask"))).toBeFalse();
@@ -104,9 +219,9 @@ describe("startScreenMetadata", () => {
   it("takes the model only from the live footer, never from a quoted picker, a draft or a popup", () => {
     const header = "  >_ OpenAI Codex (v0.162.1)";
     const quoted = CODEX.replace(header, `${header}\n• Run /model. You will see:\n  Select Model\n  1. gpt-evil (current)`);
-    expect(startScreenMetadata("codex-transcript", quoted)).toEqual({ model: "gpt-6-luna", reasoning_effort: "medium" });
+    expect(startScreenMetadata("codex-transcript", quoted)).toEqual({ model: "gpt-6-luna", reasoning_effort: "medium", fast_mode: true });
     const draft = CODEX.replace("› Ask Codex to do anything", "› note\n  Select Model\n  1. gpt-typed (current)");
-    expect(startScreenMetadata("codex-transcript", draft)).toEqual({ model: "gpt-6-luna", reasoning_effort: "medium" });
+    expect(startScreenMetadata("codex-transcript", draft)).toEqual({ model: "gpt-6-luna", reasoning_effort: "medium", fast_mode: true });
     const picker = [header, "  Select Model and Effort", "› 1. GPT-6.1-Sol (default) (current)", "  2. GPT-6-Astra", "  Press enter to select · esc to go back"].join("\n");
     expect(startScreenMetadata("codex-transcript", picker)).toEqual({ model: null, reasoning_effort: null });
     expect(startScreenMetadata("codex-transcript", `${header}\n  GPT-6-Sol high · /tmp/project`)).toEqual({ model: null, reasoning_effort: null });

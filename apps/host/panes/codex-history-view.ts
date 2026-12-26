@@ -148,7 +148,7 @@ export async function codexDisplayPage(pane: HerdrPane, page: ConversationPage, 
   const { live, accepts, hint } = displayGuard(paneId, terminalId, socket);
   if (terminalId.includes("/") || !live()) return null;
   let first = true;
-  let selected: { home: string; path: string } | undefined, shows: CodexChat = "main";
+  let selected: { home: string; path: string; fast?: boolean | undefined } | undefined, shows: CodexChat = "main";
   const answer = await checkedPage(paneId, page, live, async () => {
     const current = first ? pane : (await sessionSnapshot()).panes.find(p => p.pane_id === paneId);
     first = false;
@@ -165,7 +165,10 @@ export async function codexDisplayPage(pane: HerdrPane, page: ConversationPage, 
   });
   if (answer && selected) rememberCodexPreviewTarget(paneId, terminalId, socket, selected.home, selected.path, answer);
   if (answer) noteCodexChat(paneId, terminalId, shows);
-  return answer && { ...answer, screen: true, version: answerVersion(answer.version, "codex-screen") };
+  if (!answer) return null;
+  const fast = page.before === undefined ? selected?.fast : undefined;
+  return { ...answer, screen: true, ...(fast === undefined ? {} : { metadata: { ...answer.metadata, fast_mode: fast } }),
+    version: answerVersion(answer.version, `codex-screen:${fast}`) };
 }
 
 export async function readCodexHistoryView(paneId: string, threadId: string, page: ConversationPage = {}, configuredHome?: string): Promise<RecognizedConversation | null> {

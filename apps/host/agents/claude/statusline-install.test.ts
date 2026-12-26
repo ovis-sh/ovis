@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installStatusline, removeStatusline, statuslineInstallState } from "./statusline-install.ts";
 import { CONTEXT_MARK, CONTEXT_STALE_MS, contextFilename, contextProfile } from "./statusline-context.ts";
-import { readStatusline, readStatuslineContext as readContext } from "./statusline.ts";
+import { readStatusline, readStatuslineContext as readContext, readStatuslineSettings } from "./statusline.ts";
 
 const readStatuslineContext = (home: string, session: string, model: string | null, configDir = join(home, ".claude")) => {
   const project = join(configDir, "projects", "project");
@@ -641,6 +641,17 @@ describe("session context through the installed wrapper", () => {
     expect(readStatuslineContext(home, "session-b", "claude-test")).toBe(200_000);
     draw(payload("session-a", 200_000));
     expect(readStatuslineContext(home, "session-a", "claude-test")).toBe(200_000);
+  });
+
+  it("captures a Fast mode change without requiring context or quota fields", () => {
+    install();
+    const status = (fast_mode: boolean) => JSON.stringify({ session_id: "session-a", model: { id: "claude-test" }, fast_mode });
+    const transcript = join(home, ".claude", "projects", "test", "session-a.jsonl");
+    expect(draw(status(true))).toBe(status(true));
+    expect(readStatuslineSettings(home, "session-a", "claude-test", transcript)).toMatchObject({ fast: true, window: null });
+    expect(readStatuslineSettings(home, "session-b", "claude-test", transcript)).toBeNull();
+    draw(status(false));
+    expect(readStatuslineSettings(home, "session-a", "claude-test", transcript)).toMatchObject({ fast: false });
   });
 
   it("cleans its own session captures and preserves captures from other profiles", () => {

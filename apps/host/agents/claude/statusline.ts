@@ -99,6 +99,10 @@ export function readStatusline(home: string, now: number = Date.now()): Statusli
 }
 
 export function readStatuslineContext(home: string, sessionId: string, model: string | null, transcriptPath: string, now = Date.now()): number | null {
+  return readStatuslineSettings(home, sessionId, model, transcriptPath, now)?.window ?? null;
+}
+
+export function readStatuslineSettings(home: string, sessionId: string, model: string | null, transcriptPath: string, now = Date.now()) {
   if (!/^[a-zA-Z0-9-]{1,128}$/.test(sessionId) || model === null) return null;
   try {
     const directory = join(home, ".herdr", "statusline-context");
@@ -108,7 +112,11 @@ export function readStatuslineContext(home: string, sessionId: string, model: st
     if (capture === null || now - capture.mtimeMs > STALE_MS || capture.mtimeMs - now > 60_000) return null;
     const body = record(capture.body);
     const capacity = body["window"];
-    return body["session_id"] === sessionId && body["model"] === model
-      && typeof capacity === "number" && Number.isSafeInteger(capacity) && capacity > 0 ? capacity : null;
+    if (body["session_id"] !== sessionId || body["model"] !== model) return null;
+    return {
+      window: typeof capacity === "number" && Number.isSafeInteger(capacity) && capacity > 0 ? capacity : null,
+      fast: typeof body["fast_mode"] === "boolean" ? body["fast_mode"] : undefined,
+      mtimeMs: capture.mtimeMs,
+    };
   } catch { return null; }
 }

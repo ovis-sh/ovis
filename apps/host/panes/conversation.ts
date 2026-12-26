@@ -28,7 +28,7 @@
 import { isAgentBusy } from "../../../packages/protocol/agent-status.ts";
 import { closeSync, fstatSync, readFileSync, realpathSync, statSync, type Stats } from "node:fs";
 import { stat as statAsync } from "node:fs/promises";
-import { readStatuslineContext } from "../agents/claude/statusline.ts";
+import { readStatuslineSettings } from "../agents/claude/statusline.ts";
 import nodePath from "node:path";
 import { agentDriver } from "../agents/agent-driver.ts";
 import { dshToolOutput } from "../agents/dsh/dsh.ts";
@@ -59,7 +59,9 @@ import { isContextClear, piMessage, piResults, withHcNotes } from "../agents/com
 import { claudeResultText, entryHostToolResults, isHostHandoff, type TranscriptEntry } from "../agents/claude/claude-transcript.ts";
 import { POLL_TOOL, REPL_TOOL, replDeliveries, replDispatched, replOutput, virtualCallOutput } from "../agents/claude/claude-code-mode.ts";
 import { launchedAgents } from "./launched-agents.ts";
-import { agyInterruptedAtRest, readsStartScreen, startScreenMetadata } from "../agents/common/start-screen.ts";
+import { agyInterruptedAtRest, codexLiveFooter, readsStartScreen, startScreenMetadata } from "../agents/common/start-screen.ts";
+import { codexChatInFront, codexColumnsOf } from "../dialogs/codex-side-chat.ts";
+import { setFastMode } from "./conversation-metadata.ts";
 import { isCustomAgyStatusRow } from "../dialogs/agy.ts";
 import { claudeUsageKey } from "../agents/claude/claude-usage-key.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
@@ -107,11 +109,13 @@ function withServedCodex(answer: RecognizedConversation, settings: ServedThreadS
   const reasoning_effort = settings?.effort ?? metadata.reasoning_effort;
   const plan = settings?.plan;
   const permission_mode = plan === true ? "plan" : plan === false ? undefined : metadata.permission_mode;
-  if (model === metadata.model && reasoning_effort === metadata.reasoning_effort && permission_mode === metadata.permission_mode) return answer;
+  const fast = settings?.fast ?? metadata.fast_mode;
+  if (model === metadata.model && reasoning_effort === metadata.reasoning_effort && permission_mode === metadata.permission_mode && fast === metadata.fast_mode) return answer;
   const current = { ...metadata, model, reasoning_effort };
   if (permission_mode === undefined) delete current.permission_mode;
   else current.permission_mode = permission_mode;
-  return { ...answer, metadata: current, version: answerVersion(answer.version, JSON.stringify([model, reasoning_effort, permission_mode])) };
+  setFastMode(current, fast);
+  return { ...answer, metadata: current, version: answerVersion(answer.version, JSON.stringify([model, reasoning_effort, permission_mode, fast])) };
 }
 
 const AGY_WRITE_RACE_MS = 5000;
@@ -179,6 +183,16 @@ async function agyStartScreen(paneId: string): Promise<string> {
   if (from === "viewport") return viewport;
   return from === "live" ? paneRead({ paneId, source: "detection", format: "text", timeoutMs: 2_000 }).then((read) => read.text, () => "") : "";
 }
+
+async function codexStatusScreen(paneId: string, rows?: number): Promise<string> {
+  if (capabilities().attach !== "hc") return bottomViewport(paneId);
+  const scroll = await paneScrollInfo(paneId).catch(() => undefined);
+  if (scroll !== null) return scroll?.offset_from_bottom === 0 ? bottomViewport(paneId) : "";
+  if (rows === undefined || rows <= 0) return "";
+  const read = await paneRead({ paneId, source: "detection", format: "text", timeoutMs: 2_000 }).catch(() => null);
+  return read && !read.truncated ? read.text.replace(/\r?\n$/, "").split("\n").slice(-rows).join("\n") : "";
+}
+
 class PiBranchMoved extends ConversationReadPending {}
 
 /** Read-only, same-user files only. The notes hc typed into the pane read as notices (withHcNotes). */
@@ -203,13 +217,13 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   // screen counts (bottomViewport): history can show an older frame of the agent, with a model it
   // no longer runs.
   const screenMetadata = async (source: RecognizedConversation["source"]): Promise<ConversationMetadata> =>
-    startScreenMetadata(source, await bottomViewport(paneId));
+    startScreenMetadata(source, source === "codex-transcript" ? await codexStatusScreen(paneId, pane?.grid?.rows) : await bottomViewport(paneId));
   const notBegun = async (source: RecognizedConversation["source"], id: string, read?: ConversationMetadata, fromScreen = false): Promise<RecognizedConversation> => {
     const screen = fromScreen || readsStartScreen(source);
     // agy's greeting names a model only from the frame its unused session was proven on (passed in
     // as `read`): a later frame can already show another conversation, or another agy's.
     const metadata = read ?? (screen && source !== "agy-transcript" ? await screenMetadata(source) : { model: null, reasoning_effort: null });
-    const answer: RecognizedConversation = { source, turns: [], metadata, ...(screen ? { screen: true as const } : {}), cursor: null, history_id: id, version: answerVersion(id, `${metadata.model}\0${metadata.reasoning_effort}`) };
+    const answer: RecognizedConversation = { source, turns: [], metadata, ...(screen ? { screen: true as const } : {}), cursor: null, history_id: id, version: answerVersion(id, `${metadata.model}\0${metadata.reasoning_effort}\0${metadata.fast_mode}`) };
     // Before there is a rollout, only a proven empty Codex session (or our own pending launch)
     // can reach here, so there is no other thread's transcript to check the settings against.
     if (source !== "codex-transcript") return answer;
@@ -217,7 +231,8 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     // The greeting's live footer can be newer than thread/started. Codex does not publish
     // Plan to this connection until there is a rollout to subscribe to.
     return withServedCodex(answer, settings?.initial
-      ? { ...settings, model: metadata.model ?? settings.model, effort: metadata.reasoning_effort ?? settings.effort }
+      ? { ...settings, model: metadata.model ?? settings.model, effort: metadata.reasoning_effort ?? settings.effort,
+        ...(metadata.fast_mode === undefined ? {} : { fast: metadata.fast_mode }) }
       : settings);
   };
 
@@ -249,7 +264,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
       if (empty && pane.agent_session?.selection === empty.selection && pane.agent_session.value === empty.threadId
         && !isAgentBusy(pane.agent_status)) {
         if (page.before !== undefined || page.since !== undefined || page.from !== undefined) throw new HistoryChanged();
-        return notBegun("codex-transcript", `unwritten:codex:${empty.threadId}`, { model: null, reasoning_effort: null });
+        return notBegun("codex-transcript", `unwritten:codex:${empty.threadId}`);
       }
       const display = await codexDisplayPage(pane, page, codexHome, socket).catch((cause: unknown) => {
         if (cause instanceof HistoryChanged || cause instanceof ConversationReadPending) throw cause;
@@ -260,7 +275,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     const launch = launchedAgents.notBegun(paneId, pane.agent_status);
     if (launch === null) {
       if (pane.agent === "codex" && page.before === undefined && page.since === undefined && page.from === undefined) {
-        const text = await bottomViewport(paneId);
+        const text = await codexStatusScreen(paneId, pane.grid?.rows);
         const screen = startScreenMetadata("codex-transcript", text);
         if (error.message === "no_session_path" && screen.model !== null && !isAgentBusy(pane.agent_status)) {
           const fresh = await codexFreshSession(paneId, [pane.cwd ?? "", pane.foreground_cwd ?? ""], codexHome, text);
@@ -319,6 +334,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   // the Agy ledger readSettled authorized (its page handle's file): every read of it below reads only that file
   let ledger = undefined as { dev: number; ino: number } | undefined;
   let answer: RecognizedConversation;
+  let claudeWritten: number | undefined;
   // what Agy had written before its page is read: a stop its screen shows later is told only if it has written nothing since
   const agyWritten = transcript.source === "agy-transcript" ? await agyWriteStamp(transcript.path) : null;
   try {
@@ -328,6 +344,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
         ledger = { dev: opened.dev, ino: opened.ino };
         return null;
       }
+      if (transcript.source === "claude-transcript" && page.before === undefined) claudeWritten = fstatSync(pageFile!.fd).mtimeMs;
       return transcriptPage(transcript.source, transcript.path, page, transcript.codexHome ?? codexHome, transcript.piAgentDir, transcript.piSelection);
     });
     // a page that is gone is told nothing
@@ -376,6 +393,13 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
       throw new ConversationReadPending();
     }
     throw error;
+  }
+  let codexFast: boolean | undefined;
+  const codexNative = resolved.source === "codex-transcript" && page.before === undefined && servedStatus(paneId) === null;
+  if (codexNative) {
+    const viewport = await codexStatusScreen(paneId, pane?.grid?.rows);
+    const columns = codexColumnsOf(viewport);
+    if (columns.front === "main" && codexChatInFront(viewport) !== "side") codexFast = codexLiveFooter(columns.main).fast_mode;
   }
   // settling awaited after the transcript was resolved: a pane bound to another one since (a new session,
   // another agent) has not this answer. A pane seen bound elsewhere meanwhile is refused at once; any
@@ -453,13 +477,17 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     answer = withToldMode(answer, toldMode(paneId), identity);
     answer = withClaudeAccount(answer, resolved.claudeStore);
   }
-  if (resolved.source === "claude-transcript" && identity !== null && answer.metadata.context) {
-    const window = readStatuslineContext(userHome(), identity, answer.metadata.model, resolved.path);
-    if (window !== null) return {
-      ...answer,
-      metadata: { ...answer.metadata, context: { ...answer.metadata.context, window } },
-      version: answerVersion(answer.version, String(window)),
-    };
+  if (resolved.source === "claude-transcript" && identity !== null && page.before === undefined) {
+    const settings = readStatuslineSettings(userHome(), identity, answer.metadata.model, resolved.path);
+    if (settings !== null) {
+      const metadata = { ...answer.metadata };
+      if (metadata.context && settings.window !== null) metadata.context = { ...metadata.context, window: settings.window };
+      if (settings.fast !== undefined && settings.mtimeMs >= (claudeWritten ?? Infinity)) {
+        metadata.fast_mode = settings.fast;
+      }
+      return { ...answer, metadata, ...(settings.fast === undefined ? {} : { screen: true as const }),
+        version: answerVersion(answer.version, JSON.stringify([metadata.context?.window, metadata.fast_mode])) };
+    }
   }
   if (resolved.source === "codex-transcript") {
     const served = servedStatus(paneId);
@@ -467,6 +495,10 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     if (pane && !served && resolved.codexHome) rememberCodexPreviewTarget(paneId, pane.terminal_id, socket, resolved.codexHome, resolved.path, answer);
     if (served !== null && rolloutThread(resolved.path) === served.threadId.toLowerCase()) {
       answer = withServedCodex(answer, served.settings, served.model);
+    } else if (codexNative && served === null) {
+      const metadata = { ...answer.metadata };
+      if (codexFast !== undefined) setFastMode(metadata, codexFast);
+      answer = { ...answer, metadata, screen: true, version: answerVersion(answer.version, String(metadata.fast_mode)) };
     }
   }
   if (resolved.source === "grok-transcript") {

@@ -27,7 +27,7 @@ beforeAll(async () => {
   const codexReady = herdrRpc("pane.wait_for_output", {
     pane_id: codexPane, source: "visible", match: { type: "substring", value: "codex_ready_contract" }, timeout_ms: 10000,
   }, undefined, 12000);
-  await herdrRpc("pane.send_text", { pane_id: codexPane, text: `clear; printf '%s\\n' '  >_ OpenAI Codex (v0.163.0)' '' '› Ask Codex to do anything' '' '  GPT-6.1-Sol low · /tmp/project'; printf '? for shortcuts codex_%s\\n' ready_contract; exec cat\n` });
+  await herdrRpc("pane.send_text", { pane_id: codexPane, text: `clear; printf '%s\\n' '  >_ OpenAI Codex (v0.163.0)' '' '› Ask Codex to do anything' '' '  GPT-6.1-Sol low fast · /tmp/project'; printf '? for shortcuts codex_%s\\n' ready_contract; exec cat\n` });
   await codexReady;
   const scrolled = await workspaceCreate({ cwd: root, label: "ovis-test-start-screen-scrolled" });
   workspaces.push(scrolled.workspace.workspace_id);
@@ -98,9 +98,9 @@ const read = async (paneId: string): Promise<ConversationResponse> => {
   return await response.json() as ConversationResponse;
 };
 
-it("carries the model a Codex without a session states with the scrollback standing in", async () => {
+it("returns the model and Fast mode from the Codex footer before a session starts", async () => {
   expect(await read(codexPane)).toEqual({
-    source: "scrollback", turns: [], unavailable: "not_found", screen: true, metadata: { model: "gpt-6.1-sol", reasoning_effort: "low" },
+    source: "scrollback", turns: [], unavailable: "not_found", screen: true, metadata: { model: "gpt-6.1-sol", reasoning_effort: "low", fast_mode: true },
   });
 });
 
@@ -109,7 +109,7 @@ it("names no model while the terminal is scrolled up to an older Codex frame, an
   expect((await paneScrollInfo(scrolledPane))?.offset_from_bottom).toBe(scrolledTop);
   expect((await paneScroll(scrolledPane, 0))?.offset_from_bottom).toBe(0);
   expect(await read(scrolledPane)).toEqual({
-    source: "scrollback", turns: [], unavailable: "not_found", screen: true, metadata: { model: "gpt-6.1-sol", reasoning_effort: "low" },
+    source: "scrollback", turns: [], unavailable: "not_found", screen: true, metadata: { model: "gpt-6.1-sol", reasoning_effort: "low", fast_mode: false },
   });
 });
 

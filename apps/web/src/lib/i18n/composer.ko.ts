@@ -60,6 +60,8 @@ export const COMPOSER_KO: Record<string, string> = {
   "Reasoning effort: {effort}": "추론 강도: {effort}",
   "Reasoning effort not available": "추론 강도 정보 없음",
   "Reasoning {effort}": "추론 {effort}",
+  "Fast": "빠름",
+  "Fast mode": "빠른 모드",
   "Plan mode": "플랜 모드",
   "Uploading file…": "파일 올리는 중…",
   "Sends when the upload finishes.": "파일을 다 올리면 보냅니다.",

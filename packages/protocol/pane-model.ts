@@ -38,6 +38,8 @@ export interface PaneModelState {
   /** the reasoning efforts the current model offers; empty when it has none to choose */
   efforts: PaneModelEffort[];
   current: PaneModelSelection;
+  /** The live session reports whether Fast mode is active. */
+  fast_mode?: boolean;
 }
 
 /** A single choice. The agent decides which efforts the new model supports. */

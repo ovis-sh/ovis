@@ -21,6 +21,54 @@ afterAll(() => {
 });
 
 describe("recorded conversation model settings", () => {
+  it("takes Fast from Codex settings snapshots and forgets unreported tiers", () => {
+    const fast = { type: "turn_context", payload: { model: "codex", service_tier: "priority" } };
+    const ordinary = { type: "turn_context", payload: { model: "codex", service_tier: null } };
+    const unknown = { type: "turn_context", payload: { model: "codex" } };
+    const user = { type: "response_item", payload: { type: "message", role: "user", service_tier: "priority" } };
+    expect(parseConversationMetadata(jsonl(fast), "codex-transcript").fast_mode).toBe(true);
+    expect(parseConversationMetadata(jsonl(fast, ordinary, user), "codex-transcript").fast_mode).toBe(false);
+    expect(parseConversationMetadata(jsonl(fast, unknown, user), "codex-transcript").fast_mode).toBeUndefined();
+  });
+
+  it("reads Fast from main Claude usage and resets on the next unknown snapshot", () => {
+    const assistant = (speed?: string) => ({ type: "assistant", message: { model: "claude-opus-4-6", usage: { speed } } });
+    const main = { ...assistant("fast"), effort: "high" };
+    const sidechain = { type: "assistant", isSidechain: true, effort: "low", message: { model: "claude-haiku-4-5", usage: { speed: "standard" } } };
+    expect(parseConversationMetadata(jsonl(main, sidechain), "claude-transcript"))
+      .toEqual({ model: "claude-opus-4-6", reasoning_effort: "high", fast_mode: true });
+    expect(parseConversationMetadata(jsonl(assistant("fast"), assistant("standard")), "claude-transcript").fast_mode).toBe(false);
+    expect(parseConversationMetadata(jsonl(assistant("fast"), assistant()), "claude-transcript").fast_mode).toBeUndefined();
+  });
+
+  it("follows OMP /fast for the selected provider across model changes and page boundaries", () => {
+    const change = (model: string) => ({ type: "model_change", model });
+    const tier = (serviceTier: unknown) => ({ type: "service_tier_change", serviceTier });
+    const fold = { piProvider: null };
+    const openai = parseConversationMetadata(jsonl(change("openai-codex/gpt-6"), tier({ openai: "priority", google: "default" })), "omp-transcript", undefined, null, fold);
+    expect(openai.fast_mode).toBe(true);
+    const google = parseConversationMetadata(jsonl(change("google/gemini")), "omp-transcript", openai, null, fold);
+    expect(google.fast_mode).toBe(false);
+    expect(parseConversationMetadata(jsonl(change("openai/gpt-6")), "omp-transcript", google, null, fold).fast_mode).toBe(true);
+    expect(parseConversationMetadata(jsonl(tier(null)), "omp-transcript", openai).fast_mode).toBe(false);
+    expect(parseConversationMetadata(jsonl(change("anthropic/claude"), tier("claude-only")), "omp-transcript").fast_mode).toBe(true);
+    expect(parseConversationMetadata(jsonl(change("unknown/model"), tier({ openai: "priority" })), "omp-transcript").fast_mode).toBeUndefined();
+  });
+
+  it("reads structured service tiers in Pi-family replies and clears Fast on a change", () => {
+    const fast = { type: "message", message: { role: "assistant", model: "model", serviceTier: "priority" } };
+    const ordinary = { type: "message", message: { role: "assistant", usage: { serviceTier: "default" } } };
+    const user = { type: "message", message: { role: "user", serviceTier: "priority" } };
+    const change = { type: "model_change", model: "provider/model2" };
+    const clear = { type: "custom", customType: "context_clear" };
+    for (const source of ["omp-transcript", "omo-transcript", "pi-transcript"] as const) {
+      expect(parseConversationMetadata(jsonl(fast), source).fast_mode).toBe(true);
+      expect(parseConversationMetadata(jsonl(fast, ordinary, user), source).fast_mode).toBe(false);
+      expect(parseConversationMetadata(jsonl(fast, change), source).fast_mode).toBeUndefined();
+      expect(parseConversationMetadata(jsonl(fast, clear), source).fast_mode).toBeUndefined();
+    }
+  });
+
   it("uses the latest Codex turn context, not the session's initial model", () => {
     expect(parseConversationMetadata(jsonl(
       { type: "session_meta", payload: { model: "initial", reasoning_effort: "low" } },
