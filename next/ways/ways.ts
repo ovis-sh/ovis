@@ -483,8 +483,8 @@ export const WAYS: Ways = {
     deepEqual(mini.typed, []);
     // kept where unsent texts are recovered, and told in /next
     await see(page.getByRole("status").filter({ hasText: "Recover unsent text" }));
-    const kept = await page.evaluate("Object.entries(localStorage).filter(([k]) => k.startsWith('ovis:unsent:')).map(([, v]) => JSON.parse(v))") as { machine_id: string; pane_id: string; text: string }[];
-    deepEqual(kept.map(({ machine_id, pane_id, text }) => ({ machine_id, pane_id, text })), [{ machine_id: "mini", pane_id: "flag", text: "Save this note" }]);
+    const kept = await page.evaluate("Object.entries(localStorage).filter(([k]) => k.startsWith('ovis:unsent:')).map(([, v]) => JSON.parse(v))") as { machine_id: string; pane_id: string; text: string; copy?: true }[];
+    deepEqual(kept.map(({ machine_id, pane_id, text, copy }) => ({ machine_id, pane_id, text, copy })), [{ machine_id: "mini", pane_id: "flag", text: "Save this note", copy: true }]);
   } },
 
   "the notice for a PC that left the list survives a reload until dismissed, and tells unsure messages and file names apart": { async walk({ page, pc, pcs, open }) {
@@ -512,7 +512,7 @@ export const WAYS: Ways = {
     const own = pc.entities.get("pc") as Pc;
     pc.put({ ...own, others: (own.others ?? []).filter(({ id }) => id !== "mini") });
     await page.clock.fastForward("11:00");
-    await until(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("ovis:unsent:"))));
+    await until(() => page.evaluate(() => Object.entries(localStorage).some(([k, v]) => k.startsWith("ovis:unsent:") && (JSON.parse(v as string) as { unsure?: true }).unsure === true)));
     // close/reload after expiring on the list screen, then open a pane: the notice must still be shown
     await open("/next/pane/pay");
     const notice = page.getByRole("status").filter({ hasText: "Recover unsent text" });
@@ -548,6 +548,27 @@ export const WAYS: Ways = {
     await expires("two", "The next one");
     await until(() => page.evaluate<boolean>("localStorage['ovis:next-gone-pc'] === 'su'"));
     await see(page.getByRole("status").getByText("one may already have arrived"));
+  } },
+
+  "every tab says of a message to a PC that left the list that it was not sent, and none that terminals were restarted": { async walk({ page, pc, pcs, open }) {
+    await page.clock.install();
+    const mini = pcs.get("mini")!, own = pc.entities.get("pc") as Pc;
+    await open("/next/pc/mini/pane/flag");
+    await see(box(page));
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await see(box(other));
+    mini.off = true;
+    mini.cut();
+    await write(page, "Save this note");
+    await see(page.locator(".mine", { hasText: "Save this note" }).getByText("No connection."));
+    pc.put({ ...own, others: (own.others ?? []).filter(({ id }) => id !== "mini") });
+    await page.clock.fastForward("11:00");
+    for (const tab of [page, other]) {
+      await see(tab.getByRole("status").filter({ hasText: "Recover unsent text" }));
+      await Bun.sleep(300);
+      ok((await tab.getByRole("status").filter({ hasText: "Recover unsent text" }).textContent())!.startsWith("A message to a PC that is no longer in the list"));
+    }
   } },
 
   "a message older than 10 minutes to a directly reached PC goes out while the page's own PC is off": { async walk({ page, pc, pcs, open }) {

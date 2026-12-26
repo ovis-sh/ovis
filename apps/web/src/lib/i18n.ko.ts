@@ -508,6 +508,7 @@ const BASE: Record<string, string> = {
   "Message box": "입력창",
   "Terminal line": "터미널 입력 줄",
   "Held message": "보관한 메시지",
+  "May have arrived already": "이미 도착했을 수 있습니다",
   "Held input": "보관한 입력",
   "Other accounts": "다른 계정",
   "Plan limits": "요금제 사용량 표시",

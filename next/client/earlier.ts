@@ -7,7 +7,7 @@ import { oldName, recall, remember, unsentIn } from "./remember.ts";
 import { RUN, RUNTIME } from "./run.ts";
 
 /** Texts leave their panes for the old client's "Recover unsent text", in its words. */
-export interface Text { kind: "message" | "line" | "held" | "pending"; text: unknown; agent_only?: true; message_id?: unknown; v?: 2 }
+export interface Text { kind: "message" | "line" | "held" | "pending"; text: unknown; agent_only?: true; message_id?: unknown; v?: 2; /** It may have arrived already. */ unsure?: true; /** No pane lost it: it stands in its chat, too. */ copy?: true }
 
 const EARLIER = "ovis:pane-lifetimes-retired:", AGENT_ONLY = "ovis:composer-agent-only:", VIEW = "ovis:view:", DAY_MS = 24 * 60 * 60_000;
 const json = (raw: string): Record<string, unknown> => { try { return Object(JSON.parse(raw)); } catch { return {}; } };
@@ -60,7 +60,7 @@ export async function recover(sent: Sent, title?: string): Promise<string | fals
   if (!text.trim()) return "";
   const flags = (sent.unsure ? "u" : "s") + (sent.what.files.some(({ name }) => !PASTED.test(name)) ? "f" : "");
   const act = (): string | false => {
-    const pc = oldName(sent.address), one: Text = { kind: "pending", text, message_id: sent.request };
+    const pc = oldName(sent.address), one: Text = { kind: "pending", text, message_id: sent.request, ...sent.unsure && { unsure: true }, copy: true };
     const there = new Set(Object.keys(localStorage).filter((key) => key.startsWith("ovis:unsent:")).map((key) => sameText(json(recall(key) ?? ""))));
     if (there.has(sameText({ machine_id: pc, pane_id: sent.pane, ...one }))) return flags;
     const key = `ovis:unsent:${uuid()}`, kept = JSON.stringify({ machine_id: pc, pane_id: sent.pane, pane_title: title, at: Date.now(), ...one });
