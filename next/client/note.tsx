@@ -13,6 +13,7 @@ import { workspacesOf } from "./pcs.ts";
 import { say } from "./spoken.tsx";
 import { shows, used, wasShown } from "./used.ts";
 import { HOME, isOwn } from "./way.ts";
+import { show } from "./pending-open.ts";
 import { t } from "./card-words.ts";
 
 /** So long the line of something that needs no answer stays, once there is room for it. */
@@ -87,7 +88,7 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
           <span className="min-w-0 flex-1"><b className="block truncate text-sm font-semibold text-strong">{pane.title}</b>
             <small className="flex items-center gap-1 text-xs text-dim"><Sign size={12} className={`flex-none ${tone}`} /><span className={`flex-none ${tone}`}>{what}</span><span className="truncate">{where}</span></small></span>
         </a>
-        {others > 0 && <span className="flex-none rounded-full bg-raised px-2 text-xs/5 text-dim">{t.others(others)}</span>}
+        {others > 0 && <button type="button" className="grid min-h-11 flex-none place-items-center" onClick={() => show(true)}><span className="rounded-full bg-raised px-2 text-xs/5 text-dim hover:text-strong">{t.others(others)}</span></button>}
         <button type="button" className={`${TOOL} text-dim`} aria-label={t.dismiss} onClick={() => news.drop(key)}><X size={16} /></button>
       </header>
       {question && form === "all" && <>
