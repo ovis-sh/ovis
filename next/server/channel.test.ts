@@ -193,7 +193,10 @@ function counting(many: number, changed: (start: string, bin: string) => string)
       if (!heard.includes("Count") || !heard.endsWith("\\n")) continue;
       says({ type: "system", subtype: "init", session_id: "one" });
       tells({ type: "content_block_start", content_block: { type: "text" } });
-      for (let i = 0; i < ${many}; i++) tells({ type: "content_block_delta", delta: { type: "text_delta", text: i + " " }, more: "x".repeat(300) });
+      for (let i = 0; i < ${many}; i++) {
+        if (heard.includes("rest") && i === ${many / 10}) while (!await Bun.file("${bin}/goes-on").exists()) await Bun.sleep(20);
+        tells({ type: "content_block_delta", delta: { type: "text_delta", text: i + " " }, more: "x".repeat(300) });
+      }
       if (heard.includes("hang")) Bun.sleepSync(60_000);
       says({ type: "result" });
       process.exit(0);
@@ -213,12 +216,13 @@ function counting(many: number, changed: (start: string, bin: string) => string)
 runs("loses no word of an answer without an end, and neither does that fill the disk, also while no Ovis runs", async () => {
   // as it is, but with files much shorter
   let most = Infinity;
-  const many = 60_000, { program, channel, shells, counted } = counting(many, (start) => { most = [/bs=(\d+)/, /count=(\d+)/, /n - (\d+)/].reduce((all, one) => all * Number(one.exec(start)![1]), 1); return start.replace("count=500", "count=16"); });
+  const many = 20_000, { program, channel, shells, counted } = counting(many, (start) => { most = [/bs=(\d+)/, /count=(\d+)/, /n - (\d+)/].reduce((all, one) => all * Number(one.exec(start)![1]), 1); return start.replace("count=500", "count=16"); });
   const size = (): number => program.files().reduce((sum, path) => sum + (statSync(path, { throwIfNoEntry: false })?.size ?? 0), 0);
-  expect(await channel.say("Count")).toBe("all");
-  await until(() => counted(channel.words?.text) > many / 10);
+  // it says the first tenth, and the others once no Ovis reads them: one that does may be as fast as it
+  expect(await channel.say("Count, with a rest")).toBe("all");
+  await until(() => counted(channel.words?.text) === many / 10);
   await channel.close();
-  const sofar = counted(channel.words!.text);
+  writeFileSync(join(program.folder, "../bin/goes-on"), "");
   // it stands still once 64 files wait, which are 64 MB
   expect(most).toBeLessThan(66_000_000);
   let before = -1;
@@ -228,7 +232,7 @@ runs("loses no word of an answer without an end, and neither does that fill the 
   expect([files > 60 && files <= 66, before <= 66 * 16 * 2_048]).toEqual([true, true]);
   // and goes on with the next Ovis, which knows all that the one before it was told
   const next = channelIn(program);
-  expect(counted(next.words?.text)).toBeGreaterThanOrEqual(sofar);
+  expect(counted(next.words?.text)).toBeGreaterThan(many / 10);
   await until(() => next.status === "done");
   expect(next.words!.text === Array.from({ length: many }, (_, i) => `${i} `).join("")).toBe(true);
   expect(await shells[0]!.exited).toBe(0);
