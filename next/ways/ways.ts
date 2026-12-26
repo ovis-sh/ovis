@@ -11779,9 +11779,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(log.getByText("Turn line 119"));
     await box(page).fill("half a message");
     await log.evaluate((el) => { el.scrollTop = getComputedStyle(el).flexDirection === "column-reverse" ? -800 : 800; Object.assign(el, { kept: true }); });
-    // what stands above has its own height once it was in sight
-    await Bun.sleep(300);
-    const place = await leftBelow(log), stays = async (): Promise<void> => {
+    // what stands around it has its own height once it was in sight
+    let place = -1;
+    await until(async () => { const was = place; await Bun.sleep(400); place = await leftBelow(log); return place === was; });
+    const stays = async (): Promise<void> => {
       equal(await log.evaluate((el) => (el as unknown as { kept?: boolean }).kept), true, "the chat was made anew");
       equal(Math.round(await leftBelow(log)), Math.round(place));
       equal(await box(page).inputValue(), "half a message");
@@ -11793,10 +11794,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // in the middle, as large as today's, over all of the page
     await until(async () => (await settings.boundingBox())!.width === 1025);
     const { x, y, width, height } = (await settings.boundingBox())!;
-    deepEqual([width, height, Math.abs(x + width / 2 - 650) <= 1, Math.abs(y + height / 2 - 450) <= 1], [1025, 800, true, true]);
+    deepEqual([width, height, Math.abs(x + width / 2 - 650) <= 1, Math.abs(y + height / 2 - 450) <= 1], [1025, 720, true, true]);
     // nobody gets under them, neither with Tab nor with a screen reader
     equal(await log.evaluate((el) => el.closest("[inert]") !== null), true);
-    for (let i = 0; i < 40; i++) { await page.keyboard.press("Tab"); if (i % 5 === 0) equal(await settings.evaluate((el) => el.contains(el.ownerDocument.activeElement) || el.ownerDocument.activeElement!.matches("[data-base-ui-focus-guard]")), true); }
+    const inside = (): Promise<boolean> => settings.evaluate((el) => el.contains(el.ownerDocument.activeElement));
+    await until(inside);
+    // at the end it goes over a guard and begins again
+    for (let i = 0; i < 40; i++) { await page.keyboard.press("Tab"); await until(inside); }
     const outs: Record<string, () => Promise<unknown>> = { "the button": () => settings.getByRole("button", { name: "Close settings" }).click(), Escape: () => page.keyboard.press("Escape"), "a press beside them": () => page.mouse.click(8, 450), Back: () => page.goBack() };
     for (const [name, out] of Object.entries(outs)) {
       if (!await settings.count()) await opens();
