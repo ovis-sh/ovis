@@ -379,6 +379,26 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await ended();
   } },
 
+  "a code that this browser took to pair itself in the settings' devices, and could not use, ends at once": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.devices = [];
+    pc.dev.authVia = "open";
+    const pair = page.getByRole("button", { name: "Pair this device now" });
+    pc.dev.pairRefused = true;
+    await open("/next/settings/devices");
+    await pair.click();
+    await see(page.getByText("Device store unavailable"));
+    await until(() => pc.dev.pendingCode === null);
+    equal(pc.dev.pairCancels.length, 1);
+
+    // one that was used is not asked back
+    pc.dev.pairRefused = false;
+    await pair.click();
+    await gone(pair);
+    await until(() => pc.dev.devices.some(({ current }) => current));
+    equal(pc.dev.pairCancels.length, 1);
+  } },
+
   "a device that uses the code of the settings' devices at once takes it off the page": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.dev.devices = [{ id: "0000000000000001", label: "Chrome (Mac)", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: true }];

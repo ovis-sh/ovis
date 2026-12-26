@@ -43,6 +43,9 @@ const UPDATE_HEADERS = { "content-type": "application/json", "x-herdr-update": "
 const REST_MS = 3_000;
 /** Why the PC did not, in its words. One that takes devices through its account alone gives no code to any page. */
 const whyNot = async (r: Response, fallback: string): Promise<string> => { const { code, message } = await readError(r, fallback); return code === "machine_profile" ? dw.devices.machineProfile : message; };
+/** What this window made and the PC still takes, by the name the PC knows it by: with that it ends this one alone, and never a newer one of another window. */
+type Held = { code: string } | { id: string };
+const endAtPc = (address: string, what: Held): Promise<Response> => fetch(`${address}/api/devices/pair/cancel`, { method: "POST", keepalive: true, headers: MUTATE_HEADERS, body: JSON.stringify(what) });
 const canSignOut = (auth: HealthAuth | null): boolean => auth?.authenticated === true && (auth.via === "device" || (auth.via === "token" && auth.bearer !== true));
 const isLoopback = (host: string): boolean => /^(?:localhost|127\.0\.0\.1|\[::1\]|::1)$/.test(host);
 
@@ -166,15 +169,22 @@ export function DevicesSettings({ pcs, watchOnly, on }: { pcs: readonly PcView[]
   const pairThisBrowser = async (): Promise<void> => {
     if (watchOnly || pairingSelf) return;
     setPairingSelf(true); setDevError(null);
+    let unused: string | null = null;
     try {
       const start = await fetch(`${own.address}/api/devices/pair/start`, { method: "POST", headers: MUTATE_HEADERS, body: "{}" });
       if (!start.ok) return setDevError(await whyNot(start, dw.devices.pairSelfFailed));
       const { code } = await start.json() as PairingCode;
+      unused = code;
       const pair = await fetch(`${own.address}/api/devices/pair`, { method: "POST", headers: MUTATE_HEADERS, body: JSON.stringify({ code, label: navigator.userAgent.includes("Mobile") ? "Phone" : "Browser" }) });
       if (!pair.ok) return setDevError((await readError(pair, dw.devices.pairSelfFailed)).message);
+      unused = null;
       if (!(await loadDevices())?.some((d) => d.current)) return setDevError(dw.devices.pairSelfFailed);
       void loadHealth();
-    } catch { setDevError(dw.devices.pairSelfFailed); } finally { setPairingSelf(false); }
+    } catch { setDevError(dw.devices.pairSelfFailed); } finally {
+      // nobody ever saw it
+      if (unused) void endAtPc(own.address, { code: unused }).catch(() => {});
+      setPairingSelf(false);
+    }
   };
 
   const mutatePc = async (pc: PcView, method: "PATCH" | "DELETE", body?: object, storeError = false): Promise<string | null> => {
@@ -400,9 +410,6 @@ export function DevicesSettings({ pcs, watchOnly, on }: { pcs: readonly PcView[]
   </>;
 }
 
-/** What this window made and the PC still takes, by the name the PC knows it by: with that it ends this one alone, and never a newer one of another window. */
-type Held = { code: string } | { id: string };
-
 /** Add a connection: a six-digit code or a link through the relay, whichever was made last, as the PC keeps one; and a PC by its address. */
 function ConnectDialog({ own, pairUrl, relayOnline, onPaired, onClose }: { own: PcView; pairUrl: string | null; relayOnline: boolean; onPaired: () => void; onClose: () => void }) {
   const [tab, setTab] = useState<"code" | "address">("code");
@@ -415,11 +422,10 @@ function ConnectDialog({ own, pairUrl, relayOnline, onPaired, onClose }: { own: 
   const before = useRef<ReadonlySet<string>>(new Set()), held = useRef<Held | null>(null), turn = useRef(0);
   const secure = window.isSecureContext, wholeCode = addr.trim().startsWith("ovis-pc:");
 
-  const endAtPc = useCallback((what: Held): Promise<Response> => fetch(`${own.address}/api/devices/pair/cancel`, { method: "POST", keepalive: true, headers: MUTATE_HEADERS, body: JSON.stringify(what) }), [own.address]);
   /** Off the page. */
   const clear = useCallback(() => { held.current = null; setCode(null); setOffer(null); }, []);
   /** The PC takes one for ten minutes: where nobody sees it any more, it takes it no longer. */
-  const drop = useCallback(() => { if (held.current) void endAtPc(held.current).catch(() => {}); clear(); }, [endAtPc, clear]);
+  const drop = useCallback(() => { if (held.current) void endAtPc(own.address, held.current).catch(() => {}); clear(); }, [own.address, clear]);
   useEffect(() => {
     // one that is still on its way is ended as it comes. The browser may bring the page back as it was, without it
     const leave = (): void => { turn.current += 1; drop(); };
@@ -473,7 +479,7 @@ function ConnectDialog({ own, pairUrl, relayOnline, onPaired, onClose }: { own: 
         : await fetch(`${own.address}/api/relay/offer`, { method: "POST", headers: { ...UPDATE_HEADERS, "x-ovis-pairing": "new" } });
       if (!r.ok) return setFailed({ of: what, message: await whyNot(r, t.notDone) });
       const made = await r.json() as PairingCode | RelayOffer, is = "code" in made ? { code: made.code } : made.pairing ? { id: made.pairing.id } : null;
-      if (mine !== turn.current) { if (is) await endAtPc(is); return; }
+      if (mine !== turn.current) { if (is) await endAtPc(own.address, is); return; }
       held.current = is; before.current = known;
       setTickNow(Date.now()); setCopied(null);
       setCode("code" in made ? made : null); setOffer("code" in made ? null : made);
@@ -481,7 +487,7 @@ function ConnectDialog({ own, pairUrl, relayOnline, onPaired, onClose }: { own: 
   };
   const cancel = async (what: Held): Promise<void> => {
     setBusy("cancel"); setFailed(null);
-    try { const r = await endAtPc(what); if (r.ok) clear(); else setFailed({ of: "code", message: await whyNot(r, t.notDone) }); } catch { setFailed({ of: "code", message: t.maybeDone }); } finally { setBusy(null); }
+    try { const r = await endAtPc(own.address, what); if (r.ok) clear(); else setFailed({ of: "code", message: await whyNot(r, t.notDone) }); } catch { setFailed({ of: "code", message: t.maybeDone }); } finally { setBusy(null); }
   };
 
   const submitAddress = async (e: FormEvent) => {
