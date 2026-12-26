@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { type ComponentType, type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { type ComponentType, type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { later } from "./later.ts";
 import { TOOL, useNarrow } from "./parts.tsx";
 import { t } from "./words.ts";
@@ -25,18 +25,27 @@ interface MoreProps { label: string; head?: string | undefined; /** None: they a
 export const row = "flex w-full items-center rounded-md px-2 text-left text-text outline-none";
 export const inside = ({ icon: Icon, label, hint, sign, on, keys, ends }: Choice): ReactNode => <><Icon size={18} className={`flex-none wide:size-4 ${ends ? "text-blocked wide:text-dim" : "text-dim"}`} /><span className={`min-w-0 flex-1 truncate ${ends ? "text-blocked" : ""}`}>{label}</span>{sign}{hint && <small className="ml-3 max-w-1/2 flex-none truncate text-xs text-dim">{hint}</small>}{keys && <kbd className="ml-4 font-sans text-xs text-dim max-wide:hidden">{keys}</kbd>}{on !== undefined && <span className="ml-1 grid w-4 flex-none place-items-center">{on && <Check size={14} className="text-accent" role="img" aria-label={t.chosen} />}</span>}</>;
 
-/** Whether somebody presses what tells `press` of it. So long it is not drawn anew: a press that ends on another button is none. */
-export function usePressed(): [pressed: boolean, press: (event: PointerEvent) => void] {
-  const [pressed, setPressed] = useState(false), over = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const endIn = (ms: number): void => { clearTimeout(over.current); over.current = setTimeout(() => setPressed(false), ms); };
-  return [pressed, ({ button }) => {
-    if (button !== 0) return;
+/** Whether somebody presses what tells `press` of it, for `most` at the longest. So long it is not drawn anew: a press that ends on another button is none. */
+export function usePressed(most = 3_000): [pressed: boolean, press: (event: PointerEvent) => void] {
+  const [pressed, setPressed] = useState(false), over = useRef<ReturnType<typeof setTimeout>>(undefined), listens = useRef<AbortController>(undefined);
+  const endIn = (ms: number): void => { clearTimeout(over.current); over.current = setTimeout(() => { listens.current?.abort(); setPressed(false); }, ms); };
+  useEffect(() => () => { clearTimeout(over.current); listens.current?.abort(); }, []);
+  return [pressed, ({ button, isPrimary, pointerId }) => {
+    // a second finger beside the one that presses clicks nothing
+    if (button !== 0 || !isPrimary) return;
+    listens.current?.abort();
+    const { signal } = listens.current = new AbortController();
     setPressed(true);
     // nothing tells of the end of one over a page within this one, or in a menu of the browser
-    endIn(3_000);
-    // the click of a finger comes a moment after it has left
-    const listens = new AbortController(), end = (): void => { listens.abort(); endIn(500); };
-    for (const kind of ["pointerup", "pointercancel"]) addEventListener(kind, end, { signal: listens.signal });
+    endIn(most);
+    const end = (event: { pointerId: number }): void => {
+      if (event.pointerId !== pointerId) return;
+      // the click of a finger comes a moment after it has left, and with it the press is over
+      endIn(500);
+      addEventListener("click", () => endIn(0), { signal });
+    };
+    for (const kind of ["pointerup", "pointercancel"] as const) addEventListener(kind, end, { signal });
+    document.addEventListener("visibilitychange", () => endIn(0), { signal });
   }];
 }
 

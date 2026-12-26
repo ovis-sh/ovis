@@ -39,8 +39,9 @@ export interface ControlOptions extends BrowserPanelOptions {
  * Where a tool that speaks the Chrome DevTools Protocol connects to the controlled page, on this PC's loopback:
  * `chromium.connectOverCDP(cdp.url, { headers: cdp.headers })` in Playwright. The connection sees one browser holding
  * this one page; its cookie reads are refused (a script it runs in the page sees what `document.cookie` shows), it
- * sends no file, opens no other page and keeps the page's 1280x800 view, and while the person uses the page a command
- * that acts on it fails with `browser_control_paused`. It closes when the control ends.
+ * sends no file, opens no other page and does not size this one: it is 1280x800, or as large as the window that shows it
+ * to the person. While the person holds the page every command fails with `browser_control_paused`, a read too, and no
+ * event comes. It closes once the page is the agent's again, to be connected anew, and when the control ends.
  */
 export interface BrowserCdp {
   readonly url: string;
@@ -51,9 +52,9 @@ export interface BrowserCdp {
 /**
  * An agent's control of one panel's page (packages/protocol/browser-control.ts): the page is a tab of the agent's
  * browser on this PC, on the agent profile (or a fresh one), and every call names the key the control started with.
- * While the person uses the page in the panel, a call that would change it is refused with `browser_control_paused`;
- * `read` and `screenshot` still answer. Once the control has ended (its pane or the panel is gone) every call is
- * refused with `browser_control_ended`.
+ * While the person holds the page every call but `state` is refused with `browser_control_paused`, `read`, `screenshot`
+ * and one that was under way included. Once the control has ended (its pane or the panel is gone) every call is refused
+ * with `browser_control_ended`.
  */
 export interface BrowserDriver {
   readonly panelId: string;
@@ -65,7 +66,7 @@ export interface BrowserDriver {
   navigate(url: string, options?: BrowserPanelOptions): Promise<ActionResult>;
   /** The page's text and its clickable or typable elements, each with a selector for `click` and `type`. */
   read(options?: BrowserPanelOptions & { readonly selector?: string | undefined }): Promise<PageRead>;
-  /** Clicks the element a selector names, or the point `{ x, y }` of the page (CSS pixels of its 1280x800 view). */
+  /** Clicks the element a selector names, or the point `{ x, y }` of the page as the latest `screenshot` shows it. */
   click(target: string | { readonly x: number; readonly y: number }, options?: BrowserPanelOptions): Promise<ActionResult>;
   /** Types into the focused element, or into the one `selector` names after clicking it; `submit` presses Enter after. */
   type(text: string, options?: BrowserPanelOptions & { readonly selector?: string | undefined; readonly submit?: boolean | undefined }): Promise<ActionResult>;
@@ -73,7 +74,7 @@ export interface BrowserDriver {
   scroll(dy: number, options?: BrowserPanelOptions & { readonly dx?: number | undefined }): Promise<ActionResult>;
   /** The page's view as a PNG, base64. */
   screenshot(options?: BrowserPanelOptions): Promise<{ mime: "image/png"; data: string }>;
-  /** Who holds the page and what was last done; no image (`screenshot` takes one). */
+  /** Who holds the page and what was last done; no image (`screenshot` takes one), and no address or title while the person holds it. */
   state(options?: BrowserPanelOptions): Promise<ControlState>;
   end(options?: BrowserPanelOptions): Promise<void>;
 }
@@ -102,7 +103,7 @@ export interface BrowserApi {
   get(panelId: string, options?: BrowserPanelOptions): Promise<BrowserPanel>;
   /** The address a window frames. */
   display(panelId: string, options?: BrowserPanelOptions): Promise<BrowserPanelDisplay>;
-  /** Null once no tab holds the panel: it is gone. */
+  /** Null once no tab holds the panel: it is gone. Refused with `browser_control_paused` while the person holds its page. */
   close(panelId: string, options?: CloseBrowserPanelOptions): Promise<BrowserPanel | null>;
   /**
    * Starts the control of a panel's page for the agent in `paneId`, a pane of this PC. No one is asked: the person sees

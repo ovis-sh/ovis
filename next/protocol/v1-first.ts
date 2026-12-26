@@ -70,6 +70,10 @@ export const Pc = z.object({
   logout: z.optional(z.object({ user: z.nullable(z.string()) })),
   /** When its programs ended all at once last: what held them was killed, as Linux does where the memory is used up. */
   lost: z.optional(time),
+  /** It shows the web pages beside its panes, and lets a person use them and open one (/v1/panes/:pane/browser), which an older one does not. */
+  browses: z.optional(z.literal(true)),
+  /** The web pages that a person has though their pane, which was `pane`, is gone: each is at /v1/panes/:pane/browser by its own `id`. */
+  pages: z.optional(z.array(z.object({ id, pane: id }))),
 });
 export type Pc = z.infer<typeof Pc>;
 
@@ -170,7 +174,9 @@ export const Pane = z.object({
   finish: z.optional(word(["held", "told", "long"], undefined)),
   /** The pane that started this one, or whose agent had it opened for a task, where that is known and still there. */
   parent: z.optional(id),
-  /** The page that its agent opened last and that is still open, and when it did that. `driven`: one that it presses and types in now, since then, in a browser of its own, which only today's Ovis shows, beside the pane with this id there. */
+  /** How many tokens the conversation of its agent takes of the `window` there is for it, in steps of one percent of that, where both are known. */
+  context: z.optional(z.object({ used: z.number(), window: z.number() })),
+  /** The page that its agent opened last and that is still open, and when it did that. `driven`: one that it presses and types in now, since then, in a browser of its own, as /v1/panes/:pane/browser shows it, and today's Ovis beside the pane with this id there. */
   page: z.optional(z.object({ url: z.string(), at: time, driven: z.optional(id) })),
   /** herdr 1: nothing is above what its agent shows. The wheel goes to the agent then, and does not move old lines of herdr's. */
   whole: z.optional(z.boolean()),

@@ -31,7 +31,7 @@ const READY_MS = 10_000;
 const where = (endpoint = ""): string => `/v1/alerts${endpoint && `?endpoint=${encodeURIComponent(endpoint)}`}`;
 
 /** One after the other, over all windows and the worker: one that still subscribes would undo what another turned off. */
-const inTurn = async <T>(turn: () => Promise<T>) => { try { return await navigator.locks.request("ovis-next-alerts", turn); } finally { window.dispatchEvent(new Event(TURNED)); } };
+const inTurn = async <T>(turn: () => Promise<T>, signal?: AbortSignal) => { try { return await (signal ? navigator.locks.request("ovis-next-alerts", { signal }, turn) : navigator.locks.request("ovis-next-alerts", turn)); } finally { window.dispatchEvent(new Event(TURNED)); } };
 /** Whether they are on may be otherwise now. */
 export const TURNED = "ovis-alerts";
 
@@ -91,20 +91,40 @@ export async function alertTrouble(): Promise<"unmade" | "refused" | null | unde
   return is ? "refused" : null;
 }
 
-/** Gives this device's address up, here and at the PC. */
-async function leave(): Promise<void> {
+/** Gives this device's address up, here and at the PC; `heard`: and is not done before that answers. */
+async function leave(heard = false): Promise<void> {
   refused = false;
   const subscription = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
   if (!subscription) return;
   // a PC that is off finds the address gone when it uses it next
-  void fetch(where(subscription.endpoint), { method: "DELETE", keepalive: true }).catch(() => {});
+  const told = fetch(where(subscription.endpoint), { method: "DELETE", keepalive: true }).catch(() => {});
   await subscription.unsubscribe();
+  if (heard) await told;
 }
-export const turnOff = (): Promise<void> => inTurn(async () => {
-  setAlerts(false);
+const quiet = async (heard?: boolean): Promise<void> => {
   await kept().then((all) => all.delete(where())).catch((error: unknown) => { console.warn(error); });
-  await leave();
-});
+  await leave(heard);
+};
+export const turnOff = (): Promise<void> => inTurn(async () => { setAlerts(false); await quiet(); });
+/** Another window may hold the turn so long before this one goes on without it, and the PC may take so long to give the address back. */
+const TURN_MS = 3_000;
+/**
+ * Has `out` sign this browser out, once its address is given up: what an alert tells of the panes comes here no more, and the
+ * PC takes the address back only from one that is still let in. No other window gets a new one in between, as it is all one
+ * turn. Whether they are wanted stays, so that they are on again once it is let in.
+ */
+export async function without<T>(out: () => Promise<T>): Promise<T> {
+  if (!canAlert() || Notification.permission !== "granted") return out();
+  const end = (): Promise<void> => Promise.race([quiet(true), new Promise<void>((over) => { setTimeout(over, TURN_MS); })]).catch((error: unknown) => { console.warn(error); });
+  const over = new AbortController(), late = setTimeout(() => { over.abort(); }, TURN_MS);
+  let begun = false;
+  try { return await inTurn(async () => { begun = true; clearTimeout(late); await end(); return out(); }, over.signal); } catch (error) { if (begun) throw error; }
+  await end();
+  const done = await out();
+  // the window that had the turn may have got a new one meanwhile. From here on the PC takes none
+  await end();
+  return done;
+}
 /** For another address, where the push service does not take the one there was. They stay on: with the page closed before it is done, the next start goes on with it. */
 export const turnOnAnew = (): Promise<boolean> => { remember(FAILED, "failed"); return inTurn(async () => { await leave(); return subscribe(); }); };
 

@@ -2,7 +2,7 @@ import type { Limit } from "../protocol/v1.ts";
 import type { PcView } from "./pc.ts";
 import { ownOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
-import { saved } from "./settings.ts";
+import { notifySettings, saved } from "./settings.ts";
 
 export type Window = Limit["windows"][number];
 
@@ -19,13 +19,21 @@ export interface Choice { count: "left" | "used"; sort: (typeof SORTS)[number]; 
 
 const CHOICE = "ovis:next-usage";
 const oneOf = <T extends string>(words: readonly T[], ...given: unknown[]): T => given.map((one) => words.find((word) => word === one)).find((word) => word !== undefined) ?? words[0]!;
+/** What the browser would not store, for as long as it has the same as then: it holds until the page is closed. */
+let unstored: { over: string | null; here: Partial<Choice> } | undefined;
+const chosenHere = (): Partial<Choice> => { const kept = saved(CHOICE); return unstored?.over === recall(CHOICE) ? unstored!.here : typeof kept === "object" && kept !== null ? kept : {}; };
 /** The settings of the old client, but for what somebody chose here since. */
 export function choice(): Choice {
   const record = (key: string): Record<string, unknown> => { const kept = saved(key); return typeof kept === "object" && kept !== null ? kept as Record<string, unknown> : {}; };
-  const here = record(CHOICE), before = record("ovis:settings"), source = [here["source"], saved("ovis:usage-source"), before["usageSource"]].find((one) => typeof one === "string") as string | undefined;
+  const here = chosenHere(), before = record("ovis:settings"), source = [here["source"], saved("ovis:usage-source"), before["usageSource"]].find((one) => typeof one === "string") as string | undefined;
   return { count: oneOf(["left", "used"], here["count"], before["usageCount"]), sort: oneOf(SORTS, here["sort"], saved("ovis:usage-sort"), before["usageSort"]), source: source === "local" ? "" : source ?? "*" };
 }
-export const choose = (change: Partial<Choice>): void => remember(CHOICE, JSON.stringify({ ...JSON.parse(recall(CHOICE) ?? "{}") as Partial<Choice>, ...change }));
+export function choose(change: Partial<Choice>): void {
+  const here = { ...chosenHere(), ...change }, now = JSON.stringify(here);
+  remember(CHOICE, now);
+  unstored = recall(CHOICE) === now ? undefined : { over: recall(CHOICE), here };
+  notifySettings();
+}
 /** The window that a small space shows: the session, or the week where somebody chose that. */
 export const glanceAt = (): "session" | "week" => oneOf(["session", "week"], (saved("ovis:settings") as Record<string, unknown> | null)?.["usageGlance"]);
 

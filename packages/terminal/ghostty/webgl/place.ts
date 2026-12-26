@@ -1,13 +1,14 @@
 import type { GlHost, PaneAt } from "./host.ts";
 
-const ATTRIBUTES = ["style", "class", "hidden", "data-folded"];
+const ATTRIBUTES = ["style", "class", "hidden", "data-folded", "data-larger-grid"];
 
 /**
  * Where a pane's text layer lies on the backdrop, in device pixels, and the part of it that shows: the layer cut to the
  * terminal's own box (it scrolls a grid wider than the pane), the pane frame and the backdrop. Reading a box forces a
  * layout, so it is read again only after something may have moved it: the layer or the terminal resized, the pane
- * frame was placed or hidden (the grid writes each frame's box and its `is-hidden` class), the terminal was folded, or
- * something inside the frame scrolled. Each of those tells the backdrop, which composes every pane again (host.ts).
+ * frame was placed or hidden (the grid writes each frame's box and its `is-hidden` class), the terminal was folded, its
+ * grid became larger than its pane or no longer is (as the new screens say it, index.ts), or something inside the frame
+ * scrolled. Each of those tells the backdrop, which composes every pane again (host.ts).
  */
 export class PanePlace {
   private at: PaneAt | null = null;

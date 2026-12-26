@@ -18,6 +18,7 @@ import { didOf, kindOf, LISTS, ownName, pathsOf, serverOf, workOf } from "./did.
 import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
 import { Markdown, Own, PictureAddress, Words } from "./markdown.tsx";
+import { Billowing } from "./billowing.tsx";
 import { Folded, NoteRow, Tries } from "./notes.tsx";
 import { sharedEnds } from "./paths.ts";
 import type { ChatReader } from "./reader.ts";
@@ -169,18 +170,6 @@ function Given({ words, tool, shared = "" }: { words: string; tool: Tool; shared
 /** How long the agent has been at it, by the second. */
 const Elapsed = ({ since }: { since: number }) => <span className="flex-none tabular-nums">· {spent(useNow(1000) - since)}</span>;
 
-const Drawn = ({ children }: { children: ReactNode }) => <svg viewBox="0 0 24 24" fill="currentColor" className="absolute inset-0 size-full">{children}</svg>;
-const PUFFS = [[6.4, 14.6, 3.9], [9.6, 10.2, 4.3], [14.8, 10.5, 4.2], [17.8, 14.5, 3.7]] as const;
-const LEVELS = ["translateY(2.08%) scale(.86)", "translateY(-1.88%) scale(1.01)", "translateY(-5.83%) scale(1.16)", "translateY(-1.88%) scale(1.01)"];
-/** Each puff is a quarter of the way ahead of the one before it, and they end together: the page is told of every end. */
-const from = (level: number): Record<string, string> => Object.fromEntries(LEVELS.map((_, i) => [`--at-${i}`, LEVELS[(level + i) % LEVELS.length]!]));
-/** A cloud whose puffs rise and fall one after another. Each is a box with its own drawing: a browser moves a box without the page's work, and no part of a drawing. */
-const Billowing = () => (
-  <span className="relative size-4 flex-none text-accent" aria-hidden>
-    <Drawn><circle cx="12" cy="14.2" r="4.4" /><rect x="6.4" y="13.8" width="11.4" height="4.8" rx="2.4" /></Drawn>
-    {PUFFS.map(([x, y, r], i) => <i key={i} className="absolute inset-0 animate-billow" style={{ transformOrigin: `${x / .24}% ${y / .24}%`, ...from(i) }}><Drawn><circle cx={x} cy={y} r={r} /></Drawn></i>)}
-  </span>
-);
 /** In the place of its sign while a tool runs, which may be for minutes: a turn in eight steps. */
 const Turning = () => <i className="flex-none animate-[spin_1.6s_steps(8)_infinite] text-working" aria-hidden><LoaderCircle size={13} /></i>;
 
@@ -322,15 +311,15 @@ function newsOf({ sent, slow, behind, silent, n }: News): string | null {
 }
 /** What became of it, and what can still be done with it. It is there before there is anything to say, or nobody hears it. */
 function Went({ act, ...news }: News & { act: Acts }) {
-  const { sent, slow, silent } = news, missing = sent.state === "missing", sending = slow && sent.state === "sending", far = sending ? sent.far : undefined, said = newsOf(news);
+  const { sent, slow, silent } = news, missing = sent.state === "missing", expired = sent.state === "expired", sending = slow && sent.state === "sending", far = sending ? sent.far : undefined, said = newsOf(news);
   // once it is their turn words alone may be with the PC, and those with files are not before all of these are
   const stays = sending && !sent.went && (!sent.turn || (sent.what.kind === "message" && sent.what.files.length > 0));
   return <p className={`text-right text-xs not-empty:mt-1 ${isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}{far !== undefined && <span aria-hidden="true"> {far} %</span>}{sent.draft?.trim() && <q className="block max-h-24 overflow-y-auto break-words text-text">{sent.draft}</q>}
-    {sent.state === "refused" && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{sent.draft === undefined ? t.tryAgain : t.clearAndSend}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
-    {missing && act.again && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button>}
-    {(sent.opened || silent || missing || (sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input"))) && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
+    {(sent.state === "refused" || (expired && !sent.unsure)) && act.again && <><button type="button" className={DO} onClick={() => act.again!(sent)}>{sent.draft === undefined ? (expired ? t.send : t.tryAgain) : t.clearAndSend}</button><button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button></>}
+    {(missing || (expired && sent.unsure)) && act.again && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.edit}</button>}
+    {(sent.opened || silent || missing || (expired && sent.unsure) || (sent.state === "refused" && (sent.why === "draft" || sent.why === "no_input"))) && <span className="[&>a]:inline-flex [&>a]:min-h-8.5 [&>a]:items-center [&>a]:px-2 [&>a]:font-medium touch:[&>a]:min-h-11">{act.terminal}</span>}
     {(sent.state === "waiting" || stays) && <button type="button" className={DO} onClick={() => act.edit(sent)}>{t.cancel}</button>}
-    {(missing || sent.state === "unclear" || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
+    {(missing || sent.state === "unclear" || (expired && (sent.unsure || !act.again)) || (sent.state === "refused" && !act.again)) && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}
   </p>;
 }
 const useReadNow = later(() => import("./read-now.tsx"));

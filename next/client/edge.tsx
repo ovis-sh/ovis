@@ -7,19 +7,24 @@ export function useSize(key: string, before = key): [size: number | null, resize
   return [size, (size) => { setSize(size); remember(key, String(size ?? "")); }];
 }
 
+/** How far past the end one draws on until what lies there goes away. */
+const PAST = 40;
+
 /**
  * The edge between two boxes, which stand before and after it. A mouse, a finger or the arrow keys move it and give the
- * first one its size; a double click puts it back. `most` is what that may be of the room both have.
+ * first one its size; a double click puts it back. `most` is what that may be of the room both have, and with `past`
+ * the second one goes away when the edge is drawn on.
  */
-export function Edge({ way, label, size, least, most, resize, onMove, className }: {
+export function Edge({ way, label, size, least, most, resize, onMove, past, className }: {
   way: "across" | "down"; label: string; size: number | null; least: number; most: (room: number) => number;
-  resize: (size: number | null) => void; onMove?: () => void; className: string;
+  resize: (size: number | null) => void; onMove?: () => void; /** Drawn on past the end: what lies there goes away. */ past?: () => void; className: string;
 }) {
   const line = useRef<HTMLDivElement>(null), held = useRef<{ from: number; size: number; moved: boolean } | null>(null);
   const sizeOf = (box: Element | null): number => { const { width, height } = box!.getBoundingClientRect(); return way === "across" ? width : height; };
   const at = (event: PointerEvent): number => way === "across" ? event.clientX : event.clientY;
   const first = (): number => sizeOf(line.current!.previousElementSibling);
   const to = (size: number): void => resize(Math.round(Math.max(least, Math.min(most(first() + sizeOf(line.current!.nextElementSibling)), size))));
+  const isPast = (size: number): boolean => past !== undefined && size > most(first() + sizeOf(line.current!.nextElementSibling)) + PAST;
   const letGo = (): void => { held.current = null; };
   const [less, more] = way === "across" ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
   return (
@@ -33,8 +38,9 @@ export function Edge({ way, label, size, least, most, resize, onMove, className 
       onPointerMove={(event) => {
         const start = held.current, by = start ? at(event) - start.from : 0;
         if (!start || (!start.moved && by === 0)) return;
-        if (!start.moved) onMove?.();
         start.moved = true;
+        if (isPast(start.size + by)) { past!(); return; }
+        onMove?.();
         to(start.size + by);
       }}
       onPointerUp={letGo} onPointerCancel={letGo} onLostPointerCapture={letGo}
@@ -42,8 +48,10 @@ export function Edge({ way, label, size, least, most, resize, onMove, className 
       onKeyDown={(event) => {
         if (event.key !== less && event.key !== more) return;
         event.preventDefault();
+        const size = first() + (event.key === more ? 16 : -16);
+        if (event.key === more && isPast(size + PAST)) { past!(); return; }
         onMove?.();
-        to(first() + (event.key === more ? 16 : -16));
+        to(size);
       }} />
   );
 }

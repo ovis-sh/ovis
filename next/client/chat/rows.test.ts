@@ -126,6 +126,9 @@ it("shows what was sent until the record has it, and not where another conversat
   // twice the same words are two messages, and one that was refused is told wherever it is
   expect(left([...all, sent("again", "b", "b1")], [...here, entry("b2", 2, { type: "user", text: "Go on" })])).toEqual(["again"]);
   expect(left([sent("no", "a", "a9", "refused")], here)).toEqual(["no"]);
+  // an expired message that never left is not matched to later identical words, while an unsure one still can be
+  const expired = (request: string, unsure?: boolean): Sent => ({ request, address: "", pane: "p", made: 1, settled: 2, state: "expired", ...unsure && { unsure }, what: { kind: "message", text: "Go on", files: [], conversation: null, after: null } });
+  expect(found([expired("not-sent"), expired("maybe-sent", true)], viewOf([...here, entry("b2", 2, { type: "user", text: "Go on" })], { conversation: "b" }))).toEqual(new Map([["maybe-sent", "b b2"]]));
 });
 
 it("shows no word of a conversation that /clear has emptied, and one that nobody has answered yet stays", () => {

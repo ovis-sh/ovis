@@ -5,7 +5,7 @@ import { alertsNow, alertTrouble, stayOn, TURNED } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
-import { cameAlone, go, isLeaving, led, onNavigate, removed } from "./go.ts";
+import { cameAlone, drawn, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, tellHere } from "./here.ts";
 import { keptUnder, STORE_MS } from "./kept.ts";
@@ -43,7 +43,6 @@ export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
   ["/pane/:pane/file/:path", BoxScreen], ["/pane/:pane/web/:page", BoxScreen], ["/pane/:pane/helper/:task", BoxScreen], ["/pane/:pane/changes", BoxScreen], ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen],
   ["/new", NewScreen], ["/new/:workspace", NewScreen], ["/new/:workspace/:for", NewScreen],
-  ["/settings", SettingsScreen], ["/settings/:page", SettingsScreen],
 ];
 
 /** What `path` names in `pattern`, and as `pc` the address of the PC it begins with, or null when it is another path. */
@@ -89,7 +88,8 @@ const standing = new Promise<void>((resolve) => { stands = resolve; });
 
 function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<News> } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
   const views = useSyncExternalStore(all.subscribe, all.views);
-  const path = useSyncExternalStore(onNavigate, () => screenAt(location.href).slice(HOME.length));
+  // `set`: the address of the settings, which lie over the screen at `path`
+  const [path, set] = useSyncExternalStore(onNavigate, () => [...new Set([drawn(), screenAt(location.href)])].map((at) => at.slice(HOME.length)).join(" ")).split(" ") as [string, string?];
   const narrow = useNarrow();
   const find = (path: string) => SCREENS.flatMap(([pattern, Screen]) => { const at = match(pattern, path); return at ? [{ Screen, at, path }] : []; })[0];
   const here = find(path);
@@ -146,9 +146,10 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
     const mine = gone.mine ?? (ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS);
     if (mine) led.at = performance.now();
     stood.current = { ...gone, key, next: beside === undefined ? "" : `${pc!.address}|${beside}`, mine };
-    go(HOME + next, true, !mine);
+    // where that has to wait it leads on only from here: somebody may have pressed a link before
+    go(HOME + next, true, !mine, () => drawn() === HOME + path);
   });
-  useEffect(() => { if (here && !gone && pc && here.Screen !== SettingsScreen) remember(LAST, path); });
+  useEffect(() => { if (here && !gone && pc) remember(LAST, path); });
   const FOLDED = "ovis:next-list-folded", [folded, setFolded] = useState(() => recall(FOLDED) === "1"), fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };
   const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here, folded };
   // a pane opened by its address comes first; the list behind it is made ready once it stands
@@ -165,7 +166,7 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
     // what was kept from an earlier visit may know another one by that id
     else if (told && of.connection === "live" && !had.has(chosen)) go(HOME + path.replace(/\/pane\/[^/]+/, `/pane/${encodeURIComponent(told)}`), true);
   });
-  const looked = here && chosen, waiting = waitingAfter(pcs, looked)[0];
+  const looked = here && set === undefined ? chosen : undefined, waiting = waitingAfter(pcs, looked)[0];
   const news = useNews();
   useEffect(() => { looks = looked; news?.look(looked); });
   const needs = inNeed(views), title = here && of && at["pane"] !== undefined && paneOf(of, at["pane"])?.title;
@@ -180,11 +181,11 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   const top = useNote(useSyncExternalStore(news?.subscribe ?? never, () => (news?.items().length ?? 0) > 0)), note = news && top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
   const spoken = useSpoken(), links = useLinks(NO_LINK_MENU);
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
-  return <>{spoken && <spoken.Spoken />}{links && <links.LinkMenu />}<Left all={all} pcs={views} /><Beside {...{ pcs, read, chosen, folded, fold, list: narrow ? null : list }} toList={() => { if (here) go(`${HOME}/`); else if (shown) go(`${HOME}${shown.path}`); }}><div className="relative flex h-full min-w-0 flex-col">
+  return <>{spoken && <spoken.Spoken />}{links && <links.LinkMenu />}<Left all={all} pcs={views} /><Beside {...{ pcs, read, chosen, folded, fold, list: narrow ? null : list }} under={set !== undefined} toList={() => { if (here) go(`${HOME}/`); else if (shown) go(`${HOME}${shown.path}`); }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
-    {narrow && (ready || !here) && <Over open={!here} onClose={shown && (() => go(`${HOME}${shown.path}`))}>{list()}</Over>}{note}
-  </div></Beside></>;
+    {narrow && (ready || !here) && <Over open={!here} under={set !== undefined} onClose={shown && (() => go(`${HOME}${shown.path}`))}>{list()}</Over>}{note}
+  </div></Beside><Held of={set} as="screen"><SettingsScreen {...given} open={set !== undefined} at={match("/settings/:page", set ?? "") ?? {}} /></Held></>;
 }
 
 /** What a terminal showed last is kept by what the list says. A part of its own, as the page is not to be drawn anew when the first terminal comes. */
@@ -207,13 +208,13 @@ function Nothing({ pcs }: { pcs: readonly PcView[] }) {
 const focus = (box: HTMLElement | null): void => box?.focus();
 
 /** The list of a phone, over the pane: a drawer, or before that has come only a box, which stays one until it is closed. */
-function Over({ open, onClose, children }: { open: boolean; /** Without it nothing is open below: it stays, and takes all the width. */ onClose: (() => void) | undefined; children: ReactNode }) {
+function Over({ open, under, onClose, children }: { open: boolean; /** The settings lie over it: what closes something closes them. */ under: boolean; /** Without it nothing is open below: it stays, and takes all the width. */ onClose: (() => void) | undefined; children: ReactNode }) {
   const alone = !onClose, come = useSheet(), [sheet, setSheet] = useState(come), [whole, setWhole] = useState(alone), width = whole ? "w-full" : "w-75 max-w-[80vw]";
   // on its way out it stays as wide as it was, and then something is open below it
   if (open && whole !== alone) setWhole(alone);
   // never while somebody looks at the list: what is under the finger would be made anew
   if (!open && sheet !== come) { setSheet(come); setWhole(false); }
-  if (sheet) return <sheet.Side label={t.workspaces} {...{ open, onClose, width }} onGone={() => setWhole(false)}>{children}</sheet.Side>;
+  if (sheet) return <sheet.Side label={t.workspaces} {...{ open, width }} onClose={under ? undefined : onClose} onGone={() => setWhole(false)}>{children}</sheet.Side>;
   return open && <div role="dialog" aria-modal aria-label={t.workspaces} tabIndex={-1} ref={focus} className={`fixed inset-0 z-30 bg-scrim outline-none ${UNDER}`} onKeyDown={({ key }) => { if (key === "Escape") onClose?.(); }}
     onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose?.(); }}><div className={`h-full ${width}`}>{children}</div></div>;
 }
@@ -222,10 +223,15 @@ function Over({ open, onClose, children }: { open: boolean; /** Without it nothi
 function followKeyboard(): void {
   const view = window.visualViewport;
   if (!view) return;
+  let free = view.height;
   const fit = (): void => {
     if (view.scale > 1.01) return;
     document.documentElement.style.setProperty("--height", `${view.height}px`);
     if (view.offsetTop > 0) window.scrollTo(0, 0);
+    // that takes a field far down out of sight again, which the browser had just moved above the keyboard
+    const field = document.activeElement;
+    if (view.height < free && field?.matches("input, textarea:not(.xterm-helper-textarea)")) field.scrollIntoView({ block: "nearest" });
+    free = view.height;
   };
   view.addEventListener("resize", fit);
   view.addEventListener("scroll", fit);
@@ -262,11 +268,24 @@ async function start(): Promise<void> {
     arrive();
     go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
   });
-  const [before, outbox, drafts, read] = await Promise.all([soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, wait(500)])]);
+  const draftsReady = Drafts.open();
+  const [before, outbox, drafts, read] = await Promise.all([
+    soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()),
+    Outbox.open(async (sent) => {
+      const [{ recover }, ready] = await Promise.all([import("./earlier.ts"), draftsReady]);
+      const got = await recover(sent);
+      if (got) ready.addGone(got);
+      return got !== false;
+    }),
+    draftsReady,
+    ReadMarks.open(),
+    learned,
+    Promise.race([themed, wait(500)]),
+  ]);
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 
-  let live = "", found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
+  let live = "", knownPcs: string | null = null, found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
   all.subscribe(() => {
     const pcs = all.views(), own = ownOf(pcs);
     followPc(own);
@@ -277,6 +296,8 @@ async function start(): Promise<void> {
     read.follow(pcs);
     drafts.follow(pcs);
     shows?.(pcs);
+    const active = pcs.filter(({ twin }) => !twin).map(({ address }) => address), known = own.connection === "live" ? [...active].sort().join("\0") : null;
+    if (known !== knownPcs) { knownPcs = known; outbox.know(known === null ? null : new Set(active)); }
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); void first.then(fetchChat); }
     const waiting = inNeed(pcs);
