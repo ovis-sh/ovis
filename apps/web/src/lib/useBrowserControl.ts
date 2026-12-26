@@ -59,12 +59,12 @@ export function useBrowserControl(panelId: string | null, requests: Requests = h
 
   // the page as a read made since reading last started answered it: input goes to no page that is not shown
   const shown = read !== null && read.panelId === reading ? read : null;
-  const target = shown?.panelId ?? null;
+  const target = shown?.panelId ?? null, control = shown?.state.control ?? null;
   const input = useCallback((given: PersonInput): void => {
     if (target === null) return;
     const panelId = target;
     if (given.kind !== "scroll") {
-      void requests.input(panelId, given).catch(() => undefined);
+      void requests.input(panelId, given, control).catch(() => undefined);
       return;
     }
     const buffer = wheel.current;
@@ -76,13 +76,13 @@ export function useBrowserControl(panelId: string | null, requests: Requests = h
       buffer.dx = 0;
       buffer.dy = 0;
       buffer.sending = true;
-      void requests.input(panelId, { kind: "scroll", dx, dy }).catch(() => undefined).finally(() => {
+      void requests.input(panelId, { kind: "scroll", dx, dy }, control).catch(() => undefined).finally(() => {
         buffer.sending = false;
         if (buffer.live && (buffer.dx !== 0 || buffer.dy !== 0)) send();
       });
     };
     send();
-  }, [target, requests]);
+  }, [target, control, requests]);
 
   const handBack = useCallback((): void => {
     if (target === null) return;

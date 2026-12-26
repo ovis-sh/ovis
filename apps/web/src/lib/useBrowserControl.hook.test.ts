@@ -1,16 +1,16 @@
 import { afterEach, expect, it } from "bun:test";
 import { ApiError } from "@ovis/sdk/host";
 import { act, createElement, useState } from "react";
-import type { ControlState } from "../../../../packages/protocol/browser-control.ts";
+import type { BrowserControl, ControlState, PersonInput } from "../../../../packages/protocol/browser-control.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { useBrowserControl, type BrowserControlView } from "./useBrowserControl.ts";
 
 let page: Page | undefined;
 afterEach(async () => { await page?.close(); page = undefined; });
 
-const driven = (seq: number): ControlState => ({
+const driven = (seq: number, target_id = "x"): ControlState => ({
   seq, frame: { data: "data:image/jpeg;base64,AA", width: 1280, height: 800 },
-  control: { panel_id: "p1", machine_id: "local", runs_in: "pc", profile: "agent", agent: { tab_id: "t1", pane_id: "t1:p1" }, target_id: "x", holder: "agent", url: "https://example.com/", title: "", last_action: null, started_at: 1 },
+  control: { panel_id: "p1", machine_id: "local", runs_in: "pc", profile: "agent", agent: { tab_id: "t1", pane_id: "t1:p1" }, target_id, holder: "agent", url: "https://example.com/", title: "", last_action: null, started_at: 1 },
 });
 
 /** a panel's control reads as the server gets them: each waits until the test answers it */
@@ -22,7 +22,7 @@ function server() {
       reads.push({ after, signal, answer });
       return answer.promise;
     },
-    input: async () => { throw new Error("not asked"); },
+    input: async (_id: string, _input: PersonInput, _seen?: BrowserControl | null): Promise<BrowserControl> => { throw new Error("not asked"); },
     handBack: async () => { throw new Error("not asked"); },
   };
   return { reads, requests };
@@ -43,6 +43,7 @@ async function mount(requests: ReturnType<typeof server>["requests"], pauseHidde
   await page.render(createElement(Probe));
   return {
     get state() { return view?.state ?? null; },
+    input(given: PersonInput) { view!.input(given); },
     async show(panelId: string | null) { await act(async () => { show(panelId); }); },
     async hide(now: boolean) { hidden = now; await act(async () => { page!.window.document.dispatchEvent(new page!.window.Event("visibilitychange")); }); },
   };
@@ -87,4 +88,17 @@ it("keeps reading while the window is hidden where not asked to pause", async ()
   await act(async () => { reads[0]!.answer.resolve(driven(1)); });
   await mounted.hide(true);
   expect(reads[1]!.signal?.aborted).toBe(false);
+});
+
+it("says with each input which page or window it was shown then", async () => {
+  const { reads, requests } = server(), seen: [string, string | undefined][] = [];
+  requests.input = async (_id, given, control) => { seen.push([given.kind, control?.target_id]); return control!; };
+  const mounted = await mount(requests);
+  mounted.input({ kind: "press", key: "a" });
+  await act(async () => { reads[0]!.answer.resolve(driven(1, "page")); });
+  mounted.input({ kind: "press", key: "a" });
+  await act(async () => { reads[1]!.answer.resolve(driven(2, "window")); });
+  mounted.input({ kind: "click", x: 1, y: 2 });
+  mounted.input({ kind: "scroll", dx: 0, dy: 3 });
+  expect(seen).toEqual([["press", "page"], ["click", "window"], ["scroll", "window"]]);
 });

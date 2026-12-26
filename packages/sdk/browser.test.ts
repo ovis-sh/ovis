@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { createHostClient } from "@ovis/sdk/host";
 import { BROWSER_REFUSALS, type BrowserPanel, type BrowserRefusal } from "../protocol/browser-panel.ts";
-import { KEY_HEADER, NO_REASON } from "../protocol/browser-control.ts";
+import { KEY_HEADER, NO_REASON, type BrowserControl } from "../protocol/browser-control.ts";
 import { createNativeClient } from "./core.ts";
 import { createOvisClient } from "./index.ts";
 import { invokeSurface } from "./surface.ts";
@@ -144,7 +144,7 @@ describe("the app's host client", () => {
 });
 
 describe("client.browser control", () => {
-  const CONTROL = {
+  const CONTROL: BrowserControl = {
     panel_id: PANEL.id, machine_id: "local", runs_in: "pc", profile: "agent", agent: { tab_id: "w1:t1", pane_id: "w1:p1" }, target_id: "t-1",
     holder: "agent", url: "http://localhost:5173/", title: "App", last_action: null, started_at: 1,
   };
@@ -236,6 +236,26 @@ describe("client.browser control", () => {
       started, { path: `${at}/hand-over`, method: "POST", body: { reason: "Sign in, please" }, key: "k-secret" }, { path: `${at}?after=6&frame=0`, method: "GET", body: undefined, key: null },
       started, started, { path: `${at}/hand-over`, method: "POST", body: { reason: "Sign in, please" }, key: "k-3" }, { path: `${at}?after=8&frame=0`, method: "GET", body: undefined, key: null },
     ]);
+  });
+
+  it("closes the window in front of the page, and says of what it reads and does there that it is one", async () => {
+    const DATA = { mime: "image/png", data: "AA==", window: true }, page = { url: "u", title: "t", text: "x", cut: false, elements: [], window: true };
+    const { calls, browser, transport } = wire(Response.json({ result: { kind: "read", page } }), Response.json({ result: { kind: "screenshot", ...DATA } }), Response.json(DONE), Response.json(DONE));
+    const driver = browser.driver(PANEL.id, "k-secret");
+    expect([await driver.read(), await driver.screenshot(), await driver.closeWindow()]).toEqual([page, DATA, DONE.result] as never);
+    await using client = createOvisClient({ transport });
+    const keyed = { panelId: PANEL.id, controlKey: "k-secret" };
+    expect(await invokeSurface(client, "browser.close_window", keyed)).toEqual(DONE.result);
+    await expect(invokeSurface(client, "browser.close_window", keyed, { readOnly: true })).rejects.toMatchObject({ code: "read_only" });
+    expect(calls.slice(2)).toEqual(Array(2).fill({ path: `/api/browser-panels/${PANEL.id}/control/act`, method: "POST", body: { action: { kind: "close-window" } }, key: "k-secret" }));
+  });
+
+  it("names what a person saw as they pressed there, but not to a server that tells of no windows and would refuse it", async () => {
+    const { calls, app } = fixture(...Array.from({ length: 3 }, () => Response.json({ control: CONTROL }))), input = { kind: "text", text: "Kim" } as const;
+    await app.input(PANEL.id, input, { ...CONTROL, window: false });
+    await app.input(PANEL.id, input, CONTROL);
+    await app.input(PANEL.id, input);
+    expect(calls.map(({ body }) => body)).toEqual([{ input, target_id: "t-1" }, { input }, { input }]);
   });
 
   it("passes a refusal on under its own code", async () => {

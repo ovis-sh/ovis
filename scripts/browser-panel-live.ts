@@ -1,8 +1,9 @@
 // The web page beside a pane as a person has it in the new screens: a stack of this run's own, a real Chrome that has the
 // pages, and another one that shows the built client. An agent opens a page and works in it; the person sees it, takes
 // it over, writes Korean in it with an input method, copies and pastes, and gives it back. It hands the page to them with
-// a reason and waits, wherever they are and also once its turn is over, until they have done it. They open a site themselves,
-// and find a page again that they had when its terminal was closed. browser-page-live.ts has the line between the two.
+// a reason and waits, wherever they are and also once its turn is over, until they have done it: they also sign in there with
+// another site (sign-in-sites.ts), in the window that this opens. They open a site themselves, and find a page again that they
+// had when its terminal was closed. browser-page-live.ts has the line between the two.
 // Then it times what they feel: from a key to the picture that shows it.
 //
 //   bun scripts/check.ts run --build bun scripts/browser-panel-live.ts
@@ -17,6 +18,7 @@ import { withLiveStack } from "./bench/live-stack.ts";
 import { summarize } from "./bench/stats.ts";
 import { ensureEvidenceDir, saveEvidence, withBrowser } from "./browser-page.ts";
 import { chromePath } from "./chrome-path.ts";
+import { signInSites } from "./sign-in-sites.ts";
 
 interface Check { name: string; ok: boolean; detail?: string }
 const checks: Check[] = [];
@@ -268,6 +270,55 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await driver.press("Escape");
     return `asked for ${Math.round(asked)} ms after the call; heard ${after} ms after the press: ${says.trim().split("\n")[0]}`;
   });
+  const sites = signInSites(), windows = (): Promise<number> => button(page, "창 닫기").count();
+  await check("the agent hands over a sign-in with another site, the person signs in in its window, and the agent goes on as who they are", async () => {
+    await driver.navigate(sites.shop);
+    const led = await driver.click("#leads");
+    assert.ok(led.kind === "done" && led.window, "a window came with the press");
+    await until("the page of the window", async () => { const { url, window } = await driver.read(); return window === true && url.startsWith(sites.accounts); });
+    await driver.handOver("Example 계정으로 로그인해 주세요");
+    await page.goto(screenOf(pane));
+    await page.getByText("“Example 계정으로 로그인해 주세요”").waitFor();
+    await page.getByRole("heading", { name: "Example accounts" }).waitFor();
+    assert.ok((await page.getByRole("textbox", { name: "주소", exact: true }).inputValue()).startsWith(sites.accounts.slice("http://".length)), "the window's own address");
+    await until("a picture of its size", () => sharp(page));
+    await saveEvidence(page, evidence, "live-window.png");
+    await page.mouse.click(...await on(page, 100, 130));
+    await page.keyboard.type("Kim");
+    await page.keyboard.press("Tab");
+    await page.keyboard.type("hunter2");
+    await page.keyboard.press("Enter");
+    // it leads back to the shop, which is told, and is gone by itself
+    await page.getByRole("heading", { name: "Shop" }).waitFor();
+    await until("the shop knows who they are", () => sites.signed.length === 1);
+    assert.deepEqual([sites.signed[0], await windows()], [{ name: "Kim", told: sites.shop }, 0]);
+    await until("a picture of the page", () => sharp(page));
+    await saveEvidence(page, evidence, "live-signed-in.png");
+    await button(page, "다 했어요").click();
+    await button(page, "넘겨받기").waitFor();
+    const { text, window } = await driver.read();
+    assert.match(text, /Kim is signed in/);
+    assert.equal(window, undefined);
+    // the accounts know them by now: the next window asks nothing, and tells the shop itself, from its own origin
+    await driver.click("#tells");
+    await until("signed in once more", () => sites.signed.length === 2);
+    assert.deepEqual(sites.signed[1], { name: "Kim", told: sites.accounts });
+    await until("no window is left", async () => (await driver.state()).control?.window === false);
+  });
+  await check("a window that the person closes leads back to the page, which hears of it as in any browser", async () => {
+    sites.forget();
+    await button(page, "넘겨받기").click();
+    await page.getByText("내가 쓰고 있어요").waitFor();
+    await until("a picture of its size", () => sharp(page));
+    await page.mouse.click(...await on(page, 100, 130));
+    await page.getByRole("heading", { name: "Example accounts" }).waitFor();
+    await button(page, "창 닫기").click();
+    await page.getByRole("heading", { name: "Shop, and its window is closed" }).waitFor();
+    assert.equal(await windows(), 0);
+    await button(page, "돌려주기").click();
+    await button(page, "넘겨받기").waitFor();
+    await driver.navigate(at("/"));
+  });
   await check("the person opens a site themselves, goes back and on, and it ends with its box", async () => {
     await page.goto(screenOf(other));
     await page.getByText("아직 열린 페이지가 없어요").waitFor();
@@ -310,6 +361,7 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
   });
   await check("no script of the client failed", async () => assert.deepEqual(faults, []));
   await context.close();
+  await sites.stop();
   return { checks, key_to_drawn_ms: echo.length > 0 ? summarize(echo) : null };
 }));
 await site.stop(true);

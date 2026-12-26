@@ -37,3 +37,13 @@ it("draws the page in its own proportions, as a window of the new screens may ha
   // the middle of it, on a page that has 1280 by 800 for this panel
   expect(inputs).toEqual([{ kind: "click", x: 640, y: 400 }]);
 });
+
+it("lets the window in front of the page be closed while there is one, and waits for its picture", async () => {
+  const inputs: PersonInput[] = [], shown = (window: boolean) => page.render(<SettingsProvider><BrowserControlView state={{ seq: 1, control: { ...control!, window }, frame: null }} onInput={(input) => inputs.push(input)} onHandBack={() => undefined} /></SettingsProvider>);
+  await shown(false);
+  expect([page.container.querySelectorAll(".browser-control-window").length, page.one(".browser-control-page").textContent]).toEqual([0, "Starting the agent's browser…"]);
+  await shown(true);
+  expect(page.one(".browser-control-page").textContent).toBe("Loading…");
+  await act(async () => { page.one(".browser-control-window").click(); });
+  expect(inputs).toEqual([{ kind: "close-window" }]);
+});

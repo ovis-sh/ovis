@@ -100,9 +100,9 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
   const given = await body();
   if (rest[0] === INPUT_SEGMENT) {
     person();
-    const input = personInput(given?.["input"]);
-    if (input === null || Object.keys(given ?? {}).length !== 1) return fail("invalid_body", "Expected { input }", 400);
-    return jsonResponse({ control: await controls.input(id, input) } satisfies { control: BrowserControl }, 200, NO_STORE);
+    const input = personInput(given?.["input"]), meant = given?.["target_id"];
+    if (input === null || Object.keys(given ?? {}).some((field) => field !== "input" && field !== "target_id") || (meant !== undefined && typeof meant !== "string")) return fail("invalid_body", "Expected { input } and, optionally, target_id", 400);
+    return jsonResponse({ control: await controls.input(id, input, meant) } satisfies { control: BrowserControl }, 200, NO_STORE);
   }
   agentHere();
   if (rest[0] === HAND_OVER_SEGMENT) {

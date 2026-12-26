@@ -199,6 +199,27 @@ it("draws the newest picture, passes over those that came while one was read, an
   expect([drawn.length, closed.at(-1)]).toEqual([4, "last"]);
 });
 
+it("shows nothing any more of what a window stands in front of that has drawn nothing yet", async () => {
+  last().shows("page");
+  await until(() => line.now().drawn !== null);
+  reads = [];
+  last().shows("late");
+  await until(() => reads!.length === 1);
+  last().shows("later");
+  const window = { ...PAGE, url: "https://accounts.example/", window: true } as const;
+  last().says({ type: "page", uses: true, page: { ...window, blank: true } });
+  expect(line.now()).toMatchObject({ page: { blank: true }, drawn: null });
+  reads.shift()!();
+  await until(() => last().heard.length === 2);
+  expect([drawn, reads.length, line.now().drawn]).toEqual([["page"], 0, null]);
+  last().says({ type: "page", uses: true, page: window });
+  last().shows("window");
+  await until(() => reads!.length === 1);
+  reads.shift()!();
+  await until(() => line.now().drawn !== null);
+  expect([drawn, line.now().drawn]).toEqual([["page", "window"], window]);
+});
+
 it("draws nothing where nobody sees it, and has a new connection when somebody comes back after long", async () => {
   hides(true);
   last().shows("one");

@@ -15,6 +15,9 @@ export interface Beside {
   held: boolean;
   /** The last one of it, a JPEG: another object when it is another one. */
   picture: Uint8Array | null;
+  /** Which of its windows stands in front, or it itself, and in which one the picture was drawn. */
+  front?: string | undefined;
+  drawnIn?: string | undefined;
 }
 
 /** What somebody does with a page, and does not only say of themselves. */
@@ -118,11 +121,13 @@ interface Viewer {
   wire: Wire | null;
   uses: boolean;
   room: Room;
-  /** What it was told last on this connection, and which picture. `waits`: how large those are that it has not said to have shown, and `seen` how many came before. */
+  /** What it was told last on this connection, and which picture. `waits`: how large those are that it has not said to have shown, and of which window, and `seen` how many came before. */
   told: string;
   shown: Uint8Array | null;
-  waits: number[];
+  waits: { size: number; of: string | undefined }[];
   seen: number;
+  /** Which window the last one was of that it has shown. What somebody presses or writes is meant for that one. */
+  sees?: { readonly of: string | undefined } | undefined;
   /** The buttons of the mouse that it holds down in the page. */
   down: Set<number>;
   leaving?: ReturnType<typeof setTimeout>;
@@ -161,7 +166,7 @@ export class Browsers {
     const is = (): boolean => mine !== undefined && this.#viewers.get(key)?.wire === mine;
     return {
       bind: (wire) => {
-        const before = this.#viewers.get(key), viewer: Viewer = { pane, wire, uses, room, told: "", shown: null, waits: [], seen: 0, down: new Set() };
+        const before = this.#viewers.get(key), viewer: Viewer = { pane, wire, uses, room, told: "", shown: null, waits: [], seen: 0, sees: before?.sees, down: new Set() };
         mine = wire;
         if (before) this.#letGo(before);
         // it takes the place that it had, and is told all of it anew
@@ -198,7 +203,7 @@ export class Browsers {
     const word = BrowserInput.safeParse(said).data;
     if (word?.type === "there") this.#tell(viewer, true);
     if (word?.type === "seen" && word.frames > viewer.seen && word.frames <= viewer.seen + viewer.waits.length) {
-      viewer.waits.splice(0, word.frames - viewer.seen);
+      viewer.sees = viewer.waits.splice(0, word.frames - viewer.seen).at(-1);
       viewer.seen = word.frames;
       this.#tell(viewer);
     }
@@ -224,12 +229,14 @@ export class Browsers {
   }
 
   #do(viewer: Viewer, deed: Deed, letters = 0): void {
-    const { pane, wire, down } = viewer, page = this.pages.of(pane)?.id ?? pane, does = () => this.pages.does(pane, deed);
+    const { pane, wire, down, sees } = viewer, { id: page = pane, front } = this.pages.of(pane) ?? {}, does = () => this.pages.does(pane, deed);
     const tell = (answer?: Answer): void => { if (answer) wire?.send(JSON.stringify(answer)); };
     // whoever has it next has no button down
     if (deed.type === "give") for (const one of this.#viewers.values()) if (this.pages.of(one.pane)?.id === page) this.#letGo(one);
     // these ask nothing of the page's browser
-    if (deed.type === "take" || deed.type === "give" || deed.type === "close") return void does().then(tell);
+    if (deed.type === "take" || deed.type === "give" || deed.type === "close" || deed.type === "close_window") return void does().then(tell);
+    // another window has come in front of what they see, or had as they pressed the button that comes up now
+    if (deed.type === "pointer" && deed.do === "up" ? !down.has(deed.button) : sees && sees.of !== front && (deed.type === "text" || deed.type === "composing" || ((deed.type === "pointer" || deed.type === "key") && deed.do === "down"))) return;
     const way = this.#way(deed.type === "open" || deed.type === "back" || deed.type === "forward" || deed.type === "reload" ? "goes" : "does", page);
     if (deed.type === "wheel") return way.move("wheel", (across, down) => this.pages.does(pane, { ...deed, across, down }), deed.across, deed.down);
     if (deed.type === "pointer" && deed.do === "move") return way.move("mouse", does);
@@ -263,13 +270,15 @@ export class Browsers {
   #tell(viewer: Viewer, again = false): void {
     const { wire, uses, waits } = viewer, beside = this.pages.of(viewer.pane), picture = beside?.picture;
     if (!wire) return;
-    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined } });
+    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, blank: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined } });
     const told = JSON.stringify({ type: "page", uses, page } satisfies BrowserWord);
     if (again || told !== viewer.told) wire.send(told);
     viewer.told = told;
-    if (!uses || !picture || picture === viewer.shown || waits.length === MOST || (waits.length && waits.reduce((sum, size) => sum + size, picture.length) > MOST_BYTES)) return;
+    // the one before may come again
+    if (!picture) viewer.shown = null;
+    if (!uses || !picture || picture === viewer.shown || waits.length === MOST || (waits.length && waits.reduce((sum, { size }) => sum + size, picture.length) > MOST_BYTES)) return;
     viewer.shown = picture;
-    waits.push(picture.length);
+    waits.push({ size: picture.length, of: beside.drawnIn });
     wire.send(picture);
   }
 }
