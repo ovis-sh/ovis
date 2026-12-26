@@ -51,8 +51,8 @@ export class Files {
   /** The folders nobody reaches into, as they are written. */
   get closed(): string[] { return this.#closed(homes()); }
 
-  /** `kept`: folders nobody reaches into, beside the ones in KEYS: where Ovis has its own records. */
-  constructor(private readonly kept: readonly string[] = []) {}
+  /** `kept`: folders nobody reaches into, beside the ones in KEYS: where Ovis has its own records. `opened`: those in them that are no secret. */
+  constructor(private readonly kept: readonly string[] = [], private readonly opened: readonly string[] = []) {}
 
   /** The folder's entries, or the file, whole or the part that `range` wants, `until` the right to it ends, and nothing while it is still what `known` names. `anyLetters`: who asks reads a text that is not UTF-8 too. `folder` is the pane's, for a path that begins nowhere; null without a pane. */
   async read(path: string, folder: string | null, { range = null, known = null, download = false, anyLetters = false, until }: { range?: string | null; known?: string | null; download?: boolean; anyLetters?: boolean; until?: Until | undefined } = {}): Promise<Response> {
@@ -207,10 +207,11 @@ export class Files {
     if (WINDOWS) await onThisPc(named, folder);
     const real = await realpath(named), names = await namesOf(real);
     if (names.some((name) => isSecret(name) || (process.platform === "linux" && /^\/(?:proc|sys)(?:\/|$)/.test(name)))) throw secret();
-    const kept = await this.#kept();
+    const kept = await this.#kept(), opened = await Promise.all(this.opened.map(identity));
     for (const name of names) {
       for (let at = name; ; at = dirname(at)) {
         const id = await identity(at);
+        if (id && opened.includes(id)) break;
         if (id && kept.has(id)) throw secret();
         if (dirname(at) === at) break;
       }

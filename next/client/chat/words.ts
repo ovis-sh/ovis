@@ -18,7 +18,9 @@ const en = {
   why: {
     question: "Not sent: a question waits for an answer.", draft: "Not sent: somebody's words stand in the terminal's input line.", no_input: "Not sent: the terminal shows another view.",
     no_agent: "Not sent: no agent runs here.", conversation: "Not sent: the terminal went on to another conversation.", working: "Not done: the agent works. Try again when it rests.", failed: "Not sent.",
+    not_installed: "Not sent: Collie works with Claude Code, which is not on this PC. Install it, then send this again.", signed_out: "Not sent: nobody is signed in to Claude Code on this PC. Run “claude auth login” in a terminal there, then send this again.",
   },
+  asksCollie: "What can Collie do for you?", collieMay: "Collie reads without asking, and asks you before anything else. What you ask Collie to remember is still known in a new conversation (/clear).", stopUnheard: "Collie may still be working, and has not heard this yet.",
   modelAndEffort: "Model and reasoning", changeModel: "Change the model", chooseModel: "Select model", effort: (level: string) => `Reasoning effort: ${level}`,
   changing: { model: "Changing the model…", effort: "Changing the reasoning level…" }, model: "Model", reasoning: "Reasoning", searchModels: "Search models", clearSearch: "Clear model search", allModels: "All models",
   favorites: "Favorites", filterModels: "Filter models", noFavorites: "Star a model to find it here.", star: (name: string) => `Add ${name} to favorites`, unstar: (name: string) => `Remove ${name} from favorites`,
@@ -46,7 +48,9 @@ const ko: Words = {
   why: {
     question: "못 보냈어요. 답을 기다리는 질문이 있어요.", draft: "못 보냈어요. 터미널 입력 줄에 누가 쓰던 글이 있어요.", no_input: "못 보냈어요. 터미널에 다른 화면이 떠 있어요.",
     no_agent: "못 보냈어요. 여기에 에이전트가 없어요.", conversation: "못 보냈어요. 터미널이 다른 대화로 넘어갔어요.", working: "못 바꿨어요. 에이전트가 일하는 중이에요. 쉴 때 다시 하세요.", failed: "못 보냈어요.",
+    not_installed: "못 보냈어요. 콜리가 쓰는 Claude Code가 이 PC에 없어요. 설치한 뒤 다시 보내세요.", signed_out: "못 보냈어요. 콜리가 쓰는 Claude Code에 로그인되어 있지 않아요. 터미널에서 claude auth login을 실행한 뒤 다시 보내세요.",
   },
+  asksCollie: "콜리에게 무엇을 맡길까요?", collieMay: "읽는 일은 스스로 하고, 그 밖의 일은 먼저 물어봐요. 기억해 달라고 한 것은 새 대화(/clear)에서도 알아요.", stopUnheard: "아직 일하고 있을 수 있어요. 콜리가 아직 못 들었어요.",
   modelAndEffort: "모델과 추론", changeModel: "모델 바꾸기", chooseModel: "모델 고르기", effort: (level) => `추론 강도: ${level}`, changing: { model: "모델 바꾸는 중…", effort: "추론 강도 바꾸는 중…" }, model: "모델", reasoning: "추론 강도",
   searchModels: "모델 검색", clearSearch: "모델 검색어 지우기", allModels: "모든 모델", favorites: "즐겨찾기", filterModels: "모델 필터", noFavorites: "모델 옆의 별표를 누르면 여기에 나와요.", star: (name) => `${name} 즐겨찾기에 추가`,
   unstar: (name) => `${name} 즐겨찾기에서 빼기`, showLess: "접기", allLines: (n) => `${n}줄 모두 보기`, wholeMessage: "전체 메시지 보기", failedOnes: (n) => `실패 ${n}개`, messagesGot: (n) => `메시지 ${n}개 받음`, tasksEnded: (n) => `백그라운드 작업 ${n}개 끝남`, thinking: "생각",

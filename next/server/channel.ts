@@ -1,0 +1,348 @@
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync, truncateSync, writeSync } from "node:fs";
+import { join } from "node:path";
+import * as z from "zod/mini";
+import type { Written } from "../agents/agent.ts";
+import type { Status } from "../protocol/v1.ts";
+import { writePrivate } from "./private.ts";
+import type { Runtime } from "./runtime.ts";
+import { begin } from "./work.ts";
+
+/** Its name, and that of the workspace it runs in, which only the runtime's own window shows. */
+export const NAME = "Collie";
+/** So long a line may wait for room in the pipe, a new program may take to say its first word, and one that was told to stop to do so. */
+const ROOM_MS = 10_000, START_MS = 20_000, STOP_MS = 8_000;
+/** Between two looks at what it said: while it works, and at rest. Whether it is still there is asked no more often than the latter. */
+const WORKS_MS = 40, RESTS_MS = 1_000;
+/** Once what it said is longer than this and all of it was read, it is taken away. */
+const MOST_SAID = 1_000_000;
+
+/** All it may use, by name: of a tool that a later version adds no rule below would say that it asks. */
+const TOOLS = ["Read", "Grep", "Glob", "Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "AskUserQuestion"];
+/** What is a key or a password by its place: reading one is asked too. */
+const SECRETS = ["~/.ssh/**", "~/.gnupg/**", "~/.aws/**", "~/.netrc", "~/.claude/.credentials.json", "~/.claude/settings*.json", "~/.codex/auth.json", "//**/.env", "//**/.env.*"];
+/**
+ * It reads by itself, and asks before anything else. `ask` goes before whatever the person's own rules, their mode or a hook
+ * before the call allow. But a hook for the question itself would say yes in their place while the card waits: so none of their
+ * hooks runs. Tried with 2.1.358, each of these; not the sandbox, which by its documentation lets nothing through by itself here.
+ */
+const SETTINGS = {
+  permissions: { allow: ["Read", "Grep", "Glob"], ask: [...["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"], ...SECRETS.map((path) => `Read(${path})`)] },
+  sandbox: { autoAllowBashIfSandboxed: false }, disableAllHooks: true, autoMemoryEnabled: false,
+};
+const AGENTS = `# Collie
+
+You are Collie, who helps the owner of this PC in Ovis. They write to you from a phone or a computer, in a chat that draws Markdown.
+
+- Answer in the language they write in, in plain words, and briefly.
+- You may read by yourself, with Read, Grep and Glob. Before anything else, any command too, the program asks them for you: begin with it, do not ask for the same in words, and run no command for what those three can tell.
+- What they ask you to remember goes into MEMORY.md in this folder, one fact a line. Take out what is no longer so. It is read at the beginning of each conversation: what you know of it is what is in it.
+`;
+/** Read whole when it starts; the person's own words are in the last one alone. */
+const CLAUDE = "@AGENTS.md\n\n@MEMORY.md\n";
+
+/** Why nothing was begun: its program is not on this PC, or nobody is signed in with it. */
+export type Missing = "not_installed" | "signed_out";
+/** What became of a line that was to go in: all of it, nothing, or its beginning, which the rest follows as soon as there is room. */
+export type Went = "all" | "none" | "part";
+/** It asks whether it may use this tool; or, with its own tool for that, what the person thinks. */
+export interface Ask { id: string; use: string | undefined; tool: string; input: Record<string, unknown>; description: string | undefined; asked: number }
+
+const Said = z.object({
+  type: z.string(), subtype: z.optional(z.string()), session_id: z.optional(z.string()), parent_tool_use_id: z.nullish(z.string()), error: z.optional(z.unknown()), why: z.optional(z.string()),
+  event: z.optional(z.object({ type: z.string(), content_block: z.optional(z.object({ type: z.string() })), delta: z.optional(z.object({ type: z.optional(z.string()), text: z.optional(z.string()) })) })),
+  request_id: z.optional(z.string()), response: z.optional(z.object({ request_id: z.optional(z.string()) })),
+  request: z.optional(z.object({ subtype: z.string(), tool_name: z.optional(z.string()), input: z.optional(z.record(z.string(), z.unknown())), description: z.optional(z.string()), tool_use_id: z.optional(z.string()) })),
+  message: z.optional(z.object({ content: z.optional(z.unknown()) })),
+});
+const Results = z.array(z.object({ tool_use_id: z.optional(z.string()) }));
+const Kept = z.object({ session: z.string(), record: z.optional(z.string()) });
+
+interface Due { bytes: Buffer; at: number; rank: number; until: number; late?: true; over: (went: Went) => void }
+
+const read = (path: string): string => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
+const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
+
+/**
+ * Claude without a screen, in a terminal of the runtime, which outlives Ovis: what is said to it goes into a pipe, and what it
+ * says into a file, a line of JSON each. `folder` holds both. An Ovis that starts anew reads that file again, and knows all
+ * that this one knew.
+ */
+export class Channel {
+  /** Where it works and what it remembers. The pipe is not in there: whoever searches that folder would wait at it for ever. */
+  readonly home: string;
+  readonly #in: string; readonly #out: string; readonly #start: string; readonly #kept: string; readonly #answered: string;
+  /** Its conversation, and the record of that where it was found. */
+  session: string | null = null;
+  record: string | undefined;
+  asks: readonly Ask[] = [];
+  /** The words it writes now, or wrote last. */
+  words: Written | null = null;
+  /** How often its state has changed. */
+  #changes = 0; #turns = 0;
+  #works = false; #isSignedOut = false; #why: Missing | undefined;
+  /** So far the file was read. */
+  #at = 0;
+  /** Which of Ovis's own requests it has answered. */
+  #heard = new Set<string>();
+  #due: Due[] = []; #writing = false;
+  #begins: Promise<Missing | "failed" | null> | undefined;
+  #follows = false; #over = false; #wake = (): void => {};
+  readonly #readers = new Set<(what: "words" | "state") => void>();
+
+  constructor(private readonly runtime: Runtime, folder: string) {
+    mkdirSync(join(folder, "home"), { recursive: true, mode: 0o700 });
+    const real = realpathSync(folder);
+    this.home = join(real, "home");
+    [this.#in, this.#out, this.#start, this.#kept, this.#answered] = ["in", "out", "start", "session.json", "answered"].map((name) => join(real, name)) as [string, string, string, string, string];
+    try { Object.assign(this, Kept.parse(JSON.parse(read(this.#kept)))); } catch { /* nobody has said anything to it yet */ }
+    this.#read();
+    if (this.#lives()) void this.#follow(); else this.#end();
+  }
+
+  get status(): Status { return this.asks.length > 0 ? "blocked" : this.#works ? "working" : this.session ? "done" : "idle"; }
+  get mark(): string { return `collie.${this.#changes}`; }
+  /** Its process, while it runs. */
+  get pid(): number | null { return this.#follows ? Number(read(`${this.#start}.pid`)) || null : null; }
+
+  /** Tells `reader` whenever it writes, or has another state, until the function it answers is called. */
+  follow(reader: (what: "words" | "state") => void): () => void { this.#readers.add(reader); return () => { this.#readers.delete(reader); }; }
+  #tell(what: "words" | "state"): void {
+    if (what === "state") this.#changes += 1;
+    for (const reader of this.#readers) reader(what);
+  }
+
+  /** Says it, and starts the program first where none runs. */
+  async say(text: string, access?: AbortSignal): Promise<Went | Missing | "failed"> {
+    const why = await (this.#begins ??= this.#begin(access).finally(() => { this.#begins = undefined; }));
+    if (why) return why;
+    access?.throwIfAborted();
+    const went = await this.#put({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null }, 2);
+    if (went === "all") { this.#works = true; this.#tell("state"); this.#wake(); }
+    return went;
+  }
+
+  async answer({ id }: Ask, response: object): Promise<Went> {
+    const went = await this.#put({ type: "control_response", response: { subtype: "success", request_id: id, response } }, 1);
+    if (went === "none") return went;
+    // what it says next may be long in coming, and an Ovis that starts before that would ask it again
+    appendFileSync(this.#answered, `${id}\n`, { mode: 0o600 });
+    this.#drop((ask) => ask.id === id);
+    return went;
+  }
+
+  /** Ends its turn; "part" where it was told so and goes on all the same. */
+  async stop(): Promise<Went> {
+    if (!this.#works && this.asks.length === 0) return "all";
+    const turn = this.#turns, went = await this.#put({ type: "control_request", request_id: crypto.randomUUID(), request: { subtype: "interrupt" } }, 0);
+    this.#wake();
+    for (const end = Date.now() + STOP_MS; went === "all" && this.#follows && this.#turns === turn; await Bun.sleep(WORKS_MS)) if (Date.now() > end) return "part";
+    return went;
+  }
+
+  /**
+   * Whether a workspace of this name, whose terminals are in these folders, is the one it runs in. herdr gives an id out again, so
+   * these two tell; and one in which somebody has a terminal of their own is theirs.
+   */
+  owns(name: string, folders: readonly string[]): boolean { return name === NAME && folders.length > 0 && folders.every((folder) => folder === this.home); }
+  /** The same for whoever only leaves it out: the terminal that is being opened may have no folder yet. */
+  hides(name: string, folders: readonly string[]): boolean { return this.owns(name, this.#begins ? folders.map((folder) => folder || this.home) : folders); }
+
+  close(): void { this.#over = true; this.#wake(); }
+
+  /** One line after the other, each whole, those of a lower rank first; a line that has begun goes on before any other. */
+  #put(line: object, rank: number): Promise<Went> {
+    const { promise, resolve } = Promise.withResolvers<Went>(), before = this.#due.findIndex((due) => due.at === 0 && due.rank > rank);
+    this.#due.splice(before < 0 ? this.#due.length : before, 0, { bytes: Buffer.from(`${JSON.stringify(line)}\n`), at: 0, rank, until: Date.now() + ROOM_MS, over: resolve });
+    void this.#write();
+    return promise;
+  }
+
+  async #write(): Promise<void> {
+    if (this.#writing) return;
+    this.#writing = true;
+    let pipe: number | undefined;
+    try {
+      // fails at once where nobody reads it
+      pipe = openSync(this.#in, constants.O_WRONLY | constants.O_NONBLOCK);
+      for (let due = this.#due[0]; due; due = this.#due[0]) {
+        let room = 0;
+        try { room = writeSync(pipe, due.bytes, due.at); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error; }
+        due.at += room;
+        if (due.at === due.bytes.length) { this.#due.shift(); due.over("all"); continue; }
+        if (room > 0) continue;
+        const now = Date.now();
+        // the rest of a line that has begun goes in whenever there is room: the program ends at one that is cut
+        for (const late of this.#due.filter(({ until }) => until < now)) if (late.at > 0) { late.over("part"); late.late = true; late.until = Infinity; } else late.over("none");
+        this.#due = this.#due.filter(({ at, until }) => at > 0 || until >= now);
+        await Bun.sleep(due.late ? 200 : 20);
+      }
+    } catch { for (const { at, over } of this.#due.splice(0)) over(at > 0 ? "part" : "none"); } finally {
+      if (pipe !== undefined) closeSync(pipe);
+      this.#writing = false;
+    }
+  }
+
+  /** Whether a program has the pipe open. */
+  #lives(): boolean {
+    try { closeSync(openSync(this.#in, constants.O_WRONLY | constants.O_NONBLOCK)); return true; } catch { return false; }
+  }
+
+  async #begin(access: AbortSignal | undefined): Promise<Missing | "failed" | null> {
+    // whoever signed in since is known to a new one alone
+    if (this.#lives() && !this.#isSignedOut) return null;
+    let came: Missing | "failed" | "lost" | null = "failed";
+    try {
+      came = await this.#come(this.session, access);
+      if (came === "lost") came = await this.#come(null, access);
+    } finally { if (came === null) void this.#follow(); else await this.#clear().catch(() => {}); }
+    return came === "lost" ? "failed" : came;
+  }
+
+  /**
+   * Starts it in a terminal of its own, as its owner would: with all that their shell gives it. `lost`: that conversation is not
+   * there any more. The 3 is for the runtime, which takes a terminal for ended, and ends what is in it, once nothing has it open.
+   */
+  async #come(session: string | null, access = new AbortController().signal): Promise<Missing | "failed" | "lost" | null> {
+    await this.#clear();
+    const folder = join(this.home, "..");
+    writePrivate(join(this.home, "AGENTS.md"), AGENTS);
+    writePrivate(join(this.home, "CLAUDE.md"), CLAUDE);
+    if (!existsSync(join(this.home, "MEMORY.md"))) writePrivate(join(this.home, "MEMORY.md"), "");
+    writePrivate(join(folder, "settings.json"), JSON.stringify(SETTINGS));
+    writePrivate(this.#start, `D=${quoted(folder)}
+PATH=$PATH:$HOME/.local/bin:$HOME/.claude/local:/usr/local/bin:/opt/homebrew/bin
+not() { printf '{"type":"ovis","why":"%s"}\\n' "$1" >> "$D/out"; exit; }
+command -v claude > /dev/null || not not_installed
+claude auth status < /dev/null > /dev/null 2>&1 || not signed_out
+cd "$D/home" && rm -f "$D/in" && mkfifo -m 600 "$D/in" || exit
+echo $$ > "$D/start.pid"
+echo 'Collie of Ovis runs here. What it says is in Ovis.'
+exec claude -p --input-format stream-json --output-format stream-json --include-partial-messages --verbose --permission-prompt-tool stdio --permission-mode default --tools ${TOOLS.join()} --strict-mcp-config --settings "$D/settings.json"${session ? ` --resume ${quoted(session)}` : ""} <> "$D/in" >> "$D/out" 3>&2 2> "$D/err"
+`);
+    rmSync(this.#in, { force: true });
+    for (const path of [this.#out, this.#answered, join(folder, "err")]) writePrivate(path, "");
+    this.#at = 0;
+    this.#why = undefined;
+    this.#isSignedOut = false;
+    const pane = await this.runtime.change({ do: "new_workspace", folder: this.home, name: NAME }, access);
+    if (pane === null) return "failed";
+    // so every shell can say it, fish too, and the terminal ends with the program
+    await begin(this.runtime, pane, () => `exec sh ${quoted(this.#start)}`, async () => undefined, access);
+    const hello = crypto.randomUUID();
+    let came = false;
+    for (const end = Date.now() + START_MS; Date.now() < end; await Bun.sleep(WORKS_MS)) {
+      this.#read();
+      if (this.#why) return this.#why;
+      if (this.#heard.has(hello)) return null;
+      if (!this.#lives()) { if (came) return /No conversation found/.test(read(join(folder, "err"))) ? "lost" : "failed"; } else if (!came) {
+        came = true;
+        void this.#put({ type: "control_request", request_id: hello, request: { subtype: "initialize" } }, 0);
+      }
+    }
+    return "failed";
+  }
+
+  /** Closes the terminals it had, and waits until what ran there is gone: two would write into one file. */
+  async #clear(): Promise<void> {
+    const { workspaces, panes } = await this.runtime.read();
+    for (const workspace of workspaces) if (this.owns(workspace.name, panes.filter(({ id }) => workspace.panes.includes(id)).map(({ folder }) => folder))) await this.runtime.change({ do: "close_workspace", workspace: workspace.id }).catch(() => {});
+    for (const end = Date.now() + 3_000; this.#lives() && Date.now() < end;) await Bun.sleep(WORKS_MS);
+    this.#end();
+  }
+
+  /** It runs no more: nobody waits for an answer, and nothing goes on. */
+  #end(): void {
+    const { status } = this;
+    this.#works = false;
+    this.asks = [];
+    if (this.status !== status) this.#tell("state");
+  }
+  #drop(which: (ask: Ask) => boolean): void {
+    const left = this.asks.filter((ask) => !which(ask));
+    if (left.length === this.asks.length) return;
+    this.asks = left;
+    this.#tell("state");
+  }
+
+  /** Reads on for as long as it runs. */
+  async #follow(): Promise<void> {
+    if (this.#follows) return;
+    this.#follows = true;
+    for (let asked = 0; !this.#over; ) {
+      if (Date.now() - asked >= RESTS_MS) {
+        asked = Date.now();
+        // it may have said something before it ended
+        if (!this.#lives()) { this.#read(); break; }
+      }
+      this.#read();
+      const { promise, resolve } = Promise.withResolvers<void>(), timer = setTimeout(resolve, this.#works && this.asks.length === 0 ? WORKS_MS : RESTS_MS);
+      timer.unref();
+      this.#wake = resolve;
+      await promise;
+      clearTimeout(timer);
+    }
+    this.#follows = false;
+    if (!this.#over) this.#end();
+  }
+
+  /** Reads what it has said since, whole lines alone. */
+  #read(): void {
+    let file: number;
+    try { file = openSync(this.#out, "r"); } catch { return; }
+    try {
+      const { size } = fstatSync(file), { words } = this;
+      if (size < this.#at) this.#at = 0;
+      const some = Buffer.allocUnsafe(size - this.#at), end = some.subarray(0, readSync(file, some, 0, some.length, this.#at)).lastIndexOf(10) + 1;
+      if (end === 0) return;
+      this.#at += end;
+      const answered = read(this.#answered), changes = this.#changes, { status } = this;
+      for (const line of some.toString("utf8", 0, end).split("\n")) if (line) this.#hear(line, answered);
+      if (this.status !== status && this.#changes === changes) this.#tell("state");
+      if (this.words !== words) this.#tell("words");
+      // at rest it writes no line, which would be lost between the two
+      if (this.#works || this.asks.length > 0 || this.#at < MOST_SAID || this.#at !== fstatSync(file).size) return;
+      truncateSync(this.#out, 0);
+      truncateSync(this.#answered, 0);
+      this.#at = 0;
+    } finally { closeSync(file); }
+  }
+
+  #hear(line: string, answered: string): void {
+    let said: z.infer<typeof Said>;
+    // a line that a later version writes otherwise says nothing here
+    try { said = Said.parse(JSON.parse(line)); } catch { return; }
+    // a helper of its own writes no answer
+    const { type, subtype, event, request, request_id: id } = said, own = !said.parent_tool_use_id;
+    if (type === "ovis") this.#why = said.why === "not_installed" || said.why === "signed_out" ? said.why : undefined;
+    else if (type === "system" && subtype === "init") {
+      this.#works = true;
+      if (said.session_id && said.session_id !== this.session) this.keep(said.session_id);
+    } else if (type === "stream_event" && own && event) {
+      const { words } = this, { content_block: block, delta } = event;
+      if (event.type === "content_block_start" && block?.type === "text") this.words = { part: (words?.part ?? 0) + 1, text: "" };
+      else if (delta?.type === "text_delta" && words && !words.over) this.words = { ...words, text: words.text + (delta.text ?? "") };
+      else if (event.type === "content_block_stop" && words) this.words = { ...words, over: true };
+    } else if (type === "assistant" && own) {
+      if (said.error === "authentication_failed") this.#isSignedOut = true;
+    } else if (type === "control_request" && request?.subtype === "can_use_tool" && id !== undefined) {
+      if (!answered.includes(id)) { this.asks = [...this.asks, { id, use: request.tool_use_id, tool: request.tool_name ?? "", input: request.input ?? {}, description: request.description, asked: Date.now() }]; this.#tell("state"); }
+    } else if (type === "control_cancel_request") this.#drop((ask) => ask.id === id);
+    else if (type === "control_response") { if (said.response?.request_id) this.#heard.add(said.response.request_id); }
+    else if (type === "user") {
+      const uses = Results.safeParse(said.message?.content).data?.map(({ tool_use_id }) => tool_use_id) ?? [];
+      this.#drop(({ use }) => use !== undefined && uses.includes(use));
+    } else if (type === "result") {
+      this.#works = false;
+      this.#turns += 1;
+      this.asks = [];
+      if (this.words) this.words = { ...this.words, over: true };
+      this.#tell("state");
+    }
+  }
+
+  /** Writes down which conversation it is in, and where that has its record. */
+  keep(session: string, record?: string): void {
+    Object.assign(this, { session, record });
+    writePrivate(this.#kept, JSON.stringify({ session, ...record && { record } }));
+  }
+}
