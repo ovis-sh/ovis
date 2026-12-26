@@ -298,6 +298,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // and at each change, also of what stands around the box: where there is less for a moment and as much again before anybody
     // looks, the browser has taken the box back meanwhile, and it seems that somebody has gone up
     const changes = new MutationObserver(() => { settle(); }), around = box.closest(".chat")!.parentElement!, heard = new AbortController(), { signal } = heard;
+    // whoever writes already goes on with what they see: the place that was left does not come under their eyes any more. Where its row is not here yet it still does
+    around.addEventListener("beforeinput", () => { if (left.current && held.current) { settle(); hold(); } }, { signal });
     if (!HANGS) {
       changes.observe(around, { childList: true, characterData: true, subtree: true });
       // so it is within an edit, which takes out the words that it replaces first. Nobody scrolls meanwhile. A file that is chosen is no edit

@@ -6877,6 +6877,26 @@ export const WAYS: Ways = {
     equal(await page.getByRole("button", { name: "New below" }).count(), 0);
   } },
 
+  "a line that stood low on a phone's screen stays where it is once somebody writes, though there is room above it by then": { async walk({ page, pc, open }) {
+    const log = page.getByRole("log"), line = page.getByText("Line 110."), fetch = pc.fetch.bind(pc), older = Promise.withResolvers<void>();
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 160 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(30)}` }))));
+    // the first of those that come at once: there is nothing above it until the PC has told what was before
+    await page.addInitScript(() => { sessionStorage.setItem("ovis:next-places", '[["|pay|c0",{"row":"e110","below":380}]]'); });
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/chat") && query.has("before")) await older.promise; return fetch(request, path, query, behind); };
+    await open();
+    await see(line);
+    const below = async (): Promise<number> => await rest(line) - (await log.boundingBox())!.y;
+    ok(await below() < 200);
+    await box(page).pressSequentially("And");
+    const at = await rest(line);
+    older.resolve();
+    await page.getByText("Line 100.").waitFor({ state: "attached" });
+    await Bun.sleep(300);
+    const now = await rest(line);
+    ok(Math.abs(now - at) <= 2, `the line went from ${at} to ${now} px`);
+  } },
+
   "whoever goes to another tab right after a scroll comes back to where that led, also where rows became higher in the same moment": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), line = page.getByText("Line 30.");
     pc.gone("question:q1");
