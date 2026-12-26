@@ -1,6 +1,7 @@
 import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Row } from "./rows.ts";
+import { HANGS } from "./scroll.ts";
 import { isIn, type TurnRow } from "./turns.ts";
 
 /** So much comes onto the screen at once: a row counts for one, and its words for one more by so many signs. */
@@ -38,9 +39,11 @@ export function useSteps(rows: readonly Any[], whole: boolean, scroller: RefObje
     const box = scroller.current, next = (): void => { const { rows, first } = now.current; setTop(rows[stepUp(rows, first)]?.id ?? null); };
     // with less than a screen they would stand at its upper edge for a moment
     if (first === 0 || (box && box.clientHeight > 0 && box.scrollHeight < 2 * box.clientHeight)) return next();
-    // once a picture is drawn: timers that follow each other keep Chrome from the next one for 0.1 s. Nobody looks at a page that draws none
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const frame = requestAnimationFrame(() => { timer = setTimeout(() => { settle(); flushSync(next); }); });
+    let timer: ReturnType<typeof setTimeout> | undefined, frame = 0;
+    const step = (): void => { timer = setTimeout(() => { settle(); flushSync(next); }); };
+    // Chrome draws nothing for 0.1 s while timers follow each other, so there a step waits for a picture; nobody looks at a page that draws none.
+    // Elsewhere there is one now and then by itself, and `settle` stops a wheel: with a step in each picture that would stand for as many
+    if (HANGS) step(); else frame = requestAnimationFrame(step);
     return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
   }, [begins, first, scroller, settle]);
   const drawTo = useCallback((id: string): void => {
