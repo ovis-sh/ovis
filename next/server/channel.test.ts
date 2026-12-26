@@ -1,0 +1,355 @@
+import { afterEach, expect, it, setSystemTime } from "bun:test";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Channel, type Place } from "./channel.ts";
+import { collieFolder, runtimeFor, runtimeOf, until } from "./collie.fixture.ts";
+
+// it runs in a pipe with a name, which Windows has otherwise
+const runs = it.skipIf(process.platform === "win32"), open: { close: () => unknown }[] = [];
+afterEach(async () => { setSystemTime(); await Promise.all(open.splice(0).reverse().map((one) => one.close())); });
+const there = () => { const made = collieFolder(); open.push({ close: made.clear }); return made; };
+const channelIn = ({ place }: { place: Place }, runtime = runtimeOf()): Channel => { const channel = new Channel(runtime, place); open.push(channel); return channel; };
+/** As if twenty times as much time went by until it is there. */
+const soon = async <Of>(what: Promise<Of>): Promise<Of> => { const tick = setInterval(() => setSystemTime(new Date(Date.now() + 1_000)), 50); try { return await what; } finally { clearInterval(tick); } };
+const init = { type: "system", subtype: "init", session_id: "one" }, over = { type: "result", subtype: "success" };
+const told = (line: any): string => line.request?.subtype ?? line.response?.request_id ?? line.message.content.slice(0, 6);
+
+runs("sends each line whole and one after the other: one that has begun first, then Stop, an answer and the messages", async () => {
+  const program = there(), channel = channelIn(program), long = "long. ".repeat(40_000);
+  program.says(init);
+  const first = channel.say(long);
+  await Bun.sleep(60);
+  program.says(program.asks("ask", "Bash", { command: "ls" }));
+  await until(() => channel.asks.length === 1);
+  const second = channel.say("second"), answer = channel.answer(channel.asks[0]!, { behavior: "allow" }), stop = channel.stop();
+  expect((await program.hears(4)).map(told)).toEqual(["long. ", "interrupt", "ask", "second"]);
+  expect(await Promise.all([first, answer, second])).toEqual(["all", "all", "all"]);
+  program.says(over);
+  expect(await stop).toBe("all");
+});
+
+runs("gives up a line for which there is no room for ten seconds, and never the rest of one that has begun", async () => {
+  const program = there(), channel = channelIn(program), first = channel.say("long. ".repeat(40_000));
+  await Bun.sleep(60);
+  const second = channel.say("second"), ends = new AbortController(), revoked = channel.say("revoked", ends.signal);
+  await Bun.sleep(60);
+  // of a device that may not write any more, it does not wait for its turn
+  ends.abort();
+  expect(await Promise.race([revoked, first, Bun.sleep(1_000)])).toBe("none");
+  setSystemTime(new Date(Date.now() + 11_000));
+  expect(await Promise.all([first, second])).toEqual(["part", "none"]);
+  const third = channel.say("third.");
+  expect((await program.hears(2)).map(told)).toEqual(["long. ", "third."]);
+  expect(await third).toBe("all");
+});
+
+runs("ends a program that never hears of Stop, and the next message goes to a new one in the same conversation", async () => {
+  const program = there(), runtime = runtimeFor(program);
+  program.ranIn("w0:0");
+  runtime.workspaces.push([program.called(), program.home]);
+  const channel = channelIn(program, runtime);
+  program.says(init);
+  await until(() => channel.status === "working");
+  const long = channel.say("long. ".repeat(40_000));
+  await Bun.sleep(60);
+  const stop = channel.stop();
+  expect(await soon(Promise.all([stop, long]))).toEqual(["all", "part"]);
+  setSystemTime();
+  expect([runtime.did, channel.status]).toEqual([[{ do: "close_workspace", workspace: "w0" }], "done"]);
+  expect(await channel.say("next")).toBe("all");
+  expect((await program.hears(1)).map(told)).toEqual(["next"]);
+  expect(readFileSync(join(program.run(), "start"), "utf8")).toContain("--resume 'one'");
+}, 10_000);
+
+runs("says that a stop is not certain where the program goes on and cannot be ended either", async () => {
+  const program = there(), channel = channelIn(program);
+  program.says(init);
+  await until(() => channel.status === "working");
+  expect(await soon(channel.stop())).toBe("part");
+  expect(channel.status).toBe("working");
+});
+
+runs("begins no second program beside one that does not end", async () => {
+  const program = there(), runtime = runtimeFor(program), channel = channelIn(program, { ...runtime, change: async (wanted) => wanted.do === "close_workspace" ? null : runtime.change(wanted) });
+  // whom nobody has signed in is started anew
+  program.says({ type: "assistant", error: "authentication_failed" });
+  await until(() => channel.status === "idle" && channel.pid === null);
+  await Bun.sleep(1_100);
+  expect(await soon(channel.say("Hello").catch((error: Error) => error.message))).toBe("What Collie ran in cannot be ended");
+  expect(runtime.did).toEqual([]);
+});
+
+runs("starts anew where an Ovis before it wrote half a line: the program would end at the next one", async () => {
+  const program = there();
+  program.ranIn("w0:0");
+  const before = channelIn(program), long = before.say("long. ".repeat(40_000));
+  await Bun.sleep(60);
+  // the rest of it has a moment, and what has not begun does not go any more
+  const closes = before.close(), late = before.say("late");
+  expect(await Promise.race([closes, Bun.sleep(1_000).then(() => "waits")])).toBe("waits");
+  await closes;
+  expect(await late).toBe("none");
+  const runtime = runtimeFor(program);
+  runtime.workspaces.push([program.called(), program.home]);
+  const after = channelIn(program, runtime);
+  expect([await after.say("next"), await long]).toEqual(["all", "part"]);
+  expect((await program.hears(1)).map(told)).toEqual(["next"]);
+  await after.close();
+  // one that went in whole leaves the program as it is
+  expect(await channelIn(program).say("more")).toBe("all");
+});
+
+runs("takes back a start with Stop: nothing is said, and neither the program nor its terminal is left", async () => {
+  const program = there(), goes = Promise.withResolvers<void>(), runtime = runtimeFor(program, () => goes.promise), channel = channelIn(program, runtime);
+  program.ends();
+  const say = channel.say("Hello");
+  await Bun.sleep(60);
+  // the runtime is still about to make the terminal
+  const stop = channel.stop();
+  expect(await Promise.race([stop, Bun.sleep(300).then(() => "waits")])).toBe("waits");
+  const again = channel.say("Again");
+  goes.resolve();
+  expect([await stop, await say]).toEqual(["all", "none"]);
+  // what was said after it goes to a program of its own
+  expect([await again, (await program.hears(1)).map(told)]).toEqual(["all", ["Again"]]);
+  expect(runtime.did.map((change) => change.do)).toEqual(["new_workspace", "close_workspace", "new_workspace"]);
+  expect(runtime.workspaces.length).toBe(1);
+  expect(readdirSync(program.folder).filter((name) => name !== "session.json")).toEqual([program.run().split("/").at(-1)!]);
+}, 10_000);
+
+runs("says that the Stop of a start is not certain while the runtime does not answer, and closes the terminal once that is there", async () => {
+  const program = there(), goes = Promise.withResolvers<void>(), runtime = runtimeFor(program, () => goes.promise), channel = channelIn(program, runtime);
+  program.ends();
+  const say = channel.say("Hello");
+  await Bun.sleep(60);
+  expect(await channel.stop()).toBe("part");
+  expect(runtime.workspaces).toEqual([]);
+  goes.resolve();
+  expect(await say).toBe("none");
+  expect(runtime.did.map((change) => change.do)).toEqual(["new_workspace", "close_workspace"]);
+  expect(runtime.workspaces).toEqual([]);
+}, 10_000);
+
+runs("knows a terminal for its own until that is closed, also where the runtime did not answer the first time", async () => {
+  const program = there(), runtime = runtimeFor(program), channel = channelIn(program, { ...runtime, read: () => isThere ? runtime.read() : Promise.reject(new Error("Nobody answers")) });
+  let isThere = true;
+  program.ends();
+  expect(await channel.say("Hello")).toBe("all");
+  const called = program.called();
+  program.says(init);
+  isThere = false;
+  program.ends();
+  await until(() => channel.pid === null);
+  expect(await channel.say("Again")).toBe("failed");
+  expect([channel.owns(called, ["w0:0"]), runtime.workspaces.length]).toEqual([true, 1]);
+  isThere = true;
+  expect(await channel.say("Again")).toBe("all");
+  expect(runtime.workspaces.map(([name]) => name)).toEqual([program.called()]);
+}, 10_000);
+
+runs("takes each file away that it has read, also while words go on and a question is open, and an Ovis that starts anew knows all of it", async () => {
+  const program = there(), channel = channelIn(program), part = (event: object): object => ({ type: "stream_event", event }), names = () => program.files().map((path) => path.split("/").at(-1)!);
+  program.says(init, part({ type: "content_block_start", content_block: { type: "text" } }), part({ type: "content_block_delta", delta: { type: "text_delta", text: "One " } }), program.asks("ask", "Bash", { command: "ls" }), program.asks("more", "Write", { file_path: "/a" }), '{"type":"stream_event",');
+  await until(() => channel.asks.length === 2);
+  await Promise.all([channel.answer(channel.asks[0]!, { behavior: "deny" }), program.hears(1)]);
+  // a line that goes on in the next file: the one it began in is needed until it is whole
+  program.turns();
+  await Bun.sleep(1_200);
+  expect([names(), channel.words?.text]).toEqual([["0", "1"], "One "]);
+  program.says(`${JSON.stringify({ event: { type: "content_block_delta", delta: { type: "text_delta", text: "two " } } }).slice(1)}\n`);
+  program.turns();
+  await until(() => names().join() === "2");
+  await channel.close();
+  // written down before the answer that comes from the next one, and read on by that
+  const after = channelIn(program);
+  expect([after.status, after.session, after.words, after.asks.map(({ id }) => id)]).toEqual(["blocked", "one", { part: 1, text: "One two " }, ["more"]]);
+  await Promise.all([after.answer(after.asks[0]!, { behavior: "deny" }), program.hears(1)]);
+  await after.close();
+  const last = channelIn(program);
+  expect([last.status, last.asks]).toEqual(["working", []]);
+  program.says(part({ type: "content_block_delta", delta: { type: "text_delta", text: "three" } }), over, { ...init, session_id: "two" }, over);
+  await until(() => last.session === "two" && last.status === "done");
+  expect(last.words).toEqual({ part: 1, text: "One two three", over: true });
+});
+
+/** A program of its own in place of claude, started as that is: told "Count" it says so many words in one block, as fast as it can, and does not end where nobody takes them. `changed`: how its start is another one here. */
+function counting(many: number, changed: (start: string, bin: string) => string) {
+  const program = there(), bin = join(program.folder, "../bin"), shells: Bun.Subprocess[] = [];
+  mkdirSync(bin);
+  writeFileSync(join(bin, "claude.ts"), `if (process.argv[2] === "auth") process.exit(0);
+    const { writeSync } = await import("node:fs"), tells = (event) => says({ type: "stream_event", event });
+    const says = (line) => { let left = Buffer.from(JSON.stringify(line) + "\\n"); while (left.length) try { left = left.subarray(writeSync(1, left)); } catch { Bun.sleepSync(60_000); } };
+    let heard = "";
+    for await (const some of process.stdin) {
+      heard += some;
+      if (heard.includes("initialize") && heard.endsWith("\\n")) { says({ type: "control_response", response: { request_id: JSON.parse(heard).request_id } }); heard = ""; }
+      if (!heard.includes("Count") || !heard.endsWith("\\n")) continue;
+      says({ type: "system", subtype: "init", session_id: "one" });
+      tells({ type: "content_block_start", content_block: { type: "text" } });
+      for (let i = 0; i < ${many}; i++) tells({ type: "content_block_delta", delta: { type: "text_delta", text: i + " " }, more: "x".repeat(300) });
+      says({ type: "result" });
+      process.exit(0);
+    }`);
+  writeFileSync(join(bin, "claude"), `#!/bin/sh\nexec '${process.execPath}' '${join(bin, "claude.ts")}' "$@"\n`, { mode: 0o700 });
+  program.ends();
+  const channel = channelIn(program, { ...runtimeFor(program), async type() {
+    const start = join(program.run(), "start");
+    writeFileSync(start, changed(readFileSync(start, "utf8"), bin));
+    const shell = Bun.spawn(["sh", start], { env: { ...process.env, PATH: `${bin}:${process.env["PATH"]}` }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    shells.push(shell);
+    open.push({ close: () => { shell.kill("SIGKILL"); } });
+  } });
+  return { program, channel, shells, counted: (text = ""): number => text.split(" ").length - 1 };
+}
+
+runs("loses no word of an answer without an end, and neither does that fill the disk, also while no Ovis runs", async () => {
+  // as it is, but with files much shorter
+  const many = 60_000, { program, channel, shells, counted } = counting(many, (start) => start.replace("count=1000", "count=4"));
+  const size = (): number => program.files().reduce((sum, path) => sum + (statSync(path, { throwIfNoEntry: false })?.size ?? 0), 0);
+  expect(await channel.say("Count")).toBe("all");
+  await until(() => counted(channel.words?.text) > many / 10);
+  await channel.close();
+  const sofar = counted(channel.words!.text);
+  // it stands still once a hundred files wait
+  let before = -1;
+  for (let now = size(); now !== before; now = size()) { before = now; await Bun.sleep(1_500); }
+  expect(shells[0]!.exitCode).toBeNull();
+  const files = program.files().length;
+  expect([files > 90 && files <= 102, before <= 102 * 4 * 8_192]).toEqual([true, true]);
+  // and goes on with the next Ovis, which knows all that the one before it was told
+  const next = channelIn(program);
+  expect(counted(next.words?.text)).toBeGreaterThanOrEqual(sofar);
+  await until(() => next.status === "done");
+  expect(next.words!.text === Array.from({ length: many }, (_, i) => `${i} `).join("")).toBe(true);
+  expect(await shells[0]!.exited).toBe(0);
+  await until(() => program.files().length === 1);
+}, 60_000);
+
+runs("ends the program where what it says cannot be written down, as on a full disk, in place of waiting for it", async () => {
+  // the fifth file finds no room
+  const { channel, shells } = counting(60_000, (start, bin) => {
+    writeFileSync(join(bin, "dd"), `#!/bin/sh\ncase "$*" in */4) head -c 100 > /dev/null; exit 1; esac\nPATH=\${PATH#*:}; exec dd "$@"\n`, { mode: 0o700 });
+    return start.replace("count=1000", "count=4");
+  });
+  expect(await channel.say("Count")).toBe("all");
+  await until(() => channel.status === "done");
+  await shells[0]!.exited;
+  expect([channel.pid, channel.words!.over]).toEqual([null, undefined]);
+}, 20_000);
+
+runs("reads a line that is longer than it reads at once, and all that stands around it", async () => {
+  const program = there(), channel = channelIn(program), picture = { type: "noise", text: "가".repeat(3_000_000) };
+  program.says(init, picture, picture, program.asks("ask", "Bash", {}), picture, program.asks("more", "Bash", {}));
+  await until(() => channel.asks.length === 2);
+  expect(channel.session).toBe("one");
+  // one without an end would fill the memory: from some length on nothing of it is heard, but all that comes after it
+  program.says({ ...init, session_id: "long", more: "x".repeat(20_000_000) }, program.asks("last", "Bash", {}));
+  await until(() => channel.asks.length === 3);
+  expect(channel.session).toBe("one");
+});
+
+runs("knows all again after a restart: the conversation, the words, and which question was answered and which was not", async () => {
+  const program = there(), before = channelIn(program), delta = (text: string): object => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+  program.says(init, { type: "stream_event", event: { type: "content_block_start", content_block: { type: "text" } } }, delta("half "), delta("an answer"), program.asks("a", "Bash", {}), program.asks("b", "Write", {}));
+  await until(() => before.asks.length === 2);
+  await Promise.all([before.answer(before.asks[0]!, { behavior: "allow" }), program.hears(1)]);
+  await before.close();
+  // cut off by a crash, and whole a moment later
+  program.says('{"type":"control_cancel_request",');
+  const after = channelIn(program);
+  expect(after).toMatchObject({ session: "one", status: "blocked", asks: [{ id: "b", tool: "Write" }], words: { text: "half an answer" } });
+  program.says('"request_id":"b"}\n');
+  await until(() => after.asks.length === 0);
+  expect(after.status).toBe("working");
+});
+
+runs("waits for nobody any more once the program has ended, and says nothing to it then", async () => {
+  const program = there(), channel = channelIn(program);
+  program.says(init, program.asks("ask", "Bash", {}));
+  await until(() => channel.status === "blocked");
+  const [ask] = channel.asks;
+  program.ends();
+  await until(() => channel.status === "done");
+  expect([channel.asks, channel.pid, await channel.answer(ask!, { behavior: "allow" })]).toEqual([[], null, "none"]);
+});
+
+runs("takes for its own the workspace alone that has the mark of this start and its one terminal, from the first moment, and no other after that has ended", async () => {
+  const program = there(), { home } = program, seen: boolean[] = [];
+  const runtime = runtimeFor(program, async () => { seen.push(channel.owns("Collie", ["w1:0"]), channel.owns(program.called(), ["w1:0"]), channel.owns(program.called(), ["w1:0", "w1:1"])); }), channel = channelIn(program, runtime);
+  // called as Collie is and in its folder, but somebody has made it, before it starts or while that is under way
+  runtime.workspaces.push(["Collie", home]);
+  program.ends();
+  expect(await channel.say("Hello")).toBe("all");
+  expect(seen).toEqual([false, true, false]);
+  const first = program.called(), looks = (one: Channel) => [["Collie", "w1:0"], [first, "w1:0"], [first, "w1:0", "w1:1"], [first, "w9:0"], [first], ["Shop", "w1:0"]].map(([name, ...panes]) => one.owns(name!, panes));
+  expect([looks(channel), looks(channelIn(program))]).toEqual([[false, true, false, false, false, false], [false, true, false, false, false, false]]);
+  program.ends();
+  await until(() => channel.pid === null);
+  expect(await channel.say("Again")).toBe("all");
+  expect(runtime.did.map((change) => change.do === "close_workspace" ? change.workspace : change.do)).toEqual(["new_workspace", "w1", "new_workspace"]);
+  // the runtime may give the same id to somebody's terminal then
+  expect([program.called() === first, ...looks(channel)]).toEqual([false, false, false, false, false, false, false]);
+});
+
+runs("ends the program of this very start alone, whoever has the number that it had", async () => {
+  const program = there(), others = join(program.folder, "deadbeef/settings.json"), own = join(program.run(), "settings.json");
+  const begins = (settings: string) => { mkdirSync(join(settings, ".."), { recursive: true }); writeFileSync(settings, ""); const one = Bun.spawn(["tail", "-f", settings], { stdout: "ignore" }); open.push({ close: () => { one.kill("SIGKILL"); } }); return one; };
+  // it was given the number of the one that has ended
+  const somebodys = begins(others), collies = begins(own);
+  writeFileSync(join(program.run(), "pid"), `${somebodys.pid}\n`);
+  program.says(init);
+  const channel = channelIn(program);
+  expect([channel.status, await soon(channel.stop())]).toEqual(["working", "part"]);
+  expect([somebodys.exitCode, somebodys.signalCode]).toEqual([null, null]);
+  writeFileSync(join(program.run(), "pid"), `${collies.pid}\n`);
+  await soon(channel.stop());
+  await collies.exited;
+  expect([collies.signalCode, somebodys.signalCode]).toEqual(["SIGKILL", null]);
+}, 20_000);
+
+runs("writes nothing into a home that is another one by now", async () => {
+  const program = there(), channel = channelIn(program, runtimeFor(program)), other = join(program.home, "../project");
+  mkdirSync(other);
+  program.ends();
+  renameSync(program.home, `${program.home}-old`);
+  symlinkSync(other, program.home);
+  expect(await channel.say("Hello").catch((error: Error) => error.message)).toBe(`${program.home} is not the folder it was`);
+  expect(readdirSync(other)).toEqual([]);
+});
+
+runs("closes to it where keys and passwords lie and all that is Ovis's, and works outside of that", async () => {
+  const program = there(), channel = channelIn(program, runtimeFor(program)), ovis = join(program.folder, "..");
+  program.ends();
+  expect(await channel.say("Hello")).toBe("all");
+  const { permissions } = JSON.parse(readFileSync(join(program.run(), "settings.json"), "utf8")) as { permissions: Record<"allow" | "ask" | "deny", string[]> };
+  // of a search from above `ask` leaves nothing out, so none of these may be there
+  expect(permissions.ask.filter((rule) => rule.startsWith("Read"))).toEqual([]);
+  for (const place of ["~/.ssh/**", "~/.aws/**", "~/.claude*/**", "~/.codex*/**", "//**/.env", "//**/.env.*", "//**/*.key", "//**/devices.json", "//proc/**", `/${ovis}/**`, `/${program.folder}/**`]) expect(permissions.deny).toContain(`Read(${place})`);
+  expect(channel.home.startsWith(`${ovis}/`)).toBe(false);
+  // what it remembers it is shown in every conversation, and nothing closes that to it
+  expect(readFileSync(join(program.home, "AGENTS.md"), "utf8")).toMatch(/MEMORY\.md.*never a password, a key or a token/);
+});
+
+runs("lets no message past a question that came up while it waited, and nothing at all once whoever wants it may not any more", async () => {
+  const program = there(), channel = channelIn(program), ends = new AbortController(), first = channel.say("long. ".repeat(40_000));
+  await Bun.sleep(60);
+  const second = channel.say("second"), third = channel.say("third", ends.signal);
+  await Bun.sleep(60);
+  ends.abort();
+  program.says(init, program.asks("ask", "Bash", {}));
+  expect((await program.hears(1)).map(told)).toEqual(["long. "]);
+  expect(await Promise.all([first, second, third])).toEqual(["all", "question", "none"]);
+  expect(await channel.stop(ends.signal).catch(() => "nothing")).toBe("nothing");
+  expect(channel.status).toBe("blocked");
+  // one that crossed the question on its way has answered nothing: that is still open
+  expect(channel.asks.map(({ id }) => id)).toEqual(["ask"]);
+});
+
+runs("says that an answer went also where it cannot be written down", async () => {
+  const program = there(), channel = channelIn(program);
+  program.says(init, program.asks("ask", "Bash", {}));
+  await until(() => channel.asks.length === 1);
+  chmodSync(program.folder, 0o500);
+  try { expect(await channel.answer(channel.asks[0]!, { behavior: "allow" })).toBe("all"); } finally { chmodSync(program.folder, 0o700); }
+  expect(channel.asks).toEqual([]);
+});
