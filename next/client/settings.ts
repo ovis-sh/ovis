@@ -15,7 +15,9 @@ const record = saved("ovis:settings");
 export const fields = (kept: unknown): Record<string, unknown> => typeof kept === "object" && kept !== null ? kept as Record<string, unknown> : {};
 export const all = fields(record);
 /** What the PC of this page says was chosen for all devices, and the event when that was taken over (taken.ts). */
-export const said: { byPc: Readonly<Record<string, unknown>> } = { byPc: {} }, TOOK = "ovis:took", pending = new Set<string>();
+/** Before the PC said anything. */
+export const UNSAID: Readonly<Record<string, unknown>> = {};
+export const said = { byPc: UNSAID }, TOOK = "ovis:took", pending = new Set<string>();
 const oneOf = <T extends string>(name: string, words: readonly T[]): T | null => words.find((word) => word === all[name]) ?? null;
 const sized = (name: string, least: number, most: number, chosen = all[name]): number | null => Number.isFinite(chosen) ? Math.min(most, Math.max(least, Math.round(chosen as number))) : null;
 /** What the sizes somebody chose are measured against: the old client's body text, which was smaller where it was "compact". */
@@ -90,7 +92,7 @@ export function change(news: Record<string, unknown>): void {
   // for this page too: now that there is a record, one without them would have others
   Object.assign(all, stood, news);
 }
-const STORAGE_KEY = /^ovis:(?:settings|alert-filters|themes|custom-themes|ui-font|file-font-size|pc-load|enter-sends|expand-thinking|composer-(?:artifacts|attach-long-paste)|terminal-(?:display-mode|password-field|scrollback-mb|pictures|images|font-size|line-height|keyboard-on-request|fold-key-bar|double-tap-paste|attach-button)|key-bar-(?:haptics|custom-style)|renderer|mirror-wrap|next-terminal-input)$/;
+const STORAGE_KEY = /^ovis:(?:settings|alert-filters|themes|custom-themes|ui-font|file-font-size|pc-load|enter-sends|expand-thinking|composer-(?:artifacts|attach-long-paste)|terminal-(?:display-mode|password-field|scrollback-mb|pictures|images|font-size|line-height|keyboard-on-request|fold-key-bar|double-tap-paste|attach-button)|key-bar-(?:haptics|custom-style)|renderer|mirror-wrap|next-terminal-input|usage-(?:sort|source)|next-usage)$/;
 export function refresh(keepPending = true): void {
   const fresh = fields(saved("ovis:settings")), filters = fields(saved("ovis:alert-filters"));
   for (const k of Object.keys(all)) if (!(k in fresh) && (!keepPending || !pending.has(k))) delete all[k];
@@ -118,8 +120,8 @@ export function set(name: string, value: unknown, pc?: { address: string; watch:
 }
 
 const told = new Set<() => void>();
-/** Hears when other PCs are hidden than before, for as long as the page is open. */
-export const onHidden = (changed: () => void): void => { told.add(changed); };
+/** Hears when other PCs are hidden than before, until what it answers is called. */
+export const onHidden = (changed: () => void): (() => void) => { told.add(changed); return () => { told.delete(changed); }; };
 const hidden = (now: readonly string[]): void => { settings.hiddenPcs = now; for (const tell of told) tell(); };
 // another tab did it or the old client, where a PC is shown again: a page that was put away meanwhile hears of that only as it comes back
 for (const event of ["storage", "pageshow"]) addEventListener(event, () => { const now = ids("ovis:hidden-pcs"); if (now.join() !== settings.hiddenPcs.join()) hidden(now); });
@@ -132,7 +134,9 @@ addEventListener("storage", (ev) => {
 });
 /** Hides the PC `id` as well from the list on this device, as the old client's settings do. `shown` are those the list has now. Any other that is kept is one only the old client lists. */
 export function hidePc(id: string, shown: readonly string[]): void {
-  const now = [...ids("ovis:hidden-pcs").filter((one) => !shown.includes(one)), id];
+  hideOnly([...ids("ovis:hidden-pcs").filter((one) => !shown.includes(one)), id]);
+}
+export function hideOnly(now: readonly string[]): void {
   remember("ovis:hidden-pcs", JSON.stringify(now));
   hidden(now);
 }

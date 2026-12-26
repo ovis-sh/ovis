@@ -7,6 +7,7 @@ import { shop } from "./shop.ts";
 import { MENU_WAYS } from "./ways.menus.ts";
 import { PAGE_WAYS } from "./ways.pages.ts";
 import { RECORDED_WAYS } from "./ways.recorded.ts";
+import { SETTINGS_DEVICES_WAYS } from "./ways.settings-devices.ts";
 import { TERMINAL_WAYS } from "./ways.terminal.ts";
 import { THUMB_WAYS } from "./ways.thumb.ts";
 import { type Ways, WAYS } from "./ways.ts";
@@ -44,7 +45,7 @@ async function firstLoad(): Promise<number> {
   return [...files, words].reduce((sum, size) => sum + size, gzipSync(page).length);
 }
 const words = process.argv.slice(2);
-const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...MENU_WAYS, ...THUMB_WAYS, ...PAGE_WAYS, ...RECORDED_WAYS }).flatMap(([name, way]) => [{ name, way, first: true }, ...way.both ? [{ name: `${name}, today's screens first`, way, first: false }] : []])
+const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...MENU_WAYS, ...THUMB_WAYS, ...PAGE_WAYS, ...RECORDED_WAYS, ...SETTINGS_DEVICES_WAYS }).flatMap(([name, way]) => [{ name, way, first: true }, ...way.both ? [{ name: `${name}, today's screens first`, way, first: false }] : []])
   .filter(({ name }) => words.every((word) => name.includes(word)));
 const only = process.env["OVIS_WAYS_BROWSER"];
 if (!["chromium", "webkit", undefined].includes(only)) throw new Error("OVIS_WAYS_BROWSER is chromium, webkit, or both without it");

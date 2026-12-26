@@ -69,8 +69,9 @@ export const THUMB_WAYS: Ways = {
     const opens = async (): Promise<void> => { await tap(list(page).getByRole("link", { name: "Settings", exact: true })); await see(settings.getByRole("heading", { name: "Settings", level: 1 })); };
     await see(list(page));
     await page.locator(".list").evaluate((el) => { Object.assign(el, { kept: true }); });
+    const isUp = (): Promise<void> => until(async () => { const { x, y, width, height } = (await settings.boundingBox())!; return x === 0 && width === 390 && Math.abs(height - 776) <= 1 && Math.abs(y + height - 844) <= 1; });
     await opens();
-    await until(async () => { const { x, y, width, height } = (await settings.boundingBox())!; return x === 0 && width === 390 && Math.abs(height - 776) <= 1 && Math.abs(y + height - 844) <= 1; });
+    await isUp();
     const into = async (): Promise<void> => { await settings.getByRole("link", { name: "Chat" }).tap(); await see(settings.getByRole("heading", { name: "Chat", level: 1 })); };
     await into();
     await page.goBack();
@@ -86,8 +87,9 @@ export const THUMB_WAYS: Ways = {
     await gone(settings);
     equal(path(page), "/next/");
     equal(await page.locator(".list").evaluate((el) => (el as unknown as { kept?: boolean }).kept), true, "the list was made anew");
-    // pulled down it goes too
+    // pulled down it goes too, once a finger finds it where it rests
     await opens();
+    await isUp();
     await fingers(page, Array.from({ length: 12 }, (_, i) => ({ 1: [195, 90 + i * 40] as At })));
     await gone(settings);
     equal(path(page), "/next/");
