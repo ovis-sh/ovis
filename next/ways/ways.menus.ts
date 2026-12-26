@@ -2,7 +2,7 @@ import { deepEqual, equal, match, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Change, Pane, Pc, Workspace } from "../protocol/v1.ts";
 import type { ScriptedPc } from "./server.ts";
-import { gone, see, tap, until, type Ways } from "./ways.ts";
+import { openList, gone, see, tap, until, type Ways } from "./ways.ts";
 import { fingers, middle } from "./ways.terminal.ts";
 
 const PC = { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } };
@@ -762,7 +762,7 @@ export const MENU_WAYS: Ways = {
     await open("/next/pc/mini/pane/flag/terminal");
     await remembers(page, "/pc/mini/pane/flag/terminal");
     await page.evaluate("localStorage.setItem('ovis:hidden-pcs', '[\"shell-pc-1\"]')");
-    await open("/next/");
+    await openList(page, open);
     await menuOf(page, mini);
     await entry(page, "Hide on this device").click();
     await gone(mini);
@@ -776,7 +776,7 @@ export const MENU_WAYS: Ways = {
       pc.put(desk);
       await open("/next/pc/hatch/pane/copy/terminal");
       await remembers(page, "/pc/hatch/pane/copy/terminal");
-      await open("/next/");
+      await openList(page, open);
       await removes(page, hatch);
       if (closes) { await page.mouse.click(380, 500); await stands(page, "/next/pc/hatch/pane/copy/terminal"); }
       without(pc, "hatch");
