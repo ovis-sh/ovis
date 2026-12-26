@@ -546,6 +546,12 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await send.click();
     await see(page.getByText("Test notification sent. Check this device for the alert."));
     equal(pc.alertsTried.at(-1), "https://push.example/2");
+    // the PC has the new address, and not only this browser
+    ok(pc.alertPuts.some((put) => JSON.stringify(put).includes('"https://push.example/2"')));
+    // a page of whatever stands before the PC is no word of it
+    pc.alertTryFails = { status: 200, code: "signed_out" };
+    await send.click();
+    await see(page.getByText("Could not send the test notification. Try again."));
     pc.alertTryFails = { status: 403, code: "read_only" };
     await send.click();
     await see(page.getByText("This device can only watch."));

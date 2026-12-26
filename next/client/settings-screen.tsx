@@ -286,15 +286,16 @@ function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: reado
     setMsg(await turnOnAnew().catch(() => false) ? t.alertsOn : t.alertsFailed); setBusy(false);
   };
   const lost = tried === "missing" || tried === "gone", came = tried && tried !== "tries" ? { sent: w.old.sent, missing: w.old.missing, gone: w.old.gone, watch: w.old.onlyWatches, failed: w.old.sendFailed }[tried] : null;
+  const state = msg ?? came ?? (!supported ? w.alerts.httpsOnly : denied ? w.alerts.denied : now === "off" ? alertsOff() ? w.old.alertsOff : w.old.offHere : t.alertsNow(now));
   const pcsOff = Array.isArray(heard["pcsOff"]) ? heard["pcsOff"].filter((x): x is string => typeof x === "string") : [];
   return <>
     <Card>
-      <div><Row icon={BellRing} label={w.rows.testAlert.label} help={w.rows.testAlert.help} keywords={w.alerts.device} state={msg ?? came ?? (!supported ? w.alerts.httpsOnly : denied ? w.alerts.denied : now === "off" ? alertsOff() ? w.old.alertsOff : w.old.offHere : t.alertsNow(now))}>
+      <div><Row icon={BellRing} label={w.rows.testAlert.label} help={w.rows.testAlert.help} keywords={w.alerts.device} state={<span role="status">{state}</span>}>
         {now !== "off" && <button type="button" className={BTN_GHOST} aria-label={`${w.alerts.device}: ${w.alerts.turnOff}`} disabled={busy} onClick={() => void togglePush()}>{w.alerts.turnOff}</button>}
         <button type="button" className={BTN} disabled={!supported || denied || alertsOff() || busy || tried === "watch"} onClick={() => void sendOne()}>{tried === "tries" ? w.old.sending : w.old.sendTest}</button>
       </Row>
       {now === "off" && supported && !denied && <Found text={[w.alerts.device, w.alerts.turnOn]}><div className="px-4 pb-3"><button type="button" className={BTN_PRIMARY} disabled={busy} onClick={() => void togglePush()}>{w.alerts.turnOn}</button></div></Found>}
-      {now !== "off" && lost && <div className="px-4 pb-3"><button type="button" className={BTN_PRIMARY} disabled={busy} onClick={() => void anew()}>{w.old.onAgain}</button></div>}</div>
+      {now !== "off" && lost && <Found text={[w.rows.testAlert.label, w.rows.testAlert.help, w.alerts.device, state, w.old.onAgain]}><div className="px-4 pb-3"><button type="button" className={BTN_PRIMARY} disabled={busy} onClick={() => void anew()}>{w.old.onAgain}</button></div></Found>}</div>
       <Row icon={Bell} label={w.alerts.when} help={w.help.alertWhen} wide><Chips>
         <Chip icon={MessageCircleQuestionMark} label={w.alerts.question} on={alertsOf.question} onClick={() => set("alertInput", !alertsOf.question, own)} />
         <Chip icon={ShieldAlert} label={w.alerts.permission} on={alertsOf.permission} onClick={() => set("alertFilters", { permission: !alertsOf.permission }, own)} />

@@ -1,5 +1,6 @@
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import type { Page } from "playwright-core";
+import type { AgentCatalogResponse } from "../protocol/settings-agents.ts";
 import { TODAYS_ROWS } from "./settings-rows.ts";
 import { gone, see, until, type Ways } from "./ways.ts";
 
@@ -29,6 +30,12 @@ async function written(page: Page): Promise<() => Promise<{ kept: string; asked:
   page.on("request", (request) => { const { pathname } = new URL(request.url()); if (["PUT", "POST", "PATCH", "DELETE"].includes(request.method()) && !["/v1/here", "/v1/counts"].includes(pathname)) asked.push(`${request.method()} ${pathname}`); });
   return async () => ({ kept: await page.evaluate(() => JSON.stringify(Object.entries(localStorage).sort(([one], [other]) => one.localeCompare(other)))), asked: [...asked] });
 }
+
+/** What agents a PC has: those `there`, those that are and do not start, and the rest can be installed. */
+const catalogOf = (there: readonly string[], broken: readonly string[] = []): AgentCatalogResponse => ({ platform: "linux", agents: [["claude", "Claude Code"], ["codex", "Codex"], ["pi", "pi"]].map(([id, name]) => {
+  const starts = there.includes(id!), installed = starts || broken.includes(id!);
+  return { id: id!, name: name!, detect: { binaries: [id!] }, sign_in: null, install: { primary: { command: `install ${id}` } }, no_install: null, min_version: null, state: { installed, binary: installed ? `/usr/local/bin/${id}` : null, on_path: installed, version: starts ? "1.0.0" : null, version_error: installed && !starts ? "failed" : null, meets_min_version: starts ? true : null } };
+}) });
 
 export const SETTINGS_WAYS: Ways = {
   "the settings have every row of today's, in its order and its fold": { ...DESKTOP, both: true, async walk({ page, pc, first, open }) {
@@ -167,15 +174,14 @@ export const SETTINGS_WAYS: Ways = {
 
   "an agent is installed from the settings, and its terminal can be watched meanwhile": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    const agent = (id: string, name: string, installed: boolean) => ({ id, name, detect: { binaries: [id] }, sign_in: null, install: { primary: { command: `install ${id}` } }, no_install: null, min_version: null, state: { installed, binary: installed ? `/usr/local/bin/${id}` : null, on_path: installed, version: installed ? "1.0.0" : null, version_error: null, meets_min_version: true } });
-    const has = (...there: string[]): void => { pc.catalog = { platform: "linux", agents: [["claude", "Claude Code"], ["codex", "Codex"], ["pi", "pi"]].map(([id, name]) => agent(id!, name!, there.includes(id!))) }; };
+    const has = (...there: string[]): void => { pc.catalog = catalogOf(there); };
     has("claude");
     await open("/next/settings/agents");
     const press = (name: string) => sheet(page).getByRole("button", { name, exact: true }), others = (count: number) => sheet(page).getByText(`Install another agent (${count})`, { exact: true });
     await others(2).click();
-    pc.installRefusal = "Another agent is being installed on this PC.";
+    pc.installRefusal = { code: "platform_unsupported", message: "Ovis has no install commands for this operating system" };
     await press("Install Codex").click();
-    await see(sheet(page).getByRole("alert").getByText("Codex did not install. Another agent is being installed on this PC."));
+    await see(sheet(page).getByRole("alert").getByText("Codex did not install. Ovis has no install commands for this operating system"));
     pc.installRefusal = null;
     const goOn = pc.hold(/^agent-catalog\/install$/);
     await press("Try installing Codex again").click();
@@ -200,6 +206,65 @@ export const SETTINGS_WAYS: Ways = {
     await sheet(page).getByRole("button", { name: /^Codex/ }).click();
     await see(sheet(page).getByText("/usr/local/bin/codex"));
     equal(pc.installs.length, 2);
+  } },
+
+  "an install that may have begun is looked for before it is tried again, on another PC as well": { ...DESKTOP, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const mini = pcs.get("mini")!;
+    mini.catalog = catalogOf(["claude"]);
+    await open("/next/settings/agents");
+    await sheet(page).getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: /^mini/ }).click();
+    const press = (name: string) => sheet(page).getByRole("button", { name, exact: true }), unsure = (why: string) => sheet(page).getByRole("alert").getByText(`It is not certain whether Codex is installed. ${why}`);
+    await sheet(page).getByText("Install another agent (2)", { exact: true }).click();
+    // it was begun there, and only the answer is lost
+    await page.route("**/agent-catalog/install", async (route) => { await route.fetch(); await route.abort(); }, { times: 1 });
+    await press("Install Codex").click();
+    await see(unsure("No answer from the PC. It may have been done all the same."));
+    deepEqual(mini.installs, ["codex"]);
+    mini.installRefusal = { code: "install_running", message: "Codex is already being installed on this PC." };
+    await press("Try installing Codex again").click();
+    await see(unsure("An install of it was running on this PC already."));
+    equal(mini.installs.length, 2);
+    // its terminal is known by the name that the PC gave to the tab
+    await gone(press("Open terminal"));
+    mini.put({ kind: "tab", id: "installs", name: "Install Codex", shape: { pane: [...mini.entities.values()].flatMap((one) => one.kind === "pane" ? one.id : [])[0]! }, alone: null });
+    await see(press("Open terminal"));
+    // it has come by the time that somebody tries once more: no installer runs again
+    let answer = (): void => {};
+    const held = new Promise<void>((go) => { answer = go; });
+    await page.route("**/agent-catalog", async (route) => { await held; await route.continue(); });
+    await press("Try installing Codex again").click();
+    await see(press("Installing Codex…"));
+    mini.installRefusal = null;
+    mini.catalog = catalogOf(["claude", "codex"], ["pi"]);
+    answer();
+    await see(sheet(page).getByRole("button", { name: /^Codex/ }));
+    await gone(sheet(page).getByRole("alert"));
+    equal(mini.installs.length, 2);
+    // one that is there and does not start is said to be so, and can be installed anew
+    await sheet(page).getByRole("button", { name: /^pi It is on this PC, but it does not start\./ }).click();
+    await press("Try installing pi again").click();
+    await see(press("Installing pi… Open terminal"));
+    equal(mini.installs.at(-1), "pi");
+    mini.catalog = catalogOf(["claude", "codex", "pi"]);
+    await gone(press("Installing pi… Open terminal"));
+    await gone(sheet(page).getByText("It is on this PC, but it does not start."));
+  } },
+
+  "an install that takes long keeps the way to its terminal": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.catalog = catalogOf(["claude"]);
+    await page.clock.install();
+    await open("/next/settings/agents");
+    const press = (name: string) => sheet(page).getByRole("button", { name, exact: true });
+    await sheet(page).getByText("Install another agent (2)", { exact: true }).click();
+    await press("Install Codex").click();
+    await see(press("Installing Codex… Open terminal"));
+    await page.clock.fastForward(10 * 60_000);
+    await see(sheet(page).getByRole("alert").getByText("It is not certain whether Codex is installed. It takes too long. Look at its terminal before you try again."));
+    await press("Open terminal").click();
+    await until(() => page.url().includes("/count"));
+    deepEqual(pc.installs, ["codex"]);
   } },
 
   "what somebody was writing in the settings is still there after a search": { ...DESKTOP, async walk({ page, pc, open }) {

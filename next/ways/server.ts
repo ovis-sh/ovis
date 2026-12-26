@@ -103,7 +103,7 @@ export class ScriptedPc {
   catalogRechecks = 0;
   /** Which agents were asked for, and why none can be installed. Each runs in a terminal of its own, and is there once a way says so (`catalog`). */
   readonly installs: string[] = [];
-  installRefusal: string | null = null;
+  installRefusal: { code: string; message: string } | null = null;
   /** The addresses that an alert was sent to try them, and what came of it where that is not 204. */
   readonly alertsTried: string[] = [];
   alertTryFails: { status: number; code: string } | null = null;
@@ -173,7 +173,7 @@ export class ScriptedPc {
     const { agent } = await request.json() as { agent: string };
     this.installs.push(agent);
     await this.part("agent-catalog/install");
-    if (this.installRefusal !== null) return Response.json({ error: { code: "install_running", message: this.installRefusal } }, { status: 409 });
+    if (this.installRefusal !== null) return Response.json({ error: this.installRefusal }, { status: 409 });
     return Response.json({ pane_id: "count", workspace_id: "blog", command: `install ${agent}`, shell: "posix" } satisfies AgentTabStarted);
   }
   /** Its Ovis is from before /v1. */
@@ -752,6 +752,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       const [, updated] = /^\/api\/machines\/([^/]+)\/update$/.exec(pathname) ?? [], asked = ["x-herdr-machine", "x-herdr-update"].every((name) => request.headers.get(name) === "1");
       if (updated) { pcs().get(updated)!.updates += asked ? 1 : 0; return new Response(null, { status: asked ? 202 : 403 }); }
       const [, kept] = /^\/api\/machines\/([^/]+)$/.exec(pathname) ?? [];
+      if (pathname.startsWith("/api/machines/") && request.method !== "GET" && request.headers.get("x-herdr-machine") !== "1") return Response.json({ error: { code: "invalid_machine_request", message: "Use PC controls from this app" } }, { status: 403 });
       if (kept && kept !== "address") {
         const own = pcs().get("")!;
         if (request.headers.get("x-herdr-machine") !== "1") return Response.json({ error: { code: "invalid_machine_request", message: "Use PC controls from this app" } }, { status: 403 });

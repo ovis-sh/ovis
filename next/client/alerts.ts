@@ -98,7 +98,8 @@ export async function tryAlert(): Promise<Tried> {
   const subscription = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
   if (!subscription) return "missing";
   const answer = await fetch("/api/push/test", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: subscription.endpoint }), signal: within(READY_MS) });
-  if (answer.ok) return "sent";
+  // whatever stands before the PC may answer with a page of its own
+  if (answer.status === 204) return "sent";
   const said = await answer.json().catch(() => null) as { error?: { code?: string } } | null;
   return ({ subscription_not_found: "missing", subscription_gone: "gone", read_only: "watch" } as const)[said?.error?.code ?? ""] ?? "failed";
 }
