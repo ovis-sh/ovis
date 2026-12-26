@@ -23,19 +23,23 @@ test("paired access: a listed device can reach another PC through the PC", async
   const { account, paired, machines } = await peers();
   if (!machines) throw new Error("Missing machine manager");
   using remote = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
-    return new URL(request.url).pathname === "/api/system" && request.headers.get("authorization") === "Bearer remote-key"
-      ? Response.json({ host: "other-test" }) : new Response(null, { status: 403 });
+    const url = new URL(request.url);
+    return url.pathname === "/api/system" && request.headers.get("authorization") === "Bearer remote-key"
+      ? Response.json({ host: "other-test", details: url.searchParams.get("gpu") }) : new Response(null, { status: 403 });
   } });
   const endpoint = spyOn(machines, "endpoint").mockImplementation(id =>
     id === "other-remote" ? { url: remote.url.origin, token: "remote-key" } : undefined);
-  const read = async (link: typeof paired) => {
-    const { status, body } = await ask(link, "/api/machines/other-remote/system");
+  const read = async (link: typeof paired, query = "") => {
+    const { status, body } = await ask(link, `/api/machines/other-remote/system${query}`);
     return { status, body };
   };
   try {
     const expected = await read(paired);
-    expect(expected).toEqual({ status: 200, body: { host: "other-test" } });
+    expect(expected).toEqual({ status: 200, body: { host: "other-test", details: null } });
     expect(await read(account)).toEqual(expected);
+    const details = { status: 200, body: { host: "other-test", details: "1" } };
+    expect(await read(paired, "?gpu=1")).toEqual(details);
+    expect(await read(account, "?gpu=1")).toEqual(details);
   } finally { endpoint.mockRestore(); }
 });
 

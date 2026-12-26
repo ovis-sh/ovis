@@ -39,7 +39,15 @@ export function usePcPoll<T>(ask: (machineId: string, signal: AbortSignal) => Pr
   const answeredAt = useRef(0);
 
   useEffect(() => {
-    if (!enabled || !visible || missing.current === retryKey) return;
+    if (!enabled || !visible) {
+      if (answeredAt.current === 0) return;
+      const remaining = staleMs - (Date.now() - answeredAt.current);
+      const expiry = window.setTimeout(() => {
+        setState((last) => last.answer === null ? last : { answer: null, unavailable: false });
+      }, Math.max(0, remaining));
+      return () => window.clearTimeout(expiry);
+    }
+    if (missing.current === retryKey) return;
     if (Date.now() - answeredAt.current > staleMs) setState((last) => last.answer === null ? last : { answer: null, unavailable: false });
     const abort = new AbortController();
     let timer: number | undefined;

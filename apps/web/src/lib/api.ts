@@ -85,8 +85,8 @@ function toldTelemetryStatus<T extends TelemetryStatus | null>(status: T): T {
   return status;
 }
 
-export async function fetchSystem(machineId = "local", signal?: AbortSignal): Promise<SystemReport> {
-  const report = parseSystemReport(await host.settings.fetchSystem(machineId, signal));
+export async function fetchSystem(machineId = "local", signal?: AbortSignal, includeGpu = false): Promise<SystemReport> {
+  const report = parseSystemReport(await host.settings.fetchSystem(machineId, signal, includeGpu));
   if (report === null) throw new ApiError(machinePath(machineId, "system"), 502, t("The other PC's answer could not be read"), "remote_response_invalid");
   return report;
 }

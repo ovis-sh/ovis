@@ -14,6 +14,16 @@ export interface SystemDisk {
   percent: number;
 }
 
+export const MAX_SYSTEM_GPUS = 16;
+export const MAX_SYSTEM_GPU_NAME = 120;
+
+export interface SystemGpu {
+  name: string;
+  percent: number | null;
+  /** bytes of dedicated video memory used and available in total */
+  vram: { used: number; total: number } | null;
+}
+
 export interface SystemReport {
   /** epoch ms of the reading; a client that holds an answer longer than a minute should call it old */
   sampled_at: number;
@@ -27,4 +37,6 @@ export interface SystemReport {
   /** 1, 5 and 15 minute load averages; null on Windows, which has none */
   load: [number, number, number] | null;
   disks: SystemDisk[];
+  /** present when GPU readings were requested on a host that supports them */
+  gpus?: SystemGpu[];
 }

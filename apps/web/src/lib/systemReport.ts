@@ -1,10 +1,14 @@
-import type { SystemDisk, SystemReport } from "../../../../packages/protocol/system.ts";
+import { MAX_SYSTEM_GPUS, MAX_SYSTEM_GPU_NAME, type SystemDisk, type SystemGpu, type SystemReport } from "../../../../packages/protocol/system.ts";
 import type { Translate } from "./i18n.ts";
 
 export const SYSTEM_HIGH_PERCENT = 85;
 
 export function fullestDisk(disks: readonly SystemDisk[]): SystemDisk | null {
-  return disks.reduce<SystemDisk | null>((fullest, disk) => fullest === null || disk.percent > fullest.percent ? disk : fullest, null);
+  return disks.reduce<SystemDisk | null>((fullest, disk) => {
+    if (fullest === null || disk.percent > fullest.percent) return disk;
+    if (disk.percent === fullest.percent && disk.total > 0 && fullest.total > 0 && disk.used / disk.total > fullest.used / fullest.total) return disk;
+    return fullest;
+  }, null);
 }
 
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -32,10 +36,33 @@ const finite = (value: unknown): value is number => typeof value === "number" &&
 const percentOf = (value: unknown): value is number => finite(value) && value >= 0 && value <= 100;
 const MAX_DISKS = 4;
 
+function parseVram(value: unknown): SystemGpu["vram"] {
+  if (typeof value !== "object" || value === null) return null;
+  const { used, total } = value as Record<string, unknown>;
+  if (!finite(used) || !Number.isSafeInteger(used) || used < 0) return null;
+  if (!finite(total) || !Number.isSafeInteger(total) || total <= 0 || used > total) return null;
+  return { used, total };
+}
+
+function parseGpus(items: unknown[]): SystemGpu[] {
+  const gpus: SystemGpu[] = [];
+  for (const item of items.slice(0, MAX_SYSTEM_GPUS)) {
+    if (typeof item !== "object" || item === null) continue;
+    const { name, percent, vram } = item as Record<string, unknown>;
+    if (typeof name !== "string") continue;
+    const label = name.trim().slice(0, MAX_SYSTEM_GPU_NAME);
+    if (label === "") continue;
+    const usage = percentOf(percent) ? percent : null;
+    const memory = parseVram(vram);
+    if (usage !== null || memory !== null) gpus.push({ name: label, percent: usage, vram: memory });
+  }
+  return gpus;
+}
+
 /**
  * What another PC's bridge said, checked: a bridge of another version, or a broken one, must not
- * be able to throw while the sidebar draws. Null when anything the UI reads is missing or of the
- * wrong kind; a list longer than a PC can have is cut.
+ * be able to throw while the sidebar draws. Missing or malformed required readings reject the
+ * report. Optional GPU readings can be left out independently.
  */
 export function parseSystemReport(value: unknown): SystemReport | null {
   if (typeof value !== "object" || value === null) return null;
@@ -61,6 +88,7 @@ export function parseSystemReport(value: unknown): SystemReport | null {
     sampled_at: r["sampled_at"], uptime_s: r["uptime_s"], cpu_count: r["cpu_count"], cpu_percent: r["cpu_percent"] as number | null,
     platform: platform === "linux" || platform === "darwin" || platform === "win32" ? platform : "other",
     memory: memory as SystemReport["memory"], load: load as SystemReport["load"], disks,
+    ...(Array.isArray(r["gpus"]) ? { gpus: parseGpus(r["gpus"]) } : {}),
   };
 }
 

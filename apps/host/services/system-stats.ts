@@ -13,14 +13,16 @@
 import { readFile, stat, statfs } from "node:fs/promises";
 import { cpus, freemem, homedir, loadavg, platform as osPlatform, totalmem, uptime } from "node:os";
 import { parse as parsePath, resolve } from "node:path";
-import type { SystemDisk, SystemReport } from "../../../packages/protocol/system.ts";
+import type { SystemDisk, SystemGpu, SystemReport } from "../../../packages/protocol/system.ts";
 import { jsonResponse } from "../platform/http.ts";
+import { readGpus } from "./gpu-stats.ts";
 
 export const FRESH_MS = 1500;
 export const FIRST_WINDOW_MS = 250;
 export const STALE_MS = 30_000;
 export const DISK_CAP_MS = 1500;
 export const DISK_STALE_MS = 60_000;
+const GPU_CAP_MS = 1500;
 const MIN_DISK_BYTES = 1024 ** 3;
 const MAX_DISKS = 4;
 
@@ -164,7 +166,7 @@ export const realIo: SystemIo = {
   disks: diskReader(),
 };
 
-export interface SystemSampler { read(): Promise<SystemReport> }
+export interface SystemSampler { read(includeGpu?: boolean): Promise<SystemReport> }
 
 function within<T>(work: Promise<T>, ms: number, fallback: () => T): Promise<T> {
   return new Promise((done) => {
@@ -174,13 +176,34 @@ function within<T>(work: Promise<T>, ms: number, fallback: () => T): Promise<T> 
   });
 }
 
-export function createSystemSampler(io: SystemIo = realIo, options: { diskCapMs?: number } = {}): SystemSampler {
-  const diskCapMs = options.diskCapMs ?? DISK_CAP_MS;
+export function createSystemSampler(
+  io: SystemIo = realIo,
+  { diskCapMs = DISK_CAP_MS, gpuCapMs = GPU_CAP_MS, readGpuStats = readGpus }: {
+    diskCapMs?: number;
+    gpuCapMs?: number;
+    readGpuStats?: () => Promise<SystemGpu[]>;
+  } = {},
+): SystemSampler {
   let previous: { at: number; cpu: CpuTimes; cores: number } | null = null;
   let last: SystemReport | null = null;
   let inflight: Promise<SystemReport> | null = null;
   let lastDisks: { list: SystemDisk[]; at: number } | null = null;
   let diskRead: Promise<void> | null = null;
+  let lastGpus: { list: SystemGpu[]; at: number } | null = null;
+  let gpuRead: Promise<SystemGpu[]> | null = null;
+  let gpuReply: Promise<SystemGpu[]> | null = null;
+
+  function gpus(): Promise<SystemGpu[]> {
+    if (lastGpus !== null && io.now() - lastGpus.at < FRESH_MS) return Promise.resolve(lastGpus.list);
+    if (gpuReply !== null) return gpuReply;
+    if (gpuRead !== null) return Promise.resolve([]);
+    gpuRead = Promise.resolve().then(readGpuStats).catch((): SystemGpu[] => []).then((list) => {
+      lastGpus = { list, at: io.now() };
+      return list;
+    }).finally(() => { gpuRead = null; });
+    gpuReply = within(gpuRead, gpuCapMs, (): SystemGpu[] => []).finally(() => { gpuReply = null; });
+    return gpuReply;
+  }
 
   /**
    * A disk read that has not come back is not started again: each one holds a thread of the
@@ -224,11 +247,17 @@ export function createSystemSampler(io: SystemIo = realIo, options: { diskCapMs?
     };
   }
 
+  async function readBase(): Promise<SystemReport> {
+    if (last !== null && io.now() - last.sampled_at < FRESH_MS) return last;
+    inflight ??= take().then((report) => { last = report; return report; }).finally(() => { inflight = null; });
+    return inflight;
+  }
+
   return {
-    async read() {
-      if (last !== null && io.now() - last.sampled_at < FRESH_MS) return last;
-      inflight ??= take().then((report) => { last = report; return report; }).finally(() => { inflight = null; });
-      return inflight;
+    async read(includeGpu = false) {
+      if (!includeGpu) return readBase();
+      const [report, list] = await Promise.all([readBase(), gpus()]);
+      return { ...report, gpus: list };
     },
   };
 }
@@ -243,7 +272,8 @@ export async function handleSystemRequest(request: Request, sampler: SystemSampl
     return jsonResponse({ error: { code: "method_not_allowed", message: "Use GET" } }, 405);
   }
   if (sampler === null) return jsonResponse({ error: { code: "system_unavailable", message: "This machine's load is not read from here" } }, 404);
-  const response = jsonResponse(await sampler.read());
+  const includeGpu = request.method === "GET" && new URL(request.url).searchParams.get("gpu") === "1";
+  const response = jsonResponse(await sampler.read(includeGpu));
   response.headers.set("cache-control", "no-store");
   return response;
 }
