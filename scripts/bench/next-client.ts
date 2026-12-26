@@ -74,11 +74,13 @@ async function rested(cdp: CDPSession, pc: ScriptedPc): Promise<void> {
   }
 }
 
-/** Takes `act` again and again; it answers how long it took. */
-async function measure({ cdp, pc, surface, input, runs, rows }: Scene, path: string, act: (round: number) => Promise<number>): Promise<void> {
+/** Takes `act` again and again; it answers how long it took. What it needs `before`, and what puts all back `after`, is not counted. */
+async function measure({ cdp, pc, surface, input, runs, rows }: Scene, path: string, act: (round: number) => Promise<number>, { before: prepare, after: restore }: { before?: (round: number) => Promise<void>; after?: () => Promise<void> } = {}): Promise<void> {
   const ms: number[] = [], costs: Cost[] = [];
   for (let round = 0; round < WARMUP + runs; round++) {
+    await prepare?.(round);
     const before = await costOf(cdp, pc), took = await act(round), after = await costOf(cdp, pc);
+    await restore?.();
     if (round < WARMUP) continue;
     ms.push(took);
     costs.push({ task: after.task - before.task, script: after.script - before.script, layouts: after.layouts - before.layouts, styles: after.styles - before.styles, requests: after.requests - before.requests });
@@ -103,9 +105,10 @@ interface Done { where: string; text?: string; gone?: true }
 const pressed = (button: Locator, done: Done): Promise<number> => button.evaluate(async (button, { where, text = "", gone }) => {
   const isDone = (): boolean => { const all = [...document.querySelectorAll(where)].filter((one) => one.checkVisibility()); return gone ? all.length === 0 : all.some((one) => one.textContent?.includes(text) && one.getBoundingClientRect().left >= 0); }, began = performance.now();
   (button as HTMLElement).click();
-  while (!isDone()) {
+  for (let done = false; !done;) {
+    done = isDone();
     if (performance.now() - began > 10_000) throw new Error(`${where} ${gone ? "stays" : `with "${text}" did not show`} at ${location.pathname}`);
-    await new Promise((next) => requestAnimationFrame(next));
+    if (!done) await new Promise((next) => requestAnimationFrame(next));
   }
   return await new Promise<number>((resolve) => requestAnimationFrame(() => resolve(performance.now() - began)));
 }, done);
@@ -192,30 +195,24 @@ async function actions(scene: Scene): Promise<void> {
     return took;
   });
   pc.onMessage = (pane, { text }) => { pc.say(pane, { ...talk({ type: "user", text })[0]!, id: `sent ${text}` }); };
-  await measure(scene, "a message is sent", async (round) => {
-    const text = `Look at gate ${round}`;
-    await line.fill(text);
-    return await pressed(page.getByRole("button", { name: "Send", exact: true }), { where: "[role=log]", text });
-  });
-  await measure(scene, "a question is answered", async (round) => {
+  // the row of the record and not the one that waits: the PC has the message then
+  await measure(scene, "a message is sent", (round) => pressed(page.getByRole("button", { name: "Send", exact: true }), { where: `[role=log] [data-id="sent Look at gate ${round}"]` }), { before: (round) => line.fill(`Look at gate ${round}`) });
+  const yes = page.getByRole("region", { name: "Question" }).getByRole("button", { name: /Yes/ }).first();
+  await measure(scene, "a question is answered", () => pressed(yes, { where: "section.card", gone: true }), { before: async (round) => {
     pc.put(push(`ask${round}`));
-    const yes = page.getByRole("region", { name: "Question" }).getByRole("button", { name: /Yes/ }).first();
     // a new card takes no press before it can have been read
     await yes.and(page.locator(":not([aria-disabled=true], :disabled)")).waitFor();
-    return await pressed(yes, { where: "section.card", gone: true });
-  });
-  await measure(scene, "from the chat to its terminal", async () => {
-    const took = await pressed(page.locator("header a[href$='/pane/pay/terminal']").first(), { where: "section.terminal", text: "ready-to-go" });
+  } });
+  await measure(scene, "from the chat to its terminal", () => pressed(page.locator("header a[href$='/pane/pay/terminal']").first(), { where: "section.terminal", text: "ready-to-go" }), { after: async () => {
     await goes(page, "/next/pane/pay");
     await line.waitFor();
-    return took;
-  });
-  if (surface.name === "phone") await measure(scene, "the list is opened", async () => {
-    const took = await pressed(page.locator("a.back"), { where: ".list", text: "환불" });
+    await rested(cdp, pc);
+  } });
+  if (surface.name === "phone") await measure(scene, "the list is opened", () => pressed(page.locator("a.back"), { where: ".list", text: "환불" }), { after: async () => {
     await goes(page, "/next/pane/pay");
     await page.locator(".list").waitFor({ state: "hidden" });
-    return took;
-  });
+    await rested(cdp, pc);
+  } });
   if (surface.name === "desktop") {
     await measure(scene, "list: a pane changes its title", (round) => {
       const title = `Title ${round} here`;
