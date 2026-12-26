@@ -1,4 +1,4 @@
-// `bun scripts/bench/next-client.ts [--runs 10] [--surface desktop|phone] [--input usual|heavy] [--only start|actions|terminal] [--dist <folder>] [--out <file>]` measures what the page of the new screens (next/client) does
+// `bun scripts/bench/next-client.ts [--runs 10] [--surface desktop|phone] [--input empty|usual|heavy] [--only start|actions|terminal] [--dist <folder>] [--out <file>]` measures what the page of the new screens (next/client) does
 // for what people do most, built as a PC serves it (`bun run build`), in Chromium against the scripted PCs of next/ways.
 // The PC and the page share one clock, so a time goes from the moment the PC said something, or somebody pressed, to the
 // start of the frame after the one that shows it. Beside it stand the main thread's work and how often the page was laid out.
