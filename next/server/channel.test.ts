@@ -294,7 +294,7 @@ runs("keeps of an answer that was cut off what its record has not, though the sa
     // so also where it was at a tool by then, for which it says nothing
     { has: [{ id: "msg_2", said: whole }], more: tool, left: "" }, { more: tool },
     // the person's own words, those of an answer before it, and another part of this one
-    { asked: "say OK", said: "OK" }, { asked: "OK", said: "OK", has: [{ id: "msg_1", said: "OK" }] }, { said: "OK", has: [{ id: "msg_2", said: "OK, I look." }] }, { said: "The", over: false, has: [{ id: "msg_1", said: whole }] },
+    { asked: "say OK", said: "OK" }, { asked: "OK", said: "OK", has: [{ id: "msg_1", said: "OK" }] }, { said: "msg_2", has: [{ id: "msg_1", said: "msg_2" }] }, { said: "OK", has: [{ id: "msg_2", said: "OK, I look." }] }, { said: "The", over: false, has: [{ id: "msg_1", said: whole }] },
   ]) {
     const program = there(), record = join(program.folder, "../one.jsonl");
     writeFileSync(record, [line("user", undefined, asked), line("user", "msg_2", text(asked)), ...has.map(({ id, said }) => line("assistant", id, text(said)))].join(""));
