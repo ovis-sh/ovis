@@ -11833,6 +11833,22 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.evaluate(() => (window as { same?: true }).same), true);
   } }])),
 
+  "what moves the cards and did not come once is asked for again by the next one, and nothing goes wrong unheard": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const asked = (): number => pc.parts.filter((path) => path.includes("/moving-")).length;
+    pc.gone("question:q1");
+    pc.lacks = /\/moving-/;
+    await open("/next/pane/pay");
+    await until(() => asked() > 0);
+    await Bun.sleep(300);
+    const before = asked();
+    pc.lacks = null;
+    const came = page.waitForResponse((response) => response.url().includes("/moving-") && response.ok());
+    await page.locator('.pane nav a[href$="/pane/retry"]').click();
+    await page.getByRole("link", { name: "Files" }).first().click();
+    await came;
+    ok(asked() > before);
+  } },
+
   "a part that did not come is asked for again, but not once an update took it away": { async walk({ page, pc, open }) {
     const asked = (): number => pc.parts.filter((path) => path.includes("/usage-")).length;
     const passes = async (): Promise<void> => { await page.clock.fastForward(10_500); await Bun.sleep(300); };

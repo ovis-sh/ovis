@@ -26,10 +26,7 @@ async function ownFile(path: string): Promise<void> {
 /** What the page itself began with is here: the entry, and the style, which stands in the lists of what parts within parts need. */
 const isHere = (path: string): boolean => !path.endsWith(".js") || document.querySelector(`script[src="${path}"]`) !== null;
 function file(path: string): Promise<void> {
-  const on = files.get(path) ?? (isInVain(path) ? ownFile(path) : link(path)).catch((error: unknown) => new Promise<never>((_, reject) => {
-    // a page that somebody leaves loses what is on its way too, but no timer of it runs any more: nothing has failed there
-    setTimeout(() => { files.delete(path); lost.add(path); reject(error); });
-  }));
+  const on = files.get(path) ?? (isInVain(path) ? ownFile(path) : link(path)).catch((error: unknown) => { files.delete(path); lost.add(path); throw error; });
   files.set(path, on);
   return on;
 }
