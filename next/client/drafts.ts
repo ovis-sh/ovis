@@ -150,10 +150,10 @@ export class Drafts {
   /** Whether words left the panes at `address` as its runtime restarted, or a message for a gone PC was kept for recovery. */
   left(address: string): string | false { return this.#left.has(address) ? "restarted" : this.#gone || false; }
   addGone(flags: string): void {
-    const next = ["s", "u", "f"].filter((flag) => this.#gone.includes(flag) || flags.includes(flag)).join("");
-    if (next === this.#gone) return;
-    this.#gone = next;
-    remember(GONE, next);
+    // another tab may have written more there, which this one is told of only later
+    const all = (recall(GONE) ?? this.#gone) + flags;
+    this.#gone = ["s", "u", "f"].filter((flag) => all.includes(flag)).join("");
+    remember(GONE, this.#gone);
     this.#tell();
   }
   readLeft(address: string): void { if (!this.#left.delete(address)) { this.#gone = ""; remember(GONE, null); } this.#tell(); }

@@ -465,6 +465,28 @@ export const WAYS: Ways = {
     equal(await notice.count(), 0);
   } },
 
+  "a message to a PC that left the list which ran out of time in another tab is kept, and what that tab says of others stays": { async walk({ page, pc, open }) {
+    const own = pc.entities.get("pc") as Pc;
+    await open("/next/pc/mini/pane/flag");
+    await see(box(page));
+    pc.put({ ...own, others: (own.others ?? []).filter(({ id }) => id !== "mini") });
+    await gone(box(page));
+    /** Another tab, which did not know of the list yet, had one run out of time. */
+    const expires = (request: string, text: string): Promise<unknown> => page.evaluate(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const all = target.result.transaction("kept", "readwrite");
+      all.objectStore("kept").put({ request: "${request}", address: "/pc/mini", pane: "flag", made: Date.now() - 660000, what: { kind: "message", text: "${text}", files: [], conversation: null, after: null }, state: "expired", settled: Date.now(), noted: true }, "sent:${request}");
+      all.oncomplete = () => { target.result.close(); const tabs = new BroadcastChannel("ovis-next"); tabs.postMessage("sent:${request}"); tabs.close(); done(); };
+    }; })`);
+    await expires("one", "From another tab");
+    await until(() => page.evaluate<boolean>("Object.entries(localStorage).some(([key, one]) => key.startsWith('ovis:unsent:') && JSON.parse(one).text === 'From another tab')"));
+    await see(page.getByRole("status").getByText("was not sent"));
+    // it has kept the next one already, and says that another may have arrived, which this tab has not heard of yet
+    await page.evaluate(`localStorage["ovis:unsent:two"] = JSON.stringify({ machine_id: "mini", pane_id: "flag", at: Date.now(), kind: "pending", text: "The next one", message_id: "two", copy: true }); localStorage["ovis:next-gone-pc"] = "u"`);
+    await expires("two", "The next one");
+    await until(() => page.evaluate<boolean>("localStorage['ovis:next-gone-pc'] === 'su'"));
+    await see(page.getByRole("status").getByText("one may already have arrived"));
+  } },
+
   "a message older than 10 minutes to a directly reached PC goes out while the page's own PC is off": { async walk({ page, pc, pcs, open }) {
     await page.clock.install();
     const mini = pcs.get("mini")!;
