@@ -69,6 +69,8 @@ const Results = z.array(z.object({ tool_use_id: z.optional(z.string()) }));
 /** What an Ovis that starts anew has to know beside what was said. `cut`: a line may have gone in by half, and nobody has the rest of it. */
 const Kept = z.object({
   session: z.optional(z.string()), record: z.optional(z.string()), cut: z.optional(z.boolean()),
+  /** The terminal it runs in. */
+  pane: z.optional(z.string()),
   /** It was at work when what it had said before was taken away. */
   works: z.optional(z.boolean()),
   /** The requests that were answered, and what was said so far to one that asks several things. */
@@ -80,6 +82,8 @@ interface Due { bytes: Buffer; at: number; rank: number; until: number; access: 
 const read = (path: string): string => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
 const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
 
+/** A terminal of the runtime, and the folder it is in, which is empty until that is known. */
+export interface Terminal { id: string; folder: string }
 /** `folder`: where what goes between the two lies. `home`: where it works, and what it remembers; it is in none of the `closed` ones, which it never reads. */
 export interface Place { folder: string; home: string; closed: readonly string[] }
 
@@ -108,6 +112,8 @@ export class Channel {
   #begins: Promise<Missing | "failed" | null> | undefined;
   /** A new program is on its way, but nothing was said to it yet. */
   #starts = false;
+  /** The terminals that were there before its own one was made, until it is known which that is. */
+  #before: ReadonlySet<string> | null = null;
   #clears: Promise<void> | undefined;
   #follows = false; #over = false; #wake = (): void => {};
   readonly #readers = new Set<(what: "words" | "state") => void>();
@@ -186,12 +192,14 @@ export class Channel {
   }
 
   /**
-   * Whether a workspace of this name, whose terminals are in these folders, is the one it runs in. herdr gives an id out again, so
-   * these two tell; and one in which somebody has a terminal of their own is theirs.
+   * Whether a workspace of this name with these terminals is the one it runs in, and has its terminal alone: one in which somebody
+   * has opened another is theirs. A runtime may give an id out again, so the name and the folder have to be right too.
    */
-  owns(name: string, folders: readonly string[]): boolean { return name === NAME && folders.length > 0 && folders.every((folder) => folder === this.home); }
-  /** The same for whoever only leaves it out: the terminal that is being opened may have no folder yet. */
-  hides(name: string, folders: readonly string[]): boolean { return this.owns(name, this.#starts ? folders.map((folder) => folder || this.home) : folders); }
+  owns(name: string, panes: readonly Terminal[]): boolean { return this.hides(name, panes) && panes[0]!.id === this.#known.pane && panes[0]!.folder === this.home; }
+  /** The same for whoever only leaves it out: the terminal that is being made has no folder yet, and nobody knows its id. */
+  hides(name: string, [pane, ...more]: readonly Terminal[]): boolean {
+    return name === NAME && pane !== undefined && more.length === 0 && [this.home, ""].includes(pane.folder) && (pane.id === this.#known.pane || this.#before?.has(pane.id) === false);
+  }
 
   close(): void { this.#over = true; this.#wake(); }
 
@@ -289,8 +297,13 @@ exec claude -p --input-format stream-json --output-format stream-json --include-
     this.#why = undefined;
     this.#isSignedOut = this.#isBroken = false;
     this.#keep({ cut: false, works: false, answered: [], given: undefined });
-    const pane = await this.runtime.change({ do: "new_workspace", folder: this.home, name: NAME }, access);
-    if (pane === null) return "failed";
+    this.#before = new Set((await this.runtime.read()).panes.map(({ id }) => id));
+    let pane: string | null;
+    try {
+      pane = await this.runtime.change({ do: "new_workspace", folder: this.home, name: NAME }, access);
+      if (pane === null) return "failed";
+      this.#keep({ pane });
+    } finally { this.#before = null; }
     // so every shell can say it, fish too, and the terminal ends with the program
     await begin(this.runtime, pane, () => `exec sh ${quoted(this.#start)}`, async () => undefined, access);
     const hello = crypto.randomUUID();
@@ -312,7 +325,7 @@ exec claude -p --input-format stream-json --output-format stream-json --include-
   async #clearNow(): Promise<void> {
     const closes = async (): Promise<void> => {
       const { workspaces, panes } = await this.runtime.read();
-      for (const workspace of workspaces) if (this.owns(workspace.name, panes.filter(({ id }) => workspace.panes.includes(id)).map(({ folder }) => folder))) await this.runtime.change({ do: "close_workspace", workspace: workspace.id });
+      for (const workspace of workspaces) if (this.owns(workspace.name, panes.filter(({ id }) => workspace.panes.includes(id)))) await this.runtime.change({ do: "close_workspace", workspace: workspace.id });
     };
     // a runtime that is not there closes nothing, but the program can be ended all the same
     for (const ends of [closes, () => this.#kill()]) {

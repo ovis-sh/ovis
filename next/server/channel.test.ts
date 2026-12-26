@@ -41,8 +41,10 @@ runs("gives up a line for which there is no room for ten seconds, and never the 
 });
 
 runs("ends a program that never hears of Stop, and the next message goes to a new one in the same conversation", async () => {
-  const program = there(), runtime = runtimeFor(program), channel = channelIn(program, runtime);
+  const program = there(), runtime = runtimeFor(program);
+  program.ranIn("w0:0");
   runtime.workspaces.push(["Collie", program.home]);
+  const channel = channelIn(program, runtime);
   program.says(init);
   await until(() => channel.status === "working");
   const long = channel.say("long. ".repeat(40_000));
@@ -75,7 +77,9 @@ runs("begins no second program beside one that does not end", async () => {
 });
 
 runs("starts anew where an Ovis before it wrote half a line: the program would end at the next one", async () => {
-  const program = there(), before = channelIn(program), long = before.say("long. ".repeat(40_000));
+  const program = there();
+  program.ranIn("w0:0");
+  const before = channelIn(program), long = before.say("long. ".repeat(40_000));
   await Bun.sleep(60);
   before.close();
   const runtime = runtimeFor(program);
@@ -151,9 +155,21 @@ runs("waits for nobody any more once the program has ended, and says nothing to 
   expect([channel.asks, channel.pid, await channel.answer(ask!, { behavior: "allow" })]).toEqual([[], null, "none"]);
 });
 
-runs("takes a workspace for its own by the name and the folder of all its terminals alone", () => {
-  const program = there(), channel = channelIn(program), { home } = program;
-  expect([channel.owns("Collie", [home]), channel.owns("Collie", [home, "/shop"]), channel.owns("Collie", []), channel.owns("Collie", [""]), channel.owns("Shop", [home]), channel.hides("Collie", [""])]).toEqual([true, false, false, false, false, false]);
+runs("takes for its own the workspace alone that has the one terminal it was begun in, and leaves out that from the first moment", async () => {
+  const program = there(), { home } = program, somebodys = { id: "w0:0", folder: home }, own = { id: "w1:0", folder: home }, seen: boolean[][] = [];
+  const looks = (channel: Channel) => [[somebodys], [own], [{ ...own, folder: "" }], [own, somebodys], [{ ...own, folder: "/shop" }], []].flatMap((panes) => [channel.hides("Collie", panes), channel.owns("Collie", panes)]);
+  const runtime = runtimeFor(program, async () => { seen.push(looks(channel)); }), channel = channelIn(program, runtime);
+  // called as it is, and in its folder, but somebody has made it
+  runtime.workspaces.push(["Collie", home]);
+  program.ends();
+  expect(await channel.say("Hello")).toBe("all");
+  const its = [false, false, true, true, true, false, false, false, false, false, false, false];
+  expect(seen).toEqual([its.with(3, false)]);
+  expect([looks(channel), channel.hides("Shop", [own]), looks(channelIn(program))]).toEqual([its, false, its]);
+  program.ends();
+  await until(() => channel.pid === null);
+  expect(await channel.say("Again")).toBe("all");
+  expect(runtime.did.map((change) => change.do === "close_workspace" ? change.workspace : change.do)).toEqual(["new_workspace", "w1", "new_workspace"]);
 });
 
 runs("closes to it where keys and passwords lie and all that is Ovis's, and works outside of that", async () => {

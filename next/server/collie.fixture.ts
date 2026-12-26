@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, constants, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync } from "node:fs";
+import { appendFileSync, closeSync, constants, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Change } from "../protocol/v1.ts";
@@ -38,6 +38,8 @@ export function collieFolder() {
       }
       return lines;
     },
+    /** The terminal it was begun in, as an Ovis before this one wrote it down. */
+    ranIn: (pane: string): void => writeFileSync(join(folder, "session.json"), JSON.stringify({ pane })),
     /** The program ends, and one begins anew. */
     ends, begins,
     clear: (): void => { ends(); rmSync(all, { recursive: true, force: true }); },
