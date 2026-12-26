@@ -112,7 +112,7 @@ async function oldLines(page: Page, pc: ScriptedPc) {
   return { all, now, print, draw, taken };
 }
 /** A phone's keyboard takes the lower part of what shows. */
-const keyboard = (page: Page, up: boolean): Promise<void> => page.evaluate((up) => {
+export const keyboard = (page: Page, up: boolean): Promise<void> => page.evaluate((up) => {
   Object.defineProperty(visualViewport, "height", { configurable: true, get: () => innerHeight - (up ? 300 : 0) });
   visualViewport!.dispatchEvent(new Event("resize"));
 }, up);

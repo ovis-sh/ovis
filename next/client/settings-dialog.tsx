@@ -1,11 +1,10 @@
 import { Drawer } from "@base-ui/react/drawer";
 import { useEffect, useRef } from "react";
-import { closeSettings, drawn, opener } from "./go.ts";
+import { closeSettings, drawn, openedFrom } from "./go.ts";
 import { Held } from "./held.tsx";
 import type { ScreenProps } from "./main.tsx";
 import { SettingsView, useNarrow } from "./settings-screen.tsx";
 import { EASE, isPulled, useSideFree } from "./sheet.tsx";
-import { HOME } from "./way.ts";
 import { t } from "./words.ts";
 import type { SettingsWords } from "./words/settings/en.ts";
 
@@ -19,8 +18,8 @@ export function SettingsDialog({ open, w, ...props }: ScreenProps & { open: bool
   // a link that led to another page may be gone with the list it stood in
   useEffect(() => { if (open && document.activeElement === document.body) popup.current?.focus(); }, [open, page]);
   useSideFree(open && narrow);
-  /** Back on what opened them, but for who went on to something else. Safari leaves the keyboard on the page when a link is pressed. */
-  const back = (): HTMLElement | false => drawn() === last.current.over && (opener instanceof HTMLElement && opener.isConnected && opener !== document.body ? opener : document.querySelector<HTMLElement>(`a[href="${HOME}/settings"]`)) || false;
+  /** Back on what opened them, but for who went on to something else. */
+  const back = (): HTMLElement | false => (drawn() === last.current.over && openedFrom()) || false;
   return (
     <Drawer.Root swipeDirection="down" open={open} onOpenChange={(now) => { if (!now) closeSettings(); }}>
       <Drawer.Portal>
