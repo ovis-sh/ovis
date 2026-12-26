@@ -19,18 +19,18 @@ let store = opened();
 
 /**
  * Safari freezes a page that is left as it stands, with what it has open in the store, and no page after it could read or
- * write. So what is open then is given up and asked again once somebody comes back, and nothing is begun that would wait for an answer.
+ * write. So what waits for an answer then is given up and asked again once somebody comes back, and none of it is begun.
  */
 const going = new Set<IDBTransaction>();
 let here: Promise<void> | null = null, comeBack = (): void => {};
 globalThis.addEventListener?.("pagehide", (event) => {
   if (!(event as PageTransitionEvent).persisted) return;
   here ??= new Promise((resolve) => { comeBack = resolve; });
-  for (const all of [...going]) { going.delete(all); try { all.abort(); } catch { /* it has its commit, and is done without the page */ } }
+  for (const all of going) try { all.abort(); going.delete(all); } catch { /* it has its commit, and is done without the page */ }
 });
 globalThis.addEventListener?.("pageshow", () => { here = null; comeBack(); });
 
-/** One thing after the other, also where several windows ask. undefined where the browser keeps nothing. `isWhole`: it asks for nothing and commits, so a page that is left can still do it. */
+/** One thing after the other, also where several windows ask. undefined where the browser keeps nothing. `isWhole`: it asks for nothing and commits, so a page that is left can still do it, and it is never given up: done later, it would go over what another tab wrote since. */
 export async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStore) => Pick<IDBRequest<T>, "result">, isWhole = false): Promise<T | undefined> {
   if (!isWhole) await here;
   const had = store, open = await had;
@@ -41,11 +41,11 @@ export async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStor
     all = (await store)?.transaction("kept", mode);
   }
   if (!all) return undefined;
-  going.add(all);
+  if (!isWhole) going.add(all);
   return new Promise((resolve) => {
     const asked = ask(all.objectStore("kept"));
     all.oncomplete = () => { going.delete(all); resolve(asked.result); };
-    all.onabort = () => { if (going.delete(all)) { console.warn(all.error); resolve(undefined); } else resolve(run(mode, ask, isWhole)); };
+    all.onabort = () => { if (isWhole || going.delete(all)) { console.warn(all.error); resolve(undefined); } else resolve(run(mode, ask)); };
   });
 }
 

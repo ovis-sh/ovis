@@ -9362,6 +9362,42 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(has);
   } },
 
+  "what somebody wrote as they left the page is kept where a browser knows no commit, and never goes over what another tab wrote since": { async walk({ page, open }) {
+    // Safari 14. And what the store says to a page that was left reaches it only once somebody is back
+    await page.addInitScript(`{
+      delete IDBTransaction.prototype.commit;
+      let left = false;
+      const waiting = [];
+      addEventListener("pagehide", () => { left = true; }, true);
+      addEventListener("pageshow", () => { left = false; for (const say of waiting.splice(0)) say(); });
+      for (const what of ["complete", "abort"]) Object.defineProperty(IDBTransaction.prototype, "on" + what, { set(then) { this.addEventListener(what, (event) => { if (left) waiting.push(() => then.call(this, event)); else then.call(this, event); }); } });
+    }`);
+    const at = "/next/pane/pay/changes", field = (tab: Page): Locator => tab.getByRole("textbox", { name: "Note" });
+    await open(at);
+    await page.getByRole("button", { name: "payments.ts" }).tap();
+    await page.locator('[data-s="+"]').first().tap();
+    await page.getByRole("button", { name: "Add a note" }).tap();
+    await field(page).fill("one");
+    await holds(page, "note:|pay", "one");
+    const other = await page.context().newPage();
+    await other.goto(new URL(at, page.url()).href);
+    await until(async () => await field(other).inputValue() === "one");
+    // the last letters and the leaving, with no task between
+    await field(page).evaluate(async (box: HTMLTextAreaElement) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "one, two");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      for (let i = 0; i < 50; i += 1) await Promise.resolve();
+      dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    });
+    await holds(other, "note:|pay", "one, two");
+    await field(other).fill("three");
+    await holds(other, "note:|pay", "three");
+    await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+    await holds(page, "note:|pay", "three");
+    await until(async () => await field(page).inputValue() === "three");
+    equal(await field(other).inputValue(), "three");
+  } },
+
   "a chat left further up keeps its place over a reload though another tab kept its end meanwhile": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
