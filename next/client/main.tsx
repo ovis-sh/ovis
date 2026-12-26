@@ -229,12 +229,15 @@ function followKeyboard(): void {
   const view = window.visualViewport;
   if (!view) return;
   let free = view.height;
+  /** How high the page was at the most, by its width. */
+  const most = new Map<number, number>();
   const fit = (): void => {
     if (view.scale > 1.01) return;
-    const { style, clientHeight } = document.documentElement;
+    const { style, clientWidth, clientHeight } = document.documentElement, whole = Math.max(clientHeight, most.get(clientWidth) ?? 0), writes = document.activeElement?.matches("input, textarea, [contenteditable]") === true;
+    most.set(clientWidth, whole);
     style.setProperty("--height", `${view.height}px`);
-    // the app of an iPhone's home screen says that the bar at the lower edge takes its room under the keyboard too
-    if (clientHeight - view.height > KEYBOARD_PX) style.setProperty("--foot", "0px"); else style.removeProperty("--foot");
+    // an iPhone says that the bar at the lower edge takes its room under the keyboard too. In the app of its home screen the page itself gets lower with what is seen of it, as a window does that somebody makes smaller
+    if (clientHeight - view.height > KEYBOARD_PX || (writes && whole - view.height > KEYBOARD_PX)) style.setProperty("--foot", "0px"); else style.removeProperty("--foot");
     if (view.offsetTop > 0) window.scrollTo(0, 0);
     // that takes a field far down out of sight again, which the browser had just moved above the keyboard
     const field = document.activeElement;

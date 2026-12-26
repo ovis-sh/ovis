@@ -528,6 +528,22 @@ export const THUMB_WAYS: Ways = {
     equal(await foot(), "0px");
     await keyboard(page, false);
     equal(await foot(), "34px");
+    // in the app of the home screen the page gets lower with what is seen of it
+    const lower = (by: number): Promise<void> => page.evaluate((by) => {
+      Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, get: () => innerHeight - by });
+      Object.defineProperty(visualViewport, "height", { configurable: true, get: () => innerHeight - by });
+      visualViewport!.dispatchEvent(new Event("resize"));
+    }, by);
+    const field = page.locator(".composer textarea");
+    await field.focus();
+    await lower(396);
+    equal(await foot(), "0px");
+    await lower(0);
+    equal(await foot(), "34px");
+    // and a window that is made lower while nobody writes has no keyboard over it
+    await field.evaluate((field) => { (field as unknown as { blur(): void }).blur(); });
+    await lower(300);
+    equal(await foot(), "34px");
   } },
 
   "a finger that reads back in a chat, or taps on it, puts the phone's keyboard away, and what was written stays": { async walk({ page, pc, open }) {
