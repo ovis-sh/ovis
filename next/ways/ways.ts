@@ -7238,17 +7238,6 @@ export const WAYS: Ways = {
     equal(await row("brave-valley").count(), 0);
     const working = row("checkout-api").getByRole("img", { name: "Working" });
     await see(working);
-    // bright and dim, and all of them in one breath
-    const shades = (): Promise<string[]> => page.getByRole("img", { name: "Working" }).evaluateAll((signs) => [...new Set(signs.map((sign) => sign.hasAttribute("data-out") ? "dim" : "bright"))]);
-    for (const shade of ["dim", "bright", "dim"]) await until(async () => (await shades()).join() === shade);
-    const colour = (): Promise<string> => working.evaluate((sign) => getComputedStyle(sign).backgroundColor);
-    const bright = await colour();
-    await until(async () => await colour() !== bright);
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await until(async () => (await shades()).join() === "bright");
-    const still = await colour();
-    await until(async () => (await shades()).join() === "dim");
-    equal(await colour(), still);
     pc.change("count", { status: "blocked" });
     await see(row("checkout-api").getByRole("img", { name: "Question" }));
   } },
@@ -7273,7 +7262,69 @@ export const WAYS: Ways = {
     await gone(foot.getByText(/needs? you/));
   } },
 
-  "however many agents work, the browser has no more layers to put together for each frame": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+  "the ring of an agent at work turns, all of them as one and in the colour of the theme, that of one with only a command left is whole and stands, and where less is to move the first stands too, and is told from it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", '{"theme":"dark","darkTheme":"codex"}'); });
+    await open("/next/");
+    const list = page.locator(".list"), background = list.getByRole("img", { name: "Background" }), working = list.getByRole("img", { name: "Working" });
+    /** Of each sign that nothing lies over, which of its pixels are rather of the theme's colour for it than of the ground, and how far the nearest is from that. */
+    const looks = async (signs: Locator): Promise<{ shape: string; off: number }[]> => {
+      const places = () => signs.evaluateAll((all) => all.flatMap((sign) => { const { x, y, width, height } = sign.getBoundingClientRect(); return document.elementFromPoint(x + width / 2, y + height / 2) === sign ? [{ x, y, width, height }] : []; }));
+      let boxes = await places(), png = "";
+      // a row may just go to another place
+      await until(async () => { const had = JSON.stringify(boxes); png = (await page.screenshot()).toString("base64"); boxes = await places(); return JSON.stringify(boxes) === had; });
+      return page.evaluate(async ({ png, boxes }) => {
+        const image = new Image(), canvas = document.createElement("canvas"), ink = canvas.getContext("2d", { willReadFrequently: true })!;
+        image.src = `data:image/png;base64,${png}`;
+        await image.decode();
+        [canvas.width, canvas.height] = [image.width, image.height];
+        ink.drawImage(image, 0, 0);
+        const own = /^#(..)(..)(..)$/.exec(getComputedStyle(document.documentElement).getPropertyValue("--working").trim())!.slice(1).map((part) => parseInt(part, 16));
+        return boxes.map(({ x, y, width, height }) => {
+          const { data } = ink.getImageData(Math.round(x), Math.round(y), Math.round(width), Math.round(height)), pixels = Array.from({ length: data.length / 4 }, (_, i) => [...data.slice(4 * i, 4 * i + 3)]);
+          const off = (one: number[], other: number[]): number => Math.max(...one.map((part, i) => Math.abs(part - other[i]!)));
+          return { shape: pixels.map((one) => off(one, own) < off(one, pixels[0]!) ? "#" : ".").join(""), off: Math.min(...pixels.map((one) => off(one, own))) };
+        });
+      }, { png, boxes });
+    };
+    /** What they look like in more than a turn: at no even distance, which could meet the same step each time. */
+    const pictures = async (signs: Locator): Promise<Set<string>> => {
+      const seen = new Set<string>();
+      for (let i = 0; i < 8; i += 1) {
+        const now = await looks(signs);
+        ok(now.length > 0 && now.every(({ off }) => off < 30), `not all in the colour of the theme: ${now.map(({ off }) => off).join()}`);
+        equal(new Set(now.map(({ shape }) => shape)).size, 1, `not as one: ${now.map(({ shape }) => shape).join(" ")}`);
+        seen.add(now[0]!.shape);
+        await Bun.sleep(30 + 17 * i);
+      }
+      return seen;
+    };
+    /** The rows have their places, and the theme is there. */
+    const settled = (many: number): Promise<void> => until(async () => { const now = await looks(working); return now.length >= many && now.every(({ off }) => off < 30); });
+    await settled(2);
+    ok((await pictures(working)).size > 2);
+    // one that comes later falls in
+    const had = (await looks(working)).length;
+    pc.change("count", { status: "working" });
+    await settled(had + 1);
+    ok((await pictures(working)).size > 2);
+    pc.put({ ...pc.entities.get("pc") as Pc, settings: { theme: "light", lightTheme: "catppuccin" } });
+    await see(page.locator('html[data-palette="catppuccin"]'));
+    await settled(had + 1);
+    ok((await pictures(working)).size > 2);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    let stands = new Set<string>();
+    await until(async () => (stands = await pictures(working)).size === 1);
+    for (const id of ["pay", "export", "count"]) pc.change(id, { status: "working", background: true });
+    await until(async () => await background.count() > 2);
+    const whole = await pictures(background);
+    equal(whole.size, 1);
+    ok(![...whole].some((one) => stands.has(one)));
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    deepEqual(await pictures(background), whole);
+  } },
+
+  "however many agents work, the browser has no more layers to put together for each frame, and the page nothing to do for their signs": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");
     const cdp = await page.context().newCDPSession(page), working = page.getByRole("img", { name: "Working" });
@@ -7291,10 +7342,17 @@ export const WAYS: Ways = {
     const quiet = layers;
     all("working");
     await until(async () => await working.count() >= before + ids.length);
-    // over one whole breath; rows that change their places have one each until they are there
+    // over two whole turns; rows that change their places have one each until they are there
     let least = Infinity;
     for (let i = 0; i < 10; i += 1) { await Bun.sleep(200); least = Math.min(least, layers); }
     ok(least <= quiet + 2, `${least} layers, and ${quiet} while they rested`);
+    // nobody asks for a picture of the page here, which is work too
+    await cdp.send("LayerTree.disable");
+    await cdp.send("Performance.enable");
+    const styled = async (): Promise<number> => (await cdp.send("Performance.getMetrics")).metrics.find(({ name }) => name === "RecalcStyleCount")!.value, had = await styled();
+    await Bun.sleep(1_800);
+    const times = await styled() - had;
+    ok(times <= 4, `the page was styled ${times} times in two turns`);
   } },
 
   "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pc, pcs, open }) {
