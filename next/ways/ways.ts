@@ -1898,6 +1898,7 @@ export const WAYS: Ways = {
     await gone(press);
     // others wait too, one from another device before the last of this one
     await write(page, "And the linter");
+    await until(() => pc.typed.length === 2);
     pc.queue("pay", ["Run the tests too", "Look at the log", "And the linter"], true);
     await says("Claude has not read 3 messages yet");
     const said = await block.innerText(), at = ["Run the tests too", "Look at the log", "And the linter", "Claude has not read 3 messages yet", "Read now"].map((words) => said.indexOf(words));
@@ -1923,8 +1924,10 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay gets Run the tests too", "pay gets And the linter"]);
     // one press is one, however long it takes and whatever comes meanwhile
     pc.delayMs = 2_000;
+    pc.came.length = 0;
     await press.tap();
-    await until(async () => await press.getAttribute("aria-disabled") === "true");
+    // only a press that has come there takes that long
+    await until(() => pc.came.includes("/v1/panes/pay/now"));
     pc.delayMs = 0;
     pc.queue("pay", ["Run the tests too", "Look at the log", "And the linter"]);
     await says("Claude has not read 3 messages yet");
@@ -9242,13 +9245,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await first.fill("x".repeat(20_001));
     await see(page.getByText(/a message has 20,000 characters at most/));
     equal(await start.isDisabled(), true);
+    /** Presses Start, and is back once that has come to the PC, which takes three seconds for it. */
+    const starts = async (): Promise<void> => {
+      pc.delayMs = 3_000;
+      pc.came.length = 0;
+      await start.tap();
+      await see(page.getByText("Starting…"));
+      await until(() => pc.came.includes("/v1/layout"));
+      pc.delayMs = 0;
+    };
     // whoever comes back while it starts, and writes only a name, finds the message again where it was refused
     await first.fill("And the footer");
-    pc.delayMs = 3_000;
     pc.refuses = "No";
-    await start.tap();
-    await see(page.getByText("Starting…"));
-    pc.delayMs = 0;
+    await starts();
     await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
     await until(() => page.url().endsWith("/next/pane/count"));
     await page.goBack();
@@ -9263,12 +9272,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const folder = page.getByRole("textbox", { name: "Folder", exact: true });
     await folder.fill("/home/me/notes");
     await first.fill("And the logout");
-    pc.delayMs = 3_000;
-    await start.tap();
-    await see(page.getByText("Starting…"));
+    await starts();
     const withFirst = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
     ok(withFirst.includes("going:") && withFirst.includes("/home/me/notes") && withFirst.includes("And the logout") && !withFirst.includes("footer"), withFirst);
-    pc.delayMs = 0;
     await open("/next/new");
     await see(page.getByText(/It may have started all the same/));
     deepEqual([await folder.inputValue(), await name.inputValue(), await first.inputValue()], ["/home/me/notes", "", "And the logout"]);
@@ -9281,12 +9287,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // without a first message, a changed folder still stays with the warning while the name does not leak
     await first.fill("");
     await name.fill("Diary");
-    pc.delayMs = 3_000;
-    await start.tap();
-    await see(page.getByText("Starting…"));
+    await starts();
     const onlyFolder = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
     ok(onlyFolder.includes("going:") && onlyFolder.includes("/home/me/notes") && !onlyFolder.includes("Diary"), onlyFolder);
-    pc.delayMs = 0;
     await open("/next/new");
     await see(page.getByText(/It may have started all the same/));
     deepEqual([await folder.inputValue(), await name.inputValue()], ["/home/me/notes", ""]);
