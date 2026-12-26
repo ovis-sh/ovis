@@ -303,6 +303,8 @@ runs("closes to it where keys and passwords lie and all that is Ovis's, and work
   expect(permissions.ask.filter((rule) => rule.startsWith("Read"))).toEqual([]);
   for (const place of ["~/.ssh/**", "~/.aws/**", "~/.claude*/**", "~/.codex*/**", "//**/.env", "//**/.env.*", "//**/*.key", "//**/devices.json", "//proc/**", `/${ovis}/**`, `/${program.folder}/**`]) expect(permissions.deny).toContain(`Read(${place})`);
   expect(channel.home.startsWith(`${ovis}/`)).toBe(false);
+  // what it remembers it is shown in every conversation, and nothing closes that to it
+  expect(readFileSync(join(program.home, "AGENTS.md"), "utf8")).toMatch(/MEMORY\.md.*never a password, a key or a token/);
 });
 
 runs("lets no message past a question that came up while it waited, and nothing at all once whoever wants it may not any more", async () => {
