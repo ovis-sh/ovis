@@ -445,6 +445,15 @@ function clearLock(profile: string, pid: number): void {
   try { rmdirSync(folder); } catch { /* it stays */ }
 }
 
+/**
+ * What the browser is started with. Chrome on Linux takes files by the locale that it runs in: in one without UTF-8, as a service
+ * has that was told none, it leaves out each whose name is not all ASCII, and says nothing of it.
+ */
+function surroundings(): NodeJS.ProcessEnv {
+  const { LC_ALL, LC_CTYPE, LANG } = process.env;
+  return process.platform !== "linux" || /utf-?8/i.test(LC_ALL || LC_CTYPE || LANG || "") ? process.env : { ...process.env, LC_ALL: "", LC_CTYPE: "C.UTF-8" };
+}
+
 async function startBrowser(profile: string): Promise<Running> {
   const chrome = findChrome();
   if (chrome === null) throw new Error("no Chrome, Chromium, Edge or Brave found (set OVIS_CHROME_PATH)");
@@ -466,7 +475,7 @@ async function startBrowser(profile: string): Promise<Running> {
     ...(process.env["OVIS_BROWSER_NO_SANDBOX"] === "1" ? ["--no-sandbox"] : []),
     "about:blank",
   ];
-  const child: ChildProcess = spawn(chrome, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
+  const child: ChildProcess = spawn(chrome, args, { env: surroundings(), stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
   // a process that could not be started reports `error` and may never report `exit`
   let failed: (Error & { code?: string }) | undefined;
   let code: number | null | undefined;

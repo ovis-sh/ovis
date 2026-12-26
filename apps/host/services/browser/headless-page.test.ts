@@ -73,6 +73,7 @@ const how = process.env.OVIS_FAKE_BROWSER;
 const note = (line) => appendFileSync(join(dirname(profile), "heard.log"), line + "\n");
 const links = ["SingletonLock", "SingletonSocket", "SingletonCookie"];
 note("args " + JSON.stringify(process.argv.slice(2)));
+note("locale " + ["LC_ALL", "LC_CTYPE", "LANG"].flatMap((name) => process.env[name] ? [name + "=" + process.env[name]] : []).join(" "));
 note("found " + JSON.stringify({ profile: readdirSync(profile).filter((name) => links.includes(name)), temp: readdirSync(process.env.TMPDIR) }));
 if (how === "no-sandbox") { process.stderr.write("[1:1:FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox!\n"); process.exit(1); }
 if (how === "leaves") process.exit(0);
@@ -360,6 +361,14 @@ it.skipIf(process.platform === "win32")("closes the browser over its pipe, with 
   await gone();
   expect(heard().filter((line) => line === "Browser.close" || line === "SIGTERM")).toEqual(["Browser.close", "Browser.close"]);
   expect(left()).toEqual({ profile: [], temp: [] });
+}));
+
+it.skipIf(process.platform !== "linux")("has the browser take files whatever their names, also where Ovis runs in a locale without UTF-8", () => withFakeBrowser("", async ({ browser, heard }) => {
+  for (const env of [{}, { LC_ALL: "C", LANG: "ko_KR.UTF-8" }, { LANG: "ko_KR.eucKR" }, { LANG: "ko_KR.UTF-8" }, { LC_ALL: "en_GB.utf8", LC_CTYPE: "C" }])
+    await withEnv({ LC_ALL: undefined, LC_CTYPE: undefined, LANG: undefined, ...env }, async () => { (await browser.openPage(EVENTS)).close(); });
+  expect(heard().filter((line) => line.startsWith("locale "))).toEqual([
+    "locale LC_CTYPE=C.UTF-8", "locale LC_CTYPE=C.UTF-8 LANG=ko_KR.UTF-8", "locale LC_CTYPE=C.UTF-8 LANG=ko_KR.eucKR", "locale LANG=ko_KR.UTF-8", "locale LC_ALL=en_GB.utf8 LC_CTYPE=C",
+  ]);
 }));
 
 it.skipIf(process.platform === "win32")("gives an agent's own connection a session of its own on the page: it hears none of the panel's frames, and the panel none of its events", () => withFakeBrowser("", async ({ browser, heard, gone }) => {
