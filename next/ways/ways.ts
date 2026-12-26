@@ -9350,6 +9350,90 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), 0);
   } },
 
+  "a page that is left holds nothing open in the store, or Safari freezes it so and every page after it waits, and keeps what it began once somebody comes back": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
+    await page.addInitScript(`{
+      const { transaction } = IDBDatabase.prototype, { commit, abort } = IDBTransaction.prototype;
+      globalThis.going = new Set();
+      IDBDatabase.prototype.transaction = function (...asked) {
+        const all = transaction.apply(this, asked);
+        going.add(all);
+        all.addEventListener("complete", () => going.delete(all));
+        return all;
+      };
+      IDBTransaction.prototype.commit = function () { going.delete(this); commit.call(this); };
+      IDBTransaction.prototype.abort = function () { abort.call(this); going.delete(this); };
+    }`);
+    await open();
+    const log = page.getByRole("log"), has = (): Promise<boolean> => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get("chat:|pay|left");
+        got.onsuccess = () => { db.close(); done(got.result !== undefined); };
+      };
+    }));
+    await see(log.getByText(/^Turn 59\./));
+    await log.evaluate((el) => { el.scrollBy(0, -1_000); });
+    await until(has);
+    await until(() => page.evaluate<boolean>("going.size === 0"));
+    // it goes out of sight and is left before the store has answered: no task runs between, as in a page that is frozen
+    const [before, after] = await page.evaluate<[number, number]>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = async ({ target }) => {
+      const all = target.result.transaction("kept", "readwrite");
+      all.objectStore("kept").delete("chat:|pay|left");
+      all.commit();
+      const turn = async () => { for (let i = 0; i < 50; i += 1) await null; };
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await turn();
+      const before = going.size;
+      dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      await turn();
+      done([before, going.size]);
+    }; })`);
+    ok(before > 0);
+    equal(after, 0);
+    equal(await has(), false);
+    await page.evaluate(`delete document.hidden; dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))`);
+    await until(has);
+  } },
+
+  "what somebody wrote as they left the page is kept where a browser knows no commit, and never goes over what another tab wrote since": { async walk({ page, open }) {
+    // Safari 14. And what the store says to a page that was left reaches it only once somebody is back
+    await page.addInitScript(`{
+      delete IDBTransaction.prototype.commit;
+      let left = false;
+      const waiting = [];
+      addEventListener("pagehide", () => { left = true; }, true);
+      addEventListener("pageshow", () => { left = false; for (const say of waiting.splice(0)) say(); });
+      for (const what of ["complete", "abort"]) Object.defineProperty(IDBTransaction.prototype, "on" + what, { set(then) { this.addEventListener(what, (event) => { if (left) waiting.push(() => then.call(this, event)); else then.call(this, event); }); } });
+    }`);
+    const at = "/next/pane/pay/changes", field = (tab: Page): Locator => tab.getByRole("textbox", { name: "Note" });
+    await open(at);
+    await page.getByRole("button", { name: "payments.ts" }).tap();
+    await page.locator('[data-s="+"]').first().tap();
+    await page.getByRole("button", { name: "Add a note" }).tap();
+    await field(page).fill("one");
+    await holds(page, "note:|pay", "one");
+    const other = await page.context().newPage();
+    await other.goto(new URL(at, page.url()).href);
+    await until(async () => await field(other).inputValue() === "one");
+    // the last letters and the leaving, with no task between
+    await field(page).evaluate(async (box: HTMLTextAreaElement) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "one, two");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      for (let i = 0; i < 50; i += 1) await Promise.resolve();
+      dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    });
+    await holds(other, "note:|pay", "one, two");
+    await field(other).fill("three");
+    await holds(other, "note:|pay", "three");
+    await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+    await holds(page, "note:|pay", "three");
+    await until(async () => await field(page).inputValue() === "three");
+    equal(await field(other).inputValue(), "three");
+  } },
+
   "a chat left further up keeps its place over a reload though another tab kept its end meanwhile": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
