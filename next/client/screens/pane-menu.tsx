@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowLeftRight, ArrowRight, ArrowRightToLine, Bot, Copy, CopyX, Eraser, ExternalLink, Maximize2, Minimize2, Pencil, Pin, PinOff, SquareTerminal, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Pane, Tab, Workspace } from "../../protocol/v1.ts";
 import { AskedMenu, type Subject, useAsked } from "../asked.tsx";
@@ -73,6 +73,9 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
   };
   // what is closed is what was asked about, as far as it is still there and nobody has pinned it since
   const going = ending ? tabs.filter((tab) => ending.tabs.includes(tab.id) && !isPinned(pc, tab)) : [], agents = going.filter(({ shape }) => panesIn(shape).some((id) => paneOf(pc, id)?.agent)).length;
+  // where nothing is left of it, the question does not come back with a tab that is pinned no more
+  const over = ending !== null && going.length === 0;
+  useEffect(() => { if (over) end(null); }, [over]);
   const closeAll = async (stays: Tab): Promise<void> => {
     end(null);
     if (going.some(({ shape }) => panesIn(shape).includes(shown.id))) go(linkTo(pc, lastOf(pc.address, panesIn(stays.shape))!), true);
