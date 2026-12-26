@@ -5536,6 +5536,28 @@ export const WAYS: Ways = {
     ok(Math.abs(still - mine) <= 2, `${mine}, and after the other window ${still}`);
   } },
 
+  "on a phone the tabs are not measured, nor an open menu looked for, for the news of another pane": { async walk({ page, pc, open }) {
+    await page.addInitScript(`{ globalThis.looks = 0; const { getBoundingClientRect } = Element.prototype, { querySelector } = Document.prototype;
+      Element.prototype.getBoundingClientRect = function () { if (this.querySelector(":scope > [data-tab]")) looks += 1; return getBoundingClientRect.call(this); };
+      Document.prototype.querySelector = function (what) { if (what.includes("aria-expanded=true")) looks += 1; return querySelector.call(this, what); }; }`);
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await see(box(page));
+    const looks = (): Promise<number> => page.evaluate<number>("looks"), told = async (title: string): Promise<void> => {
+      pc.change("retry", { title });
+      await until(() => page.evaluate<boolean>(`document.querySelector(".list")?.textContent?.length > 0`));
+      await page.waitForTimeout(100);
+    };
+    // the parts that come after the first picture draw the tabs, too
+    let before = -1, same = 0;
+    await until(async () => { await told(`Early ${same}`); const now = await looks(); same = now === before ? same + 1 : 0; before = now; return same >= 4; });
+    // what the page shows of its own pane tells that the news has come through
+    for (let i = 0; i < 5; i++) await told(`News ${i}`);
+    pc.change("pay", { title: "Its own news" });
+    await see(page.getByText("Its own news").first());
+    equal(await looks(), before);
+  } },
+
   "a chat is not drawn anew for what the PC tells of another pane, but for what it tells of its own": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
     // it asks what is marked each time that it is drawn
     await page.addInitScript(`{ const real = getSelection; globalThis.drawn = 0; globalThis.getSelection = () => { drawn += 1; return real.call(globalThis); }; }`);
