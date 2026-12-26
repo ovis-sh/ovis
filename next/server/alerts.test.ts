@@ -403,6 +403,14 @@ it("calls for a page that an agent handed over, with the way there on a computer
   put(pane("blocked", { since: 1, handed: { at: 1, reason: "Sign in" } }));
   await pass(12);
   expect(computer.at(-1)).toMatchObject({ text: "“Sign in”", page: true });
+  // its turn ended meanwhile: one that goes on once it has the page back tells nothing of that, and one that does not is told of as any that finished
+  for (const goesOn of [true, false]) {
+    put(pane("done", { since: 2 }));
+    await pass(5);
+    if (goesOn) put(pane("working"));
+    await pass(6);
+    expect(off.map(({ kind }) => kind)).toEqual(goesOn ? [] : ["call"]);
+  }
 });
 
 it("calls for a question of a newer PC that is made otherwise, with no buttons, and for all else there", async () => {
