@@ -1,13 +1,13 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { pickSharedSettings, preferencesConflict, projectNextSettings, UPDATE_HEADER } from "../protocol/preferences.ts";
-import type { AgentCatalogResponse, AgentModelsResponse, AgentSkillsChange, AgentSkillsResponse, IntegrationsResponse, RuntimeHealth, RuntimeName, StatuslineState } from "../protocol/settings-agents.ts";
+import { statuslineRefusal, type AgentCatalogResponse, type AgentModelsResponse, type AgentSkillsChange, type AgentSkillsResponse, type IntegrationsResponse, type RuntimeHealth, type RuntimeName, type StatuslineState } from "../protocol/settings-agents.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
 import { Again, type Agents, type AgentUpdate, type AgentUpdates, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, isSaid, keyOf, Late, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, RunAgentUpdate, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
-import { createDevicesState, handleDevicesApi } from "./server-devices.ts";
+import { accessOf, createDevicesState, handleDevicesApi } from "./server-devices.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
   if ("pane" in shape) return shape.pane === pane ? null : shape;
@@ -102,7 +102,7 @@ export class ScriptedPc {
   skills: AgentSkillsResponse = { app_version: "0.5.19", removed: false, outdated: false, skills: [] };
   skillsFail = false;
   readonly skillsActions: AgentSkillsChange["action"][] = [];
-  readonly agentModels = new Map<string, AgentModelsResponse | "not_installed" | "signed_out">();
+  readonly agentModels = new Map<string, AgentModelsResponse | "not_installed" | "signed_out" | "fails">();
   statusline: StatuslineState = { supported: false, installed: false };
   statuslineFail = false;
   runtimeHealth: RuntimeHealth | null = null;
@@ -777,24 +777,25 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
           const found = target.agentModels.get(agent);
           if (!found) return Response.json({ error: { code: "no_model_list", message: "This agent has no model list available." } }, { status: 404 });
           if (found === "not_installed") return Response.json({ error: { code: "agent_not_installed", message: "This agent is not installed on this PC." } }, { status: 404 });
+          if (found === "fails") return Response.json({ error: { code: "failed", message: "the agent did not answer" } }, { status: 503 });
           if (found === "signed_out") return Response.json({ error: { code: "agent_signed_out", message: "This agent asks for a sign-in before it lists its models." } }, { status: 404 });
           return Response.json(found satisfies AgentModelsResponse);
         }
         if (apiPath === "/api/usage/statusline") {
           if (request.method === "GET") return Response.json(target.statusline satisfies StatuslineState);
           if (target.watch) { target.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+          const body: unknown = await request.json().catch(() => null), refusal = statuslineRefusal(request.method, body);
+          if (refusal) return Response.json({ error: { code: refusal.code, message: refusal.message } }, { status: refusal.status });
           if (target.statuslineFail) return Response.json({ error: { code: "statusline_failed", message: "Could not change Claude's status line" } }, { status: 409 });
-          const body = await request.json().catch(() => null) as { enabled?: unknown } | null;
-          if (typeof body?.enabled !== "boolean") return Response.json({ error: { code: "invalid_enabled", message: "send boolean enabled" } }, { status: 400 });
-          target.statusline = { ...target.statusline, installed: body.enabled };
+          target.statusline = { ...target.statusline, installed: (body as { enabled: boolean }).enabled };
           return Response.json(target.statusline satisfies StatuslineState);
         }
         if (apiPath === "/api/health") {
           const pcEntity = target.entities.get("pc") as Pc | undefined, rt = (pcEntity?.runtime === "herdr-core" ? "herdr-core" : "herdr") as RuntimeName;
           const health: RuntimeHealth = target.runtimeHealth ?? { runtime: rt, herdr: { version: pcEntity?.version ?? "0.9.3", ...(rt === "herdr-core" ? { runtime: "herdr-core" as const } : {}) } };
-          // as apps/host/routes/health-routes.ts: a watching device is never told herdr_runtime or herdr_core
-          const body = target.watch ? { ok: true, runtime: health.runtime, herdr: health.herdr } : { ok: true, ...health };
-          return Response.json(body);
+          // as apps/host/routes/health-routes.ts: only an owner who drives the PC is told herdr_runtime and herdr_core, and nobody who asks for less
+          const { owner, told } = accessOf(target), bridge = searchParams.get("scope") === "bridge";
+          return Response.json({ ...told, runtime: health.runtime, ...!bridge && { herdr: health.herdr }, ...!bridge && owner && { herdr_core: health.herdr_core, herdr_runtime: health.herdr_runtime } }, { headers: { "cache-control": "no-store" } });
         }
         if (apiPath === "/api/runtime") {
           if (request.headers.get(UPDATE_HEADER) !== "1") return Response.json({ error: { code: "forbidden", message: "a runtime switch must come from this app's own page" } }, { status: 403 });

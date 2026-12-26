@@ -13,7 +13,7 @@ export const agentsWords = {
     noResume: (agent: string) => `herdr has no session resume for ${agent}.`, copyFor: (name: string) => `Copy the command for ${name}`,
     pathProblem: "An agent your shell's startup file (.zshrc) puts on PATH may be missing here: Ovis could not read that PATH. Check again reads it once more.",
     catalogFailed: "Could not read this PC's agents.", integrationsFailed: "Could not read agent integrations.",
-    noneYet: "None on this PC yet.", installsUnknown: "Ovis cannot tell which agents this PC has. Install them from a terminal on it.",
+    noneYet: "None on this PC yet.", notLooked: "Ovis has not looked for agents on this PC yet. It does so once a device that controls the PC opens this page.", installsUnknown: "Ovis cannot tell which agents this PC has. Install them from a terminal on it.",
     minVersion: (v: string) => `Ovis needs ${v} or later.`, geminiKey: "Using a Gemini API key", notSignedIn: "Not signed in", signedIn: "Signed in",
     signedInAccount: (a: string) => `Signed in · ${a}`, signedInCount: (n: number) => `Signed in · ${n} accounts`,
     needsAttention: "Its account needs attention", someNeedAttention: (total: number, probs: number) => `${total} accounts · ${probs} need attention`,

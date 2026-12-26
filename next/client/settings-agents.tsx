@@ -24,7 +24,11 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const apiPath = (pc: PcView, sub: string): string => pc.address === "" ? `/api/${sub}` : pc.address.startsWith("/pc/") ? `/api/machines/${pc.address.slice("/pc/".length)}/${sub}` : `${pc.address}/api/${sub}`;
 const agentRuns = (a: AgentCatalogRow): boolean => a.state.installed === true && a.state.version_error !== "failed" && a.state.version_error !== "timeout";
 const barePc = (id: string): string => id.replace(/^(?:account|shell-pc)-(?=[0-9a-f]{32}$)/, "");
-const REQ_MS = 15_000, PROBE_MS = 20_000, modelCache = new Map<string, AgentModelsResponse | "not_installed" | "signed_out" | null>();
+/** What a PC says of the models of an agent; null where it has no list of them. */
+type Probe = AgentModelsResponse | "not_installed" | "signed_out" | null;
+/** A list holds for a while, and what somebody may just have mended not for long. That a PC did not answer is not kept at all. */
+const REQ_MS = 15_000, PROBE_MS = 20_000, LIST_MS = 600_000, NONE_MS = 30_000, modelCache = new Map<string, { res: Probe; until: number }>();
+const probed = (key: string): Probe | undefined => { const kept = modelCache.get(key); return kept && Date.now() < kept.until ? kept.res : undefined; };
 
 const AgentRow = ({ id, name, label = name, note, wide, children }: { id: string; name: string; label?: string; note?: ReactNode; wide?: boolean; children: ReactNode }) => (
   <div className="flex min-w-0 flex-wrap items-center justify-between px-4 py-2.5 touch:py-3" style={{ columnGap: "1rem", rowGap: "0.5rem" }}>
@@ -143,7 +147,7 @@ function AgentsPage({ pcs, own, watchOnly, on, otherSettings, w }: { pcs: readon
     <Card title={pcs.length > 1 ? (target.name || w.agents.onThisPc) : w.agents.onThisPc}>
       {failed ? <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-blocked" role="alert"><span>{w.agents.catalogFailed}</span><button type="button" className={BTN} onClick={recheck}>{w.tryAgain}</button></div>
         : catalog === null ? <p className="px-4 py-3 text-xs text-dim" role="status">{w.loading}</p>
-        : installed.length === 0 ? <p className="px-4 py-3 text-xs text-dim">{catalog.agents.length > 0 && catalog.agents.every((a) => a.state.installed === null) ? w.agents.installsUnknown : w.agents.noneYet}</p>
+        : installed.length === 0 ? <p className="px-4 py-3 text-xs text-dim">{catalog.agents.length > 0 && catalog.agents.every((a) => a.state.installed === null) ? watchOnly ? w.agents.notLooked : w.agents.installsUnknown : w.agents.noneYet}</p>
         : installed.map((a) => {
           const isOpen = open.has(a.id), provider = isLocal ? a.sign_in?.provider ?? null : null, accs = provider && usageOn ? limits.filter((l) => l.agent === provider) : [];
           const probs = accs.filter((x) => x.problem !== null && x.problem !== "resting"), renewable = !watchOnly && isLocal ? accs.find((x) => x.problem === "signed_out" && x.renew) ?? null : null;
@@ -229,20 +233,25 @@ function PermissionsPage({ own, watchOnly, w }: { own: PcView; watchOnly: boolea
 
 function ModelRow({ agent, name, own, watchOnly, disabled, rawModel, rawEffort, onSave, onReset, w }: { agent: string; name: string; own: PcView; watchOnly: boolean; disabled: boolean; rawModel: string; rawEffort: string; onSave: (patch: { model?: string; effort?: string }) => void; onReset: () => void; w: AgentsSettingsWords }) {
   const cap = modelCapability(agent), cacheKey = `${own.address}|${agent}`;
-  const [probe, setProbe] = useState<AgentModelsResponse | "not_installed" | "signed_out" | null | undefined>(() => modelCache.get(cacheKey));
+  const [probe, setProbe] = useState<Probe | undefined>(() => probed(cacheKey));
   const [editing, setEditing] = useState(false), [draft, setDraft] = useState(rawModel);
   useEffect(() => { setDraft(rawModel); }, [rawModel]);
   useEffect(() => {
     if (watchOnly || own.connection !== "live" || !cap.model) return;
-    if (modelCache.has(cacheKey)) return setProbe(modelCache.get(cacheKey));
+    const known = probed(cacheKey);
+    if (known !== undefined) return setProbe(known);
     const abort = new AbortController();
     void fetch(`${apiPath(own, "agents/models")}?agent=${encodeURIComponent(agent)}`, { signal: within(PROBE_MS, abort.signal) }).then(async (r) => {
       if (r.ok) return await r.json() as AgentModelsResponse;
       const code = ((await r.json().catch(() => null)) as { error?: { code?: string } } | null)?.error?.code;
-      return code === "agent_not_installed" ? "not_installed" as const : code === "agent_signed_out" ? "signed_out" as const : null;
-    }, () => null).then((res) => { if (!abort.signal.aborted) { modelCache.set(cacheKey, res); setProbe(res); } });
+      return code === "agent_not_installed" ? "not_installed" as const : code === "agent_signed_out" ? "signed_out" as const : code === "no_model_list" ? null : undefined;
+    }).catch(() => undefined).then((res) => {
+      if (abort.signal.aborted) return;
+      if (res !== undefined) modelCache.set(cacheKey, { res, until: Date.now() + (typeof res === "object" && res !== null ? LIST_MS : NONE_MS) });
+      setProbe(res ?? null);
+    });
     return () => abort.abort();
-  }, [agent, cacheKey, cap.model, own, watchOnly]);
+  }, [agent, cacheKey, cap.model, own.connection, watchOnly]);
   const listed = probe && typeof probe === "object" ? probe.models : [], aliases = (MODEL_ALIASES[agent] ?? []).filter((a) => !listed.some((m) => m.id === a)).map((a) => ({ id: a, label: a }));
   const modelChoices: readonly { id: string; label: string; efforts?: readonly { id: string; label: string }[] }[] = [...listed, ...aliases], selected = modelChoices.find((m) => m.id === rawModel);
   const rawLevels: readonly { id: string; label: string }[] = selected?.efforts?.length ? selected.efforts : probe && typeof probe === "object" && probe.efforts.length ? probe.efforts : cap.efforts.map((id) => ({ id, label: id }));
@@ -276,8 +285,9 @@ function ModelsPage({ own, watchOnly, w }: { own: PcView; watchOnly: boolean; w:
   };
   const savePair = (id: string, patch: { model?: string; effort?: string }): void => {
     if (id === "claude" || id === "codex") { if (patch.model !== undefined) set(`${id}LaunchModel`, patch.model, own); if (patch.effort !== undefined) set(`${id}LaunchEffort`, patch.effort, own); return; }
-    const cur = readPair(id), next = { model: patch.model ?? cur.model, effort: patch.effort ?? cur.effort }, copyMap = { ...savedMap };
-    if (next.model || next.effort) copyMap[id] = next; else delete copyMap[id];
+    // whatever else stands there is a newer Ovis's
+    const next = { ...isRecord(savedMap[id]) ? savedMap[id] : {}, ...readPair(id), ...patch }, copyMap = { ...savedMap };
+    if (Object.values(next).some((value) => value !== "")) copyMap[id] = next; else delete copyMap[id];
     set("agentModels", copyMap, own);
   };
   return <>
@@ -324,7 +334,7 @@ function UsagePage({ pcs, own, watchOnly, on, otherSettings, w }: { pcs: readonl
         {(remotes.length > 0 || unknownSource) && <Row icon={Monitor} label={w.usage.readFrom} note={w.usage.readFromDesc} wide><Choice label={w.usage.readFrom} value={selectedSource} disabled={disabled} stretch options={sourceOpts} onChange={(v) => set("usageSource", v, own)} /></Row>}
         <Row icon={CalendarClock} label={w.usage.limitShown} note={w.usage.limitShownDesc} wide><Segmented label={w.usage.limitShown} value={glance} disabled={disabled} onChange={(v) => set("usageGlance", v, own)} options={[{ value: "week", label: w.usage.weekly }, { value: "session", label: w.usage.session }]} /></Row>
         <Row icon={ArrowUpDown} label={w.usage.sortAccounts} note={w.usage.sortAccountsDesc} wide><Segmented label={w.usage.sortAccounts} value={sort} disabled={disabled} onChange={(v) => set("usageSort", v, own)} options={[{ value: "manual", label: w.usage.savedOrder }, { value: "remaining", label: w.usage.mostLeft }, { value: "used", label: w.usage.mostUsed }]} /></Row>
-        {statusline?.supported && statusline.installed && <SwitchRow icon={SquareTerminal} label={w.usage.statusline} note={w.usage.statuslineDesc} checked={statusline.installed} disabled={disabled || slBusy} onChange={(v) => void toggleSl(v)} />}
+        {statusline?.supported && <SwitchRow icon={SquareTerminal} label={w.usage.statusline} note={w.usage.statuslineDesc} checked={statusline.installed} disabled={disabled || slBusy} onChange={(v) => void toggleSl(v)} />}
         {slErr && <p className="px-4 py-2.5 text-xs text-blocked" role="alert">{slErr}</p>}
       </>}
     </Card>
@@ -399,4 +409,3 @@ export function AgentSettingsPages({ page, pcs, own, watchOnly, on, otherSetting
   return <ExperimentalPage own={own} watchOnly={watchOnly} w={w} />;
 }
 
-export function resetModelCacheForTest(): void { modelCache.clear(); }

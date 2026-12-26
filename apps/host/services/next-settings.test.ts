@@ -13,9 +13,11 @@ import { ALL_USAGE_MACHINES } from "../../../packages/protocol/usage-merge.ts";
 import { launchCapabilities } from "../../web/src/lib/agentLaunchMode.ts";
 import { createAgentModelsHandler } from "../panes/agent-models.ts";
 import { handleAgentSkillsRequest } from "../routes/agent-skills-routes.ts";
+import { statuslineRefusal } from "../../../next/protocol/settings-agents.ts";
 import { nextSettings } from "./next-settings.ts";
 import { handlePreferencesRequest, PreferenceStore } from "./preferences.ts";
 import { updateRequestAllowed } from "./updates/update-api.ts";
+import { handleStatuslineRequest, type UsageService } from "./usage/usage.ts";
 
 const dirs: string[] = [];
 afterEach(() => { while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true }); });
@@ -62,6 +64,20 @@ describe("next/protocol/preferences matches the real host contract", () => {
 
     expect(updateRequestAllowed(new Request("http://127.0.0.1/api/telemetry", { method: "POST" }))).toBe(false);
     expect(updateRequestAllowed(new Request("http://127.0.0.1/api/telemetry", { method: "POST", headers: { [UPDATE_HEADER]: "1" } }))).toBe(true);
+  });
+
+  it("refuses the same requests to Claude's status line as the real host", async () => {
+    const service = { statusline: () => ({ installed: false, supported: true }), setStatusline: (installed: boolean) => ({ installed, supported: true }) } as unknown as UsageService;
+    const asked: readonly (readonly [method: string, body?: unknown])[] = [["GET"], ["POST", { enabled: true }], ["POST", { enabled: false }], ["POST", { enabled: true, extra: 1 }], ["POST", { enabled: "yes" }], ["POST", {}], ["POST", []], ["POST", null], ["PUT", { enabled: true }], ["DELETE"]];
+    for (const [method, body] of asked) {
+      const real = await handleStatuslineRequest(new Request("http://127.0.0.1/api/usage/statusline", { method, ...body !== undefined && { body: JSON.stringify(body) } }), service);
+      const mine = statuslineRefusal(method, body);
+      expect([method, body, mine && { status: mine.status, error: { code: mine.code, message: mine.message } }]).toEqual([method, body, real.ok ? null : { status: real.status, error: ((await real.json()) as { error: unknown }).error }]);
+    }
+  });
+
+  it("tells every open page what may be done without asking, pi's included", () => {
+    expect(nextSettings({ claudeLaunchMode: "plan", codexLaunchMode: "readOnly", piApprovals: false, agentPermissions: { agy: "on" } })).toEqual({ claudeLaunchMode: "plan", codexLaunchMode: "readOnly", piApprovals: false, agentPermissions: { agy: "on" } });
   });
 
   it("matches launch rules, supported agents, capabilities, and host endpoint refusals", async () => {

@@ -69,6 +69,13 @@ export interface AgentModelEffort { id: string; label: string; default?: boolean
 export interface AgentModelChoice { id: string; label: string; detail?: string; efforts?: AgentModelEffort[] }
 export interface AgentModelsResponse { models: AgentModelChoice[]; efforts: AgentModelEffort[] }
 export interface StatuslineState { installed: boolean; supported: boolean }
+/** Why /api/usage/statusline refuses a request by its form alone, null where it takes it: the ways' PC answers by it (locked to the real one in apps/host/services/next-settings.test.ts). */
+export function statuslineRefusal(method: string, body: unknown): { status: number; code: string; message: string } | null {
+  if (method === "GET") return null;
+  if (method !== "POST") return { status: 405, code: "method_not_allowed", message: "Use GET or POST /api/usage/statusline" };
+  const { enabled, ...more } = typeof body === "object" && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : {};
+  return typeof enabled === "boolean" && Object.keys(more).length === 0 ? null : { status: 400, code: "invalid_body", message: "Send { \"enabled\": true } or { \"enabled\": false }" };
+}
 export type RuntimeName = "herdr" | "herdr-core";
 export interface HerdrCoreFacts { version: string | null; session: string | null; running: boolean; login_env_missing?: true }
 export interface HerdrRuntimeFacts { serving: RuntimeName; source: "env" | "saved" | "detected"; tui: { installed: boolean; running: boolean }; app_installed: boolean; switch_to: RuntimeName | null; locked: "env" | "unmanaged" | "platform" | null; fallback?: "no_herdr_core" | "herdr_core_failed"; default_runtime?: RuntimeName }

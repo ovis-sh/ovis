@@ -77,7 +77,15 @@ const ADDR_ERR: Readonly<Record<string, [string, number]>> = {
   self: ["That address is this PC's own Ovis.", 400], no_answer: ["That PC did not answer.", 502], no_way: ["This PC cannot use such a code.", 400],
 };
 
-/** Handles /api/health, /api/auth, /api/account/status, /api/devices*, /api/audit, /api/relay*, /api/machines/address, and /api/workspace/github/* matching real host refusals and headers. */
+/** What /api/health says of who asks and how they got in; `owner`: whether they are told of the runtime too, as apps/host/routes/health-routes.ts has it. */
+export function accessOf({ dev: d, watch }: ScriptedPc): { owner: boolean; told: object } {
+  const auth = d.signedOut ? { required: true, authenticated: false }
+    : { required: false, authenticated: true, via: d.authVia, role: watch ? "watch" : "drive", ...(d.authBearer ? { bearer: true } : {}), ...(d.ownWindow ? { own_window: true } : {}) };
+  const security = d.signedOut ? undefined : { token_configured: d.tokenConfigured, pairing_gate: d.devices.length > 0 ? "closed" : "open", bind_scope: "loopback", observed_ingress: d.authVia === "relay" ? "relay" : "direct", public_exposure: "unknown" };
+  return { owner: !d.signedOut && !watch && d.authVia !== "open", told: { ok: true, auth, ...(security ? { security } : {}), ...(d.relayStatus ? { relay: d.relayStatus } : {}), web_ui: { boot_id: "boot-1", server_id: "srv-own-1234" } } };
+}
+
+/** Handles /api/auth, /api/account/status, /api/devices*, /api/audit, /api/relay*, /api/machines/address, and /api/workspace/github/* matching real host refusals and headers. */
 export async function handleDevicesApi(request: Request, pathname: string, query: URLSearchParams, pcs: ReadonlyMap<string, ScriptedPc>): Promise<Response | null> {
   const own = pcs.get("")!, d = own.dev;
   const hasMachine = request.headers.get("x-herdr-machine") === "1", hasUpdate = request.headers.get(UPDATE_HEADER) === "1";
@@ -113,13 +121,6 @@ export async function handleDevicesApi(request: Request, pathname: string, query
     const target = pcs.get(usageMatch[1] ? decodeURIComponent(usageMatch[1]) : "");
     if (!target || target.off) return fail(502, "machine_unavailable", "The connection to the PC was interrupted");
     return Response.json(target.dev.relayUsage, { headers: NO_STORE });
-  }
-
-  if (pathname === "/api/health") {
-    const auth = d.signedOut ? { required: true, authenticated: false }
-      : { required: false, authenticated: true, via: d.authVia, role: own.watch ? "watch" : "drive", ...(d.authBearer ? { bearer: true } : {}), ...(d.ownWindow ? { own_window: true } : {}) };
-    const security = d.signedOut ? undefined : { token_configured: d.tokenConfigured, pairing_gate: d.devices.length > 0 ? "closed" : "open", bind_scope: "loopback", observed_ingress: d.authVia === "relay" ? "relay" : "direct", public_exposure: "unknown" };
-    return Response.json({ ok: true, auth, ...(security ? { security } : {}), ...(d.relayStatus ? { relay: d.relayStatus } : {}), web_ui: { boot_id: "boot-1", server_id: "srv-own-1234" } }, { headers: NO_STORE });
   }
 
   if (pathname === "/api/auth" && request.method === "DELETE") {

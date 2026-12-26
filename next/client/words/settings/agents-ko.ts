@@ -15,7 +15,7 @@ export const agentsWords: AgentsSettingsWords = {
     noResume: (agent) => `herdr에는 ${agent}의 세션 재개 기능이 없습니다.`, copyFor: (name) => `${name} 명령 복사`,
     pathProblem: "셸 시작 파일(.zshrc)이 PATH에 넣는 에이전트가 여기 없을 수 있어요. Ovis가 그 PATH를 읽지 못했습니다. 다시 확인을 누르면 한 번 더 읽어요.",
     catalogFailed: "이 PC의 에이전트 목록을 읽지 못했습니다.", integrationsFailed: "에이전트 통합 목록을 읽지 못했습니다.",
-    noneYet: "이 PC에는 아직 없어요.", installsUnknown: "Ovis는 이 PC에 어떤 에이전트가 있는지 알 수 없어요. 이 PC의 터미널에서 설치하세요.",
+    noneYet: "이 PC에는 아직 없어요.", notLooked: "Ovis가 아직 이 PC의 에이전트를 확인하지 않았어요. 이 PC를 조작할 수 있는 기기에서 이 페이지를 열면 확인해요.", installsUnknown: "Ovis는 이 PC에 어떤 에이전트가 있는지 알 수 없어요. 이 PC의 터미널에서 설치하세요.",
     minVersion: (v) => `Ovis에는 ${v} 이상이 필요해요.`, geminiKey: "Gemini API 키 사용 중", notSignedIn: "로그인 안 됨", signedIn: "로그인됨",
     signedInAccount: (a) => `로그인됨 · ${a}`, signedInCount: (n) => `로그인됨 · 계정 ${n}개`,
     needsAttention: "계정 확인 필요", someNeedAttention: (total, probs) => `계정 ${total}개 · ${probs}개 확인 필요`,

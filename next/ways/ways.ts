@@ -11811,6 +11811,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(page.getByRole("alert"));
   } },
 
+  "settings list their pages in the order and under the headings of today's, on a phone too": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const list = (within: string): Promise<string[]> => page.evaluate((within) => [...document.querySelectorAll(`${within} :is(a, p, h2)`)].map((one) => one.textContent.trim()), within);
+    const pages = ["Appearance", "Chat", "Terminal", "Alerts", "Shortcuts", "Agents", "Agents", "Permissions", "Models", "Usage", "Connections", "Runtime", "PCs & devices", "GitHub", "Experimental", "About", "Other settings"];
+    await open("/next/settings/chat");
+    await see(page.getByRole("heading", { name: "Chat", level: 1 }));
+    deepEqual(await list("nav[aria-label=Settings]"), pages);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open("/next/settings");
+    await see(page.getByRole("heading", { name: "Settings", level: 1 }));
+    deepEqual(await list("main"), pages);
+  } },
+
   "settings let the keyboard reach the themes also with one that only the old Ovis draws, and say which languages are only for that one": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "gruvbox", lightTheme: "codex" })); });
@@ -11870,7 +11883,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       agentPermissions: { agy: "strict", omp: "custom-mode", futureAgent: "allow-x" },
       claudeLaunchModel: "future-claude-9",
       claudeLaunchEffort: "turbo",
-      agentModels: { agy: { model: "gemini-future", effort: "hyper" } },
+      agentModels: { agy: { model: "gemini-future", effort: "hyper", futureOption: "keep-me" } },
     };
     pc.put({ ...(pc.entities.get("pc") as Pc), settings: { claudeLaunchMode: "futureMode", codexLaunchMode: "default", agentPermissions: pc.preferences["agentPermissions"], claudeLaunchModel: "future-claude-9", claudeLaunchEffort: "turbo", agentModels: pc.preferences["agentModels"] } });
     pc.catalog = {
@@ -11884,6 +11897,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.agentModels.set("claude", { models: [{ id: "claude-sonnet-4-6", label: "Sonnet 4.6", efforts: [{ id: "low", label: "low" }, { id: "high", label: "high" }] }], efforts: [{ id: "low", label: "low" }, { id: "high", label: "high" }] });
     pc.agentModels.set("codex", "not_installed");
     pc.agentModels.set("grok", "signed_out");
+    pc.agentModels.set("omp", "fails");
 
     // Permissions: unknown values are shown verbatim and preserved when editing another agent
     await open("/next/settings/permissions");
@@ -11958,7 +11972,22 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await piModel.press("Enter");
     await until(() => ((pc.preferences["agentModels"] as Record<string, { model?: string }> | undefined)?.["pi"]?.model) === "pi-fast");
     // Unknown agy model & effort untouched
-    deepEqual((pc.preferences["agentModels"] as Record<string, unknown>)?.["agy"], { model: "gemini-future", effort: "hyper" });
+    const agyKept = (): unknown => (pc.preferences["agentModels"] as Record<string, unknown> | undefined)?.["agy"], agyModel = page.getByRole("textbox", { name: "Antigravity · Model", exact: true });
+    deepEqual(agyKept(), { model: "gemini-future", effort: "hyper", futureOption: "keep-me" });
+    // and so is what else a newer Ovis keeps of an agent whose model is changed or put back
+    await agyModel.fill("gemini-4");
+    await agyModel.press("Enter");
+    await until(() => JSON.stringify(agyKept()).includes("gemini-4"));
+    deepEqual(agyKept(), { model: "gemini-4", effort: "hyper", futureOption: "keep-me" });
+    // an agent that did not tell its models once is asked again when somebody comes back to the page
+    await see(page.getByRole("textbox", { name: "Oh My Pi · Model", exact: true }));
+    pc.agentModels.set("omp", { models: [{ id: "omp-big", label: "Big" }], efforts: [] });
+    await page.getByRole("link", { name: "Permissions" }).click();
+    await see(page.getByRole("heading", { name: "Permissions", level: 1 }));
+    await page.getByRole("link", { name: "Models" }).click();
+    await page.getByRole("combobox", { name: "Oh My Pi · Model" }).click();
+    await see(page.getByRole("option", { name: "Big" }));
+    await page.keyboard.press("Escape");
 
     // PC away shows offline notice and disables controls
     pc.off = true; pc.cut();
@@ -12033,6 +12062,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.statuslineFail = false;
     await page.getByRole("switch", { name: "Read Claude's limits from its status line" }).click();
     await until(() => pc.statusline.installed === false);
+    // it can be turned on again here, and the PC of these ways takes no more than the real one does
+    await page.getByRole("switch", { name: "Read Claude's limits from its status line", checked: false }).click();
+    await until(() => pc.statusline.installed);
+    deepEqual(await page.evaluate(async () => {
+      const ask = async (method: string, body: unknown): Promise<number> => (await fetch("/api/usage/statusline", { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status;
+      return [await ask("PUT", { enabled: false }), await ask("POST", { enabled: false, extra: 1 })];
+    }), [405, 400]);
+    equal(pc.statusline.installed, true);
 
     // Runtime: Keep the last screen, other PCs read-only, switch refusal then accepted 202
     await page.getByRole("link", { name: "Runtime" }).click();
