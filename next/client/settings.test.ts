@@ -676,6 +676,8 @@ it("keeps the size and the wrapping of a terminal for the page where the browser
   store.set("ovis:terminal-display-mode", '"fit"');
   expect(termMod.terminalSettings.size).toBe(11);
   expect(termMod.terminalSettings.wide).toBe("fit");
+  store.set("ovis:terminal-font-size", JSON.stringify({ value: null, mirrored: null }));
+  expect(termMod.terminalSettings.size).toBe(13);
 });
 
 it("asks a PC that cannot answer for its settings once, however often its list changes, and again after it was away", async () => {

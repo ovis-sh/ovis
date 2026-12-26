@@ -50,7 +50,7 @@ export const terminalSettings = {
     return ['"Ovis Powerline"', '"Symbols Nerd Font Mono"', ...family ? [family] : [],
       '"Ovis Mono"', '"Ovis Korean"', "ui-monospace", "Menlo", "Consolas", '"Noto Sans Mono CJK KR"', '"D2Coding"', "monospace", '"Malgun Gothic"'].join(", ");
   },
-  get size(): number { return chosenSize() ?? (smallScreen.matches ? 13 : 14); },
+  get size(): number { return chosenSize() ?? (smallScreen.matches ? 12 : 13); },
   get lineHeight(): number { return chosenLineHeight() ?? (smallScreen.matches ? 1 : 1.1); },
   get wheelSpeed(): number { return Math.round(within(all["terminalWheelSpeed"], 1, 10) ?? 1); },
   /** null: nobody chose, and only herdr-core brings any. A true in the older key was a choice, a false was none. */
