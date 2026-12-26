@@ -422,7 +422,8 @@ async function openTab(running: Running, { onFrame, onExit }: PageEvents, fresh:
     const call = (method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> => pipe.call(method, params, sessionId);
     await call("Page.enable");
     await call("Emulation.setFocusEmulationEnabled", { enabled: true });
-    await call("Emulation.setDeviceMetricsOverride", { ...CONTROL_VIEWPORT, deviceScaleFactor: 1, mobile: false });
+    const setView = () => call("Emulation.setDeviceMetricsOverride", { ...CONTROL_VIEWPORT, deviceScaleFactor: 1, mobile: false });
+    await setView();
     let url = "about:blank";
     let title = "";
     const look = async (): Promise<void> => {
@@ -456,7 +457,11 @@ async function openTab(running: Running, { onFrame, onExit }: PageEvents, fresh:
     const wire: PageWire = {
       targetId,
       attach: async () => (await pipe.call("Target.attachToTarget", { targetId, flatten: true }))["sessionId"] as string,
-      detach: (session) => void pipe.call("Target.detachFromTarget", { sessionId: session }).catch(() => undefined),
+      detach: (session) => {
+        void pipe.call("Target.detachFromTarget", { sessionId: session }).catch(() => undefined);
+        // a session that had set the view's size takes this server's with it as it ends
+        void setView().catch(() => undefined);
+      },
       forward: (method, params, session, answer) => pipe.forward(method, params, session, answer),
       listen: (listener) => pipe.tap(listener),
       version: () => pipe.call("Browser.getVersion"),

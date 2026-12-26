@@ -193,7 +193,8 @@ it.skipIf(process.platform === "win32")("gives an agent's own connection a sessi
   await gone();
   const calls = heard().filter((line) => !line.startsWith("args ") && !line.startsWith("found "));
   expect(calls).toContain("Page.startScreencast @session-2");
-  expect(calls).toContain("Target.detachFromTarget session-2");
+  // a session that ends undoes the size of the view it may have set: the server sets its own again
+  expect(calls.slice(calls.indexOf("Target.detachFromTarget session-2")).slice(0, 2)).toEqual(["Target.detachFromTarget session-2", "Emulation.setDeviceMetricsOverride @session-1"]);
   expect(calls).not.toContain("Page.stopScreencast @session-1");
 }));
 
