@@ -86,9 +86,9 @@ const loseOnce = (page: Page, path: string): Promise<void> => page.evaluate((pat
 }, path);
 
 /** What the rings of agents at work look like, by the pixels of the page: neither engine tells which step of a moving picture it shows. */
-function ringsOf(page: Page) {
-  /** Of each sign that nothing lies over, which of its pixels are rather of the theme's colour for it than of the ground, and how far the nearest is from that. */
-  const looks = async (signs: Locator, name = "--working"): Promise<{ shape: string; off: number; colour: number[] }[]> => {
+export function ringsOf(page: Page) {
+  /** Of each sign that nothing lies over, which of its pixels are rather of the theme's colour for it than of the ground, how far the nearest is from that, and how strong it stands in the middle, where 1 is the colour itself and 0 the ground. */
+  const looks = async (signs: Locator, name = "--working"): Promise<{ shape: string; off: number; colour: number[]; middle: number }[]> => {
     const places = () => signs.evaluateAll((all) => all.flatMap((sign) => { const { x, y, width, height } = sign.getBoundingClientRect(); return document.elementFromPoint(x + width / 2, y + height / 2) === sign ? [{ x, y, width, height }] : []; }));
     let boxes = await places(), png = "";
     // a row may just go to another place
@@ -105,7 +105,9 @@ function ringsOf(page: Page) {
       return boxes.map(({ x, y, width, height }) => {
         const { data } = ink.getImageData(Math.round(x), Math.round(y), Math.round(width), Math.round(height)), pixels = Array.from({ length: data.length / 4 }, (_, i) => [...data.slice(4 * i, 4 * i + 3)]);
         const off = (one: number[], other: number[]): number => Math.max(...one.map((part, i) => Math.abs(part - other[i]!)));
-        return { shape: pixels.map((one) => off(one, own) < off(one, pixels[0]!) ? "#" : ".").join(""), off: Math.min(...pixels.map((one) => off(one, own))), colour: own };
+        // of the parts of the colour the one that is furthest from the ground tells it best
+        const ground = pixels[0]!, centre = pixels[Math.floor(height / 2) * Math.round(width) + Math.floor(width / 2)]!, best = own.map((part, i) => Math.abs(part - ground[i]!)).reduce((most, one, i, all) => one > all[most]! ? i : most, 0);
+        return { middle: (centre[best]! - ground[best]!) / (own[best]! - ground[best]!), shape: pixels.map((one) => off(one, own) < off(one, pixels[0]!) ? "#" : ".").join(""), off: Math.min(...pixels.map((one) => off(one, own))), colour: own };
       });
     }, { png, boxes, name });
   };
@@ -1342,7 +1344,8 @@ export const WAYS: Ways = {
 
   "what draws a terminal is asked for as somebody begins to press what leads to one, and no word in the chat moves meanwhile": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
     let asked = false;
-    page.on("request", (request) => { asked ||= request.url().endsWith(".wasm"); });
+    const scripts: string[] = [];
+    page.on("request", (request) => { const { pathname } = new URL(request.url()); asked ||= pathname.endsWith(".wasm"); if (pathname.endsWith(".js")) scripts.push(pathname); });
     pc.gone("question:q1");
     pc.chats.set("pay", talk({ type: "text", text: "It **reads `idempotency-key` first**." }));
     await open("/next/pane/pay");
@@ -1352,7 +1355,18 @@ export const WAYS: Ways = {
     const before = await wide(), comes = pc.hold(/\/JetBrainsMono-Bold/);
     await link.hover();
     equal(asked, false);
+    // nor does what comes after the first picture bring its code along, by the event that only the engine tells
+    await until(() => scripts.some((path) => path.includes("/with-old-")));
+    // what is here as the press begins, before the page itself hears of it
+    await page.evaluate(`addEventListener("pointerdown", () => { globalThis.had = performance.getEntriesByType("resource").map(({ name }) => new URL(name).pathname); }, { capture: true, once: true })`);
+    const came = [...scripts];
+    equal(asked, false);
     await page.mouse.down();
+    const had = [...new Set([...came, ...await page.evaluate<string[]>("had")])], run = had.filter((path) => path.endsWith(".js"));
+    deepEqual(had.filter((path) => path.endsWith(".wasm")), []);
+    const texts = await Promise.all(run.map(async (path) => (await fetch(new URL(path, page.url()))).text()));
+    ok(texts.length > 0 && texts.every((text) => text !== ""));
+    deepEqual(run.filter((_, i) => texts[i]!.includes("ovis-ghostty-drew")), []);
     // a terminal's bold letters are those of bold code too
     await until(() => asked && pc.parts.some((path) => path.includes("/JetBrainsMono-Bold")));
     equal(await wide(), before);
@@ -7475,7 +7489,8 @@ export const WAYS: Ways = {
     }
   } },
 
-  "however many agents work, the browser has no more layers to put together for each frame, and the page nothing to do for their signs": { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+  ...Object.fromEntries([["", null], [", also with those of the Herdr app", '"classic"'], [", also with those of earlier Ovis", '"earlier:classic"']].map(([how, signs]): [string, Ways[string]] => [`however many agents work, the browser has no more layers to put together for each frame, and the page nothing to do for their signs${how}`, { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    if (signs) await page.addInitScript((signs) => localStorage.setItem("ovis:herdr-signs", signs), signs);
     pc.gone("question:q1");
     await open("/next/pane/pay");
     const cdp = await page.context().newCDPSession(page), working = page.getByRole("img", { name: "Working" });
@@ -7504,7 +7519,7 @@ export const WAYS: Ways = {
     await Bun.sleep(1_800);
     const times = await styled() - had;
     ok(times <= 4, `the page was styled ${times} times in two turns`);
-  } },
+  } }])),
 
   "all agents stand below the folders: who asks first, the ready ones folded, and a number while all are": { async walk({ page, pc, pcs, open }) {
     await open("/next/");
