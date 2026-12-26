@@ -5,7 +5,7 @@ import { closeLast, useBack } from "./back.ts";
 import { go } from "./go.ts";
 import { useListLive } from "./list-live.ts";
 import { type Choice, partsOf, usePressed } from "./more.tsx";
-import { UNDER } from "./parts.tsx";
+import { Rests, UNDER } from "./parts.tsx";
 import { restingAt, restingOnceGone } from "./resting.ts";
 import { clear, EDGE, GOES_BACK, underFinger } from "./swipe.ts";
 import { HOME } from "./way.ts";
@@ -82,7 +82,7 @@ export function Side({ label, open, width, onClose, onGone, children }: { label:
     clear(parts());
     setHeld(false);
   }, [open]);
-  const rests = useRef({ away: !open, shown: children }), uses = useListLive();
+  const rests = useRef({ away: !open, shown: children }), uses = useListLive(), [, goes] = useState(0);
   rests.current = restingAt(rests.current, { comes: open || held, uses, now: children });
   const leaves = open && !!onClose;
   useEffect(() => {
@@ -94,13 +94,13 @@ export function Side({ label, open, width, onClose, onGone, children }: { label:
   }, [leaves]);
   const moves = "duration-180 ease-[cubic-bezier(.2,0,0,1)]";
   return (
-    <Dialog.Root open={open || held} onOpenChange={(now) => { if (!now) { setHeld(false); if (open) onClose?.(); } }} onOpenChangeComplete={(now) => { if (!now) { rests.current = restingOnceGone(rests.current, open || held); clear(parts()); onGone(); } }}>
+    <Dialog.Root open={open || held} onOpenChange={(now) => { if (!now) { setHeld(false); if (open) onClose?.(); } }} onOpenChangeComplete={(now) => { if (!now) { rests.current = restingOnceGone(rests.current, open || held); goes((times) => times + 1); clear(parts()); onGone(); } }}>
       <Dialog.Portal keepMounted>
         <Dialog.Backdrop ref={shade} className={`fixed inset-0 ${UNDER} touch-none bg-scrim transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${moves}`} />
         {/* opened by the key of the search, it has its field already */}
         <Dialog.Popup ref={list} initialFocus={() => document.querySelector<HTMLElement>(".list input[data-sought]") ?? document.querySelector<HTMLElement>(".list") ?? true} className={`fixed bottom-0 left-0 ${UNDER} ${width} touch-pan-y shadow-drawer outline-none transition-transform [transform:translateX(0)] data-starting-style:[transform:translateX(-100%)] data-ending-style:[transform:translateX(-100%)] ${moves}`}>
           <Dialog.Title className="sr-only">{label}</Dialog.Title>
-          {rests.current.shown}
+          <Rests.Provider value={rests.current.away && !uses}>{rests.current.shown}</Rests.Provider>
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
