@@ -3130,6 +3130,7 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => terminal.opened === 1);
     await tap(more);
     // an iPhone would mark the words under a finger that rests, and press nothing
+    await page.getByRole("button", { name: "Find in terminal" }).waitFor();
     deepEqual(await page.getByRole("dialog", { name: "More" }).getByRole("button").evaluateAll((all) => all.map((one) => getComputedStyle(one).webkitUserSelect).filter((select) => select !== "none")), []);
     await page.getByRole("button", { name: "Find in terminal" }).hover();
     await page.mouse.down();
