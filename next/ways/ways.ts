@@ -5549,7 +5549,8 @@ export const WAYS: Ways = {
       pc.change("pay", { title: `${title} here` });
       await see(page.getByText(`${title} here`, { exact: true }).first());
     };
-    // the parts that come after the first picture draw the tabs, too
+    // the menu of a tab has come: only then an open one is looked for
+    await see(page.locator("[data-asks]"));
     let before = -1, same = 0, all = 0;
     await until(async () => { await told(`Early ${all++}`); const now = await looks(); same = now === before ? same + 1 : 0; before = now; return same >= 4; });
     for (let i = 0; i < 5; i++) await told(`News ${i}`);
