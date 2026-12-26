@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it, jest } from "bun:test";
 import { join } from "node:path";
 import type { Deed, Pages } from "../../../../next/server/browser.ts";
 import type { ControlFrame } from "../../../../packages/protocol/browser-control.ts";
@@ -227,6 +227,37 @@ it("tells what the mouse looks like where it was last, and asks the page for tha
     await answers(says);
     expect([shape(), changes]).toEqual([is, told]);
   }
+}));
+
+it("asks what the mouse looks like no more once nobody shows the page, or has it", () => withTempDir("ovis-pages-", async (dir) => {
+  let asked = 0, says: (shape: unknown) => void = () => {};
+  const { pages, controls } = await pcOf(dir, async () => fakePage(SITE, () => undefined, { evaluate: () => new Promise((done) => { asked += 1; says = done; }) }));
+  await why(pages, { type: "open", url: SITE });
+  const { id } = pages.of("w1:p1")!, shape = () => pages.of("w1:p1")?.page.shape;
+  jest.useFakeTimers();
+  try {
+    for (const ends of [() => pages.size(id, null), () => why(pages, { type: "give" }), () => why(pages, { type: "close" })]) {
+      controls.take(id);
+      const before = asked, timers = jest.getTimerCount();
+      for (const x of [0.1, 0.2]) await why(pages, { ...pointer, do: "move", x });
+      says("pointer");
+      await turns();
+      // the second place is asked for a moment later
+      expect([shape(), jest.getTimerCount() - timers]).toEqual(["pointer", 1]);
+      await ends();
+      expect([shape(), jest.getTimerCount() - timers]).toEqual([undefined, 0]);
+      jest.advanceTimersByTime(1_000);
+      await turns();
+      expect(asked).toBe(before + 1);
+    }
+    // nor does it count what the page says of it only then
+    await why(pages, { type: "open", url: SITE });
+    await why(pages, { ...pointer, do: "move" });
+    await pages.size(pages.of("w1:p1")!.id, null);
+    says("text");
+    await turns();
+    expect([shape(), jest.getTimerCount()]).toEqual([undefined, 0]);
+  } finally { jest.useRealTimers(); }
 }));
 
 it("names those that a person has though their pane is gone", () => withTempDir("ovis-pages-", async (dir) => {

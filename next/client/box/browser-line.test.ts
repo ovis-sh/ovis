@@ -184,6 +184,17 @@ it("gives each copy its own answer, and none where the PC says nothing or cannot
   expect(await lost).toBeNull();
 });
 
+it("waits for no copy any more once it has its answer, or its box goes", async () => {
+  const timers = jest.getTimerCount(), answered = line.copied();
+  expect(jest.getTimerCount()).toBe(timers + 1);
+  last().says({ type: "copied", n: 1, text: "one" });
+  expect([await answered, jest.getTimerCount()]).toEqual(["one", timers]);
+  const left = line.copied();
+  stop!();
+  stop = null;
+  expect([await left, jest.getTimerCount()]).toEqual([null, 0]);
+});
+
 it("says what could not be done until somebody goes on, and that the page does not answer until it does", async () => {
   const press = { type: "key", do: "down", key: "a", code: "KeyA", number: 65 } as const;
   last().says({ type: "failed", why: "full" });

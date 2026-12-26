@@ -51,7 +51,7 @@ export class BrowserLine {
   #losing: ReturnType<typeof setTimeout> | undefined;
   /** Asked for before there was a connection: the one thing that waits for it. */
   #wants: Ask | null = null;
-  /** Who waits for what is marked, by the number that was asked with, and the last one of these. */
+  /** Who waits for what is marked, by the number that was asked with, and the last one of these: each goes with its answer. */
   readonly #copies = new Map<number, (text: string | null) => void>();
   #asked = 0;
 
@@ -118,8 +118,8 @@ export class BrowserLine {
   readonly copied = (): Promise<string | null> => new Promise((give) => {
     const n = this.#asked += 1;
     if (!this.say({ type: "copy", n })) return give(null);
-    this.#copies.set(n, give);
-    setTimeout(() => { give(null); this.#copies.delete(n); }, COPIED_MS);
+    const late = setTimeout(() => this.#copies.get(n)?.(null), COPIED_MS);
+    this.#copies.set(n, (text) => { clearTimeout(late); this.#copies.delete(n); give(text); });
   });
 
   #connect = (): void => {
