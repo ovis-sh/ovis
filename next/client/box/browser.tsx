@@ -66,9 +66,12 @@ export function Browser({ pc, pane, ends }: BoxProps) {
   const box = useRef<HTMLDivElement>(null), picture = useRef<HTMLCanvasElement>(null), field = useRef<HTMLTextAreaElement>(null), address = useRef<HTMLInputElement>(null), take = useRef<HTMLButtonElement>(null);
   const sharpest = isRelayed(pc.address) ? SHARPEST_RELAYED : SHARPEST, mine = uses && page?.taken === true;
   const agent = pane.agent?.name, /** Its turn is over: it has the page still, and does nothing there. */ rests = pane.status === "idle" || pane.status === "done", /** Its pane is gone, and a person has it still. */ isLeft = !paneOf(pc, pane.id);
-  /** Where the person sent it, until it has left the place where it was. */
-  const [sent, setSent] = useState<{ to: string; from: string } | null>(null), url = sent?.to ?? page?.url ?? "";
-  if (sent && page && page.url !== sent.from) setSent(null);
+  /** Where the person sent it, until it has left the place where it was, or rests there after all: what they named may be a file, and no page. `goes`: it has begun to, and not only loads on what was there. */
+  const [sent, setSent] = useState<{ to: string; from: string; rests: boolean; goes: boolean } | null>(null), url = sent?.to ?? page?.url ?? "";
+  if (sent && page) {
+    if (page.url !== sent.from || (sent.goes && !page.loading)) setSent(null);
+    else if (page.loading === sent.rests) setSent({ ...sent, rests: !page.loading, goes: page.loading });
+  }
 
   /** Puts what is marked there into the clipboard, whose place the browser holds until it has come; with nothing marked it keeps what it has. */
   async function copies(): Promise<void> {
@@ -121,7 +124,7 @@ export function Browser({ pc, pane, ends }: BoxProps) {
     // one that this PC serves is shown in these screens as it is, where the browser allows that
     else if (page === null && SERVED && pc.address === "" && reached(url, location)?.framed) ends.show(`web/${encodeURIComponent(url)}`);
     else {
-      setSent({ to: url, from: page?.url ?? "" });
+      setSent({ to: url, from: page?.url ?? "", rests: page?.loading === false, goes: false });
       toPage();
       line.ask({ type: "open", url });
     }

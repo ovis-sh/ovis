@@ -3,11 +3,11 @@ import { Globe, X } from "lucide-react";
 import { useState } from "react";
 import type { Pane } from "../../protocol/v1.ts";
 import { addressOf } from "../box/files.ts";
-import { BROWSER } from "../box/open.ts";
+import { BROWSER, useOpen } from "../box/open.ts";
 import { isLocalPage } from "../box/pages.ts";
-import { matching } from "../parts.tsx";
+import { matching, useNarrow } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { linkTo, pcOf } from "../pcs.ts";
+import { linkTo, pcOf, workspacesOf } from "../pcs.ts";
 import { recall, remember } from "../remember.ts";
 import { touch } from "../settings.ts";
 import { today } from "../way.ts";
@@ -26,7 +26,8 @@ export function Opened({ pc, pane, page: { url, at, driven } }: { pc: PcView; pa
   // what is older than one that was put away is no news either: a page that is driven was opened before
   const shown = !touch && pcOf(pc)?.browses, of = `${pc.address}|${pane}|`, [past, setPast] = useState(() => seen().some((one) => one.startsWith(of) && Number(one.slice(of.length)) >= at)), beside = useBeside();
   const pass = (): void => { remember(SEEN, JSON.stringify([of + at, ...seen().filter((one) => !one.startsWith(of))].slice(0, MOST))); setPast(true); };
-  if (past || !/^https?:\/\//i.test(url)) return null;
+  const home = workspacesOf(pc).find(({ panes }) => panes.includes(pane)), narrow = useNarrow(), /** It stands beside the pane, and says all of this itself. */ isThere = useOpen(home ? `${pc.address}|${home.id}` : "").some((box) => box.at === BROWSER && box.pane === pane) && !narrow;
+  if (past || (driven && shown && !pc.watch && isThere) || !/^https?:\/\//i.test(url)) return null;
   return <div className="opened mx-auto w-full max-w-[calc(var(--chat-width)+1.5rem)] flex-none px-safe-3 pb-2"><p className="flex min-h-9 items-center gap-2 rounded-md border border-hair bg-panel pl-3 text-sm text-dim touch:min-h-11">
     <Globe size={14} className="flex-none" aria-hidden />
     <span className={driven ? "min-w-0 shrink-[99] truncate" : "flex-none"}>{driven ? more.usesBrowser : more.openedPage}</span>

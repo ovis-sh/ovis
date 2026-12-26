@@ -70,8 +70,8 @@ async function inTime<T>(given: Promise<T>, ms: number): Promise<T> {
 /** What is known of the mouse in a page: its shape, where it is to be asked for next, and whether it is too early for that. */
 interface Mouse { shape?: string | undefined; at?: readonly [x: number, y: number] | undefined; asked?: boolean }
 
-/** A page's address, but for the empty page that every one begins as, which is none. */
-const addressOf = (page: ControlledPage | null): string => { const url = page?.url() ?? ""; return url === "about:blank" ? "" : url; };
+/** A page's address and title, but for the empty page that every one begins as, which has none. */
+const nameOf = (page: ControlledPage | null): { url: string; title: string } => { const url = page?.url() ?? "about:blank"; return url === "about:blank" ? { url: "", title: "" } : { url, title: page?.title() ?? "" }; };
 
 export function nextPages(controls: BrowserControls): Pages {
   /** Told of what the controls do not know: the shape of a mouse. */
@@ -138,9 +138,9 @@ export function nextPages(controls: BrowserControls): Pages {
       if (!beside) return null;
       const { id, page, frame, taken, held, driven } = beside;
       // one that is being opened is on its way
-      return { id, held, page: { url: addressOf(page), title: page?.title() ?? "", ...page?.way() ?? { loading: true, back: false, forward: false }, taken, driven, shape: taken && page ? mice.get(page)?.shape : undefined }, picture: frame && bytes(frame) };
+      return { id, held, page: { ...nameOf(page), ...page?.way() ?? { loading: true, back: false, forward: false }, taken, driven, shape: taken && page ? mice.get(page)?.shape : undefined }, picture: frame && bytes(frame) };
     },
-    left: () => controls.left().map(({ id, pane, page }) => ({ id, pane, url: addressOf(page), title: page?.title() ?? "" })),
+    left: () => controls.left().map(({ id, pane, page }) => ({ id, pane, ...nameOf(page) })),
     listen(hear) {
       changed = hear;
       controls.listen(hear);

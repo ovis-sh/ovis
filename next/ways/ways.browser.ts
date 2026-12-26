@@ -117,9 +117,13 @@ export const BROWSER_WAYS: Ways = {
     await page.getByRole("link", { name: "Show it" }).click();
     await see(picture(page));
     await see(page.getByText("Claude Code is using it"));
-    // the chat stays beside it, and the line over the message leads there again
+    // the chat stays beside it, and has nothing more to say of that until the box is closed: then the line leads there again
     await see(box(page));
     equal(new URL(page.url()).pathname, "/next/pane/pay");
+    await until(async () => await page.getByText("Using a browser").count() === 0);
+    await button(page, "Close").last().click();
+    await page.getByRole("link", { name: "Show it" }).click();
+    await see(picture(page));
     // the agent has it: a press there takes nothing, and leads to what does
     await fills(page, browser);
     await page.mouse.click(...(await within(page))(0.5, 0.5));
@@ -248,6 +252,18 @@ export const BROWSER_WAYS: Ways = {
     for (const [why, words] of [["address", "This is no address of a web page. One is example.com."], ["full", "That PC has as many pages open as it can. Close one first."], ["stuck", "The page does not answer, so nothing more is sent to it just now."]] as const) {
       browser.say({ type: "failed", why });
       await see(page.getByText(words));
+    }
+    // what they named was a file, and the page stays: so does its address, but not before it has begun to go, also where it still loaded what was there
+    for (const loading of [false, true]) {
+      browser.put({ loading });
+      await field.fill("example.com/cv.zip");
+      await page.keyboard.press("Enter");
+      await did("open");
+      browser.put({ loading: false });
+      await page.waitForTimeout(100);
+      equal(await field.inputValue(), "example.com/cv.zip");
+      for (const loading of [true, false]) browser.put({ loading });
+      await until(async () => await field.inputValue() === "example.com/apply");
     }
     // nobody else would have it back: it ends with its box
     browser.stands = false;
