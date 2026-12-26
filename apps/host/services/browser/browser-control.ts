@@ -198,10 +198,10 @@ export class BrowserControls {
     return this.options.machines().find((machine) => machine.id === LOCAL_MACHINE);
   }
 
-  /** The pane as this PC's roster shows it, from a read taken now when the kept roster does not show it yet. */
-  private async pane(paneId: string): Promise<Pick<Control, "agent" | "kind">> {
+  /** The pane as this PC's roster shows it, from a read taken now when the kept roster does not show it yet, nor the agent that `drives` from there. */
+  private async pane(paneId: string, drives = false): Promise<Pick<Control, "agent" | "kind">> {
     let pane = this.local()?.snapshot?.panes.find((candidate) => candidate.pane_id === paneId);
-    if (pane === undefined && this.options.localSnapshot) pane = (await this.options.localSnapshot()).panes.find((candidate) => candidate.pane_id === paneId);
+    if ((pane === undefined || (drives && !pane.agent)) && this.options.localSnapshot) pane = (await this.options.localSnapshot()).panes.find((candidate) => candidate.pane_id === paneId);
     if (pane === undefined) throw new BrowserPanelRefused("pane_not_found");
     return { agent: agentIn(pane), kind: pane.agent ?? undefined };
   }
@@ -239,7 +239,7 @@ export class BrowserControls {
    */
   async start(panelId: string, paneId: string, fresh = false): Promise<ControlStarted> {
     if (this.options.panels.get(panelId).machine_id !== LOCAL_MACHINE) throw new BrowserPanelRefused("browser_control_unavailable");
-    const { agent, kind } = await this.pane(paneId);
+    const { agent, kind } = await this.pane(paneId, true);
     if (this.stopped) throw new BrowserPanelRefused("browser_control_unavailable");
     // read again after the wait for the roster: the panel may be gone by now
     const panel = this.options.panels.get(panelId);

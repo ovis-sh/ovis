@@ -158,6 +158,16 @@ describe("starting a control", () => {
     expect(controls.drivenBy("w1:p3")).toBeUndefined();
   }));
 
+  it("is told of an agent that came into its pane just before, which the kept roster does not show yet", () => withTempDir("ovis-control-", async (dir) => {
+    const come = TWO_TABS.map((one) => ({ ...one, agent: "claude" })), now = await setup(dir, pages().open, async () => roster(come));
+    const { key } = await now.controls.start(now.panelId, "w1:p1");
+    now.roster(come);
+    expect(now.controls.drivenBy("w1:p1")).toBeDefined();
+    expect(now.controls.beside("w1:p1")?.id).toBe(now.panelId);
+    await now.controls.handOver(now.panelId, key, "Sign in, please");
+    expect(now.controls.askedBy("w1:p1")?.reason).toBe("Sign in, please");
+  }));
+
   it("runs on the agent profile, or on an empty one of its own when asked for a fresh one", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages();
     const { controls, panelId } = await setup(dir, fake.open);
