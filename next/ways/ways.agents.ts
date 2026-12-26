@@ -74,11 +74,11 @@ export const AGENT_WAYS: Ways = {
     equal((await time.boundingBox())!.x, x);
     pc.change("retry", { context: undefined });
     await gone(leftOf(retry));
-    // in a row with little room the name of the place goes first and then the time, so that the name of the agent loses a letter at most
+    // in a row with little room the name of the place goes first and then the time, so that the name of the agent loses less than two letters
     const isSeen = (what: Locator): Promise<boolean> => what.evaluate((one) => { const { top } = one.getBoundingClientRect(), box = one.parentElement!.getBoundingClientRect(); return top < box.bottom - 4; });
     ok(await isSeen(time));
     ok(!await isSeen(rowOf(page, "환불 단추를").locator("small").first()));
-    (await widths()).forEach((width, i) => { ok(width > before[i]! - 16, `${width} of ${before[i]}`); });
+    (await widths()).forEach((width, i) => { ok(width > before[i]! - 20, `${width} of ${before[i]}`); });
     // another window of this browser turned it off
     await page.evaluate(() => { localStorage.setItem("ovis:sidebar-context", "false"); dispatchEvent(new StorageEvent("storage", { key: "ovis:sidebar-context" })); });
     await until(async () => await all.count() === 0);
@@ -94,7 +94,8 @@ export const AGENT_WAYS: Ways = {
     await until(async () => await all.count() === 2);
     // all of it is one number, which takes no more room than another
     deepEqual((await all.allTextContents()).sort(), ["100%", "15%"]);
-    equal(new Set(await all.evaluateAll((every) => every.map((one) => one.getBoundingClientRect().width))).size, 1);
+    const [one, other] = await all.evaluateAll((every) => every.map((number) => number.getBoundingClientRect().width));
+    equal(one, other);
     // nothing of the row is wider than the phone
     ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     pcs.get("mini")!.off = true;
