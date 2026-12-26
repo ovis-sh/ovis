@@ -28,6 +28,8 @@ export function ShortcutsPage({ w }: { w: SettingsWords }) {
     set("shortcutOverrides", value === undefined ? others : { ...others, [KEYS[key][1]!]: value });
   };
   const settle = (key: Key): void => { setSure(null); buttons.current.get(key)?.focus(); };
+  /** Another window may have given it to something else since it was pressed: then it is asked for once more. */
+  const sureOf = (key: Key, value: string): void => { settle(key); if (isTaken(key, whole(value))) setAsks({ key, problem: s.taken }); else choose(key, value); };
   const asked = asks?.key;
   useEffect(() => {
     if (!asked) return;
@@ -52,8 +54,8 @@ export function ShortcutsPage({ w }: { w: SettingsWords }) {
   const row = (key: Key) => {
     const own = ownKey(key), usual = usualOf(key), its = written(key) === undefined ? null : own ? whole(own) : usual, lost = usual !== null && isTaken(key, usual), label = s.names[key];
     const on = asks?.key === key, waits = sure?.key === key ? sure.value : null, caps = its === null || waits !== null ? null : <Caps chord={its} />;
-    // only these screens have it, so there is no name to keep another key under
-    if (KEYS[key][1] === null) return <Row key={key} label={label} wide><Caps chord={its!} said /></Row>;
+    // only these screens have it, so there is no name to keep another key under. Today's settings, which do not know it, may have given its key away
+    if (KEYS[key][1] === null) return <Row key={key} label={label} wide>{its === null ? <span className="text-sm text-dim">{w.off}</span> : <Caps chord={its} said />}</Row>;
     const still = key === "reopen", note = on ? asks.problem ?? s.press : waits !== null ? warns(key, waits) : own && !still ? warns(key, own) : undefined;
     const options = still ? [] : [
       { value: "default", label: usual === null ? w.off : short(usual), disabled: lost },
@@ -64,7 +66,7 @@ export function ShortcutsPage({ w }: { w: SettingsWords }) {
     return <Row key={key} label={label} wide still={still ? "yet" : undefined} note={note && <span role="status">{note}</span>} undo={own !== undefined && !lost && !still && (() => choose(key, undefined))}>
       <span data-whole="" className={`flex min-w-0 items-center gap-2 sheet:w-full sheet:flex-wrap ${waits !== null ? "justify-end" : ""}`}>{caps}
       <button type="button" ref={(button) => { if (button) buttons.current.set(key, button); else buttons.current.delete(key); }} aria-pressed={on} aria-label={s.recordFor(label)} className={`${BTN} aria-pressed:border-accent aria-pressed:text-strong`} onClick={() => { setSure(null); setAsks(on ? null : { key }); }}>{on ? s.pressing : o.record}</button>
-      {waits !== null ? <><button type="button" className={BTN} onClick={() => { settle(key); choose(key, waits); }}>{s.saveAnyway}</button><button type="button" className={BTN} onClick={() => settle(key)}>{t.cancel}</button></>
+      {waits !== null ? <><button type="button" className={BTN} onClick={() => sureOf(key, waits)}>{s.saveAnyway}</button><button type="button" className={BTN} onClick={() => settle(key)}>{t.cancel}</button></>
         : <span className="w-38 sheet:flex-1"><Choice label={label} value={still ? its === null ? w.off : short(its) : own ?? (usual === null || its !== null ? "default" : "off")} options={options} stretch onChange={(value) => choose(key, value === "default" ? undefined : value === "off" ? null : value)} /></span>}</span>
     </Row>;
   };

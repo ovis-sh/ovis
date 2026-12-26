@@ -117,8 +117,8 @@ function afterComposition(): void {
 export function onKey(event: KeyboardEvent): void {
   if (choosing.now) return;
   const key = keyIn(event), act = key && acts.get(key);
-  // what somebody chose is not typed into a program either while there is nothing for it to do
-  if (!key || !act && !isOwn(key) || marks(event) || !(OVER_ALL.has(key) && (key === "waiting" || !isSet())) && isUnder(event, key)) return;
+  // what somebody chose is not typed into a program either while there is nothing for it to do. Only the one that quotes goes on to it: without marked words it is the program's, as in today's screens
+  if (!key || !act && (!isOwn(key) || key === "quote") || marks(event) || !(OVER_ALL.has(key) && (key === "waiting" || !isSet())) && isUnder(event, key)) return;
   event.preventDefault();
   event.stopPropagation();
   if (!act || event.repeat && !HELD.has(key)) return;

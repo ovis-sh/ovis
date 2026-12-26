@@ -170,8 +170,9 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
   // the line stays until one is back: another one in its place would take the link along before the browser follows it
   const settings = (words: string, page: string, line?: Omit<Line, "text">, section?: string): ReactNode => {
     // the page of the devices is one of these screens
-    const { href, onClick } = page === "environments" && !section && SERVED ? { href: devicesAt(), onClick: () => {} } : settingsLink(live, page, section);
-    return <a className={LINK} href={href} onClick={(event) => { if (line) putDown(line); onClick(event); }}>{words}</a>;
+    const here = page === "environments" && !section && SERVED, { href, onClick } = here ? { href: devicesAt(), onClick: () => {} } : settingsLink(live, page, section);
+    // over these screens that page is only laid, and the line would stand under it still
+    return <a className={LINK} href={href} onClick={(event) => { if (line) { putDown(line); if (here) setTimeout(() => setAway((put) => [...put, line.name])); } onClick(event); }}>{words}</a>;
   };
   // where another page looks after the alerts, that is where they are turned on
   const again = (turn: () => Promise<boolean>): ReactNode => SERVED && !troubled ? <button type="button" className={LINK} disabled={turning} onClick={() => {

@@ -262,6 +262,50 @@ export const SETTINGS_WAYS: Ways = {
     deepEqual(await keysOf(page), { "rename-tab": "t" });
   } },
 
+  "a key that today's settings or another window gave to something else is not had twice": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // today's list of keys has neither the one for who waits nor the one to what one said
+    await page.addInitScript(() => { if (!localStorage.getItem("ovis:settings")) localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { palette: "1", "focus-input": "m" } })); });
+    await open("/next/settings/shortcuts");
+    for (const lost of ["Open next waiting pane", "Jump to my message"]) await see(sheet(page).locator("[data-row]").filter({ hasText: lost }).getByText("Off", { exact: true }));
+    await see(sheet(page).getByRole("combobox", { name: "Command palette" }).getByText("Ctrl+⇧+1"));
+    const record = sheet(page).getByRole("button", { name: "Record shortcut for Rename tab" });
+    await record.click();
+    await page.keyboard.press("Control+KeyR");
+    const sure = sheet(page).getByRole("button", { name: "Save anyway" });
+    await see(sure);
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await sheet(other).getByRole("button", { name: "Record shortcut for New tab" }).click();
+    await other.keyboard.press("Control+KeyR");
+    await sheet(other).getByRole("button", { name: "Save anyway" }).click();
+    await until(async () => (await keysOf(page) as Record<string, unknown>)["new-tab"] === "ctrl+r");
+    await other.close();
+    await sure.click();
+    await see(sheet(page).getByRole("status").getByText("Already assigned"));
+    deepEqual(await keysOf(page), { palette: "1", "focus-input": "m", "new-tab": "ctrl+r" });
+    // it is asked for once more at once
+    await page.keyboard.press("Control+KeyY");
+    await sure.click();
+    deepEqual(await keysOf(page), { palette: "1", "focus-input": "m", "new-tab": "ctrl+r", "rename-tab": "ctrl+y" });
+  } },
+
+  "the key to quote with goes to the program in a terminal while nothing is there to quote, and any other that somebody chose does not": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { if (!localStorage.getItem("ovis:settings")) localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "quote-chat": "ctrl+r", "reopen-panel": "ctrl+y" } })); });
+    const terminal = pc.terminal("pay");
+    terminal.print("$ ");
+    await open("/next/pane/pay/terminal");
+    const face = page.locator("section.terminal").first();
+    await until(async () => (await face.textContent())!.includes("$"));
+    await face.locator(".pane-canvas").click();
+    await page.keyboard.press("a");
+    await until(() => terminal.typed === "a");
+    for (const key of ["Control+KeyY", "Control+KeyR", "b"]) await page.keyboard.press(key);
+    await until(() => terminal.typed.endsWith("b"));
+    equal(terminal.typed, "a\x12b");
+  } },
+
   "a key can be turned off and all of them reset, also from another window": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");
