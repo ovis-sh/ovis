@@ -12451,6 +12451,35 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => { await page.keyboard.press("Control+Shift+PageUp"); return terminal.typed.endsWith("\x1b[5~"); });
   } },
 
+  "the clock of the rows rests while the list of a phone is away, and they tell the right age as it comes": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.change("retry", { status: "idle", since: Date.now() - 5 * 60_000 - 5_000 });
+    await open("/next/pane/pay");
+    await see(box(page));
+    const turn = (): Promise<void> => page.keyboard.press("ControlOrMeta+Shift+KeyB"), row = page.locator(".agents a[href*='/pane/retry']").locator(".."), age = async (): Promise<string> => /\b\d+m\b/.exec(await row.innerText())?.[0] ?? "";
+    await page.locator(".list").waitFor({ state: "attached" });
+    await turn();
+    await page.waitForURL("**/next/");
+    // those at rest are folded away
+    await page.locator(".agents").getByRole("button", { name: /^Ready/ }).click();
+    await see(row);
+    await until(async () => await age() === "5m");
+    // in sight it goes on
+    await page.clock.runFor(60_000);
+    await until(async () => await age() === "6m");
+    await turn();
+    await page.waitForURL("**/next/pane/pay");
+    await page.locator(".list").waitFor({ state: "hidden" });
+    const hidden = (): Promise<string> => row.evaluate((row) => /\d+m/.exec(row.textContent ?? "")?.[0] ?? ""), was = await hidden();
+    await page.clock.runFor(180_000);
+    equal(await hidden(), was);
+    await turn();
+    await see(row);
+    // at once, and not only with the next turn of its clock
+    equal(await age(), "9m");
+  } },
+
   "the list of a phone is not drawn anew while it is away, and has all that was told meanwhile once it comes": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");

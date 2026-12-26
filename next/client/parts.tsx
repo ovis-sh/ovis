@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, useSyncExternalStore } from "react";
+import { createContext, type MouseEvent, type ReactNode, useContext, useSyncExternalStore } from "react";
 import { Check, Settings, SquareTerminal, TriangleAlert } from "lucide-react";
 import type { Status } from "../protocol/v1.ts";
 import logoDark from "./logo-dark.png";
@@ -105,8 +105,9 @@ export const useNarrow = matching("(max-width: 768px)");
 /** Whether the bar of a pane has room for all its buttons beside the list, and for its tabs. */
 export const useRoomy = matching("(min-width: 1000px)");
 
+/** Whether nobody sees what stands in there, and its clocks rest. */
+export const Rests = createContext(false);
+const never = (): (() => void) => () => {}, clocks = new Map<number, (changed: () => void) => () => void>();
+const clockOf = (every: number): ((changed: () => void) => () => void) => clocks.get(every) ?? clocks.set(every, (changed) => { const timer = setInterval(changed, every); return () => clearInterval(timer); }).get(every)!;
 /** The time, anew every `every` milliseconds, for "8m" and the like. */
-export const useNow = (every = 10_000): number => useSyncExternalStore((changed) => {
-  const timer = setInterval(changed, every);
-  return () => clearInterval(timer);
-}, () => Math.floor(Date.now() / every) * every);
+export const useNow = (every = 10_000): number => useSyncExternalStore(useContext(Rests) ? never : clockOf(every), () => Math.floor(Date.now() / every) * every);
