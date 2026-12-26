@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, TextSearch } from "lucide-react";
-import { type ComponentProps, type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, memo, type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import type { Entry, Pane } from "../../protocol/v1.ts";
 import { nameOf as lastOf } from "../box/files.ts";
@@ -88,8 +88,12 @@ function heightOf(row: AnyRow, width: number): number {
   // what a person said is closed after twelve lines (`Said`), with a line above it
   return Math.round((row.entry.type === "user" ? Math.min(lines, 12) + 1 : lines) * line);
 }
+/** All that a chat has to know of its PC. That one tells of every pane it has, and a chat is not drawn anew for the news of another one: this stays the same until something of it is another. */
+type OfPc = Pick<PcView, "connection" | "brief" | "cut" | "name" | "update">;
+export const useOfPc = ({ connection, brief, cut, name, update }: PcView): OfPc => useMemo(() => ({ connection, brief, cut, name, update }), [connection, brief, cut, name, update]);
+
 /** The conversation of a pane. `carded` is the question that stands below on its card, whose answer the card shows. */
-export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, inSight, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: PcView; pane: Pane; /** Nothing on this page covers it. */ inSight: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
+export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draftKey, front, inSight, offer }: Pick<FaceProps, "front" | "offer"> & { ref?: Ref<Shown>; reader: ChatReader; pc: OfPc; pane: Pane; /** Nothing on this page covers it. */ inSight: boolean; sent: readonly Sent[]; carded: string | undefined; act: Acts; /** null where nobody can write. */ drafts: Drafts | null; draftKey: string }) {
   useSyncExternalStore(subscribeSettings, settingsVersion);
   // what the PC said of the pane still holds for a moment after a cut
   const connected = pc.connection === "live", known = isOn(pc);
@@ -419,4 +423,4 @@ export function ChatBox({ ref, reader, pc, pane, sent, carded, act, drafts, draf
       {passage && drafts && <passage.Passage chat={draftKey} scroller={scroller} drafts={drafts} />}
     </div>
   );
-}
+});

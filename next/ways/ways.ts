@@ -12305,6 +12305,27 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => { await page.keyboard.press("Control+Shift+PageUp"); return terminal.typed.endsWith("\x1b[5~"); });
   } },
 
+  "a chat is not drawn anew for what the PC tells of another pane, but for what it tells of its own": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
+    // it asks what is marked each time that it is drawn
+    await page.addInitScript(`{ const real = getSelection; globalThis.drawn = 0; globalThis.getSelection = () => { drawn += 1; return real.call(globalThis); }; }`);
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await see(page.locator(".chat .row"));
+    const drawn = (): Promise<number> => page.evaluate<number>("drawn"), title = async (pane: string, words: string): Promise<void> => { pc.change(pane, { title: words }); await see(page.locator(".list").getByText(words).first()); };
+    // what comes after the first picture is over
+    let before = -1;
+    await until(async () => { const now = await drawn(), rests = now === before; before = now; if (!rests) await title("export", `Still ${now}`); return rests; });
+    for (const words of ["One", "Two", "Three"]) await title("retry", words);
+    equal(await drawn(), before);
+    pc.say("pay", { type: "text", id: "news", at: Date.now(), text: "News of its own" });
+    await see(page.getByText("News of its own"));
+    ok(await drawn() > before);
+    // and it knows at once that the PC is gone
+    pc.off = true;
+    pc.cut();
+    await see(page.locator(".chat").getByRole("status"));
+  } },
+
   "from the list of a small window the keys lead to new work and back to the pane": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");
