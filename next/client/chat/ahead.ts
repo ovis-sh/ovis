@@ -3,10 +3,12 @@ import { within } from "../outbox.ts";
 import { fetch } from "../way.ts";
 import type { Kept } from "./reader.ts";
 
-/** What was asked for before what reads and draws a chat is here: `told` by the PC, and `kept` on the device. */
-interface Ahead { told: Promise<unknown>; kept: Promise<Kept | undefined> }
+/** So long what the device kept is taken for what it keeps: another tab may have kept more since, and a read that a phone slept through may never end. */
+const YOUNG_MS = 5_000;
+/** What was asked for before what reads and draws a chat is here: `told` by the PC, and `kept` on the device, which is not there where it has to be asked anew. */
+interface Ahead { told: Promise<unknown>; kept?: Promise<Kept | undefined> | undefined }
 /** By the address of the chat. */
-const asked = new Map<string, Ahead>();
+const asked = new Map<string, Ahead & { since: number }>();
 export const chatAt = (address: string, pane: string): string => `${address}/v1/panes/${encodeURIComponent(pane)}/chat`;
 /** The key the device keeps it under. */
 export const keptAs = (address: string, pane: string): string => `chat:${address}|${pane}`;
@@ -15,6 +17,7 @@ export const keptAs = (address: string, pane: string): string => `chat:${address
 export function askAhead(address: string, pane: string): void {
   const at = chatAt(address, pane);
   asked.set(at, {
+    since: Date.now(),
     told: fetch(at, { signal: within(20_000) }).then((answer) => answer.ok ? answer.json() : null).catch(() => null),
     kept: kept<Kept>(keptAs(address, pane)).catch(() => undefined),
   });
@@ -23,5 +26,6 @@ export function askAhead(address: string, pane: string): void {
 export function askedAhead(at: string): Ahead | undefined {
   const answer = asked.get(at);
   asked.delete(at);
-  return answer;
+  // the clock of the day goes on while a phone sleeps
+  return answer && { told: answer.told, kept: Date.now() - answer.since < YOUNG_MS ? answer.kept : undefined };
 }
