@@ -1,6 +1,6 @@
-import { AppWindow, ArrowDownUp, ArrowLeft, Bell, BellRing, Bot, Brain, ChartColumn, CheckCheck, ChevronLeft, ChevronRight, CircleDot, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileClock, FileInput, FilePen, FileText, FileUp, FlaskConical, FoldHorizontal, FoldVertical, Forward, Funnel, Gauge, GitPullRequest, Globe, Hand, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, ListCollapse, ListTree, LockKeyhole, type LucideIcon, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Mouse, MousePointer2, Move, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, PanelLeft, PanelRight, PanelTop, Paperclip, Plus, Rows3, Search, Send, Server, Shapes, ShieldAlert, ShieldCheck, Smartphone, Sparkles, SquareTerminal, SunMoon, Tag, TextCursorInput, TextQuote, Timer, Type, Underline, Vibrate, Volume2, WrapText, X, Zap, ALargeSmall } from "lucide-react";
+import { AppWindow, ArrowDownUp, ArrowLeft, Bell, BellRing, Bot, Brain, ChartColumn, CheckCheck, ChevronLeft, ChevronRight, CircleDot, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileClock, FileInput, FilePen, FileText, FileUp, FlaskConical, FoldHorizontal, FoldVertical, Forward, Funnel, Gauge, GitPullRequest, Globe, Hand, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, ListCollapse, ListTree, LockKeyhole, type LucideIcon, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessageSquareText, MessagesSquare, Mouse, MousePointer2, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, PanelLeft, PanelRight, PanelTop, Paperclip, Plus, Rows3, Search, Send, Server, Shapes, ShieldAlert, ShieldCheck, Smartphone, Sparkles, SquareTerminal, SunMoon, Tag, TextCursorInput, Timer, Type, Underline, Vibrate, Volume2, WrapText, X, Zap, ALargeSmall } from "lucide-react";
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { keyBarItemId, keyBarItemLabel, keyBarLayoutOf } from "../../packages/terminal/index.ts";
+import { DEFAULT_KEY_BAR_LAYOUT, editKeyBar, type KeyBarEdit, keyBarEditRefusal, keyBarItemId, keyBarItemLabel, type KeyBarLayout, keyBarLayoutOf } from "../../packages/terminal/index.ts";
 import { isOrdered, keepOrder, type Order, orderNow } from "./agent-order.ts";
 import { alertsNow, canAlert, TURNED, turnOff, turnOn } from "./alerts.ts";
 import { Awaited } from "./awaited.tsx";
@@ -14,10 +14,10 @@ import { matching, settingsLink, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { ownOf, pcOf } from "./pcs.ts";
 import { recall } from "./remember.ts";
-import { BTN, BTN_GHOST, BTN_PRIMARY, CARD, Card, Chip, Chips, Choice, Fold, folded, FontField, Found, INPUT, Row, Segmented, Sought, Stepper, stepRadio, StillRow, SwitchRow, Words } from "./settings-parts.tsx";
+import { BTN, BTN_GHOST, BTN_PRIMARY, CARD, Card, Chip, Chips, Choice, Fold, folded, FontField, Found, INPUT, KEY_ICONS, Row, Segmented, Sought, Stepper, stepRadio, StillRow, SwitchRow, useSought, Words } from "./settings-parts.tsx";
 import { alertsOf, alertsOff, all, chatSize, chosen, fields, fileSize, heard, notifySettings, saved, set, settings, settingsVersion, subscribeSettings, touch, uiSize } from "./settings.ts";
 import { askAgain, discardFailed, RENDERER_CHOICES, RENDERER_KEY, retrySave, sharedValue, storedRenderer, syncPc, useSaveState } from "./settings-sync.ts";
-import { HISTORY_MB, SIZES, smallScreen, terminalSettings } from "./terminal/settings.ts";
+import { barNow, HISTORY_MB, keepBar, SIZES, smallScreen, terminalSettings } from "./terminal/settings.ts";
 import { FIRST_HERE, fetch, HOME, NARROW, SERVED } from "./way.ts";
 import { isOutdated, t } from "./words.ts";
 import type { SettingsWords } from "./words/settings/en.ts";
@@ -36,6 +36,8 @@ const useAgentsPages = later(() => import("./settings-agents.tsx"));
 const AGENT_PAGES = new Set<Group>(["agents", "permissions", "models", "usage", "runtime", "experimental"]);
 const useShortcuts = later(() => import("./settings-shortcuts.tsx"));
 const Shortcuts = ({ w }: { w: SettingsWords }) => { const mod = useShortcuts(); return mod ? <mod.ShortcutsPage w={w} /> : <Awaited part={useShortcuts} />; };
+const useEditor = later(() => import("./key-bar-editor.tsx")), KEY_BAR = `${HOME}/settings/key-bar`;
+const LazyEditor = ({ w, children }: { w: SettingsWords; children: ReactNode }) => { const mod = useEditor(); return mod ? <mod.KeyBarEditor w={w}>{children}</mod.KeyBarEditor> : <Awaited part={useEditor} />; };
 const useDevices = later(() => import("./settings-devices.tsx")), useGitHub = later(() => import("./settings-github.tsx"));
 const LazyDevices = (props: { pcs: readonly PcView[]; watchOnly: boolean; on: boolean; load: ReactNode; children: ReactNode }) => { const mod = useDevices(); return mod ? <mod.DevicesSettings {...props} /> : <Awaited part={useDevices} />; };
 const LazyGitHub = (props: { pcs: readonly PcView[]; watchOnly: boolean }) => { const mod = useGitHub(); return mod ? <mod.GitHubSettings {...props} /> : <Awaited part={useGitHub} />; };
@@ -196,7 +198,6 @@ function ChatPage({ w, own, watchOnly, phone, beside }: { w: SettingsWords; own:
 
 /** Three rows of keys. */
 const KEYS_BELOW = [0, 1, 2].map((row) => `repeating-linear-gradient(to right, transparent 0 .25rem, var(--hover) .25rem 2rem) top calc(.5rem + ${row} * 1.5rem) left calc(${row} * .75rem) / 100% 1rem no-repeat`).join(", ");
-const CAPS: Readonly<Record<string, LucideIcon>> = { arrows: Move, replies: TextQuote, history: History, direct: TextCursorInput, paste: ClipboardPaste, attach: Paperclip, send: CornerDownLeft };
 /** The key bar as this device has it, at the foot of a phone. */
 function BarPicture() {
   const { line, attaches, floats, bar } = terminalSettings, cap = `inline-flex h-[2.2em] flex-none items-center justify-center border font-mono text-xs leading-none text-text ${floats ? "rounded-full border-transparent bg-hover" : "rounded-xs border-line"}`;
@@ -206,17 +207,38 @@ function BarPicture() {
     <span className="flex flex-col gap-1 px-0.5 py-1">{["w-[45%]", "w-[80%]", "w-[60%]"].map((width) => <i key={width} className={`h-1 rounded-px bg-hover ${width}`} />)}</span>
     <span className={`flex items-center gap-0.5 border-line bg-panel ${floats ? "rounded-full border p-0.5" : "-mx-2 border-t px-2 py-1"}`}>
       <span className={`${cap} w-[2.2em]`}><Keyboard size={13} /></span>
-      <span className="flex min-w-0 flex-auto gap-0.5 overflow-hidden">{(sends ? shown.slice(0, -1) : shown).map((item) => { const Cap = CAPS[item.type === "panel" ? item.panel : item.type === "control" ? item.control : ""]; return item.type === "control" && item.control === "send" ? <Fragment key="send">{send}</Fragment> : <span key={keyBarItemId(item)} className={`${cap} min-w-[2.4em] px-1`}>{Cap ? <Cap size={13} /> : keyBarItemLabel(item)}</span>; })}</span>
+      <span className="flex min-w-0 flex-auto gap-0.5 overflow-hidden">{(sends ? shown.slice(0, -1) : shown).map((item) => { const Cap = KEY_ICONS[item.type === "panel" ? item.panel : item.type === "control" ? item.control : ""]; return item.type === "control" && item.control === "send" ? <Fragment key="send">{send}</Fragment> : <span key={keyBarItemId(item)} className={`${cap} min-w-[2.4em] px-1`}>{Cap ? <Cap size={13} /> : keyBarItemLabel(item)}</span>; })}</span>
       {sends && send}
     </span>
     <span className="-mx-2 h-18" style={{ background: `${KEYS_BELOW}, var(--panel)` }} />
   </div></div>;
 }
 
+/** The switches of the key bar, which only a finger has a use for: behind its keys in the editor, and in what is looked for. */
+const BAR_SWITCHES = [["terminalKeyboardOnRequest", "keyboardOnRequest", Keyboard], ["terminalFoldKeyBar", "foldBar", FoldVertical], ["terminalAttachButton", "attachButton", Paperclip], ["terminalDoubleTapPaste", "doubleTapPaste", Hand], ["keyBarHaptics", "haptics", Vibrate]] as const;
+const isOn = (): Record<(typeof BAR_SWITCHES)[number][0], boolean> => ({ terminalKeyboardOnRequest: terminalSettings.keyboardOnRequest, terminalFoldKeyBar: terminalSettings.foldBar, terminalAttachButton: terminalSettings.attaches, terminalDoubleTapPaste: terminalSettings.tapsPaste, keyBarHaptics: terminalSettings.haptics });
+/** What one of them makes of a phone: the terminal, the bar, and the keyboard. */
+const Phone = ({ folds, up }: { folds: boolean; up: boolean }) => <i className="flex h-9 w-5.5 flex-col gap-px rounded-xs border border-dim p-0.5 *:rounded-[1px]"><i className="flex-1 bg-hover" /><i className={`flex-none bg-accent ${folds ? "h-px" : "h-1"}`} />{up && <i className="h-3 flex-none bg-dim opacity-55" />}</i>;
+function BarSwitches({ w, own }: { w: SettingsWords; own: PcView }) {
+  const now = isOn();
+  return <>{BAR_SWITCHES.filter(([key]) => key !== "keyBarHaptics" || "vibrate" in navigator).map(([key, words, icon]) => <Fragment key={key}>
+    {words === "doubleTapPaste" && <StillRow of="chatKeys" icon={MessageSquareText} value={kept("ovis:chat-key-row")} />}
+    <SwitchRow icon={icon} label={w.terminal[words]} help={w.help[words]} usual={false} preview={key === "terminalKeyboardOnRequest" ? <Phone folds={false} up={!now[key]} /> : key === "terminalFoldKeyBar" && <Phone folds={now[key]} up />} checked={now[key]} onChange={(on) => set(key, on, own)} />
+  </Fragment>)}</>;
+}
+
 function TerminalPage({ w, own, pcs, phone, on }: { w: SettingsWords; own: PcView; pcs: readonly PcView[]; phone: boolean; on: boolean }) {
   const hasCore = pcs.some((p) => pcOf(p)?.runtime === "herdr-core"), r = w.terminal, h = w.help, mode = touch ? "wrap" : "fit", renderer = storedRenderer(recall(RENDERER_KEY));
   const hasHerdr = pcs.some((p) => { const runs = pcOf(p)?.runtime; return runs !== undefined && runs !== "herdr-core"; }) || (!hasCore && pcOf(own)?.runtime !== "herdr-core");
-  const o = w.old, { herdrWindow } = w.rows, follows = terminalSettings.shares && all["followHerdrFocus"] === true, echo = saved("ovis:terminal-predictive-echo"), editor = useRef<HTMLSpanElement>(null), bar = keyBarLayoutOf(terminalSettings.bar);
+  const o = w.old, { herdrWindow } = w.rows, follows = terminalSettings.shares && all["followHerdrFocus"] === true, echo = saved("ovis:terminal-predictive-echo"), edit = useRef<HTMLAnchorElement>(null), bar = keyBarLayoutOf(terminalSettings.bar), looksFor = useSought(), [refused, setRefused] = useState<KeyBarEdit | null>(null), turned = Object.entries(isOn()).filter(([, on]) => on);
+  const choose = (layout: KeyBarLayout): void => {
+    const now = barNow(), change: KeyBarEdit = { type: "layout", layout };
+    // nobody made a bar yet
+    if (layout === "custom" && now.keyBarCustomItems === null && keyBarLayoutOf(now.keyBarItems) !== "custom") { setRefused(null); return edit.current?.click(); }
+    setRefused(keyBarEditRefusal(now, change) && change);
+    const then = editKeyBar(now, change);
+    if (then !== now) keepBar(then);
+  };
   const flip = (icon: LucideIcon, label: string, help: string, key: string, checked: boolean, usual = false) => <SwitchRow icon={icon} label={label} help={help} usual={usual} checked={checked} onChange={(v) => set(key, v, own)} />;
   return <>
     <Card>
@@ -228,23 +250,17 @@ function TerminalPage({ w, own, pcs, phone, on }: { w: SettingsWords; own: PcVie
       <StillRow of="predict" icon={Zap} value={echo === "auto" || echo === "always" ? echo : "off"} list />
       {(echo === "auto" || echo === "always") && <StillRow of="predictLine" icon={Underline} value={kept("ovis:terminal-predictive-echo-underline", true)} />}
       <Row icon={Cpu} label={r.renderer} help={<>{h.renderer} {w.nextTerminal}</>} undo={renderer !== "auto" && (() => set("terminalRenderer", "auto", own))}><Choice label={r.renderer} value={renderer} onChange={(v) => set("terminalRenderer", v, own)} options={RENDERER_CHOICES.map((c) => ({ value: c, label: c === "webgl2" ? r.webgl2 : c === "dom" ? r.dom : r.auto }))} /></Row>
-      <Row icon={PanelBottom} label={w.rows.barLayout.label} help={<>{w.rows.barLayout.help} {o.elsewhere}</>} wide><Segmented label={w.rows.barLayout.label} value={bar} options={(["lean", "full", "custom"] as const).map((value) => ({ value, label: w.rows.barLayout.options[value] }))} onChange={() => editor.current?.querySelector("a")?.click()} /></Row>
-      {terminalSettings.customBar && <Row icon={PanelBottom} label={r.barStyle} wide><Segmented label={r.barStyle} value={saved("ovis:key-bar-custom-style") === "lean" ? "lean" : "full"} onChange={(v) => set("keyBarCustomStyle", v, own)} options={[{ value: "lean", label: r.lean }, { value: "full", label: r.basic }]} /></Row>}
+      <Row icon={PanelBottom} label={w.rows.barLayout.label} help={w.rows.barLayout.help} state={refused && keyBarEditRefusal(barNow(), refused) && <span role="status">{w.keyBar.fullMine}</span>} wide undo={bar !== DEFAULT_KEY_BAR_LAYOUT && (() => choose(DEFAULT_KEY_BAR_LAYOUT))}><Segmented label={w.rows.barLayout.label} value={bar} options={(["lean", "full", "custom"] as const).map((value) => ({ value, label: w.rows.barLayout.options[value] }))} onChange={choose} /></Row>
       <Found text={[w.rows.keyBar.label, w.rows.keyBar.help]}><BarPicture /></Found>
-      <Row icon={Keyboard} label={w.rows.keyBar.label} help={w.rows.keyBar.help}><span ref={editor}><Leads on={on} page="terminal" section="terminal">{o.editKeyBar}</Leads></span></Row>
+      <Row icon={Keyboard} label={w.rows.keyBar.label} help={w.rows.keyBar.help} undo={turned.length > 0 && (() => { for (const [key] of turned) set(key, false, own); })}><a ref={edit} href={KEY_BAR} className={`${BTN} flex-none whitespace-nowrap`}>{o.editKeyBar}</a></Row>
+      {looksFor && touch && <BarSwitches w={w} own={own} />}
       {hasHerdr && <Row icon={AppWindow} label={herdrWindow.label} help={<>{herdrWindow.help} {herdrWindow.options.follow}: {o.notYetHelp}</>} wide undo={terminalSettings.shares && (() => set("releasePaneAway", false, own))}><Segmented label={herdrWindow.label} value={follows ? "follow" : terminalSettings.shares ? "alongside" : "separate"} options={(["separate", "alongside", "follow"] as const).map((value) => ({ value, label: herdrWindow.options[value], disabled: value === "follow" }))} onChange={(v) => { set("releasePaneAway", v === "alongside", own); set("followHerdrFocus", false, own); }} /></Row>}
       <Row icon={FileInput} label={w.rows.ghostty.label} help={w.rows.ghostty.help} keywords="config-file" wide><a {...settingsLink(on, "terminal", "terminal")} aria-hidden="true" tabIndex={-1} className={`${INPUT} inline-flex w-76 max-w-full items-center text-dim! touch:text-sm! sheet:w-auto sheet:flex-1`}><span className="truncate">~/.config/ghostty/config.ghostty</span></a><Leads on={on} page="terminal" section="terminal" name={`${o.import}: ${w.rows.ghostty.label}`}>{o.import}</Leads></Row>
     </Card>
     <Fold title={w.more}><Card>
       {flip(ClipboardCopy, r.clipboard, h.clipboard, "paneClipboard", terminalSettings.copies, true)}
       {hasCore && flip(ImageIcon, r.images, h.images, "terminalImages", terminalSettings.pictures ?? true, true)}
-    </Card>{touch && <Card title={w.sections.keyBar}>
-      {flip(Keyboard, r.keyboardOnRequest, h.keyboardOnRequest, "terminalKeyboardOnRequest", terminalSettings.keyboardOnRequest)}
-      {flip(FoldVertical, r.foldBar, h.foldBar, "terminalFoldKeyBar", terminalSettings.foldBar)}
-      {flip(Paperclip, r.attachButton, h.attachButton, "terminalAttachButton", terminalSettings.attaches)}
-      {flip(Hand, r.doubleTapPaste, h.doubleTapPaste, "terminalDoubleTapPaste", terminalSettings.tapsPaste)}
-      {"vibrate" in navigator && flip(Vibrate, r.haptics, h.haptics, "keyBarHaptics", terminalSettings.haptics)}
-    </Card>}</Fold>
+    </Card></Fold>
   </>;
 }
 
@@ -309,7 +325,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
   const narrow = useNarrow(), phone = usePhone(), beside = useBeside(), own = ownOf(pcs), save = useSaveState(), watchOnly = own.watch || save.blocked;
   useEffect(() => { syncPc(own); }, [own.address, own.watch, own.connection]);
   const on = pcs.some(({ connection }) => connection === "live"), groups = GROUPS.filter(([id]) => id !== "shortcuts" || !phone);
-  const raw = at["page"] === "environments" || at["page"] === "account" ? "devices" : at["page"] as Group | undefined, page = groups.some(([id]) => id === raw) ? raw! : narrow ? null : "appearance";
+  const edits = at["page"] === "key-bar", raw = edits ? "terminal" : at["page"] === "environments" || at["page"] === "account" ? "devices" : at["page"] as Group | undefined, page = groups.some(([id]) => id === raw) ? raw! : narrow ? null : "appearance";
   const [query, setQuery] = useState(""), field = useRef<HTMLInputElement>(null), body = useRef<HTMLDivElement>(null), goal = useRef<Goal>(null);
   const words = useMemo(() => folded(query).split(/\s+/).filter(Boolean), [query]), searching = words.length > 0 && !(narrow && page);
   const agentsMod = useAgentsPages(searching || (page !== null && AGENT_PAGES.has(page)));
@@ -366,8 +382,8 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
       e.stopPropagation(); setQuery(""); field.current?.focus();
     }}>
       <header className={`flex min-w-0 items-center gap-2 border-b border-hair px-safe-5 py-4 ${narrow ? "" : "col-start-2"}`}>
-        {narrow && page && <a href={`${HOME}/settings`} aria-label={w.back} className={HEAD}><ArrowLeft size={18} aria-hidden="true" /></a>}
-        <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-strong">{searching && !narrow ? w.found : page ? w.groups[page] : t.settings}</h1>
+        {(edits && !searching || narrow && page) && <a key={edits ? "editor" : "page"} href={edits ? `${HOME}/settings/terminal` : `${HOME}/settings`} aria-label={edits ? w.keyBar.back : w.back} className={HEAD}><ArrowLeft size={18} aria-hidden="true" /></a>}
+        <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-strong">{searching && !narrow ? w.found : edits ? w.rows.keyBar.label : page ? w.groups[page] : t.settings}</h1>
         <button type="button" aria-label={w.close} className={HEAD} onClick={close}><X size={18} aria-hidden="true" /></button>
       </header>
       {!(narrow && page) && <nav aria-label={t.settings} className={`flex min-h-0 min-w-0 flex-col gap-3 overscroll-contain ${narrow ? `bg-well px-safe-4 pt-4 ${searching ? "" : "overflow-y-auto pb-4"}` : "col-start-1 row-span-2 row-start-1 overflow-y-auto border-r border-hair bg-chrome px-3 py-4 [scrollbar-width:none]"}`}>
@@ -380,7 +396,8 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
         </div>}
       </nav>}
       {/* under a search the page stays as it was, with what somebody was writing there */}
-      {page && <div key={page} ref={body} hidden={searching} className={room}><div className={rows}>{banners}{pageOf(page)}</div></div>}
+      {edits && <div hidden={searching} className={`min-h-0 min-w-0 ${narrow ? "" : "col-start-2"}`}><LazyEditor w={w}>{touch && <Card><BarSwitches w={w} own={own} /></Card>}</LazyEditor></div>}
+      {page && !edits && <div key={page} ref={body} hidden={searching} className={room}><div className={rows}>{banners}{pageOf(page)}</div></div>}
       {searching && <div role="region" aria-label={w.found} className={room}><div className={rows}>{banners}{found}</div></div>}
     </div></Words.Provider>
   );

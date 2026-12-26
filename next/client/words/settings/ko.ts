@@ -9,7 +9,7 @@ export const words: SettingsWords = {
   nextTerminal: "바꾼 뒤에 연 터미널부터 적용됩니다.", default: "기본값", reset: "재설정", off: "끄기",
   search: "모든 설정 검색", found: "검색 결과", noneFound: "일치하는 설정이 없습니다.", openPage: (page) => `${page} 열기`, restore: "기본값으로 되돌리기", more: "설정 더 보기", changed: (n) => `${n}개 바꿈`,
   groups: { appearance: "모양", chat: "채팅", terminal: "터미널", alerts: "알림", shortcuts: "단축키", agents: "에이전트", permissions: "권한", models: "모델", usage: "사용량", runtime: "런타임", devices: "PC와 기기", github: "GitHub", experimental: "실험 기능", about: "정보" },
-  sections: { typography: "타이포그래피", conversation: "대화", composer: "입력창", quickReplies: "빠른 답장", files: "파일", keyBar: "키 바", alertsFrom: "알림을 보낼 PC", agents: "에이전트", connections: "연결", thisDevice: "이 기기" },
+  sections: { typography: "타이포그래피", conversation: "대화", composer: "입력창", quickReplies: "빠른 답장", files: "파일", alertsFrom: "알림을 보낼 PC", agents: "에이전트", connections: "연결", thisDevice: "이 기기" },
   themes: { amber: "앰버", charcoal: "차콜", codex: "Codex", catppuccin: "Catppuccin", "catppuccin-latte": "Catppuccin Latte", "tokyo-night": "Tokyo Night", "tokyo-night-day": "Tokyo Night Day" },
   appearance: {
     theme: "테마", dark: "어둡게", light: "밝게", system: "시스템", darkTheme: "어두운 화면 색상", lightTheme: "밝은 화면 색상", before: "이전 테마", after: "다음 테마", showDark: "다크 테마 보기", showLight: "라이트 테마 보기",
@@ -93,6 +93,18 @@ export const words: SettingsWords = {
     suggestion: "제안은 에이전트가 다음에 보낼 만한 말을 입력창에 넣어 줍니다.",
   },
   /** The rows of today's settings that the new screens do not obey, always obey in one way, or leave to today's. */
+  keyBar: {
+    back: "설정으로 돌아가기", basic: "기본 키", functions: "기능 키", mine: "내 키", newKey: "새 키", textKey: "글 키", combination: "사용자 키 조합",
+    text: "입력할 글", enter: "입력 뒤 Enter 누르기", modifiers: "조합에 사용할 보조 키", base: "기본 키", single: "한 글자", character: "문자", enterOne: "한 글자를 입력하세요.",
+    again: "처음부터 다시 잇기", then: "다음 키 잇기", name: "키 이름(선택)", already: "이미 추가됨", addText: "글 키 추가", addCombination: "조합 추가",
+    fullMine: "내 키가 가득 찼습니다. 먼저 하나를 지우세요.", fullMineNew: "내 키가 가득 찼습니다. 새로 만들려면 키를 하나 지우세요.", fullBar: "키 바가 가득 찼습니다.",
+    pinned: "키보드 키는 왼쪽 끝에 고정되어 있습니다.", hint: "키를 끌어다 놓거나 누르세요.", walk: "화살표 키로 키를 고르고, Shift와 화살표로 옮기고, Delete로 키 바에서 뺍니다.",
+    left: (name) => `${name} 왼쪽으로 옮기기`, right: (name) => `${name} 오른쪽으로 옮기기`, remove: (name) => `${name} 제거`, forget: (name) => `${name} 키 지우기`,
+    undo: "되돌리기", restore: "기본값으로 되돌리기", preview: "키 바 미리보기", drop: "여기에 놓으면 키 바에서 뺍니다",
+    names: { arrows: "방향 패드", replies: "빠른 답장", history: "기록", direct: "입력창", paste: "붙여넣기", attach: "파일 첨부", send: "보내기", keyboard: "키보드",
+      ArrowUp: "위", ArrowDown: "아래", ArrowLeft: "왼쪽", ArrowRight: "오른쪽", Escape: "이스케이프", BackTab: "Shift Tab", Backspace: "백스페이스", Delete: "삭제", Insert: "인서트", PageUp: "페이지 업", PageDown: "페이지 다운",
+      "ctrl-c": "Control C", "ctrl-d": "Control D", "ctrl-z": "Control Z", pipe: "파이프", tilde: "물결표", slash: "슬래시", "-": "빼기" },
+  },
   rows: {
     themeFile: { label: "테마 파일",
       help: "Base16 테마나, 어두운 쪽과 밝은 쪽을 함께 담은 색상 파일에서 테마를 추가합니다. 파일에서는 색만 읽으며, 추가한 테마는 바로 선택되어 위 카드 목록에 나타납니다." },
@@ -166,6 +178,8 @@ export const words: SettingsWords = {
       options: { lean: "간결", full: "기본", custom: "사용자 지정" } },
     keyBar: { label: "키 바",
       help: "터치 화면이나 좁은 창에서 터미널 패널과 함께 나오는 키 줄(Esc, Tab, Ctrl, 화살표 등)입니다. 키 바 편집에서 넣을 키와 순서를 이 기기에 맞게 정합니다." },
+    chatKeys: { label: "채팅에서 자판 위에 키 줄",
+      help: "채팅에서 입력하는 동안 자판 위에 Esc·Tab·화살표·Enter 줄이 떠서, 터미널로 가지 않고 에이전트 메뉴를 고르거나 멈출 수 있습니다." },
     herdrWindow: { label: "herdr 창",
       help: "이 PC에서 herdr 자체 창도 함께 쓸 때를 위한 설정입니다. 따로는 Ovis를 벗어나도 패널을 Ovis에 연결한 채 이곳 크기로 두고, 같이 쓰기는 쓰지 않는 패널을 잠시 뒤 herdr에 돌려주며, 포커스 따라는 여기에 더해 herdr에서 고른 패널을 Ovis에서도 보여 줍니다.",
       options: { separate: "따로", alongside: "같이 쓰기", follow: "포커스 따라" } },
