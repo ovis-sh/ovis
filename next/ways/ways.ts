@@ -3454,6 +3454,68 @@ export const WAYS: Ways = {
     deepEqual(pc.told.flatMap(({ used }) => used ?? []), []);
   } },
 
+  "the model at the message box keeps all of its words where the letters become larger meanwhile": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    const line = page.locator(".composer span.flex-wrap"), wide = async (): Promise<number> => (await line.boundingBox())!.width;
+    await see(line);
+    /** What fell to the second line, which nobody sees. */
+    const hidden = (): Promise<number> => line.evaluate((line) => [...line.children].filter((one) => one.getBoundingClientRect().top > line.getBoundingClientRect().top + 10).length);
+    await until(async () => await hidden() === 0);
+    const was = await wide();
+    // as another window of this device changes it
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await until(async () => {
+      await other.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ uiFontSize: 18, chatFontSize: 18, at: ${Date.now()} }))`);
+      return await page.evaluate<string>("document.documentElement.style.getPropertyValue('--ui')") !== "";
+    });
+    await page.bringToFront();
+    await until(async () => await wide() > was);
+    equal(await hidden(), 0);
+  } },
+
+  "the model at the message box is measured anew where a letter goes over from its name to how hard it thinks": { async walk({ page, pc, open }) {
+    const runs = (name: string, effort: string): void => { pc.runs.set("pay", { model: { id: name, name }, effort }); pc.change("pay", { chat: `${name} ${effort}` }); };
+    pc.gone("question:q1");
+    runs("codex", "high");
+    await open("/next/pane/pay");
+    const line = page.locator(".composer span.flex-wrap");
+    await see(line.getByText("codex", { exact: true }));
+    runs("code", "xhigh");
+    await see(line.getByText("code", { exact: true }));
+    // as wide as its words by now, and none of them on the second line, which nobody sees
+    await until(() => line.evaluate((line) => {
+      const { left, right, top } = line.getBoundingClientRect(), all = [...line.children].map((one) => one.getBoundingClientRect());
+      return all.every((one) => one.top < top + 10) && Math.abs(Math.max(...all.map((one) => one.right)) - left - (right - left)) <= 1;
+    }));
+  } },
+
+  "the model at the message box is not measured anew for each letter, but for another model": { async walk({ page, pc, open }) {
+    await page.addInitScript(`{ const real = Element.prototype.getBoundingClientRect; globalThis.fits = 0;
+      Element.prototype.getBoundingClientRect = function () { if (this.matches(".composer span.flex-wrap")) fits += 1; return real.call(this); }; }`);
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    const words = page.locator(".composer").getByText("Opus 5.6").first(), fits = (): Promise<number> => page.evaluate<number>("fits");
+    await see(words);
+    await box(page).tap();
+    // a font that came since is measured once, with the first letter
+    await page.keyboard.type("L");
+    let before = -1, same = 0;
+    await until(async () => { const now = await fits(); same = now === before ? same + 1 : 0; before = now; return same >= 8; });
+    ok(before > 0);
+    await page.keyboard.type("ook at it");
+    equal(await box(page).inputValue(), "Look at it");
+    equal(await fits(), before);
+    // other words are measured, and the ground is theirs
+    const wide = async (): Promise<number> => (await page.locator(".composer span.flex-wrap").boundingBox())!.width, was = await wide();
+    pc.runs.set("pay", { ...pc.runs.get("pay"), model: { id: "claude-opus-5-6-of-a-long-name", name: "Opus 5.6 of a long name" } });
+    pc.change("pay", { chat: "another model" });
+    await see(page.locator(".composer").getByText("Opus 5.6 of a long name"));
+    await until(async () => await wide() > was);
+    ok(await fits() > before);
+  } },
+
   "the model and how hard it thinks are changed at the box, and what was not confirmed is not said to be done": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
