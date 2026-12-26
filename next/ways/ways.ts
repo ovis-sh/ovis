@@ -3389,6 +3389,8 @@ export const WAYS: Ways = {
     pc.changing = done.promise;
     await choice.getByRole("radio", { name: "Sonnet 5.6" }).click();
     await see(pill.getByText("Changing the model…"));
+    // it asks once it was told to: one that is there before is somebody's to answer, and nothing is changed
+    await until(() => pc.typed.length === 1);
     pc.put({ kind: "question", id: "q9", pane: "pay", asked: Date.now(), text: "Switch model?", about: null, options: [{ id: "1", label: "Yes, switch to Sonnet 5.6", detail: null }, { id: "2", label: "No, go back", detail: null }], many: false, write: false });
     await Bun.sleep(300);
     equal(await card(page).count(), 0);
