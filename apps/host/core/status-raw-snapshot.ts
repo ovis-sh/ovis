@@ -6,7 +6,7 @@ import type { AgentStatus, SessionSnapshot } from "../../../packages/protocol/pr
 import type { AgentTaskStatus } from "../panes/agent-tasks.ts";
 import type { AgyStatus } from "../agents/agy/agy-status.ts";
 import type { StatusRoster } from "./status-roster.ts";
-import { claudeObservationEpoch, currentClaudePane, forgetAbsentClaudePanes, seenClaudePane } from "../agents/claude/claude-selection.ts";
+import { claudeObservationEpoch, currentClaudePane, machineClaudePane, forgetAbsentClaudePanes, seenClaudePane } from "../agents/claude/claude-selection.ts";
 import type { ClaudeSubagentStatus } from "../agents/claude/claude-subagent-status.ts";
 import type { ClaudeTurnEnds } from "../agents/claude/claude-turn-ends.ts";
 import type { CodexTurnEnds } from "../agents/codex/codex-turn-ends.ts";
@@ -51,7 +51,12 @@ async function readRuntime(hub: RawSnapshotHub, current: () => boolean, read: nu
   const overtaken = (answer: SessionSnapshot): SessionSnapshot => ({ ...answer, panes: answer.panes.map(seenClaudePane) });
   const snapshot = remoteHc ? noteReportsAnswered(await sessionSnapshot()) : await readOmoSnapshot(sessionSnapshot, hub.omo, live);
   if (!live()) return overtaken(snapshot);
-  if (!remoteHc) {
+  if (remoteHc) {
+    forgetAbsentClaudePanes(snapshot.panes, claudeEpoch);
+    const panes = await Promise.all(snapshot.panes.map(machineClaudePane));
+    if (!live()) return overtaken(snapshot);
+    snapshot.panes = panes;
+  } else {
     forgetAbsentClaudePanes(snapshot.panes, claudeEpoch);
     for (const pane of snapshot.panes) if (hub.letta.runs(pane.pane_id) && (pane.agent !== "letta" || pane.agent_status !== "unknown")) hub.letta.ended(pane.pane_id);
     const hasClaude = snapshot.panes.some((pane) => pane.agent === "claude");

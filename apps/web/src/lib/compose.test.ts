@@ -2,7 +2,7 @@ import { isAgentAtRest } from "../../../../packages/protocol/agent-status.ts";
 import { describe, expect, it } from "bun:test";
 
 import { skillSyntax } from "../../../../packages/protocol/skill-syntax.ts";
-import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE } from "../../../../packages/protocol/submit-outcome.ts";
+import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, MACHINE_SWITCHED_MESSAGE, MACHINE_UNCONFIRMED_MESSAGE } from "../../../../packages/protocol/submit-outcome.ts";
 import { agentDisplayLabel, claudeMainAtRest, composerDelivery, composerMessage, composerSendShown, composerPayload, composerModelDraw, composerStatusCompact, composerStatusHint, composerStatusWord, COMPOSER_STATUS_COMPACT_BELOW, contextLeftPercent, editBetween, followPlace, formatTokens, imageMention, insertMentionAt, insertNote, placedMention, removeMention, followMention, mentionWhole, MAX_COMPOSER_CHARS, rankSlashCommands, submitNote, submitNotTyped, submitRefusal, sameMessage, pendingActionUncertain, draftSendNote, endsWithTurn, stoppedTurn } from "./compose.ts";
 import { briefDescription, COMMAND_GROUPS, commandGroup, commandsForTrigger, namesHiddenCommand, sendsBarePick, slashCommandReplacement } from "./compose.ts";
 import type { ConversationTurn, SlashCommand } from "../../../../packages/protocol/protocol.ts";
@@ -767,4 +767,9 @@ it("takes a word naming a command the menu hides for a command, never for one no
   expect(namesHiddenCommand(commands, "help")).toBe(false);
   expect(namesHiddenCommand(commands, "deploy")).toBe(false);
   expect(namesHiddenCommand(commands, "")).toBe(false);
+});
+
+it("tells of a message to another PC's Claude Code that may have been typed as not confirmed, never as not sent", () => {
+  for (const message of [MACHINE_UNCONFIRMED_MESSAGE, MACHINE_SWITCHED_MESSAGE]) expect(submitNote("submit_changed", message, "claude")).toStartWith("Not confirmed");
+  expect(submitNote("agent_not_ready", "Claude Code shows no input box", "claude")).toStartWith("Not sent");
 });

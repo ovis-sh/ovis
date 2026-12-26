@@ -6,7 +6,7 @@
  */
 import { homedir } from "node:os";
 import type { ModelChange, PaneModelChoice, PaneModelSelection, PaneModelState, PaneModelVia } from "../../../packages/protocol/pane-model.ts";
-import { coreConnection } from "../herdr-core/runtime.ts";
+import { coreConnection, hcMachine } from "../herdr-core/runtime.ts";
 import { ModelChangeFailed, ModelChangeUnconfirmed, selectableModels, type CommandRefusal, type ModelControl } from "../agents/common/model-control.ts";
 
 /** how long the agent has to report a change back before the picker says it is not confirmed */
@@ -20,11 +20,11 @@ const ASK_CALL_MS = (ASK_SECONDS + 5) * 1000;
 
 /**
  * What an agent's CLI prints for `argv`, run in the home folder through hc as Ovis starts every agent, with `input`
- * written to it; null where it did not start or did not end in time.
+ * written to it (another machine's core starts it in its own home); null where it did not start or did not end in time.
  */
 export async function askCli(argv: string[], input?: string): Promise<string | null> {
   const ran = await coreConnection().call("machine.exec", {
-    argv, cwd: homedir(), ...(input !== undefined && { input: Buffer.from(input).toString("base64") }), timeout: ASK_SECONDS,
+    argv, ...(hcMachine() === null && { cwd: homedir() }), ...(input !== undefined && { input: Buffer.from(input).toString("base64") }), timeout: ASK_SECONDS,
   }, ASK_CALL_MS).catch(() => null);
   return ran && !ran.timed_out ? Buffer.from(ran.stdout, "base64").toString("utf8") : null;
 }

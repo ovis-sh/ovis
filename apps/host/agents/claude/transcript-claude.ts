@@ -7,7 +7,7 @@ import { processEnviron } from "../../platform/process-env.ts";
 import { claudeTranscriptFile, hintedClaudeSource, jobClaude, processClaudeProjectName, windowsShellClaude } from "./claude-store.ts";
 import { AmbiguousClaudeStore, claudeAttachSession, claudeMovedSession, claudeProcessRecord, defaultClaudeConfigDir, isClaudeProcess, processClaudeConfigDir } from "./claude-sessions.ts";
 import { coreSocket } from "../../../../packages/hc/core-socket.ts";
-import { coreSocketPath } from "../../herdr-core/runtime.ts";
+import { coreSocketPath, hcMachine } from "../../herdr-core/runtime.ts";
 import { capabilities } from "../../runtime/capabilities.ts";
 import { processStartedAtAsync } from "../../platform/process-start.ts";
 import { descendantProcesses, type ProcessRow } from "../../platform/windows-processes.ts";
@@ -16,6 +16,7 @@ import { programName } from "../../../../packages/hc/agent-identity.ts";
 import { ConversationNotStarted, ConversationUnavailable } from "../common/conversation-shared.ts";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
 import { observeClaude } from "./claude-generation.ts";
+import { machineClaudeTranscript } from "./machine-transcript.ts";
 
 type KnownProcesses = ProcessInfo | null | undefined;
 
@@ -207,6 +208,7 @@ async function transcriptSource(paneId: string, known?: KnownProcesses, onProces
  * `onStore`: the config dir the pane's own process proved, undefined where another one stands in for it.
  */
 export async function claudeTranscriptPath(paneId: string, cwds: readonly (string | null | undefined)[], onProcess?: (pid: number, attach: boolean) => void, known?: KnownProcesses, proofs?: Map<string, string>, pane?: HerdrPane, onStore?: (dir: string | undefined) => void): Promise<string> {
+  if (hcMachine() !== null) return await machineClaudeTranscript(paneId);
   const observe = observeClaude(paneId);
   const { home, session, live, before, configDir, store, projectName, pid, foreground } = await transcriptSource(paneId, known, onProcess, pane).catch(error => {
     observe(undefined, null);

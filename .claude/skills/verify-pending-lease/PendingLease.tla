@@ -377,6 +377,8 @@ AcceptHeld ==
   /\ Free /\ Still /\ UNCHANGED fl
 
 \* a queue request that finds the agent ready and nothing waiting is typed at once, with no record
+\* So is every message to a Claude Code on another machine of the core (machine-claude-send.ts), also while it works:
+\* no row is ever kept for one, its paste and Enter are one write, and a write that may have happened is not tried again
 AcceptTypeNow ==
   /\ lane.m # "none" /\ lane.pc = "queue" /\ Authorized(lane.by, laneLease)
   /\ ~\E m \in Msgs : fl[m] \/ st[m] = "queued"

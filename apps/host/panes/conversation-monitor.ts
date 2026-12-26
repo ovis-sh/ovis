@@ -1,3 +1,4 @@
+import { hcMachine } from "../herdr-core/runtime.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { PREVIEW_REPLAY_MS } from "../../../packages/protocol/conversation.ts";
@@ -163,7 +164,8 @@ export class ConversationMonitor {
     const observed = `${transcript.source}\0${transcript.path}\0${session}\0${identity}\0${wal}\0${catalogIdentity}\0${settings}`;
     if (identity === "missing" && observed !== state.observed) state.nextResolve = 0;
     this.publish(paneId, state, observed);
-    if (transcript.source === "claude-transcript" && this.emitPreview && !state.readingScreen) {
+    // a preview confirms its Claude several times a second, which is no way to ask another machine
+    if (transcript.source === "claude-transcript" && hcMachine() === null && this.emitPreview && !state.readingScreen) {
       this.previewClaude(paneId, state, transcript, identity);
     }
     return identity !== "missing";
