@@ -491,6 +491,8 @@ export const AGENT_WAYS: Ways = {
     await page.keyboard.press("Tab");
     await listed("Watch", "Work", "Replies");
     // what is half written stays, and so does the keyboard, where another window or device gives that one a name meanwhile
+    // also a name that another one had, which is gone
+    for (const names of [["Watch", "Work", "Replies", "Answers"], ["Watch", "Work", "Replies"]]) { shares(pc, { agentGroupNames: names }); await listed(...names); }
     await replies.fill("Repl");
     shares(pc, { agentGroupNames: ["Watch", "Work", "Answers"], agentGroupOf: { "local:pay": "Work", "local:export": "Work", "local:refund": "Answers" } });
     const answered = own.getByRole("textbox", { name: "Group name: Answers" });

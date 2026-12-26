@@ -20,6 +20,8 @@ export function GroupNames({ own, disabled, w }: { own: PcView; disabled: boolea
   // so it is with one that another window or device has given another name
   if (other !== undefined && others.length === 0) rows.current.to.set(other, names[was.indexOf(other)]!);
   rows.current.names = names;
+  // the row of one that is gone is no other's that gets its name later
+  for (const name of rows.current.by.keys()) if (!was.includes(name)) rows.current.by.delete(name);
   const rowOf = (name: string): number => {
     const { by, to } = rows.current, from = by.has(name) ? undefined : [...to].find(([before, now]) => now === name && !names.includes(before))?.[0];
     if (!by.has(name)) by.set(name, (from === undefined ? undefined : by.get(from)) ?? ++rows.current.last);
