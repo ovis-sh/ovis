@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Bell, BellOff, Bot, ChevronDown, ChevronRight, FolderInput, FolderOpen, FolderOutput, GitBranch, History, Pencil, Pin, PinOff, Trash2, X } from "lucide-react";
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type ComponentProps, type RefObject, useEffect, useRef, useState } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import type { Mute, PinChange, Tab, Workspace } from "../../protocol/v1.ts";
 import { isOrdered, orderNow } from "../agent-order.ts";
@@ -23,8 +23,11 @@ import { words } from "./menu-words.ts";
 import { toWorkspace } from "./moves.tsx";
 import { ordersRows } from "./order-rows.ts";
 import { usePcChoices } from "./pc-choices.tsx";
-import { Failed, useLayout } from "./tabs.tsx";
+import { Failed, type Naming, useLayout } from "./tabs.tsx";
 import type { treeNow } from "./tree.tsx";
+
+/** A name that is written in the row of a workspace, by `<address>|<id>`. */
+export type Written = ComponentProps<typeof Naming> & { at: string };
 
 /** Whether a PC runs, how it is reached and what holds its terminals, as far as this page knows. One that the PC of the page reaches for its account may go through a relay or not: that is not told here. */
 function standsAt(pc: PcView): string[] {
@@ -32,8 +35,8 @@ function standsAt(pc: PcView): string[] {
   return [[pc.cut ? words.cut : isOn(pc) ? words.on : t.connection[pc.connection], way].filter(Boolean).join(" · "), ...runtime ? [words.runtime(runtime)] : []];
 }
 
-/** The menu of a row of the list: a workspace, an agent or a PC; and what puts the workspaces of the `list` in another order. `isOpen` says whether the worktrees under a row show, and nothing while somebody looks for something. */
-export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree }: { pcs: readonly PcView[]; list: RefObject<HTMLElement | null>; drafts: Drafts; chosen: string | undefined; isOpen: ((pc: PcView, workspace: Workspace) => boolean) | undefined; fold: (key: string, open: boolean) => void; tree: ReturnType<typeof treeNow> }) {
+/** The menu of a row of the list: a workspace, an agent or a PC; and what puts the workspaces of the `list` in another order. `isOpen` says whether the worktrees under a row show, and nothing while somebody looks for something. `write` has a workspace's name written in its row, where there is room for that. */
+export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree, write }: { pcs: readonly PcView[]; list: RefObject<HTMLElement | null>; drafts: Drafts; chosen: string | undefined; isOpen: ((pc: PcView, workspace: Workspace) => boolean) | undefined; fold: (key: string, open: boolean) => void; tree: ReturnType<typeof treeNow>; write: ((name: Written | null) => void) | undefined }) {
   const [asked, close] = useAsked("pc", "workspace", "agent"), [renamed, rename] = useState<Tab | Workspace | null>(null), [closes, setCloses] = useState<string | null>(null), [deletes, setDeletes] = useState<string | null>(null);
   const [, kind, address, id = ""] = /^([a-z]+):([^|]*)\|(.*)$/s.exec(asked?.key ?? "") ?? [], key = `${address}|${id}`;
   // a worktree may have one row with an agent, and one menu: that of the agent that the row showed
@@ -66,6 +69,11 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree }: { pc
     return () => removeEventListener(NOT_REGROUPED, say);
   }, []);
 
+  const renames = (workspace: Workspace): void => {
+    // the row of an agent has no place for it
+    if (!write || kind !== "workspace" || agent !== undefined) return rename(workspace);
+    write({ at: key, label: words.workspaceName, name: workspace.name, onName: (name) => { write(null); if (name) void layout.change({ do: "name_workspace", workspace: workspace.id, name }); } });
+  };
   const subject = (): Subject | null => {
     if (!pc) return null;
     if (kind === "pc") return { title: pc.name, stands: standsAt(pc), choices: ofPc(pc) };
@@ -86,7 +94,7 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree }: { pc
       ...goes(ArrowUp, words.moveUp, at - 1), ...goes(ArrowDown, words.moveDown, at + 1),
       ...pane ? [] : [begin],
       // nor is it named here where somebody else says which tab a terminal is in
-      ...workspace.loose || tabsOf(pc, workspace).every(({ fixed }) => fixed) ? [] : [{ icon: Pencil, label: words.renameWorkspace, act: () => rename(workspace) }],
+      ...workspace.loose || tabsOf(pc, workspace).every(({ fixed }) => fixed) ? [] : [{ icon: Pencil, label: words.renameWorkspace, act: () => renames(workspace) }],
       { icon: History, label: words.earlier, href: `${linkToNew(pc, workspace.id)}/earlier` },
       ...workspace.loose ? [] : [{ icon: X, label: under.length > 0 ? words.closeGroup : t.closeWorkspace, ends: true as const, act: () => setCloses(key) }],
       ...workspace.worktrees === "starts" ? [{ icon: GitBranch, label: words.newWorktree, href: `${linkToNew(pc, workspace.id)}/worktree` }, { icon: FolderOpen, label: words.openWorktree, href: `${linkToNew(pc, workspace.id)}/worktrees` }] : [],

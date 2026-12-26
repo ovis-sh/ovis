@@ -311,7 +311,15 @@ export const MENU_WAYS: Ways = {
     await open("/next/pane/pay/terminal");
     await menuOf(page, row(page, "workspace", "|checkout"));
     await entry(page, "Rename workspace").click();
-    await page.getByRole("dialog").getByRole("textbox", { name: "Workspace name" }).fill("till");
+    // its name is written where it stands
+    const written = page.locator(".list").getByRole("textbox", { name: "Workspace name" });
+    await until(() => written.evaluate((field) => field === document.activeElement));
+    equal(await written.inputValue(), "checkout-api");
+    await written.press("Escape");
+    await gone(written);
+    await menuOf(page, row(page, "workspace", "|checkout"));
+    await entry(page, "Rename workspace").click();
+    await written.fill("till");
     await page.keyboard.press("Enter");
     await menuOf(page, row(page, "tab", "pay-tab"));
     await entry(page, "Move tab right").click();
