@@ -23,7 +23,7 @@ const SEPARATE: Readonly<Record<string, string>> = {
   terminalRenderer: RENDERER_KEY, terminalImages: "ovis:terminal-pictures", terminalKeyboardOnRequest: "ovis:terminal-keyboard-on-request", terminalFoldKeyBar: "ovis:terminal-fold-key-bar",
   terminalDoubleTapPaste: "ovis:terminal-double-tap-paste", keyBarHaptics: "ovis:key-bar-haptics", terminalAttachButton: "ovis:terminal-attach-button", keyBarCustomStyle: "ovis:key-bar-custom-style",
 };
-const SEND_AFTER_MS = 600, REQ_MS = 10_000, MAX_CONFLICTS = 3;
+const SEND_AFTER_MS = 600, REQ_MS = 10_000, READ_EVERY_MS = 30_000, MAX_CONFLICTS = 3;
 const SIDES: Readonly<Record<string, "dark" | "light" | undefined>> = { darkTheme: "dark", lightTheme: "light" };
 
 interface SaveState { failed: string | null; retrying: boolean; blocked: boolean }
@@ -33,7 +33,7 @@ let state: SaveState = { failed: null, retrying: false, blocked: false }, revisi
 /** The quick replies the PC has at `revision`, null where it has none, and those that the ones not sent yet were made from. */
 let serverList: readonly string[] | null = null, listBase: readonly string[] | undefined, unsent: Record<string, unknown> = {}, clearedCustom = new Set<"dark" | "light">();
 let rollback = new Map<string, Undo>(), timer: ReturnType<typeof setTimeout> | undefined, flushing = false, alertsDirty = false, alertSeq = 0;
-let lastPc: { address: string; watch: boolean } | undefined, wasWatch: boolean | undefined, wasConn: string | undefined;
+let lastPc: { address: string; watch: boolean } | undefined, wasWatch: boolean | undefined, wasConn: string | undefined, readNext = 0;
 const watchers = new Set<() => void>(), update = (patch: Partial<SaveState>): void => { state = { ...state, ...patch }; for (const fn of watchers) fn(); };
 export const useSaveState = (): SaveState => useSyncExternalStore((fn) => { watchers.add(fn); return () => { watchers.delete(fn); }; }, () => state);
 export const saveStateNow = (): SaveState => state;
@@ -95,7 +95,7 @@ function commitShared(batch: Record<string, unknown>, docSettings: Record<string
   notifySettings(); dispatchEvent(new Event(TOOK));
 }
 export function loadPreferences(pc: { address: string; watch: boolean }): void {
-  lastPc = pc;
+  lastPc = pc; readNext = Date.now() + READ_EVERY_MS;
   if (revision === undefined) void fetch(`${pc.address}/api/preferences`, { signal: within(REQ_MS) }).then(async (res) => {
     if (!res.ok) return;
     const doc = await res.json() as SharedPreferencesDoc;
@@ -107,7 +107,8 @@ export function syncPc(pc: { address: string; watch: boolean; connection: string
   lastPc = pc; wasWatch = pc.watch; wasConn = pc.connection;
   if (!pc.watch && state.blocked && (watchChanged || reconnected || switched)) update({ blocked: false });
   if (reconnected && state.failed && !state.retrying) void retrySave(pc);
-  if (pc.connection === "live" && revision === undefined) loadPreferences(pc);
+  // it is told of whatever changes in the list of the PC: one that cannot answer is not asked each time
+  if (pc.connection === "live" && revision === undefined && (reconnected || Date.now() >= readNext)) loadPreferences(pc);
 }
 
 /** Keeps one setting where both clients read it, applies it at once, and schedules a debounced PC save where shared. */
@@ -157,6 +158,8 @@ addEventListener("pagehide", () => {
   if (sides.length > 0 && serverCustom) batch["customThemes"] = { ...serverCustom, ...Object.fromEntries(sides.map((s) => [s, null])) };
   if (Object.keys(batch).length > 0) void fetch(`${lastPc?.address ?? ""}/api/preferences`, { method: "PUT", headers: { "content-type": "application/json" }, keepalive: true, body: JSON.stringify({ settings: batch, ...(needsRevision(batch) && revision !== undefined ? { expected_revision: revision } : {}) }) }).catch(() => {});
 });
+// the page was kept, and what it sent as it was left may have been refused
+addEventListener("pageshow", () => { if (Object.keys(unsent).length > 0 || clearedCustom.size > 0) void drain(lastPc?.address ?? ""); });
 async function syncAlerts(): Promise<void> {
   const mine = ++alertSeq;
   try { await stayOn(); if (mine === alertSeq) { alertsDirty = false; if (Object.keys(unsent).length === 0 && clearedCustom.size === 0) update({ failed: null, retrying: false }); } }
@@ -226,5 +229,5 @@ async function drain(base: string): Promise<void> {
 /** Resets module sync state between isolated unit tests. */
 export function resetSyncForTest(): void {
   clearTimeout(timer); timer = undefined; flushing = false; alertsDirty = false; alertSeq = 0; revision = undefined; serverCustom = undefined; serverList = null; listBase = undefined;
-  lastPc = undefined; wasWatch = undefined; wasConn = undefined; unsent = {}; clearedCustom.clear(); pending.clear(); rollback.clear(); state = { failed: null, retrying: false, blocked: false };
+  lastPc = undefined; wasWatch = undefined; wasConn = undefined; readNext = 0; unsent = {}; clearedCustom.clear(); pending.clear(); rollback.clear(); state = { failed: null, retrying: false, blocked: false };
 }

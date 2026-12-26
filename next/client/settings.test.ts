@@ -686,3 +686,28 @@ it("keeps the size and the wrapping of a terminal for the page where the browser
   expect(termMod.terminalSettings.size).toBe(11);
   expect(termMod.terminalSettings.wide).toBe("fit");
 });
+
+it("asks a PC that cannot answer for its settings once, however often its list changes, and again after it was away", async () => {
+  const pc = pcWith({}, (method) => method === "GET" ? new Response(null, { status: 503 }) : null), live = { address: "", watch: false, connection: "live" };
+  for (let i = 0; i < 20; i++) { syncMod.syncPc(live); await Bun.sleep(2); }
+  expect(pc.gets).toBe(1);
+  syncMod.syncPc({ ...live, connection: "lost" });
+  syncMod.syncPc(live);
+  expect(pc.gets).toBe(2);
+});
+
+it("hears what became of a setting sent as the page was left, once somebody comes back to the page", async () => {
+  store.set("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "codex", lightTheme: "codex" }));
+  settingsMod.refresh(false);
+  const pc = pcWith({}, (method) => method === "PUT" ? refusal() : null);
+  settingsMod.set("theme", "light", { address: "", watch: false });
+  globalThis.dispatchEvent(new Event("pagehide"));
+  await Bun.sleep(10);
+  expect(pc.puts).toHaveLength(1);
+  globalThis.dispatchEvent(new Event("pageshow"));
+  await Bun.sleep(20);
+  expect(syncMod.saveStateNow().blocked).toBe(true);
+  expect(settingsMod.pending.size).toBe(0);
+  expect(settingsMod.settings.theme).toBe("dark");
+  expect(kept("ovis:settings")["theme"]).toBe("dark");
+});
