@@ -5465,6 +5465,20 @@ export const WAYS: Ways = {
     await until(async () => /^· \d+s$/.test(await clock.innerText().catch(() => "")));
   } },
 
+  "the time of the turn before goes away once an agent was woken, though nobody tells anything then": { async walk({ page, pc, open }) {
+    const ago = (seconds: number): number => Date.now() - seconds * 1_000;
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working", since: ago(18 * 3_600) });
+    pc.chats.set("pay", talk({ type: "user", text: "Watch the build", at: ago(18 * 3_600) }, { type: "text", text: "I watch it.", ends: true, at: ago(1) }));
+    await open();
+    const clock = page.getByText("Working…").locator("~ .tabular-nums");
+    await see(clock);
+    await page.clock.fastForward(10_000);
+    await gone(clock);
+    await see(page.getByText("Working…"));
+  } },
+
   "from when a watch wakes the agent until its first step nothing but that it works is seen": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
@@ -12313,14 +12327,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.locator(".chat .row"));
     const drawn = (): Promise<number> => page.evaluate<number>("drawn"), title = async (pane: string, words: string): Promise<void> => { pc.change(pane, { title: words }); await see(page.locator(".list").getByText(words).first()); };
     // what comes after the first picture is over
-    let before = -1;
-    await until(async () => { const now = await drawn(), rests = now === before; before = now; if (!rests) await title("export", `Still ${now}`); return rests; });
+    let before = -1, same = 0, times = 0;
+    await until(async () => { await title("export", `Still ${times++}`); const now = await drawn(); same = now === before ? same + 1 : 0; before = now; return same >= 8; });
     for (const words of ["One", "Two", "Three"]) await title("retry", words);
     equal(await drawn(), before);
     pc.say("pay", { type: "text", id: "news", at: Date.now(), text: "News of its own" });
     await see(page.getByText("News of its own"));
     ok(await drawn() > before);
-    // and it knows at once that the PC is gone
+    // and it says that the PC is gone
     pc.off = true;
     pc.cut();
     await see(page.locator(".chat").getByRole("status"));

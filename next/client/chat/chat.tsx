@@ -352,7 +352,14 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
   let part = "", turnAt = 0, unnamed = false;
   // an agent that its own background work wakes again and again is told as working for hours: this counts from what it works on now, as its end will say.
   // Right after it was woken nothing tells yet when that was
-  const said = lastTold(entries), isWoken = said?.type === "text" && said.ends && said.at !== null && Date.now() - said.at > WOKEN_MS;
+  const said = lastTold(entries), wokenAt = status === "working" && said?.type === "text" && said.ends && said.at !== null ? said.at + WOKEN_MS : null, isWoken = wokenAt !== null && Date.now() > wokenAt, [, passes] = useState<number | null>(null);
+  // no news comes at that moment
+  useEffect(() => {
+    const left = wokenAt === null ? -1 : wokenAt - Date.now();
+    if (left < 0) return;
+    const timer = setTimeout(() => passes(wokenAt), left + 1);
+    return () => clearTimeout(timer);
+  }, [wokenAt]);
   // without a word an agent at work would seem to be done. Before the first connection only that one has its line, or another chat would jump
   const { connection } = pc, cut = known || (connection === "connecting" && status !== "working") ? null
     : pc.update === "runs" ? t.updatesOvis : connection === "lost" || connection === "off" ? t.noPc : connection === "update" || connection === "refused" ? `${pc.name} · ${t.connection[connection]}` : t.connection[connection];
