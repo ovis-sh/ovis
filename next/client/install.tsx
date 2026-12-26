@@ -91,7 +91,7 @@ export function useInstalls(pc: PcView, there: (found: AgentCatalogResponse, age
       const { code, message } = await readError(r, t.notDone);
       if (code === "install_running") tell("unsure", pane, (w) => w.agents.elsewhere);
       // a PC on the way may have lost the answer of the one behind it
-      else tell(r.status >= 500 ? "unsure" : "failed", null, () => message);
+      else tell(r.status >= 500 ? "unsure" : unsure, pane, () => message);
     } catch { tell("unsure", pane, () => t.maybeDone); }
   };
   return { of: (agent) => installs.get(at(agent)), begin: (agent) => void begin(agent) };

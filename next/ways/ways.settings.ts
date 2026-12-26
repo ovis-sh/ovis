@@ -262,9 +262,13 @@ export const SETTINGS_WAYS: Ways = {
     await see(press("Installing Codex… Open terminal"));
     await page.clock.fastForward(10 * 60_000);
     await see(sheet(page).getByRole("alert").getByText("It is not certain whether Codex is installed. It takes too long. Look at its terminal before you try again."));
+    // a PC that takes no second one says nothing about the first
+    pc.installRefusal = { code: "command_refused", message: "The PC does not take this now." };
+    await press("Try installing Codex again").click();
+    await see(sheet(page).getByRole("alert").getByText("It is not certain whether Codex is installed. The PC does not take this now."));
     await press("Open terminal").click();
     await until(() => page.url().includes("/count"));
-    deepEqual(pc.installs, ["codex"]);
+    deepEqual(pc.installs, ["codex", "codex"]);
   } },
 
   "what somebody was writing in the settings is still there after a search": { ...DESKTOP, async walk({ page, pc, open }) {
