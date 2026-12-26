@@ -6486,6 +6486,19 @@ export const WAYS: Ways = {
       await pause();
       await gets({ height: 844 });
       await stays("a keyboard that goes and comes again with each turn");
+      // Safari tells of these at each turn with a keyboard that stays, and has no room for the chat in between
+      await gets({ height: 384 });
+      await pause();
+      const under = await offsetOf();
+      for (const time of ["first", "second", "third"]) {
+        await gets({ width: 874, height: 292 }, { height: 526 });
+        await pause();
+        await gets({ width: 390, height: 60 }, { height: 384 });
+        await pause();
+        ok(Math.abs(await offsetOf() - under) <= 2, `${name} stood at ${await offsetOf()} px and not at ${under} after the ${time} turn under a keyboard`);
+      }
+      await gets({ height: 844 });
+      await stays("three turns under a keyboard");
       // whoever goes on meanwhile is not led back
       await gets({ width: 700, height: 390 });
       await scroller.evaluate((box) => { box.scrollTop -= 200; });

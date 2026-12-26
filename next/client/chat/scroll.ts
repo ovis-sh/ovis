@@ -71,8 +71,10 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const held = useRef<Holding | null>(null);
   /** What was held as the box began to get another size, until no more is told of that or somebody goes elsewhere. `wide`: it got another width, which no keyboard does. */
   const turns = useRef<{ from: Holding; wide: boolean; until: number } | null>(null);
-  /** What was read in each size that the box has had since somebody went elsewhere last (`sizeOf`): once it has that one again, it stands there as it did, whatever came between. */
+  /** What was read in each size that the box has stood in since somebody went elsewhere last (`sizeOf`): once it has that one again, it stands there as it did, whatever came between. */
   const stood = useRef(new Map<string, Holding & { below: number }>());
+  /** The size it has, and since when: always, where somebody scrolled in it or came back to it. What a phone only passes on its way is no size to come back to. */
+  const sized = useRef({ size: "", since: -Infinity });
   /** Where a box that stands was at its end last. While a row is held nobody asks for it. */
   const ended = useRef<End>({ at: 0, last: 0, rest: 0, width: 0, height: 0 });
 
@@ -118,7 +120,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (at && at.top <= edge) under.current = true; else if (at && at.top >= edge + box.clientHeight) under.current = false;
     const near = restIn(box) < NEAR, end = restIn(box) < AT_END && !marking.current && !pressed.current;
     left.current = null;
-    if (scrolled) { turns.current = null; stood.current.clear(); }
+    if (scrolled) { turns.current = null; stood.current.clear(); sized.current.since = -Infinity; }
     if (end) fromEnd.current = null;
     // where nobody scrolled, what was wanted holds, and not what the browser made of it
     if (end && (held.current || box.scrollTop !== ended.current.at)) ended.current = endOf(box);
@@ -189,8 +191,13 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const keep = useCallback((): boolean => {
     const box = scroller.current, now = held.current;
     if (!box) return true;
-    const page = pageSize(), size = sizeOf(box.clientWidth, page), was = stood.current.get(size);
-    stood.current.delete(size);
+    const page = pageSize(), size = sizeOf(box.clientWidth, page), { size: before, since } = sized.current, isOther = size !== before, was = isOther ? stood.current.get(size) : undefined;
+    if (isOther) {
+      sized.current = { size, since: was ? -Infinity : performance.now() };
+      const isKnown = performance.now() - since > TURNS_MS;
+      if (isKnown && !now) stood.current.delete(before);
+      if (isKnown && now && sizeOf(now.width, now.page) === before) stood.current.set(before, { ...now, below: now.top - topOf(box) });
+    }
     // at the end somebody may have followed what came meanwhile: they go on there
     if (was?.row.isConnected && (now || Math.abs(lastOf(box) - was.last) < NEAR)) {
       turns.current = null;
@@ -210,7 +217,6 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     }
     const isWide = now.width > 0 && box.clientWidth > 0 && box.clientWidth !== now.width, isHigh = page.height !== now.page.height, isBeside = isWide && !isHigh && page.width === now.page.width;
     if (isWide || isHigh) {
-      stood.current.set(sizeOf(now.width, now.page), { ...now, below: now.top - topOf(box) });
       const turn = turns.current && performance.now() < turns.current.until && turns.current.from.row.isConnected ? turns.current : null;
       // a phone that is turned may tell of its height and its width one after the other: what was read before both is what is read.
       // Where they come at once, a height from before them was that of a keyboard. And once a width has come, what is held stands right, and goes on with what grows
