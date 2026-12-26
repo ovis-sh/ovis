@@ -146,9 +146,9 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
     agentsOf: (workspace) => placesOf(pc, workspace).filter(({ pane }) => pane.agent), groupOf, order: orderIn(tree ?? "beside", order), pinned: tree === "alone" ? pinned : [], chosen, held: as,
     isOpen: (workspace) => word !== "" || isUnfolded(pc, workspace), unfolds: (agent) => word !== "" || isOpen(`helpers:${keyOf(agent)}`),
   });
-  // whoever pins one, or no more, sees it go at once, and what was found is not all that there is once a search ends
-  const pinnedNow = pinned.join(" ");
-  useLayoutEffect(() => { free(); }, [pinnedNow, word === ""]);
+  // whoever pins one, or no more, sees it go at once. And what stood there was not all that there is: during a search, without the agents, or of a PC that answers only now
+  const pinnedNow = pinned.join(" "), answer = pcs.flatMap((pc) => isOn(pc) ? pc.address : []).join(" ");
+  useLayoutEffect(() => { free(); }, [pinnedNow, word === "", tree, answer]);
 
   const on = pcAt(all, chosen) ?? own, keys = written("search")?.replaceAll("+", " ").replace("Shift", "⇧");
   const plus = isOn(on) && canBegin(all, on) && <a className={`${BUTTON} text-dim`} href={`${HOME}${on.address}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
