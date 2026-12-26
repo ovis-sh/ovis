@@ -38,8 +38,10 @@ export function useSteps(rows: readonly Any[], whole: boolean, scroller: RefObje
     const box = scroller.current, next = (): void => { const { rows, first } = now.current; setTop(rows[stepUp(rows, first)]?.id ?? null); };
     // with less than a screen they would stand at its upper edge for a moment
     if (first === 0 || (box && box.clientHeight > 0 && box.scrollHeight < 2 * box.clientHeight)) return next();
-    const timer = setTimeout(() => { settle(); flushSync(next); });
-    return () => clearTimeout(timer);
+    // once a picture is drawn: timers that follow each other keep Chrome from the next one for 0.1 s. Nobody looks at a page that draws none
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = requestAnimationFrame(() => { timer = setTimeout(() => { settle(); flushSync(next); }); });
+    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
   }, [begins, first, scroller, settle]);
   const drawTo = useCallback((id: string): void => {
     const { rows, first } = now.current, at = rows.findIndex((row) => is(row, id));

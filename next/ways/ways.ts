@@ -5343,21 +5343,26 @@ export const WAYS: Ways = {
   "a chat comes onto the screen from its end upwards, some rows at a time, and so does what is further up in it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 150 }, (_, i) => ({ type: i % 5 ? "text" as const : "user" as const, text: `Line ${i}. ${"More words of it. ".repeat(90)}` }))));
-    // each change of the page, by how many rows came with it
+    // each change of the page, by how many rows came with it, and after how many pictures
     await page.addInitScript(() => {
-      const came: number[] = (window as unknown as { came: number[] }).came = [];
+      const came: { rows: number; after: number }[] = (window as unknown as { came: object[] }).came = [];
+      let after = 0;
+      requestAnimationFrame(function next() { after++; requestAnimationFrame(next); });
       new MutationObserver((changes) => {
         const rows = changes.flatMap(({ addedNodes }) => Array.from(addedNodes)).reduce((sum, node) => sum + (node instanceof Element ? node.matches(".row") ? 1 : node.querySelectorAll(".row").length : 0), 0);
-        if (rows > 0) came.push(rows);
+        if (rows > 0) came.push({ rows, after });
       }).observe(document, { childList: true, subtree: true });
     });
     await open();
     const lines = async (): Promise<number[]> => (await page.locator(".row").allTextContents()).flatMap((text) => /Line (\d+)\./.exec(text)?.[1] ?? []).map(Number), from = async (first: number): Promise<void> => until(async () => (await lines()).join() === Array.from({ length: 150 - first }, (_, i) => first + i).join());
     await from(100);
+    const steps = (): Promise<{ rows: number; after: number }[]> => page.evaluate(() => (window as unknown as { came: { rows: number; after: number }[] }).came), opened = (await steps()).length;
     await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
     await from(50);
-    const came = await page.evaluate(() => (window as unknown as { came: number[] }).came);
-    ok(Math.max(...came) < 20, `so many rows at a time: ${came.join()}`);
+    const came = await steps(), told = came.map(({ rows, after }) => `${rows} after ${after}`).join();
+    ok(Math.max(...came.map(({ rows }) => rows)) < 20, `so many rows at a time: ${told}`);
+    // and somebody who scrolls sees each of them
+    equal(new Set(came.slice(opened).map(({ after }) => after)).size, came.length - opened, told);
   } },
 
   "who sends something from further up is with it at the end, and what another window sends moves nobody": { async walk({ page, pc, open }) {
