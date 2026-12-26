@@ -350,6 +350,22 @@ export const MENU_WAYS: Ways = {
     equal(page.context().pages().length, 1);
   } },
 
+  "tabs that have no room are counted as a narrow window becomes a wide one": { ...PC, size: { width: 600, height: 800 }, async walk({ page, pc, open }) {
+    const more = Array.from({ length: 9 }, (_, n) => `more${n}`), ids = ["pay", "export", "retry", ...more];
+    pc.put(...more.flatMap((id, n) => [{ kind: "pane" as const, id, agent: null, status: "unknown" as const, title: `Logs ${n}`, folder: "/home/me/shop" }, { kind: "tab" as const, id: `${id}-tab`, name: `Logs ${n}`, shape: { pane: id }, alone: null }]),
+      { ...SHOP, panes: ids, tabs: ids.map((id) => `${id}-tab`) });
+    await open("/next/pane/pay/terminal");
+    const strip = page.getByRole("navigation", { name: "checkout-api" }), rest = strip.getByRole("button", { name: /more tabs$/ });
+    await see(row(page, "tab", "pay-tab"));
+    equal(await rest.count(), 0);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await see(rest);
+    await until(async () => await rest.innerText() === String(await strip.evaluate((strip) => {
+      const box = strip.firstElementChild!.getBoundingClientRect();
+      return [...strip.querySelectorAll("[data-tab]")].filter((tab) => { const { left, right } = tab.getBoundingClientRect(); return left < box.left - 2 || right > box.right + 2; }).length;
+    })));
+  } },
+
   "more tabs than there is room for: each is in reach of a mouse, and + stays": { ...PC, async walk({ page, pc, open }) {
     const more = Array.from({ length: 9 }, (_, n) => `more${n}`), ids = ["pay", "export", "retry", ...more];
     pc.put(...more.flatMap((id, n) => [{ kind: "pane" as const, id, agent: null, status: "unknown" as const, title: `Logs ${n}`, folder: "/home/me/shop" }, { kind: "tab" as const, id: `${id}-tab`, name: `Logs ${n}`, shape: { pane: id }, alone: null }]),

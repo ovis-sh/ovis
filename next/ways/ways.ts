@@ -5536,6 +5536,27 @@ export const WAYS: Ways = {
     ok(Math.abs(still - mine) <= 2, `${mine}, and after the other window ${still}`);
   } },
 
+  "on a phone the tabs are not measured, nor an open menu looked for, for the news of another pane": { async walk({ page, pc, open }) {
+    await page.addInitScript(`{ globalThis.looks = 0; const { getBoundingClientRect } = Element.prototype, { querySelector } = Document.prototype;
+      Element.prototype.getBoundingClientRect = function () { if (this.querySelector(":scope > [data-tab]")) looks += 1; return getBoundingClientRect.call(this); };
+      Document.prototype.querySelector = function (what) { if (what.includes("aria-expanded=true")) looks += 1; return querySelector.call(this, what); }; }`);
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await see(box(page));
+    // what its own pane is called is told after it, so that has come once this is seen
+    const looks = (): Promise<number> => page.evaluate<number>("looks"), told = async (title: string): Promise<void> => {
+      pc.change("retry", { title });
+      pc.change("pay", { title: `${title} here` });
+      await see(page.getByText(`${title} here`, { exact: true }).first());
+    };
+    // the menu of a tab has come: only then an open one is looked for
+    await see(page.locator("[data-asks]"));
+    let before = -1, same = 0, all = 0;
+    await until(async () => { await told(`Early ${all++}`); const now = await looks(); same = now === before ? same + 1 : 0; before = now; return same >= 4; });
+    for (let i = 0; i < 5; i++) await told(`News ${i}`);
+    equal(await looks(), before);
+  } },
+
   "a chat is not drawn anew for what the PC tells of another pane, but for what it tells of its own": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
     // it asks what is marked each time that it is drawn
     await page.addInitScript(`{ const real = getSelection; globalThis.drawn = 0; globalThis.getSelection = () => { drawn += 1; return real.call(globalThis); }; }`);
@@ -12449,6 +12470,35 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(terminal.typed, typed);
     terminal.print("\x1b[?1049h(END)");
     await until(async () => { await page.keyboard.press("Control+Shift+PageUp"); return terminal.typed.endsWith("\x1b[5~"); });
+  } },
+
+  "the clock of the rows rests while the list of a phone is away, and they tell the right age as it comes": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.change("retry", { status: "idle", since: Date.now() - 5 * 60_000 - 5_000 });
+    await open("/next/pane/pay");
+    await see(box(page));
+    const turn = (): Promise<void> => page.keyboard.press("ControlOrMeta+Shift+KeyB"), row = page.locator(".agents a[href*='/pane/retry']").locator(".."), age = async (): Promise<string> => /\b\d+m\b/.exec(await row.innerText())?.[0] ?? "";
+    await page.locator(".list").waitFor({ state: "attached" });
+    await turn();
+    await page.waitForURL("**/next/");
+    // those at rest are folded away
+    await page.locator(".agents").getByRole("button", { name: /^Ready/ }).click();
+    await see(row);
+    await until(async () => await age() === "5m");
+    // in sight it goes on
+    await page.clock.runFor(60_000);
+    await until(async () => await age() === "6m");
+    await turn();
+    await page.waitForURL("**/next/pane/pay");
+    await page.locator(".list").waitFor({ state: "hidden" });
+    const hidden = (): Promise<string> => row.evaluate((row) => /\d+m/.exec(row.textContent ?? "")?.[0] ?? ""), was = await hidden();
+    await page.clock.runFor(180_000);
+    equal(await hidden(), was);
+    await turn();
+    await see(row);
+    // at once, and not only with the next turn of its clock
+    equal(await age(), "9m");
   } },
 
   "the list of a phone is not drawn anew while it is away, and has all that was told meanwhile once it comes": { async walk({ page, pc, open }) {

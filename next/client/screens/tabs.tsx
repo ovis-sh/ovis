@@ -196,7 +196,7 @@ const useOrder = later(() => import("./order.ts"));
 /** Whether a button opens the menu of a right click, once that is here (`asks`). The first menu it had is not taken away while it is open. */
 export function useWhole(asks: boolean): boolean {
   const whole = useRef(asks);
-  if (asks && !document.querySelector("[aria-haspopup][aria-expanded=true]")) whole.current = true;
+  if (asks && !whole.current && !document.querySelector("[aria-haspopup][aria-expanded=true]")) whole.current = true;
   return whole.current;
 }
 
@@ -217,7 +217,8 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
     // with room for all, but for the button that lists them, none is missing
     setOut(on.scrollWidth <= on.clientWidth + button ? "" : [...on.children].filter((tab) => { const at = tab.getBoundingClientRect(); return at.left < left - 2 || at.right > right + 2; }).map((tab) => (tab as HTMLElement).dataset["tab"]).join("\n"));
   };
-  useEffect(measure);
+  // a narrow window has no button that lists them, and to measure lays the page out
+  useEffect(() => { if (!narrow) measure(); });
   /** Somebody has moved the row away from the open tab. Until then that stays in sight, also when the row gets less room or another order. */
   const looks = useRef(false), /** The tab that has the focus was given another place by the keys, and is followed there. */ byKeys = useRef(false), order = tabs.map(({ tab }) => tab.id).join();
   const bring = (tab = row.current!.querySelector("[data-on]")): void => { tab?.scrollIntoView({ block: "nearest", inline: "nearest" }); };
