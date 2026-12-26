@@ -45,17 +45,24 @@ it("types what a key writes, and nothing where it is a shortcut, goes up or writ
   expect(done({ type: "composing", text: "하" })).toEqual({ method: "imeSetComposition", text: "하", selectionStart: 1, selectionEnd: 1 });
 });
 
-it("takes the key for shortcuts for the one the PC has, and on a Mac says what its system would make of it", () => {
+it("takes the key for shortcuts for the one the PC has, and does with it where somebody writes what their own keyboard does", () => {
   const all = key("a", "KeyA", 65, { held: ["command"] });
   expect([done(all)["modifiers"], done(all)["commands"], done(all, true)["modifiers"], done(all, true)["commands"]]).toEqual([2, undefined, 4, ["selectAll"]]);
-  const command = (named: string, code: string, number: number, held: readonly ("command" | "shift" | "alt")[] = ["command"], more = {}) => done(key(named, code, number, { held: [...held], ...more }), true)["commands"];
-  expect([command("ArrowLeft", "ArrowLeft", 37), command("ArrowLeft", "ArrowLeft", 37, ["command", "shift"]), command("Backspace", "Backspace", 8), command("Z", "KeyZ", 90, ["shift", "command"])])
-    .toEqual([["moveToLeftEndOfLine"], ["moveToLeftEndOfLineAndModifySelection"], ["deleteToBeginningOfLine"], ["redo"]]);
-  // the letter on another layout, whose key is that of another letter on this one
-  expect([command("a", "KeyQ", 65), command("q", "KeyA", 81)]).toEqual([["selectAll"], undefined]);
-  // the browser knows by itself what these do, or they do nothing
-  expect([command("ArrowLeft", "ArrowLeft", 37, []), command("ArrowLeft", "ArrowLeft", 37, ["alt"]), command("ArrowLeft", "ArrowLeft", 37, ["alt", "command"]), command("A", "KeyA", 65, ["command", "shift"]), command("a", "KeyA", 65, ["command"], { do: "up" })])
-    .toEqual([undefined, undefined, undefined, undefined, undefined]);
+  const left = ["ArrowLeft", "ArrowLeft", 37] as const, back = ["Backspace", "Backspace", 8] as const;
+  // a Mac's keyboard, and another one with a PC that is a Mac
+  for (const [[named, code, number], held, mac, other] of [
+    [left, ["command"], "moveToLeftEndOfLine", "moveWordLeft"], [left, ["command", "shift"], "moveToLeftEndOfLineAndModifySelection", "moveWordLeftAndModifySelection"],
+    [left, ["alt"], "moveWordLeft", undefined], [left, ["shift", "alt"], "moveWordLeftAndModifySelection", undefined],
+    [back, ["command"], "deleteToBeginningOfLine", "deleteWordBackward"], [back, ["alt"], "deleteWordBackward", undefined], [["Delete", "Delete", 46], ["alt"], "deleteWordForward", undefined],
+    [["z", "KeyZ", 90], ["command"], "undo", "undo"], [["Z", "KeyZ", 90], ["shift", "command"], "redo", "redo"],
+    // the letter on another layout, whose key is that of another letter on this one
+    [["a", "KeyQ", 65], ["command"], "selectAll", "selectAll"], [["q", "KeyA", 81], ["command"], undefined, undefined],
+    // the browser knows by itself what these do, or they do nothing
+    [left, [], undefined, undefined], [left, ["alt", "command"], undefined, undefined], [["A", "KeyA", 65], ["command", "shift"], undefined, undefined],
+  ] as const) {
+    const does = (more: Partial<Extract<Deed, { type: "key" }>>, pc: boolean) => done(key(named, code, number, { held: [...held], ...more }), pc)["commands"], says = (name?: string) => name === undefined ? undefined : [name];
+    expect([named, held, does({ mac: true }, true), does({ mac: true }, false), does({}, true), does({}, false), does({ mac: true, do: "up" }, true)]).toEqual([named, held, says(mac), says(mac), says(other), undefined, undefined]);
+  }
 });
 
 /** A PC with the panes `w1:p1` and `w1:p2`, its pages as the new screens have them, and what each was given to do. */

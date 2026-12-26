@@ -17,15 +17,26 @@ const WHY: Partial<Record<PanelRefusal, Extract<Answer, { type: "failed" }>["why
 const BUTTONS = ["left", "middle", "right", "back", "forward"], DOWN = ["left", "right", "middle", "back", "forward"];
 const SHIFT = 8, COMMAND = 4, MODIFIERS = { alt: 1, ctrl: 2, shift: SHIFT };
 /**
- * What a Mac makes of these with its command key where somebody writes, and with shift besides. Its system says that to the
- * windows of its own screen alone, so a browser without one is told it with the key; the others it knows by itself. The
- * names are WebKit's, of its editor's commands. A letter goes by its number: that is the same however its keys are laid out.
+ * What these do with ⌘, and with ⌥, where somebody writes on a Mac. Its system says that to the windows of its own screen
+ * alone: a browser without one is told it with the key, and so is that of another PC, which has it otherwise. The names are
+ * WebKit's, of its editor's commands. A letter goes by its number: that is the same however its keys are laid out.
  */
-const ON_A_MAC: Record<string, readonly [string, string?]> = {
-  ArrowLeft: ["moveToLeftEndOfLine", "moveToLeftEndOfLineAndModifySelection"], ArrowRight: ["moveToRightEndOfLine", "moveToRightEndOfLineAndModifySelection"],
-  ArrowUp: ["moveToBeginningOfDocument", "moveToBeginningOfDocumentAndModifySelection"], ArrowDown: ["moveToEndOfDocument", "moveToEndOfDocumentAndModifySelection"],
-  Backspace: ["deleteToBeginningOfLine"], A: ["selectAll"], C: ["copy"], X: ["cut"], Z: ["undo", "redo"],
+const ON_A_MAC: Record<string, readonly [command?: string | undefined, option?: string]> = {
+  ArrowLeft: ["moveToLeftEndOfLine", "moveWordLeft"], ArrowRight: ["moveToRightEndOfLine", "moveWordRight"],
+  ArrowUp: ["moveToBeginningOfDocument", "moveParagraphBackward"], ArrowDown: ["moveToEndOfDocument", "moveParagraphForward"],
+  Backspace: ["deleteToBeginningOfLine", "deleteWordBackward"], Delete: [undefined, "deleteWordForward"],
+  A: ["selectAll"], C: ["copy"], X: ["cut"], Z: ["undo"],
 };
+
+/** What a key does where somebody writes, by the keyboard they have, if that is a Mac's or this PC is one: else its browser knows that by itself. */
+function writes({ code, number, held = [], mac: ofMac }: Extract<Deed, { type: "key" }>, mac: boolean): string | undefined {
+  const [by, more] = held.filter((one) => one !== "shift"), [command, option] = ON_A_MAC[code] ?? ON_A_MAC[String.fromCharCode(number)] ?? [];
+  if (more || !(ofMac || mac)) return undefined;
+  // with Ctrl others go by the word, as a Mac does with ⌥
+  const name = by === "command" ? ofMac ? command : option ?? command : by === "alt" && ofMac ? option : undefined;
+  if (!name || !held.includes("shift")) return name;
+  return name.startsWith("move") ? `${name}AndModifySelection` : name === "undo" ? "redo" : undefined;
+}
 
 /** What a person does with the mouse, the wheel and the keyboard, in a page of that size on a PC with that system. */
 export function inputOf(deed: Extract<Deed, { type: "pointer" | "wheel" | "key" | "text" | "composing" }>, { width, height }: { width: number; height: number }, mac = process.platform === "darwin"): InputCall {
@@ -39,7 +50,7 @@ export function inputOf(deed: Extract<Deed, { type: "pointer" | "wheel" | "key" 
     const { key, code, number, again } = deed, down = deed.do === "down";
     // a key with one of the others is a shortcut and types nothing
     const text = !down || modifiers & ~SHIFT ? undefined : key === "Enter" ? "\r" : ONE_CHARACTER.test(key) ? key : undefined;
-    const command = mac && down && (modifiers & ~SHIFT) === COMMAND ? (ON_A_MAC[code] ?? ON_A_MAC[String.fromCharCode(number)])?.[modifiers & SHIFT ? 1 : 0] : undefined;
+    const command = down ? writes(deed, mac) : undefined;
     return ["Input.dispatchKeyEvent", {
       type: !down ? "keyUp" : text === undefined ? "rawKeyDown" : "keyDown", key, code, modifiers, windowsVirtualKeyCode: number, isKeypad: code.startsWith("Numpad"),
       ...text !== undefined && { text, unmodifiedText: text }, ...again && down && { autoRepeat: true }, ...command !== undefined && { commands: [command] },

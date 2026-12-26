@@ -98,7 +98,7 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, a
   function press({ key, code, number, ...how }: Omit<Key, "type" | "do">): void {
     // with one of these somebody goes on writing the same syllable
     if (!/^(?:Shift|Control|Alt)$/.test(key)) settle();
-    if (say({ type: "key", do: "down", key, code, number, ...how })) down.set(code || key, { key, code, number });
+    if (say({ type: "key", do: "down", key, code, number, ...MAC && { mac: true as const }, ...how })) down.set(code || key, { key, code, number });
   }
   function release(name: string, held: Held): void {
     const key = down.get(name);

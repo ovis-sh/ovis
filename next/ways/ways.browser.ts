@@ -58,7 +58,7 @@ function news(browser: ScriptedBrowser): (...all: string[]) => Promise<void> {
   let from = 0;
   const short = (word: BrowserInput): string => {
     const held = "held" in word && word.held?.length ? `${word.held.join("+")}+` : "";
-    if (word.type === "key") return `${word.do} ${held}${word.key}`;
+    if (word.type === "key") return `${word.do} ${word.mac ? "mac " : ""}${held}${word.key}`;
     if (word.type === "pointer") return `${word.do} ${held}${word.x.toFixed(2)},${word.y.toFixed(2)} ${word.button} of ${word.buttons} x${word.clicks}`;
     if (word.type === "wheel") return `wheel ${held}${word.across},${word.down}`;
     if (word.type === "text" || word.type === "composing") return `${word.type} ${word.text}`;
@@ -210,6 +210,31 @@ export const BROWSER_WAYS: Ways = {
     await page.keyboard.press("Control+v");
     await see(page.getByText("Too long to paste"));
     await did("down command+Control", "up Control");
+  } },
+
+  "a web page beside a chat: a Mac's keys go there as such, and lead back, on and to the address as in its own browsers": { size: PC.size, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
+    const browser = await atWork(page, pc), did = news(browser);
+    browser.put({ taken: true, forward: true });
+    await open(PLACE);
+    await fills(page, browser);
+    await page.mouse.click(...(await within(page))(0.5, 0.5));
+    await typesThere(page);
+    await did("move 0.50,0.50 0 of 0 x0", "down 0.50,0.50 0 of 1 x1", "up 0.50,0.50 0 of 0 x1");
+    await page.keyboard.press("Alt+Backspace");
+    await did("down mac alt+Alt", "down mac alt+Backspace", "up alt+Backspace", "up Alt");
+    // it says nothing of a key that comes up while ⌘ is down
+    await page.keyboard.down("Meta");
+    await page.keyboard.down("ArrowLeft");
+    await page.keyboard.up("Meta");
+    await did("down mac command+ArrowLeft", "up ArrowLeft");
+    await page.keyboard.up("ArrowLeft");
+    for (const [key, what] of [["Meta+[", "back"], ["Meta+]", "forward"], ["Meta+r", "reload"]] as const) {
+      await page.keyboard.press(key);
+      await did(what);
+    }
+    await page.keyboard.press("Meta+l");
+    await until(() => address(page).evaluate((field) => field === field.ownerDocument.activeElement));
+    await did();
   } },
 
   "a web page beside a chat: where none is open the box asks where to go, and shows a site in the browser of the PC and a page that PC serves as it is": { ...PC, async walk({ page, pc, open }) {

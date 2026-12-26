@@ -145,8 +145,8 @@ async function look(origin: string, path: string, room: Room, { slow = 0, watche
       }
       says({ type: "pointer", do: "up", ...point(...to), button: 0, buttons: 0, clicks: 1 });
     },
-    key(key: string, code: string, number: number, held?: ("alt" | "ctrl" | "shift" | "command")[]): void {
-      for (const doing of ["down", "up"] as const) says({ type: "key", do: doing, key, code, number, ...held && { held } });
+    key(key: string, code: string, number: number, held?: ("alt" | "ctrl" | "shift" | "command")[], more: { mac?: true } = {}): void {
+      for (const doing of ["down", "up"] as const) says({ type: "key", do: doing, key, code, number, ...held && { held }, ...more });
     },
   };
 }
@@ -203,6 +203,27 @@ async function uses(way: string, origin: string, path: string): Promise<Window> 
     window.key("D", "KeyD", 68, ["shift"]);
     await until("the note is written", () => told("value").at(-1)?.text === "a\nD");
     return `pasted "two\\nlines": ${JSON.stringify(pasted)}`;
+  });
+  await check(`${way}: whoever has a Mac goes by the word, to the ends of a line and back as they do there`, async () => {
+    const mac = (key: string, number: number, by: "alt" | "command", code = key): void => window.key(key, code, number, [by], { mac: true }), write = (text: string): void => window.says({ type: "text", text });
+    const becomes = (text: string): Promise<void> => until(text, () => told("value").at(-1)?.text === text);
+    window.press(100, 35);
+    mac("a", 65, "command", "KeyA");
+    write("one two three four");
+    mac("Backspace", 8, "alt");
+    await becomes("one two three ");
+    mac("ArrowLeft", 37, "alt");
+    write("a");
+    await becomes("one two athree ");
+    mac("Backspace", 8, "command");
+    await becomes("three ");
+    mac("ArrowRight", 39, "command");
+    write("b");
+    mac("ArrowLeft", 37, "command");
+    write("c");
+    await becomes("cthree b");
+    mac("z", 90, "command", "KeyZ");
+    await becomes("three b");
   });
   await check(`${way}: they press twice, with the other button, drag over words, and scroll`, async () => {
     window.press(30, 310, { clicks: 2 });

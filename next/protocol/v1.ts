@@ -491,7 +491,8 @@ export type BrowserWord = z.infer<typeof BrowserWord>;
  *   wheel     at that part of the picture, so many pixels of the page `across` and `down`
  *   key       by its `key`, its `code` and its `number` (`keyCode`), as a browser tells them. `held` with it: without what
  *             only made another letter of it, as AltGr does. `command` is the key for shortcuts, ⌘ on a Mac and else Ctrl,
- *             whichever this PC has. `again`: it is down still
+ *             whichever this PC has. `mac`: on the keyboard of a Mac, where ⌘ and ⌥ do something else with an arrow or
+ *             Backspace than Ctrl and Alt do elsewhere. `again`: it is down still
  *   composing what somebody writes with an input method, as it is so far; "" where they give it up. `text` ends it
  *   text      as it was written with one, or pasted
  *   copy      asks for the text that is marked there. What is done after it waits for that: it is read before it is cut
@@ -507,7 +508,7 @@ export const BrowserInput = z.discriminatedUnion("type", [
   z.object({ type: z.enum(["take", "give", "close", "back", "forward", "reload", "copy"]) }),
   z.object({ type: z.literal("pointer"), do: z.enum(["move", "down", "up"]), x: part, y: part, button: z._default(z.int().check(z.gte(0), z.lte(4)), 0), buttons: z.int().check(z.gte(0), z.lte(31)), clicks: z._default(z.int().check(z.gte(0), z.lte(1_000)), 0), held }),
   z.object({ type: z.literal("wheel"), x: part, y: part, across: far, down: far, held }),
-  z.object({ type: z.literal("key"), do: z.enum(["down", "up"]), key: named, code: z.string().check(z.maxLength(32)), number: z.int().check(z.gte(0), z.lte(255)), held, again: z.optional(z.literal(true)) }),
+  z.object({ type: z.literal("key"), do: z.enum(["down", "up"]), key: named, code: z.string().check(z.maxLength(32)), number: z.int().check(z.gte(0), z.lte(255)), held, mac: z.optional(z.literal(true)), again: z.optional(z.literal(true)) }),
   z.object({ type: z.enum(["text", "composing"]), text: z.string().check(z.maxLength(100_000)) }),
   z.object({ type: z.literal("size"), width: side, height: side, sharpness }),
   z.object({ type: z.literal("seen"), frames: z.int() }),
