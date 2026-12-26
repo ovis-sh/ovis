@@ -26,6 +26,8 @@ const isPicture = (code: string, language: string): boolean => code.length <= MO
 
 /** What stands here is still being written, or is to be read to its end: long code is not folded. */
 export const Unfolded = createContext(false);
+/** The answer that this stands in, by the name that it keeps from when it is written; "": nobody comes back to it. */
+export const Answer = createContext("");
 
 /** `title`: the file it is of, where the agent says so. */
 interface Written { code: string; language: string; title?: string | undefined }
@@ -38,14 +40,14 @@ export const Code = memo(function Code(written: Written) {
   return drawn && part ? <part.Figure code={written.code}>{plain}</part.Figure> : plain;
 });
 
-/** By its first lines, long code that stands open: it does so for whoever comes back to it, or what they read below it would have moved. */
-const opened = new Set<string>();
+/** By its answer and its first lines, whether long code that was open there still is: for whoever comes back to it, or what they read below it would have moved. */
+const stood = new Map<string, boolean>();
 
 function Listing({ code: whole, language, title }: Written) {
   const lines = whole.replace(/\n$/, "").split("\n"), long = lines.length > (/[┌╭╔][─━═]/.test(whole) ? WHOLE : LONG), head = lines.slice(0, HEAD).join("\n");
   // what somebody sees being written is not folded under their eyes
-  const [open, setOpen] = useState(useContext(Unfolded) || opened.has(head)), code = long && !open ? head : whole, box = useRef<HTMLElement>(null);
-  useEffect(() => { if (long && open) opened.add(head); else opened.delete(head); }, [long, open, head]);
+  const unfolded = useContext(Unfolded), answer = useContext(Answer), name = `${answer}|${head}`, [open, setOpen] = useState(() => stood.get(name) ?? unfolded), code = long && !open ? head : whole, box = useRef<HTMLElement>(null);
+  useEffect(() => { if (long && answer && (open || stood.has(name))) stood.set(name, open); }, [long, answer, name, open]);
   const fold = (): void => { setOpen(!open); if (open) upTo(box.current!); };
   const [done, setDone] = useState<{ code: string; tokens: Token[] } | null>(null);
   const drawn = isDrawing(code);

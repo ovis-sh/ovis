@@ -6013,6 +6013,12 @@ export const WAYS: Ways = {
       equal(await page.locator(".chat > button").count(), 0);
     };
     await begins("Never");
+    // folded while it is still written it stays so too, and the same code in the answers before it is as it was there
+    const folds = page.locator("figure > button");
+    await folds.last().click();
+    await reads();
+    await goes("tab", () => {});
+    await until(async () => (await folds.evaluateAll((all) => all.map((one) => one.getAttribute("aria-expanded")))).join() === "true,false,false");
     await goes("terminal", () => { pc.forgets("pay"); pc.change("pay", { status: "idle" }); });
     await ends();
     // also for whoever stays there
