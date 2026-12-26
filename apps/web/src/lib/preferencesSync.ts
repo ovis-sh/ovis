@@ -97,8 +97,8 @@ export interface Taken {
   tabLabels: Record<string, string> | null;
 }
 
-/** settings kept per agent: two devices changing two agents keep both, and a reset on one is not undone by the other */
-const PER_AGENT_KEYS: ReadonlySet<string> = new Set(["agentPermissions", "agentModels"]);
+/** settings kept per agent, or per pane: two devices changing two of them keep both, and a reset on one is not undone by the other */
+const PER_AGENT_KEYS: ReadonlySet<string> = new Set(["agentPermissions", "agentModels", "agentGroupOf"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

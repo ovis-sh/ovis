@@ -15,7 +15,7 @@ const NOT_WHERE_FIRST = "Sidebar rows";
 const NOT_YET = {
   appearance: ["Chat Markdown", "Show the sidebar on hover", "Background workspaces apart", "Agents under workspaces", "List switch atop the sidebar"],
   chat: ["Show delegated tasks", "Reuse tab for external links"], terminal: ["Predictive echo (experimental)"], shortcuts: ["Reopen closed panel", "Hold message in chat", "Use herdr's prefix keys"],
-  experimental: ["Named agent groups", "Collie", "OMP: side conversations chip"],
+  experimental: ["Collie", "OMP: side conversations chip"],
 } as const satisfies Record<keyof typeof TODAYS_ROWS, readonly string[]>;
 const sheet = (page: Page) => page.getByRole("dialog", { name: "Settings", exact: true });
 const results = (page: Page) => sheet(page).getByRole("region", { name: "Search results" });
