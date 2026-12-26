@@ -1,6 +1,6 @@
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import type { ClientMessage } from "../../../packages/protocol/protocol.ts";
-import { machineClaudePane } from "../agents/claude/claude-selection.ts";
+import { machineClaudeNow } from "../agents/claude/claude-selection.ts";
 import { hcMachine } from "../herdr-core/runtime.ts";
 import { HerdrError, paneGet } from "../herdr/client.ts";
 import { noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
@@ -9,6 +9,7 @@ import { inputController } from "../terminal/input-ledger.ts";
 import { targetChanged } from "./pending-dispatch.ts";
 
 export const MACHINE_HOLD_MESSAGE = "Ovis cannot keep a message for later for Claude Code on another PC. Send it now: if Claude is working, it takes the message next.";
+const MACHINE_SILENT_MESSAGE = "The other PC did not say which conversation is open in this terminal. Send it again.";
 
 type Submit = Extract<ClientMessage, { type: "submit" }>;
 
@@ -35,8 +36,10 @@ export async function sendToMachineClaude(message: Submit, text: string, writer:
   let refused: unknown;
   const guard = (): boolean => { try { mayType(); return true; } catch (error) { refused = error; return false; } };
   const confirm = async (): Promise<boolean> => {
-    if (target === undefined || sessionBinding(await machineClaudePane({ ...pane, agent_session: null }), lifetime()) === target) return true;
-    refused = targetChanged("machine-claude-changed");
+    if (target === undefined) return true;
+    const now = await machineClaudeNow({ ...pane, agent_session: null });
+    if (now !== null && sessionBinding(now, lifetime()) === target) return true;
+    refused = now === null ? new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE) : targetChanged("machine-claude-changed");
     return false;
   };
   const sentAt = Date.now();

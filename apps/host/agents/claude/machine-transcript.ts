@@ -27,11 +27,12 @@ const GATHER_MS = 5;
 
 /**
  * `session <pid>` names the session (`id`) the record of that Claude process holds, and the store (`dir`) it is in. It
- * fails where none is recorded: a record an earlier process of the same pid left is refused by its start time, where the
- * machine has /proc, and so is one whose conversation moved to a background job. One caught being rewritten is read again. The record
+ * fails where none is recorded: a record without the exact start of the process now running is refused, as an earlier
+ * process of the same pid may have left it (sameStart), and so is one whose conversation moved to a background job. One caught being rewritten is read again. The record
  * also lists the sessions the process had before, which are left out (`own`).
  */
 const SESSION_SH = `field() { printf '%s\\n' "$own" | tr ',{' '\\n\\n' | sed -n 's/^[[:space:]]*"'"$1"'"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1; }
+spaced() { printf '%s\\n' "$1" | sed -e 's/[[:space:]][[:space:]]*/ /g' -e 's/^ //' -e 's/ $//'; }
 recorded() {
   dir= id=
   [ -r "/proc/$1/environ" ] && dir=$(tr '\\000' '\\n' < "/proc/$1/environ" | sed -n 's/^CLAUDE_CONFIG_DIR=//p' | head -n 1)
@@ -40,10 +41,9 @@ recorded() {
   [ -f "$record" ] && [ -r "$record" ] && kill -0 "$1" 2>/dev/null || return 1
   own=$(tr -d '\\n' < "$record" | sed -e ':a' -e 's/\\[[^][]*\\]//g' -e 'ta')
   start=$(field procStart)
-  if [ -n "$start" ] && [ -r "/proc/$1/stat" ]; then
-    now=$(sed 's/.*) //' "/proc/$1/stat" | cut -d ' ' -f 20)
-    [ "$start" = "$now" ] || return 1
-  fi
+  if [ -r "/proc/$1/stat" ]; then now=$(sed 's/.*) //' "/proc/$1/stat" | cut -d ' ' -f 20)
+  else now=$(TZ=UTC ps -o lstart= -p "$1" 2>/dev/null); fi
+  [ -n "$start" ] && [ "$(spaced "$start")" = "$(spaced "$now")" ] || return 1
   [ -z "$(field parkedJobId)" ] || return 1
   id=$(field sessionId)
   case $id in ""|*[!0-9a-fA-F-]*) return 1 ;; esac
@@ -66,8 +66,10 @@ const SCRIPT = `${SESSION_SH}had=$2 from=$3 max=$4
 session "$1" || exit 2
 printf '%s\\000' "$id"
 file=
-for f in "$dir"/projects/*/"$id.jsonl"; do
+store=$(cd -P "$dir/projects" 2>/dev/null && pwd) || exit 0
+for f in "$store"/*/"$id.jsonl"; do
   [ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ] || continue
+  case $(cd -P "\${f%/*}" && pwd) in "$store"/*) ;; *) continue ;; esac
   if [ -z "$file" ] || [ "$f" -nt "$file" ]; then file=$f; fi
 done
 [ -n "$file" ] || exit 0
@@ -120,7 +122,8 @@ export class MachineTranscripts {
 
   private async update(hc: Core, terminal: string): Promise<string> {
     // what an earlier run of this server kept is read afresh
-    await (this.cleared ??= rm(join(this.home, ".claude", "projects"), { recursive: true, force: true }));
+    await (this.cleared ??= rm(join(this.home, ".claude", "projects"), { recursive: true, force: true })
+      .catch((error: unknown) => { this.cleared = null; throw error; }));
     const pid = (await hc.call("terminal.get", { terminal }).catch(() => null))?.foreground?.pid;
     if (typeof pid !== "number") throw new ConversationUnavailable("no_session_id");
     for (;;) {
@@ -132,7 +135,8 @@ export class MachineTranscripts {
       if (copy !== undefined && copy.path === path && copy.identity === file.identity && file.from === copy.length - copy.end.byteLength
         && bytes.subarray(0, copy.end.byteLength).equals(copy.end)) {
         bytes = bytes.subarray(copy.end.byteLength);
-        if (bytes.byteLength > 0) await appendFile(path, bytes);
+        // one that failed may have written a part: the next read starts afresh
+        if (bytes.byteLength > 0) await appendFile(path, bytes).catch((error: unknown) => { this.copies.delete(terminal); throw error; });
         else if (copy.length < file.size) throw new ConversationUnavailable("transcript_missing");
       } else if (file.from === 0) {
         await mkdir(dirname(path), { recursive: true, mode: 0o700 });

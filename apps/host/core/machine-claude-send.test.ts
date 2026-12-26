@@ -55,6 +55,14 @@ it("types nothing once the terminal shows another conversation, or the sender ma
   expect(typed).toEqual([]);
 });
 
+it("types nothing where the machine does not say which conversation is open", async () => {
+  const bound = await target();
+  const look = spyOn(machine, "machineClaude").mockImplementation(async () => { throw new Error("no answer"); });
+  restore.push(() => look.mockRestore());
+  expect(await send({ expected_target: bound })).toBe("agent_not_ready");
+  expect(typed).toEqual([]);
+});
+
 it("says that a message cannot be held there", async () => {
   expect(await send({ delivery: "hold" })).toBe("agent_not_ready");
   expect(typed).toEqual([]);
