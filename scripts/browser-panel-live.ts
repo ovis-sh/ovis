@@ -245,9 +245,10 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     const waits = follows(hub.origin, id), { seq } = await sdk.browser.controlState(id), hears = sdk.browser.controlState(id, { after: seq });
     let heardOf = false;
     void hears.then(() => { heardOf = true; });
-    // a press on what came only now is not taken for one that was meant
-    await Bun.sleep(700);
-    await page.getByRole("region", { name: "다른 패널의 소식" }).getByRole("link", { name: "보기" }).click();
+    const note = page.getByRole("region", { name: "다른 패널의 소식" });
+    // a press on what came only now is not taken for one that was meant, and the note says so for as long
+    await until("the note takes a press", async () => await note.locator("a[aria-disabled]").count() === 0);
+    await note.getByRole("link", { name: "보기" }).click();
     await page.getByText("그동안 Claude Code는 이 화면을 보지 못해요").waitFor();
     await until("a picture of its size", () => sharp(page));
     await saveEvidence(page, evidence, "live-your-turn.png");
