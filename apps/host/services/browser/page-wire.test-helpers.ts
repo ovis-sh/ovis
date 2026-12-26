@@ -55,7 +55,7 @@ export function fakeWire(targetId = "page-1", session = "agent-session") {
   let attachFails = false;
   const wire: PageWire = {
     targetId,
-    attach: async () => {
+    attach: async (begins) => {
       if (attachFails) {
         attachFails = false;
         throw new Error("Target.attachToTarget got no answer");
@@ -66,7 +66,7 @@ export function fakeWire(targetId = "page-1", session = "agent-session") {
       await gate?.opened.promise;
       const id = `${session}-${attached.length + 1}`;
       attached.push(id);
-      return id;
+      return begins(id);
     },
     detach: (id) => { detached.push(id); },
     forward: (method, params, sessionId, answer) => {

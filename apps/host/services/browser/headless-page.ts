@@ -44,8 +44,8 @@ export type CdpReply = { readonly result: Record<string, unknown> } | { readonly
  */
 export interface PageWire {
   readonly targetId: string;
-  /** a new flat session on the page; its events come with its ID */
-  attach(): Promise<string>;
+  /** What `begins` makes of a new flat session on the page: it hears its ID in its place among the events, those of that session and its end included. */
+  attach<T>(begins: (sessionId: string) => T): Promise<T>;
   detach(sessionId: string): void;
   /**
    * A call on a session; `answer` hears Chrome's reply in its place among the events, before the next one is heard. The
@@ -301,7 +301,7 @@ class Pipe {
    * heard before the events that follow it, as a client of Chrome's own would hear them. The function returned drops the
    * call, its wait with it.
    */
-  forward(method: string, params: Record<string, unknown>, sessionId: string, answer: (reply: CdpReply) => void, waitMs = AGENT_CALL_WAIT_MS): () => void {
+  forward(method: string, params: Record<string, unknown>, sessionId: string | undefined, answer: (reply: CdpReply) => void, waitMs = AGENT_CALL_WAIT_MS): () => void {
     const id = this.send(method, params, sessionId, waitMs, ({ error, result }) => answer(error
       ? { error: { code: error.code ?? -32000, message: error.message, ...(error.data === undefined ? {} : { data: error.data }) } }
       : { result: result ?? {} }));
@@ -769,11 +769,14 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, screen: Screen, first:
   });
   const wire: PageWire = {
     targetId,
-    attach: async () => {
-      const session = (await pipe.call("Target.attachToTarget", { targetId, flatten: true }))["sessionId"] as string;
-      tools.add(session);
-      return session;
-    },
+    attach: (begins) => new Promise((resolve, reject) => {
+      pipe.forward("Target.attachToTarget", { targetId, flatten: true }, undefined, (reply) => {
+        if ("error" in reply) return reject(new Error(reply.error.message));
+        const session = reply.result["sessionId"] as string;
+        tools.add(session);
+        resolve((async () => begins(session))());
+      }, CALL_WAIT_MS);
+    }),
     detach: (session) => {
       tools.delete(session);
       void pipe.call("Target.detachFromTarget", { sessionId: session }).catch(() => undefined);

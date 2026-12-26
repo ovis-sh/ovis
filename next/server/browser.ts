@@ -126,7 +126,7 @@ interface Viewer {
   shown: Uint8Array | null;
   waits: { size: number; of: string | undefined }[];
   seen: number;
-  /** Which window the last one was of that it has shown. What somebody presses or writes is meant for that one. */
+  /** Which window the last one was of that it has shown. What somebody presses or writes is meant for that one, and for none before they have seen one. */
   sees?: { readonly of: string | undefined } | undefined;
   /** The buttons of the mouse that it holds down in the page. */
   down: Set<number>;
@@ -236,7 +236,7 @@ export class Browsers {
     // these ask nothing of the page's browser
     if (deed.type === "take" || deed.type === "give" || deed.type === "close" || deed.type === "close_window") return void does().then(tell);
     // another window has come in front of what they see, or had as they pressed the button that comes up now
-    if (deed.type === "pointer" && deed.do === "up" ? !down.has(deed.button) : sees && sees.of !== front && (deed.type === "text" || deed.type === "composing" || ((deed.type === "pointer" || deed.type === "key") && deed.do === "down"))) return;
+    if (deed.type === "pointer" && deed.do === "up" ? !down.has(deed.button) : sees?.of !== front && (deed.type === "text" || deed.type === "composing" || ((deed.type === "pointer" || deed.type === "key") && deed.do === "down"))) return;
     const way = this.#way(deed.type === "open" || deed.type === "back" || deed.type === "forward" || deed.type === "reload" ? "goes" : "does", page);
     if (deed.type === "wheel") return way.move("wheel", (across, down) => this.pages.does(pane, { ...deed, across, down }), deed.across, deed.down);
     if (deed.type === "pointer" && deed.do === "move") return way.move("mouse", does);

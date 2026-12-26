@@ -469,8 +469,8 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           agent can do anything there or see it. `driven`: an agent has it otherwise; without that nobody does.
  *           `reason`: what that agent asks the person to do there, in words of its own, as it handed the page over.
  *           `pictured`: the address that the pictures after this word are still of, where the page has another one by now.
- *           `window`: it is one that the page opened. `blank`: it has drawn nothing yet, as it takes long to come, and what
- *           the last picture showed is not in front any more
+ *           `window`: it is one that the page opened, by a name of its own. `blank`: it has drawn nothing yet, as it takes
+ *           long to come, and what the last picture showed is not in front any more
  *           `uses`: whether this device may use it. One that may only watch gets no picture, nor, while a person has the
  *           page, its `url` and its `title`. `shape`: of the mouse where that was last in a page that a person has, as CSS
  *           names it (`cursor`); without it the usual one
@@ -481,7 +481,7 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           is longer than a `text` may be or stands in a frame of another site
  */
 export const BrowserWord = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()), window: z.optional(z.literal(true)), blank: z.optional(z.literal(true)) })) }),
+  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()), window: z.optional(z.string()), blank: z.optional(z.literal(true)) })) }),
   z.object({ type: z.literal("failed"), why: word(["browser", "full", "address", "gone", "stuck", "failed"], "failed") }),
   z.object({ type: z.literal("copied"), n: z.int(), text: z.nullable(z.string()) }),
 ]);
@@ -494,7 +494,7 @@ export type BrowserWord = z.infer<typeof BrowserWord>;
  *   take      a person has the page from now on. What its agent does just then ends there
  *   give      its agent has it back. One that a person opened is offered to the agents of the PC, and goes on as it is
  *   close     the page ends, whoever has it
- *   close_window  the window in front of the page closes, and never the page
+ *   close_window  that `window` of the page closes, and no other that has come in front of it since
  *   pointer   the mouse, at that part of the picture from its left and its top. `buttons` are down by then; `button` went
  *             down or up, as one of so many `clicks` in a row. All of it as a browser tells it
  *   wheel     at that part of the picture, so many pixels of the page `across` and `down`
@@ -515,7 +515,8 @@ const part = z.number().check(z.gte(0), z.lte(1)), far = z.number().check(z.gte(
 const named = z.string().check(z.minLength(1), z.maxLength(32));
 export const BrowserInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("open"), url: z.string().check(z.minLength(1), z.maxLength(2_048)) }),
-  z.object({ type: z.enum(["take", "give", "close", "close_window", "back", "forward", "reload"]) }),
+  z.object({ type: z.enum(["take", "give", "close", "back", "forward", "reload"]) }),
+  z.object({ type: z.literal("close_window"), window: z.string().check(z.maxLength(100)) }),
   z.object({ type: z.literal("copy"), n: z.int() }),
   z.object({ type: z.literal("pointer"), do: z.enum(["move", "down", "up"]), x: part, y: part, button: z._default(z.int().check(z.gte(0), z.lte(4)), 0), buttons: z.int().check(z.gte(0), z.lte(31)), clicks: z._default(z.int().check(z.gte(0), z.lte(1_000)), 0), held }),
   z.object({ type: z.literal("wheel"), x: part, y: part, across: far, down: far, held }),

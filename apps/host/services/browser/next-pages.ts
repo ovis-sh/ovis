@@ -95,8 +95,8 @@ export function nextPages(controls: BrowserControls): Pages {
   /** By page, as by each window of one: what was sent to it last, and what is read there now, for which the next waits. */
   const sent = new WeakMap<PageWindow, Promise<unknown>>(), read = new WeakMap<PageWindow, Promise<unknown>>();
   const mice = new WeakMap<PageWindow, Mouse>();
-  /** By page, the window in which a button of the mouse went down: it comes up there, though another one stands in front by then. */
-  const pressed = new WeakMap<ControlledPage, PageWindow>();
+  /** By page, the window in which each button of the mouse that is down went down: it comes up there, though another one stands in front by then. */
+  const pressed = new WeakMap<ControlledPage, Map<number, PageWindow>>();
   /** Each picture once, for all who are shown it. */
   const pictures = new WeakMap<ControlFrame, Uint8Array>();
   const bytes = (frame: ControlFrame): Uint8Array => {
@@ -143,13 +143,13 @@ export function nextPages(controls: BrowserControls): Pages {
   }
   async function done(pane: string, deed: Deed): Promise<Answer | undefined> {
     if (deed.type === "open") { await controls.openBeside(pane, deed.url); return; }
-    const id = controls.beside(pane)?.id ?? "", whole = controls.takenBy(id), front = whole?.front();
-    const page = whole && deed.type === "pointer" && deed.do !== "down" ? pressed.get(whole) ?? front : front;
+    const id = controls.beside(pane)?.id ?? "", whole = controls.takenBy(id), front = whole?.front(), down = whole && pressed.get(whole) || new Map<number, PageWindow>();
+    const page = deed.type !== "pointer" || deed.do === "down" ? front : (deed.do === "up" ? down.get(deed.button) : [...down.values()].at(-1)) ?? front;
     switch (deed.type) {
       case "take": controls.take(id); return;
       case "give": leaves(id); controls.handBack(id); return;
       case "close": leaves(id); controls.close(id); return;
-      case "close_window": if (front !== whole) front?.close(); return;
+      case "close_window": whole?.windows().find(({ targetId }) => targetId === deed.window)?.close(); return;
       case "back": case "forward": case "reload": await page?.go(deed.type); return;
       case "copy": return { type: "copied", n: deed.n, text: page ? await copied(page) : null };
       case "pointer": case "wheel": case "key": case "text": case "composing":
@@ -157,7 +157,8 @@ export function nextPages(controls: BrowserControls): Pages {
     if (page && read.has(page)) await read.get(page);
     // they may have given it back meanwhile
     if (!whole || !page || controls.takenBy(id) !== whole) return;
-    if (deed.type === "pointer" && deed.do !== "move") { if (deed.buttons) pressed.set(whole, page); else pressed.delete(whole); }
+    if (deed.type === "pointer" && deed.do === "down") pressed.set(whole, down.set(deed.button, page));
+    if (deed.type === "pointer" && deed.do === "up") down.delete(deed.button);
     const { width, height } = page.size(), given = page.input([inputOf(deed, { width, height })]).catch(() => undefined);
     sent.set(page, given);
     // whoever presses or writes hears no answer: what came of it is what the page shows
@@ -171,7 +172,7 @@ export function nextPages(controls: BrowserControls): Pages {
       const { id, page, frame, drawnAt, drawnIn, taken, held, driven, reason } = beside, { url, title } = nameOf(page), front = page?.front();
       const pictured = drawnAt === undefined || named(drawnAt) === named(url) ? undefined : named(drawnAt), shape = taken && front ? mice.get(front)?.shape : undefined;
       // one that is being opened is on its way
-      const way = front?.way() ?? { loading: true, back: false, forward: false }, window = front && front !== page ? true as const : undefined;
+      const way = front?.way() ?? { loading: true, back: false, forward: false }, window = front === page ? undefined : front?.targetId;
       return { id, held, page: { url, title, pictured, ...way, taken, driven, reason, shape, window, blank: frame ? undefined : true }, picture: frame && bytes(frame), front: front?.targetId, drawnIn };
     },
     left: () => controls.left().map(({ id, pane, page }) => ({ id, pane, ...nameOf(page) })),

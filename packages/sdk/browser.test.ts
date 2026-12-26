@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { createHostClient } from "@ovis/sdk/host";
 import { BROWSER_REFUSALS, type BrowserPanel, type BrowserRefusal } from "../protocol/browser-panel.ts";
-import { KEY_HEADER, NO_REASON, type BrowserControl } from "../protocol/browser-control.ts";
+import { KEY_HEADER, meantFor, NO_REASON, type BrowserControl } from "../protocol/browser-control.ts";
 import { createNativeClient } from "./core.ts";
 import { createOvisClient } from "./index.ts";
 import { invokeSurface } from "./surface.ts";
@@ -250,12 +250,13 @@ describe("client.browser control", () => {
     expect(calls.slice(2)).toEqual(Array(2).fill({ path: `/api/browser-panels/${PANEL.id}/control/act`, method: "POST", body: { action: { kind: "close-window" } }, key: "k-secret" }));
   });
 
-  it("names what a person saw as they pressed there, but not to a server that tells of no windows and would refuse it", async () => {
-    const { calls, app } = fixture(...Array.from({ length: 3 }, () => Response.json({ control: CONTROL }))), input = { kind: "text", text: "Kim" } as const;
-    await app.input(PANEL.id, input, { ...CONTROL, window: false });
-    await app.input(PANEL.id, input, CONTROL);
-    await app.input(PANEL.id, input);
-    expect(calls.map(({ body }) => body)).toEqual([{ input, target_id: "t-1" }, { input }, { input }]);
+  it("names the page or the window that a person means as they press there, but not to a server that tells of no windows and would refuse it", async () => {
+    const { calls, app } = fixture(...Array.from({ length: 4 }, () => Response.json({ control: CONTROL }))), input = { kind: "text", text: "Kim" } as const, close = { kind: "close-window" } as const;
+    const window = { ...CONTROL, target_id: "t-2", window: true }, frame = { data: "", width: 1, height: 1, target_id: "t-1" };
+    // the window is in front, and its first picture on its way
+    for (const [given, control] of [[input, window], [close, window], [input, CONTROL]] as const) await app.input(PANEL.id, given, meantFor(given, { seq: 1, control, frame }));
+    await app.input(PANEL.id, input, meantFor(input, { seq: 1, control: window, frame: null }));
+    expect(calls.map(({ body }) => body)).toEqual([{ input, target_id: "t-1" }, { input: close, target_id: "t-2" }, { input }, { input, target_id: "t-2" }]);
   });
 
   it("passes a refusal on under its own code", async () => {

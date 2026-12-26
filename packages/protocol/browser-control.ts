@@ -133,6 +133,8 @@ export interface ControlFrame {
   data: string;
   width: number;
   height: number;
+  /** the one it was drawn in: for a moment another one than the control's, as a window opens or closes; absent from an Ovis that shows none */
+  target_id?: string;
 }
 
 /**
@@ -216,10 +218,14 @@ export type PersonInput =
   | { kind: "text"; text: string }
   | { kind: "close-window" };
 /**
- * POST `<panel>/control/input`. `target_id`: the one that the panel showed, sent to an Ovis that says of `window`. What is
- * meant for that goes to no other that has come in front of it since, or behind it.
+ * POST `<panel>/control/input`. `target_id`: the one that it is meant for (`meantFor`). It goes to no other that has come in
+ * front of it since, or behind it.
  */
 export interface ControlInputRequest { input: PersonInput; target_id?: string }
+
+/** The one that a person means with what they do in the panel: they press and write on its picture, and close the window it speaks of. An Ovis that says nothing of windows is told of none. */
+export const meantFor = ({ kind }: PersonInput, { control, frame }: ControlState): string | undefined =>
+  control?.window === undefined ? undefined : (kind === "close-window" ? undefined : frame?.target_id) ?? control.target_id;
 
 /** Keys `press` sends by name; any other key is one character. */
 export const NAMED_KEYS = ["Enter", "Tab", "Space", "Backspace", "Delete", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"] as const;

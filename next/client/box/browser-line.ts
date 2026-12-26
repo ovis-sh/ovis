@@ -7,8 +7,8 @@ export type Page = NonNullable<Said<"page">["page"]>;
 /** The room there is for a page: its sides as the page counts them, and how many dots of the screen go into one. */
 export type Room = Omit<Extract<BrowserInput, { type: "size" }>, "type">;
 /** What a person does with the page as a whole. */
-export type Act = "take" | "give" | "close" | "close_window" | "back" | "forward" | "reload";
-export type Ask = { type: Act } | { type: "open"; url: string };
+export type Act = "take" | "give" | "close" | "back" | "forward" | "reload";
+export type Ask = { type: Act } | { type: "open"; url: string } | { type: "close_window"; window: string };
 
 /** What a person is shown of the page beside a pane, and of the connection. */
 export interface Shown {
@@ -190,7 +190,12 @@ export class BrowserLine {
     clearTimeout(this.#losing);
     this.#losing = undefined;
     const blank = !word.page || word.page.blank;
-    if (blank) { this.#round += 1; this.#next = null; }
+    if (blank) {
+      this.#round += 1;
+      // nobody is shown it any more, and the PC waits to hear of it
+      if (this.#next) this.say({ type: "seen", frames: this.#came });
+      this.#next = null;
+    }
     this.#show({ page: word.page, uses: word.uses, lost: false, ...blank && { drawn: null }, ...word.page && this.#hasLeft(word.page) && { sent: null } });
     if (this.#greeted !== null) return;
     this.#greeted = Date.now();

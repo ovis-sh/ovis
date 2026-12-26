@@ -46,6 +46,7 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * As Chrome does: a page or a window of one comes with a session on it, and waits for the word to run. The script `window`
  * opens one, `window slow` one whose page takes long to come and that shows nothing before, and `window left` one that names
  * nobody as its opener, as a click with Ctrl does; `end` closes the one it runs in. Each has pictures and an address of its own.
+ * `window Target.attachToTarget` opens one that closes with the answer to that call, both in one go.
  * As Chrome does, too: a page whose address says `slow` stays on its way until it is stopped, and does not say meanwhile where
  * it is scrolled to. A wheel of 404 pixels and a size as wide get no answer, as some that is under way as another page
  * comes, nor does one that is sent to the address `404`, as by a server that says nothing. A picture
@@ -90,7 +91,8 @@ const answers = {
   "Page.getLayoutMetrics": { cssVisualViewport: { pageX: 0, pageY: 300 } },
 };
 let sessions = 0;
-const send = (message) => writeSync(4, JSON.stringify(message) + "\0");
+let together = null;
+const send = (message) => { const text = JSON.stringify(message) + "\0"; if (together === null) writeSync(4, text); else together += text; };
 /** how many dots the screen has to a pixel */
 let ratio = 1;
 /**
@@ -155,6 +157,15 @@ input.on("data", (chunk) => {
     if (sessionId && !page) { send({ id, error: { code: -32001, message: "Session with given id not found." } }); continue; }
     if (method === "Target.createTarget") { const { targetId } = make("page-" + ++made, "about:blank"); comes(pages.get(targetId)); send({ id, result: { targetId } }); continue; }
     if (method === "Target.closeTarget") { send({ id, result: { success: true } }); if (pages.has(params.targetId)) ends(pages.get(params.targetId)); continue; }
+    const brief = pages.get(params?.targetId);
+    if (brief?.past.entries[0].url === method) {
+      together = "";
+      send({ id, result: method === "Target.attachToTarget" ? { sessionId: attach(brief) } : info(brief) });
+      ends(brief);
+      writeSync(4, together);
+      together = null;
+      continue;
+    }
     if (method === "Target.attachToTarget") { send({ id, result: { sessionId: attach(pages.get(params.targetId)) } }); continue; }
     if (method === "Target.getTargetInfo") { if (pages.has(params.targetId)) send({ id, result: info(pages.get(params.targetId)) }); else send({ id, error: { code: -32602, message: "No target with given id found" } }); continue; }
     if (method === "Emulation.setVisibleSize" || (method === "Emulation.setDeviceMetricsOverride" && !params.dontSetVisibleSize)) page.room = [params.width, params.height];
@@ -313,6 +324,24 @@ it.skipIf(process.platform === "win32")("gives an agent's own connection a sessi
   // a session that ends undoes the size of the view it may have set: the server sets its own again
   expect(calls.slice(calls.indexOf("Target.detachFromTarget session-2")).slice(0, 2)).toEqual(["Target.detachFromTarget session-2", "Emulation.setDeviceMetricsOverride @session-1"]);
   expect(calls).not.toContain("Page.stopScreencast @session-1");
+}));
+
+it.skipIf(process.platform === "win32")("tells an agent's tool of no window that has closed by then, and of the end of one that closed as soon as it had a session there", () => withFakeBrowser("", async ({ browser, gone }) => {
+  const sent: { id?: number; method?: string; params?: { targetInfo?: { targetId: string }; targetId?: string } }[] = [];
+  const page = await browser.openPage({ ...EVENTS, onWindow: (window) => agent.came(window) });
+  const agent = new AgentCdp(page, { did: () => undefined }, { send: (text) => sent.push(JSON.parse(text)), close: () => undefined });
+  const told = (targetId: string): string[] => sent.flatMap(({ method, params }) => method && (params?.targetInfo?.targetId ?? params?.targetId) === targetId ? [method] : []);
+  agent.handle(JSON.stringify({ id: 1, method: "Target.setDiscoverTargets", params: { discover: true } }));
+  await until(() => sent.some(({ id }) => id === 1));
+  await page.evaluate("window Target.getTargetInfo");
+  agent.handle(JSON.stringify({ id: 2, method: "Target.setAutoAttach", params: { autoAttach: true, waitForDebuggerOnStart: true, flatten: true } }));
+  await until(() => sent.some(({ id }) => id === 2));
+  await page.evaluate("window Target.attachToTarget");
+  await until(() => told("window-3").includes("Target.detachedFromTarget"));
+  expect([page.windows(), told("window-2"), told("window-3")]).toEqual([[], [], ["Target.targetCreated", "Target.attachedToTarget", "Target.detachedFromTarget", "Target.targetDestroyed"]]);
+  agent.close();
+  page.close();
+  await gone();
 }));
 
 it.skipIf(process.platform === "win32")("shows a page that rests as it is, though Chrome dropped its last changes, and asks for it only after frames that came close together", () => withFakeBrowser("", async ({ browser, heard, gone }) => {
@@ -501,7 +530,7 @@ it.skipIf(process.platform === "win32")("gives up a picture that another page le
 
 it.skipIf(process.platform === "win32")("lets an agent's own connection count in the page's pixels while a window shows the page sharper, and not take its size from it", () => withFakeBrowser("mac", async ({ browser, asked, gone }) => {
   const page = await browser.openPage(EVENTS);
-  const session = await page.wire.attach();
+  const session = await page.wire.attach((id) => id);
   const ask = (method: string, params: Record<string, unknown> = {}) => new Promise<unknown>((resolve) => page.wire.forward(method, params, session, resolve));
   const point = { type: "mouseMoved", x: 10, y: 20 }, touch = { type: "touchStart", touchPoints: [{ x: 1, y: 2, force: 1 }] }, drag = { type: "drop", x: 10, y: 20, data: {} };
   // as it asks for them, while no window does
@@ -700,7 +729,7 @@ it.skipIf(process.platform === "win32")("takes a page that draws the same pictur
 
 it.skipIf(process.platform === "win32")("follows the page's address as Chrome tells of it, after a navigation of an agent's own connection too, and asks for the title it then has", () => withFakeBrowser("", async ({ browser, gone }) => {
   const page = await browser.openPage(EVENTS);
-  const session = await page.wire.attach();
+  const session = await page.wire.attach((id) => id);
   const answered = Promise.withResolvers<void>();
   page.wire.forward("Page.navigate", { url: "https://example.com/next" }, session, () => answered.resolve());
   await answered.promise;
@@ -713,7 +742,7 @@ it.skipIf(process.platform === "win32")("follows the page's address as Chrome te
 
 it.skipIf(process.platform === "win32")("drops an agent's call it was told to cancel: no answer comes for it, not even the browser's end", () => withFakeBrowser("", async ({ browser, gone }) => {
   const page = await browser.openPage(EVENTS);
-  const session = await page.wire.attach();
+  const session = await page.wire.attach((id) => id);
   const heard: string[] = [];
   const cancel = page.wire.forward("Runtime.awaitPromise", { promiseObjectId: "1" }, session, () => heard.push("cancelled"));
   page.wire.forward("Runtime.awaitPromise", { promiseObjectId: "2" }, session, (reply) => heard.push("error" in reply ? reply.error.message : "answered"));

@@ -459,7 +459,8 @@ export class AgentCdp {
   /** Tells the tool of a target, as long as it wants to hear of them. */
   private async tells(one: PageWindow, discover: NonNullable<AgentCdp["discover"]>): Promise<void> {
     const targetInfo = await this.info(one);
-    if (this.discover !== discover) return;
+    // it may have closed meanwhile, which nobody would tell any more
+    if (this.discover !== discover || ![this.page, ...this.page.windows()].includes(one)) return;
     if (one !== this.page) this.told.add(one.targetId);
     this.emit({ method: "Target.targetCreated", params: { targetInfo }, ...discover });
   }
@@ -482,20 +483,21 @@ export class AgentCdp {
    */
   private async attach(one: PageWindow, via?: string): Promise<string> {
     const targetInfo = await this.info(one);
-    const id = await one.wire.attach();
-    if (this.closed || this.paused) {
-      one.wire.detach(id);
-      throw new CdpRefused(-32000, "The connection closed.");
-    }
-    // the browser session it was asked through ended meanwhile: nothing is left to hold it
-    if (via !== undefined && !this.browsers.has(via)) {
-      one.wire.detach(id);
-      throw new CdpRefused(-32001, "Session with given id not found.");
-    }
-    this.sessions.set(id, { on: one, under: null });
-    if (via !== undefined) this.via.set(id, via);
-    this.emit({ method: "Target.attachedToTarget", params: { sessionId: id, targetInfo, waitingForDebugger: false }, ...(via === undefined ? {} : { sessionId: via }) });
-    return id;
+    return one.wire.attach((id) => {
+      if (this.closed || this.paused) {
+        one.wire.detach(id);
+        throw new CdpRefused(-32000, "The connection closed.");
+      }
+      // the browser session it was asked through ended meanwhile: nothing is left to hold it
+      if (via !== undefined && !this.browsers.has(via)) {
+        one.wire.detach(id);
+        throw new CdpRefused(-32001, "Session with given id not found.");
+      }
+      this.sessions.set(id, { on: one, under: null });
+      if (via !== undefined) this.via.set(id, via);
+      this.emit({ method: "Target.attachedToTarget", params: { sessionId: id, targetInfo, waitingForDebugger: false }, ...(via === undefined ? {} : { sessionId: via }) });
+      return id;
+    });
   }
 
   private detach(id: string): void {

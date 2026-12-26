@@ -1054,7 +1054,7 @@ describe("watching a control", () => {
     const now = await controls.state(panelId);
     const framed = controls.state(panelId, now.seq);
     fake.opened[0]!.frame({ data: "data:image/jpeg;base64,AAAA", width: 1280, height: 800 });
-    expect((await framed).frame).toEqual({ data: "data:image/jpeg;base64,AAAA", width: 1280, height: 800 });
+    expect((await framed).frame).toEqual({ data: "data:image/jpeg;base64,AAAA", width: 1280, height: 800, target_id: "target-1" });
 
     const stop = new AbortController();
     const waiting = controls.state(panelId, (await controls.state(panelId)).seq, stop.signal);
@@ -1363,6 +1363,8 @@ describe("a window that the page opens", () => {
     expect(known()).toEqual(["the page", "http://localhost:5173/", "target-1"]);
     page.opens(SIGN_IN);
     expect(known()).toEqual(["the page", "http://localhost:5173/", "target-1"]);
+    // today's panel is told too that its picture is still of the page
+    expect(await controls.state(panelId)).toMatchObject({ frame: { data: "the page", target_id: "target-1" }, control: { window: true, target_id: "target-1.1" } });
     page.frame(null);
     expect(known()).toEqual([undefined, undefined, undefined]);
     expect(await controls.state(panelId)).toMatchObject({ frame: null, control: { window: true } });

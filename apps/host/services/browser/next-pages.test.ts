@@ -149,24 +149,31 @@ it("shows the window that a page opened, and has it do what a person does there,
   await why(pages, { type: "open", url: SITE });
   const press = { ...pointer, do: "down", buttons: 1, clicks: 1 } as const, lifts = { ...pointer, do: "up", buttons: 0, clicks: 1 } as const;
   // there is none, and it is not the page that closes
-  await why(pages, { type: "close_window" });
+  await why(pages, { type: "close_window", window: "page" });
   await why(pages, press);
   did.length = 0;
   opens("window", "about:blank");
   // it has the name that it has, though it is empty yet
-  expect(pages.of("w1:p1")).toMatchObject({ front: "window", page: { url: "about:blank", title: "about:blank", window: true, loading: true, back: false, taken: true } });
+  expect(pages.of("w1:p1")).toMatchObject({ front: "window", page: { url: "about:blank", title: "about:blank", window: "window", loading: true, back: false, taken: true } });
   for (const deed of [{ ...pointer, do: "move", buttons: 1 }, lifts, { ...pointer, do: "move" }, press, lifts, { type: "text", text: "Kim" }, { type: "reload" }, { type: "open", url: SITE }] as const) expect(await why(pages, deed)).toBeUndefined();
   expect(did.splice(0)).toEqual(["page mouseMoved", "page mouseReleased", "window mouseMoved", "window mousePressed", "window mouseReleased", "window Input.insertText Kim", "window goes reload", `window goes ${SITE}`]);
   opens("another", "https://accounts.example/");
-  expect(pages.of("w1:p1")).toMatchObject({ front: "another", page: { url: "https://accounts.example/", window: true } });
-  await why(pages, { type: "close_window" });
-  await why(pages, { type: "close_window" });
-  await why(pages, { type: "close_window" });
-  expect([did.splice(0), pages.of("w1:p1")!.page.window, pages.of("w1:p1")!.front]).toEqual([["another closed", "window closed"], undefined, "page"]);
+  expect(pages.of("w1:p1")).toMatchObject({ front: "another", page: { url: "https://accounts.example/", window: "another" } });
+  // whoever saw the one before means that one, and nobody closes it twice
+  await why(pages, { type: "close_window", window: "window" });
+  await why(pages, { type: "close_window", window: "window" });
+  expect([did.splice(0), pages.of("w1:p1")!.front]).toEqual([["window closed"], "another"]);
+  // two buttons that are down in two of them
+  const right = { button: 2, clicks: 1 } as const;
+  for (const deed of [press, { ...press, ...right, buttons: 3 }] as const) { await why(pages, deed); if (deed === press) opens("third", "https://accounts.example/"); }
+  for (const deed of [{ ...pointer, do: "move", buttons: 3 }, { ...lifts, buttons: 2 }, { ...pointer, do: "move", buttons: 2 }, { ...lifts, ...right }] as const) await why(pages, deed);
+  expect(did.splice(0)).toEqual(["another mousePressed", "third mousePressed", "third mouseMoved", "another mouseReleased", "third mouseMoved", "third mouseReleased"]);
+  for (const window of ["third", "another"]) await why(pages, { type: "close_window", window });
+  expect([did.splice(0), pages.of("w1:p1")!.page.window, pages.of("w1:p1")!.front]).toEqual([["third closed", "another closed"], undefined, "page"]);
   // nor does anybody close one who does not have the page
   opens("window", "about:blank");
   await why(pages, { type: "give" });
-  await why(pages, { type: "close_window" });
+  await why(pages, { type: "close_window", window: "window" });
   expect(did).toEqual([]);
 }));
 

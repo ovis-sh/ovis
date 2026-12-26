@@ -160,6 +160,8 @@ it("does what a person says there, and tells the one who asked why it could not"
 
 it("has nothing that somebody pressed or wrote go to a window that came in front of what they see, or behind it", async () => {
   const { browsers, deeds, is } = host({ picture: picture(1), front: "page", drawnIn: "page" }), one = open(browsers, "a"), typed = { type: "key", do: "down", key: "a", code: "KeyA", number: 65 } as const;
+  // they may still see one of before, as after a connection that was lost for long
+  for (const word of [writes("nothing is shown yet"), presses("down")] as const) one.says(word);
   one.says({ type: "seen", frames: 1 });
   one.says(presses("down"));
   await is({ front: "window" });
@@ -184,7 +186,7 @@ it("has nothing that somebody pressed or wrote go to a window that came in front
 });
 
 it("says that what is in front has drawn nothing yet, and sends the picture of before once more when that is there again", async () => {
-  const before = picture(3), { browsers, is } = host({ picture: before }), one = open(browsers, "a"), watches = open(browsers, "b", { may: false }), window = { ...PAGE, window: true } as const;
+  const before = picture(3), { browsers, is } = host({ picture: before }), one = open(browsers, "a"), watches = open(browsers, "b", { may: false }), window = { ...PAGE, window: "login" };
   await is({ picture: null, page: { ...window, blank: true } });
   await is({ picture: before, page: PAGE });
   expect([one.words.map((word) => word.type === "page" && word.page), one.pictures]).toEqual([[PAGE, { ...window, blank: true }, PAGE], [before, before]]);
