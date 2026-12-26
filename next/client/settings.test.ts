@@ -517,3 +517,159 @@ it("60e D, E, F, H: times out requests, keeps alert retry alive, clears 403 bloc
   unblock();
   await Bun.sleep(20);
 });
+
+/** A PC that keeps what it is told and counts its revisions as the real one does. `before` answers in its place, where it answers at all. */
+function pcWith(settings: Record<string, unknown>, before: (method: string, body: { settings: Record<string, unknown>; expected_revision?: number }) => Promise<Response | null> | Response | null = () => null) {
+  const pc = { revision: 1, settings, puts: [] as { settings: Record<string, unknown>; expected_revision?: number }[], gets: 0 };
+  const doc = (): { revision: number; settings: Record<string, unknown> } => ({ revision: pc.revision, settings: pc.settings });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!reqUrl(input).endsWith("/api/preferences")) return new Response("{}", { status: 200 });
+    const method = init?.method ?? "GET", body = JSON.parse(typeof init?.body === "string" ? init.body : '{"settings":{}}') as { settings: Record<string, unknown>; expected_revision?: number };
+    if (method === "GET") pc.gets++; else pc.puts.push(body);
+    const instead = await before(method, body);
+    if (instead) return instead;
+    if (method === "GET") return Response.json(doc());
+    if (body.expected_revision !== undefined && body.expected_revision !== pc.revision) return Response.json(preferencesConflict(doc()), { status: 409 });
+    pc.revision++;
+    pc.settings = { ...pc.settings, ...body.settings };
+    return Response.json(doc());
+  }) as unknown as typeof fetch;
+  return pc;
+}
+const refusal = (): Response => Response.json({ error: { code: "read_only" } }, { status: 403 });
+const kept = (key: string): Record<string, unknown> => JSON.parse(store.get(key) ?? "{}") as Record<string, unknown>;
+
+it("puts both themes and both brought themes back when a PC refuses two theme changes at once", async () => {
+  const custom = { themes: [{ id: "imp1" }, { id: "imp2" }], dark: "imp1", light: "imp2" }, themes = { darkTheme: "codex", lightTheme: "codex" };
+  store.set("ovis:settings", JSON.stringify({ theme: "dark", ...themes }));
+  store.set("ovis:themes", JSON.stringify(themes));
+  store.set("ovis:custom-themes", JSON.stringify(custom));
+  settingsMod.refresh(false);
+  pcWith({}, (method) => method === "PUT" ? refusal() : null);
+  settingsMod.set("darkTheme", "amber", { address: "", watch: false });
+  settingsMod.set("lightTheme", "charcoal", { address: "", watch: false });
+  expect(settingsMod.chosen("dark")).toBe("amber");
+  await Bun.sleep(700);
+  expect(syncMod.saveStateNow().blocked).toBe(true);
+  expect([settingsMod.chosen("dark"), settingsMod.chosen("light")]).toEqual(["codex", "codex"]);
+  expect(kept("ovis:themes")).toEqual(themes);
+  expect(kept("ovis:custom-themes")).toEqual(custom);
+});
+
+it("goes back to what the PC took last, and not to what stood here before that, when it refuses the next change", async () => {
+  let puts = 0;
+  const pc = pcWith({ quickReplies: ["a"], darkTheme: "codex" }, async (method) => {
+    if (method !== "PUT") return null;
+    if (++puts > 1) return refusal();
+    await Bun.sleep(150);
+    return null;
+  });
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"], darkTheme: "codex", lightTheme: "codex" }));
+  settingsMod.refresh(false);
+  settingsMod.said.byPc = { quickReplies: ["a"], darkTheme: "codex" };
+  settingsMod.set("quickReplies", ["a", "b"], { address: "", watch: false });
+  settingsMod.set("darkTheme", "amber", { address: "", watch: false });
+  await Bun.sleep(650);
+  settingsMod.set("quickReplies", ["a", "bb"], { address: "", watch: false });
+  settingsMod.set("darkTheme", "charcoal", { address: "", watch: false });
+  await Bun.sleep(900);
+  expect(pc.settings["quickReplies"]).toEqual(["a", "b"]);
+  expect(settingsMod.all["quickReplies"]).toEqual(["a", "b"]);
+  expect(kept("ovis:settings")["quickReplies"]).toEqual(["a", "b"]);
+  expect(settingsMod.chosen("dark")).toBe("amber");
+});
+
+it("keeps the reply another device added while the settings of the PC were still on their way here", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((go) => { release = go; });
+  let first = true;
+  const pc = pcWith({ quickReplies: ["a"] }, async (method) => { if (method === "GET" && first) { first = false; await held; } return null; });
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"] }));
+  settingsMod.refresh(false);
+  syncMod.loadPreferences({ address: "", watch: false });
+  settingsMod.set("quickReplies", ["a", "local"]);
+  pc.revision = 2;
+  pc.settings = { quickReplies: ["a", "remote"] };
+  release();
+  await Bun.sleep(750);
+  expect(pc.settings["quickReplies"]).toEqual(["a", "remote", "local"]);
+  expect(settingsMod.all["quickReplies"]).toEqual(["a", "remote", "local"]);
+});
+
+it("keeps the reply another device added before the first read, which only the save itself makes", async () => {
+  const pc = pcWith({ quickReplies: ["a", "remote"] });
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"] }));
+  settingsMod.refresh(false);
+  settingsMod.set("quickReplies", ["a", "local"]);
+  await Bun.sleep(700);
+  expect(pc.settings["quickReplies"]).toEqual(["a", "remote", "local"]);
+});
+
+it("keeps the reply another device added while a setting of another kind was being saved", async () => {
+  const pc = pcWith({ quickReplies: ["a"] }, async (method, { settings }) => {
+    if (method === "PUT" && "theme" in settings) await Bun.sleep(200);
+    return null;
+  });
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"] }));
+  settingsMod.refresh(false);
+  syncMod.loadPreferences({ address: "", watch: false });
+  await Bun.sleep(20);
+  settingsMod.set("theme", "light");
+  await Bun.sleep(650);
+  // the answer to that save has the reply of the other device, and this page has not shown it yet
+  pc.revision = 2;
+  pc.settings = { quickReplies: ["a", "remote"] };
+  settingsMod.set("quickReplies", ["a", "local"]);
+  await Bun.sleep(900);
+  expect(pc.settings["quickReplies"]).toEqual(["a", "remote", "local"]);
+});
+
+it("sends nothing while the PC cannot be read first, says so, and sends it with the revision once it can", async () => {
+  let down = true;
+  const pc = pcWith({ quickReplies: ["a"] }, (method) => method === "GET" && down ? new Response(null, { status: 503 }) : null);
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"] }));
+  settingsMod.refresh(false);
+  settingsMod.set("quickReplies", ["a", "local"]);
+  await Bun.sleep(700);
+  expect(pc.puts).toEqual([]);
+  expect(syncMod.saveStateNow().failed).not.toBeNull();
+  // closing the page now must not replace a list nobody here has read either
+  globalThis.dispatchEvent(new Event("pagehide"));
+  await Bun.sleep(10);
+  expect(pc.puts).toEqual([]);
+  down = false;
+  pc.revision = 7;
+  pc.settings = { quickReplies: ["a", "remote"] };
+  await syncMod.retrySave({ address: "", watch: false });
+  expect(pc.puts.map((put) => put.expected_revision)).toEqual([7]);
+  expect(pc.settings["quickReplies"]).toEqual(["a", "remote", "local"]);
+  expect(syncMod.saveStateNow().failed).toBeNull();
+});
+
+it("sends a reply with the revision it was made from when the page is closed at once", async () => {
+  const pc = pcWith({ quickReplies: ["a"] });
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"] }));
+  settingsMod.refresh(false);
+  syncMod.loadPreferences({ address: "", watch: false });
+  await Bun.sleep(20);
+  settingsMod.set("quickReplies", ["a", "local"]);
+  globalThis.dispatchEvent(new Event("pagehide"));
+  await Bun.sleep(10);
+  expect(pc.puts).toEqual([{ settings: { quickReplies: ["a", "local"] }, expected_revision: 1 }]);
+});
+
+it("shows what the PC took also after another window had written an older value while it was being saved", async () => {
+  pcWith({}, async (method) => { if (method === "PUT") await Bun.sleep(150); return null; });
+  settingsMod.set("darkTheme", "amber", { address: "", watch: false });
+  settingsMod.set("showThinking", true, { address: "", watch: false });
+  await Bun.sleep(650);
+  store.set("ovis:settings", JSON.stringify({ ...kept("ovis:settings"), darkTheme: "codex", showThinking: false }));
+  store.set("ovis:themes", JSON.stringify({ darkTheme: "codex" }));
+  globalThis.dispatchEvent(Object.assign(new Event("storage"), { key: "ovis:settings" }));
+  await Bun.sleep(250);
+  settingsMod.refresh();
+  expect(settingsMod.pending.size).toBe(0);
+  expect(settingsMod.all["showThinking"]).toBe(true);
+  expect(settingsMod.chosen("dark")).toBe("amber");
+  expect(kept("ovis:settings")).toMatchObject({ darkTheme: "amber", showThinking: true });
+});
