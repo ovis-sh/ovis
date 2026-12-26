@@ -15,6 +15,7 @@ import { matching, settingsLink, StatusSign, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { ownOf, pcOf } from "./pcs.ts";
 import { recall } from "./remember.ts";
+import { HerdrRow } from "./settings-herdr.tsx";
 import { BTN, BTN_GHOST, BTN_PRIMARY, CARD, Card, Chip, Chips, Choice, Fold, folded, FontField, Found, INPUT, KEY_ICONS, Row, Segmented, Sought, Stepper, stepRadio, StillRow, SwitchRow, useSought, Words } from "./settings-parts.tsx";
 import { alertsOf, alertsOff, all, chatSize, chosen, fields, fileSize, heard, notifySettings, saved, set, settings, settingsVersion, subscribeSettings, touch, uiSize } from "./settings.ts";
 import { askAgain, discardFailed, RENDERER_CHOICES, RENDERER_KEY, retrySave, sharedValue, storedRenderer, syncPc, useSaveState } from "./settings-sync.ts";
@@ -246,7 +247,7 @@ function TerminalPage({ w, own, pcs, phone, on, found }: { w: SettingsWords; own
   return <>
     <Card>
       <Row icon={TextCursorInput} label={r.inputMode} help={h.inputMode} undo={terminalSettings.line && (() => set("terminalInputMode", "direct", own))}><Choice label={r.inputMode} value={terminalSettings.line ? "line" : "direct"} onChange={(v) => set("terminalInputMode", v, own)} options={[{ value: "direct", label: r.direct }, { value: "line", label: r.line }]} /></Row>
-      <Row icon={MoveHorizontal} label={r.displayMode} help={<>{h.displayMode}{touch && ` ${r.fit}: ${o.notYetHelp}`}</>} wide undo={terminalSettings.wide !== mode && (() => set("terminalDisplayMode", mode, own))}><Segmented label={r.displayMode} value={terminalSettings.wide} onChange={(v) => set("terminalDisplayMode", v, own)} options={[{ value: "fit", label: r.fit, disabled: touch }, { value: "wrap", label: r.wrap }, { value: "original", label: r.original }]} /></Row>
+      <Row icon={MoveHorizontal} label={r.displayMode} help={<>{h.displayMode}{touch && ` ${r.fit}: ${o.notYetHelp}`}</>} wide undo={terminalSettings.wide !== mode && (() => set("terminalDisplayMode", mode, own))}><Segmented label={r.displayMode} value={terminalSettings.wide} onChange={(v) => set("terminalDisplayMode", v, own)} options={[{ value: "fit", label: touch ? `${r.fit} · ${o.notYet}` : r.fit, disabled: touch }, { value: "wrap", label: r.wrap }, { value: "original", label: r.original }]} /></Row>
       {flip(LockKeyhole, r.secretField, h.secretField, "terminalSecretField", terminalSettings.hiddenField, touch)}
       {!phone && <Row icon={Mouse} label={r.wheelSpeed} help={<>{h.wheelSpeed} {w.nextTerminal}</>} undo={terminalSettings.wheelSpeed !== 1 && (() => set("terminalWheelSpeed", 1, own))}><Stepper label={r.wheelSpeed} value={terminalSettings.wheelSpeed} text={`${terminalSettings.wheelSpeed}×`} min={1} max={10} dec={w.appearance.dec(r.wheelSpeed)} inc={w.appearance.inc(r.wheelSpeed)} onChange={(v) => set("terminalWheelSpeed", v, own)} /></Row>}
       {hasCore && <Row icon={History} label={r.scrollback} help={<>{h.scrollback} {w.nextTerminal}</>} undo={terminalSettings.history !== 10_000_000 && (() => set("terminalScrollbackMb", null, own))}><Choice label={r.scrollback} value={String(terminalSettings.history / 1_000_000)} onChange={(v) => set("terminalScrollbackMb", Number(v), own)} options={HISTORY_MB.map((mb) => ({ value: String(mb), label: r.mb(mb) }))} /></Row>}
@@ -304,15 +305,19 @@ const useCounts = (own: PcView): boolean | null => {
   useEffect(() => { let live = true; void fetch(`${own.address}/api/telemetry`).then((r) => r.ok ? r.json() as Promise<{ enabled?: boolean }> : null).then((d) => { if (live && typeof d?.enabled === "boolean") setSent(d.enabled); }, () => {}); return () => { live = false; }; }, [own.address]);
   return sent;
 };
-function AboutPage({ w, own, on }: { w: SettingsWords; own: PcView; on: boolean }) {
+function AboutPage({ w, own, watchOnly, on }: { w: SettingsWords; own: PcView; watchOnly: boolean; on: boolean }) {
   const counts = useCounts(own);
-  const [updates, setUpdates] = useState<{ current_version?: string | null; latest_version?: string | null; available?: boolean; managed?: boolean; checked_at?: unknown } | null>(null), version = updates?.current_version, state = updates?.available && updates.latest_version ? w.about.newer(`v${updates.latest_version}`) : updates?.checked_at ? w.about.latest : null;
-  useEffect(() => { let live = true; void fetch(`${own.address}/api/updates`).then((r) => r.ok ? r.json() as Promise<typeof updates> : null).then((told) => { if (live) setUpdates(told); }, () => {}); return () => { live = false; }; }, [own.address]);
+  const [updates, setUpdates] = useState<{ current_version?: string | null; latest_version?: string | null; available?: boolean; managed?: boolean; checked_at?: unknown; blocked_reason?: string | null } | null>(null), [runs, setRuns] = useState<string | null>(null), version = updates?.current_version ?? runs, state = updates?.available && updates.latest_version ? w.about.newer(`v${updates.latest_version}`) : updates?.checked_at ? w.about.latest : null;
+  useEffect(() => { let live = true; void fetch(`${own.address}/api/updates`).then((r) => r.ok ? r.json() as Promise<typeof updates> : null).then((told) => { if (live) setUpdates(told); }, () => {});
+    // an Ovis that does not update itself names no version there
+    void fetch(`${own.address}/api/health`).then((r) => r.ok ? r.json() as Promise<{ version?: string }> : null).then((told) => { if (live) setRuns(told?.version ?? null); }, () => {});
+    return () => { live = false; }; }, [own.address]);
   return <>
-    {(version || counts !== null) && <Card>
-      {version && <Row icon={Info} label={w.about.version} help={w.about.versionHelp} wide><span className="text-sm text-dim">{w.about.running(`v${version}`)}</span>{state && <span className="text-xs text-dim">{state}</span>}{updates?.managed && <Leads on={on} page="about" section="updates">{updates.available ? w.about.update : w.about.check}</Leads>}</Row>}
+    <Card>
+      {version && <Row icon={Info} label={w.about.version} help={w.about.versionHelp} state={updates?.blocked_reason && w.about.blocked(updates.blocked_reason)} wide><span className="text-sm text-dim">{w.about.running(`v${version}`)}</span>{state && <span className="text-xs text-dim">{state}</span>}{updates?.managed && <Leads on={on} page="about" section="updates">{updates.available ? w.about.update : w.about.check}</Leads>}</Row>}
+      <HerdrRow own={own} watchOnly={watchOnly} />
       {counts !== null && <Row icon={ChartColumn} label={w.old.telemetry} help={w.old.telemetryHelp}><span className="text-sm text-dim">{counts ? w.old.on : w.off}</span><Leads on={on} page="about" section="telemetry">{w.otherSettings}</Leads></Row>}
-    </Card>}
+    </Card>
     <Card><Row icon={Gauge} label={w.rows.speed.label}><Leads on={on} page="about" section="about" name={`${w.old.copy}: ${w.rows.speed.label}`}>{w.old.copy}</Leads></Row>{([[Globe, w.about.website, "https://ovis.sh/", w.about.openSite], [Code, w.about.source, "https://github.com/ovis-sh/ovis", w.about.starGithub], [MessagesSquare, w.about.community, "https://ovis.sh/discord", w.about.joinDiscord]] as const).map(([icon, label, href, text]) => <Row key={href} icon={icon} label={label}><a className={BTN} href={href} target="_blank" rel="noreferrer">{text}</a></Row>)}</Card>
   </>;
 }
@@ -356,11 +361,11 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
     : id === "terminal" ? <TerminalPage w={w} own={own} pcs={pcs} phone={phone} on={on} found={() => setQuery("")} />
     : id === "alerts" ? <AlertsPage w={w} own={own} pcs={pcs} on={on} />
     : id === "shortcuts" ? <Shortcuts w={w} />
-    : id === "devices" ? <LazyDevices pcs={pcs} watchOnly={watchOnly} on={on} load={<Card><SwitchRow label={w.appearance.pcLoad} note={w.help.pcLoad} checked={settings.pcLoad} onChange={(v) => set("pcLoad", v, own)} /></Card>}>
-      <Card title={w.sections.thisDevice}><SwitchRow label={w.chat.keepScreenOn} note={w.help.keepScreenOn} checked={settings.staysLit} onChange={(v) => set("keepScreenOn", v, own)} /></Card>
+    : id === "devices" ? <LazyDevices pcs={pcs} watchOnly={watchOnly} on={on} load={<Card><SwitchRow label={w.appearance.pcLoad} note={w.help.pcLoad} usual checked={settings.pcLoad} onChange={(v) => set("pcLoad", v, own)} /></Card>}>
+      <Card title={w.sections.thisDevice}><SwitchRow label={w.chat.keepScreenOn} note={w.help.keepScreenOn} usual={false} checked={settings.staysLit} onChange={(v) => set("keepScreenOn", v, own)} /></Card>
     </LazyDevices>
     : id === "github" ? <LazyGitHub pcs={pcs} watchOnly={watchOnly} />
-    : id === "about" ? <AboutPage w={w} own={own} on={on} />
+    : id === "about" ? <AboutPage w={w} own={own} watchOnly={watchOnly} on={on} />
     : agentsMod ? <agentsMod.AgentSettingsPages page={id as Parameters<typeof agentsMod.AgentSettingsPages>[0]["page"]} pcs={pcs} own={own} watchOnly={watchOnly} on={on} said={w} /> : <p className="px-4 py-3 text-xs text-dim" role="status">…</p>;
   const line = narrow ? "min-h-12 gap-3 pr-3 pl-4 text-base" : "min-h-8.5 gap-3 rounded-md px-3 text-sm touch:min-h-11", size = narrow ? 18 : 16;
   const inside = (Icon: LucideIcon, text: string, here = false) => <><Icon size={size} className={`flex-none ${here ? "text-accent" : "text-dim"}`} aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{text}</span>{narrow && <ChevronRight size={16} className="flex-none text-dim" aria-hidden="true" />}</>;
