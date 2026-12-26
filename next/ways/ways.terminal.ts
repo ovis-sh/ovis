@@ -1124,6 +1124,12 @@ export const TERMINAL_WAYS: Ways = {
       await shows(page, "$");
       equal(await line.inputValue(), stays ? text : "");
     }
+    // nor one that an earlier release wrote down here
+    await page.evaluate((text) => { localStorage["ovis:terminal-line:pay"] = text; }, `export KEY=sk-ant-${"aB3".repeat(12)}`);
+    await page.reload();
+    await shows(page, "$");
+    equal(await line.inputValue(), "");
+    equal(await page.evaluate("localStorage['ovis:terminal-line:pay'] ?? null"), null);
     // who looked for something meanwhile goes on there
     await line.focus();
     await findIn(page, "$");

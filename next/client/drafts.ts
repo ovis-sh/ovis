@@ -38,6 +38,15 @@ function put(place: string, words: string | null): boolean {
   return words === null;
 }
 
+/** Where an earlier release may have kept a key or a password (old-input.ts). What finds one is loaded only where there is such a place. */
+const MAY_HOLD = /^ovis:(?:terminal-line|terminal-draft|unsent|pane-carried):/;
+async function forgotten(): Promise<void> {
+  try {
+    const names = Object.keys(localStorage).filter((name) => MAY_HOLD.test(name));
+    if (names.length > 0) (await import("./old-input.ts")).forgetOldInput(names);
+  } catch (error) { console.warn(error); }
+}
+
 /** Says where words are that no box shows. */
 export const useLeft = later(() => import("./left.tsx"));
 
@@ -81,7 +90,9 @@ export class Drafts {
   }
 
   static async open(): Promise<Drafts> {
-    const all = keptUnder<Own>("draft:"), here = await soon(all, STORE_MS, "store"), drafts = new Drafts(here ?? new Map());
+    const all = keptUnder<Own>("draft:"), clean = forgotten(), here = await soon(all, STORE_MS, "store"), drafts = new Drafts(here ?? new Map());
+    // nobody has the drafts before
+    await clean;
     if (!here) void all.then((all) => {
       for (const [id, was] of all) {
         const own = drafts.#own.get(id), writes = own !== undefined || !!drafts.#shown.get(id.split(RAN)[0]!)?.text;
