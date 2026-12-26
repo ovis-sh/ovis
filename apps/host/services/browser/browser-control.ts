@@ -609,6 +609,8 @@ export class BrowserControls {
     this.hold(control, this.now() + PERSON_HOLD_MS);
     // a click sent before Chrome has handed over a wheel overtakes it
     await control.sent;
+    // given back while it waited for that, or left alone for longer than their hold, the page is the agent's again
+    if (!control.ended && !this.heldByPerson(panelId)) throw new ActionFailed("The page was given back before it took the input.");
     const { width, height } = page.size();
     try {
       switch (input.kind) {
