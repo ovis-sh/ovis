@@ -659,7 +659,7 @@ export const MENU_WAYS: Ways = {
     pc.gone("question:q1");
     pc.onChange = (change) => { if (change.do === "close_tab") pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["export", "retry"], tabs: ["export-tab", "retry-tab"] }); pc.loseNext = pc.layouts.length === 2 ? 1 : 0; return null; };
     await open("/next/pane/pay");
-    deepEqual(await menuOf(page, row(page, "tab", "retry-tab")), ["Move tab left", "Move to workspace…", "New tab with agent…", "Rename tab", "Close tab", "Close other tabs"]);
+    deepEqual(await menuOf(page, row(page, "tab", "retry-tab")), ["Move tab left", "Move to workspace…", "New tab with agent…", "Split right", "Split down", "Rename tab", "Close tab", "Close other tabs"]);
     await page.keyboard.press("Escape");
     ok((await menuOf(page, row(page, "tab", "pay-tab"))).includes("Close tabs to the right"));
     await page.keyboard.press("Escape");
@@ -854,6 +854,46 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.layouts, [{ do: "alone", pane: "retry", on: true }]);
   } },
 
+  "three dots come to a row of the list and to a tab under the mouse, and open what a right click does": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.onChange = () => null;
+    pc.put({ ...pc.entities.get("pane:export") as Pane, plan: { done: 1, total: 3, current: "Write the test" } });
+    await open("/next/pane/pay");
+    await come(page);
+    const said = (): Promise<string[]> => menu(page).getByRole("menuitem").evaluateAll((all) => all.map((one) => one.textContent));
+    for (const [on, around] of [[row(page, "workspace", "|checkout"), ".."], [row(page, "agent", "|export"), "xpath=."], [row(page, "pc", "/pc/mini|"), "xpath=."], [row(page, "tab", "export-tab"), "xpath=."]] as const) {
+      const dots = on.locator(around).locator("[data-asks]"), seen = (): Promise<boolean> => dots.evaluate((dots) => { const { width } = dots.parentElement!.getBoundingClientRect(); return width > 0 && dots.getBoundingClientRect().width > 0 && Number(getComputedStyle(dots).opacity) > .9; });
+      await page.mouse.move(900, 500);
+      await until(async () => !await seen());
+      await menuOf(page, on);
+      const whole = await said();
+      await page.keyboard.press("Escape");
+      await gone(menu(page));
+      const box = (await on.boundingBox())!;
+      await page.mouse.move(box.x + 50, box.y + box.height / 2);
+      await until(seen);
+      await dots.click();
+      await see(menu(page));
+      deepEqual(await said(), whole);
+      equal(new URL(page.url()).pathname, "/next/pane/pay");
+      await page.keyboard.press("Escape");
+      await gone(menu(page));
+    }
+    // how it stands stays in sight beside them
+    const agent = row(page, "agent", "|export");
+    await agent.hover();
+    await see(agent.getByRole("img", { name: "Plan: 1 of 3 done" }));
+    // the name of a tab is written in the tab
+    const tab = row(page, "tab", "export-tab");
+    await menuOf(page, tab);
+    await entry(page, "Rename tab").click();
+    await tab.getByRole("textbox", { name: "Rename tab" }).fill("Export");
+    await page.keyboard.press("Enter");
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "name_tab", tab: "export-tab", name: "Export" }]);
+    equal(await page.getByRole("dialog").count(), 0);
+  } },
+
   "a PC is renamed from its row, and its workspaces are put in order": { ...PC, async walk({ page, pc, open }) {
     pc.onChange = () => null;
     const mini = row(page, "pc", "/pc/mini|");
@@ -865,10 +905,17 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.layouts, [{ do: "order_workspaces", workspaces: ["checkout", "stock", "refund"] }]);
     await menuOf(page, mini);
     await entry(page, "Rename…").click();
-    await page.getByRole("dialog").getByRole("textbox", { name: "PC name" }).fill("Desk");
+    // in the row itself, and Escape leaves the old one
+    const name = page.locator(".pc").getByRole("textbox", { name: "PC name" });
+    await name.fill("Shelf");
+    await page.keyboard.press("Escape");
+    await gone(name);
+    await menuOf(page, mini);
+    await entry(page, "Rename…").click();
+    await name.fill("Desk");
     await page.keyboard.press("Enter");
     await until(() => pc.keeps.length === 1);
-    await gone(page.getByRole("dialog"));
+    await gone(name);
     deepEqual(pc.keeps, [["mini", "PATCH", { name: "Desk" }]]);
   } },
 

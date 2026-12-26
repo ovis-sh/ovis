@@ -115,7 +115,7 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
     const pinned = whole && isPinned(pc, tab) && t.closesPinned(pane !== undefined);
     const beside = whole ? tabs[at + 1] ?? tabs[at - 1] : tab;
     return {
-      tab, last, told: asks !== null, ending, title: t.closeWhat((whole ? tab.name : null) ?? paneOf(pc, ending[0]!)?.title ?? ""), text: [pinned, last && t.closesWorkspace(workspace.name), asks, unsent(ending)].filter(Boolean).join(" ") || null,
+      tab, last, told: asks !== null, ending, title: t.closeWhat((whole ? tab.name : null) ?? paneOf(pc, ending[0]!)?.title ?? "", whole ? "tab" : "pane"), text: [pinned, last && t.closesWorkspace(workspace.name), asks, unsent(ending)].filter(Boolean).join(" ") || null,
       next: beside && lastOf(pc.address, panesIn(beside.shape).filter((id) => !ending.includes(id) && !isGoing(id))), // one beside it that is on its way out may stay after all, if the PC sees that something goes on there
       what: (pane === undefined || panesIn(tab.shape).length === 1 ? { do: "close_tab", tab: id } : { do: "close", pane }) satisfies Change,
     };
@@ -169,7 +169,7 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
 }
 
 /** The new name of something, written where the old one stands. Escape leaves the old one. Who typed before goes on there. */
-export function Naming({ label, name, onName }: { label: string; name: string; onName: (name: string | null) => void }) {
+export function Naming({ label, name, most = 200, onName }: { label: string; name: string; /** So many letters it takes. */ most?: number; onName: (name: string | null) => void }) {
   const over = useRef(false), before = useRef(document.activeElement);
   const done = (given: string | null, left = false): void => {
     if (over.current) return;
@@ -179,7 +179,7 @@ export function Naming({ label, name, onName }: { label: string; name: string; o
   };
   return (
     <form className="contents" onSubmit={(event) => { event.preventDefault(); done(event.currentTarget.querySelector("input")!.value.trim()); }}>
-      <input autoFocus defaultValue={name} aria-label={label} maxLength={200} onFocus={(event) => event.target.select()} onBlur={(event) => done(event.target.value.trim(), true)} onKeyDown={(event) => { if (event.key === "Escape" && !composes(event.nativeEvent)) done(null); }}
+      <input autoFocus defaultValue={name} aria-label={label} maxLength={most} onFocus={(event) => event.target.select()} onBlur={(event) => done(event.target.value.trim(), true)} onKeyDown={(event) => { if (event.key === "Escape" && !composes(event.nativeEvent)) done(null); }}
         className="min-w-0 flex-1 rounded-xs border border-line-strong bg-input px-1 text-xs text-strong outline-none focus:border-accent touch:h-9 touch:text-[16px]" />
     </form>
   );
@@ -289,7 +289,7 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
                   {panes.length > 1 && !small && <small className="flex-none text-xs font-normal text-dim tabular-nums">{ids.indexOf(front.id) + 1}/{ids.length}</small>}
                   <span className={`grid flex-none place-items-center empty:hidden ${small ? "" : "wide:ml-auto"}`}>{sign}</span>
                 </a>
-                {(narrow || small) && on && whole && layout.may ? <button type="button" data-asks className={SMALL} aria-label={t.tabActions(label)} aria-haspopup="menu"><Ellipsis size={14} /></button> : choices.length > 0 && (!(narrow || small) || on) && <span className="flex-none wide:-mr-1 wide:w-0 wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto"><More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} /></span>}
+                {choices.length > 0 && (!(narrow || small) || on) && <span className={`flex-none ${small ? "" : "wide:-mr-1 wide:w-0 wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto"}`}>{whole && layout.may ? <button type="button" data-asks className={SMALL} aria-label={t.tabActions(label)} aria-haspopup="menu" onMouseDown={(event) => event.preventDefault()}><Ellipsis size={14} /></button> : <More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} />}</span>}
                 {layout.may && !narrow && on && !small && <button type="button" className={SMALL} aria-label={t.closeTab} title={t.closeTab} onClick={() => layout.close(tab)}><X size={14} /></button>}
                 {!(on && layout.may) && !small && <span className="w-2 flex-none" />}
               </>}

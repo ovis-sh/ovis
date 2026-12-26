@@ -26,7 +26,7 @@ import { usePcChoices } from "./pc-choices.tsx";
 import { Failed, type Naming, useLayout } from "./tabs.tsx";
 import type { treeNow } from "./tree.tsx";
 
-/** A name that is written in the row of a workspace, by `<address>|<id>`. */
+/** A name that is written in the row of a workspace, by `<address>|<id>`, or in that of a PC, by `<address>|`. */
 export type Written = ComponentProps<typeof Naming> & { at: string };
 
 /** Whether a PC runs, how it is reached and what holds its terminals, as far as this page knows. One that the PC of the page reaches for its account may go through a relay or not: that is not told here. */
@@ -35,7 +35,7 @@ function standsAt(pc: PcView): string[] {
   return [[pc.cut ? words.cut : isOn(pc) ? words.on : t.connection[pc.connection], way].filter(Boolean).join(" · "), ...runtime ? [words.runtime(runtime)] : []];
 }
 
-/** The menu of a row of the list: a workspace, an agent or a PC; and what puts the workspaces of the `list` in another order. `isOpen` says whether the worktrees under a row show, and nothing while somebody looks for something. `write` has a workspace's name written in its row, where there is room for that. */
+/** The menu of a row of the list: a workspace, an agent or a PC; and what puts the workspaces of the `list` in another order. `isOpen` says whether the worktrees under a row show, and nothing while somebody looks for something. `write` has the name of a workspace or PC written in its row, where there is room for that. */
 export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree, write }: { pcs: readonly PcView[]; list: RefObject<HTMLElement | null>; drafts: Drafts; chosen: string | undefined; isOpen: ((pc: PcView, workspace: Workspace) => boolean) | undefined; fold: (key: string, open: boolean) => void; tree: ReturnType<typeof treeNow>; write: ((name: Written | null) => void) | undefined }) {
   const [asked, close] = useAsked("pc", "workspace", "agent"), [renamed, rename] = useState<Tab | Workspace | null>(null), [closes, setCloses] = useState<string | null>(null), [deletes, setDeletes] = useState<string | null>(null);
   const [, kind, address, id = ""] = /^([a-z]+):([^|]*)\|(.*)$/s.exec(asked?.key ?? "") ?? [], key = `${address}|${id}`;
@@ -43,7 +43,7 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree, write 
   const pc = pcs.find((one) => one.address === address), agent = kind === "agent" ? id : asked?.agent, pane = pc && agent !== undefined ? paneOf(pc, agent) : undefined, tab = pc && pane && tabOf(pc, pane);
   const workspace = pc && workspacesOf(pc).find((one) => kind === "agent" ? one.panes.includes(id) : one.id === id), folds = tree && !pane && pc && workspace && panesOf(pc, workspace).some((one) => one.agent);
   const shown = chosen?.startsWith(`${address}|`) ? chosen.slice(address!.length + 1) : undefined, layout = useLayout(ownOf(pcs), pc, workspace, pc && shown !== undefined ? paneOf(pc, shown) : undefined, drafts);
-  const [ofPc, tell, asksOfPc] = usePcChoices(pcs, layout);
+  const [ofPc, tell, asksOfPc] = usePcChoices(pcs, layout, write);
   const pins = pinsIn(pcs).filter(({ on }) => on === pc), under = pc && workspace ? treeOf(workspacesOf(pc)).find((branch) => branch.workspace === workspace)?.under ?? [] : [], open = pc && workspace && isOpen?.(pc, workspace);
 
   const [failed, setFailed] = useState<string | null>(null), given = useRef<{ peers: Parameters<typeof ordersRows>[1]; put: Parameters<typeof ordersRows>[2] }>(undefined), searching = isOpen === undefined;
