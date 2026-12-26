@@ -8,6 +8,7 @@ import { EASE, isPulled, useSideFree } from "./sheet.tsx";
 import { t } from "./words.ts";
 import type { SettingsWords } from "./words/settings/en.ts";
 
+const EDITOR = "key-bar";
 /** What the settings lie in: a dialog over the dimmed page, and on a phone a sheet from below, as in today's Ovis. */
 export function SettingsDialog({ open, w, ...props }: ScreenProps & { open: boolean; w: SettingsWords }) {
   const narrow = useNarrow(), popup = useRef<HTMLDivElement>(null), typed = useRef<EventTarget>(null), out = useRef<Event>(null);
@@ -15,8 +16,8 @@ export function SettingsDialog({ open, w, ...props }: ScreenProps & { open: bool
   const last = useRef({ at: props.at, over: "" });
   if (open) last.current = { at: props.at, over: drawn() };
   const { at } = last.current, page = at["page"];
-  /** The page that is open, in the list; on a phone the way back to the list, and there the page somebody comes from. */
-  const from = useRef(page), here = (): HTMLElement | null => popup.current?.querySelector<HTMLElement>(narrow ? page ? "header a" : `nav a[href$="/settings/${from.current}"]` : "nav a[aria-current]") ?? popup.current;
+  /** The page that is open, in the list; on a phone the way back to the list, and there the page somebody comes from. In the editor of the key bar the way back, and behind it the way there. */
+  const from = useRef(page), here = (): HTMLElement | null => popup.current?.querySelector<HTMLElement>(from.current === EDITOR && page === "terminal" ? `a[href$="/${EDITOR}"]` : page === EDITOR ? "header a" : narrow ? page ? "header a" : `nav a[href$="/settings/${from.current}"]` : "nav a[aria-current]") ?? popup.current;
   // a link that led to another page may be gone with the list it stood in
   useEffect(() => { if (open && document.activeElement === document.body) here()?.focus(); from.current = page; }, [open, page]);
   useSideFree(open && narrow);
