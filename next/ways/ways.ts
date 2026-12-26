@@ -10112,6 +10112,40 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(await heard(page, other), [660, 880]);
   } },
 
+  "a window that was open before sounds were turned on in another one sounds after the next press": { async walk({ page, pcs, open }) {
+    const context = page.context();
+    await context.addInitScript(played);
+    await context.addInitScript(() => { localStorage.setItem("ovis:settings", '{"alertDone":"always"}'); });
+    await open("/next/pane/export");
+    await see(page.locator("[role=log]"));
+    const other = await context.newPage();
+    await other.goto(new URL("/next/settings/alerts", page.url()).href);
+    await other.getByRole("switch", { name: "Play sounds" }).click();
+    await until(async () => (await heard(other)).length === 2);
+    await other.close();
+    await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd }) => /\\/assets\\/sound-/.test(name) && responseEnd > 0)`));
+    await page.keyboard.press("Shift");
+    asks(pcs.get("mini")!, "flag");
+    await until(async () => (await heard(page)).length > 0);
+    deepEqual(await heard(page), [660, 880]);
+  } },
+
+  "sounds that did not load at first are fetched again with the next news": { async walk({ page, pc, pcs, open }) {
+    await page.addInitScript(played);
+    pc.lacks = /\/sound-/;
+    await open("/next/pane/export");
+    await until(() => pc.came.some((path) => /\/sound-/.test(path)));
+    await see(page.locator("[role=log]"));
+    await Bun.sleep(300);
+    pc.lacks = null;
+    asks(pcs.get("mini")!, "flag");
+    await until(() => page.evaluate<boolean>(`performance.getEntriesByType("resource").some(({ name, responseEnd, decodedBodySize }) => /\\/assets\\/sound-/.test(name) && responseEnd > 0 && decodedBodySize > 500)`));
+    await page.keyboard.press("Shift");
+    asks(pcs.get("mini")!, "flag", { id: "again?" });
+    await until(async () => (await heard(page)).length > 0);
+    deepEqual(await heard(page), [660, 880]);
+  } },
+
   "of two windows one sounds also where the browser keeps nothing": { async walk({ page, pcs, open }) {
     const context = page.context();
     await context.addInitScript(`Object.defineProperty(globalThis, "indexedDB", { get() { throw new Error("denied"); } })`);
@@ -11830,6 +11864,7 @@ function played(): void {
   const node = { connect: (next: unknown) => next, gain: param };
   Object.assign(globalThis, { heard: all, AudioContext: class {
     state = "running"; get currentTime() { return Date.now() / 1_000; } destination = node;
+    async resume() {}
     createGain() { return node; }
     createOscillator() { const tone = { ...node, frequency: { value: 0 }, start() { all.push(tone.frequency.value); }, stop() {} }; return tone; }
   } });
