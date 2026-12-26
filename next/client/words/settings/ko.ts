@@ -36,6 +36,9 @@ export const words: SettingsWords = {
     longDone: "1분 이상 작업 완료", anyDone: "작업 끝날 때마다", workers: "다른 에이전트가 맡긴 작업 완료", error: "오류로 멈춤", sound: "알림 소리 재생", fromPc: (name) => `${name}의 알림 받기`,
   },
   shortcuts: {
+    pressing: "키를 누르세요…", press: "새 단축키를 누르거나 Escape로 취소하세요.", recordFor: (name) => `${name}의 단축키 기록`, taken: "이미 지정됨", saveAnyway: "그래도 저장",
+    chord: "Ctrl 또는 Alt를 누른 채 키를 누르세요. Shift는 함께 눌러도 되고 안 눌러도 됩니다.", chordMac: "⌘, Ctrl 또는 ⌥를 누른 채 키를 누르세요. Shift는 함께 눌러도 되고 안 눌러도 됩니다.", key: "이 키는 단축키로 쓸 수 없습니다.", reserved: "브라우저나 운영 체제가 이 단축키를 사용합니다.",
+    terminal: (keys) => `${keys} 키는 터미널 키입니다. 셸, 편집기, 에이전트가 사용하며, 저장하면 더 이상 패널로 전달되지 않습니다.`, browser: (keys) => `브라우저나 운영체제가 ${keys} 입력을 가로챌 수 있습니다.`,
     names: {
       waiting: "다음 응답 필요 패널 열기", search: "패널과 명령 검색", face: "채팅 / 터미널 전환", quote: "메시지에 인용", find: "터미널에서 찾기", mine: "위의 내 말로",
       write: "패널 입력창으로 이동", up: "패널 위로 스크롤", down: "패널 아래로 스크롤", list: "사이드바 열기·닫기", begin: "새 워크스페이스", settings: "설정", tabBefore: "이전 탭", tabAfter: "다음 탭",
@@ -129,8 +132,8 @@ export const words: SettingsWords = {
       help: "색상은 각 에이전트 로고를 브랜드 색으로, 단색은 색 없이 그립니다. 이 선택은 모든 기기에 함께 적용됩니다.",
       options: { color: "색상", mono: "단색" } },
     statusSigns: { label: "상태 표시",
-      help: "이 기기에서 사이드바와 탭에 에이전트 상태를 나타내는 표시입니다. 사이드바에서 기본은 준비됨 상태의 에이전트에 아무 표시도 하지 않고, 점과 기호는 herdr의 터미널 앱처럼 모든 상태를 표시합니다.",
-      options: { classic: "기본", dots: "점", symbols: "기호" } },
+      help: "이 기기에서 목록과 탭에 에이전트 상태를 나타내는 표시입니다. 기본은 준비됨 상태의 에이전트에 아무 표시도 하지 않습니다. 이전 Ovis는 작업 중인 에이전트를 천천히 흐려졌다 밝아지는 점으로 표시하고, 나머지는 기본과 같습니다. 점과 기호는 herdr의 터미널 앱처럼 모든 상태를 표시합니다. Herdr 앱은 그 앱과 똑같이 표시하며, 에이전트 목록이 보이는 동안 워크스페이스 줄에는 표시가 없습니다.",
+      options: { classic: "기본", earlier: "이전 Ovis", herdr: "Herdr 앱", dots: "점", symbols: "기호" } },
     working: { label: "작업 중 표시",
       help: "이 기기의 채팅에서 진행 중인 턴의 작업 상태를 표시하는 방식입니다. 양털은 구름처럼 몽글몽글 움직이는 양털을, 스파크는 회전하는 선버스트를, 미니멀은 움직임 없이 텍스트만 보여 주고, 점은 조용히 깜빡이는 점을 유지합니다.",
       options: { wool: "양털", spark: "스파크", minimal: "미니멀", dot: "점" } },

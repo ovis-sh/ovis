@@ -34,6 +34,9 @@ export const words = {
     longDone: "Long turn finished", anyDone: "Any turn finished", workers: "Task for another agent finished", error: "Stopped on an error", sound: "Play sounds", fromPc: (name: string) => `Alerts from ${name}`,
   },
   shortcuts: {
+    pressing: "Press keys…", press: "Press the new shortcut, or Escape to cancel.", recordFor: (name: string) => `Record shortcut for ${name}`, taken: "Already assigned", saveAnyway: "Save anyway",
+    chord: "Hold Ctrl or Alt, with or without Shift, and press a key.", chordMac: "Hold ⌘, Ctrl or ⌥, with or without Shift, and press a key.", key: "That key cannot be a shortcut.", reserved: "Your browser or operating system keeps that shortcut.",
+    terminal: (keys: string) => `${keys} is a terminal key: shells, editors and agents use it. Once saved, it no longer reaches the pane.`, browser: (keys: string) => `Your browser or operating system may intercept ${keys}.`,
     names: {
       waiting: "Open next waiting pane", search: "Command palette", face: "Switch chat / terminal", quote: "Quote it in your message", find: "Find in terminal", mine: "Jump to my message",
       write: "Focus pane input", up: "Scroll pane up", down: "Scroll pane down", list: "Toggle sidebar", begin: "New workspace", settings: "Settings", tabBefore: "Previous tab", tabAfter: "Next tab",
@@ -127,8 +130,8 @@ export const words = {
       help: "Color draws each agent's logo in its brand colors; Mono draws them without color. The choice applies on every device.",
       options: { color: "Color", mono: "Mono" } },
     statusSigns: { label: "Status indicators",
-      help: "How an agent's state is marked in the sidebar and on tabs, on this device. In the sidebar, Classic leaves a ready agent unmarked, while Dots and Symbols mark every state, as herdr's own terminal app does.",
-      options: { classic: "Classic", dots: "Dots", symbols: "Symbols" } },
+      help: "How an agent's state is marked in the list and on tabs, on this device. Classic leaves a ready agent unmarked. Earlier Ovis marks an agent at work with a dot that slowly dims and brightens, and is Classic otherwise. Dots and Symbols mark every state, as herdr's terminal app does. Herdr app marks them as that app does: while the list of agents shows, the rows of workspaces have no mark.",
+      options: { classic: "Classic", earlier: "Earlier Ovis", herdr: "Herdr app", dots: "Dots", symbols: "Symbols" } },
     working: { label: "Working indicator",
       help: "How an active turn shows it is working in Chat, on this device. Wool uses a bouncy cloud-like fleece puff; Spark uses a turning sunburst; Minimal shows only the text, with nothing moving; Dot keeps the quiet blinking dot.",
       options: { wool: "Wool", spark: "Spark", minimal: "Minimal", dot: "Dot" } },

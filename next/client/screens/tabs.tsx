@@ -5,6 +5,7 @@ import type { Change, Cuts, Pane, Pc, Tab, Workspace } from "../../protocol/v1.t
 import { tellClosed } from "../closed.ts";
 import type { Drafts } from "../drafts.ts";
 import { go } from "../go.ts";
+import { useNeedsList } from "../list-live.ts";
 import { composes, written } from "../keys.ts";
 import { later } from "../later.ts";
 import { change as ask, type Outcome } from "../layout.ts";
@@ -139,6 +140,8 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   // another pane or agent came to it while it was asked: that is another question
   const stale = asked !== null && sureOf?.ending.join() !== asked.ending;
   useEffect(() => { if (stale) setAsked(null); }, [stale]);
+  // also until it is known whether one closes: what is asked then is asked where somebody is by now
+  useNeedsList(asked !== null || going.length > 0);
   const move = (tab: string, before: string | null): void => {
     setFailed(null);
     void place(pc!.address, orderOf(pc!, workspace!), tabsOf(pc!, workspace!), tab, before).then((outcome) => { if (outcome) say(outcome); });
@@ -188,7 +191,7 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
     if (!front) return [];
     const states = panes.filter(({ agent }) => agent).map((one) => standOf(seen, `${pc.address}|${one.id}`, one));
     const agent = front.agent ? front : panes.find((one) => one.agent), background = panes.every((one) => one.status !== "working" || one.background);
-    return [{ tab, ids, on, panes, front, agent, label: nameOfTab(pc, tab, place, agent), sign: away ? null : <StatusSign status={PRESSING.find((state) => states.includes(state)) ?? "idle"} failed={panes.some((one) => one.failed)} background={background} /> }];
+    return [{ tab, ids, on, panes, front, agent, label: nameOfTab(pc, tab, place, agent), sign: away || states.length === 0 ? null : <StatusSign status={PRESSING.find((state) => states.includes(state)) ?? (states.includes("idle") ? "idle" : "unknown")} failed={panes.some((one) => one.failed)} background={background} /> }];
   });
   /** The tabs that are out of sight, or stand there only in part. */
   const [out, setOut] = useState(""), rest = narrow ? [] : tabs.filter(({ tab }) => out.split("\n").includes(tab.id));

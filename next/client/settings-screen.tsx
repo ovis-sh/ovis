@@ -1,4 +1,4 @@
-import { AppWindow, ArrowDownUp, ArrowLeft, Bell, BellRing, Bot, Brain, ChartColumn, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleDot, ClipboardCopy, ClipboardPaste, Code, Command, CornerDownLeft, Cpu, ExternalLink, FileClock, FileInput, FilePen, FileText, FileUp, FlaskConical, FoldHorizontal, FoldVertical, Forward, Funnel, Gauge, GitPullRequest, Globe, Hand, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, ListCollapse, ListTree, LockKeyhole, type LucideIcon, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Mouse, MousePointer2, Move, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, PanelLeft, PanelRight, PanelTop, Paperclip, Plus, Rows3, Search, Send, Server, Shapes, ShieldAlert, ShieldCheck, Smartphone, Sparkles, SquareTerminal, SunMoon, Tag, TextCursorInput, TextQuote, Timer, Type, Underline, Vibrate, Volume2, WrapText, X, Zap, ALargeSmall } from "lucide-react";
+import { AppWindow, ArrowDownUp, ArrowLeft, Bell, BellRing, Bot, Brain, ChartColumn, CheckCheck, ChevronLeft, ChevronRight, CircleDot, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileClock, FileInput, FilePen, FileText, FileUp, FlaskConical, FoldHorizontal, FoldVertical, Forward, Funnel, Gauge, GitPullRequest, Globe, Hand, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, ListCollapse, ListTree, LockKeyhole, type LucideIcon, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Mouse, MousePointer2, Move, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, PanelLeft, PanelRight, PanelTop, Paperclip, Plus, Rows3, Search, Send, Server, Shapes, ShieldAlert, ShieldCheck, Smartphone, Sparkles, SquareTerminal, SunMoon, Tag, TextCursorInput, TextQuote, Timer, Type, Underline, Vibrate, Volume2, WrapText, X, Zap, ALargeSmall } from "lucide-react";
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { keyBarItemId, keyBarItemLabel, keyBarLayoutOf } from "../../packages/terminal/index.ts";
 import { isOrdered, keepOrder, type Order, orderNow } from "./agent-order.ts";
@@ -7,11 +7,10 @@ import { Awaited } from "./awaited.tsx";
 import { Billowing } from "./chat/billowing.tsx";
 import { Markdown } from "./chat/markdown.tsx";
 import { chatSettings, DEFAULT_REPLIES } from "./chat/settings.ts";
-import { KEYS, type Key, MAC, written } from "./keys.ts";
 import { later } from "./later.ts";
 import type { ScreenProps } from "./main.tsx";
 import { ONE_SIDED } from "./one-sided.ts";
-import { matching, settingsLink, TOOL } from "./parts.tsx";
+import { matching, settingsLink, StatusSign, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { ownOf, pcOf } from "./pcs.ts";
 import { recall } from "./remember.ts";
@@ -35,6 +34,8 @@ const PAGES: readonly (readonly [heading: "agents" | "connections" | null, pages
 const GROUPS = PAGES.flatMap(([, pages]) => pages);
 const useAgentsPages = later(() => import("./settings-agents.tsx"));
 const AGENT_PAGES = new Set<Group>(["agents", "permissions", "models", "usage", "runtime", "experimental"]);
+const useShortcuts = later(() => import("./settings-shortcuts.tsx"));
+const Shortcuts = ({ w }: { w: SettingsWords }) => { const mod = useShortcuts(); return mod ? <mod.ShortcutsPage w={w} /> : <Awaited part={useShortcuts} />; };
 const useDevices = later(() => import("./settings-devices.tsx")), useGitHub = later(() => import("./settings-github.tsx"));
 const LazyDevices = (props: { pcs: readonly PcView[]; watchOnly: boolean; on: boolean; load: ReactNode; children: ReactNode }) => { const mod = useDevices(); return mod ? <mod.DevicesSettings {...props} /> : <Awaited part={useDevices} />; };
 const LazyGitHub = (props: { pcs: readonly PcView[]; watchOnly: boolean }) => { const mod = useGitHub(); return mod ? <mod.GitHubSettings {...props} /> : <Awaited part={useGitHub} />; };
@@ -49,7 +50,6 @@ const PALETTES: Record<string, string> = {
 /** Where they are a sheet with one page at a time: as today's, up to 640 pixels, and not where the panes are. */
 export const useNarrow = matching(NARROW);
 const usePhone = matching("(pointer: coarse) and (max-width: 500px), (pointer: coarse) and (max-height: 500px)"), useBeside = matching("(min-width: 980px)"), useDarkSystem = matching("(prefers-color-scheme: dark)");
-const ARROWS: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
 /** Whether somebody turned it on in today's Ovis: in a record of its own, or beside the others. */
 const kept = (name: string, usual = false): boolean => { const value = name.startsWith("ovis:") ? saved(name) : all[name]; return typeof value === "boolean" ? value : usual; };
 /** Leads to where today's settings do it. */
@@ -149,7 +149,9 @@ function AppearancePage({ w, own, watchOnly, phone, on }: { w: SettingsWords; ow
       {!listless && <StillRow of="listSwitch" icon={PanelTop} value={kept("ovis:sidebar-list-switch")} />}
       <StillRow of="foldHelpers" icon={FoldHorizontal} value always />
       <StillRow of="agentMarks" icon={Shapes} value="color" always />
-      <StillRow of="statusSigns" icon={CircleDot} value="classic" always />
+      <Row icon={CircleDot} label={w.rows.statusSigns.label} help={w.rows.statusSigns.help} wide undo={settings.signs !== "classic" && (() => set("statusIndicators", "classic", own))}
+        preview={<span className="inline-flex h-7.5 items-center gap-2 rounded-sm border border-line bg-bg px-2">{(["working", "blocked", "done", "idle"] as const).map((status) => <span key={status} className="grid w-3 place-items-center empty:hidden"><StatusSign status={status} /></span>)}</span>}>
+        <Segmented label={w.rows.statusSigns.label} value={settings.signs} onChange={(v) => set("statusIndicators", v, own)} options={(["classic", "earlier", "herdr", "dots", "symbols"] as const).map((value) => ({ value, label: w.rows.statusSigns.options[value] }))} /></Row>
     </Card><Card title={w.sections.typography}><Row icon={FileText} label={a.fileFontSize} help={o.fileSizeHelp} wide undo={fileSize() !== null && (() => set("fileFontSize", null, own))}><span className="sheet:ml-auto">{step(a.fileFontSize, filePx, `${filePx}px`, 9, 24, (v) => set("fileFontSize", v, own))}</span></Row></Card><Card title={w.groups.chat}><StillRow of="working" icon={Sparkles} value="wool" always preview={<span className="inline-flex h-7.5 min-w-14 items-center gap-1 rounded-sm border border-line bg-bg px-2"><Billowing /><i className="h-0.75 flex-1 rounded-full bg-dim" /></span>} /></Card></Fold>
   </>;
 }
@@ -279,24 +281,6 @@ function AlertsPage({ w, own, pcs, on }: { w: SettingsWords; own: PcView; pcs: r
   </>;
 }
 
-/** In the order of today's settings, and then what only these screens do. `null`: the one that holds a message back, which has its key for good. */
-const ORDER: readonly (Key | null)[] = ["search", "find", "face", "write", "quote", "up", "down", "list", "begin", "newTab", "renameTab", "splitRight", "splitDown", "zoom", "closePane", "closeTab", "reopen", "paneBefore", "paneAfter", "tabBefore", "tabAfter", "workspaceBefore", "workspaceAfter", "agentBefore", "agentAfter", "settings", null, "waiting", "mine"];
-function ShortcutsPage({ w, on }: { w: SettingsWords; on: boolean }) {
-  const o = w.old, short = (keys: readonly string[]): string => keys.map((one) => one === "Shift" ? "⇧" : ARROWS[one] ?? one).join("+") || w.off;
-  return <>
-    <Card>{ORDER.map((key) => {
-      const label = key ? w.shortcuts.names[key] : o.hold, keys = (key ? written(key) : MAC ? "⌥+Enter" : "Alt+Enter")?.match(/[⌃⌥⇧⌘]|[^+⌃⌥⇧⌘]+/g) ?? [], todays = key === null || KEYS[key][1] !== null;
-      return <Row key={label} label={label} wide still={key === null || key === "reopen" ? "yet" : undefined}>
-        <span className="inline-flex items-center gap-1" aria-hidden={todays}>{keys.map((one, i) => <kbd key={i} className="grid min-h-4.5 place-items-center rounded-xs bg-key px-1 font-mono text-xs leading-none font-medium text-dim">{ARROWS[one] ?? one}</kbd>)}</span>
-        {todays && <>{key && (key === "reopen" ? <button type="button" className={BTN}>{o.record}</button> : <Leads on={on} page="shortcuts" section="shortcuts" name={`${o.record}: ${label}`}>{o.record}</Leads>)}
-          {key === null || key === "reopen" ? <span className="w-38 sheet:flex-1"><Choice label={label} value={short(keys)} options={[]} stretch onChange={() => {}} /></span> : <a {...settingsLink(on, "shortcuts", "shortcuts")} aria-label={`${label}: ${short(keys)}`} className={`${INPUT} inline-flex w-38 items-center justify-between gap-2 sheet:flex-1`}><span className="truncate">{short(keys)}</span><ChevronDown size={16} className="flex-none" aria-hidden="true" /></a>}</>}
-      </Row>;
-    })}</Card>
-    <div><Leads on={on} page="shortcuts" section="shortcuts">{o.resetShortcuts}</Leads></div>
-    <Fold title={w.more}><Card title={o.prefixKeys}><StillRow of="prefix" icon={Command} value={kept("herdrPrefixKeys")} help={undefined} note={w.rows.prefix.help} /></Card></Fold>
-  </>;
-}
-
 /** As today's reports it, and as somebody changes it there. */
 const useCounts = (own: PcView): boolean | null => {
   const [sent, setSent] = useState<boolean | null>(null);
@@ -354,7 +338,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
     : id === "chat" ? <ChatPage w={w} own={own} watchOnly={watchOnly} phone={phone} beside={beside} />
     : id === "terminal" ? <TerminalPage w={w} own={own} pcs={pcs} phone={phone} on={on} />
     : id === "alerts" ? <AlertsPage w={w} own={own} pcs={pcs} on={on} />
-    : id === "shortcuts" ? <ShortcutsPage w={w} on={on} />
+    : id === "shortcuts" ? <Shortcuts w={w} />
     : id === "devices" ? <LazyDevices pcs={pcs} watchOnly={watchOnly} on={on} load={<Card><SwitchRow label={w.appearance.pcLoad} note={w.help.pcLoad} checked={settings.pcLoad} onChange={(v) => set("pcLoad", v, own)} /></Card>}>
       <Card title={w.sections.thisDevice}><SwitchRow label={w.chat.keepScreenOn} note={w.help.keepScreenOn} checked={settings.staysLit} onChange={(v) => set("keepScreenOn", v, own)} /></Card>
     </LazyDevices>
