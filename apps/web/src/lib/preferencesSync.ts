@@ -29,7 +29,7 @@ const PAUSED_RETRY_MAX_MS = 5 * 60_000;
  * the browser may drop the request sent on the way out, and the change would be lost (#2374).
  */
 const CARRIED_KEY = "ovis:preferences-unsent";
-interface Carried { revision: number; settings: Shared; /** The groups as they were before they were changed here, and when the page went. */ groups?: { from: Shared; at: number } }
+interface Carried { revision: number; settings: Shared; /** The groups as they were before they were changed here, and when the page went. */ groups?: { from: Shared; at: number } | undefined }
 /** Everybody's agent groups, with what each is while nobody has any: they never go out without the revision they were made from. */
 const NO_GROUPS = { agentGroupNames: [], agentGroupOf: {} } satisfies Shared;
 /** A reload, and not a tab that is opened again later: by then others may have taken back what was changed here. */
@@ -47,6 +47,12 @@ function takeCarried(): Carried | null {
 
 function carry(carried: Carried): void {
   try { window.sessionStorage.setItem(CARRIED_KEY, JSON.stringify(carried)); } catch {}
+}
+
+/** Once nothing is unsent any more, the page after this one lays no groups over what others change from then on. */
+function carryNoGroups(): void {
+  const carried = takeCarried();
+  if (carried !== null) carry({ ...carried, groups: undefined });
 }
 
 const pausedWait = (failures: number): number => Math.min(PAUSED_RETRY_MS * 2 ** Math.max(0, failures - PAUSE_AFTER), PAUSED_RETRY_MAX_MS);
@@ -480,6 +486,7 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
       conflicts.current = 0;
       setRetrying(false);
       if (preferencesChange(base.current, here()) === null) {
+        carryNoGroups();
         userRetry.current = false;
         setSaveError(null);
       }
@@ -568,7 +575,7 @@ export function usePreferencesSync(enabled: boolean): PreferencesSync {
       if (!loadedRef.current || off.current || readOnly.current || pausedRef.current) return;
       // what is unsent as the page goes: an edit since the last render may not be drawn yet
       const unsent = preferencesChange(base.current, here());
-      if (unsent === null) return;
+      if (unsent === null) { carryNoGroups(); return; }
       carryUnsent(unsent);
       if (inFlight.current !== null) {
         const going = JSON.stringify(unsent);

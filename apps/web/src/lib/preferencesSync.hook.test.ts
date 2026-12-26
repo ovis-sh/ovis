@@ -541,6 +541,31 @@ describe("preferences sync real send path", () => {
     expect([store.get().settings.agentGroupOf, later.settings.agentGroupOf]).toEqual([{ [one]: "Tasks" }, { [one]: "Tasks" }]);
   });
 
+  it.each([
+    ["was saved as the page was hidden", true], ["was undone after that", false],
+  ] as const)("does not lay a group over newer ones where its change %s", async (_name, saved) => {
+    store.set({ settings: { agentGroupOf: { [one]: "Tasks" } } });
+    const client = await open();
+    clients.length = 0;
+    if (!saved) await act(async () => { client.disconnected(); });
+    await act(async () => { client.update({ agentGroupOf: { [one]: "Tasks", [two]: "Agents" } }); });
+    Object.defineProperty(page.window.document, "visibilityState", { configurable: true, value: "hidden" });
+    await act(async () => { leavePage("visibilitychange"); });
+    expect(store.get().settings.agentGroupOf).toEqual(saved ? { [one]: "Tasks", [two]: "Agents" } : { [one]: "Tasks" });
+    if (!saved) {
+      await act(async () => { client.update({ agentGroupOf: { [one]: "Tasks" } }); });
+      await act(async () => { leavePage("pagehide"); });
+    }
+    expect(JSON.parse(page.window.sessionStorage.getItem("ovis:preferences-unsent")!)).not.toHaveProperty("groups");
+    // another device takes that group from it, of which this tab hears nothing
+    store.set({ settings: { agentGroupOf: { [one]: "Tasks", [three]: "Agents" } } });
+    await unmountLast();
+
+    const reloaded = await open(JSON.parse(page.window.localStorage.getItem("ovis:settings")!), true);
+    await windows(3);
+    expect([store.get().settings.agentGroupOf, reloaded.settings.agentGroupOf]).toEqual([{ [one]: "Tasks", [three]: "Agents" }, { [one]: "Tasks", [three]: "Agents" }]);
+  });
+
   it("keeps the groups changed while the stream is lost for the page that is loaded next", async () => {
     store.set({ settings: { agentGroupOf: { [one]: "Tasks" } } });
     const client = await open();
