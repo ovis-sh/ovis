@@ -12464,21 +12464,30 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("0.178.0 → 0.179.0"));
   } },
 
-  "agent updates: on a 390 px phone, one row in the PCs window opens a sheet": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
-    pc.agentUpdates = [
-      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
-      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
-    ];
-    await open("/next/pane/pay");
-    equal(await page.locator("main footer").count(), 0);
+  "a phone says nothing of updates of the agents, and its list of them goes away when drawn down": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" }];
     await open("/next/");
-    const row = page.locator(".list").getByRole("button", { name: "2 updates" });
-    await see(row);
-    await row.tap();
-    await see(page.getByRole("heading", { name: "Agent updates" }));
-    await see(page.getByRole("button", { name: "Update all" }));
-    await see(page.getByText("2.1.350 → 2.1.357"));
-    await see(page.getByText("0.178.0 → 0.179.0"));
+    const part = page.locator(".agents"), edge = page.getByRole("separator", { name: /^Height of the agents/ }), rows = part.locator("li");
+    await see(rows.first());
+    const drawn = async (to: number): Promise<void> => {
+      const { x, y, width } = (await edge.boundingBox())!, at = { x: x + width / 2, y };
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      await page.mouse.move(at.x, (at.y + to) / 2, { steps: 5 });
+      await page.mouse.move(at.x, to, { steps: 5 });
+      await page.mouse.up();
+    };
+    await drawn(840);
+    await until(async () => await rows.count() === 0);
+    await see(part.getByRole("button", { name: /^Agents/ }));
+    await page.reload();
+    await see(part.getByRole("button", { name: /^Agents/ }));
+    equal(await rows.count(), 0);
+    await drawn(400);
+    await see(rows.first());
+    equal(Math.abs((await edge.boundingBox())!.y - 400) < 12, true);
+    equal(await page.getByRole("button", { name: /update/ }).count(), 0);
+    equal(pc.agentUpdatesAsked.length, 0);
   } },
 
   "the mark of a rarer agent has its room before it comes": { async walk({ page, pc, open }) {
