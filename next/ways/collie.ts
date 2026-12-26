@@ -385,7 +385,14 @@ if (!["index.html", "next/index.html"].every((page) => existsSync(join(import.me
 const programs = programOf("claude", join(import.meta.dir, "collie.claude.ts")), LIMIT_MS = 120_000, SHOTS = process.env["OVIS_WAYS_SHOTS"];
 
 async function walk(browser: Browser, way: Way): Promise<string[]> {
-  const faults: string[] = [], ovis = await startOvis(runtime, way.claude === "missing" ? null : programs, way.env), context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "ko-KR", colorScheme: "dark" });
+  // where Collie looks beside the home, which is a new one
+  const other = way.claude === "missing" && Bun.which("claude", { PATH: "/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin" });
+  if (other) throw new Error(`This PC has a claude for everybody, ${other}: it is never missing here`);
+  const ovis = await startOvis(runtime, way.claude === "missing" ? null : programs, way.env);
+  try { return await walkIn(ovis, browser, way); } finally { await ovis.end(); }
+}
+async function walkIn(ovis: Ovis, browser: Browser, way: Way): Promise<string[]> {
+  const faults: string[] = [], context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "ko-KR", colorScheme: "dark" });
   const heard = (): Heard[] => { try { return readFileSync(join(ovis.home, "stand-in.jsonl"), "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Heard); } catch { return []; } };
   const file = (name: string): void => writeFileSync(join(ovis.home, name), "");
   let now = "it is opened";
@@ -403,7 +410,6 @@ async function walk(browser: Browser, way: Way): Promise<string[]> {
   } finally {
     if (SHOTS) await Promise.all(context.pages().map((page) => page.screenshot({ path: join(SHOTS, `${way.name.split(" ")[0]}-${browser.browserType().name()}.png`) }).catch(() => {})));
     await context.close();
-    await ovis.end();
   }
   return faults;
 }
