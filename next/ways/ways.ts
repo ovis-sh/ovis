@@ -5361,7 +5361,7 @@ export const WAYS: Ways = {
     await from(50);
     const came = await steps(), told = came.map(({ rows, after }) => `${rows} after ${after}`).join();
     ok(Math.max(...came.map(({ rows }) => rows)) < 20, `so many rows at a time: ${told}`);
-    // and in Chrome, which would draw none of them before the last by itself, somebody who scrolls sees each
+    // and in Chrome, which by itself draws several of them at once, somebody who scrolls sees each
     if (page.context().browser()!.browserType().name() === "chromium") equal(new Set(came.slice(opened).map(({ after }) => after)).size, came.length - opened, told);
   } },
 
