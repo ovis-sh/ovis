@@ -174,7 +174,7 @@ export interface KeyBarUndoStep {
   after: KeyBarSnapshot;
 }
 
-export function pushUndo(stack: readonly KeyBarUndoStep[], step: KeyBarUndoStep): KeyBarUndoStep[] {
+export function pushUndo<S extends KeyBarUndoStep>(stack: readonly S[], step: S): S[] {
   return [...stack, step].slice(-KEY_BAR_UNDO_MAX);
 }
 

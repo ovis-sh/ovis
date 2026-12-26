@@ -44,7 +44,7 @@ const OWN_KEYS = "ovis:key-bar-own", REVISION = "ovis:key-bar-revision", STYLE =
 /** The key bar as it is kept this moment, with the keys somebody made: another tab may have changed it since the last word of that. */
 export function barNow(): KeyBarSnapshot {
   // one that could not be written has no record that says the same
-  const alone = lost(KEY_BAR_STORAGE_KEY) !== undefined, record = recall("ovis:settings") === null ? all : fields(saved("ovis:settings")), revision = kept(REVISION);
+  const alone = lost(KEY_BAR_STORAGE_KEY) !== undefined, record = recall("ovis:settings") === null ? all : fields(kept("ovis:settings")), revision = kept(REVISION);
   return {
     ...storedKeyBar(kept, recordedKeyBar(record), !alone && (Array.isArray(record["keyBarItems"]) || Array.isArray(record["keyBarExtras"]))),
     keyBarOwnKeys: sanitizeKeyBarItems(kept(OWN_KEYS), []), keyBarRevision: Number.isSafeInteger(revision) ? Math.max(0, revision as number) : 0,
@@ -53,11 +53,11 @@ export function barNow(): KeyBarSnapshot {
 export const barStyle = (): KeyBarCustomStyle => kept(STYLE) === "lean" ? "lean" : "full";
 /** Keeps it as the old client does, which reads its plain keys in its record too and takes what differs there for an older tab's change. */
 export function keepBar({ keyBarItems, keyBarCustomItems, keyBarOwnKeys }: KeyBarEditState, style = barStyle()): void {
-  const revision = barNow().keyBarRevision + 1, plain = plainKeyBarItems(keyBarItems), { keyBarCustomItems: _, keyBarRevision: __, ...record } = fields(saved("ovis:settings"));
+  const revision = barNow().keyBarRevision + 1, plain = plainKeyBarItems(keyBarItems), { keyBarCustomItems: _, keyBarRevision: __, ...record } = fields(kept("ovis:settings"));
   keep(OWN_KEYS, keyBarOwnKeys); keep(STYLE, style);
   keep(KEY_BAR_STORAGE_KEY, { items: keyBarItems, custom: keyBarCustomItems, history: true, controls: true, send: true, inputLine: true });
   keep(KEY_BAR_SEND_STORAGE_KEY, true); keep(KEY_BAR_INPUT_LINE_STORAGE_KEY, true); keep(REVISION, revision);
-  if (recall("ovis:settings") !== null) remember("ovis:settings", JSON.stringify({ ...record, keyBarItems: plain }));
+  if (recall("ovis:settings") !== null) keep("ovis:settings", { ...record, keyBarItems: plain });
   delete all["keyBarCustomItems"]; delete all["keyBarRevision"]; all["keyBarItems"] = plain;
   notifySettings();
 }

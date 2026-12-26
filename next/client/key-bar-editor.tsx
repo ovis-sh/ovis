@@ -36,7 +36,7 @@ const Group = ({ title, children }: { title: string; children: ReactNode }) => <
  */
 export function KeyBarEditor({ w, children }: { w: SettingsWords; children?: ReactNode }) {
   const version = useSyncExternalStore(subscribeSettings, settingsVersion), k = w.keyBar, bar = barNow(), items = bar.keyBarItems, mine = ownKeys(bar), layout = keyBarLayoutOf(items), { floats } = terminalSettings, colors = colorsNow();
-  const [undo, setUndo] = useState<readonly KeyBarUndoStep[]>([]), [picked, setPicked] = useState<string | null>(null), [drag, setDrag] = useState<{ id: string; onBar: boolean; off: boolean } | null>(null), [making, setMaking] = useState(false);
+  const [undo, setUndo] = useState<readonly (KeyBarUndoStep & { /** How a bar of one's own looked before it. */ style: KeyBarCustomStyle })[]>([]), [picked, setPicked] = useState<string | null>(null), [drag, setDrag] = useState<{ id: string; onBar: boolean; off: boolean } | null>(null), [making, setMaking] = useState(false);
   /** What the line over the bar says instead of the key that is chosen; of an edit there was no room for, until there is. */
   const [said, setSaid] = useState<{ text: string; edit?: KeyBarEdit } | null>(null);
   const root = useRef<HTMLDivElement>(null), shell = useRef<HTMLDivElement>(null), row = useRef<HTMLDivElement>(null), undoes = useRef<HTMLButtonElement>(null), hint = useId();
@@ -61,9 +61,9 @@ export function KeyBarEditor({ w, children }: { w: SettingsWords; children?: Rea
     const before = barNow(), after = editKeyBar(before, edit), refusal = keyBarEditRefusal(before, edit);
     setSaid(refusal && { edit, text: refusal === "my-keys" ? k.fullMine : k.fullBar });
     if (after === before) return false;
-    const stale = !sameKeyBarState(before, known.current!);
+    const stale = !sameKeyBarState(before, known.current!), style = barStyle();
     keepBar(after, styleFor(before, after));
-    const step = { before, after: known.current = barNow() };
+    const step = { before, style, after: known.current = barNow() };
     setUndo((steps) => pushUndo(stale ? [] : steps, step));
     return true;
   };
@@ -85,7 +85,10 @@ export function KeyBarEditor({ w, children }: { w: SettingsWords; children?: Rea
     if (!last) return;
     setSaid(null);
     if (!sameKeyBarState(barNow(), last.after)) return setUndo([]);
-    keepBar(last.before, styleFor(last.after, last.before));
+    // the look goes back with the layout it was chosen for; one chosen since for the same bar stays
+    const back = keyBarLayoutOf(last.before.keyBarItems) !== keyBarLayoutOf(last.after.keyBarItems);
+    if (back) aside.current = null;
+    keepBar(last.before, back ? last.style : barStyle());
     const now = known.current = barNow(), rest = undo.slice(0, -1), before = rest.at(-1);
     // it is a step further on, and the one before counts from there
     setUndo(before ? [...rest.slice(0, -1), { ...before, after: now }] : rest);

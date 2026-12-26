@@ -145,6 +145,35 @@ export const KEY_BAR_WAYS: Ways = {
     // back leads where one came from, and out of the settings from there
     await page.goBack();
     await see(sheet(page).getByRole("link", { name: "Edit key bar" }));
+    // also from what the search has found, which it ends
+    const search = sheet(page).getByRole("searchbox", { name: "Search settings" }), back = sheet(page).getByRole("link", { name: "Back to settings" }), layout = sheet(page).getByRole("radiogroup", { name: "Key bar layout" });
+    await search.fill("layout");
+    await see(layout);
+    equal(await sheet(page).getByRole("link", { name: "Edit key bar" }).count(), 0);
+    await layout.getByRole("radio", { name: "Custom" }).click();
+    await see(preview(page));
+    equal(await search.inputValue(), "");
+    await until(() => back.evaluate((one) => one === document.activeElement));
+    await back.click();
+    await search.fill("key bar");
+    await sheet(page).getByRole("link", { name: "Edit key bar" }).click();
+    await see(preview(page));
+    equal(await search.inputValue(), "");
+  } },
+
+  "a key stays on the bar until the page is closed where the browser has no room to keep it as today's client does": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { if (!localStorage.getItem("ovis:settings")) localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark" })); });
+    await open(EDITOR);
+    await chip(page, "Basic keys", "Enter").click();
+    await until(async () => (await bar(page)).length === 11);
+    await page.evaluate("{ const set = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) { if (key === 'ovis:settings') throw new DOMException('', 'QuotaExceededError'); set.call(this, key, value); }; }");
+    await chip(page, "Basic keys", "Shift+Tab").click();
+    await until(async () => (await bar(page)).length === 12);
+    await press(page, "Undo");
+    deepEqual((await bar(page)).length, 11);
+    await press(page, "Undo");
+    deepEqual(await bar(page), LEAN);
   } },
 
   "somebody makes keys of their own, gives them names and deletes them": { ...DESKTOP, async walk({ page, pc, open }) {
@@ -184,7 +213,18 @@ export const KEY_BAR_WAYS: Ways = {
     const looks = sheet(page).getByRole("group", { name: "Bar style" });
     equal(await looks.getByRole("button", { name: "Lean" }).getAttribute("aria-pressed"), "true");
     await looks.getByRole("button", { name: "Basic" }).click();
-    equal((await kept(page))["key-bar-custom-style"], "full");
+    const look = async (): Promise<unknown> => (await kept(page))["key-bar-custom-style"];
+    equal(await look(), "full");
+    // it looks so again once it is back, and one chosen since for the same bar stays
+    await press(page, "Restore defaults");
+    deepEqual(await bar(page), LEAN);
+    await press(page, "Undo");
+    deepEqual(await bar(page), [...LEAN, "Ctrl+b, c"]);
+    equal(await look(), "full");
+    await looks.getByRole("button", { name: "Lean" }).click();
+    await press(page, "Undo");
+    deepEqual(await bar(page), [...LEAN, "Ctrl+b, c"]);
+    equal(await look(), "lean");
     // what another window makes of the bar is not undone here
     const other = await page.context().newPage();
     await other.goto(new URL(EDITOR, page.url()).href);
