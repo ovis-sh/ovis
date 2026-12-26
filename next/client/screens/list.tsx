@@ -105,7 +105,9 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
       if (status === "done" && !each.pane.failed && each.workspace === workspace && statusOf(opens) === "working" && !opens.pane.background) return 5;
       return troubleIn(sent, each) ? 0 : status === "blocked" ? 1 : each.pane.failed ? 2 : status === "done" ? 3 : status === "working" ? each.pane.background ? 4.5 : 4 : openIn(sent, each) ? 6 : 7;
     };
-    const first = [...twig ? [] : own, ...hidden].filter(({ pane }) => pane.agent).sort((a, b) => urgency(a) - urgency(b))[0];
+    const those = [...twig ? [] : own, ...hidden].filter(({ pane }) => pane.agent).sort((a, b) => urgency(a) - urgency(b));
+    // that a message did not arrive is no sign of how one stands, and the list of the agents may have that one folded away
+    const first = silent ? those.find((each) => troubleIn(sent, each)) ?? those.find((each) => openIn(sent, each)) : those[0];
     const lit = !twig?.here && own.some((each) => keyOf(each) === chosen), sign = `flex-none ${lit ? "text-strong" : "text-dim"}`;
     const ofRow = menuOf("workspace", pc, workspace.id);
     return <><a href={linkTo(pc, opens.pane.id)} data-menu={ofRow} title={[nameOf(workspace), workspace.folder, onOf(workspace)].filter(Boolean).join(" · ") || undefined} aria-current={lit ? "page" : undefined}
@@ -119,7 +121,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
       {pinnedOn(pc).includes(workspace.id) && <Pin size={12} className="flex-none text-faint" role="img" aria-label={t.pinned} />}
       {workspace.pulls && <PullMark pulls={workspace.pulls} small />}
       {/* its place is kept, so that what stands before it stands in one line */}
-      {!silent && <span className="grid min-w-3 flex-none">{first && <State place={first} status={statusOf(first)} sent={sent} />}</span>}
+      {(!silent || first) && <span className="grid min-w-3 flex-none">{first && <State place={first} status={statusOf(first)} sent={sent} />}</span>}
     </a>{menu && ofRow && <Asks name={nameOf(workspace)} of={ofRow} />}</>;
   };
   /** Its sign, which folds away what stands under a workspace: an arrow under the pointer or where that is folded; as wide as a finger needs, over the edge of the list. */

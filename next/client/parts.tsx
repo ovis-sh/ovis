@@ -63,6 +63,8 @@ const GLYPHS: Record<"dots" | "symbols", Record<Stands, string>> = {
   dots: { idle: "○", working: "●", blocked: "●", done: "●", background: "●", failed: "!", unknown: "·" },
   symbols: { idle: "○", working: "◐", blocked: "×", done: "✓", background: "◐", failed: "!", unknown: "·" },
 };
+/** The ground of what the Herdr app says in red. It lets nothing through, so that the words are read the same on a row that is lit or under the pointer. */
+const ALERTS = "bg-panel bg-[linear-gradient(var(--blocked-soft),var(--blocked-soft))]";
 const INKS: Record<Stands, string> = { idle: "text-done", working: "text-working", blocked: "text-blocked", done: "text-done", background: "text-behind", failed: "text-blocked", unknown: "text-faint" };
 
 /**
@@ -80,8 +82,8 @@ export function StatusSign({ status, failed = false, background = false, pill = 
   // the ring of one that works is ours, and what nobody knows has none
   if (signs === "herdr" && !failed && status !== "working" && status !== "unknown") switch (status) {
     // 14px in the 12px that a sign has
-    case "blocked": return pill ? <i className="flex h-4.5 flex-none items-center rounded-[5px] bg-blocked-soft px-1.5 text-[calc(.65625rem*var(--ui))]/none font-semibold whitespace-nowrap text-blocked not-italic" role="img" aria-label={t.question}>{t.groups.blocked}</i>
-      : <i className="-m-px grid size-3.5 flex-none place-items-center rounded-xs bg-blocked-soft text-[.65625rem]/none font-bold text-blocked not-italic" role="img" aria-label={t.question}>!</i>;
+    case "blocked": return pill ? <i className={`flex h-4.5 flex-none items-center rounded-[5px] ${ALERTS} px-1.5 text-[calc(.65625rem*var(--ui))]/none font-semibold whitespace-nowrap text-blocked not-italic`} role="img" aria-label={t.question}>{t.groups.blocked}</i>
+      : <i className={`-m-px grid size-3.5 flex-none place-items-center rounded-xs ${ALERTS} text-[.65625rem]/none font-bold text-blocked not-italic`} role="img" aria-label={t.question}>!</i>;
     case "done": return <i className="mx-0.5 block size-1.75 flex-none rounded-full bg-behind" role="img" aria-label={t.done} />;
     case "idle": return <i className="mx-0.5 block size-1.75 flex-none rounded-full border-[1.5px] border-faint" aria-hidden />;
   }

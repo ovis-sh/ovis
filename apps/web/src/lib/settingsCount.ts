@@ -254,9 +254,10 @@ const settingsCount = createSettingsCount({
 // heard from the start: the app asks once as it opens, maybe before the shared settings are known
 if (typeof document !== "undefined") onTelemetryStatus((status) => tally(() => settingsCount.heard(status)));
 
+const HERDR_SIGNS_KEY = "ovis:herdr-signs";
 /** The status signs the new screens keep beside `statusIndicators` where somebody chose those of the Herdr app: they hold as long as that is what it was then (next/client/settings.ts). */
 function signsBeside(): unknown {
-  try { return JSON.parse(window.localStorage.getItem("ovis:herdr-signs") ?? "null"); } catch { return null; }
+  try { return JSON.parse(window.localStorage.getItem(HERDR_SIGNS_KEY) ?? "null"); } catch { return null; }
 }
 const matches = (query: string): boolean => window.matchMedia?.(query).matches === true;
 
@@ -278,14 +279,18 @@ export function useSettingsCount(known: boolean, cut: boolean): void {
       }, reloaded);
     });
     const unwatch = store.watch(() => tally(() => settingsCount.changed()));
+    // the new screens change this one in a key of its own, which the settings here do not follow
+    const onStorage = ({ key }: StorageEvent): void => { if (key === null || key === HERDR_SIGNS_KEY) tally(() => settingsCount.changed()); };
     const onVisibility = (): void => tally(() => { if (document.visibilityState === "visible") settingsCount.opened(); else settingsCount.left(); });
     const onTouch = (): void => tally(() => settingsCount.touched());
+    window.addEventListener("storage", onStorage);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pointerdown", onTouch, { capture: true, passive: true });
     window.addEventListener("keydown", onTouch, { capture: true, passive: true });
     return () => {
       stop?.();
       unwatch();
+      window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pointerdown", onTouch, { capture: true });
       window.removeEventListener("keydown", onTouch, { capture: true });

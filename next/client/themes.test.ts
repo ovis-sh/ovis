@@ -75,9 +75,11 @@ it("tells work in the background from an agent at work by its colour, wherever t
 
 it("reads what the signs of the Herdr app say, and tells its points from the ground, wherever they stand, in every theme", () => {
   const wrong = themes.flatMap(({ of, colours }) => {
-    const its = (name: string): string => colours.get(name)!, page = parts(its("panel")), list = over(its("chrome"), page), red = parts(its("blocked"));
+    const its = (name: string): string => colours.get(name)!, page = parts(its("panel")), list = over(its("chrome"), page);
     const grounds: [place: string, ground: Colour][] = [["list", list], ...["row", "row-hover", "hover", "tab"].map((name): [string, Colour] => [name, over(its(name), list)]), ["head", page], ["bg", parts(its("bg"))]];
-    return [...grounds.flatMap(([place, ground]) => [...apart(red, over(its("blocked-soft"), ground)) < (place === "list" ? 4.5 : 4) ? [`${of} ${place}: needs you`] : [], ...apart(parts(its("faint")), ground) < 3 ? [`${of} ${place}: at rest`] : []]),
+    return [...grounds.flatMap(([place, ground]) => apart(parts(its("faint")), ground) < 3 ? [`${of} ${place}: at rest`] : []),
+      // it has a ground of its own on all of these (ALERTS in parts.tsx)
+      ...its("panel").length !== 7 || apart(parts(its("blocked")), over(its("blocked-soft"), page)) < 4.5 ? [`${of}: needs you`] : [],
       // the heading over what is done
       ...apart(parts(its("behind")), list) < 4.5 ? [`${of}: done`] : []];
   });

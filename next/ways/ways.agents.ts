@@ -4,7 +4,7 @@ import { projectNextSettings } from "../protocol/preferences.ts";
 import type { Pane, Pc, Workspace } from "../protocol/v1.ts";
 import type { ScriptedPc } from "./server.ts";
 import { come, entry, menuOf, rest, row } from "./ways.menus.ts";
-import { gone, see, tap, until, type Ways } from "./ways.ts";
+import { box, gone, see, tap, until, type Ways } from "./ways.ts";
 
 const DESK = { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } };
 const sheet = (page: Page): Locator => page.getByRole("dialog", { name: "Settings", exact: true });
@@ -145,6 +145,40 @@ export const AGENT_WAYS: Ways = {
     await draws(row.last(), ["Question: Needs you"]);
     await page.getByRole("button", { name: "Agents of checkout-api" }).click();
     await draws(checkout, ["Question: Needs you"]);
+  } },
+
+  "with the signs of the Herdr app a workspace still says that a message to one of its agents is not sent or not delivered, also where that one is folded away": { ...DESK, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => localStorage.setItem("ovis:herdr-signs", '"classic"'));
+    await open("/next/pane/count");
+    await see(box(page));
+    pc.off = true;
+    pc.cut();
+    await box(page).fill("Count them again");
+    await box(page).press("Enter");
+    await rowOf(page, "내보내기 버튼").getByRole("link").click();
+    // the rows stand still under the pointer
+    await page.mouse.move(800, 400);
+    await gone(rowOf(page, "재고 세기"));
+    const worktree = page.locator(".pc a").filter({ hasText: "brave-valley" });
+    await see(worktree.getByText("Not sent yet"));
+    // somebody has a view open in its terminal, which takes no message
+    pc.viewing.add("count");
+    pc.off = false;
+    await see(worktree.getByText("Not delivered"));
+    equal(await rowOf(page, "재고 세기").count(), 0);
+    equal(await page.locator(".pc .workspace").getByRole("img", { name: /^(?:Question|Working|Done)$/ }).count(), 0);
+  } },
+
+  "the signs of the Herdr app hold until the page is closed where the browser stores nothing": { ...DESK, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); }; });
+    await open("/next/pane/export");
+    await signed(page, SIGNS.herdr);
+    const pay = rowOf(page, "결제 중복 막기");
+    await draws(pay, ["Question: !"]);
+    await sheet(page).getByRole("radio", { name: SIGNS.symbols, exact: true }).click();
+    await draws(pay, ["Question: ×"]);
   } },
 
   "the signs of the Herdr app stay when today's Ovis writes its settings down, and go once somebody chooses others there": { ...DESK, async walk({ page, pc, open }) {

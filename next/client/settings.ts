@@ -49,7 +49,15 @@ export type Signs = "classic" | "dots" | "symbols" | "herdr";
  * and write that down with the next setting somebody changes there. It holds the word that stood there when it was chosen,
  * and ends where another one stands: somebody has chosen that since, in today's screens (settingsCount.ts there reads it too).
  */
-export const HERDR_KEY = "ovis:herdr-signs", besideHerdr = (): "classic" | "dots" | "symbols" => oneOf("statusIndicators", ["dots", "symbols"]) ?? "classic";
+const HERDR_KEY = "ovis:herdr-signs";
+export const besideHerdr = (): "classic" | "dots" | "symbols" => oneOf("statusIndicators", ["dots", "symbols"]) ?? "classic";
+/** What a browser that stores nothing was told last, until the page is closed; undefined where it was stored. */
+let unkept: unknown;
+export function keepHerdr(beside: string | null): void {
+  const kept = beside === null ? null : JSON.stringify(beside);
+  remember(HERDR_KEY, kept);
+  unkept = recall(HERDR_KEY) === kept ? undefined : beside;
+}
 /** Asked for by every sign there is, so it is read once for each change (`apply`). */
 let signs: Signs = "classic";
 
@@ -140,6 +148,7 @@ for (const event of ["storage", "pageshow"]) addEventListener(event, () => { con
 addEventListener("storage", (ev) => {
   const key = (ev as StorageEvent).key;
   if (key !== null && !STORAGE_KEY.test(key)) return;
+  if (key === null || key === HERDR_KEY) unkept = undefined;
   refresh(); apply();
   if (key === null || key === "ovis:settings" || key === "ovis:themes" || key === "ovis:custom-themes") void paint();
   notifySettings();
@@ -220,7 +229,7 @@ export async function paint(): Promise<void> {
 let baseFont: string | undefined;
 /** Applies sizes, fonts and chat width to the root element, at boot and on each change. */
 export function apply(): void {
-  signs = saved(HERDR_KEY) === besideHerdr() ? "herdr" : besideHerdr();
+  signs = (unkept === undefined ? saved(HERDR_KEY) : unkept) === besideHerdr() ? "herdr" : besideHerdr();
   const { uiFont, chatFont, uiScale, chatScale, chatUi, fileScale, fileUi, chatWidth } = settings, { style, dataset } = document.documentElement;
   if (baseFont === undefined) { style.removeProperty("--font-ui"); baseFont = getComputedStyle(document.body).fontFamily; }
   const put = (prop: string, value: string | null): void => { if (value === null) style.removeProperty(prop); else style.setProperty(prop, value); };
