@@ -169,6 +169,9 @@ export function Naming({ label, name, onName }: { label: string; name: string; o
 /** What a tab is called, by itself after the agent in it. */
 export const nameOfTab = (pc: PcView, tab: Tab, place: number, agent = panesIn(tab.shape).map((id) => paneOf(pc, id)).find((pane) => pane?.agent)): string => tab.name ?? agent?.title ?? t.tab(place + 1);
 
+/** So long after a change beside the row a browser may tell that it moved it. */
+const BESIDE_MS = 150;
+
 const PRESSING = ["blocked", "working", "done"] as const;
 
 /** What puts the tabs in another order, with a mouse and by the keys: it comes with the first of them that is near. */
@@ -196,8 +199,8 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
   };
   useEffect(measure);
   /** Somebody has moved the row away from the open tab. Until then that stays in sight, also when the row gets less room or another order. */
-  const looks = useRef(false), /** The tab that has the focus was given another place by the keys, and is followed there. */ byKeys = useRef(false), order = tabs.map(({ tab }) => tab.id).join();
-  const bring = (tab = row.current!.querySelector("[data-on]")): void => { tab?.scrollIntoView({ block: "nearest", inline: "nearest" }); };
+  const looks = useRef(false), /** How far the row was scrolled last. */ at = useRef(0), /** The tab that has the focus was given another place by the keys, and is followed there. */ byKeys = useRef(false), order = tabs.map(({ tab }) => tab.id).join();
+  const bring = (tab = row.current!.querySelector("[data-on]")): void => { tab?.scrollIntoView({ block: "nearest", inline: "nearest" }); at.current = row.current!.scrollLeft; };
   useEffect(() => { looks.current = false; bring(); }, [pane.id]);
   useEffect(() => { bring((byKeys.current ? row.current!.querySelector("[data-tab]:focus-within") : null) ?? (looks.current ? null : undefined)); byKeys.current = false; }, [order]);
   useEffect(() => {
@@ -212,7 +215,15 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
       measure();
     });
     sizes.observe(on);
+    // where what stands beside the row is made anew, Safari lays the row out once without it, which moves it back by as much: nobody did that
+    let made = -Infinity, moved = -Infinity;
+    const beside = new MutationObserver((changes) => { if (changes.some(({ target }) => !on.contains(target))) made = performance.now(); });
+    beside.observe(on.parentElement!, { childList: true, subtree: true });
+    for (const kind of ["wheel", "touchmove", "pointerdown", "keydown"]) on.addEventListener(kind, () => { moved = performance.now(); }, { signal, passive: true });
     on.addEventListener("scroll", () => {
+      const now = performance.now();
+      if (on.scrollLeft < at.current && now - made < BESIDE_MS && now - moved > BESIDE_MS) on.scrollLeft = at.current;
+      at.current = on.scrollLeft;
       const open = on.querySelector("[data-on]")?.getBoundingClientRect(), { left, right } = on.getBoundingClientRect();
       if (open && on.clientWidth === width) looks.current = open.left < left - 2 || open.right > right + 2;
       measure();
@@ -223,7 +234,7 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
       event.preventDefault();
       on.scrollLeft += event.deltaY * [1, 20, on.clientWidth][event.deltaMode]!;
     }, { signal, passive: false });
-    return () => { stop.abort(); sizes.disconnect(); };
+    return () => { stop.abort(); sizes.disconnect(); beside.disconnect(); };
   }, []);
   const put = useRef<(tab: string, before: string | null, keys: boolean) => void>(undefined);
   put.current = (tab, before, keys) => { byKeys.current = keys; layout.place(tab, before); };
