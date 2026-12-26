@@ -514,6 +514,8 @@ it("shows the page beside a pane on a line of its own to a person's window alone
     frame!({ data: `data:image/jpeg;base64,${Buffer.from("a picture").toString("base64")}`, width: 700, height: 500 });
     await mine.heard(() => mine.pictures.length === 1);
     expect(mine.pictures).toEqual([9]);
+    // nobody writes there before they have seen it
+    mine.says({ type: "seen", frames: 1 });
     mine.says({ type: "pointer", do: "move", x: 0.5, y: 0.5, buttons: 0 });
     mine.says({ type: "wheel", x: 0.5, y: 0.5, across: 0, down: 120 });
     mine.says({ type: "text", text: "hunter2" });
