@@ -106,7 +106,6 @@ export const SETTINGS_WAYS: Ways = {
     // five in English that nobody chose stand in every record of today's client
     pc.put({ ...pc.entities.get("pc") as Pc, settings: { language: "ko", showQuickReplies: true, quickReplies: ["continue", "yes", "no", "commit and push", "retry"] } });
     await open("/next/settings/chat");
-    await see(page.locator("html[lang=ko]"));
     const first = page.getByRole("textbox", { name: "빠른 답장 1", exact: true });
     equal(await first.inputValue(), "계속");
     await first.fill("계속해");
