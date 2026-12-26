@@ -81,6 +81,8 @@ export class ChatReader {
   /** How many times it was asked what is new, and which of these the PC answered last. */
   #asked = 0;
   #told = 0;
+  /** The reading that has not begun yet. */
+  #waiting: Promise<void> | undefined;
   /** When the PC last told this view; 0 before anything of it came from a PC or the store. */
   #at = 0;
   /** It tells nothing any more, for longer than a moment. */
@@ -235,11 +237,12 @@ export class ChatReader {
     return { type: "text", id: `writing ${++parts}`, at: Infinity, text: now.text };
   }
 
-  /** Reads what is new. */
+  /** Reads what is new. Who asks while a reading waits for its turn shares that one: it begins later, and brings what they ask for too. */
   read(): Promise<void> {
-    const which = ++this.#asked;
-    return this.#turn(async () => {
-      const now = this.#view;
+    this.#asked += 1;
+    return this.#waiting ??= this.#turn(async () => {
+      this.#waiting = undefined;
+      const which = this.#asked, now = this.#view;
       let chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {}), since: readonly Entry[] = [];
       // another program goes on with the same conversation: what the last one ran says nothing of it
       if (!chat.fresh && chat.program !== now?.program) {

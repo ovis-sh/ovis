@@ -396,3 +396,51 @@ it("keeps the apart slice and its cursors when the reading place is only in apar
     expect(saved.at(-1)!.apart?.entries[0]!.id).toBe("e50");
   } finally { globalThis.fetch = fetched; }
 });
+
+it("reads once more for all who ask while it reads, and misses nothing that came since", async () => {
+  const fetched = globalThis.fetch, answers: PromiseWithResolvers<void>[] = [], entries: object[] = [];
+  let isGone = false;
+  globalThis.fetch = Object.assign(async () => {
+    const turn = Promise.withResolvers<void>();
+    answers.push(turn);
+    await turn.promise;
+    if (isGone) throw new Error("The PC is gone");
+    return Response.json({ from: "record", conversation: "c", fresh: true, entries: [...entries], before: null, after: "1", helper: "h" });
+  }, { preconnect: fetched.preconnect });
+  const says = (id: string): void => { entries.push({ type: "text", id, at: 1, text: id }); }, begun = async (many: number): Promise<void> => { for (let i = 0; i < 100 && answers.length < many; i++) await Promise.resolve(); expect(answers).toHaveLength(many); };
+  try {
+    const reader = new ChatReader("", "p", "h"), ids = (): string[] => reader.view()!.entries.map(({ id }) => id);
+    const first = reader.read();
+    await begun(1);
+    const more = ["a", "b", "c"].map((id) => { says(id); return reader.read(); });
+    answers[0]!.resolve();
+    await first;
+    // the first one was asked for before they came: more is to be read
+    expect(reader.told()).toBeLessThan(reader.asked());
+    await begun(2);
+    // one that has begun may miss what comes now
+    says("d");
+    const last = reader.read();
+    answers[1]!.resolve();
+    await Promise.all(more);
+    await begun(3);
+    answers[2]!.resolve();
+    await last;
+    expect(ids()).toEqual(["a", "b", "c", "d"]);
+    expect(reader.told()).toBe(reader.asked());
+    expect(answers).toHaveLength(3);
+    // where it fails all who asked hear of it, and the next one asks again
+    isGone = true;
+    const lost = [reader.read(), reader.read()];
+    await begun(4);
+    answers[3]!.resolve();
+    await Promise.all(lost);
+    expect(reader.failed()).toBe(true);
+    isGone = false;
+    const again = reader.read();
+    await begun(5);
+    answers[4]!.resolve();
+    await again;
+    expect(reader.failed()).toBe(false);
+  } finally { globalThis.fetch = fetched; }
+});
