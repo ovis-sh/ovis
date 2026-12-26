@@ -22,7 +22,7 @@ import { Mark, matching, TOOL } from "./parts.tsx";
 import { isSaid, type PcView } from "./pc.ts";
 import { agentsFace, isOn, linkTo, linkToNew, ownOf, paneOf, pcOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
-import { saved, settingsVersion, subscribeSettings } from "./settings.ts";
+import { saved, settingsVersion, subscribeSettings, touch } from "./settings.ts";
 import { startsWith } from "./starts.ts";
 import { fetch, HOME, isOwn, NARROW } from "./way.ts";
 import { language, t } from "./words.ts";
@@ -283,7 +283,7 @@ function Form({ pcs, pc, own, workspace, earlier, tree: wants, setTree, outbox, 
           {!workspace && where}
           {tree === "open" && from && <Trees key={from.id} pc={pc} workspace={from} onPick={(path) => void start({ do: "open_worktree", workspace: from.id, path })} />}
           {tree === "make" && <><TreeFields tree={planned} field={FIELD} first={workspace !== undefined || pressed} onChange={(tree) => { plan(tree); setState({}); }} />{who}</>}
-          {!tree && !earlier && <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={80} placeholder={workspace ? undefined : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); write(begun, { name: target.value }); setState({}); }} autoComplete="off" /></Field>}
+          {!tree && !earlier && <Field label={workspace ? WORDS.tabName : WORDS.workspaceName}><input className={FIELD} value={name} maxLength={80} placeholder={workspace ? t.tab(workspace.tabs.length + 1) : nameOf(folder)} aria-label={workspace ? WORDS.tabName : WORDS.workspaceName} onChange={({ target }) => { setName(target.value); write(begun, { name: target.value }); setState({}); }} autoComplete="off" /></Field>}
           {tree !== "open" && !earlier && <>
             {(groups || one?.permissions) && <div className={PAIR}>
               {groups && <Field label={WORDS.group} hint={WORDS.whereGrouped}>
@@ -455,7 +455,7 @@ function Browse({ pc, at, naming, setNaming, making, unname, onPick, onDone }: {
         {may && <button type="button" className={`${TOOL} text-dim`} aria-label={files.newFolder} title={files.newFolder} aria-expanded={naming !== null} onClick={() => unname(() => naming ? null : { name: "" })}><FolderPlus size={16} /></button>}</>}
     </div>}
     {folder && !why && <div className="flex flex-none items-center gap-2 p-1">
-      <input type="search" className={FIELD} value={words} aria-label={WORDS.findFolder} placeholder={WORDS.findFolder} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={({ target }) => find(target.value)} onKeyDown={(event) => {
+      <input type="search" autoFocus={!touch} className={FIELD} value={words} aria-label={WORDS.findFolder} placeholder={WORDS.findFolder} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={({ target }) => find(target.value)} onKeyDown={(event) => {
         if (composes(event.nativeEvent)) return;
         if (event.key === "Enter") event.preventDefault();
         if (event.key === "Escape" && words) { event.preventDefault(); event.stopPropagation(); find(""); }

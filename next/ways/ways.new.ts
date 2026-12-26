@@ -371,6 +371,26 @@ export const NEW_WAYS: Ways = {
     await until(async () => await folder.inputValue() === "~");
   } },
 
+  "whoever looks for a folder on a computer types at once, and Enter begins nothing": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/new");
+    const find = page.getByRole("searchbox", { name: "Filter folders" }), popup = page.getByRole("dialog", { name: /^New workspace/ });
+    await field(page, "Directory").fill("/home/me/shop");
+    await page.getByRole("button", { name: "Browse", exact: true }).click();
+    await until(() => active(find));
+    await see(page.getByRole("button", { name: "src", exact: true }));
+    await page.keyboard.type("nowhere");
+    await see(page.getByText("No folder here has “nowhere” in its name."));
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    equal(await find.inputValue(), "");
+    await see(popup);
+    await page.getByRole("button", { name: "Use this folder" }).click();
+    await gone(find);
+    equal(await field(page, "Directory").inputValue(), "/home/me/shop");
+    equal(pc.layouts.length, 0);
+  } },
+
   "an agent that is not there yet is added from the list of agents, and what was written waits": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");
@@ -378,6 +398,8 @@ export const NEW_WAYS: Ways = {
     await open("/next/new/checkout");
     const name = field(page, "Tab name (optional)");
     await see(name);
+    // what it is called without one
+    equal(await name.getAttribute("placeholder"), "Tab 4");
     await name.fill("refunds");
     const before = await agent(page).textContent();
     await tap(agent(page));
