@@ -13798,10 +13798,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await model.press("Enter");
     await until(() => pc.preferences["codexLaunchModel"] === "other-2");
     equal(await model.inputValue(), "other-2");
+    // but who takes back what they typed and leaves has chosen nothing
+    await model.fill("other-22");
+    await model.fill("other-2");
+    told({ codexLaunchModel: "other-4", codexLaunchEffort: "low" });
+    await until(async () => (await effort.textContent())?.trim() === "low");
+    equal(await model.inputValue(), "other-2");
+    await model.blur();
+    equal(await model.inputValue(), "other-4");
+    equal(pc.preferences["codexLaunchModel"], "other-4");
     // and what somebody gives up is that again
     await model.fill("never");
     await model.press("Escape");
-    equal(await model.inputValue(), "other-2");
+    equal(await model.inputValue(), "other-4");
   } },
 
   "a field for a model that somebody opens and leaves as it is saves nothing over what another device saved meanwhile": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
