@@ -145,8 +145,9 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
     if (!here) { stood.current = undefined; return again((n) => n + 1); }
     const mine = gone.mine ?? (ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS);
     if (mine) led.at = performance.now();
-    stood.current = { ...gone, key, next: beside === undefined ? "" : `${pc!.address}|${beside}`, mine };
-    go(HOME + next, true, !mine);
+    const on = stood.current = { ...gone, key, next: beside === undefined ? "" : `${pc!.address}|${beside}`, mine };
+    // where that has to wait, the one beside it may end too, and this be drawn and lead on from there first
+    go(HOME + next, true, !mine, () => stood.current === on);
   });
   useEffect(() => { if (here && !gone && pc) remember(LAST, path); });
   const FOLDED = "ovis:next-list-folded", [folded, setFolded] = useState(() => recall(FOLDED) === "1"), fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };

@@ -22,7 +22,7 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     get state() { return entries[at]!.state; },
     pushState(state: unknown, _title: string, url?: string | URL | null) {
       entries.splice(at + 1);
-      entries.push({ key: `k${entries.length}`, url: url ? new URL(String(url), entries[at]!.url).href : entries[at]!.url, state });
+      entries.push({ key: crypto.randomUUID(), url: url ? new URL(String(url), entries[at]!.url).href : entries[at]!.url, state });
       at = entries.length - 1;
     },
     replaceState(state: unknown, _title: string, url?: string | URL | null) {
@@ -127,15 +127,17 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     target.dispatchEvent(new FakePopState("popstate", { state: history.state }));
     expect(navigated).toBe(7);
 
-    // 7. Somebody is led on, and as the step is there on to another place, before the first one has had its turn: they stay there
+    // 7. After a step somebody is led on where that still holds, and goes on from there to what they pressed meanwhile
     mode = "slow";
-    entries.push({ key: "k11", url: "http://pc/next/pane/pay/chat", state: { from: "/next/" } }, { key: "k12", url: "http://pc/next/pane/pay/chat", state: { from: "/next/", over: 1 } });
-    at = entries.length - 1;
-    target.addEventListener("popstate", () => go("http://pc/next/pane/third/chat", true), { once: true });
-    go("http://pc/next/pane/other/chat", true);
-    at -= 1;
-    target.dispatchEvent(new FakePopState("popstate", { state: history.state }));
-    expect(location.pathname).toBe("/next/pane/third/chat");
+    for (const [still, from] of [[true, "other"], [false, "pay"]] as const) {
+      entries.push({ key: "k11", url: "http://pc/next/pane/pay/chat", state: { from: "/next/" } }, { key: "k12", url: "http://pc/next/pane/pay/chat", state: { from: "/next/", over: 1 } });
+      at = entries.length - 1;
+      go("http://pc/next/pane/other/chat", true, true, () => still);
+      go("http://pc/next/pane/third/chat");
+      at -= 1;
+      target.dispatchEvent(new FakePopState("popstate", { state: history.state }));
+      expect(entries.slice(-2).map(({ url }) => new URL(url).pathname)).toEqual([`/next/pane/${from}/chat`, "/next/pane/third/chat"]);
+    }
 
     // 8. A step that takes the browser longer than a second is waited for: what was pressed meanwhile comes after it, once
     entries.push({ key: "k11", url: "http://pc/next/pane/pay/chat", state: { from: "/next/" } }, { key: "k12", url: "http://pc/next/pane/pay/chat", state: { from: "/next/", over: 1 } });

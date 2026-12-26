@@ -44,8 +44,6 @@ let ending = false;
 let changed = (): void => {};
 /** The step that is on its way. */
 let step: object | undefined;
-/** Where somebody goes, which may wait for that step: the last one counts. */
-let goal: object | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** Synthetic popstate dispatched by `miss()` so the capture handler knows it is count #1. */
 let missed: Event | undefined;
@@ -143,8 +141,8 @@ let alone = false;
 /** When somebody was led on together with their keyboard, whose next keys may be meant for where they were. */
 export const led = { at: -Infinity };
 
-/** Goes to a screen; with `replace` it is another face of the same place. `byItself`: nobody asked for it. */
-export function go(href: string, replace = false, byItself = false): void {
+/** Goes to a screen; with `replace` it is another face of the same place. `byItself`: nobody asked for it. `still`: whether it is to go there yet once a step that is on its way has been waited for. */
+export function go(href: string, replace = false, byItself = false, still = (): boolean => true): void {
   const screen = screenAt(href), here = screenAt(location.href), set = isSet(), opens = areSettings(screen), { under, deep = 0 } = place();
   if ((leaving && !uncovering) || screen === here) return;
   if (set && !opens && !uncovering) {
@@ -156,9 +154,7 @@ export function go(href: string, replace = false, byItself = false): void {
   }
   // what lies over this screen goes first, and its places in the history with it
   if (!leaving && overlays()) uncover(overlays());
-  const mine = goal = {};
-  // the pane beside one that ended may end too while this waits: whoever was led on since is not led back to it
-  if (uncovering) return addEventListener("popstate", () => { if (goal === mine) go(href, replace, byItself); }, { once: true });
+  if (uncovering) return addEventListener("popstate", () => { if (still()) go(href, replace, byItself); }, { once: true });
   alone = byItself;
   if (opens && !set) { since = undefined; opener = document.activeElement; }
   const next = { from: here, ...opens && { under: set ? under : here, deep: set ? deep + 1 : 1, is: since?.is } };
