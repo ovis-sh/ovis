@@ -483,6 +483,16 @@ export const AGENT_WAYS: Ways = {
     await own.getByRole("textbox", { name: "Group name: Seen" }).fill("Watch");
     await page.keyboard.press("Tab");
     await listed("Watch", "Work", "Replies");
+    // what is half written stays, and so does the keyboard, where another window or device gives that one a name meanwhile
+    await replies.fill("Repl");
+    shares(pc, { agentGroupNames: ["Watch", "Work", "Answers"], agentGroupOf: { "local:pay": "Work", "local:export": "Work", "local:refund": "Answers" } });
+    const answered = own.getByRole("textbox", { name: "Group name: Answers" });
+    await see(answered);
+    equal(await answered.inputValue(), "Repl");
+    ok(await answered.evaluate((one) => one === document.activeElement));
+    await page.keyboard.type("ies");
+    await page.keyboard.press("Enter");
+    await listed("Watch", "Work", "Replies");
     // the list behind has them already, and the agents of a deleted one stand there with the others
     await stand(page, "Work: 결제 중복 막기, 내보내기 버튼", "Replies: 환불 단추 만들기", "No group: --retry 옵션, 재시도 테스트, 재고 세기, 첫 화면 문구");
     await own.getByRole("button", { name: "Remove group Work" }).focus();
