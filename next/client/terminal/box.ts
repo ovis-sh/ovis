@@ -176,8 +176,14 @@ export class TerminalBox {
   #touch: ReturnType<typeof attachTouch> | null = null;
   /** Two taps paste, as the paste button does. */
   pastes = (): void => {};
+  /** What was chosen for terminals larger than their screen, as this one follows it. */
+  #wide = settings.wide;
   /** Somebody at a PC wants the terminal at the size of this window. */
-  #sizes = settings.wide === "fit";
+  #sizes = this.#wide === "fit";
+  /** Ends what `#shares` began; null where herdr's own window shares nothing. */
+  #unshare: (() => void) | null = null;
+  /** That window has it now. */
+  #lent = false;
   /** When it was last taken back, until it is there at the size of this window. */
   #taken = -Infinity;
   #frame = 0;
@@ -218,8 +224,8 @@ export class TerminalBox {
     if (settings.wide !== "fit") this.view.fold(this.#shown.wraps);
     this.#room = this.#fits() ?? { columns: 80, rows: 24 };
     // herdr-core has no window of its own
-    const shares = settings.shares && !touch && !opened.keeps, before = left.get(opened.place);
-    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes), resized: () => this.view.resized() }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares && !isHere()) ? "always" : "alone", { hasAgent: () => opened.agent() !== null, hides: () => this.view.asks(), question: opened.question }, before?.at);
+    const shares = (): boolean => settings.shares && !touch && !opened.keeps, before = left.get(opened.place);
+    this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes), resized: () => this.view.resized() }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares() && !isHere()) ? "always" : "alone", { hasAgent: () => opened.agent() !== null, hides: () => this.view.asks(), question: opened.question }, before?.at);
 
     const behind = (lines: number): void => {
       this.#up = Math.ceil(lines / HERDR_MOUSE_SCROLL_LINES);
@@ -260,13 +266,26 @@ export class TerminalBox {
     };
     box.addEventListener("mousedown", pressed, true);
     const follow = subscribeSettings(() => {
+      const { wide } = settings, isOther = wide !== this.#wide, wasLent = this.#lent;
       this.#wanted = settings.size;
-      this.#sizes = settings.wide === "fit";
-      if (settings.wide !== "fit") this.view.fold(settings.wide !== "original");
+      // whatever else was chosen, the size somebody gave this one stays
+      if (isOther) {
+        this.#sizes = (this.#wide = wide) === "fit";
+        this.view.fold(wide === "wrap");
+        this.#show({ wraps: wide !== "original", asked: false });
+      }
       this.view.look({ font: settings.font, lineHeight: settings.lineHeight });
       this.#fit();
+      if (!shares()) {
+        this.#unshare?.();
+        this.#unshare = null;
+        this.#lent = false;
+      } else if (!this.#unshare) this.#shares(false);
+      if (this.#sizes && !this.#lent && (isOther || wasLent)) this.line.size(this.#room);
+      else if (isOther) this.line.alone();
     });
-    this.#off.push(follow, () => measured.delete(again), () => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => box.removeEventListener("mousedown", pressed, true));
+    this.#off.push(follow, () => this.#unshare?.(), () => measured.delete(again), () => boxes.disconnect(), () => themes.disconnect(), () => document.removeEventListener("visibilitychange", away), () => smallScreen.removeEventListener("change", turned), () => box.removeEventListener("mousedown", pressed, true));
+    const paste = (): void => this.pastes();
     if (touch) this.#touch = attachTouch(box, this.view, {
       size: () => this.#wanted,
       resize: (size, done) => { this.#wanted = size; this.#fit(); if (done) keepSize(size); },
@@ -282,9 +301,9 @@ export class TerminalBox {
         if (!settings.keyboardOnRequest && document.activeElement === this.view.field && !keyboardIsUp()) this.view.field.blur();
         return false;
       },
-      twice: settings.tapsPaste ? () => this.pastes() : null,
+      get twice() { return settings.tapsPaste ? paste : null; },
     });
-    else if (shares) this.#shares();
+    else if (shares()) this.#shares(!isHere());
     if (before) void this.#put(before.grid, before.whose, before.bytes);
   }
 
@@ -446,25 +465,26 @@ export class TerminalBox {
   }
   /**
    * While nobody is here or uses it, herdr's own window has the terminal at its size, where one is open. A key or a press
-   * here, or coming back, takes it again; and ten quiet seconds in the middle of something give nothing away.
+   * here, or coming back, takes it again; and ten quiet seconds in the middle of something give nothing away. `lent`: it has it already.
    */
-  #shares(): void {
+  #shares(lent: boolean): void {
     const over = new AbortController(), { signal } = over, place = this.box.closest("section")!;
-    let lent = !isHere(), timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    this.#lent = lent;
     const wait = (): void => {
       clearTimeout(timer);
-      if (!lent) timer = setTimeout(() => {
+      if (!this.#lent) timer = setTimeout(() => {
         if (isHere() && (settings.line || this.#shown.question !== null || this.#shown.above || this.view.marked())) return wait();
-        lent = true;
+        this.#lent = true;
         if (this.#sizes) this.line.alone();
       }, isHere() ? UNUSED_MS : LEFT_MS);
     };
     const used = (): void => {
-      if (lent && this.#sizes) {
+      if (this.#lent && this.#sizes) {
         if (this.#shown.foreign && !this.#shown.theirs) this.#taken = performance.now();
         this.line.size(this.#room);
       }
-      lent = false;
+      this.#lent = false;
       wait();
     };
     for (const type of ["input", "paste", "pointerdown"]) place.addEventListener(type, used, { capture: true, signal });
@@ -482,13 +502,14 @@ export class TerminalBox {
     window.addEventListener("blur", wait, { signal });
     window.addEventListener("focus", used, { signal });
     document.addEventListener("visibilitychange", () => isHere() ? used() : wait(), { signal });
-    this.#off.push(() => { over.abort(); clearTimeout(timer); });
+    this.#unshare = () => { over.abort(); clearTimeout(timer); };
     wait();
   }
   wrap(wraps: boolean): void {
     this.view.fold(wraps);
     this.#show({ wraps });
     keepWrap(wraps);
+    this.#wide = settings.wide;
   }
 
   // ── What becomes of it ──
