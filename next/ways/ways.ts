@@ -7591,9 +7591,9 @@ export const WAYS: Ways = {
     equal(await row("brave-valley").locator(".mark").count(), 1);
     await open("/next/pane/log");
     await see(page.locator(".pane-terminal"));
-    await open("/next/");
+    await page.locator("a.back").tap();
     await see(row("brave-valley"));
-    equal(await row("brave-valley").getAttribute("href"), "/next/pane/log");
+    equal(await row("brave-valley").getAttribute("href"), "/next/pane/log/terminal");
     equal(await row("brave-valley").locator(".mark").count(), 0);
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
@@ -7606,7 +7606,7 @@ export const WAYS: Ways = {
     equal(await row("brave-valley").count(), 1);
     await open("/next/pane/pay");
     await see(page.getByRole("heading", { name: "결제 중복 막기" }));
-    await open("/next/");
+    await page.locator("a.back").tap();
     await see(row("checkout-api").getByText("+2"));
     equal(await row("brave-valley").count(), 0);
     const working = row("checkout-api").getByRole("img", { name: "Working" });
@@ -10169,7 +10169,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   "a file that was open last stands behind the list of a phone as it was left": { async walk({ page, open }) {
     await open("/next/pane/pay/changes");
     await see(page.getByText("payments.ts").first());
-    await open("/next/");
+    await openList(page, open);
     await see(page.getByRole("dialog"));
     await see(page.getByText("payments.ts").first());
     equal(await page.getByText("This terminal is not open any more.").count(), 0);

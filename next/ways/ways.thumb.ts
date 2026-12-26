@@ -460,7 +460,7 @@ export const THUMB_WAYS: Ways = {
     ok(!await back());
     await until(() => path(page) === "/next/pane/pay/chat");
     // also where the list is the first place, before which there is no page of Ovis
-    await open("/next/");
+    await openList(page, open);
     await tap(page.locator(".agents").getByRole("link", { name: "결제 중복 막기" }));
     await until(async () => path(page).startsWith("/next/pane/pay") && await away(page));
     await ready(page);
