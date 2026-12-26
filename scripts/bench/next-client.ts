@@ -124,13 +124,13 @@ async function toldUntil(page: Page, text: string, tell: () => void): Promise<nu
   return at - began;
 }
 
-/** What is to be seen once a press has done its work: `text` within what `where` names, or no such thing any more. Nothing is still on its way in. With `to` the page goes there in place of the press, as a link does. */
-interface Done { where: string; text?: string; gone?: true; to?: string }
+/** What is to be seen once a press has done its work: `text` within what `where` names, or no such thing any more. Nothing is still on its way in. */
+interface Done { where: string; text?: string; gone?: true }
 /** From a press until the frame after the one that shows what came of it. */
-const pressed = (button: Locator, done: Done): Promise<number> => button.evaluate(async (button, { where, text = "", gone, to }) => {
+const pressed = (button: Locator, done: Done): Promise<number> => button.evaluate(async (button, { where, text = "", gone }) => {
   const isDone = (): boolean => { const all = [...document.querySelectorAll(where)].filter((one) => one.checkVisibility()); return gone ? all.length === 0 : all.some((one) => one.textContent?.includes(text) && one.getBoundingClientRect().left >= 0); }, began = performance.now();
-  if (to !== undefined) { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }
-  else if (button instanceof HTMLElement) button.click();
+  if (!(button instanceof HTMLElement)) throw new Error("what is to be pressed is no element of HTML");
+  button.click();
   for (let done = false; !done;) {
     done = isDone();
     if (performance.now() - began > 10_000) throw new Error(`${where} ${gone ? "stays" : `with "${text}" did not show`} at ${location.pathname}`);
@@ -363,20 +363,46 @@ async function terminal(scene: Scene): Promise<void> {
 
 /** What people do less often: they look for a word, stop an agent, take a picture along, look at what was changed, open a tab, and look at a web page. */
 async function rarer(scene: Scene): Promise<void> {
-  const { page, pc, cdp, surface } = scene, line = page.locator(".composer [role=combobox]").first(), body = page.locator("body");
+  const { page, pc, cdp, surface, input } = scene, line = page.locator(".composer [role=combobox]").first();
   await rested(cdp, pc);
   const back = async (): Promise<void> => {
     await goes(page, "/next/pane/pay");
     await line.waitFor();
     await rested(cdp, pc);
   };
-  await measure(scene, "the changed files are opened", () => pressed(body, { to: "/next/pane/pay/changes", where: "main", text: "payments.ts" }), { after: back });
+  const more = async (): Promise<void> => { await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click(); };
+  const choice = (name: string | RegExp): Locator => surface.name === "phone" ? page.getByRole("dialog", { name: "More" }).getByRole("button", { name }) : page.getByRole("menuitem", { name });
+  const changes = choice(/^Changed files/);
+  await measure(scene, "the changed files are opened", () => pressed(changes, { where: surface.name === "phone" ? "main" : "[data-box]", text: "payments.ts" }), { before: async () => {
+    await more();
+    await changes.waitFor();
+    await rested(cdp, pc);
+  }, after: async () => {
+    if (surface.name === "phone") return await back();
+    await page.locator("[data-box]").getByRole("button", { name: "Close", exact: true }).click();
+    await page.locator("[data-box]").waitFor({ state: "detached" });
+    await rested(cdp, pc);
+  } });
   const files = page.locator(".composer input[type=file]"), picture = Buffer.from(await page.evaluate(() => {
     const canvas = Object.assign(document.createElement("canvas"), { width: 3_000, height: 2_000 }), context = canvas.getContext("2d")!;
     for (let at = 0; at < 300; at++) { context.fillStyle = `hsl(${at * 7} 60% 50%)`; context.fillRect(at * 10, (at * 37) % 1_500, 400, 400); }
     return canvas.toDataURL("image/jpeg").split(",")[1]!;
   }), "base64");
-  await measure(scene, "message box: a picture", (round) => toldUntil(page, `shot-${round}.jpg`, () => { files.setInputFiles({ name: `shot-${round}.jpg`, mimeType: "image/jpeg", buffer: picture }).catch((error: unknown) => console.error(error)); }), { after: async () => {
+  await measure(scene, "message box: a picture", async (round) => {
+    // its name stands there while it is read or could not be, and the small picture of it only once it is drawn
+    const drawn = await page.evaluateHandle(() => ({ at: (async () => {
+      const began = performance.now();
+      while (![...document.querySelectorAll<HTMLImageElement>(".composer li img")].some((one) => one.complete && one.naturalWidth > 0)) {
+        if (performance.now() - began > 10_000) throw new Error("the picture did not come into the box");
+        await new Promise((next) => requestAnimationFrame(next));
+      }
+      return performance.timeOrigin + performance.now();
+    })() })), began = clock();
+    await files.setInputFiles({ name: `shot-${round}.jpg`, mimeType: "image/jpeg", buffer: picture });
+    const at = await drawn.evaluate(({ at }) => at);
+    await drawn.dispose();
+    return at - began;
+  }, { after: async () => {
     await page.getByRole("button", { name: /^Remove shot-/ }).click();
     await rested(cdp, pc);
   } });
@@ -394,11 +420,15 @@ async function rarer(scene: Scene): Promise<void> {
     pc.gone(`pane:${made}`, `tab:${made}-tab`);
     await rested(cdp, pc);
   } });
-  await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
-  await (surface.name === "phone" ? page.getByRole("dialog", { name: "More" }).getByRole("button", { name: "Search conversation" }) : page.getByRole("menuitem", { name: "Search conversation" })).click();
+  await more();
+  await choice("Search conversation").click();
   const field = page.getByRole("combobox", { name: "Search conversation" });
   await field.waitFor();
-  await measure(scene, "chat: a word is looked for", (round) => toldUntil(page, `pay ${round * 2}: look`, () => { field.fill(`pay ${round * 2}: look`).catch((error: unknown) => console.error(error)); }), { after: async () => {
+  await measure(scene, "chat: a word is looked for", (round) => {
+    // what somebody wrote, and each has a number that is even
+    const words = `pay ${(round * 2) % input.entries}: look`;
+    return toldUntil(page, words, () => { field.fill(words).catch((error: unknown) => console.error(error)); });
+  }, { after: async () => {
     await field.fill("");
     await page.locator("#finds [role=option]").first().waitFor({ state: "detached" });
     await rested(cdp, pc);
