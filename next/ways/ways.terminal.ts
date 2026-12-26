@@ -3133,7 +3133,8 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.down();
     terminal.redraw();
     await shows(page, "here");
-    // however long the finger rests there
+    // however long the finger rests there, and whatever a second one does
+    await page.evaluate(() => { for (const kind of ["pointerdown", "pointerup"]) document.body.dispatchEvent(new PointerEvent(kind, { bubbles: true, pointerId: 9, pointerType: "touch" })); });
     await Bun.sleep(3_300);
     await page.mouse.up();
     await see(search);
@@ -3142,6 +3143,25 @@ export const TERMINAL_WAYS: Ways = {
     await gone(search);
     await tap(more);
     await see(page.getByRole("button", { name: "Original width" }));
+    // what is held there goes with the menu
+    const menu = page.getByRole("dialog", { name: "More" }), holds = async (folder: string): Promise<void> => {
+      await menu.getByRole("button", { name: "Find in terminal" }).hover();
+      await page.mouse.down();
+      pc.change("pay", { folder });
+      await Bun.sleep(400);
+      equal(await menu.getByText(folder).count(), 0);
+    };
+    await holds("/home/me/one");
+    await page.goBack();
+    await gone(menu);
+    await more.press("Enter");
+    await see(menu.getByText("/home/me/one"));
+    await page.mouse.up();
+    // and as the page is hidden
+    await holds("/home/me/two");
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await see(menu.getByText("/home/me/two"));
+    await page.mouse.up();
   } },
   "Claude's record and pause signs draw with text presentation while copy and find stay plain": { async walk({ page, pcs, open }) {
     const terminal = pcs.get("mini")!.terminal("flag");
