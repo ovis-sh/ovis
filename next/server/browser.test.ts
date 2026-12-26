@@ -201,7 +201,7 @@ it("lets a device that only watches hear of the page, with no picture of it, and
     says({ type: "take" });
     says({ type: "size", ...room(100) });
     says({ type: "open", url: "https://example.com/" });
-    await is({ held: true, page: { ...PAGE, taken: true, shape: "pointer", dialog: { id: "7", kind: "alert", from: "example.com", says: "Your balance is 30" } }, picture: picture() });
+    await is({ held: true, page: { ...PAGE, taken: true, shape: "pointer", dialog: { id: "7", kind: "alert", from: "example.com", says: "Your balance is 30" }, pick: { id: "8", kind: "list", x: 0, y: 0, width: 0.1, height: 0.1, value: "0", options: [{ label: "Main account" }] } }, picture: picture() });
     // the last picture is still of where the person was
     await is({ held: false, page: { ...PAGE, pictured: "https://example.com/of-the-person" } });
     const { url: _, title: __, ...rest } = PAGE;

@@ -32,7 +32,7 @@ export function fakePage(url: string, sent: (line: string) => void, given: Parti
     view: async (next) => { view = next; sent(next === null ? "view its own" : `view ${next.width}x${next.height}@${next.sharpness}`); },
     input: async (calls) => { for (const line of inputLines(calls)) sent(line); },
     go: async (to) => sent(typeof to === "string" ? to : `go ${to.url}`), navigate: async (to) => sent(`navigate ${to}`), look: async () => undefined,
-    evaluate: async () => ({ url, title: "App", text: "", cut: false, elements: [] }), screenshot: async () => ({ data: "", ...size() }), close: () => sent("closed"),
+    evaluate: async () => ({ url, title: "App", text: "", cut: false, elements: [] }), screenshot: async () => ({ data: "", ...size() }), opened: async () => null, close: () => sent("closed"),
     windows: () => [], front: () => page, dialog: () => undefined, answer: async () => false,
     ...given,
   };

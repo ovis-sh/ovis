@@ -4,6 +4,8 @@ import type { Page } from "./browser-line.ts";
 import { t } from "./browser-words.ts";
 
 type Dialog = NonNullable<Page["dialog"]>;
+/** Gives what stands over the page the keyboard, if the page had that: somebody who writes elsewhere stays there. Whether it has it. */
+export type Takes = (one: HTMLElement) => boolean;
 
 const BUTTON = "flex h-8 items-center rounded-md px-3.5 text-xs font-semibold disabled:opacity-50";
 
@@ -11,13 +13,9 @@ const BUTTON = "flex h-8 items-center rounded-md px-3.5 text-xs font-semibold di
  * A dialog that the page has open: its words, and whose they are. It lies over the page alone, which stands still behind it.
  * `answers` is null for whoever does not have the page: they read what it asks.
  */
-export function PageDialog({ dialog: { kind, from, says, value = "" }, answers, lost }: { dialog: Dialog; answers: ((accept: boolean, text?: string) => void) | null; lost: boolean }) {
+export function PageDialog({ dialog: { kind, from, says, value = "" }, answers, takes, lost }: { dialog: Dialog; answers: ((accept: boolean, text?: string) => void) | null; takes: Takes; lost: boolean }) {
   const id = useId(), over = useRef<HTMLDivElement>(null), [text, setText] = useState(value), asks = kind === "prompt", leaves = kind === "leave", site = from || t.thisPage;
-  // the keyboard was the page's, and is its dialog's now: somebody who writes elsewhere stays there
-  useLayoutEffect(() => {
-    const has = document.activeElement;
-    if (answers && (has === document.body || over.current!.parentElement!.contains(has))) over.current!.querySelector<HTMLElement>("input, [type=submit]")!.focus();
-  }, [answers === null]);
+  useLayoutEffect(() => { if (answers) takes(over.current!.querySelector<HTMLElement>("input, [type=submit]")!); }, [answers === null]);
   const button = (label: string, look: string, does?: () => void) => <button type={does ? "button" : "submit"} disabled={lost} className={`${BUTTON} ${look}`} onClick={does}>{label}</button>;
   return <div ref={over} className="absolute inset-0 flex items-start justify-center overflow-hidden bg-scrim/40 p-4" onKeyDown={(event) => {
     event.stopPropagation();

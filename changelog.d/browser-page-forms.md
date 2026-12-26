@@ -4,3 +4,6 @@
   words and under the name of its site, and whoever has the page answers it. An agent hears of it with the
   call that it opened on, and answers with `browser.answer_dialog`. Before this, such a page stood still for
   good, and what an agent did there failed after half a minute.
+- In a web page that you have in the browser of a PC, a list opens where its field is, and so do a date, a
+  time and a colour. You choose with the mouse or with the keys, and the page goes on as if it had shown them
+  itself. Before this, nothing showed when one was pressed.

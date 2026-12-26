@@ -32,6 +32,8 @@ import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { CONTROL_VIEWPORT, type ControlFrame, type PageDialog } from "../../../../packages/protocol/browser-control.ts";
 import { DialogOpen, dialogOf, Dialogs } from "./page-dialogs.ts";
+import { openField, type OpenField } from "./page-fields.ts";
+import { Frames } from "./page-frames.ts";
 
 /** A message of the DevTools Protocol that answers nothing: an event of the browser, or with `sessionId` of a session. */
 export interface CdpEvent { readonly method: string; readonly params: Record<string, unknown>; readonly sessionId?: string }
@@ -92,6 +94,8 @@ export interface PageWindow {
   evaluate(script: string): Promise<unknown>;
   /** the viewport as a PNG of one pixel to each of its CSS pixels, base64, and its size in it */
   screenshot(): Promise<{ readonly data: string; readonly width: number; readonly height: number }>;
+  /** the field there whose list or picker has just opened, which no picture shows and which is closed again: whoever opened it chooses elsewhere */
+  opened(): Promise<OpenField | null>;
   close(): void;
 }
 
@@ -574,8 +578,8 @@ interface Hears extends Pick<PageEvents, "onFrame" | "onChange"> {
 
 /** Lets a page that came run, in front and in the size `first`, and does there what is asked. It tells what it looks like and where it is for as long as it stands in front. */
 function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first: PageView, mac: boolean, { onFrame, onChange, onAsk, onClose }: Hears): Driven {
-  const { dialogs } = common;
-  const offs: (() => void)[] = [];
+  const { dialogs } = common, frames = new Frames(pipe, targetId, sessionId);
+  const offs: (() => void)[] = [() => frames.ends()];
   const call = (method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> => pipe.call(method, params, sessionId);
   /** a call whose answer nobody waits for */
   const ask = (method: string, params?: Record<string, unknown>): void => { void call(method, params).catch(() => undefined); };
@@ -918,6 +922,7 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
       return (answer["result"] as { value?: unknown }).value;
     },
     screenshot: () => seen({ format: "png" }),
+    opened: () => said(() => openField(frames, view)),
     close: onClose,
   };
 }

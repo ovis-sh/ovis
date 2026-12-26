@@ -51,6 +51,9 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * As Chrome does, `dialog confirm Really?` is not answered before that dialog is closed, nor is anything else that was asked
  * meanwhile of its page or of a window of that, but where it has been. Another address closes it. A page whose address says
  * `unsaved` asks whether it may be left. What had to wait is written down as `held`.
+ * The script `frame ads session-1` puts a frame `ads` of another site into what that session is on, with a session of its own, and
+ * `leaves ads` takes it away. `open` and a list as JSON says what the scripts of another world find open, one after the other,
+ * and which frame each finds that is none: they are asked in one named by its frame.
  * As Chrome does, too: a page whose address says `slow` stays on its way until it is stopped, and does not say meanwhile where
  * it is scrolled to. A wheel of 404 pixels and a size as wide get no answer, as some that is under way as another page
  * comes, nor does one that is sent to the address `404`, as by a server that says nothing. A picture
@@ -143,6 +146,9 @@ const ends = (page) => {
   send({ method: "Target.targetDestroyed", params: { targetId: page.targetId } });
   if (dialogs.delete(page)) goOn();
 };
+/** by frame, the session on it and the one that told of it */
+const frames = new Map();
+let finds = [];
 let made = 0;
 let buffer = "";
 /** the dialogs that are open, by page, and all that waits for one of them */
@@ -233,6 +239,24 @@ input.on("data", (chunk) => {
     if (method === "Runtime.evaluate" && params.expression.startsWith("[location")) { send({ id, result: { result: { value: [url, page.title] } } }); continue; }
     // what a script does that closes its window is not answered any more
     if (method === "Runtime.evaluate" && params.expression === "end") { ends(page); continue; }
+    if (method === "Page.createIsolatedWorld") { send({ id, result: { executionContextId: params.frameId } }); continue; }
+    if (method === "DOM.describeNode") { send({ id, result: { node: { frameId: params.objectId } } }); continue; }
+    if (params?.contextId) {
+      const { expression } = params, found = /^\(\(\) => \{\s+const OPEN/.test(expression) ? finds.shift() : undefined;
+      if (found?.frame) page.at = found.frame;
+      send({ id, result: { result: expression === "ovis.frame" ? { objectId: page.at } : { value: found ?? null } } });
+      continue;
+    }
+    if (method === "Runtime.evaluate" && params.expression.startsWith("open")) finds = JSON.parse(params.expression.slice("open".length));
+    if (method === "Runtime.evaluate" && params.expression.startsWith("frame")) {
+      const [, frame, under] = params.expression.split(" "), sessionId = attach(page);
+      frames.set(frame, { sessionId, under });
+      send({ method: "Target.attachedToTarget", params: { sessionId, targetInfo: { targetId: frame, type: "iframe", url: "https://ads.example/", attached: true }, waitingForDebugger: false }, sessionId: under });
+    }
+    if (method === "Runtime.evaluate" && params.expression.startsWith("leaves")) {
+      const { sessionId, under } = frames.get(params.expression.split(" ")[1]);
+      send({ method: "Target.detachedFromTarget", params: { sessionId }, sessionId: under });
+    }
     if (method === "Runtime.evaluate" && params.expression.startsWith("window")) {
       const kind = params.expression.split(" ")[1];
       if (kind === "left") say(page, "Page.frameRequestedNavigation", { frameId: page.targetId, disposition: "newTab", url: "https://example.com/left" });
@@ -626,7 +650,7 @@ it.skipIf(process.platform === "win32")("shows a window that the page opens in f
   await until(() => drawn(frames.at(-1)!) === "session-2");
   // it stands still until its last word, and with it the page that opened it: it was asked nothing whose answer is waited for
   const calls = heard().filter((line) => line.endsWith(" @session-2")).map((line) => line.split(" ")[0]);
-  expect(calls.slice(0, 5)).toEqual(["Page.enable", "Emulation.setFocusEmulationEnabled", "Emulation.setDeviceMetricsOverride", "Page.startScreencast", "Runtime.runIfWaitingForDebugger"]);
+  expect(calls.slice(0, 6)).toEqual(["Target.setAutoAttach", "Page.enable", "Emulation.setFocusEmulationEnabled", "Emulation.setDeviceMetricsOverride", "Page.startScreencast", "Runtime.runIfWaitingForDebugger"]);
   expect(asked("Emulation.setDeviceMetricsOverride", "session-2").map(({ method, params }) => ({ method, params }))).toEqual([metrics(700, 500, 2)]);
   // the page behind goes on and is not shown; its pictures are not acknowledged either, for which Chrome draws three more at most
   const acknowledged = asked("Page.screencastFrameAck").length;
@@ -777,6 +801,42 @@ it.skipIf(process.platform === "win32")("takes a page and its windows to wait fo
   await until(() => page.dialog() !== undefined);
   page.close();
   other.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("tells of the field whose list is open and closes that, and gives the field what is chosen, wherever the frame runs that it stands in", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+  const page = await browser.openPage(EVENTS), list = { x: 160, y: 100, width: 320, height: 50, kind: "list", value: "0", options: [{ label: "one" }, { label: "two" }] };
+  /** what the scripts of the other world find then, and what is told of it; and where they chose, by the session and the frame */
+  const opened = async (...finds: object[]) => { await page.evaluate(`open ${JSON.stringify(finds)}`); return page.opened(); };
+  const chose = (session: string): unknown[] => asked("Runtime.evaluate", session).filter(({ params }) => String(params["expression"]).includes(`value = "1"`)).map(({ params }) => params["contextId"]);
+  expect(await opened()).toBeNull();
+  const own = await opened(list);
+  expect(own!.pick).toEqual({ ...list, kind: "list", x: 0.125, y: 0.125, width: 0.25, height: 0.0625 });
+  // the page is told of no key that comes up, as what was open had the keyboard
+  expect(asked("Input.").map(({ params }) => [params["type"], params["key"]])).toEqual([["rawKeyDown", "Escape"]]);
+  await own!.choose("1");
+  expect(chose("session-1")).toEqual(["page-1"]);
+
+  // one of another site, and in that another one: each is asked where it runs, and one of the same site where the page is
+  await page.evaluate("frame ads session-1");
+  await page.evaluate("frame deep session-2");
+  await until(() => asked("Target.setAutoAttach", "session-3").length === 1);
+  const within = await opened({ frame: "ads", x: 100, y: 200 }, { frame: "deep", x: 60, y: 100 }, list);
+  expect(within!.pick).toMatchObject({ x: 0.25, y: 0.5, width: 0.25 });
+  await within!.choose("1");
+  expect([chose("session-2"), chose("session-3"), asked("Input.").length]).toEqual([[], ["deep"], 2]);
+  // they are the page's own by now
+  await page.evaluate("leaves ads");
+  const near = await opened({ frame: "ads", x: 0, y: 0 }, { frame: "deep", x: 0, y: 0 }, { ...list, x: -160, y: 775 });
+  await near!.choose("1");
+  expect([chose("session-1"), chose("session-3")]).toEqual([["page-1", "deep"], ["deep"]]);
+  // as much of it as is seen
+  expect(near!.pick).toMatchObject({ x: 0, y: 0.96875, width: 0.125, height: 0.03125 });
+
+  void came(page.evaluate("dialog alert Hello"));
+  await until(() => page.dialog() !== undefined);
+  expect(await came(page.opened())).toBe("a dialog is open");
+  page.close();
   await gone();
 }));
 

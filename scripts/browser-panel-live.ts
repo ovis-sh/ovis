@@ -378,6 +378,57 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await button(page, "넘겨받기").waitFor();
     await driver.navigate(at("/"));
   });
+  await check("what a list, a date and a colour open stands over their place in the page, and it gets what the person chooses there, by keys and by the mouse", async () => {
+    await driver.navigate(form.url);
+    await button(page, "넘겨받기").click();
+    await page.getByText("내가 쓰고 있어요").waitFor();
+    await until("a picture of its size", () => sharp(page));
+    const list = page.getByRole("listbox", { name: "고르기" }), option = (name: string): Locator => list.getByRole("option", { name, exact: true }), field = page.locator("input[aria-label=고르기]"), before = form.said.length;
+    const says = async (...all: string[]): Promise<void> => { await until(all.join(), () => form.said.length >= before + all.length).catch(() => undefined); assert.deepEqual(form.said.slice(before), all); };
+    const from = performance.now();
+    await page.mouse.click(...await on(page, 100, 330));
+    await list.waitFor();
+    const took = Math.round(performance.now() - from), [left, top] = await on(page, 20, 350), box = (await list.boundingBox())!;
+    assert.ok(Math.abs(box.x - left) < 2 && Math.abs(box.y - top) < 2, `right under its field: ${JSON.stringify([box, left, top])}`);
+    assert.deepEqual(await list.getByRole("option").allTextContents(), ["받을 곳", "서울", "인천", "수원", "대전", "부산", "제주"]);
+    for (const key of ["ArrowDown", "ArrowDown"]) await page.keyboard.press(key);
+    await saveEvidence(page, evidence, "live-list.png");
+    await page.keyboard.press("Enter");
+    await says("where 인천");
+    await list.waitFor({ state: "detached" });
+    // the keyboard is the page's again, whose field has it still
+    await page.keyboard.press("Space");
+    await option("인천").and(page.locator("[aria-selected=true]")).waitFor();
+    // one that cannot be had stays where it is
+    await option("제주").click({ force: true });
+    await option("부산").click();
+    await says("where 인천", "where 부산");
+    await page.mouse.click(...await on(page, 100, 330));
+    await list.waitFor();
+    await page.keyboard.press("Escape");
+    await list.waitFor({ state: "detached" });
+    // its sign alone opens the calendar of a date, as in any browser
+    await page.mouse.click(...await on(page, 320, 380));
+    await field.waitFor();
+    assert.deepEqual(await field.evaluate((one) => { const { type, value, min } = one as unknown as Record<"type" | "value" | "min", string>; return [type, value, min]; }), ["date", "2026-12-27", "2026-12-01"]);
+    await saveEvidence(page, evidence, "live-date.png");
+    await field.fill("2026-12-31");
+    await page.keyboard.press("Enter");
+    await field.waitFor({ state: "detached" });
+    await page.mouse.click(...await on(page, 100, 430));
+    await field.fill("#2f6f4e");
+    await page.mouse.click(...await on(page, 100, 90));
+    await field.waitFor({ state: "detached" });
+    await page.mouse.click(...await on(page, 100, 480));
+    await option("오후").click();
+    await says("where 인천", "where 부산", "day 2026-12-31", "tint #2f6f4e", "beside 오후");
+    await until("it shows them", () => sharp(page));
+    await saveEvidence(page, evidence, "live-chosen.png");
+    await button(page, "돌려주기").click();
+    await button(page, "넘겨받기").waitFor();
+    await driver.navigate(at("/"));
+    return `the list was there ${took} ms after the press`;
+  });
   await check("the person opens a site themselves, goes back and on, and it ends with its box", async () => {
     await page.goto(screenOf(other));
     await page.getByText("아직 열린 페이지가 없어요").waitFor();

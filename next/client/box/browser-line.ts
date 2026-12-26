@@ -8,7 +8,7 @@ export type Page = NonNullable<Said<"page">["page"]>;
 export type Room = Omit<Extract<BrowserInput, { type: "size" }>, "type">;
 /** What a person does with the page as a whole. */
 export type Act = "take" | "give" | "close" | "back" | "forward" | "reload";
-export type Ask = { type: Act } | Extract<BrowserInput, { type: "open" | "close_window" | "answer" }>;
+export type Ask = { type: Act } | Extract<BrowserInput, { type: "open" | "close_window" | "answer" | "pick" }>;
 
 /** What a person is shown of the page beside a pane, and of the connection. */
 export interface Shown {

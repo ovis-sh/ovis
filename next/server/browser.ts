@@ -270,7 +270,7 @@ export class Browsers {
   #tell(viewer: Viewer, again = false): void {
     const { wire, uses, waits } = viewer, beside = this.pages.of(viewer.pane), picture = beside?.picture;
     if (!wire) return;
-    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, blank: undefined, dialog: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined } });
+    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, blank: undefined, dialog: undefined, pick: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined } });
     const told = JSON.stringify({ type: "page", uses, page } satisfies BrowserWord);
     if (again || told !== viewer.told) wire.send(told);
     viewer.told = told;
