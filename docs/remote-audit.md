@@ -95,4 +95,4 @@ variables, tokens, or any request field outside the target list above.
   the frame dispatcher (`apps/host/core/socket.ts`) calls it after each frame's handler. Those of the new screens are
   heard in `apps/host/routes/next-routes.ts`.
 - **MCP and SDK:** `createHttpTransport({ client })` sends `x-ovis-client` and `x-ovis-tool`. `ovis mcp` sets them from
-  the MCP client's `initialize` and each `tools/call`.
+  the MCP client's `initialize` and each `tools/call`. A client without a name the log can hold is sent as `sdk`.

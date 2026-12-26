@@ -269,6 +269,7 @@ export class AgentDetector {
   readonly #timeoutMs: number;
   readonly #kept = new Map<string, Kept>();
   readonly #running = new Map<string, Promise<Kept>>();
+  readonly #found = new Map<string, AgentInstallState>();
   #active = 0;
   readonly #waiting: (() => void)[] = [];
   readonly #lifetime = new AbortController();
@@ -378,12 +379,23 @@ export class AgentDetector {
    * Where another program has the binary's name (detect.unreliable_on), nothing is looked up or run;
    * while a program it needs (detect.needs) is missing, it is not installed and nothing is run either.
    */
-  async state(entry: AgentCatalogEntry, platform: CatalogPlatform | null, checkProfile = true): Promise<AgentInstallState> {
-    return (await this.probe(entry, platform, checkProfile)).state;
+  async state(entry: AgentCatalogEntry, platform: CatalogPlatform | null): Promise<AgentInstallState> {
+    return (await this.probe(entry, platform)).state;
+  }
+
+  /** What the last look at the agent found, null before the first: nothing is looked up or run for it. */
+  found(entry: AgentCatalogEntry): AgentInstallState | null {
+    return this.#found.get(entry.id) ?? null;
   }
 
   /** Keep the executable and its version together for launches; only the public state goes to the browser. */
   async probe(entry: AgentCatalogEntry, platform: CatalogPlatform | null, checkProfile = true): Promise<{ state: AgentInstallState; executable: string | null; reportedVersion: string | null }> {
+    const result = await this.#look(entry, platform, checkProfile);
+    this.#found.set(entry.id, result.state);
+    return result;
+  }
+
+  async #look(entry: AgentCatalogEntry, platform: CatalogPlatform | null, checkProfile: boolean): Promise<{ state: AgentInstallState; executable: string | null; reportedVersion: string | null }> {
     const missing: AgentInstallState = { installed: false, binary: null, on_path: null, version: null, version_error: null, meets_min_version: null };
     if (platform !== null && entry.detect.unreliable_on?.[platform] !== undefined) {
       return { state: { ...missing, installed: null }, executable: null, reportedVersion: null };

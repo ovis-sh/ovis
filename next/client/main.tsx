@@ -146,7 +146,8 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
     const mine = gone.mine ?? (ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS);
     if (mine) led.at = performance.now();
     stood.current = { ...gone, key, next: beside === undefined ? "" : `${pc!.address}|${beside}`, mine };
-    go(HOME + next, true, !mine);
+    // where that has to wait it leads on only from here: somebody may have pressed a link before
+    go(HOME + next, true, !mine, () => drawn() === HOME + path);
   });
   useEffect(() => { if (here && !gone && pc) remember(LAST, path); });
   const FOLDED = "ovis:next-list-folded", [folded, setFolded] = useState(() => recall(FOLDED) === "1"), fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };
@@ -222,10 +223,15 @@ function Over({ open, under, onClose, children }: { open: boolean; /** The setti
 function followKeyboard(): void {
   const view = window.visualViewport;
   if (!view) return;
+  let free = view.height;
   const fit = (): void => {
     if (view.scale > 1.01) return;
     document.documentElement.style.setProperty("--height", `${view.height}px`);
     if (view.offsetTop > 0) window.scrollTo(0, 0);
+    // that takes a field far down out of sight again, which the browser had just moved above the keyboard
+    const field = document.activeElement;
+    if (view.height < free && field?.matches("input, textarea:not(.xterm-helper-textarea)")) field.scrollIntoView({ block: "nearest" });
+    free = view.height;
   };
   view.addEventListener("resize", fit);
   view.addEventListener("scroll", fit);

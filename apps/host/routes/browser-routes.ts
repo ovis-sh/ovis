@@ -25,31 +25,41 @@ const fail = (code: string, message: string, status: number): Response => jsonRe
 const OPEN_FIELDS = new Set(["machine_id", "pane_id", "url", "profile", "placement"]);
 
 /**
- * Whether a request may be the person's side of a control (input, hand-back), never one that carries the agent's key:
- * an Ovis window's (its page's Origin, which admission checked), one through the relay, or one a paired device signs
- * with its own credential and names no SDK caller, as another Ovis that added this PC by its address passes on its
+ * Whether a request may be the person's side of a control (input, hand-back), never one that carries the agent's key or
+ * names an SDK caller: an Ovis window's (its page's Origin, which admission checked), one through the relay, or one a
+ * paired device signs with its own credential, as another Ovis that added this PC by its address passes on its
  * window's input (apps/host/services/machines/pc-browser-panels.ts). A program that forges one is not told apart.
  * `device: false`: the Ovis that passes the input on asks the window or the relay of its own callers, never a device
  * credential alone.
  */
 export function personCaller({ request, ctx, pairedDevice }: Pick<RouteRequest, "request" | "ctx" | "pairedDevice">, { device = true } = {}): boolean {
   const { headers } = request;
-  if (headers.has(KEY_HEADER)) return false;
+  if (headers.has(KEY_HEADER) || fromSdkCaller(headers)) return false;
   if (ctx.peer.kind === "relay" || headers.has("origin")) return true;
-  return device && pairedDevice !== null && deviceAuthorizationValue(request) !== undefined && !fromSdkCaller(headers);
+  return device && pairedDevice !== null && deviceAuthorizationValue(request) !== undefined;
 }
+
+/** Whether a request comes from this PC itself, where its agents run (B1's test for a page of this PC's loopback). */
+const fromHere = ({ ctx, loopback, forwarded }: RouteRequest): boolean => loopback && !forwarded && ctx.peer.kind !== "relay";
+
+/**
+ * Whether a request may be an agent's, which is told nothing of a page a person holds and does not close it under them:
+ * one that names an SDK caller, or one from this PC that no window sent. A window's read carries no Origin, but the
+ * app's client numbers each of its requests (apps/web/src/lib/api-request-id.ts).
+ */
+const agentCaller = (route: RouteRequest): boolean =>
+  fromSdkCaller(route.request.headers) || (fromHere(route) && !personCaller(route) && !route.request.headers.has("x-request-id"));
 
 /**
  * `<id>/control[/act|/input|/hand-back]`: an agent's control of the panel's page. Starting and acting need no one's
  * approval: the agent names its pane on this PC, and each action carries the key the start returned.
  */
 async function control(route: RouteRequest, controls: BrowserControls, id: string, rest: readonly string[]): Promise<Response> {
-  const { request, url, ctx, loopback, forwarded, permissions } = route;
+  const { request, url, permissions } = route;
   const { method } = request;
   const key = request.headers.get(KEY_HEADER) ?? "";
-  const relay = ctx.peer.kind === "relay";
-  // the agent's side: agents run on this PC, so only a caller here (B1's test for a page of this PC's loopback)
-  const agentHere = (): void => { if (!loopback || forwarded || relay) throw new BrowserPanelRefused("browser_control_elsewhere"); };
+  // the agent's side: agents run on this PC, so only a caller here
+  const agentHere = (): void => { if (!fromHere(route)) throw new BrowserPanelRefused("browser_control_elsewhere"); };
   const person = (): void => { if (!personCaller(route)) throw new BrowserPanelRefused("browser_control_person_only"); };
   const body = async (): Promise<Record<string, unknown> | null> => {
     const value: unknown = await request.json().catch(() => null);
@@ -61,7 +71,7 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
       const after = url.searchParams.get("after");
       const seq = after === null ? undefined : Number(after);
       if (seq !== undefined && !Number.isSafeInteger(seq)) return fail("invalid_query", "after is a whole number", 400);
-      const state = await controls.state(id, seq, request.signal);
+      const state = await controls.state(id, seq, request.signal, agentCaller(route));
       // a device that only watches sees who holds the page and what was done, never the page
       const framed = url.searchParams.get("frame") !== "0" && !permissions.readOnly;
       return jsonResponse((framed ? state : { ...state, frame: null }) satisfies ControlState, 200, NO_STORE);
@@ -134,6 +144,7 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
   setRequestRoute(`${BROWSER_PANELS_PATH}/:id`);
   if (method === "GET") return jsonResponse({ panel: panels.get(id) } satisfies BrowserPanelOpened, 200, NO_STORE);
   if (method !== "DELETE") return fail("method_not_allowed", "Use GET or DELETE", 405);
+  if (controls?.heldByPerson(id) === true && agentCaller(route)) throw new BrowserPanelRefused("browser_control_paused");
   const closed = panels.close(id, url.searchParams.get("tab_id") ?? undefined);
   // the tab that let go may be the one its agent drives from, and a panel no tab holds has no page to drive
   controls?.observe();

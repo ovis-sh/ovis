@@ -112,7 +112,7 @@ async function oldLines(page: Page, pc: ScriptedPc) {
   return { all, now, print, draw, taken };
 }
 /** A phone's keyboard takes the lower part of what shows. */
-const keyboard = (page: Page, up: boolean): Promise<void> => page.evaluate((up) => {
+export const keyboard = (page: Page, up: boolean): Promise<void> => page.evaluate((up) => {
   Object.defineProperty(visualViewport, "height", { configurable: true, get: () => innerHeight - (up ? 300 : 0) });
   visualViewport!.dispatchEvent(new Event("resize"));
 }, up);
@@ -1550,15 +1550,15 @@ export const TERMINAL_WAYS: Ways = {
     await choose("Fit to screen");
     await last(size);
     // herdr's own window shares it from now on, and not any more
-    const shares = other.getByRole("switch", { name: "Use alongside herdr's own window" });
-    await shares.click();
+    const shares = (name: "Separate" | "Use alongside"): Promise<void> => other.getByRole("radiogroup", { name: "herdr window" }).getByRole("radio", { name }).click();
+    await shares("Use alongside");
     await leaves(true);
     await last("alone");
     await leaves(false);
     await last(size);
     await leaves(true);
     await last("alone");
-    await shares.click();
+    await shares("Separate");
     await last(size);
     const asked = terminal.sizes.length;
     await leaves(false);
@@ -1566,7 +1566,7 @@ export const TERMINAL_WAYS: Ways = {
     await Bun.sleep(1_500);
     equal(terminal.sizes.length, asked, terminal.sizes.join());
     // whoever gave this one its own size back keeps that, whatever else is chosen
-    await shares.click();
+    await shares("Use alongside");
     await leaves(false);
     terminal.grid = { columns: 60, rows: 20 };
     terminal.redraw();
@@ -3121,13 +3121,56 @@ export const TERMINAL_WAYS: Ways = {
     equal(new URL(page.url()).pathname, TERMINAL);
     equal(terminal.typed, "");
   } },
+  "a press on a row of a phone's menu is for that row, though others come in the middle of it": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), more = page.getByRole("button", { name: "More" }), search = page.getByRole("search");
+    terminal.print("$ here");
+    // the rows for its size are there once the terminal has told that
+    terminal.late = true;
+    await open(TERMINAL);
+    await until(() => terminal.opened === 1);
+    await tap(more);
+    await page.getByRole("button", { name: "Find in terminal" }).hover();
+    await page.mouse.down();
+    terminal.redraw();
+    await shows(page, "here");
+    // however long the finger rests there, and whatever a second one does
+    await page.evaluate(() => { for (const kind of ["pointerdown", "pointerup"]) document.body.dispatchEvent(new PointerEvent(kind, { bubbles: true, pointerId: 9, pointerType: "touch" })); });
+    await Bun.sleep(3_300);
+    await page.mouse.up();
+    await see(search);
+    // and they stand there the next time
+    await tap(search.getByRole("button", { name: "Close" }));
+    await gone(search);
+    await tap(more);
+    await see(page.getByRole("button", { name: "Original width" }));
+    // what is held there goes with the menu
+    const menu = page.getByRole("dialog", { name: "More" }), holds = async (folder: string): Promise<void> => {
+      await menu.getByRole("button", { name: "Find in terminal" }).hover();
+      await page.mouse.down();
+      pc.change("pay", { folder });
+      await Bun.sleep(400);
+      equal(await menu.getByText(folder).count(), 0);
+    };
+    await holds("/home/me/one");
+    await page.goBack();
+    await gone(menu);
+    await more.press("Enter");
+    await see(menu.getByText("/home/me/one"));
+    await page.mouse.up();
+    // and as the page is hidden
+    await holds("/home/me/two");
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await see(menu.getByText("/home/me/two"));
+    await page.mouse.up();
+  } },
   "Claude's record and pause signs draw with text presentation while copy and find stay plain": { async walk({ page, pcs, open }) {
     const terminal = pcs.get("mini")!.terminal("flag");
     terminal.grid = { columns: 40, rows: 20 };
     terminal.print("\u23fa Answered\r\n  \u23f8 manual mode on\r\n\u25cf ok \u23f5 go\r\n$ ");
     await open("/next/pc/mini/pane/flag/terminal");
-    await shows(page, "Answered");
-    const html = await face(page).locator(".ghostty-row").evaluateAll((rows) => rows.map((row) => row.innerHTML));
+    // all rows go and are drawn anew as the letters come
+    let html: string[] = [];
+    await until(async () => (html = await face(page).locator(".ghostty-row").evaluateAll((rows) => rows.map((row) => row.innerHTML))).some((row) => row.includes("Answered")));
     ok(html.some((row) => row.includes("\u23fa\ufe0e")), html.join("\n"));
     ok(html.some((row) => row.includes("\u23f8\ufe0e")), html.join("\n"));
     ok(!html.find((row) => row.includes("ok"))!.includes("\ufe0e"));

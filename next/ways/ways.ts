@@ -77,6 +77,14 @@ async function colours({ page, pc, open }: Way): Promise<void> {
   }
 }
 
+/** What a PC says of the runtime it is on, where it has both. */
+const runsOn = (serving: "herdr" | "herdr-core"): NonNullable<ScriptedPc["runtimeHealth"]> => ({ runtime: serving, herdr: serving === "herdr-core" ? { version: "0.1.24", runtime: "herdr-core", restore_screen: true } : { version: "0.9.3" }, herdr_core: { version: "0.1.24", session: "default", running: true }, herdr_runtime: { serving, source: "saved", tui: { installed: true, running: true }, app_installed: true, switch_to: serving === "herdr" ? "herdr-core" : "herdr", locked: null, default_runtime: "herdr-core" } });
+/** The next request of the page to `path` is lost on its way, and the page's `data-lost` says so. WebKit takes no word of the ways' own over a request of a page that is open. */
+const loseOnce = (page: Page, path: string): Promise<void> => page.evaluate((path) => {
+  const real = globalThis.fetch;
+  globalThis.fetch = Object.assign((...given: Parameters<typeof fetch>) => { if (given[0] !== path) return real(...given); globalThis.fetch = real; document.documentElement.dataset["lost"] = path; return Promise.reject(new TypeError("gone")); }, real);
+}, path);
+
 export const WAYS: Ways = {
   "from an alert to an answer": { async walk({ page, pc, open }) {
     await open();
@@ -1895,6 +1903,7 @@ export const WAYS: Ways = {
     const said = await block.innerText(), at = ["Run the tests too", "Look at the log", "And the linter", "Claude has not read 3 messages yet", "Read now"].map((words) => said.indexOf(words));
     ok(at[0]! >= 0 && at.every((i, n) => n === 0 || i > at[n - 1]!) && said.indexOf("Look at the log") === said.lastIndexOf("Look at the log"));
     // somebody types at the terminal: nothing is pressed, and that is said, also when another message comes
+    await until(() => pc.typed.at(-1) === "pay gets And the linter"); // else that message is what is refused
     pc.next = (request) => ({ request, result: "refused", why: "draft" });
     await press.tap();
     await see(alert.getByText("Not done: somebody's words stand in the terminal's input line."));
@@ -3860,7 +3869,11 @@ export const WAYS: Ways = {
     const picture = (name: string): Locator => page.getByRole("log").getByRole("button", { name, exact: true }), goes = (to: RegExp): Promise<void> => page.locator(".agents").getByRole("link", { name: to }).click();
     /** How far the words stand from each other in every frame since it was asked last. */
     const rooms = (): Promise<string[]> => page.evaluate<string[]>("[...rooms.splice(0)]");
-    const areDrawn = (): Promise<void> => until(async () => (await Promise.all(names.map((name) => picture(name).locator("img").evaluate((one) => (one as unknown as { currentSrc: string; naturalWidth: number }).currentSrc.startsWith("blob:") && (one as unknown as { naturalWidth: number }).naturalWidth)))).join() === "1600,300,1280,300");
+    const areDrawn = (): Promise<void> => until(async () => (await Promise.all(names.map((name) => picture(name).locator("img").evaluate((one) => {
+      const { currentSrc, naturalWidth, style } = one as unknown as { currentSrc: string; naturalWidth: number; style: { width: string } };
+      // it is given its room a moment after it came
+      return currentSrc.startsWith("blob:") && style.width !== "" && naturalWidth;
+    })))).join() === "1600,300,1280,300");
     await open("/next/pane/count");
     await areDrawn();
     await page.evaluate(`rooms = []; (function look() {
@@ -5343,21 +5356,26 @@ export const WAYS: Ways = {
   "a chat comes onto the screen from its end upwards, some rows at a time, and so does what is further up in it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 150 }, (_, i) => ({ type: i % 5 ? "text" as const : "user" as const, text: `Line ${i}. ${"More words of it. ".repeat(90)}` }))));
-    // each change of the page, by how many rows came with it
+    // each change of the page, by how many rows came with it, and after how many pictures
     await page.addInitScript(() => {
-      const came: number[] = (window as unknown as { came: number[] }).came = [];
+      const came: { rows: number; after: number }[] = (window as unknown as { came: object[] }).came = [];
+      let after = 0;
+      requestAnimationFrame(function next() { after++; requestAnimationFrame(next); });
       new MutationObserver((changes) => {
         const rows = changes.flatMap(({ addedNodes }) => Array.from(addedNodes)).reduce((sum, node) => sum + (node instanceof Element ? node.matches(".row") ? 1 : node.querySelectorAll(".row").length : 0), 0);
-        if (rows > 0) came.push(rows);
+        if (rows > 0) came.push({ rows, after });
       }).observe(document, { childList: true, subtree: true });
     });
     await open();
     const lines = async (): Promise<number[]> => (await page.locator(".row").allTextContents()).flatMap((text) => /Line (\d+)\./.exec(text)?.[1] ?? []).map(Number), from = async (first: number): Promise<void> => until(async () => (await lines()).join() === Array.from({ length: 150 - first }, (_, i) => first + i).join());
     await from(100);
+    const steps = (): Promise<{ rows: number; after: number }[]> => page.evaluate(() => (window as unknown as { came: { rows: number; after: number }[] }).came), opened = (await steps()).length;
     await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; });
     await from(50);
-    const came = await page.evaluate(() => (window as unknown as { came: number[] }).came);
-    ok(Math.max(...came) < 20, `so many rows at a time: ${came.join()}`);
+    const came = await steps(), told = came.map(({ rows, after }) => `${rows} after ${after}`).join();
+    ok(Math.max(...came.map(({ rows }) => rows)) < 20, `so many rows at a time: ${told}`);
+    // and in Chrome, which by itself draws several of them at once, somebody who scrolls sees each
+    if (page.context().browser()!.browserType().name() === "chromium") equal(new Set(came.slice(opened).map(({ after }) => after)).size, came.length - opened, told);
   } },
 
   "who sends something from further up is with it at the end, and what another window sends moves nobody": { async walk({ page, pc, open }) {
@@ -7181,7 +7199,7 @@ export const WAYS: Ways = {
     await until(async () => await box(page).inputValue() === "");
     // the other face, chosen here
     await page.goto(new URL("/next/pane/pay/terminal", page.url()).href);
-    await page.getByRole("link", { name: "Chat" }).tap();
+    await page.getByRole("link", { name: "Chat", exact: true }).tap();
     await until(async () => (await kept() as unknown[])[3] === "chat");
     await open("/next/new");
     await until(() => page.getByRole("button", { name: "Pi", exact: true }).getAttribute("aria-pressed").then((on) => on === "true"));
@@ -9293,13 +9311,20 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.getByRole("button", { name: "once" }).count(), 0);
     await see(page.getByText("Starts with opus[1m] · high, as in your settings."));
     const may = page.getByRole("combobox", { name: "Permissions" }), start = page.getByRole("button", { name: "Start", exact: true });
-    equal(await may.inputValue(), "bypassPermissions");
+    // but for what it may do without asking: of that the PC has nothing, and this browser alone does not say it
+    equal(await may.inputValue(), "");
     await start.tap();
-    await begins({ start: { agent: "claude", permission: "bypassPermissions", model: "opus[1m]", effort: "high" } });
+    await begins({ start: { agent: "claude", model: "opus[1m]", effort: "high" } });
 
     await open("/next/new");
     await page.getByRole("button", { name: "notes", exact: true }).tap();
-    await may.selectOption("Agent default");
+    await may.selectOption("Accept edits");
+    await start.tap();
+    await begins({ start: { agent: "claude", permission: "acceptEdits", model: "opus[1m]", effort: "high" } });
+
+    await open("/next/new");
+    await page.getByRole("button", { name: "notes", exact: true }).tap();
+    equal(await may.inputValue(), "");
     await page.getByRole("textbox", { name: "Workspace name (optional)" }).fill("Diary");
     await start.tap();
     await begins({ name: "Diary", start: { agent: "claude", model: "opus[1m]", effort: "high" } });
@@ -9352,12 +9377,18 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ claudeLaunchMode: "bypassPermissions", claudeLaunchModel: "opus", codexLaunchMode: "fullAccess", agentPermissions: { agy: "on" } }))`);
     chosen(pc, { claudeLaunchMode: "default", claudeLaunchModel: "", agentPermissions: {} });
     await open("/next/new");
-    for (const [agent, permission] of [[claude, ""], [agy, ""], [codex, "fullAccess"]] as const) {
+    for (const [agent, permission] of [[claude, ""], [agy, ""], [codex, ""]] as const) {
       await agent.tap();
       await see(may);
       equal(await may.inputValue(), permission);
     }
     equal(await page.getByText(/^Starts with/).count(), 0);
+    // but one that lets the agent do less than it does by itself counts, also where only this phone has it
+    await page.evaluate(`localStorage.setItem("ovis:settings", JSON.stringify({ codexLaunchMode: "readOnly" }))`);
+    await open("/next/new");
+    await codex.tap();
+    await see(may);
+    equal(await may.inputValue(), "readOnly");
     chosen(pc, { claudeLaunchMode: "default", claudeLaunchModel: "", codexLaunchMode: "readOnly", agentPermissions: { pi: "on" }, agentModels: {} });
     await until(async () => await may.inputValue() === "readOnly");
     await claude.tap();
@@ -12438,21 +12469,30 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("0.178.0 → 0.179.0"));
   } },
 
-  "agent updates: on a 390 px phone, one row in the PCs window opens a sheet": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
-    pc.agentUpdates = [
-      { id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" },
-      { id: "codex", name: "Codex", installed: "0.178.0", latest: "0.179.0" },
-    ];
-    await open("/next/pane/pay");
-    equal(await page.locator("main footer").count(), 0);
+  "a phone says nothing of updates of the agents, and its list of them goes away when drawn down": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.agentUpdates = [{ id: "claude", name: "Claude Code", installed: "2.1.350", latest: "2.1.357" }];
     await open("/next/");
-    const row = page.locator(".list").getByRole("button", { name: "2 updates" });
-    await see(row);
-    await row.tap();
-    await see(page.getByRole("heading", { name: "Agent updates" }));
-    await see(page.getByRole("button", { name: "Update all" }));
-    await see(page.getByText("2.1.350 → 2.1.357"));
-    await see(page.getByText("0.178.0 → 0.179.0"));
+    const part = page.locator(".agents"), edge = page.getByRole("separator", { name: /^Height of the agents/ }), rows = part.locator("li");
+    await see(rows.first());
+    const drawn = async (to: number): Promise<void> => {
+      const { x, y, width } = (await edge.boundingBox())!, at = { x: x + width / 2, y };
+      await page.mouse.move(at.x, at.y);
+      await page.mouse.down();
+      await page.mouse.move(at.x, (at.y + to) / 2, { steps: 5 });
+      await page.mouse.move(at.x, to, { steps: 5 });
+      await page.mouse.up();
+    };
+    await drawn(840);
+    await until(async () => await rows.count() === 0);
+    await see(part.getByRole("button", { name: /^Agents/ }));
+    await page.reload();
+    await see(part.getByRole("button", { name: /^Agents/ }));
+    equal(await rows.count(), 0);
+    await drawn(400);
+    await see(rows.first());
+    equal(Math.abs((await edge.boundingBox())!.y - 400) < 12, true);
+    equal(await page.getByRole("button", { name: /update/ }).count(), 0);
+    equal(pc.agentUpdatesAsked.length, 0);
   } },
 
   "the mark of a rarer agent has its room before it comes": { async walk({ page, pc, open }) {
@@ -12488,14 +12528,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
     // the workspace list stays beside settings on a PC
     await see(page.locator(".list"));
-    await page.getByRole("link", { name: "Chat" }).click();
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
     await page.waitForURL("**/next/settings/chat");
     await see(page.getByRole("heading", { name: "Chat", level: 1 }));
     await page.getByRole("link", { name: "About" }).click();
     await see(page.getByText("Running v0.5.19"));
-    await see(page.getByText(/herdr/));
     equal(await page.getByText("new client").count(), 0);
-    const otherHref = await page.getByRole("link", { name: "Other settings" }).getAttribute("href");
+    const otherHref = await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Other settings" }).getAttribute("href");
     match(otherHref ?? "", /\/\?settings=menu|\/$/);
     await page.getByRole("button", { name: "Close settings" }).click();
     await page.waitForURL("**/next/pane/pay");
@@ -12514,14 +12553,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // Point 7: PC already turned showUsage on from another device while this browser has no local value
     const ownPc = pc.entities.get("pc") as Pc;
     pc.put({ ...ownPc, usage: true });
-    await open("/next/settings/appearance");
-    await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
+    await open("/next/settings/usage");
     // Point 7: Plan limits reflects PC's true and turns off in one press
-    const usageSwitch = page.getByRole("switch", { name: "Plan limits" });
-    equal(await usageSwitch.getAttribute("aria-checked"), "true");
-    await usageSwitch.click();
-    equal(await usageSwitch.getAttribute("aria-checked"), "false");
+    const usage = page.getByRole("radiogroup", { name: "Plan limits" }).getByRole("radio", { name: "Off" });
+    await see(usage);
+    equal(await usage.getAttribute("aria-checked"), "false");
+    await usage.click();
+    equal(await usage.getAttribute("aria-checked"), "true");
     await until(() => pc.preferencesPut.some((p) => p["showUsage"] === false));
+    await page.getByRole("link", { name: "Appearance" }).click();
+    await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
 
     await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Light" }).click();
     await see(page.locator('html[data-theme="light"]'));
@@ -12553,10 +12594,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("combobox", { name: "Language" }).click();
     await page.getByRole("option", { name: "System" }).click();
 
-    await page.getByRole("link", { name: "Chat" }).click();
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
     await page.getByRole("radiogroup", { name: "Chat width" }).getByRole("radio", { name: "Wide" }).click();
     await see(page.locator('html[data-chat="wide"]'));
-    const quick = page.getByRole("switch", { name: "Show quick replies" });
+    const quick = page.getByRole("switch", { name: "Show above the message box" });
     await quick.click();
     equal(await quick.getAttribute("aria-checked"), "true");
     // Point 17: quick replies allow up to 200 chars (past 80)
@@ -12613,7 +12654,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.getByRole("radiogroup", { name: "Theme" }).getByRole("radio", { name: "Light" }).isDisabled(), true);
     await page.getByRole("radiogroup", { name: "Density" }).getByRole("radio", { name: "Compact" }).click();
     equal(pc.preferencesPut.length, 0);
-    await page.getByRole("link", { name: "Chat" }).click();
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
     const thinking = page.getByRole("radiogroup", { name: "Show thinking" });
     equal(await thinking.getByRole("radio", { name: "Hidden" }).isDisabled(), true);
     equal(await thinking.getByRole("radio", { name: "Expanded" }).isDisabled(), false);
@@ -12689,7 +12730,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.locator('html[data-palette="amber"]'));
 
     // Point 1 & 2: debounced typing ignores stale echoes and merges remote + local quickReplies on 409 revision_conflict
-    await page.getByRole("link", { name: "Chat" }).click();
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
     await page.getByRole("button", { name: "Add reply" }).click();
     const third = page.getByRole("textbox", { name: "Quick reply 3" });
     await third.fill("local-add");
@@ -12705,11 +12746,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // Point 8, 13, 15: Terminal shows Scrollback & Pictures (from mac herdr-core) AND herdr window (from own herdr), hides Bar style for Lean bar, and clears followHerdrFocus
     await page.getByRole("link", { name: "Terminal" }).click();
     await see(page.getByRole("combobox", { name: "Scrollback" }));
+    await page.getByText("More settings").click();
     await see(page.getByRole("switch", { name: "Show pictures in the terminal" }));
     equal(await page.getByRole("radiogroup", { name: "Bar style" }).count(), 0);
-    const herdrSwitch = page.getByRole("switch", { name: "Use alongside herdr's own window" });
-    equal(await herdrSwitch.getAttribute("aria-checked"), "true");
-    await herdrSwitch.click();
+    const herdr = page.getByRole("radiogroup", { name: "herdr window" });
+    equal(await herdr.getByRole("radio", { name: "Follow its focus" }).getAttribute("aria-checked"), "true");
+    await herdr.getByRole("radio", { name: "Separate" }).click();
     equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").followHerdrFocus), false);
 
     // Point 4: another window edits ovis:alert-filters, toggling another chip here preserves it
@@ -12724,7 +12766,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(filters.error, false);
   } },
 
-  "settings keep edits across two windows, a second device's theme or reply, reconnect, and watch-only recovery": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "settings keep edits across two windows, a second device's theme or reply, and watch-only recovery, and save what failed only once somebody tries it again": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     // 60e A & B: PC starts at rev 1 with one imported theme and one quick reply
     const imported1 = { themes: [{ id: "imp1", name: "One" }], dark: "imp1", light: null };
@@ -12749,7 +12791,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(pc.preferences["customThemes"], { themes: [{ id: "imp1", name: "One" }, { id: "imp2", name: "Two" }], dark: null, light: null });
 
     // 60e B: second device adds "gamma" and pushes it; removing "gamma" here must NOT bring it back on 409
-    await page.getByRole("link", { name: "Chat" }).click();
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
     await see(page.getByRole("textbox", { name: "Quick reply 1" }));
     pc.preferencesRev++;
     pc.preferences = { ...pc.preferences, quickReplies: ["alpha", "gamma"] };
@@ -12776,7 +12818,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => (pc.preferences["quickReplies"] as string[] | undefined)?.[0] === "hello world");
     await other.close();
 
-    // 60e F & H: 403 block clears when PC reconnects writable, and a failed 500 save auto-retries on reconnect
+    // 60e F: 403 block clears when PC reconnects writable
     await page.getByRole("link", { name: "Appearance" }).click();
     pc.preferences403 = true;
     await page.getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio", { name: "Light" }).click();
@@ -12790,12 +12832,31 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.preferencesFail = true;
     await page.getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio", { name: "Light" }).click();
     await see(page.getByRole("alert"));
+    // what was not saved is not saved by itself once the PC is there again: only who chose it knows whether they still want it
+    const unsaved = pc.preferences["theme"], reads = pc.came.filter((path) => path === "/api/preferences").length;
     pc.preferencesFail = false;
     pc.off = true; pc.cut();
     await Bun.sleep(200);
     pc.off = false;
+    await until(() => pc.came.filter((path) => path === "/api/preferences").length > reads);
+    await Bun.sleep(300);
+    equal(pc.preferences["theme"], unsaved);
+    await page.getByRole("alert").getByRole("button", { name: "Retry" }).click();
+    await until(() => pc.preferences["theme"] === "light");
     await gone(page.getByRole("alert"));
-    equal(pc.preferences["theme"], "light");
+  } },
+
+  "settings list their pages in the order and under the headings of today's, on a phone too": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const list = (within: string): Promise<string[]> => page.evaluate((within) => [...document.querySelectorAll(`${within} :is(a, p, h2)`)].map((one) => one.textContent.trim()), within);
+    const pages = ["Appearance", "Chat", "Terminal", "Alerts", "Shortcuts", "Agents", "Agents", "Permissions", "Models", "Usage", "Connections", "Runtime", "PCs & devices", "GitHub", "Experimental", "About", "Other settings"];
+    await open("/next/settings/chat");
+    await see(page.getByRole("heading", { name: "Chat", level: 1 }));
+    deepEqual(await list("nav[aria-label=Settings]"), pages);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open("/next/settings");
+    await see(page.getByRole("heading", { name: "Settings", level: 1 }));
+    deepEqual(await list("[role=dialog][aria-label=Settings]"), pages);
   } },
 
   "the settings lie over a chat or a terminal, which stays as it is, and every way out leads back to what opened them": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -12831,7 +12892,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const outs: Record<string, () => Promise<unknown>> = { "the button": () => settings.getByRole("button", { name: "Close settings" }).click(), Escape: () => page.keyboard.press("Escape"), "a press beside them": () => page.mouse.click(8, 450), Back: () => page.goBack() };
     for (const [name, out] of Object.entries(outs)) {
       if (!await settings.count()) await opens();
-      await settings.getByRole("link", { name: "Chat" }).click();
+      await settings.getByRole("link", { name: "Chat", exact: true }).click();
       await see(settings.getByRole("heading", { name: "Chat", level: 1 }));
       await out();
       await gone(settings);
@@ -12880,14 +12941,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(page.getByRole("option", { name: "English" }));
     await stays();
     // a name half typed is given up, and not kept
-    const font = settings.getByRole("textbox", { name: "Chat font" });
+    const font = settings.getByRole("textbox", { name: "Chat font", exact: true });
     await font.fill("Half a na");
     await page.keyboard.press("Escape");
     await stays();
     equal(await font.inputValue(), "");
     // what is kept with each letter stays, and the field is left
-    await settings.getByRole("link", { name: "Chat" }).click();
-    await settings.getByRole("switch", { name: "Show quick replies" }).click();
+    await settings.getByRole("link", { name: "Chat", exact: true }).click();
+    await settings.getByRole("switch", { name: "Show above the message box" }).click();
     await settings.getByRole("textbox", { name: "Quick reply 1" }).fill("go on");
     await page.keyboard.press("Escape");
     await stays();
@@ -12955,6 +13016,52 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     }
   } },
 
+  "the settings loaded again after the pane under them ended lead to the one beside it": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const settings = page.getByRole("dialog", { name: "Settings" }), path = (): string => new URL(page.url()).pathname, shows = (group: string): Promise<void> => see(settings.getByRole("heading", { name: group, level: 1 }));
+    // on a phone each page of them has a place to go back over, which is from before the pane ended
+    const steps = async (): Promise<void> => { await page.goBack(); await shows("Settings"); await page.reload(); await shows("Settings"); await page.goBack(); };
+    for (const [pane, width, out] of [["pay", 1300, () => page.keyboard.press("Escape")], ["retry", 390, steps]] as const) {
+      await open(`/next/pane/${pane}`);
+      await see(page.locator("[role=log]"));
+      await page.locator("a[href='/next/settings']").click();
+      await shows("Appearance");
+      await page.setViewportSize({ width, height: 844 });
+      await settings.getByRole("link", { name: "About" }).click();
+      await shows("About");
+      pc.gone(`pane:${pane}`);
+      await Bun.sleep(500);
+      await page.reload();
+      await shows("About");
+      await out();
+      await gone(settings);
+      ok(path().startsWith("/next/pane/") && path() !== `/next/pane/${pane}`, path());
+    }
+  } },
+
+  "who opens the settings from the message box and leaves before they have come writes on in it": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    let come = (): void => {};
+    const held = new Promise<void>((done) => { come = done; });
+    await page.route(/\/settings-dialog-[^/]+\.js$/, async (route) => { await held; await route.continue(); });
+    await open("/next/pane/pay");
+    const settings = page.getByRole("dialog", { name: "Settings" }), writes = (): Promise<boolean> => box(page).evaluate((field) => field === field.ownerDocument.activeElement), opens = async (): Promise<void> => { await page.keyboard.press("Control+Shift+Comma"); await see(settings); };
+    await box(page).focus();
+    await opens();
+    await page.keyboard.press("Escape");
+    await gone(settings);
+    await until(writes);
+    await page.keyboard.type("and on");
+    equal(await box(page).inputValue(), "and on");
+    // who waits for them has the keyboard in them
+    await opens();
+    await box(page).evaluate((field) => { field.addEventListener("focus", () => { Object.assign(field, { taken: true }); }); });
+    come();
+    await see(settings.getByRole("heading", { name: "Appearance", level: 1 }));
+    await until(() => settings.evaluate((el) => el.contains(el.ownerDocument.activeElement)));
+    equal(await box(page).evaluate((field) => (field as unknown as { taken?: boolean }).taken), undefined, "the box took the keyboard");
+  } },
+
   "settings let the keyboard reach the themes also with one that only the old Ovis draws, and say which languages are only for that one": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "gruvbox", lightTheme: "codex" })); });
@@ -12975,10 +13082,83 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(language.getByText("日本語 (old Ovis only)"));
   } },
 
+  "settings are found by a word of their name or of what they are for, on every page, and the way leads to where they stand": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/settings/alerts");
+    const dialog = page.getByRole("dialog", { name: "Settings" }), field = dialog.getByRole("searchbox", { name: "Search settings" }), found = dialog.getByRole("region", { name: "Search results" });
+    const rows = (): Promise<string[]> => found.locator("[data-row]").evaluateAll((all) => all.filter((row) => row.getClientRects().length > 0).map((row) => row.querySelector("span span:not([aria-hidden])")!.textContent!));
+    // "vim" stands only in what the row is for, and the row lies in a fold; the words may stand apart, and in any case
+    await field.fill("vim CLIPBOARD");
+    await see(dialog.getByRole("heading", { name: "Search results", level: 1 }));
+    await until(async () => (await rows()).join() === "Clipboard from a pane");
+    equal(await dialog.locator("nav [aria-current]").count(), 0);
+    // the heading of a group brings all of it
+    await field.fill("typography");
+    await until(async () => (await rows()).includes("Terminal line height") && (await rows()).includes("File text size"));
+    // what the PC tells is found as well
+    await field.fill("github pull request");
+    await until(async () => (await rows()).join() === "Show pull requests");
+    await field.fill("clipboard zebra");
+    await see(found.getByText("No settings match."));
+    equal((await rows()).length, 0);
+    // Escape ends the search first, and then the settings
+    await field.press("Escape");
+    await see(dialog.getByRole("heading", { name: "Alerts", level: 1 }));
+    equal(await field.inputValue(), "");
+    await see(dialog.locator("input:focus"));
+    await field.fill("clipboard");
+    await found.getByRole("link", { name: "Open Terminal" }).click();
+    await see(dialog.getByRole("heading", { name: "Terminal", level: 1 }));
+    equal(await field.inputValue(), "");
+    // the fold it lies in is open, and it is in sight
+    const row = dialog.getByRole("switch", { name: "Clipboard from a pane" });
+    await see(row);
+    await until(() => row.evaluate((one) => { const { top, bottom } = one.getBoundingClientRect(), box = one.closest(".scrolls")!.getBoundingClientRect(); return top >= box.top && bottom <= box.bottom; }));
+    await page.keyboard.press("Escape");
+    await gone(dialog);
+  } },
+  "settings on a phone are searched from their list, without a zoom, and Back leads from what was found to the list": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/settings");
+    const dialog = page.getByRole("dialog", { name: "Settings" }), field = dialog.getByRole("searchbox", { name: "Search settings" });
+    await field.tap();
+    ok(await field.evaluate((one) => parseFloat(getComputedStyle(one).fontSize)) >= 16);
+    await page.keyboard.type("haptic");
+    await gone(dialog.getByRole("link", { name: "Chat", exact: true }));
+    await see(dialog.getByText("No settings match."));
+    await field.fill("attach files");
+    await see(dialog.getByRole("switch", { name: "Attach files button" }));
+    equal(await page.evaluate(() => document.activeElement?.getAttribute("type")), "search");
+    await dialog.getByRole("link", { name: "Open Terminal" }).tap();
+    await see(dialog.getByRole("heading", { name: "Terminal", level: 1 }));
+    equal(await field.count(), 0);
+    await page.goBack();
+    await see(dialog.getByRole("link", { name: "Chat", exact: true }));
+    equal(await field.inputValue(), "");
+  } },
+  "settings say what a row is for to a mouse that rests on it and to a finger that taps it, and take a change back": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/settings/chat");
+    const dialog = page.getByRole("dialog", { name: "Settings" }), help = page.getByText("How wide the conversation and the message box may run on a large screen.", { exact: false });
+    const says = (): Promise<boolean> => help.evaluateAll((all) => all.some((one) => one.getBoundingClientRect().width > 100));
+    equal(await says(), false);
+    await dialog.getByText("Chat width").hover();
+    await until(says);
+    await dialog.getByText("Chat width").click();
+    await page.mouse.move(5, 5);
+    await until(async () => await help.count() === 1 && await says());
+    await dialog.getByRole("radiogroup", { name: "Chat width" }).getByRole("radio", { name: "Wide" }).click();
+    const back = dialog.getByRole("button", { name: "Restore defaults: Chat width" });
+    await back.click();
+    equal(await dialog.getByRole("radiogroup", { name: "Chat width" }).getByRole("radio", { name: "Default" }).getAttribute("aria-checked"), "true");
+    await gone(back);
+  } },
   "settings on a phone go down to the last row of each page": { size: { width: 390, height: 640 }, async walk({ page, open }) {
     for (const each of ["appearance", "chat", "terminal", "alerts"]) {
       await open(`/next/settings/${each}`);
-      const row = page.getByRole("dialog", { name: "Settings" }).locator("section").last();
+      const dialog = page.getByRole("dialog", { name: "Settings" }), row = dialog.locator("section").last();
+      await see(dialog.locator("section").first());
+      for (const fold of await dialog.locator("summary").all()) await fold.tap();
       await see(row);
       // what is cut off below the screen lies in something a finger can move; `overflow: hidden` moves for a script only
       deepEqual(await row.evaluate((last) => {
@@ -13001,14 +13181,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("heading", { name: "Settings", level: 1 }));
     // Shortcuts is hidden on a touch phone
     equal(await page.getByRole("link", { name: "Shortcuts" }).count(), 0);
-    for (const group of ["Appearance", "Chat", "Terminal", "Alerts", "About"]) {
+    for (const group of ["Appearance", "Chat", "Terminal", "Alerts", "Agents", "Permissions", "Models", "Usage", "Runtime", "Experimental", "About"]) {
       await page.getByRole("link", { name: group }).tap();
       await see(page.getByRole("heading", { name: group, level: 1 }));
       equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
-      // Point 9: touch phone omits "Fit to screen" and keeps Wrap / Original
+      // a phone cannot choose "Fit to screen" here, and keeps the other two
       if (group === "Terminal") {
         const display = page.getByRole("radiogroup", { name: "Terminal display mode" });
-        equal(await display.getByRole("radio", { name: "Fit to screen" }).count(), 0);
+        equal(await display.getByRole("radio", { name: "Fit to screen" }).isDisabled(), true);
         await display.getByRole("radio", { name: "Original width" }).tap();
         equal(await display.getByRole("radio", { name: "Original width" }).getAttribute("aria-checked"), "true");
       }
@@ -13017,6 +13197,331 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     }
     await page.getByRole("button", { name: "Close settings" }).tap();
     await until(() => !new URL(page.url()).pathname.startsWith("/next/settings"));
+  } },
+
+  "settings permissions and models preserve unknown values, never look saved on failure, merge 409 conflicts, and work across watch-only, offline and two windows": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.preferencesRev = 1;
+    pc.preferences = {
+      claudeLaunchMode: "futureMode",
+      codexLaunchMode: "default",
+      piApprovals: true,
+      agentPermissions: { agy: "strict", omp: "custom-mode", futureAgent: "allow-x" },
+      claudeLaunchModel: "future-claude-9",
+      claudeLaunchEffort: "turbo",
+      agentModels: { agy: { model: "gemini-future", effort: "hyper", futureOption: "keep-me" } },
+    };
+    pc.put({ ...(pc.entities.get("pc") as Pc), settings: { claudeLaunchMode: "futureMode", codexLaunchMode: "default", agentPermissions: pc.preferences["agentPermissions"], claudeLaunchModel: "future-claude-9", claudeLaunchEffort: "turbo", agentModels: pc.preferences["agentModels"] } });
+    pc.catalog = {
+      platform: "linux",
+      agents: (["claude", "codex", "grok", "agy", "omp", "omo", "pi", "opencode"] as const).map((id) => ({
+        id, name: id === "claude" ? "Claude Code" : id === "codex" ? "Codex" : id === "grok" ? "Grok Build" : id === "agy" ? "Antigravity" : id === "omp" ? "Oh My Pi" : id === "omo" ? "OmO" : id === "opencode" ? "OpenCode" : "pi",
+        detect: { binaries: [id] }, sign_in: null, install: null, no_install: null, min_version: null,
+        state: { installed: id !== "codex", binary: id === "codex" ? null : `/usr/local/bin/${id}`, on_path: id !== "codex", version: id === "codex" ? null : "1.0.0", version_error: null, meets_min_version: true },
+      })),
+    };
+    pc.agentModels.set("claude", { models: [{ id: "claude-sonnet-4-6", label: "Sonnet 4.6", efforts: [{ id: "low", label: "low" }, { id: "high", label: "high" }] }], efforts: [{ id: "low", label: "low" }, { id: "high", label: "high" }] });
+    pc.agentModels.set("codex", "not_installed");
+    pc.agentModels.set("grok", "signed_out");
+    pc.agentModels.set("omp", "fails");
+
+    // Permissions: unknown values are shown verbatim and preserved when editing another agent
+    await open("/next/settings/permissions");
+    await see(page.getByText(/Applies to new sessions started from Ovis/));
+    const claudeSelect = page.getByRole("combobox", { name: "Claude Code" });
+    await see(claudeSelect);
+    equal((await claudeSelect.textContent())?.trim(), "futureMode");
+    equal((await page.getByRole("combobox", { name: "Antigravity · Run without asking" }).textContent())?.trim(), "strict");
+    equal((await page.getByRole("combobox", { name: "Oh My Pi" }).textContent())?.trim(), "custom-mode");
+    equal((await page.getByRole("combobox", { name: "futureAgent" }).textContent())?.trim(), "allow-x");
+
+    // Failed save (500) immediately rolls back — NEVER looks saved; Discard clears it; Retry saves on recovery
+    pc.preferencesFail = true;
+    const codexSelect = page.getByRole("combobox", { name: "Codex" });
+    await codexSelect.click();
+    await page.getByRole("option", { name: "Full access" }).click();
+    const alert = page.getByRole("alert");
+    await see(alert);
+    equal((await codexSelect.textContent())?.trim(), "Agent default");
+    equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").codexLaunchMode), undefined);
+    pc.preferencesFail = false;
+    await alert.getByRole("button", { name: "Retry" }).click();
+    await gone(alert);
+    equal((await codexSelect.textContent())?.trim(), "Full access");
+    equal(pc.preferences["codexLaunchMode"], "fullAccess");
+    // Unknown values untouched on server
+    equal(pc.preferences["claudeLaunchMode"], "futureMode");
+    deepEqual(pc.preferences["agentPermissions"], { agy: "strict", omp: "custom-mode", futureAgent: "allow-x" });
+
+    // 409 conflict on agentPermissions merges concurrent edits on two different agents
+    pc.preferencesRev++;
+    pc.preferences = { ...pc.preferences, agentPermissions: { ...(pc.preferences["agentPermissions"] as Record<string, unknown>), grok: "plan" } };
+    await page.getByRole("switch", { name: "OpenCode · Run without asking" }).click();
+    await until(() => (pc.preferences["agentPermissions"] as Record<string, unknown>)?.["opencode"] === "on");
+    deepEqual(pc.preferences["agentPermissions"], { agy: "strict", omp: "custom-mode", futureAgent: "allow-x", grok: "plan", opencode: "on" });
+
+    // Skip confirmations for every agent requires confirmation with exact warning and preserves extra unknown keys
+    await page.getByRole("button", { name: /Skip confirmations for every agent/ }).click();
+    const dialog = page.getByRole("dialog");
+    await see(dialog.getByText("Every agent started from Ovis will run commands without asking. Each row's reset puts it back."));
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await until(() => pc.preferences["claudeLaunchMode"] === "bypassPermissions" && pc.preferences["piApprovals"] === false);
+    equal((pc.preferences["agentPermissions"] as Record<string, unknown>)?.["futureAgent"], "allow-x");
+
+    // Two windows: editing in window A syncs to window B
+    const other = await page.context().newPage();
+    await other.goto(new URL("/next/settings/permissions", page.url()).href);
+    await see(other.getByRole("combobox", { name: "Claude Code" }));
+    await claudeSelect.click();
+    await page.getByRole("option", { name: "Plan" }).click();
+    await until(() => pc.preferences["claudeLaunchMode"] === "plan");
+    await until(async () => (await other.getByRole("combobox", { name: "Claude Code" }).textContent())?.trim() === "Plan");
+    // and so does whether pi asks
+    const pi = { name: "pi · Run without asking" };
+    equal(await other.getByRole("switch", pi).getAttribute("aria-checked"), "true");
+    await page.getByRole("switch", pi).click();
+    await until(() => pc.preferences["piApprovals"] === true);
+    await until(async () => (await other.getByRole("switch", pi).getAttribute("aria-checked")) === "false");
+    await other.close();
+
+    // Models page: unknown model/effort shown as-is, probe missing notes shown, validation rejects spaces, valid save works
+    await page.getByRole("link", { name: "Models" }).click();
+    await see(page.getByRole("heading", { name: "Models", level: 1 }));
+    equal((await page.getByRole("combobox", { name: "Claude Code · Model" }).textContent())?.trim(), "future-claude-9");
+    match((await page.getByRole("combobox", { name: "Claude Code · Effort" }).textContent()) ?? "", /turbo/);
+    await see(page.getByText("Not installed"));
+    await see(page.getByText("Sign in to Grok Build to see its models"));
+    const piModel = page.getByRole("textbox", { name: "pi · Model", exact: true });
+    await piModel.fill("bad model");
+    await see(page.getByText("One model name, without spaces."));
+    await piModel.fill("pi-fast");
+    await piModel.press("Enter");
+    await until(() => ((pc.preferences["agentModels"] as Record<string, { model?: string }> | undefined)?.["pi"]?.model) === "pi-fast");
+    // Unknown agy model & effort untouched
+    const agyKept = (): unknown => (pc.preferences["agentModels"] as Record<string, unknown> | undefined)?.["agy"], agyModel = page.getByRole("textbox", { name: "Antigravity · Model", exact: true });
+    deepEqual(agyKept(), { model: "gemini-future", effort: "hyper", futureOption: "keep-me" });
+    // and so is what else a newer Ovis keeps of an agent whose model is changed or put back
+    await agyModel.fill("gemini-4");
+    await agyModel.press("Enter");
+    await until(() => JSON.stringify(agyKept()).includes("gemini-4"));
+    deepEqual(agyKept(), { model: "gemini-4", effort: "hyper", futureOption: "keep-me" });
+    // an agent that did not tell its models once is asked again when somebody comes back to the page
+    await see(page.getByRole("textbox", { name: "Oh My Pi · Model", exact: true }));
+    pc.agentModels.set("omp", { models: [{ id: "omp-big", label: "Big" }], efforts: [] });
+    await page.getByRole("link", { name: "Permissions" }).click();
+    await see(page.getByRole("heading", { name: "Permissions", level: 1 }));
+    await page.getByRole("link", { name: "Models" }).click();
+    await page.getByRole("combobox", { name: "Oh My Pi · Model" }).click();
+    await see(page.getByRole("option", { name: "Big" }));
+    await page.keyboard.press("Escape");
+
+    // PC away shows offline notice and disables controls
+    pc.off = true; pc.cut();
+    await see(page.getByText(/Cannot reach .* offline/));
+    equal(await page.getByRole("combobox", { name: "Claude Code · Model" }).isDisabled(), true);
+    pc.off = false;
+    await gone(page.getByText(/Cannot reach .* offline/));
+
+    // Watch-only hides skip-all, disables controls, and never probes /api/agents/models
+    pc.watch = true;
+    await open("/next/settings/permissions");
+    await see(page.getByText("This device can only watch."));
+    // the pane under the settings asks for its changed files before the page knows that it may only watch
+    pc.forbidden = 0;
+    equal(await page.getByRole("button", { name: /Skip confirmations for every agent/ }).count(), 0);
+    equal(await page.getByRole("combobox", { name: "Claude Code" }).isDisabled(), true);
+    await page.getByRole("link", { name: "Models" }).click();
+    await see(page.getByRole("heading", { name: "Models", level: 1 }));
+    equal(await page.getByRole("combobox", { name: "Claude Code · Model" }).isDisabled(), true);
+    equal(pc.forbidden, 0);
+  } },
+
+  "what an agent may do without asking is as the PC has it in the settings, whatever a browser kept of it": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.preferences = { theme: "light" };
+    await page.addInitScript(() => { if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ claudeLaunchMode: "bypassPermissions", codexLaunchMode: "fullAccess", agentPermissions: { omp: "yolo" } })); });
+    await open("/next/settings/permissions");
+    const claude = page.getByRole("combobox", { name: "Claude Code" }), codex = page.getByRole("combobox", { name: "Codex" }), says = async (): Promise<(string | undefined)[]> => [(await claude.textContent())?.trim(), (await codex.textContent())?.trim()];
+    await see(claude);
+    deepEqual(await says(), ["Agent default", "Agent default"]);
+    // what is chosen here is the PC's from then on, and the next agent starts so
+    await codex.click();
+    await page.getByRole("option", { name: "Read only" }).click();
+    await until(() => pc.preferences["codexLaunchMode"] === "readOnly");
+    deepEqual(pc.preferences, { theme: "light", codexLaunchMode: "readOnly" });
+    deepEqual(await says(), ["Agent default", "Read only"]);
+  } },
+
+  "a device that was refused a change of the settings makes one again once the PC lets it, without the connection ever having gone": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.preferences = { theme: "light" };
+    await open("/next/settings/appearance");
+    const only = page.getByText("This device can only watch."), to = (name: string): Promise<void> => page.getByRole("link", { name, exact: true }).click(), themes = page.getByRole("radiogroup", { name: "Theme", exact: true });
+    pc.preferences403 = true;
+    await themes.getByRole("radio", { name: "Dark" }).click();
+    await see(only);
+    await to("Chat");
+    await see(page.getByRole("heading", { name: "Chat", level: 1 }));
+    await until(() => pc.came.filter((path) => path === "/api/health?scope=bridge").length >= 2);
+    await see(only);
+    pc.preferences403 = false;
+    await to("Appearance");
+    await gone(only);
+    equal(pc.preferences["theme"], "light");
+    await themes.getByRole("radio", { name: "Dark" }).click();
+    await until(() => pc.preferences["theme"] === "dark");
+    equal(await only.count(), 0);
+  } },
+
+  "the settings' page about the agents says that it could not read them, and reads them again for whoever asks": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.catalogFail = true;
+    pc.integrationsFail = true;
+    await open("/next/settings/agents");
+    const main = page.getByRole("dialog", { name: "Settings", exact: true }), again = main.getByRole("button", { name: "Try again" });
+    await see(again);
+    equal(await main.getByText("Loading…").count(), 0);
+    pc.catalogFail = pc.integrationsFail = false;
+    await again.click();
+    await see(main.getByText("Claude Code"));
+    await gone(again);
+  } },
+
+  "a switch of the runtime in the settings that the PC did not answer may have been done, as it says there": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.runtimeHealth = runsOn("herdr-core");
+    await open("/next/settings/runtime");
+    const sure = page.getByRole("dialog").getByRole("button", { name: "Switch and restart" });
+    await see(page.getByRole("button", { name: "Use this" }));
+    await loseOnce(page, "/api/runtime");
+    await page.getByRole("button", { name: "Use this" }).click();
+    await sure.click();
+    await see(page.getByRole("alert").filter({ hasText: "No answer from the PC. It may have been done all the same." }));
+    await gone(sure);
+    equal(await page.getByText("Restarting Ovis on herdr TUI…").count(), 0);
+  } },
+
+  "the settings tell of a restart of the PC on its other runtime until it is back, and not any longer": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.runtimeHealth = runsOn("herdr-core");
+    await open("/next/settings/runtime");
+    await page.getByRole("button", { name: "Use this" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Switch and restart" }).click();
+    const restarts = page.getByText("Restarting Ovis on herdr TUI…");
+    await see(restarts);
+    pc.off = true; pc.cut();
+    await see(page.getByText(/Cannot reach .* offline/));
+    await see(restarts);
+    // it is back, and does not answer the first time
+    pc.runtimeHealth = runsOn("herdr");
+    await loseOnce(page, "/api/health");
+    pc.off = false;
+    await gone(restarts);
+    equal(await page.locator("html").getAttribute("data-lost"), "/api/health");
+    await see(page.getByText("In use · 0.9.3"));
+  } },
+
+  "settings agents, usage, runtime and experimental pages handle right paths, refusals, watch-only and multiple PCs": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const mini = pcs.get("mini")!;
+    mini.put({ ...(mini.entities.get("pc") as Pc), runtime: "herdr-core", version: "0.1.24" });
+    pc.catalog = {
+      platform: "linux",
+      agents: [
+        { id: "claude", name: "Claude Code", detect: { binaries: ["claude"] }, sign_in: { provider: "claude", in_agent: "/login" }, install: null, no_install: null, min_version: null, state: { installed: true, binary: "/usr/local/bin/claude", on_path: true, version: "2.1.311", version_error: null, meets_min_version: true } },
+        { id: "codex", name: "Codex", detect: { binaries: ["codex"] }, sign_in: { provider: "codex", in_agent: null }, install: null, no_install: null, min_version: null, state: { installed: true, binary: "/usr/local/bin/codex", on_path: true, version: "0.163.0", version_error: null, meets_min_version: true } },
+        { id: "grok", name: "Grok Build", detect: { binaries: ["grok"] }, sign_in: null, install: { primary: { command: "npm i -g @xai/grok" } }, no_install: null, min_version: null, state: { installed: false, binary: null, on_path: false, version: null, version_error: null, meets_min_version: null } },
+      ],
+    };
+    mini.catalog = { platform: "macos", agents: [{ id: "pi", name: "pi", detect: { binaries: ["pi"] }, sign_in: null, install: null, no_install: null, min_version: null, state: { installed: true, binary: "/opt/homebrew/bin/pi", on_path: true, version: "0.9.1", version_error: null, meets_min_version: true } }] };
+    pc.integrations = { integrations: [{ target: "claude", label: "claude", command: "claude", available: true, state: "current" }, { target: "codex", label: "codex", command: "codex", available: true, state: "outdated" }, { target: "gemini", label: "gemini", command: "gemini", available: true, state: "not_installed" }] };
+    pc.skills = { app_version: "0.5.19", removed: false, outdated: true, skills: [{ name: "ovis-workspace", copies: [{ place: "agents", path: "~/.agents/skills/ovis-workspace", state: "installed", version: "0.5.18" }] }] };
+    pc.statusline = { supported: true, installed: true };
+    pc.runtimeHealth = { runtime: "herdr-core", herdr: { version: "0.1.24", runtime: "herdr-core", restore_screen: true }, herdr_core: { version: "0.1.24", session: "default", running: true }, herdr_runtime: { serving: "herdr-core", source: "saved", tui: { installed: true, running: true }, app_installed: true, switch_to: "herdr", locked: null, default_runtime: "herdr-core" } };
+    pc.preferences = { showUsage: true, usageCount: "left", usageGlance: "session", usageSort: "manual", usageSource: "removed-pc" };
+    pc.put({ ...(pc.entities.get("pc") as Pc), usage: true });
+
+    // Agents: catalog, expandable details, recheck, skills refusal + install, multi-PC switcher
+    await open("/next/settings/agents");
+    const main = page.getByRole("dialog", { name: "Settings" });
+    await see(main.getByText("Claude Code"));
+    await main.getByRole("button", { name: /^Claude Code/ }).click();
+    await see(main.getByText("/usr/local/bin/claude"));
+    await see(main.getByText("Installed"));
+    await main.getByRole("button", { name: /^Codex/ }).click();
+    await see(main.getByText("herdr integration install codex"));
+    await page.getByRole("button", { name: "Check again" }).click();
+    await until(() => pc.catalogRechecks >= 1);
+    pc.skillsFail = true;
+    await page.getByRole("button", { name: "Update to 0.5.19" }).click();
+    await see(page.getByRole("alert").filter({ hasText: "skills unwritable" }));
+    pc.skillsFail = false;
+    await page.getByRole("button", { name: "Update to 0.5.19" }).click();
+    await until(() => pc.skillsActions.includes("install"));
+    await page.getByRole("group", { name: "PC" }).getByRole("button", { name: "맥미니" }).click();
+    await see(page.getByText("0.9.1"));
+
+    // Usage: shared controls, unknown saved source preserved, statusline refusal then off
+    await page.getByRole("link", { name: "Usage" }).click();
+    await see(page.getByRole("heading", { name: "Usage", level: 1 }));
+    equal((await page.getByRole("combobox", { name: "Read usage from" }).textContent())?.trim(), "removed-pc · Offline");
+    await page.getByRole("radiogroup", { name: "Limit shown" }).getByRole("radio", { name: "Weekly" }).click();
+    await until(() => pc.preferences["usageGlance"] === "week");
+    await page.getByRole("radiogroup", { name: "Sort accounts" }).getByRole("radio", { name: "Most left" }).click();
+    await until(() => pc.preferences["usageSort"] === "remaining");
+    pc.statuslineFail = true;
+    await page.getByRole("switch", { name: "Read Claude's limits from its status line" }).click();
+    await see(page.getByRole("alert"));
+    pc.statuslineFail = false;
+    await page.getByRole("switch", { name: "Read Claude's limits from its status line" }).click();
+    await until(() => pc.statusline.installed === false);
+    // it can be turned on again here, and the PC of these ways takes no more than the real one does
+    await page.getByRole("switch", { name: "Read Claude's limits from its status line", checked: false }).click();
+    await until(() => pc.statusline.installed);
+    deepEqual(await page.evaluate(async () => {
+      const ask = async (method: string, body: unknown): Promise<number> => (await fetch("/api/usage/statusline", { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status;
+      return [await ask("PUT", { enabled: false }), await ask("POST", { enabled: false, extra: 1 })];
+    }), [405, 400]);
+    equal(pc.statusline.installed, true);
+
+    // Runtime: Keep the last screen, other PCs read-only, switch refusal then accepted 202
+    await page.getByRole("link", { name: "Runtime" }).click();
+    await see(page.getByRole("heading", { name: "Runtime", level: 1 }));
+    await see(page.getByText("herdr-core 0.1.24"));
+    await page.getByRole("switch", { name: "Keep the last screen" }).click();
+    await until(() => pc.preferences["restoreLostScreen"] === true);
+    pc.runtimeSwitchRefusal = { status: 409, code: "runtime_locked", message: "this server cannot switch its runtime" };
+    await page.getByRole("button", { name: "Use this" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Switch and restart" }).click();
+    await see(page.getByRole("alert").filter({ hasText: "this server cannot switch its runtime" }));
+    pc.runtimeSwitchRefusal = null;
+    await page.getByRole("button", { name: "Use this" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Switch and restart" }).click();
+    await see(page.getByText("Restarting Ovis on herdr TUI…"));
+    deepEqual(pc.runtimeSwitches, ["herdr"]);
+
+    // Experimental: the 3 host-read toggles and this device's codexDrag, no unread rows, rollback on failure
+    await page.getByRole("link", { name: "Experimental" }).click();
+    await see(page.getByRole("heading", { name: "Experimental", level: 1 }));
+    await see(page.getByRole("switch", { name: "Codex panes: let Codex select and scroll" }));
+    const lockSwitch = page.getByRole("switch", { name: "Lock pinned agents" });
+    pc.preferencesFail = true;
+    await lockSwitch.click();
+    await see(page.getByRole("alert"));
+    equal(await lockSwitch.getAttribute("aria-checked"), "false");
+    pc.preferencesFail = false;
+    await page.getByRole("alert").getByRole("button", { name: "Retry" }).click();
+    await until(() => pc.preferences["agentLocks"] === true);
+    await until(async () => (await lockSwitch.getAttribute("aria-checked")) === "true");
+    await gone(page.getByRole("alert"));
+
+    // Watch-only: hides Use this / Setup guide / skills actions and disables Experimental toggles
+    pc.watch = true;
+    await open("/next/settings/runtime");
+    await see(page.getByText("This device can only watch."));
+    equal(await page.getByRole("button", { name: "Use this" }).count(), 0);
+    await page.getByRole("link", { name: "Experimental" }).click();
+    equal(await page.getByRole("switch", { name: "Lock pinned agents" }).isDisabled(), true);
   } },
 };
 

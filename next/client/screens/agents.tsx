@@ -2,6 +2,7 @@ import { BellOff, ChevronDown, ChevronRight, Clock } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Status } from "../../protocol/v1.ts";
 import { familiesOf, inOrder, keepOrder, type Order, orderNow } from "../agent-order.ts";
+import { subscribeSettings } from "../settings.ts";
 import { later } from "../later.ts";
 import { More } from "../more.tsx";
 import { joins } from "../moves.ts";
@@ -39,6 +40,8 @@ export function Agents({ places, pinned, statusOf, chosen, searching, sent, open
   open: boolean; turn: () => void; isOpen: (key: string, usual?: boolean) => boolean; fold: (key: string, open: boolean) => void; menuOf: (place: Place) => string | undefined; /** That menu is here. */ asks: boolean;
 }) {
   const now = useNow(), [order, setOrder] = useState(orderNow), [held, setHeld] = useState<Held | null>(null), letting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // the settings lie over the list, and have the same choice
+  useEffect(() => subscribeSettings(() => { setOrder(orderNow()); }), []);
   const groupOf = (place: Place): Group => place.pane.failed ? "blocked" : statusOf(place);
   const byKey = new Map(places.map((place) => [keyOf(place), place])), isPinned = (place: Place): boolean => pinned.includes(keyOf(place));
   const families = familiesOf(places, (place) => place.pane.parent === undefined || isPinned(place) ? undefined : byKey.get(`${place.pc.address}|${place.pane.parent}`))

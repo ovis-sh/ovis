@@ -2,8 +2,8 @@ import { HOME, screenAt } from "./way.ts";
 
 /** The screen this one was opened from, kept with its place in the browser's history: to go there is to go back, so that a phone's own back leads out and not through the list again. */
 export const cameFrom = (): string | undefined => place().from;
-/** `over`: how many things lie over the screen. `under`: which screen the settings lie over, and `deep` how many places back that is. */
-const place = (): { from?: string; over?: number; under?: string; deep?: number } => (history.state ?? {}) as object;
+/** `over`: how many things lie over the screen. `under`: which screen the settings lie over, `deep` how many places back that is, and `is` what has come in its place. */
+const place = (): { from?: string; over?: number; under?: string; deep?: number; is?: string } => (history.state ?? {}) as object;
 
 /** The settings lie over a screen, which stays as it is. */
 const SETTINGS = `${HOME}/settings`, areSettings = (screen: string): boolean => `${screen}/`.startsWith(`${SETTINGS}/`);
@@ -11,13 +11,15 @@ const SETTINGS = `${HOME}/settings`, areSettings = (screen: string): boolean => 
 let since: { over: string | undefined; is: string } | undefined;
 /** Where they lead that are on their way out. */
 let closes: string | undefined;
-/** What had the keyboard when they were opened. */
-export let opener: Element | null = null;
+let opener: Element | null = null;
+/** What had the keyboard when they were opened. Safari leaves it on the page when a link is pressed, and then it is that link. */
+export const openedFrom = (): HTMLElement | null => opener instanceof HTMLElement && opener.isConnected && opener !== document.body ? opener : document.querySelector<HTMLElement>(`a[href="${SETTINGS}"]`);
 export const isSet = (): boolean => areSettings(screenAt(location.href));
 /** The screen that is drawn: the one of the address, or the one under the settings. Whoever opened them by their address has the list there. */
 export function drawn(): string {
-  const { under } = place();
-  return !isSet() ? screenAt(location.href) : since && since.over === under ? since.is : under ?? `${HOME}/`;
+  if (!isSet()) return screenAt(location.href);
+  keepSince();
+  return since?.is ?? place().under ?? `${HOME}/`;
 }
 /** They lead back to what they lie over, past their own places in the history. */
 export function closeSettings(): void {
@@ -27,10 +29,18 @@ export function closeSettings(): void {
   late = undefined;
   dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
 }
+/** Each of their places in the history has it, for whoever loads the page again there. */
+function keepSince(): void {
+  const { under, is } = place();
+  if (!since || since.over !== under) since = is === undefined ? undefined : { over: under, is };
+  else if (is !== since.is) history.replaceState({ ...history.state, is: since.is }, "");
+}
 /** On the way back, which takes the browser a moment: a second click in it must not lead out of the app. */
 let leaving = false;
 /** It leads only from what lay over the screen to the screen. */
 let uncovering = false;
+/** Where somebody goes, or is led, after such a step: in the order in which it was asked for. */
+const waiting: (() => void)[] = [];
 /** Another page is on its way in place of these screens. */
 let ending = false;
 let changed = (): void => {};
@@ -91,7 +101,9 @@ function back(places: number, other: () => void): void {
     dispatchEvent(missed = new PopStateEvent("popstate", { state: history.state }));
   };
   const { navigation } = window as { navigation?: { currentEntry: { index: number } | null; entries(): { key: string }[]; traverseTo(key: string): Record<"committed" | "finished", Promise<unknown>> } };
-  const to = navigation?.currentEntry && navigation.entries()[navigation.currentEntry.index - places];
+  // Safari 27.3 has a place twice in a row, by one key, once a link has opened the same page again there
+  const past = navigation?.currentEntry && navigation.entries().slice(0, navigation.currentEntry.index + 1).filter(({ key }, i, all) => key !== all[i + 1]?.key);
+  const to = past?.at(-1 - places);
   timer = setTimeout(miss, to ? TOLD_STEP_MS : STEP_MS);
   if (to) {
     try {
@@ -105,7 +117,7 @@ function back(places: number, other: () => void): void {
   }
 }
 
-export const isLeaving = (): boolean => leaving || ending;
+export const isLeaving = (): boolean => leaving || ending || waiting.length > 0;
 /** Pushes a place for an overlay over the current screen. */
 export function cover(): void {
   late = undefined;
@@ -131,8 +143,8 @@ let alone = false;
 /** When somebody was led on together with their keyboard, whose next keys may be meant for where they were. */
 export const led = { at: -Infinity };
 
-/** Goes to a screen; with `replace` it is another face of the same place. `byItself`: nobody asked for it. */
-export function go(href: string, replace = false, byItself = false): void {
+/** Goes to a screen; with `replace` it is another face of the same place. `byItself`: nobody asked for it. `still`: whether it is to go there yet once a step that is on its way has been waited for. */
+export function go(href: string, replace = false, byItself = false, still = (): boolean => true): void {
   const screen = screenAt(href), here = screenAt(location.href), set = isSet(), opens = areSettings(screen), { under, deep = 0 } = place();
   if ((leaving && !uncovering) || screen === here) return;
   if (set && !opens && !uncovering) {
@@ -144,10 +156,15 @@ export function go(href: string, replace = false, byItself = false): void {
   }
   // what lies over this screen goes first, and its places in the history with it
   if (!leaving && overlays()) uncover(overlays());
-  if (uncovering) return addEventListener("popstate", () => go(href, replace, byItself), { once: true });
+  if (uncovering || waiting.length) {
+    // one listener for all: between two of them the browser lets the page be drawn, which would lead on by itself from where nobody is to stay
+    if (!waiting.length) addEventListener("popstate", () => { for (const goes of waiting.splice(0)) goes(); }, { once: true });
+    waiting.push(() => { if (still()) go(href, replace, byItself, still); });
+    return;
+  }
   alone = byItself;
   if (opens && !set) { since = undefined; opener = document.activeElement; }
-  const next = { from: here, ...opens && { under: set ? under : here, deep: set ? deep + 1 : 1 } };
+  const next = { from: here, ...opens && { under: set ? under : here, deep: set ? deep + 1 : 1, is: since?.is } };
   if (screen === cameFrom()) return back(1, () => { if (screenAt(location.href) !== screen) history.pushState(next, "", href); });
   late = undefined;
   if (replace) history.replaceState(history.state, "", href); else history.pushState(next, "", href);
