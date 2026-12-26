@@ -37,10 +37,11 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * PC or a process that runs on this one: the browser then ends as it starts, with Chrome's code for a profile that
  * another browser has (21). It writes the arguments it was started with, what it found of an earlier browser as it
  * started, each call it heard (with the session it named) and a SIGTERM to `heard.log` beside the profile. Each attach
- * opens a session of its own, whose events (a screencast's frames, Runtime.enable's context) come with its ID.
- * OVIS_FAKE_BROWSER: `no-sandbox` and
- * `leaves` end it as it starts, whatever lock is there; `hangs` keeps it running when it is asked to close or sent a
- * SIGTERM; a call's name ends it at that call, as a crash would.
+ * opens a session of its own, whose events (a screencast's frames, Runtime.enable's context) come with its ID. A script
+ * is the number of times it changes the page, each a frame of its own: as Chrome was measured to do, it drops those it
+ * draws while three wait for their acknowledgement, starts no screencast twice, and begins one with the page as it is.
+ * OVIS_FAKE_BROWSER: `no-sandbox` and `leaves` end it as it starts, whatever lock is there; `hangs` keeps it running when
+ * it is asked to close or sent a SIGTERM; a call's name ends it at that call, as a crash would.
  */
 const FAKE_BROWSER = String.raw`
 const { appendFileSync, createReadStream, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync, writeSync } = require("node:fs");
@@ -75,9 +76,20 @@ const answers = {
   "Target.createTarget": { targetId: "page-1" },
   "Target.getTargetInfo": { targetInfo: { targetId: "page-1", type: "page", title: "", url: "about:blank", attached: true, browserContextId: "context-1" } },
   "Browser.getVersion": { protocolVersion: "1.3", product: "HeadlessChrome/140.0.7339.0", revision: "@1", userAgent: "HeadlessChrome/140.0.7339.0", jsVersion: "14.0" },
+  "Runtime.evaluate": { result: { type: "undefined" } },
 };
 let sessions = 0;
 const send = (message) => writeSync(4, JSON.stringify(message) + "\0");
+let changes = 0;
+// each session's screencast, by the frames that wait for their acknowledgement
+const casts = new Map();
+const draw = (sessionId) => {
+  const waiting = casts.get(sessionId);
+  if (waiting === 3) return;
+  casts.set(sessionId, waiting + 1);
+  const data = Buffer.from(sessionId + (changes > 0 ? " change " + changes : "")).toString("base64");
+  send({ method: "Page.screencastFrame", params: { data, sessionId: 1, metadata: { deviceWidth: 1280, deviceHeight: 800 } }, sessionId });
+};
 let buffer = "";
 const input = createReadStream(null, { fd: 3, encoding: "utf8" });
 input.on("data", (chunk) => {
@@ -93,10 +105,22 @@ input.on("data", (chunk) => {
     if (method === "Runtime.enable" && sessionId) send({ method: "Runtime.executionContextCreated", params: { context: { id: 1 } }, sessionId });
     // a call Chrome leaves unanswered, as a promise that never settles leaves Runtime.awaitPromise
     if (method === "Runtime.awaitPromise") continue;
+    if (method === "Page.startScreencast" && casts.has(sessionId)) {
+      send({ id, error: { code: -32000, message: "Screencast is already active" } });
+      continue;
+    }
     send({ id, result: method === "Target.attachToTarget" ? { sessionId: "session-" + ++sessions } : answers[method] ?? {} });
     // a navigation of any session changes the page's target: its address, and the title of the page it opened
     if (method === "Page.navigate") send({ method: "Target.targetInfoChanged", params: { targetInfo: { targetId: "page-1", type: "page", url: params.url, title: "Opened " + params.url, attached: true } } });
-    if (method === "Page.startScreencast" && sessionId) send({ method: "Page.screencastFrame", params: { data: Buffer.from(sessionId).toString("base64"), sessionId: 1, metadata: { deviceWidth: 1280, deviceHeight: 800 } }, sessionId });
+    if (method === "Page.startScreencast") { casts.set(sessionId, 0); draw(sessionId); }
+    if (method === "Page.stopScreencast") casts.delete(sessionId);
+    if (method === "Page.screencastFrameAck" && casts.has(sessionId)) casts.set(sessionId, casts.get(sessionId) - 1);
+    if (method === "Runtime.evaluate") {
+      for (const until = changes + Number(params.expression); changes < until;) {
+        changes += 1;
+        for (const session of casts.keys()) draw(session);
+      }
+    }
     if (method === "Browser.close") closed();
   }
 });
@@ -196,6 +220,28 @@ it.skipIf(process.platform === "win32")("gives an agent's own connection a sessi
   // a session that ends undoes the size of the view it may have set: the server sets its own again
   expect(calls.slice(calls.indexOf("Target.detachFromTarget session-2")).slice(0, 2)).toEqual(["Target.detachFromTarget session-2", "Emulation.setDeviceMetricsOverride @session-1"]);
   expect(calls).not.toContain("Page.stopScreencast @session-1");
+}));
+
+it.skipIf(process.platform === "win32")("shows a page that rests as it is, though Chrome dropped its last changes, and starts the frames anew only after some that came close together", () => withFakeBrowser("", async ({ browser, heard, gone }) => {
+  const frames: string[] = [];
+  const page = await browser.openPage({ onFrame: ({ data }) => frames.push(Buffer.from(data.slice("data:image/jpeg;base64,".length), "base64").toString()), onExit: () => undefined });
+  const calls = (method: string): number => heard().filter((line) => line === `${method} @session-1`).length;
+  /** waits until the browser heard `count` acknowledgements, and what the server sent with the last of them */
+  const acknowledged = async (count: number): Promise<void> => {
+    for (let tries = 0; tries < 200 && calls("Page.screencastFrameAck") < count; tries++) await Bun.sleep(10);
+    await page.evaluate("0");
+  };
+  await acknowledged(1);
+  await page.evaluate("1");
+  await acknowledged(2);
+  expect(frames).toEqual(["session-1", "session-1 change 1"]);
+  expect(calls("Page.startScreencast")).toBe(1);
+  await page.evaluate("5");
+  await acknowledged(6);
+  expect(frames.slice(2)).toEqual(["session-1 change 2", "session-1 change 3", "session-1 change 4", "session-1 change 6"]);
+  expect(calls("Page.startScreencast")).toBe(2);
+  page.close();
+  await gone();
 }));
 
 it.skipIf(process.platform === "win32")("follows the page's address and title as Chrome tells of them, after a navigation of an agent's own connection too", () => withFakeBrowser("", async ({ browser, gone }) => {

@@ -7,3 +7,5 @@
 ### Fixed
 - A page in the browser panel keeps its height after a tool that an agent connected to it, and that had
   set the page's size, disconnects.
+- The browser panel no longer stays on an older picture of an agent's page that changed several times at
+  once, as while it scrolls, and then stopped.
