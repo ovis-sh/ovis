@@ -44,11 +44,11 @@ function PageAsks({ dialog, onAnswer }: { dialog: PageDialog; onAnswer: (answer:
   const { kind, from } = dialog, prompt = kind === "prompt", leave = kind === "leave";
   const answer = (accept: boolean): void => onAnswer({ kind: "answer-dialog", dialog: dialog.id, accept, ...(accept && prompt ? { text } : {}) });
   return (
-    <div className="browser-control-dialog flex-none border-b border-border-hairline bg-elevated px-[var(--space-3)] py-[var(--space-2-5)] text-sm" role="alertdialog"
+    <div className="browser-control-dialog flex-none border-b border-border-hairline bg-elevated px-[var(--space-3)] py-[var(--space-2-5)] text-sm" role="group"
       aria-labelledby={`${id}from`} aria-describedby={`${id}says`} data-kind={kind}>
       <form className="flex flex-col gap-[var(--space-2)]" onSubmit={(event) => { event.preventDefault(); answer(true); }}>
         <p id={`${id}from`} className="m-0 truncate text-meta text-text-dim">{from === "" ? t("This page says") : t("{site} says", { site: from })}</p>
-        <p id={`${id}says`} className="m-0 max-h-[40dvh] overflow-y-auto whitespace-pre-wrap text-text-strong wrap-anywhere">{leave ? t("Leave this page? What you wrote there may be lost.") : dialog.says}</p>
+        <p id={`${id}says`} role="alert" className="m-0 max-h-[40dvh] overflow-y-auto whitespace-pre-wrap text-text-strong wrap-anywhere">{leave ? t("Leave this page? What you wrote there may be lost.") : dialog.says}</p>
         {prompt && <input className="input" aria-label={t("Your answer")} autoComplete="off" value={text} onChange={(event) => setText(event.target.value)} />}
         <div className="flex justify-end gap-[var(--space-2)]">
           {kind !== "alert" && <button type="button" className="btn" onClick={() => answer(false)}>{leave ? t("Stay on the page") : t("Cancel")}</button>}
