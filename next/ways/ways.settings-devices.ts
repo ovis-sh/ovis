@@ -179,18 +179,13 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
       { id: "0000000000000001", label: "Chrome (Mac)", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: true, via_relay: true },
       { id: "0000000000000002", label: "Old phone", role: "drive", created_at: "2026-12-21T00:00:00Z", last_seen_at: new Date().toISOString(), current: false },
     ];
-    const { promise: holds, resolve: goes } = Promise.withResolvers<void>(), { promise: reached, resolve: isReached } = Promise.withResolvers<void>();
-    // the PC has answered the check, and that is long on its way
-    await page.route(({ search, pathname }) => pathname === "/api/devices" && search === "?check=1", async (route) => {
-      const response = await route.fetch();
-      isReached();
-      await holds;
-      await route.fulfill({ response });
-    });
+    // the PC has looked by then, and its answer is long on its way
+    const { promise: takes, resolve: goes } = Promise.withResolvers<void>();
+    pc.dev.checkTakes = takes;
     await open("/next/settings/environments");
     await see(page.getByText("Old phone"));
     await page.getByRole("button", { name: "Check now" }).click();
-    await reached;
+    await until(() => pc.dev.deviceChecks === 1);
     await page.getByRole("button", { name: "Remove Old phone from this PC" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
     // its row has gone, and not only its button, which nobody can press beside the question
