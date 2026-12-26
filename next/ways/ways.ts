@@ -13795,8 +13795,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     told({ codexLaunchModel: "other-3", codexLaunchEffort: "high" });
     await until(async () => (await effort.textContent())?.trim() === "high");
     await model.fill("other-2");
+    const again = page.waitForResponse((answer) => answer.request().method() === "PUT" && answer.url().endsWith("/api/preferences"));
     await model.press("Enter");
-    await until(() => pc.preferences["codexLaunchModel"] === "other-2");
+    await again;
+    equal(pc.preferences["codexLaunchModel"], "other-2");
     equal(await model.inputValue(), "other-2");
     // but who takes back what they typed and leaves has chosen nothing
     await model.fill("other-22");
