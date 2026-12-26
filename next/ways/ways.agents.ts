@@ -4,7 +4,7 @@ import { projectNextSettings } from "../protocol/preferences.ts";
 import type { Pane, Pc, Workspace } from "../protocol/v1.ts";
 import type { ScriptedPc } from "./server.ts";
 import { come, entry, menuOf, rest, row } from "./ways.menus.ts";
-import { box, gone, see, tap, until, type Ways } from "./ways.ts";
+import { box, gone, ringsOf, see, tap, until, type Ways } from "./ways.ts";
 
 const DESK = { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } };
 const sheet = (page: Page): Locator => page.getByRole("dialog", { name: "Settings", exact: true });
@@ -51,7 +51,7 @@ function crowd(pc: ScriptedPc): void {
     { ...stock, panes: ["count", "log", "bolts", "report"], tabs: ["count-tab", "log-tab", "bolts-tab", "report-tab"] });
 }
 
-const SIGNS = { classic: "Classic", dots: "Dots", symbols: "Symbols", herdr: "Herdr app" } as const;
+const SIGNS = { classic: "Classic", earlier: "Earlier Ovis", herdr: "Herdr app", dots: "Dots", symbols: "Symbols" } as const;
 /** Chooses how the signs are drawn, in the settings, and what is there of them afterwards behind those. */
 async function signed(page: Page, name: string): Promise<void> {
   await page.goto(`${new URL(page.url()).origin}/next/settings/appearance`);
@@ -67,7 +67,7 @@ const drawn = (within: Locator): Promise<string[]> => within.locator("i, svg[rol
   if (one.closest(".mark") || one.hasAttribute("style") || width === 0 || (!says && !one.hasAttribute("aria-hidden"))) return [];
   const colour = (name: string): string => { const probe = document.createElement("b"); probe.style.color = `var(--${name})`; one.parentElement!.append(probe); const is = getComputedStyle(probe).color; probe.remove(); return is; };
   const named = (is: string): string => ["behind", "faint", "working"].find((name) => colour(name) === is) ?? is;
-  const look = one.textContent || (one.matches(".turns") ? "turns" : one.tagName === "svg" ? "icon" : parseFloat(borderTopWidth) > 0 ? `ring ${named(borderTopColor)}` : `point ${named(backgroundColor)}`);
+  const look = one.textContent || (one.matches(".turns") ? "turns" : one.matches(".breathes") ? "breathes" : one.tagName === "svg" ? "icon" : parseFloat(borderTopWidth) > 0 ? `ring ${named(borderTopColor)}` : `point ${named(backgroundColor)}`);
   return [`${says ?? "-"}: ${look}`];
 }));
 const draws = async (within: Locator, wanted: string[], why = ""): Promise<void> => { let now: string[] = []; await until(async () => { now = await drawn(within); return now.join("\n") === wanted.join("\n"); }).catch(() => deepEqual(now, wanted, why)); };
@@ -81,11 +81,11 @@ export const AGENT_WAYS: Ways = {
     const agents = page.locator(".agents section").first().locator("xpath=.."), tabs = page.getByRole("navigation", { name: "checkout-api" }), head = page.locator("header").filter({ hasText: "결제 중복 막기" }).last();
     // who needs somebody, of whom one has stopped; what is done; who works, one of them with only a command left
     const looks = {
-      classic: { blocked: "?", failed: "icon", done: "icon", working: "turns", background: "ring behind" }, dots: { blocked: "●", failed: "!", done: "●", working: "●", background: "●" },
+      classic: { blocked: "?", failed: "icon", done: "icon", working: "turns", background: "ring behind" }, earlier: { blocked: "?", failed: "icon", done: "icon", working: "breathes", background: "ring behind" }, dots: { blocked: "●", failed: "!", done: "●", working: "●", background: "●" },
       symbols: { blocked: "×", failed: "!", done: "✓", working: "◐", background: "◐" }, herdr: { blocked: "!", failed: "icon", done: "point behind", working: "turns", background: "ring behind" },
     };
     await see(tabs);
-    for (const signs of ["classic", "herdr", "dots", "symbols"] as const) {
+    for (const signs of ["classic", "herdr", "dots", "earlier", "symbols"] as const) {
       const is = looks[signs], all = async (): Promise<void> => {
         const wanted = [`Question: ${is.blocked}`, `Stopped on an error: ${is.failed}`, `Done: ${is.done}`, `Working: ${is.working}`, `Working: ${is.working}`, `Background: ${is.background}`].sort();
         let now: string[] = [];
@@ -95,7 +95,7 @@ export const AGENT_WAYS: Ways = {
       if (signs !== "classic") {
         await signed(page, SIGNS[signs]);
         // the list behind the settings has them at once
-        await until(async () => (await drawn(agents)).includes(`Done: ${is.done}`) && (await drawn(agents)).includes(`Question: ${is.blocked}`));
+        await until(async () => { const now = await drawn(agents); return [`Done: ${is.done}`, `Question: ${is.blocked}`, `Working: ${is.working}`].every((one) => now.includes(one)); });
         await open("/next/pane/pay");
       }
       await all();
@@ -113,6 +113,70 @@ export const AGENT_WAYS: Ways = {
     await signed(page, SIGNS.classic);
     await open("/next/pane/pay");
     await draws(tabs, ["Question: ?"]);
+  } },
+
+  ...Object.fromEntries((["dark", "light", "own"] as const).map((theme): [string, Ways[string]] => [`with the signs of earlier Ovis an agent at work has a point that grows lighter and darker, all of them as one and in the colour of the theme, stands where less is to move, and is told from the ring of work in the background: ${{ dark: "a dark one", light: "a light one", own: "one that somebody brought along" }[theme]}`, { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const names = "bg bg-panel bg-elevated bg-hover bg-input border border-strong text text-dim text-strong accent accent-tint primary primary-text notice scrim shadow-card shadow-drawer status-working status-working-tint status-blocked status-blocked-tint status-done status-done-tint syntax-function syntax-keyword syntax-string syntax-number syntax-type syntax-variable syntax-meta".split(" ");
+    const row = { id: "custom:0123abcd", mode: "dark", vars: { ...Object.fromEntries(names.map((name) => [name, "#aabbcc"])), bg: "#102030", "bg-panel": "#203040", "bg-hover": "#304050", "status-working": "#ff00c8" }, terminal: { background: "#112233", foreground: "#ddeeff" } };
+    await page.addInitScript(({ row, theme }) => {
+      localStorage.setItem("ovis:herdr-signs", '"earlier:classic"');
+      localStorage.setItem("ovis:settings", JSON.stringify({ theme: theme === "light" ? "light" : "dark", darkTheme: "codex", lightTheme: "codex" }));
+      if (theme === "own") { localStorage.setItem("ovis:custom-theme-rows", JSON.stringify({ dark: row })); localStorage.setItem("ovis:custom-themes", JSON.stringify({ themes: [], dark: "0123abcd", light: null })); }
+    }, { row, theme });
+    const list = page.locator(".list"), working = list.getByRole("img", { name: "Working" }), background = list.getByRole("img", { name: "Background" }), { looks } = ringsOf(page);
+    const strong = async (signs: Locator): Promise<number[]> => (await looks(signs, "--behind")).map(({ middle }) => middle);
+    const seen: number[] = [];
+    await open("/next/");
+    if (theme === "own") await see(page.locator('html[data-palette="own-dark"]'));
+    // in rows that have their places
+    await until(async () => (await strong(working)).length > 1);
+    // over more than one breath
+    for (const end = performance.now() + 2_400; performance.now() < end; await Bun.sleep(70)) {
+      const now = await strong(working);
+      ok(now.length > 1 && Math.max(...now) - Math.min(...now) < .06, `not as one: ${now.join()}`);
+      seen.push(now[0]!);
+    }
+    ok(Math.abs(Math.max(...seen) - 1) < .05 && Math.abs(Math.min(...seen) - .68) < .05, seen.join());
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const still: number[] = [];
+    for (let i = 0; i < 6; i += 1) { still.push(...await strong(working)); await Bun.sleep(170); }
+    ok(still.length >= 12 && still.every((one) => Math.abs(one - 1) < .02), `with less motion: ${still.join()}`);
+    // of those that stand high enough to be seen
+    for (const id of ["pay", "export", "count"]) pc.change(id, { status: "working", background: true });
+    await until(async () => (await strong(background)).length > 0);
+    const rings = await strong(background);
+    ok(rings.every((one) => Math.abs(one) < .3), `the ring is full: ${rings.join()}`);
+  } }])),
+
+  "the signs of earlier Ovis are one of five choices that nothing cuts off on a phone 360 px wide, in two lines at most, and hold as those of the Herdr app do": { size: { width: 360, height: 780 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    for (const [language, label, wanted] of [["en", "Status indicators", Object.values(SIGNS)], ["ko", "상태 표시", ["기본", "이전 Ovis", "Herdr 앱", "점", "기호"]]] as const) {
+      await open("/next/settings/appearance");
+      await page.evaluate((language) => localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), language })), language);
+      await page.reload();
+      const all = page.getByRole("radiogroup", { name: label });
+      await see(page.locator("details").first());
+      await page.locator("details").evaluateAll((all) => { for (const one of all) one.setAttribute("open", ""); });
+      await all.scrollIntoViewIfNeeded();
+      deepEqual(await all.getByRole("radio").allTextContents(), [...wanted]);
+      const { lines, cut } = await all.evaluate((all) => {
+        const faces = [...all.querySelectorAll<HTMLElement>("[role=radio]")], within = all.getBoundingClientRect();
+        return { lines: new Set(faces.map((one) => Math.round(one.getBoundingClientRect().top))).size, cut: faces.filter((one) => {
+          const words = document.createRange(), box = one.getBoundingClientRect();
+          words.selectNodeContents(one.firstElementChild!.firstChild!);
+          const { left, right } = words.getBoundingClientRect();
+          return left < box.left || right > box.right || box.left < within.left || box.right > within.right;
+        }).map((one) => one.textContent) };
+      });
+      ok(lines <= 2, `${lines} lines`);
+      deepEqual(cut, []);
+    }
+    await page.getByRole("radio", { name: "이전 Ovis" }).tap();
+    deepEqual(await page.evaluate(() => [localStorage.getItem("ovis:herdr-signs"), JSON.parse(localStorage.getItem("ovis:settings")!).statusIndicators ?? "classic"]), ['"earlier:classic"', "classic"]);
+    await page.reload();
+    // its row lies in a fold again
+    await until(async () => await page.getByRole("radio", { name: "이전 Ovis", includeHidden: true }).getAttribute("aria-checked") === "true");
   } },
 
   "with the signs of the Herdr app a workspace leaves it to the list of the agents to say how they stand, and says it itself where there is none; a row says that it needs somebody where no heading does": { ...DESK, async walk({ page, pc, open }) {

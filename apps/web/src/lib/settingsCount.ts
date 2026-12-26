@@ -255,9 +255,12 @@ const settingsCount = createSettingsCount({
 if (typeof document !== "undefined") onTelemetryStatus((status) => tally(() => settingsCount.heard(status)));
 
 const HERDR_SIGNS_KEY = "ovis:herdr-signs";
-/** The status signs the new screens keep beside `statusIndicators` where somebody chose those of the Herdr app: they hold as long as that is what it was then (next/client/settings.ts). */
-function signsBeside(): unknown {
-  try { return JSON.parse(window.localStorage.getItem(HERDR_SIGNS_KEY) ?? "null"); } catch { return null; }
+/** The signs of the Herdr app or of earlier Ovis, which only the new screens have and keep beside `statusIndicators`: they hold as long as that is what it was then (next/client/settings.ts). */
+function signsBeside(indicators: string): "herdr" | "earlier" | undefined {
+  try {
+    const kept: unknown = JSON.parse(window.localStorage.getItem(HERDR_SIGNS_KEY) ?? "null");
+    return kept === indicators ? "herdr" : kept === `earlier:${indicators}` ? "earlier" : undefined;
+  } catch { return undefined; }
 }
 const matches = (query: string): boolean => window.matchMedia?.(query).matches === true;
 
@@ -275,7 +278,7 @@ export function useSettingsCount(known: boolean, cut: boolean): void {
         // a computer's window is narrow for a while; its settings are not chosen for that
         const small = deviceKind() === "phone" && matches(MOBILE_TERMINAL_QUERY);
         const settings = storedSettings(store.own());
-        return changedSettings(settings, { touch, narrow: touch || small, smallTerminal: small, core, herdrSigns: signsBeside() === settings.statusIndicators });
+        return changedSettings(settings, { touch, narrow: touch || small, smallTerminal: small, core, ownSigns: signsBeside(settings.statusIndicators) });
       }, reloaded);
     });
     const unwatch = store.watch(() => tally(() => settingsCount.changed()));

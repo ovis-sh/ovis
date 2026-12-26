@@ -1,4 +1,5 @@
 import { expect, it } from "bun:test";
+import { LOW } from "./turning.ts";
 
 const read = (file: string): Promise<string> => Bun.file(new URL(file, import.meta.url)).text(), HEX = "#[0-9a-f]{6}(?:[0-9a-f]{2})?";
 const [codex, others, styles, brought, kinds] = await Promise.all(["./themes.css", "./palettes.css", "./written.css", "./own-theme.css", "./kinds.ts"].map(read)) as [string, string, string, string, string], blocks = [...(codex + others).matchAll(/^(:root|\[data-theme.*\]) \{([^}]*--code:[^}]*)\}/gm)];
@@ -82,6 +83,18 @@ it("reads what the signs of the Herdr app say, and tells its points from the gro
       ...its("panel").length !== 7 || apart(parts(its("blocked")), over(its("blocked-soft"), page)) < 4.5 ? [`${of}: needs you`] : [],
       // the heading over what is done
       ...apart(parts(its("behind")), list) < 4.5 ? [`${of}: done`] : []];
+  });
+  expect(wrong).toEqual([]);
+});
+
+it("sees the point of an agent at work in \"Earlier Ovis\" also while it is dim, and tells it from the ring of work in the background, whose middle is the ground, in every theme", () => {
+  const wrong = themes.flatMap(({ of, colours }) => {
+    const its = (name: string): string => colours.get(name)!, page = parts(its("panel")), list = over(its("chrome"), page), box = over(its("box"), page), own = parts(its("behind"));
+    const grounds: [place: string, ground: Colour][] = [["list", list], ...["row", "row-hover", "hover", "tab"].map((name): [string, Colour] => [name, over(its(name), list)]), ["head", page], ["bg", parts(its("bg"))], ["chip", over(its("working-soft"), box)], ["chip on the page", over(its("working-soft"), page)]];
+    return grounds.flatMap(([place, ground]) => {
+      const full = apart(own, ground), dim = apart(ground.map((part, i) => part + LOW * (own[i]! - part)), ground);
+      return full < 3 || dim < 2 ? [`${of} ${place}: ${full.toFixed(2)}, dim ${dim.toFixed(2)}`] : [];
+    });
   });
   expect(wrong).toEqual([]);
 });

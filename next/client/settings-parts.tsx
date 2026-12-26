@@ -99,14 +99,14 @@ export function stepRadio(e: ReactKeyboardEvent<HTMLDivElement>): void {
 export const Segmented = <T extends string>({ label, value, disabled = false, options, onChange }: { label: string; value: T; disabled?: boolean | undefined; options: readonly { value: T; label: string; disabled?: boolean }[]; onChange: (value: T) => void }) => {
   const activeTab = options.some((o) => o.value === value && !disabled && !o.disabled) ? value : options.find((o) => !disabled && !o.disabled)?.value;
   const track = useRef<HTMLDivElement>(null), [across, setAcross] = useState(options.length), said = options.map((o) => o.label).join("\n");
-  // on a phone all stand in one row, or two in each, or each by itself: whichever has room for the longest
+  // on a phone all stand in one row, or in two, or two in each, or each by itself: whichever has room for the longest
   useLayoutEffect(() => {
     const all = track.current;
     if (!all) return;
     const count = all.children.length, faces = [...all.querySelectorAll<HTMLElement>(":scope > button > span")];
     const observer = new ResizeObserver(() => {
       const needs = Math.max(...faces.map((one) => one.offsetWidth)) + 8, room = all.clientWidth - 4, fits = (n: number): boolean => needs <= (room - (n - 1) * 2) / n;
-      setAcross(fits(count) ? count : fits(2) ? 2 : 1);
+      setAcross([count, Math.ceil(count / 2), 2].find(fits) ?? 1);
     });
     for (const one of [all, ...faces]) observer.observe(one);
     return () => observer.disconnect();

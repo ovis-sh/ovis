@@ -89,7 +89,7 @@ export function StatusSign({ status, failed = false, background = false, pill = 
   }
   if (failed) return <TriangleAlert size={14} className="flex-none text-blocked" role="img" aria-label={t.stopped} />;
   switch (status) {
-    case "working": return <i className={`block flex-none ${background ? "mx-[1.5px] size-2 rounded-full border-2 border-behind" : "size-2.75 turns"}`} role="img" aria-label={background ? t.background : t.working} />;
+    case "working": return <i className={`block flex-none ${background ? "mx-[1.5px] size-2 rounded-full border-2 border-behind" : signs === "earlier" ? "mx-[1.5px] size-2 breathes rounded-full" : "size-2.75 turns"}`} role="img" aria-label={background ? t.background : t.working} />;
     case "blocked": return <i className="w-2.5 flex-none text-center text-sm/none font-semibold text-blocked not-italic" role="img" aria-label={t.question}>?</i>;
     case "done": return <Check size={12} strokeWidth={2.5} className="flex-none text-done" role="img" aria-label={t.done} />;
     case "idle": case "unknown": return null;
