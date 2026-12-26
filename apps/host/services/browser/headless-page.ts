@@ -94,6 +94,7 @@ const LOAD_WAIT_MS = 30_000;
  * echoes.
  */
 const FRAME_GAP_MS = 100;
+const FRAME = { format: "jpeg", quality: 60 };
 const CALL_WAIT_MS = 30_000;
 /** How long an agent's own call waits (agent-cdp.ts): its tool sets its own waits, which may be longer than this server's. */
 const AGENT_CALL_WAIT_MS = 10 * 60_000;
@@ -441,31 +442,41 @@ async function openTab(running: Running, { onFrame, onExit }: PageEvents, fresh:
       if (typeof info.url === "string") url = info.url;
       if (typeof info.title === "string") title = info.title;
     }));
-    const startFrames = () => call("Page.startScreencast", { format: "jpeg", quality: 60, maxWidth: CONTROL_VIEWPORT.width, maxHeight: CONTROL_VIEWPORT.height });
     let last = "";
+    const show = (data: string, width: number, height: number): void => {
+      if (data === last) return;
+      last = data;
+      onFrame({ data: `data:image/jpeg;base64,${data}`, width, height });
+    };
     /** the frames that wait for their acknowledgement, and whether one came while another did: Chrome may have dropped the next */
     let waiting = 0;
     let crowded = false;
+    let rest: ReturnType<typeof setTimeout> | undefined;
+    /**
+     * What Chrome dropped of a page that rests by now never comes by itself: shows the page as it is, unless a frame comes
+     * first. The screencast runs on: stopped as another page comes, it does not start again.
+     */
+    const catchUp = (): void => {
+      crowded = false;
+      const before = last;
+      void call("Page.captureScreenshot", FRAME).then(({ data }) => {
+        if (last === before) show(data as string, CONTROL_VIEWPORT.width, CONTROL_VIEWPORT.height);
+      }, () => undefined);
+    };
     offs.push(pipe.on("Page.screencastFrame", (params) => {
       const data = params["data"] as string;
-      if (data !== last) {
-        last = data;
-        crowded ||= waiting > 0;
-        const metadata = params["metadata"] as { deviceWidth: number; deviceHeight: number };
-        onFrame({ data: `data:image/jpeg;base64,${data}`, width: metadata.deviceWidth, height: metadata.deviceHeight });
-      }
+      const metadata = params["metadata"] as { deviceWidth: number; deviceHeight: number };
+      crowded ||= waiting > 0 && data !== last;
+      show(data, metadata.deviceWidth, metadata.deviceHeight);
       waiting += 1;
       setTimeout(() => {
         waiting -= 1;
         void call("Page.screencastFrameAck", { sessionId: params["sessionId"] }).catch(() => undefined);
-        if (waiting > 0 || !crowded) return;
-        // what Chrome dropped of a page that rests now would never come: the frames start anew, with the page as it is
-        crowded = false;
-        void call("Page.stopScreencast").catch(() => undefined);
-        void startFrames().catch(() => undefined);
       }, FRAME_GAP_MS);
+      clearTimeout(rest);
+      if (crowded) rest = setTimeout(catchUp, 2 * FRAME_GAP_MS);
     }, sessionId));
-    await startFrames();
+    await call("Page.startScreencast", { ...FRAME, maxWidth: CONTROL_VIEWPORT.width, maxHeight: CONTROL_VIEWPORT.height });
     running.exits.add(exit);
     const mouse = (type: string, x: number, y: number, extra: Record<string, unknown> = {}) => call("Input.dispatchMouseEvent", { type, x, y, ...extra });
     const key = async (pressed: string): Promise<void> => {

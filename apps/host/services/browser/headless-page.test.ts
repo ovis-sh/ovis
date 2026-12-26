@@ -39,7 +39,7 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * started, each call it heard (with the session it named) and a SIGTERM to `heard.log` beside the profile. Each attach
  * opens a session of its own, whose events (a screencast's frames, Runtime.enable's context) come with its ID. A script
  * is the number of times it changes the page, each a frame of its own: as Chrome was measured to do, it drops those it
- * draws while three wait for their acknowledgement, starts no screencast twice, and begins one with the page as it is.
+ * draws while three wait for their acknowledgement, and a screenshot has it draw the page as it is once more.
  * OVIS_FAKE_BROWSER: `no-sandbox` and `leaves` end it as it starts, whatever lock is there; `hangs` keeps it running when
  * it is asked to close or sent a SIGTERM; a call's name ends it at that call, as a crash would.
  */
@@ -81,14 +81,14 @@ const answers = {
 let sessions = 0;
 const send = (message) => writeSync(4, JSON.stringify(message) + "\0");
 let changes = 0;
+const picture = (sessionId) => Buffer.from(sessionId + (changes > 0 ? " change " + changes : "")).toString("base64");
 // each session's screencast, by the frames that wait for their acknowledgement
 const casts = new Map();
 const draw = (sessionId) => {
   const waiting = casts.get(sessionId);
   if (waiting === 3) return;
   casts.set(sessionId, waiting + 1);
-  const data = Buffer.from(sessionId + (changes > 0 ? " change " + changes : "")).toString("base64");
-  send({ method: "Page.screencastFrame", params: { data, sessionId: 1, metadata: { deviceWidth: 1280, deviceHeight: 800 } }, sessionId });
+  send({ method: "Page.screencastFrame", params: { data: picture(sessionId), sessionId: 1, metadata: { deviceWidth: 1280, deviceHeight: 800 } }, sessionId });
 };
 let buffer = "";
 const input = createReadStream(null, { fd: 3, encoding: "utf8" });
@@ -105,15 +105,15 @@ input.on("data", (chunk) => {
     if (method === "Runtime.enable" && sessionId) send({ method: "Runtime.executionContextCreated", params: { context: { id: 1 } }, sessionId });
     // a call Chrome leaves unanswered, as a promise that never settles leaves Runtime.awaitPromise
     if (method === "Runtime.awaitPromise") continue;
-    if (method === "Page.startScreencast" && casts.has(sessionId)) {
-      send({ id, error: { code: -32000, message: "Screencast is already active" } });
+    if (method === "Page.captureScreenshot") {
+      for (const session of casts.keys()) draw(session);
+      send({ id, result: { data: picture(sessionId) } });
       continue;
     }
     send({ id, result: method === "Target.attachToTarget" ? { sessionId: "session-" + ++sessions } : answers[method] ?? {} });
     // a navigation of any session changes the page's target: its address, and the title of the page it opened
     if (method === "Page.navigate") send({ method: "Target.targetInfoChanged", params: { targetInfo: { targetId: "page-1", type: "page", url: params.url, title: "Opened " + params.url, attached: true } } });
     if (method === "Page.startScreencast") { casts.set(sessionId, 0); draw(sessionId); }
-    if (method === "Page.stopScreencast") casts.delete(sessionId);
     if (method === "Page.screencastFrameAck" && casts.has(sessionId)) casts.set(sessionId, casts.get(sessionId) - 1);
     if (method === "Runtime.evaluate") {
       for (const until = changes + Number(params.expression); changes < until;) {
@@ -222,7 +222,7 @@ it.skipIf(process.platform === "win32")("gives an agent's own connection a sessi
   expect(calls).not.toContain("Page.stopScreencast @session-1");
 }));
 
-it.skipIf(process.platform === "win32")("shows a page that rests as it is, though Chrome dropped its last changes, and starts the frames anew only after some that came close together", () => withFakeBrowser("", async ({ browser, heard, gone }) => {
+it.skipIf(process.platform === "win32")("shows a page that rests as it is, though Chrome dropped its last changes, and asks for it only after frames that came close together", () => withFakeBrowser("", async ({ browser, heard, gone }) => {
   const frames: string[] = [];
   const page = await browser.openPage({ onFrame: ({ data }) => frames.push(Buffer.from(data.slice("data:image/jpeg;base64,".length), "base64").toString()), onExit: () => undefined });
   const calls = (method: string): number => heard().filter((line) => line === `${method} @session-1`).length;
@@ -235,11 +235,12 @@ it.skipIf(process.platform === "win32")("shows a page that rests as it is, thoug
   await page.evaluate("1");
   await acknowledged(2);
   expect(frames).toEqual(["session-1", "session-1 change 1"]);
-  expect(calls("Page.startScreencast")).toBe(1);
+  expect(calls("Page.captureScreenshot")).toBe(0);
   await page.evaluate("5");
+  // the three that waited, and the one drawn for the screenshot, which is shown once
   await acknowledged(6);
   expect(frames.slice(2)).toEqual(["session-1 change 2", "session-1 change 3", "session-1 change 4", "session-1 change 6"]);
-  expect(calls("Page.startScreencast")).toBe(2);
+  expect(calls("Page.captureScreenshot")).toBe(1);
   page.close();
   await gone();
 }));
