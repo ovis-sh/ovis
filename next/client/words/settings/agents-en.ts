@@ -40,7 +40,7 @@ export const agentsWords = {
   },
   usage: {
     planLimits: "Plan limits", planLimitsDesc: "Meters of your plans' limits, on every device: Used shows the share already spent, Remaining what is left, and Off hides them.",
-    used: "Used", remaining: "Remaining", readFrom: "Read usage from", readFromDesc: "Combine connected PCs into one unified view, or pick a single PC. Falls back to this PC while offline.",
+    used: "Used", remaining: "Remaining", readFrom: "Read usage from", readFromDesc: "Combine connected PCs into one unified view, or pick a single PC. A PC that is offline shows what it last reported, and one that was removed gives way to this PC.",
     allPcs: "All PCs", thisPc: "This PC", limitShown: "Limit shown", limitShownDesc: "Which limit the meter shows first: the week's or the 5-hour session's. An account without that limit shows the one closest to running out.",
     weekly: "Weekly", session: "Session", sortAccounts: "Sort accounts", sortAccountsDesc: "Groups accounts by provider and orders each provider's accounts by saved order, most remaining, or most used.",
     savedOrder: "Saved order", mostLeft: "Most left", mostUsed: "Most used", statusline: "Read Claude's limits from its status line",

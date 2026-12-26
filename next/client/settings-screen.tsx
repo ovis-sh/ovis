@@ -14,7 +14,7 @@ import type { PcView } from "./pc.ts";
 import { ownOf, pcOf } from "./pcs.ts";
 import { recall } from "./remember.ts";
 import { alertsOf, all, chatSize, chosen, fields, fileSize, heard, pending, saved, set, settings, settingsVersion, subscribeSettings, touch, uiSize } from "./settings.ts";
-import { discardFailed, RENDERER_CHOICES, RENDERER_KEY, retrySave, storedRenderer, syncPc, useSaveState } from "./settings-sync.ts";
+import { askAgain, discardFailed, RENDERER_CHOICES, RENDERER_KEY, retrySave, storedRenderer, syncPc, useSaveState } from "./settings-sync.ts";
 import { HISTORY_MB, SIZES, terminalSettings } from "./terminal/settings.ts";
 import { fetch, HOME, NARROW } from "./way.ts";
 import { isOutdated, t } from "./words.ts";
@@ -270,6 +270,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
   useEffect(() => { syncPc(own); }, [own.address, own.watch, own.connection]);
   const on = pcs.some(({ connection }) => connection === "live"), groups = GROUPS.filter(([id]) => id !== "shortcuts" || !phone);
   const raw = at["page"] === "environments" || at["page"] === "account" ? "devices" : at["page"] as Group | undefined, page = groups.some(([id]) => id === raw) ? raw! : narrow ? null : "appearance";
+  useEffect(() => { void askAgain(); }, [page, save.blocked]);
   const agentsMod = useAgentsPages(page !== null && AGENT_PAGES.has(page));
   const navLink = (id: Group, Icon: LucideIcon, replace: boolean) => <a key={id} href={`${HOME}/settings/${id}`} data-replace={replace ? "" : undefined} aria-current={page === id ? "page" : undefined} className={`flex min-h-9 items-center gap-2.5 rounded-md px-3 text-sm touch:min-h-11 ${page === id ? "bg-row font-medium text-strong" : "text-dim hover:bg-hover hover:text-text"}`}><Icon size={16} className="flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{w.groups[id]}</span>{narrow && <ChevronRight size={16} className="flex-none text-dim" aria-hidden="true" />}</a>;
   const otherLink = <a {...settingsLink(on)} className="flex min-h-9 items-center gap-2.5 rounded-md px-3 text-sm text-dim hover:bg-hover hover:text-text touch:min-h-11"><ExternalLink size={16} className="flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{w.otherSettings}</span>{narrow && <ChevronRight size={16} className="flex-none text-dim" aria-hidden="true" />}</a>;
