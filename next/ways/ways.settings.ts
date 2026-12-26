@@ -1,5 +1,6 @@
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import type { Page } from "playwright-core";
+import type { Pc } from "../protocol/v1.ts";
 import { TODAYS_ROWS } from "./settings-rows.ts";
 import { gone, see, until, type Ways } from "./ways.ts";
 
@@ -98,6 +99,18 @@ export const SETTINGS_WAYS: Ways = {
       await see(sign.and(page.locator("[aria-expanded=false]")));
     }
     deepEqual(await now(), before);
+  } },
+
+  "the settings list the quick replies that the chat sends, also where nobody wrote one": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // five in English that nobody chose stand in every record of today's client
+    pc.put({ ...pc.entities.get("pc") as Pc, settings: { language: "ko", showQuickReplies: true, quickReplies: ["continue", "yes", "no", "commit and push", "retry"] } });
+    await open("/next/settings/chat");
+    await see(page.locator("html[lang=ko]"));
+    const first = page.getByRole("textbox", { name: "빠른 답장 1", exact: true });
+    equal(await first.inputValue(), "계속");
+    await first.fill("계속해");
+    await until(() => (pc.preferences["quickReplies"] as string[] | undefined)?.join() === "계속해,yes,no,커밋하고 푸시,다시");
   } },
 
   "a fold of the settings says how much in it was changed": { ...DESKTOP, async walk({ page, pc, open }) {
