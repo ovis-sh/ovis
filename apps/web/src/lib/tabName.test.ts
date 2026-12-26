@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import { tabLabelLine } from "./tabLabels.ts";
 import { autoTabLabel, customTabLabel, learnedAgentTitle, tabLabel } from "./tabName.ts";
 
 const t = (key: string, vars?: Record<string, string | number>): string => key.replace("{n}", String(vars?.["n"]));
@@ -72,6 +73,12 @@ describe("tab names", () => {
       expect(autoTabLabel(tab, [pane({ terminal_title_stripped: "@/Users/me/Library/Mobile Documents/.ovis/paste-20261104-101500-0a1b2c3d.png Fix footer | app" })], "local", labels)).toBe("Fix footer");
       expect(autoTabLabel(tab, [pane({ terminal_title_stripped: "Code | app" })], "local", labels)).toBe("Code");
       expect(autoTabLabel(tab, [pane({ label: "/api" })], "local", labels)).toBe("/api");
+    });
+
+    it("gives the agent's title whole where a place asks for its line", () => {
+      const long = "Investigate why the retry budget is spent before the first request leaves the queue";
+      expect(autoTabLabel(tab, [pane({ terminal_title_stripped: `${long} | app` })], "local", labels, tab.number, tabLabelLine)).toBe(long);
+      expect(autoTabLabel(tab, [pane({ terminal_title_stripped: "codex" })], "local", labels, tab.number, tabLabelLine)).toBe("Fix the login redirect\u2026");
     });
 
     it("leaves the first message's label where the agent's title only says which agent runs where", () => {

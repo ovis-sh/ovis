@@ -104,9 +104,14 @@ export function attachmentTabLabel(label: string): boolean {
   return /(?:^|\s)@(?:\/|~[\\/]|[A-Za-z]:[\\/])/.test(label);
 }
 
+/** The first line that names something, whole: attached files' mentions left out, a path or a code fence skipped. */
+export function tabLabelLine(text: string, uploadFolder?: string): string | null {
+  return text.split(/\r\n|[\n\r\u2028\u2029]/).map((part) => (uploadFolder ? part.replace(uploadPattern(uploadFolder), "$1") : part).replace(ATTACHMENT, "$1").replace(/\s+/g, " ").trim()).find((part) => part !== "" && !NOT_A_NAME.test(part)) ?? null;
+}
+
 export function shortTabLabel(text: string, uploadFolder?: string): string | null {
-  const line = text.split(/\r\n|[\n\r\u2028\u2029]/).map((part) => (uploadFolder ? part.replace(uploadPattern(uploadFolder), "$1") : part).replace(ATTACHMENT, "$1").replace(/\s+/g, " ").trim()).find((part) => part !== "" && !NOT_A_NAME.test(part));
-  if (line === undefined) return null;
+  const line = tabLabelLine(text, uploadFolder);
+  if (line === null) return null;
   const head: string[] = [];
   let columns = 0;
   let space = -1;
