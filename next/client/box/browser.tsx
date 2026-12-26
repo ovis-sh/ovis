@@ -11,6 +11,7 @@ import { drives } from "./browser-input.ts";
 import { type Act, BrowserLine, type Room } from "./browser-line.ts";
 import { t } from "./browser-words.ts";
 import { type BoxProps, Frame, Note, TOOL } from "./frame.tsx";
+import { wanted } from "./open.ts";
 import { reached, siteTyped } from "./pages.ts";
 
 /** A page has so many pixels across at least, in which a usual site can stand: a narrower box shows it smaller. */
@@ -106,12 +107,14 @@ export function Browser({ pc, pane, ends }: BoxProps) {
   /** The keyboard goes to the page once the person has it, where they asked for that here. */
   const wants = useRef(false), toPage = (): void => { if (mine) field.current!.focus({ preventScroll: true }); else wants.current = true; };
   useLayoutEffect(() => { if (mine && wants.current) { wants.current = false; toPage(); } }, [mine]);
-  // whoever opens an empty one is about to write where to go
-  const first = useRef(true);
+  // whoever opens an empty one is about to write where to go, or has said so in the box before. A page that is there stays
+  const place = `${pc.address}|${pane.id}`, [goes] = useState(() => wanted.get(place)), first = useRef(true);
+  useEffect(() => { wanted.delete(place); }, []);
   useEffect(() => {
     if (page === undefined || !first.current) return;
     first.current = false;
-    if (page === null && !isLeft && !document.activeElement?.matches("input, textarea, [contenteditable]")) address.current!.focus();
+    if (page === null && goes) open(goes);
+    else if (page === null && !isLeft && !document.activeElement?.matches("input, textarea, [contenteditable]")) address.current!.focus();
   }, [page]);
 
   function open(typed: string): boolean {
