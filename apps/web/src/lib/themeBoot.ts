@@ -1,3 +1,4 @@
+import { SETTINGS_STORAGE_KEY } from "./settingsKey.ts";
 import { shellMode } from "./shellMode.ts";
 import { INDICATOR_ROLES, LIGHT_ANSI_ROLES, ROLES } from "./themeRoles.ts";
 import { DEFAULT_THEME, isThemeId, type DrawnTheme, type Mode, type ThemeId } from "./themes.ts";
@@ -37,7 +38,7 @@ export interface Appearance {
   lightTheme: ThemeId;
 }
 
-export const SETTINGS_STORAGE_KEY = "ovis:settings";
+export { SETTINGS_STORAGE_KEY };
 export const THEMES_STORAGE_KEY = "ovis:themes";
 
 export const DEFAULT_APPEARANCE: Appearance = { theme: "system", darkTheme: DEFAULT_THEME, lightTheme: DEFAULT_THEME };

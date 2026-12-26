@@ -2180,6 +2180,21 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay clears half a thought", "pay gets Fix it"]);
   } },
 
+  "what a stop gave back goes from the box also once the page was loaded again": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.back.push({ request: crypto.randomUUID(), text: "Theirs" });
+    await open();
+    await page.getByRole("button", { name: "Stop" }).tap();
+    await until(async () => await box(page).inputValue() === "Theirs");
+    const before = pc.typed.length;
+    await page.reload();
+    await until(async () => await box(page).inputValue() === "Theirs");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === before + 2);
+    deepEqual(pc.typed.slice(before), ["pay clears Theirs", "pay gets Theirs"]);
+  } },
+
   "what a stop gives back is in the box again with its files, before what was begun since": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
@@ -9337,6 +9352,90 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), 0);
   } },
 
+  "a page that is left holds nothing open in the store, or Safari freezes it so and every page after it waits, and keeps what it began once somebody comes back": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
+    await page.addInitScript(`{
+      const { transaction } = IDBDatabase.prototype, { commit, abort } = IDBTransaction.prototype;
+      globalThis.going = new Set();
+      IDBDatabase.prototype.transaction = function (...asked) {
+        const all = transaction.apply(this, asked);
+        going.add(all);
+        all.addEventListener("complete", () => going.delete(all));
+        return all;
+      };
+      IDBTransaction.prototype.commit = function () { going.delete(this); commit.call(this); };
+      IDBTransaction.prototype.abort = function () { abort.call(this); going.delete(this); };
+    }`);
+    await open();
+    const log = page.getByRole("log"), has = (): Promise<boolean> => page.evaluate(() => new Promise<boolean>((done) => {
+      indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+        const db = (target as IDBOpenDBRequest).result, got = db.transaction("kept").objectStore("kept").get("chat:|pay|left");
+        got.onsuccess = () => { db.close(); done(got.result !== undefined); };
+      };
+    }));
+    await see(log.getByText(/^Turn 59\./));
+    await log.evaluate((el) => { el.scrollBy(0, -1_000); });
+    await until(has);
+    await until(() => page.evaluate<boolean>("going.size === 0"));
+    // it goes out of sight and is left before the store has answered: no task runs between, as in a page that is frozen
+    const [before, after] = await page.evaluate<[number, number]>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = async ({ target }) => {
+      const all = target.result.transaction("kept", "readwrite");
+      all.objectStore("kept").delete("chat:|pay|left");
+      all.commit();
+      const turn = async () => { for (let i = 0; i < 50; i += 1) await null; };
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await turn();
+      const before = going.size;
+      dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      await turn();
+      done([before, going.size]);
+    }; })`);
+    ok(before > 0);
+    equal(after, 0);
+    equal(await has(), false);
+    await page.evaluate(`delete document.hidden; dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))`);
+    await until(has);
+  } },
+
+  "what somebody wrote as they left the page is kept where a browser knows no commit, and never goes over what another tab wrote since": { async walk({ page, open }) {
+    // Safari 14. And what the store says to a page that was left reaches it only once somebody is back
+    await page.addInitScript(`{
+      delete IDBTransaction.prototype.commit;
+      let left = false;
+      const waiting = [];
+      addEventListener("pagehide", () => { left = true; }, true);
+      addEventListener("pageshow", () => { left = false; for (const say of waiting.splice(0)) say(); });
+      for (const what of ["complete", "abort"]) Object.defineProperty(IDBTransaction.prototype, "on" + what, { set(then) { this.addEventListener(what, (event) => { if (left) waiting.push(() => then.call(this, event)); else then.call(this, event); }); } });
+    }`);
+    const at = "/next/pane/pay/changes", field = (tab: Page): Locator => tab.getByRole("textbox", { name: "Note" });
+    await open(at);
+    await page.getByRole("button", { name: "payments.ts" }).tap();
+    await page.locator('[data-s="+"]').first().tap();
+    await page.getByRole("button", { name: "Add a note" }).tap();
+    await field(page).fill("one");
+    await holds(page, "note:|pay", "one");
+    const other = await page.context().newPage();
+    await other.goto(new URL(at, page.url()).href);
+    await until(async () => await field(other).inputValue() === "one");
+    // the last letters and the leaving, with no task between
+    await field(page).evaluate(async (box: HTMLTextAreaElement) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "one, two");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      for (let i = 0; i < 50; i += 1) await Promise.resolve();
+      dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    });
+    await holds(other, "note:|pay", "one, two");
+    await field(other).fill("three");
+    await holds(other, "note:|pay", "three");
+    await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+    await holds(page, "note:|pay", "three");
+    await until(async () => await field(page).inputValue() === "three");
+    equal(await field(other).inputValue(), "three");
+  } },
+
   "a chat left further up keeps its place over a reload though another tab kept its end meanwhile": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
@@ -10452,8 +10551,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(dialog.getByText("Waiting for Claude Code to show its sign-in page…"));
     pc.signIn = { ...pc.signIn, url: "https://claude.ai/oauth?code=1", wants_code: true };
     equal(await dialog.getByRole("link", { name: "Open sign-in page" }).getAttribute("href"), "https://claude.ai/oauth?code=1");
-    await dialog.getByRole("textbox", { name: "Paste the code the page shows" }).fill(" abc#state ");
+    const code = dialog.getByRole("textbox", { name: "Paste the code the page shows" }), answer = pc.hold(/^usage\/login\/code$/);
+    await code.fill(" abc#state ");
     await dialog.getByRole("button", { name: "Send code" }).tap();
+    // it counts once: its field is empty before anybody has answered
+    await until(() => pc.parts.includes("usage/login/code"));
+    equal(await code.inputValue(), "");
+    answer();
     await see(dialog.getByText("Finishing the sign-in…"));
     pc.onRead = () => { pc.put(claude); };
     pc.signIn = { ...pc.signIn, wants_code: false, ended: true, succeeded: true, account: "sam@example.com" };
@@ -13641,6 +13745,68 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     }
     await page.getByRole("button", { name: "Close settings" }).tap();
     await until(() => !new URL(page.url()).pathname.startsWith("/next/settings"));
+  } },
+
+  "a model that is half typed stays while another device saves one for the same agent, and is what is saved": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.preferencesRev = 1;
+    const told = (settings: Record<string, unknown>): void => {
+      pc.preferences = settings;
+      pc.preferencesRev += 1;
+      pc.put({ ...(pc.entities.get("pc") as Pc), settings });
+    };
+    told({ codexLaunchModel: "", codexLaunchEffort: "" });
+    // without a list of models there is a field to write in
+    pc.agentModels.set("codex", "not_installed");
+    await open("/next/settings/models");
+    const model = page.getByRole("textbox", { name: "Codex · Model", exact: true }), effort = page.getByRole("combobox", { name: "Codex · Effort" });
+    await model.pressSequentially("gpt-");
+    // both come at once, so the model is here when the effort shows
+    told({ codexLaunchModel: "other-1", codexLaunchEffort: "high" });
+    await until(async () => (await effort.textContent())?.trim() === "high");
+    equal(await model.inputValue(), "gpt-");
+    const saved = page.waitForResponse((answer) => answer.request().method() === "PUT" && answer.url().endsWith("/api/preferences"));
+    await model.pressSequentially("6");
+    await model.press("Enter");
+    // the answer to that is here too, or the next news would come before it
+    await saved;
+    equal(pc.preferences["codexLaunchModel"], "gpt-6");
+    // nobody types any more: what another device saves shows
+    told({ codexLaunchModel: "other-2", codexLaunchEffort: "low" });
+    await until(async () => await model.inputValue() === "other-2");
+    // and what somebody gives up is that again
+    await model.fill("never");
+    await model.press("Escape");
+    equal(await model.inputValue(), "other-2");
+  } },
+
+  "a field for a model that somebody opens and leaves as it is saves nothing over what another device saved meanwhile": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.preferencesRev = 1;
+    const told = (settings: Record<string, unknown>): void => {
+      pc.preferences = settings;
+      pc.preferencesRev += 1;
+      pc.put({ ...(pc.entities.get("pc") as Pc), settings });
+    };
+    told({ claudeLaunchModel: "sonnet", claudeLaunchEffort: "" });
+    pc.agentModels.set("claude", { models: [{ id: "sonnet", label: "Sonnet", efforts: [{ id: "high", label: "high" }] }], efforts: [{ id: "high", label: "high" }] });
+    const puts: string[] = [];
+    page.on("request", (request) => { if (request.method() === "PUT" && request.url().endsWith("/api/preferences")) puts.push(request.postData() ?? ""); });
+    await open("/next/settings/models");
+    const list = page.getByRole("combobox", { name: "Claude Code · Model" }), model = page.getByRole("textbox", { name: "Claude Code · Model", exact: true }), effort = page.getByRole("combobox", { name: "Claude Code · Effort" });
+    await list.click();
+    await page.getByRole("option", { name: "Custom" }).click();
+    await model.focus();
+    told({ claudeLaunchModel: "other-1", claudeLaunchEffort: "high" });
+    await until(async () => (await effort.textContent())?.trim() === "high");
+    await model.press("Enter");
+    // what the other device saved stands there, and a change made after it is the first that is sent
+    await until(async () => (await list.textContent())?.trim() === "other-1");
+    await effort.click();
+    await page.getByRole("option", { name: "Default" }).click();
+    await until(() => puts.length > 0);
+    equal(puts.some((put) => put.includes("LaunchModel")), false);
+    equal(pc.preferences["claudeLaunchModel"], "other-1");
   } },
 
   "settings permissions and models preserve unknown values, never look saved on failure, merge 409 conflicts, and work across watch-only, offline and two windows": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
