@@ -1895,6 +1895,7 @@ export const WAYS: Ways = {
     const said = await block.innerText(), at = ["Run the tests too", "Look at the log", "And the linter", "Claude has not read 3 messages yet", "Read now"].map((words) => said.indexOf(words));
     ok(at[0]! >= 0 && at.every((i, n) => n === 0 || i > at[n - 1]!) && said.indexOf("Look at the log") === said.lastIndexOf("Look at the log"));
     // somebody types at the terminal: nothing is pressed, and that is said, also when another message comes
+    await until(() => pc.typed.at(-1) === "pay gets And the linter"); // else that message is what is refused
     pc.next = (request) => ({ request, result: "refused", why: "draft" });
     await press.tap();
     await see(alert.getByText("Not done: somebody's words stand in the terminal's input line."));
