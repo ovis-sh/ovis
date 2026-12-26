@@ -355,11 +355,10 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
   const said = lastTold(entries), wokenAt = status === "working" && said?.type === "text" && said.ends && said.at !== null ? said.at + WOKEN_MS : null, isWoken = wokenAt !== null && Date.now() > wokenAt, [, passes] = useState<number | null>(null);
   // no news comes at that moment
   useEffect(() => {
-    const left = wokenAt === null ? -1 : wokenAt - Date.now();
-    if (left < 0) return;
-    const timer = setTimeout(() => passes(wokenAt), left + 1);
+    if (wokenAt === null || isWoken) return;
+    const timer = setTimeout(() => passes(wokenAt), Math.max(0, wokenAt - Date.now()) + 1);
     return () => clearTimeout(timer);
-  }, [wokenAt]);
+  }, [wokenAt, isWoken]);
   // without a word an agent at work would seem to be done. Before the first connection only that one has its line, or another chat would jump
   const { connection } = pc, cut = known || (connection === "connecting" && status !== "working") ? null
     : pc.update === "runs" ? t.updatesOvis : connection === "lost" || connection === "off" ? t.noPc : connection === "update" || connection === "refused" ? `${pc.name} · ${t.connection[connection]}` : t.connection[connection];
