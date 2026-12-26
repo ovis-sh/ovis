@@ -1317,7 +1317,8 @@ export const WAYS: Ways = {
     await page.addInitScript(`{
       const { get } = IDBObjectStore.prototype;
       globalThis.askedFor = [];
-      IDBObjectStore.prototype.get = function (key) { askedFor.push(key); return get.call(this, key); };
+      // what is kept anew looks first at what stands there, as part of its writing
+      IDBObjectStore.prototype.get = function (key) { if (this.transaction.mode === "readonly") askedFor.push(key); return get.call(this, key); };
     }`);
     const face = pc.hold(/\/face-/), opened = open();
     await until(() => page.evaluate<boolean>("globalThis.askedFor?.includes('chat:|pay') === true").catch(() => false));
