@@ -70,7 +70,7 @@ export function nextPages(controls: BrowserControls): Pages {
       case "close": controls.close(id); return;
       case "back": case "forward": case "reload": return await page?.go(deed.type);
       // whoever presses or writes hears no answer: what came of it is what the page shows
-      case "pointer": case "wheel": case "key": case "text": case "composing": await page?.input(inputOf(deed, page.size())).catch(() => undefined);
+      case "pointer": case "wheel": case "key": case "text": case "composing": await page?.input([inputOf(deed, page.size())]).catch(() => undefined);
     }
   }
   return {

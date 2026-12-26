@@ -124,12 +124,6 @@ const agentIn = ({ tab_id, pane_id, terminal_id }: HerdrPane): ControlAgent => (
 /** Whether a person has the page until they give it back: it ends for nothing but them, or its browser. */
 const taken = ({ personUntil }: Control): boolean => personUntil === Infinity;
 
-/** Waits for what the page was sent, but only so long: it may never take it. */
-async function inTime(given: Promise<void>): Promise<void> {
-  const { promise: late, reject } = Promise.withResolvers<never>(), timer = setTimeout(() => reject(new Error("the page did not take it")), TAKES_MS);
-  try { await Promise.race([given, late]); } finally { clearTimeout(timer); }
-}
-
 /** What an action could not do (`browser_action_failed`), in this server's words: the page's are not repeated. */
 export class ActionFailed extends Error {}
 
@@ -510,7 +504,7 @@ export class BrowserControls {
     const page = this.agentTurn(control, admitted);
     /** sent whole, in the turn in which the agent is found to have the page still */
     const send = (...calls: InputCall[]): Promise<void> => {
-      const sent = inTime(this.agentTurn(control, admitted).input(...calls));
+      const sent = this.agentTurn(control, admitted).input(calls, TAKES_MS);
       control.sent = sent.catch(() => undefined);
       return sent;
     };
@@ -607,10 +601,10 @@ export class BrowserControls {
     const { width, height } = page.size();
     try {
       switch (input.kind) {
-        case "click": await inTime(page.input(...clicked(input.x * width / CONTROL_VIEWPORT.width, input.y * height / CONTROL_VIEWPORT.height))); break;
-        case "scroll": await inTime(page.input(scrolled(page, input.dx, input.dy))); break;
-        case "press": await inTime(page.input(...pressed(input.key))); break;
-        case "text": await inTime(page.input(typed(input.text))); break;
+        case "click": await page.input(clicked(input.x * width / CONTROL_VIEWPORT.width, input.y * height / CONTROL_VIEWPORT.height), TAKES_MS); break;
+        case "scroll": await page.input([scrolled(page, input.dx, input.dy)], TAKES_MS); break;
+        case "press": await page.input(pressed(input.key), TAKES_MS); break;
+        case "text": await page.input([typed(input.text)], TAKES_MS); break;
       }
     } catch {
       throw control.ended ? new BrowserPanelRefused("browser_control_ended") : new ActionFailed("The page did not take the input.");

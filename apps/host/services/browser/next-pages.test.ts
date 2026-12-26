@@ -67,7 +67,7 @@ async function pcOf(dir: string, open?: OpenPage) {
     draw = onFrame;
     let url = "about:blank";
     const go: ControlledPage["go"] = async (to) => { sent.push(typeof to === "string" ? to : `go ${to.url}`); if (typeof to === "object") ({ url } = to); };
-    return fakePage(url, (line) => sent.push(line), { url: () => url, go, way: () => ({ loading: false, back: true, forward: false }), input: async (...given) => { calls.push(...given); } });
+    return fakePage(url, (line) => sent.push(line), { url: () => url, go, way: () => ({ loading: false, back: true, forward: false }), input: async (given) => { calls.push(...given); } });
   };
   const controls = new BrowserControls({ panels, machines: () => machines, openPage: open ?? openPage });
   return { panels, controls, sent, calls, pages: nextPages(controls), draws: (picture: string) => draw?.({ data: `data:image/jpeg;base64,${Buffer.from(picture).toString("base64")}`, width: 1280, height: 800 }) };

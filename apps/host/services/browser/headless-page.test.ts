@@ -334,14 +334,14 @@ it.skipIf(process.platform === "win32")("gives the page the size of the window t
   await until(() => frames.length === 3);
   expect(shown()).toEqual([[1280, 800, "session-1"], [700, 500, "session-1 change 1"], [700, 500, "session-1 change 2"]]);
   expect(asked("Page.captureScreenshot")).toHaveLength(1);
-  await page.input(["Input.dispatchMouseEvent", { type: "mouseWheel", x: 10, y: 20.5, deltaX: 0, deltaY: 120 }], ["Input.insertText", { text: "hi" }]);
+  await page.input([["Input.dispatchMouseEvent", { type: "mouseWheel", x: 10, y: 20.5, deltaX: 0, deltaY: 120 }], ["Input.insertText", { text: "hi" }]]);
   void page.view(null);
   await until(() => page.size().width === 1280);
   expect(page.size()).toEqual({ width: 1280, height: 800 });
   await page.evaluate("1");
   await until(() => frames.length === 4);
   expect(shown()[3]).toEqual([1280, 800, "session-1 change 3"]);
-  await page.input(["Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 20 }]);
+  await page.input([["Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 20 }]]);
   expect(asked("Input.").map(({ params }) => params)).toEqual([{ type: "mouseWheel", x: 20, y: 41, deltaX: 0, deltaY: 120 }, { text: "hi" }, { type: "mouseMoved", x: 10, y: 20 }]);
   expect(sizes(asked)).toEqual([metrics(700, 500, 2), { method: "Emulation.setVisibleSize", params: { width: 1400, height: 1000 } }, metrics(1280, 800)]);
   page.close();
@@ -367,7 +367,7 @@ it.skipIf(process.platform === "win32")("draws a very large window less sharp, a
     await until(() => sizes(asked).length === 3);
     void page.view({ width: 800, height: 500, sharpness: 2 });
     await until(() => sizes(asked).length === 4);
-    await page.input(["Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 20 }]);
+    await page.input([["Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 20 }]]);
     expect(sizes(asked)).toEqual([metrics(700, 500, 2), visible(1400, 1000), metrics(700, 500), metrics(800, 500)]);
     expect(asked("Input.")[0]?.params).toEqual({ type: "mouseMoved", x: 10, y: 20 });
     page.close();
@@ -384,7 +384,7 @@ it.skipIf(process.platform === "win32")("gives the page a size that comes while 
   // it rests in that size, and is taken as it is
   await until(() => asked("Page.captureScreenshot").length === 1);
   void page.view({ width: 800, height: 600, sharpness: 1 });
-  await page.input(["Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 20 }]);
+  await page.input([["Input.dispatchMouseEvent", { type: "mouseMoved", x: 10, y: 20 }]]);
   expect(page.size()).toEqual({ width: 700, height: 500 });
   expect(asked("Input.")[0]?.params).toEqual({ type: "mouseMoved", x: 20, y: 40 });
   await page.evaluate("0");
@@ -405,7 +405,7 @@ it.skipIf(process.platform === "win32")("takes an agent's picture of the page as
   await until(() => asked("Page.captureScreenshot").length === 1);
   void page.view({ width: 800, height: 600, sharpness: 2 });
   const picture = page.screenshot();
-  await page.input(["Input.insertText", { text: "a" }]);
+  await page.input([["Input.insertText", { text: "a" }]]);
   // it may be scrolled elsewhere before that
   expect(asked("Page.getLayoutMetrics")).toEqual([]);
   await page.evaluate("0");
@@ -500,28 +500,29 @@ it.skipIf(process.platform === "win32")("goes where a person has it go, back and
   await gone();
 }));
 
-it.skipIf(process.platform === "win32")("counts what a person asked for as under way until Chrome has taken it, however long that is, another page has come or this one is closed", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+it.skipIf(process.platform === "win32")("counts what a person asked for as under way until Chrome has taken it, however long that is, another page has come or this one is closed, and gives up only what was to fail by then", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
   const other = await browser.openPage(EVENTS), page = await browser.openPage(EVENTS);
   /** those of them that are over */
   const over: string[] = [], asks = () => {
-    void page.input(wheeled(1, 1, 0, 404)).then(() => over.push("input"));
+    void page.input([wheeled(1, 1, 0, 404)]).then(() => over.push("input"));
     void page.view({ width: 404, height: 500 + over.length, sharpness: 1 }).then(() => over.push("size"));
     void page.go({ url: "https://example.com/404" }).then(() => over.push("address"));
   };
   jest.useFakeTimers();
   asks();
+  // as an agent's, which is told after half a minute that it was not taken
+  const late = page.input([wheeled(1, 1, 0, 404)], 30_000).catch(({ message }: Error) => message);
   for (let turn = 0; turn < 20; turn++) await Promise.resolve();
-  // an agent is told after half a minute that its input was not taken: that is no end of it
   jest.advanceTimersByTime(60 * 60_000);
   jest.useRealTimers();
-  await page.input(wheeled(1, 1, 0, 120));
-  expect(over).toEqual([]);
+  await page.input([wheeled(1, 1, 0, 120)], 30_000);
+  expect([await late, over]).toEqual(["Input.dispatchMouseEvent got no answer", []]);
   await page.go({ url: "https://example.com/next" });
   await until(() => over.length === 3);
   expect(over.sort()).toEqual(["address", "input", "size"]);
   await until(() => page.url() === "https://example.com/next");
   asks();
-  await until(() => asked("Input.", "session-2").length === 3);
+  await until(() => asked("Input.", "session-2").length === 4);
   page.close();
   await until(() => over.length === 6);
   expect(over).toHaveLength(6);

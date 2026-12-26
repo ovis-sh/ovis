@@ -47,9 +47,10 @@ function pages() {
         await step("evaluate", "");
         return script.includes("elementFromPoint") ? { x: 40, y: 60, name: "Go" } : { url, title: "Test page", text: "hello", cut: false, elements: [] };
       },
-      input: async (...calls: readonly InputCall[]) => {
+      input: async (calls: readonly InputCall[], waitMs?: number) => {
         inputs.push(calls.map(([method, { type }]) => typeof type === "string" ? type : method));
-        await Promise.all(inputLines(calls).map((line) => step(line.split(" ")[0]!, `${n} ${line}`)));
+        const { promise: late, reject } = Promise.withResolvers<never>(), timer = waitMs === undefined ? undefined : setTimeout(() => reject(new Error("no answer")), waitMs);
+        await Promise.race([Promise.all(inputLines(calls).map((line) => step(line.split(" ")[0]!, `${n} ${line}`))), late]).finally(() => clearTimeout(timer));
       },
       look: async () => step("look", ""),
       go: async (to: Parameters<ControlledPage["go"]>[0]) => { if (typeof to === "string") sent.push(`${n} ${to}`); else leads(to.url); },
