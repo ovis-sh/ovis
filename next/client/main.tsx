@@ -9,7 +9,7 @@ import { cameAlone, drawn, go, isLeaving, led, onNavigate, removed } from "./go.
 import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, tellHere } from "./here.ts";
 import { keptUnder, STORE_MS } from "./kept.ts";
-import { onKey, useKey } from "./keys.ts";
+import { keysNow, onKey, useKey } from "./keys.ts";
 import { type Later, later } from "./later.ts";
 import { letters } from "./letters.ts";
 import type { News } from "./news.ts";
@@ -26,7 +26,7 @@ import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./scree
 import { SettingsScreen } from "./screens/settings.tsx";
 import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
-import { followPc, followTheme, settings } from "./settings.ts";
+import { followPc, followTheme, settings, subscribeSettings } from "./settings.ts";
 import { soon } from "./soon.ts";
 import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
 import { language, learn, t } from "./words.ts";
@@ -90,6 +90,8 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   const views = useSyncExternalStore(all.subscribe, all.views);
   // `set`: the address of the settings, which lie over the screen at `path`
   const [path, set] = useSyncExternalStore(onNavigate, () => [...new Set([drawn(), screenAt(location.href)])].map((at) => at.slice(HOME.length)).join(" ")).split(" ") as [string, string?];
+  // the names of the buttons have their keys beside them
+  useSyncExternalStore(subscribeSettings, keysNow);
   const narrow = useNarrow();
   const find = (path: string) => SCREENS.flatMap(([pattern, Screen]) => { const at = match(pattern, path); return at ? [{ Screen, at, path }] : []; })[0];
   const here = find(path);

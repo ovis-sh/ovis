@@ -410,7 +410,9 @@ export const THUMB_WAYS: Ways = {
     await open("/next/");
     await tap(page.getByRole("button", { name: /^PCs/ }));
     await tap(page.getByRole("button", { name: "Add a PC" }));
-    await until(async () => path(page) === "/" && await page.title() === "another page");
+    // the devices have a page here
+    await until(() => path(page) === "/next/settings/devices");
+    await see(page.getByRole("heading", { level: 1, name: "PCs & devices" }));
     // the same from the menu of a PC
     await page.evaluate("localStorage.removeItem('ovis:screens')");
     await page.setViewportSize({ width: 1280, height: 800 });

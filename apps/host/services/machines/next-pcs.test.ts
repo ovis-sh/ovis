@@ -15,13 +15,13 @@ const MIB = 1024 * 1024;
 
 /** Another PC at the end of a line, which takes nothing that is sent to it before it `reads`, and lets in who comes only where it `answers`, or once it `opens`. */
 async function pc(answers = true) {
-  let line: Socket | undefined, bytes = 0, gone = false, opens = (): void => undefined;
+  let line: Socket | undefined, bytes = 0, gone = false, isOpen = false, opens = (): void => undefined;
   const server = createServer((socket) => {
     line = socket.on("error", () => undefined).on("close", () => { gone = true; });
     socket.once("data", (head) => {
       socket.pause();
       const key = /sec-websocket-key: (.+)\r\n/i.exec(String(head))?.[1], accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
-      opens = () => void socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+      opens = () => { isOpen = true; socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`); };
       if (answers && key) opens();
       socket.on("data", (part) => { bytes += part.length; }).pause();
     });
@@ -31,7 +31,8 @@ async function pc(answers = true) {
   return {
     url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
     reads: () => void line?.resume(), bytes: () => bytes, gone: () => gone, opens: () => opens(),
-    says: (word: string) => void line?.write(Buffer.concat([Buffer.from([0x81, word.length]), Buffer.from(word)])),
+    // a word before the answer to its question would break the line
+    says: (word: string) => { if (isOpen) line?.write(Buffer.concat([Buffer.from([0x81, word.length]), Buffer.from(word)])); },
   };
 }
 /** The line to it, straight or as to one that was added by its address, and what its viewer here is told. */

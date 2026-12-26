@@ -5,6 +5,7 @@ import type { Change, Cuts, Pane, Pc, Tab, Workspace } from "../../protocol/v1.t
 import { tellClosed } from "../closed.ts";
 import type { Drafts } from "../drafts.ts";
 import { go } from "../go.ts";
+import { useNeedsList } from "../list-live.ts";
 import { composes, written } from "../keys.ts";
 import { later } from "../later.ts";
 import { change as ask, type Outcome } from "../layout.ts";
@@ -139,6 +140,8 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   // another pane or agent came to it while it was asked: that is another question
   const stale = asked !== null && sureOf?.ending.join() !== asked.ending;
   useEffect(() => { if (stale) setAsked(null); }, [stale]);
+  // also until it is known whether one closes: what is asked then is asked where somebody is by now
+  useNeedsList(asked !== null || going.length > 0);
   const move = (tab: string, before: string | null): void => {
     setFailed(null);
     void place(pc!.address, orderOf(pc!, workspace!), tabsOf(pc!, workspace!), tab, before).then((outcome) => { if (outcome) say(outcome); });

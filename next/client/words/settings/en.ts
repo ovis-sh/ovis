@@ -34,6 +34,9 @@ export const words = {
     longDone: "Long turn finished", anyDone: "Any turn finished", workers: "Task for another agent finished", error: "Stopped on an error", sound: "Play sounds", fromPc: (name: string) => `Alerts from ${name}`,
   },
   shortcuts: {
+    pressing: "Press keys…", press: "Press the new shortcut, or Escape to cancel.", recordFor: (name: string) => `Record shortcut for ${name}`, taken: "Already assigned", saveAnyway: "Save anyway",
+    chord: "Hold Ctrl or Alt, with or without Shift, and press a key.", chordMac: "Hold ⌘, Ctrl or ⌥, with or without Shift, and press a key.", key: "That key cannot be a shortcut.", reserved: "Your browser or operating system keeps that shortcut.",
+    terminal: (keys: string) => `${keys} is a terminal key: shells, editors and agents use it. Once saved, it no longer reaches the pane.`, browser: (keys: string) => `Your browser or operating system may intercept ${keys}.`,
     names: {
       waiting: "Open next waiting pane", search: "Command palette", face: "Switch chat / terminal", quote: "Quote it in your message", find: "Find in terminal", mine: "Jump to my message",
       write: "Focus pane input", up: "Scroll pane up", down: "Scroll pane down", list: "Toggle sidebar", begin: "New workspace", settings: "Settings", tabBefore: "Previous tab", tabAfter: "Next tab",

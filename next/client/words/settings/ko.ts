@@ -36,6 +36,9 @@ export const words: SettingsWords = {
     longDone: "1분 이상 작업 완료", anyDone: "작업 끝날 때마다", workers: "다른 에이전트가 맡긴 작업 완료", error: "오류로 멈춤", sound: "알림 소리 재생", fromPc: (name) => `${name}의 알림 받기`,
   },
   shortcuts: {
+    pressing: "키를 누르세요…", press: "새 단축키를 누르거나 Escape로 취소하세요.", recordFor: (name) => `${name}의 단축키 기록`, taken: "이미 지정됨", saveAnyway: "그래도 저장",
+    chord: "Ctrl 또는 Alt를 누른 채 키를 누르세요. Shift는 함께 눌러도 되고 안 눌러도 됩니다.", chordMac: "⌘, Ctrl 또는 ⌥를 누른 채 키를 누르세요. Shift는 함께 눌러도 되고 안 눌러도 됩니다.", key: "이 키는 단축키로 쓸 수 없습니다.", reserved: "브라우저나 운영 체제가 이 단축키를 사용합니다.",
+    terminal: (keys) => `${keys} 키는 터미널 키입니다. 셸, 편집기, 에이전트가 사용하며, 저장하면 더 이상 패널로 전달되지 않습니다.`, browser: (keys) => `브라우저나 운영체제가 ${keys} 입력을 가로챌 수 있습니다.`,
     names: {
       waiting: "다음 응답 필요 패널 열기", search: "패널과 명령 검색", face: "채팅 / 터미널 전환", quote: "메시지에 인용", find: "터미널에서 찾기", mine: "위의 내 말로",
       write: "패널 입력창으로 이동", up: "패널 위로 스크롤", down: "패널 아래로 스크롤", list: "사이드바 열기·닫기", begin: "새 워크스페이스", settings: "설정", tabBefore: "이전 탭", tabAfter: "다음 탭",
