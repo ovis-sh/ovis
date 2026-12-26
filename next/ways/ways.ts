@@ -13314,7 +13314,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("switch", { name: "Show pictures in the terminal" }));
     equal(await page.getByRole("radiogroup", { name: "Bar style" }).count(), 0);
     const herdr = page.getByRole("radiogroup", { name: "herdr window" });
-    equal(await herdr.getByRole("radio", { name: "Follow its focus" }).getAttribute("aria-checked"), "true");
+    // what today's follows besides is not offered here
+    equal(await herdr.getByRole("radio", { name: "Use alongside" }).getAttribute("aria-checked"), "true");
     await herdr.getByRole("radio", { name: "Separate" }).click();
     equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").followHerdrFocus), false);
 
@@ -13749,10 +13750,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       await page.getByRole("link", { name: group }).tap();
       await see(page.getByRole("heading", { name: group, level: 1 }));
       equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
-      // a phone cannot choose "Fit to screen" here, and keeps the other two
+      // a phone has no "Fit to screen", and keeps the other two
       if (group === "Terminal") {
         const display = page.getByRole("radiogroup", { name: "Terminal display mode" });
-        equal(await display.getByRole("radio", { name: "Fit to screen" }).isDisabled(), true);
+        equal(await display.getByRole("radio").count(), 2);
         await display.getByRole("radio", { name: "Original width" }).tap();
         equal(await display.getByRole("radio", { name: "Original width" }).getAttribute("aria-checked"), "true");
       }

@@ -39,27 +39,26 @@ export function Fold({ title, children }: { title: string; children: ReactNode }
 }
 /** What is no row of its own shape, and is looked for like one. */
 export const Found = ({ text, children }: { text: ReactNode; children: ReactNode }) => { const words = useContext(Sought); return words.length > 0 && !says(words, text) ? null : <div data-row="" className="min-w-0">{children}</div>; };
-interface RowProps { icon?: LucideIcon | undefined; mark?: ReactNode; label: ReactNode; note?: ReactNode; /** what it is for: beside the mouse, and under the row for a finger */ help?: ReactNode; /** how it stands, as wide as the row */ state?: ReactNode; keywords?: string | undefined; undo?: (() => void) | false | undefined; wide?: boolean | undefined; /** How it looks, beside its control. */ preview?: ReactNode; /** Nobody changes it here: these screens do not go by it yet, or are always as it shows. */ still?: "yet" | "always" | undefined; children?: ReactNode }
-export function Row({ icon: Icon, mark = Icon && <Icon size={16} />, label, note, help, state, keywords, undo, wide, preview, still, children }: RowProps) {
+interface RowProps { icon?: LucideIcon | undefined; mark?: ReactNode; label: ReactNode; note?: ReactNode; /** what it is for: beside the mouse, and under the row for a finger */ help?: ReactNode; /** how it stands, as wide as the row */ state?: ReactNode; keywords?: string | undefined; undo?: (() => void) | false | undefined; wide?: boolean | undefined; /** How it looks, beside its control. */ preview?: ReactNode; children?: ReactNode }
+export function Row({ icon: Icon, mark = Icon && <Icon size={16} />, label, note, help, state, keywords, undo, wide, preview, children }: RowProps) {
   const words = useContext(Sought), w = useContext(Words), [open, setOpen] = useState(false), under = `basis-full text-xs sheet:col-span-full sheet:text-sm ${mark ? "pl-6" : ""}`;
   if (words.length > 0 && !says(words, label, note, help, state, keywords)) return null;
-  const told = still && w ? <><span className="block text-text">{still === "yet" ? w.old.notYetHelp : w.old.alwaysHelp}</span>{help}</> : help, tell = ({ target }: { target: EventTarget }): void => { if (told && !(target as Element).closest("a, button")) setOpen(!open); };
+  const tell = ({ target }: { target: EventTarget }): void => { if (help && !(target as Element).closest("a, button")) setOpen(!open); };
   const beside = `flex min-w-0 items-center gap-2 ${wide ? "max-w-full flex-1 flex-wrap justify-end has-[>:is([role=radiogroup],[data-whole])]:flex-none sheet:col-span-full sheet:flex-none sheet:justify-start" : "flex-none"}`;
-  const row = <div data-row={still ?? ""} data-changed={undo ? "" : undefined} onClick={still && tell} className={`relative flex min-h-12.5 min-w-0 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 touch:min-h-14.5 touch:py-3 ${wide ? `[&:has(>*>:is([role=radiogroup],[data-whole]))>:first-child]:min-w-14 [&:has(>*>:is([role=radiogroup],[data-whole]))>:first-child]:flex-1 ${preview ? "sheet:grid sheet:grid-cols-[minmax(0,1fr)_auto]" : "sheet:flex-col sheet:flex-nowrap sheet:items-stretch"}` : ""}`}>
-    <div className={`flex min-w-0 flex-col gap-0.5 ${wide ? "flex-none max-w-full" : "flex-1"}`} onClick={still ? undefined : tell}>
-      <span className={`flex min-w-0 items-center text-sm font-medium sheet:text-base ${still ? "text-dim" : "text-strong"}`}>{mark && <span className="mr-2 grid size-4 flex-none place-items-center text-dim" aria-hidden="true">{mark}</span>}<span className="min-w-0 wrap-anywhere">{label}
-          {still && w && <button type="button" aria-expanded={open} className="relative ml-2 inline-block rounded-full bg-raised px-2 py-0.5 text-2xs font-medium whitespace-nowrap text-dim touch:before:absolute touch:before:-inset-x-1 touch:before:-inset-y-3" onClick={() => setOpen(!open)}>{still === "yet" ? w.old.notYet : w.old.always}</button>}</span>
+  const row = <div data-row="" data-changed={undo ? "" : undefined} className={`relative flex min-h-12.5 min-w-0 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 touch:min-h-14.5 touch:py-3 ${wide ? `[&:has(>*>:is([role=radiogroup],[data-whole]))>:first-child]:min-w-14 [&:has(>*>:is([role=radiogroup],[data-whole]))>:first-child]:flex-1 ${preview ? "sheet:grid sheet:grid-cols-[minmax(0,1fr)_auto]" : "sheet:flex-col sheet:flex-nowrap sheet:items-stretch"}` : ""}`}>
+    <div className={`flex min-w-0 flex-col gap-0.5 ${wide ? "flex-none max-w-full" : "flex-1"}`} onClick={tell}>
+      <span className="flex min-w-0 items-center text-sm font-medium text-strong sheet:text-base">{mark && <span className="mr-2 grid size-4 flex-none place-items-center text-dim" aria-hidden="true">{mark}</span>}<span className="min-w-0 wrap-anywhere">{label}</span>
         {undo && w && <button type="button" title={w.restore} aria-label={`${w.restore}: ${textOf(label)}`} className="-my-1 ml-1 grid size-6 flex-none place-items-center rounded-sm text-dim hover:bg-hover hover:text-strong touch:-my-3 touch:size-11" onClick={undo}><RotateCcw size={14} aria-hidden="true" /></button>}</span>
       {note && <span className={`max-w-[54ch] text-xs text-dim wrap-anywhere sheet:max-w-none sheet:text-sm ${mark ? "pl-6" : ""}`}>{note}</span>}
-      {told && !open && <span className="sr-only">{told}</span>}
+      {help && !open && <span className="sr-only">{help}</span>}
     </div>
-    {preview && <span className={`flex-none ${still ? "opacity-50" : ""}`} aria-hidden="true">{preview}</span>}
-    {children !== undefined && children !== null && (still ? <fieldset disabled className={`${beside} pointer-events-none`}>{children}</fieldset> : <div className={beside}>{children}</div>)}
+    {preview && <span className="flex-none" aria-hidden="true">{preview}</span>}
+    {children !== undefined && children !== null && <div className={beside}>{children}</div>}
     {state && <div className={`${under} text-text`}>{state}</div>}
-    {told && open && <div className={`${under} text-dim`}>{told}</div>}
+    {help && open && <div className={`${under} text-dim`}>{help}</div>}
   </div>;
-  return told === undefined ? row : <Tooltip.Root disabled={open} disableHoverablePopup><Tooltip.Trigger delay={450} render={row} />
-    <Tooltip.Portal><Tooltip.Positioner side="top" align="start" alignOffset={16} sideOffset={4} className="z-50"><Tooltip.Popup aria-hidden="true" className="max-w-88 rounded-sm border border-line-strong bg-raised px-3 py-2 text-xs text-text shadow-menu">{told}</Tooltip.Popup></Tooltip.Positioner></Tooltip.Portal>
+  return help === undefined ? row : <Tooltip.Root disabled={open} disableHoverablePopup><Tooltip.Trigger delay={450} render={row} />
+    <Tooltip.Portal><Tooltip.Positioner side="top" align="start" alignOffset={16} sideOffset={4} className="z-50"><Tooltip.Popup aria-hidden="true" className="max-w-88 rounded-sm border border-line-strong bg-raised px-3 py-2 text-xs text-text shadow-menu">{help}</Tooltip.Popup></Tooltip.Positioner></Tooltip.Portal>
   </Tooltip.Root>;
 }
 export const Toggle = ({ label, checked, disabled = false, onChange }: { label: string; checked: boolean; disabled?: boolean | undefined; onChange: (on: boolean) => void }) => (
@@ -70,14 +69,6 @@ export const Toggle = ({ label, checked, disabled = false, onChange }: { label: 
 );
 /** `usual`: what it is for whoever chose nothing. */
 export const SwitchRow = ({ usual, checked, disabled, onChange, ...row }: Omit<RowProps, "label" | "undo" | "wide" | "children"> & { label: string; usual?: boolean; checked: boolean; disabled?: boolean | undefined; onChange: (v: boolean) => void }) => <Row {...row} undo={usual !== undefined && checked !== usual && !disabled && (() => onChange(usual))}><Toggle label={row.label} checked={checked} disabled={disabled} onChange={onChange} /></Row>;
-const NOTHING = (): void => {};
-/** One of today's rows that is not for these screens to change, with the words that `rows` has for it: `value` is what is kept, or how it always is here. */
-export function StillRow({ of, value, always = false, note, list = false, options, ...row }: Omit<RowProps, "label" | "undo" | "wide" | "still" | "children"> & { of: keyof SettingsWords["rows"]; value: string | boolean; always?: boolean; /** As a list, and not side by side. */ list?: boolean; options?: Readonly<Record<string, string>> }) {
-  const one: { label: string; help?: string; options?: Readonly<Record<string, string>> } = useContext(Words)!.rows[of], choices = Object.entries(options ?? one.options ?? {}).map(([value, label]) => ({ value, label }));
-  return <Row help={one.help} {...row} label={one.label} note={note} still={always ? "always" : "yet"} wide={choices.length > 0 && !list}>
-    {typeof value === "boolean" ? <Toggle label={one.label} checked={value} onChange={NOTHING} /> : list ? <Choice label={one.label} value={value} options={choices} onChange={NOTHING} /> : <Segmented label={one.label} value={value} options={choices} onChange={NOTHING} />}
-  </Row>;
-}
 export function Choice({ label, value, disabled = false, stretch = false, icon: Icon, options, onChange }: { label: string; value: string; disabled?: boolean | undefined; stretch?: boolean; icon?: LucideIcon; options: readonly { value: string; label: string; disabled?: boolean; /** The width counts with this alone, as long as it is not chosen. */ short?: string }[]; onChange: (value: string) => void }) {
   const current = options.find((o) => o.value === value)?.label ?? value;
   return (
