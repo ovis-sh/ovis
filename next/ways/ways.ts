@@ -292,6 +292,437 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, []);
   } },
 
+  "a message to a screen-only chat that waits 10 minutes is not sent by itself, and can be sent or taken back": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    await open();
+    await see(page.getByText("No record of this conversation was found."));
+    pc.off = true;
+    pc.cut();
+    await write(page, "Wait for me");
+    const first = page.locator(".mine", { hasText: "Wait for me" });
+    await see(first.getByText("No connection. Goes out as soon as there is one. Stops trying after 10 minutes."));
+    await page.clock.fastForward("11:00");
+    await see(first.getByText("No connection for 10 minutes, so this message was not sent."));
+    await see(first.getByRole("button", { name: "Send", exact: true }));
+    await see(first.getByRole("button", { name: "Edit", exact: true }));
+    // once the PC is back, and even after a reload, it is never sent by itself
+    pc.off = false;
+    await page.clock.fastForward("00:15");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    await page.reload();
+    await see(first.getByText("No connection for 10 minutes, so this message was not sent."));
+    await page.clock.fastForward("00:10");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    // take back puts the words into the box without sending
+    await first.getByRole("button", { name: "Edit", exact: true }).tap();
+    await gone(first);
+    equal(await box(page).inputValue(), "Wait for me");
+    deepEqual(pc.typed, []);
+    // a second expired message can be sent once by a press
+    await box(page).fill("");
+    pc.off = true;
+    pc.cut();
+    await write(page, "Send me now");
+    const second = page.locator(".mine", { hasText: "Send me now" });
+    await see(second.getByText("No connection. Goes out as soon as there is one. Stops trying after 10 minutes."));
+    await page.clock.fastForward("11:00");
+    await see(second.getByText("No connection for 10 minutes, so this message was not sent."));
+    pc.off = false;
+    await page.clock.fastForward("00:15");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, []);
+    await second.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 1);
+    await Bun.sleep(300);
+    deepEqual(pc.typed, ["pay gets Send me now"]);
+    // when the first message expires, a younger one behind it does not go alone and says so
+    pc.off = true;
+    pc.cut();
+    await write(page, "Copy the backup");
+    const m1 = page.locator(".mine", { hasText: "Copy the backup" });
+    await see(m1.getByText("No connection. Goes out as soon as there is one. Stops trying after 10 minutes."));
+    await page.clock.fastForward("08:00");
+    await write(page, "and then delete it");
+    const m2 = page.locator(".mine", { hasText: "and then delete it" });
+    await see(m2);
+    await page.clock.fastForward("03:00");
+    await see(m1.getByText("No connection for 10 minutes, so this message was not sent."));
+    await see(m2.getByText("Not sent — the message before it did not finish."));
+    await see(m2.getByRole("button", { name: "Send", exact: true }));
+    pc.off = false;
+    await page.clock.fastForward("00:15");
+    await Bun.sleep(300);
+    deepEqual(pc.typed, ["pay gets Send me now"]);
+  } },
+
+  "a message whose receipt was lost before reload after 10 minutes is told as unsure, with no Send button": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    const fetch = pc.fetch.bind(pc);
+    let dropReceipt = true;
+    const held: (() => void)[] = [];
+    pc.fetch = async (request, path, query, behind) => {
+      const answer = await fetch(request, path, query, behind);
+      if (dropReceipt && path.endsWith("/message")) {
+        await new Promise<void>((done) => { held.push(done); request.signal.addEventListener("abort", () => done(), { once: true }); });
+        return new Response("", { status: 504 });
+      }
+      return answer;
+    };
+    await open();
+    await see(page.getByText("No record of this conversation was found."));
+    await write(page, "Already typed");
+    await until(() => pc.typed.length === 1);
+    // the PC typed it, and the phone ends the page before any receipt arrives, then returns 11 minutes later
+    dropReceipt = false;
+    await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 11 * 60_000);
+    await page.reload();
+    for (const done of held.splice(0)) done();
+    const row = page.locator(".mine", { hasText: "Already typed" });
+    await see(row.getByText("No answer for 10 minutes. It may have arrived already. Look at the terminal."));
+    equal(await row.getByRole("button", { name: "Send", exact: true }).count(), 0);
+    await see(row.getByRole("button", { name: "Edit", exact: true }));
+    await see(row.getByRole("button", { name: "Dismiss", exact: true }));
+    await page.clock.fastForward("00:15");
+    await Bun.sleep(300);
+    // never typed a second time
+    deepEqual(pc.typed, ["pay gets Already typed"]);
+    // whereas one that surely failed offline persisted "waiting" and still offers Send after reload >10m
+    pc.off = true;
+    pc.cut();
+    await write(page, "Surely offline");
+    const offline = page.locator(".mine", { hasText: "Surely offline" });
+    await see(offline.getByText("No connection. Goes out as soon as there is one. Stops trying after 10 minutes."));
+    await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 11 * 60_000);
+    pc.off = false;
+    await page.reload();
+    await see(offline.getByText("No connection for 10 minutes, so this message was not sent."));
+    await see(offline.getByRole("button", { name: "Send", exact: true }));
+    deepEqual(pc.typed, ["pay gets Already typed"]);
+  } },
+
+  "a message that surely did not arrive at first, and whose next try the page did not live to hear of, may have arrived": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    const does = withMessages(pc), row = page.locator(".mine", { hasText: "Only once" });
+    does("away");
+    await open();
+    await see(page.getByText("No record of this conversation was found."));
+    await write(page, "Only once");
+    await see(row.getByText("No connection. Goes out as soon as there is one. Stops trying after 10 minutes."));
+    does("silent");
+    await page.clock.fastForward("00:04");
+    await until(() => pc.typed.length === 1);
+    await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 11 * 60_000);
+    await page.reload();
+    does("usual");
+    await see(row.getByText("No answer for 10 minutes. It may have arrived already. Look at the terminal."));
+    equal(await row.getByRole("button", { name: "Send", exact: true }).count(), 0);
+    deepEqual(pc.typed, ["pay gets Only once"]);
+  } },
+
+  "a message that went while the store of the device was late may have arrived, also for a page that was loaded again before the store had that": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    const does = withMessages(pc), other = await page.context().newPage(), row = page.locator(".mine", { hasText: "Only once" });
+    does("away");
+    await open();
+    await see(page.getByText("No record of this conversation was found."));
+    await write(page, "Only once");
+    await see(row.getByText("No connection."));
+    await blocks(other);
+    does("silent");
+    await page.clock.fastForward("00:04");
+    await until(() => pc.typed.length === 1);
+    await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 11 * 60_000);
+    await page.reload();
+    await letsGo(other);
+    does("usual");
+    await see(row.getByText("No answer for 10 minutes. It may have arrived already. Look at the terminal."));
+    equal(await row.getByRole("button", { name: "Send", exact: true }).count(), 0);
+    deepEqual(pc.typed, ["pay gets Only once"]);
+  } },
+
+  "a message that runs out of time while the store of the device is late may have arrived until that says whether another tab had it go": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    withMessages(pc)("away");
+    await open();
+    await see(page.getByText("No record of this conversation was found."));
+    const second = await page.context().newPage(), other = await page.context().newPage(), row = (on: Page, words: string): Locator => on.locator(".mine", { hasText: words });
+    // nobody knows what became of what this one sends
+    await second.addInitScript(`{ const { fetch } = window; window.fetch = (url, init) => String(url).endsWith("/message") ? Promise.reject(new TypeError("Lost on its way")) : fetch(url, init); }`);
+    await second.goto(page.url());
+    await see(second.getByText("No record of this conversation was found."));
+    await write(page, "From both");
+    await see(row(second, "From both").getByText("It may have arrived already."));
+    await second.close();
+    await see(row(page, "From both").getByText("No connection."));
+    await blocks(other);
+    await page.clock.fastForward("11:00");
+    await see(row(page, "From both").getByText("No answer for 10 minutes. It may have arrived already."));
+    await letsGo(other);
+    await written(page);
+    await Bun.sleep(300);
+    equal(await row(page, "From both").getByRole("button", { name: "Send", exact: true }).count(), 0);
+    // of one that no tab had go it is told once that is known
+    await write(page, "From nobody");
+    await see(row(page, "From nobody").getByText("No connection."));
+    await blocks(other);
+    await page.clock.fastForward("11:00");
+    await see(row(page, "From nobody").getByText("It may have arrived already."));
+    equal(await row(page, "From nobody").getByRole("button", { name: "Send", exact: true }).count(), 0);
+    await letsGo(other);
+    await see(row(page, "From nobody").getByText("so this message was not sent."));
+    await see(row(page, "From nobody").getByRole("button", { name: "Send", exact: true }));
+  } },
+
+  "words that went while the store of the device was late may have arrived, though another tab had them run out of time before": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    const does = withMessages(pc), other = await page.context().newPage(), row = page.locator(".mine", { hasText: "Only once" });
+    does("away");
+    await open();
+    await see(page.getByText("No record of this conversation was found."));
+    await write(page, "Only once");
+    await see(row.getByText("No connection."));
+    await other.goto(new URL("/v1/load", page.url()).href);
+    // which this tab has not heard of yet
+    await changes(other, "Only once", { state: "expired", settled: Date.now() });
+    await blocks(other);
+    does("silent");
+    await page.clock.fastForward("00:04");
+    await until(() => pc.typed.length === 1);
+    await letsGo(other);
+    await see(row.getByText("No answer for 10 minutes. It may have arrived already."));
+    await page.reload();
+    await see(row.getByText("No answer for 10 minutes. It may have arrived already."));
+    equal(await row.getByRole("button", { name: "Send", exact: true }).count(), 0);
+  } },
+
+  "a message that was taken back in one tab stays so, though another one hears after that that it arrived": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    pc.change("pay", { status: "working" });
+    await open();
+    await see(box(page));
+    const second = await page.context().newPage(), other = await page.context().newPage(), mine = (on: Page): Locator => on.locator(".mine", { hasText: "take me back" }), { promise, resolve } = Promise.withResolvers<void>();
+    const fetch = pc.fetch.bind(pc);
+    pc.fetch = async (request, path, query, behind) => { const answer = await fetch(request, path, query, behind); if (path.endsWith("/message")) await promise; return answer; };
+    await second.addInitScript(`{ const { fetch } = window; window.fetch = (url, init) => String(url).endsWith("/message") ? Promise.resolve(new Response("", { status: 503 })) : fetch(url, init); }`);
+    await second.goto(page.url());
+    await see(box(second));
+    await write(page, "take me back");
+    await until(() => pc.typed.length === 1);
+    await see(mine(second).getByRole("button", { name: "Cancel" }));
+    await blocks(other);
+    await mine(second).getByRole("button", { name: "Cancel" }).tap();
+    await until(async () => await box(second).inputValue() === "take me back");
+    resolve();
+    await gone(mine(page).getByText("Sending…"));
+    await Bun.sleep(300);
+    await letsGo(other);
+    await gone(mine(page));
+    equal((await keptSent(page)).length, 0);
+    await page.reload();
+    await see(box(page));
+    await Bun.sleep(300);
+    equal(await mine(page).count(), 0);
+  } },
+
+  "a page that ends in the moment in which a message ran out of time leaves none that goes without it": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    // nothing is written down any more once the first one that ran out of time is
+    await page.addInitScript(`{
+      let ended = false;
+      const { put } = IDBObjectStore.prototype;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (ended) return this.count();
+        if (value?.state === "expired") this.transaction.addEventListener("complete", () => { ended = true; });
+        return put.call(this, value, key);
+      };
+    }`);
+    await open();
+    await see(page.getByText("No record of this conversation was found."));
+    pc.off = true;
+    pc.cut();
+    await write(page, "Copy the backup");
+    await see(page.locator(".mine", { hasText: "Copy the backup" }).getByText("No connection."));
+    await page.clock.fastForward("08:00");
+    await write(page, "and then delete it");
+    await holds(page, "sent:", "and then delete it");
+    await page.clock.fastForward("03:00");
+    await see(page.locator(".mine", { hasText: "Copy the backup" }).getByText("so this message was not sent."));
+    const at = page.url(), next = await page.context().newPage();
+    await page.goto("about:blank");
+    pc.off = false;
+    await next.goto(at);
+    await see(next.locator(".mine", { hasText: "and then delete it" }).getByText("Not sent — the message before it did not finish."));
+    await Bun.sleep(500);
+    deepEqual(pc.typed, []);
+  } },
+
+  "a message to a PC that left the list waits 10 minutes, is never sent by itself, and is kept for recovery": { async walk({ page, pc, pcs, open }) {
+    await page.clock.install();
+    const mini = pcs.get("mini")!;
+    await open("/next/pc/mini/pane/flag");
+    await see(box(page));
+    mini.off = true;
+    mini.cut();
+    await write(page, "Save this note");
+    await see(page.locator(".mine", { hasText: "Save this note" }).getByText("No connection."));
+    // remove mini from the list of PCs and move back to a pane on the own PC
+    const own = pc.entities.get("pc") as Pc;
+    pc.put({ ...own, others: (own.others ?? []).filter(({ id }) => id !== "mini") });
+    await open("/next/pane/pay");
+    await see(card(page));
+    await page.clock.fastForward("11:00");
+    // even if mini answers again, the message is never sent by itself
+    mini.off = false;
+    await page.clock.fastForward("00:15");
+    await Bun.sleep(300);
+    deepEqual(mini.typed, []);
+    // kept where unsent texts are recovered, and told in /next
+    await see(page.getByRole("status").filter({ hasText: "Recover unsent text" }));
+    const kept = await page.evaluate("Object.entries(localStorage).filter(([k]) => k.startsWith('ovis:unsent:')).map(([, v]) => JSON.parse(v))") as { machine_id: string; pane_id: string; text: string; copy?: true }[];
+    deepEqual(kept.map(({ machine_id, pane_id, text, copy }) => ({ machine_id, pane_id, text, copy })), [{ machine_id: "mini", pane_id: "flag", text: "Save this note", copy: true }]);
+  } },
+
+  "the notice for a PC that left the list survives a reload until dismissed, and tells unsure messages and file names apart": { async walk({ page, pc, pcs, open }) {
+    await page.clock.install();
+    const mini = pcs.get("mini")!;
+    const miniFetch = mini.fetch.bind(mini);
+    let failReceipt = true;
+    mini.fetch = async (request, path, query, behind) => {
+      const answer = await miniFetch(request, path, query, behind);
+      if (failReceipt && path.endsWith("/message")) return new Response("", { status: 504 });
+      return answer;
+    };
+    await open("/next/pc/mini/pane/flag");
+    await see(box(page));
+    await page.locator("input[type=file]").setInputFiles({ name: "notes.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(16) });
+    await write(page, "Check this");
+    await until(() => mini.typed.length === 1);
+    await see(page.locator(".mine", { hasText: "Check this" }).getByText("It may have arrived already."));
+    // remove mini from the list while offline, go to the list screen, and expire the message there before reloading
+    mini.off = true;
+    mini.cut();
+    failReceipt = false;
+    await page.getByRole("link", { name: /^Back/ }).tap();
+    await see(page.locator(".agents"));
+    const own = pc.entities.get("pc") as Pc;
+    pc.put({ ...own, others: (own.others ?? []).filter(({ id }) => id !== "mini") });
+    await page.clock.fastForward("11:00");
+    await until(() => page.evaluate(() => Object.entries(localStorage).some(([k, v]) => k.startsWith("ovis:unsent:") && (JSON.parse(v as string) as { unsure?: true }).unsure === true)));
+    // close/reload after expiring on the list screen, then open a pane: the notice must still be shown
+    await open("/next/pane/pay");
+    const notice = page.getByRole("status").filter({ hasText: "Recover unsent text" });
+    await see(notice);
+    ok((await notice.textContent())!.includes("may already have arrived"), `expected unsure notice, got: ${await notice.textContent()}`);
+    ok(!(await notice.textContent())!.includes("was not sent"), `must not say 'was not sent', got: ${await notice.textContent()}`);
+    ok((await notice.textContent())!.includes("only by name"), `expected file-name note, got: ${await notice.textContent()}`);
+    // dismissing clears the persisted notice across reloads
+    await notice.getByRole("button", { name: "Dismiss", exact: true }).tap();
+    await gone(notice);
+    await page.reload();
+    await see(card(page));
+    equal(await notice.count(), 0);
+  } },
+
+  "a message to a PC that left the list which ran out of time in another tab is kept, and what that tab says of others stays": { async walk({ page, pc, open }) {
+    const own = pc.entities.get("pc") as Pc;
+    await open("/next/pc/mini/pane/flag");
+    await see(box(page));
+    pc.put({ ...own, others: (own.others ?? []).filter(({ id }) => id !== "mini") });
+    await gone(box(page));
+    await expires(page, "one", "From another tab");
+    await until(() => page.evaluate<boolean>("Object.entries(localStorage).some(([key, one]) => key.startsWith('ovis:unsent:') && JSON.parse(one).text === 'From another tab')"));
+    await see(page.getByRole("status").getByText("was not sent"));
+    // it has kept the next one already, and says that another may have arrived, which this tab has not heard of yet
+    await page.evaluate(`localStorage["ovis:unsent:two"] = JSON.stringify({ machine_id: "mini", pane_id: "flag", at: Date.now(), kind: "pending", text: "The next one", message_id: "two", copy: true }); localStorage["ovis:next-gone-pc"] = "u"`);
+    await expires(page, "two", "The next one");
+    await until(() => page.evaluate<boolean>("localStorage['ovis:next-gone-pc'] === 'su'"));
+    await see(page.getByRole("status").getByText("one may already have arrived"));
+  } },
+
+  "a message to a PC that left the list which another tab knows to have arrived stays so, while this one keeps its words": { async walk({ page, pc, open }) {
+    const own = pc.entities.get("pc") as Pc;
+    await open("/next/pc/mini/pane/flag");
+    await see(box(page));
+    pc.put({ ...own, others: (own.others ?? []).filter(({ id }) => id !== "mini") });
+    await gone(box(page));
+    const other = await page.context().newPage();
+    await other.goto(new URL("/v1/load", page.url()).href);
+    // whoever keeps words for recovery waits for another tab that does
+    await other.evaluate(`new Promise((has) => { void navigator.locks.request("ovis-earlier", () => new Promise((done) => { window.ends = done; has(); })); })`);
+    await expires(page, "one", "Both know of it");
+    await until(() => other.evaluate<boolean>("navigator.locks.query().then(({ pending }) => pending.some(({ name }) => name === 'ovis-earlier'))"));
+    await changes(other, "Both know of it", { state: "delivered", settled: Date.now() });
+    await other.evaluate("window.ends()");
+    await until(() => page.evaluate<boolean>("Object.keys(localStorage).some((key) => key.startsWith('ovis:unsent:'))"));
+    await Bun.sleep(300);
+    deepEqual((await keptSent(page)).map(({ state, left }) => ({ state, left })), [{ state: "delivered", left: undefined }]);
+  } },
+
+  "every tab says of a message to a PC that left the list that it was not sent, and none that terminals were restarted": { async walk({ page, pc, pcs, open }) {
+    await page.clock.install();
+    const mini = pcs.get("mini")!, own = pc.entities.get("pc") as Pc;
+    await open("/next/pc/mini/pane/flag");
+    await see(box(page));
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await see(box(other));
+    mini.off = true;
+    mini.cut();
+    await write(page, "Save this note");
+    await see(page.locator(".mine", { hasText: "Save this note" }).getByText("No connection."));
+    pc.put({ ...own, others: (own.others ?? []).filter(({ id }) => id !== "mini") });
+    await page.clock.fastForward("11:00");
+    for (const tab of [page, other]) {
+      await see(tab.getByRole("status").filter({ hasText: "Recover unsent text" }));
+      await Bun.sleep(300);
+      ok((await tab.getByRole("status").filter({ hasText: "Recover unsent text" }).textContent())!.startsWith("A message to a PC that is no longer in the list"));
+    }
+  } },
+
+  "a message older than 10 minutes to a directly reached PC goes out while the page's own PC is off": { async walk({ page, pc, pcs, open }) {
+    await page.clock.install();
+    const mini = pcs.get("mini")!;
+    await page.addInitScript(`{
+      const now = [{ address: "/pc/own", id: null, name: "Desk" }, { address: "/pc/mini", id: "phone-mini", name: "Server" }];
+      globalThis.ovisWay = {
+        home: "/next/app/#", served: false, page: null, openSocket: () => { throw new Error("none here"); },
+        fetch: (url, init) => fetch(url.replace(/^\\/pc\\/own/, ""), init),
+        openAlone: () => {}, today: () => "/today", pcs: { list: () => now, follow: () => {} },
+      };
+    }`);
+    await open("/next/app/#/pc/mini/pane/flag");
+    await see(box(page));
+    // both the own laptop and the server go offline, then only the server comes back after 11 minutes
+    pc.off = true;
+    pc.cut();
+    mini.off = true;
+    mini.cut();
+    await write(page, "Keep going");
+    await see(page.locator(".mine", { hasText: "Keep going" }).getByText("No connection. Goes out as soon as there is one."));
+    await page.clock.fastForward("11:00");
+    mini.off = false;
+    await page.clock.fastForward("00:15");
+    await until(() => mini.typed.length === 1);
+    deepEqual(mini.typed, ["flag gets Keep going"]);
+  } },
+
   "a long question folds, and keeps what was ticked": { async walk({ page, pc, open }) {
     pc.put({ ...push(), many: true, about: Array.from({ length: 80 }, (_, i) => `rm -rf build/part-${i}`).join("\n") });
     await open();
@@ -2966,6 +3397,8 @@ export const WAYS: Ways = {
     pc.changing = done.promise;
     await choice.getByRole("radio", { name: "Sonnet 5.6" }).click();
     await see(pill.getByText("Changing the model…"));
+    // it asks once it was told to: one that is there before is somebody's to answer, and nothing is changed
+    await until(() => pc.typed.length === 1);
     pc.put({ kind: "question", id: "q9", pane: "pay", asked: Date.now(), text: "Switch model?", about: null, options: [{ id: "1", label: "Yes, switch to Sonnet 5.6", detail: null }, { id: "2", label: "No, go back", detail: null }], many: false, write: false });
     await Bun.sleep(300);
     equal(await card(page).count(), 0);
@@ -5640,6 +6073,151 @@ export const WAYS: Ways = {
     await until(async () => await log.getByText("Answer 59.").count() === 1);
     await Bun.sleep(300);
     equal(await leftBelow(log), 0);
+  } },
+
+  "the block read in the middle of a long answer stays at the upper edge when the phone turns, the window narrows, or a file box opens beside it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const long = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}. This is a moderately long sentence with enough words so that it wraps across multiple lines when the chat box gets narrower or wider.`).join("\n\n");
+    pc.chats.set("pay", talk({ type: "user", text: "Explain everything" }, { type: "text", text: long, ends: true }));
+    await open();
+    const log = page.getByRole("log"), target = log.locator(".says p", { hasText: /^Line 30\./ });
+    await see(log.getByText(/^Line 60\./));
+    const offsetOf = (): Promise<number> => target.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest(".scroller")!.getBoundingClientRect().top));
+    const widthOf = (): Promise<number> => log.evaluate((box) => box.clientWidth);
+    const settled = (): Promise<void> => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const toTarget = async (): Promise<void> => {
+      await target.evaluate((el) => { const box = el.closest(".scroller")!; box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top; });
+      await see(page.getByRole("button", { name: /To the newest|New below/ }));
+    };
+    const stays = async (label: string): Promise<void> => {
+      await until(async () => Math.abs(await offsetOf()) <= 6).catch(async () => { throw new Error(`${label}: Line 30 stood at ${await offsetOf()} px`); });
+    };
+    // turned phone: 390x844 -> 844x390 -> 390x844
+    await toTarget();
+    await stays("phone start");
+    const wPhone = await widthOf();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await until(async () => await widthOf() > wPhone);
+    await settled();
+    const wLand = await widthOf();
+    await stays("phone turned landscape");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await until(async () => await widthOf() === wPhone);
+    await settled();
+    await stays("phone turned back");
+    // while an answer grows below, nothing jumps
+    const beforeGrow = await offsetOf();
+    pc.writes("pay", Array.from({ length: 25 }, (_, i) => `Streaming ${i}.`).join("\n\n"));
+    await until(async () => await log.getByText("Streaming 24.").count() === 1);
+    ok(Math.abs(await offsetOf() - beforeGrow) <= 2, `jumped while growing: ${await offsetOf()} vs ${beforeGrow}`);
+    // at the end of the chat it stays at the end across wider and narrower sizes
+    await page.getByRole("button", { name: /To the newest|New below/ }).tap();
+    await until(async () => await leftBelow(log) <= 1);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await until(async () => await widthOf() === wLand);
+    await settled();
+    await until(async () => await leftBelow(log) <= 1);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await until(async () => await widthOf() === wPhone);
+    await settled();
+    await until(async () => await leftBelow(log) <= 1);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await until(async () => await widthOf() > wLand);
+    await settled();
+    await until(async () => await leftBelow(log) <= 1);
+    // PC window narrowed (1280 -> 780 -> 1280) and file box opened beside the chat
+    const wPc = await widthOf();
+    await toTarget();
+    await stays("pc start");
+    await page.setViewportSize({ width: 780, height: 800 });
+    await until(async () => await widthOf() < wPc);
+    await settled();
+    await stays("pc narrowed");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await until(async () => await widthOf() === wPc);
+    await settled();
+    await stays("pc widened back");
+    await page.locator("main > header").getByRole("link", { name: "Files", exact: true }).click();
+    await see(page.locator("[data-box]"));
+    await until(async () => await widthOf() < wPc);
+    await settled();
+    await stays("file box opened beside chat");
+  } },
+
+  "a phone turned over the words of a point that has points of its own keeps these at the upper edge": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const words = "and more words that need several lines on a phone held upright, and fewer on one that lies on its side ".repeat(5).trim();
+    pc.chats.set("pay", talk({ type: "user", text: "Explain everything" }, { type: "text", text: Array.from({ length: 30 }, (_, i) => `- Point ${i + 1}, ${words}\n  - Part ${i + 1}, ${words}`).join("\n"), ends: true }));
+    await open();
+    const log = page.getByRole("log"), point = log.locator("li", { hasText: /^\s*Point 15,/ });
+    await see(log.getByText(/^\s*Part 30,/));
+    const offsetOf = (): Promise<number> => point.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest(".scroller")!.getBoundingClientRect().top)), widthOf = (): Promise<number> => log.evaluate((box) => box.clientWidth);
+    await point.evaluate((el) => { const box = el.closest(".scroller")!; box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top; });
+    await see(page.getByRole("button", { name: /To the newest|New below/ }));
+    await until(async () => Math.abs(await offsetOf()) <= 2);
+    const upright = await widthOf();
+    for (const [width, height] of [[844, 390], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await until(async () => (await widthOf() === upright) === (width === 390));
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      await until(async () => Math.abs(await offsetOf()) <= 6).catch(async () => { throw new Error(`Point 15 stood at ${await offsetOf()} px, ${width} px wide`); });
+    }
+  } },
+
+  "a phone turned while the code block being read still grows keeps its lines at the upper edge": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.chats.set("pay", talk({ type: "user", text: "Write a long script" }));
+    await open();
+    const log = page.getByRole("log");
+    const lines = (n: number): string => `\`\`\`js\n${Array.from({ length: n }, (_, i) => `const line_${String(i + 1).padStart(3, "0")} = ${i + 1};`).join("\n")}\n\`\`\``;
+    pc.writes("pay", lines(100));
+    const pre = log.locator("pre").first();
+    await see(pre);
+    // scroll to the middle of the 100-line code block (line 50 near the upper edge)
+    await pre.evaluate((el) => { const box = el.closest(".scroller")!, { top, height } = el.getBoundingClientRect(); box.scrollTop += top - box.getBoundingClientRect().top + height * 0.5; });
+    await see(page.getByRole("button", { name: /To the newest|New below/ }));
+    const preTop = (): Promise<number> => pre.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest(".scroller")!.getBoundingClientRect().top));
+    const before = await preTop();
+    // grow the SAME code block from 100 lines to 400 lines without scrolling
+    pc.writes("pay", lines(400));
+    await until(async () => await pre.evaluate((el) => el.textContent?.includes("line_400") ?? false));
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const afterGrow = await preTop();
+    ok(Math.abs(afterGrow - before) <= 4, `shifted while growing: ${afterGrow} vs ${before}`);
+    // turn the phone: line 50 must stay at the upper edge instead of jumping to line 200
+    const wPhone = await log.evaluate((box) => box.clientWidth);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await until(async () => await log.evaluate((box) => box.clientWidth) > wPhone);
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const afterTurn = await preTop();
+    ok(Math.abs(afterTurn - afterGrow) <= 24, `jumped after turning while code block grew: ${afterTurn} vs ${afterGrow}`);
+  } },
+
+  "reopening a chat left mid-answer and turning the phone within 5 seconds keeps its place": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const fetch = pc.fetch.bind(pc);
+    const older = Promise.withResolvers<void>();
+    pc.chats.set("pay", talk(...Array.from({ length: 160 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(40)}` }))));
+    await page.addInitScript(() => { sessionStorage.setItem("ovis:next-places", '[["|pay|c0",{"row":"e110","below":380}]]'); });
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/chat") && query.has("before")) await older.promise; return fetch(request, path, query, behind); };
+    await open();
+    const log = page.getByRole("log"), line = page.getByText("Line 110.").first();
+    await see(line);
+    const below = async (): Promise<number> => Math.round(await rest(line) - (await log.boundingBox())!.y);
+    ok(await below() < 100, `expected short start near top, got ${await below()}`);
+    // turn the phone within 5 seconds while older rows are still on their way
+    const wPhone = await log.evaluate((box) => box.clientWidth);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await until(async () => await log.evaluate((box) => box.clientWidth) > wPhone);
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const afterTurn = await below();
+    // once older rows arrive, left.current must not yank the row back to its pre-turn below (380 px)
+    older.resolve();
+    await page.getByText("Line 100.").first().waitFor({ state: "attached" });
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const afterOlder = await below();
+    ok(Math.abs(afterOlder - afterTurn) <= 24, `yanked after older rows arrived: ${afterOlder} vs ${afterTurn}`);
   } },
 
   "what is read stays where it is as the work before it goes on further up than the page that was here": { async walk({ page, pc, open }) {
@@ -12967,6 +13545,37 @@ const holds = (page: Page, key: string, words: string): Promise<void> => until((
   const asked = indexedDB.open("ovis-next");
   asked.onsuccess = () => { const got = asked.result.transaction("kept").objectStore("kept").getAll(IDBKeyRange.bound(${JSON.stringify(key)}, ${JSON.stringify(`${key}\uffff`)})); got.onsuccess = () => { asked.result.close(); done(got.result.some((one) => (one.what ?? one).text === ${JSON.stringify(words)})); }; };
 })`));
+
+/** Another tab, which did not know yet that a PC left the list, had a message to that run out of time. */
+const expires = (page: Page, request: string, text: string): Promise<unknown> => page.evaluate(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+  const all = target.result.transaction("kept", "readwrite");
+  all.objectStore("kept").put({ request: "${request}", address: "/pc/mini", pane: "flag", made: Date.now() - 660000, what: { kind: "message", text: "${text}", files: [], conversation: null, after: null }, state: "expired", settled: Date.now(), noted: true }, "sent:${request}");
+  all.oncomplete = () => { target.result.close(); const tabs = new BroadcastChannel("ovis-next"); tabs.postMessage("sent:${request}"); tabs.close(); done(); };
+}; })`);
+/** What the device has kept of the messages from here. */
+const keptSent = (page: Page): Promise<{ state: string; left?: true }[]> => page.evaluate(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+  const got = target.result.transaction("kept").objectStore("kept").getAll(IDBKeyRange.bound("sent:", "sent:\uffff"));
+  got.onsuccess = () => { target.result.close(); done(got.result.map(({ state, left }) => ({ state, left }))); };
+}; })`);
+/** Another tab writes this of the message with these words, and no tab has heard of it yet. */
+const changes = (on: Page, words: string, how: { state: string; settled: number }): Promise<unknown> => on.evaluate(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+  const all = target.result.transaction("kept", "readwrite"), store = all.objectStore("kept"), got = store.getAll(IDBKeyRange.bound("sent:", "sent:\uffff"));
+  got.onsuccess = () => { for (const one of got.result) if (one.what.text === ${JSON.stringify(words)}) store.put({ ...one, ...${JSON.stringify(how)} }, "sent:" + one.request); };
+  all.oncomplete = () => { target.result.close(); done(); };
+}; })`);
+/** What becomes of each message at this PC from then on: it is not reached, it types and its answer never comes, or all goes as always. */
+function withMessages(pc: ScriptedPc): (now: "away" | "silent" | "usual") => void {
+  const fetch = pc.fetch.bind(pc);
+  let does = "usual";
+  pc.fetch = async (request, path, query, behind) => {
+    if (!path.endsWith("/message")) return fetch(request, path, query, behind);
+    if (does === "away") return new Response(null, { status: 503 });
+    const answer = await fetch(request, path, query, behind);
+    if (does === "silent") await new Promise<void>((done) => { request.signal.addEventListener("abort", () => done(), { once: true }); });
+    return answer;
+  };
+  return (now) => { does = now; };
+}
 
 /** What the device has kept of a chat: its end, or by "chat:|pay|left" the part that somebody left further up. */
 const keptOf = (page: Page, key = "chat:|pay"): Promise<{ id: string }[]> => page.evaluate((key) => new Promise<{ id: string }[]>((done) => {

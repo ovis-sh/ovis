@@ -262,11 +262,24 @@ async function start(): Promise<void> {
     arrive();
     go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
   });
-  const [before, outbox, drafts, read] = await Promise.all([soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()), Outbox.open(), Drafts.open(), ReadMarks.open(), learned, Promise.race([themed, wait(500)])]);
+  const draftsReady = Drafts.open();
+  const [before, outbox, drafts, read] = await Promise.all([
+    soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()),
+    Outbox.open(async (sent) => {
+      const [{ recover }, ready] = await Promise.all([import("./earlier.ts"), draftsReady]);
+      const got = await recover(sent);
+      if (got) ready.addGone(got);
+      return got !== false;
+    }),
+    draftsReady,
+    ReadMarks.open(),
+    learned,
+    Promise.race([themed, wait(500)]),
+  ]);
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 
-  let live = "", found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
+  let live = "", knownPcs: string | null = null, found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
   all.subscribe(() => {
     const pcs = all.views(), own = ownOf(pcs);
     followPc(own);
@@ -277,6 +290,8 @@ async function start(): Promise<void> {
     read.follow(pcs);
     drafts.follow(pcs);
     shows?.(pcs);
+    const active = pcs.filter(({ twin }) => !twin).map(({ address }) => address), known = own.connection === "live" ? [...active].sort().join("\0") : null;
+    if (known !== knownPcs) { knownPcs = known; outbox.know(known === null ? null : new Set(active)); }
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); void first.then(fetchChat); }
     const waiting = inNeed(pcs);
