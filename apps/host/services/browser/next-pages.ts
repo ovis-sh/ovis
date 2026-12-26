@@ -67,7 +67,7 @@ async function inTime<T>(given: Promise<T>, ms: number): Promise<T> {
   try { return await Promise.race([given, late]); } finally { clearTimeout(timer); }
 }
 
-/** What is known of the mouse in a page: its shape, where it is to be asked for next, and whether that is under way. */
+/** What is known of the mouse in a page: its shape, where it is to be asked for next, and whether it is too early for that. */
 interface Mouse { shape?: string | undefined; at?: readonly [x: number, y: number] | undefined; asked?: boolean }
 
 /** A page's address, but for the empty page that every one begins as, which is none. */
@@ -87,24 +87,23 @@ export function nextPages(controls: BrowserControls): Pages {
     return known;
   };
   /** Asks what the mouse looks like where it is by now, once at a time. */
-  async function look(page: ControlledPage, at: Mouse["at"]): Promise<void> {
+  async function look(page: ControlledPage, at: NonNullable<Mouse["at"]>): Promise<void> {
     const mouse = mice.get(page) ?? {};
     mice.set(page, mouse);
-    mouse.at = at;
-    if (mouse.asked) return;
+    if (mouse.asked) { mouse.at = at; return; }
     mouse.asked = true;
-    while (mouse.at) {
-      const [x, y] = mouse.at;
-      mouse.at = undefined;
-      const said = await inTime(page.evaluate(shapeScript(x, y)), SAYS_MS).catch(() => undefined);
-      const shape = typeof said === "string" && /^[a-z-]{1,20}$/.test(said) && said !== "default" ? said : undefined;
-      if (shape !== mouse.shape) {
-        mouse.shape = shape;
-        changed();
-      }
-      await new Promise((resolve) => { setTimeout(resolve, LOOKS_MS); });
+    const said = await inTime(page.evaluate(shapeScript(...at)), SAYS_MS).catch(() => undefined);
+    const shape = typeof said === "string" && /^[a-z-]{1,20}$/.test(said) && said !== "default" ? said : undefined;
+    if (shape !== mouse.shape) {
+      mouse.shape = shape;
+      changed();
     }
-    mouse.asked = false;
+    setTimeout(() => {
+      const next = mouse.at;
+      mouse.asked = false;
+      mouse.at = undefined;
+      if (next) void look(page, next);
+    }, LOOKS_MS);
   }
   /** What is marked in the page once all that was sent to it before is there. */
   function copied(page: ControlledPage): Promise<string | null> {
