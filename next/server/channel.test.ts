@@ -31,8 +31,11 @@ runs("sends each line whole and one after the other: one that has begun first, t
 runs("gives up a line for which there is no room for ten seconds, and never the rest of one that has begun", async () => {
   const program = there(), channel = channelIn(program), first = channel.say("long. ".repeat(40_000));
   await Bun.sleep(60);
-  const second = channel.say("second");
+  const second = channel.say("second"), ends = new AbortController(), revoked = channel.say("revoked", ends.signal);
   await Bun.sleep(60);
+  // of a device that may not write any more, it does not wait for its turn
+  ends.abort();
+  expect(await Promise.race([revoked, first, Bun.sleep(1_000)])).toBe("none");
   setSystemTime(new Date(Date.now() + 11_000));
   expect(await Promise.all([first, second])).toEqual(["part", "none"]);
   const third = channel.say("third.");
