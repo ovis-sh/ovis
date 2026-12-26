@@ -3,16 +3,19 @@ import { type MouseEvent, type PointerEvent, type ReactNode, useEffect, useLayou
 import { clearSentHistory, createKeyRepeat, isRepeatableKeyBarItem, type KeyBarItem, keyBarItemId, keyBarItemLabel, sentHistory, type StickyModifiers, subscribeSentHistory } from "../../../packages/terminal/index.ts";
 import { useBack } from "../back.ts";
 import { chatSettings as settings } from "../chat/settings.ts";
+import { settingsVersion, subscribeSettings } from "../settings.ts";
 import { type Use, use } from "../used.ts";
 import { t } from "./words.ts";
 import type { Shown, TerminalBox } from "./box.ts";
 import { keepKeyboard, useKeyboardUp } from "./keyboard.ts";
 import { terminalSettings } from "./settings.ts";
 
-const { floats, haptics, attaches } = terminalSettings, bar = terminalSettings.bar.filter((item) => attaches || item.type !== "control" || item.control !== "attach");
-/** Send, as the last key, stays under the thumb while the others are swiped past it. */
-const sends = (item: KeyBarItem | undefined): boolean => item?.type === "control" && item.control === "send";
-const [row, last] = sends(bar.at(-1)) ? [bar.slice(0, -1), bar.at(-1)!] : [bar, null];
+/** The keys and their looks as they are chosen now, which may change while the terminal is open. Send, as the last one, stays under the thumb while the others are swiped past it. */
+function useChosen() {
+  useSyncExternalStore(subscribeSettings, settingsVersion);
+  const { floats, attaches } = terminalSettings, bar = terminalSettings.bar.filter((item) => attaches || item.type !== "control" || item.control !== "attach"), last = bar.at(-1);
+  return last?.type === "control" && last.control === "send" ? { floats, row: bar.slice(0, -1), last } : { floats, row: bar, last: null };
+}
 
 const ICONS: Readonly<Record<string, ReactNode>> = {
   ArrowUp: <ChevronUp size={18} />, ArrowDown: <ChevronDown size={18} />, ArrowLeft: <ChevronLeft size={18} />, ArrowRight: <ChevronRight size={18} />,
@@ -28,10 +31,10 @@ const isOwn = ({ key, modifiers }: Extract<KeyBarItem, { type: "key" }>): boolea
 const stay = (event: MouseEvent | PointerEvent): void => event.preventDefault();
 
 const KEY = "relative inline-flex h-11 min-w-11 flex-none select-none items-center justify-center whitespace-nowrap font-mono text-sm text-text aria-pressed:bg-accent-soft aria-pressed:font-semibold aria-pressed:text-strong disabled:text-dim";
-const LOOK = floats ? "rounded-full bg-panel active:bg-accent-soft active:text-strong" : "h-9 rounded-sm border border-hair bg-raised px-1 shadow-edge active:border-accent active:bg-hover active:text-strong aria-pressed:border-accent";
+const lookOf = (floats: boolean): string => floats ? "rounded-full bg-panel active:bg-accent-soft active:text-strong" : "h-9 rounded-sm border border-hair bg-raised px-1 shadow-edge active:border-accent active:bg-hover active:text-strong aria-pressed:border-accent";
 
 /** `again`: held down it is pressed again and again, as on a keyboard, and `ended` once it is let go of. */
-function Key({ name, label, act, again, ended, pressed, uses, className = LOOK, children }: { name: string; label?: string | undefined; /** What it is counted as. */ uses?: Use | false; act: () => void; again?: (() => void) | undefined; ended?: (() => void) | undefined; pressed?: boolean; className?: string; children: ReactNode }) {
+function Key({ name, label, act, again, ended, pressed, uses, className = lookOf(terminalSettings.floats), children }: { name: string; label?: string | undefined; /** What it is counted as. */ uses?: Use | false; act: () => void; again?: (() => void) | undefined; ended?: (() => void) | undefined; pressed?: boolean; className?: string; children: ReactNode }) {
   const now = useRef({ again, ended });
   now.current = { again, ended };
   const repeat = useRef<ReturnType<typeof createKeyRepeat> | null>(null), away = useRef(false);
@@ -53,7 +56,7 @@ function Key({ name, label, act, again, ended, pressed, uses, className = LOOK, 
     <button type="button" className={`${KEY} ${className}`} {...uses && use(uses)} data-key={name} aria-label={label} title={label} aria-pressed={pressed} tabIndex={-1}
       onPointerDown={(event) => {
         stay(event);
-        if (event.pointerType === "touch") { keepKeyboard(event.pointerId); if (haptics) navigator.vibrate?.(8); }
+        if (event.pointerType === "touch") { keepKeyboard(event.pointerId); if (terminalSettings.haptics) navigator.vibrate?.(8); }
         away.current = false;
         if (event.button === 0) repeat.current?.press(event.clientX, event.clientY);
       }}
@@ -81,16 +84,19 @@ export interface BarDoes {
 }
 
 /** With the keyboard up the bar stands on that, and not in the corners of the screen. */
-const shell = (up: boolean): string => floats
+const shell = (up: boolean, floats: boolean): string => floats
   ? `relative flex flex-none items-center mx-2 mt-1 gap-0.5 rounded-full border border-hair-strong bg-raised p-0.5 shadow-menu ${up ? "mb-2" : "mb-[max(.5rem,env(safe-area-inset-bottom,0px))]"}`
   : `relative flex flex-none items-center gap-1 border-t border-hair bg-panel px-2 pt-1.5 ${up ? "pb-1.5" : "pb-[max(.375rem,env(safe-area-inset-bottom,0px))]"}`;
 
 /** Its place before there is a terminal, which so has its size from the start. */
-export const NoKeys = ({ line }: { line: boolean }) => <div className={shell(useKeyboardUp())}><i className={floats || (last && !line) ? "h-11" : "h-9"} /></div>;
+export function NoKeys({ line }: { line: boolean }) {
+  const { floats, last } = useChosen();
+  return <div className={shell(useKeyboardUp(), floats)}><i className={floats || (last && !line) ? "h-11" : "h-9"} /></div>;
+}
 
 /** The keys a phone's keyboard has not, those the person has chosen, in their order. */
 export function KeyBar({ box, shown, pc, does }: { box: TerminalBox; shown: Shown; pc: string; does: BarDoes }) {
-  const up = useKeyboardUp();
+  const up = useKeyboardUp(), { floats, row, last } = useChosen();
   const [open, setOpen] = useState<"arrows" | "replies" | "history" | null>(null);
   const close = (): void => setOpen(null);
   useBack(close, open !== null);
@@ -122,7 +128,7 @@ export function KeyBar({ box, shown, pc, does }: { box: TerminalBox; shown: Show
     const sizes = new ResizeObserver(fade);
     sizes.observe(keys.current!);
     return () => sizes.disconnect();
-  }, []);
+  }, [row.length, floats]);
 
   const enter = (): void => does.answer ? does.answer() : box.press("Enter");
   /** No text is an answer to a question for a password. */
@@ -163,7 +169,7 @@ export function KeyBar({ box, shown, pc, does }: { box: TerminalBox; shown: Show
     <Key name={`pad:${name}`} label={label} act={act} {...again({ type: "key", key: name })} className="h-13.5 rounded-md border border-hair bg-panel active:border-accent active:bg-hover">{icon}</Key>;
 
   return (
-    <div ref={whole} className={shell(up)} role="group" aria-label={t.terminalKeys}>
+    <div ref={whole} className={shell(up, floats)} role="group" aria-label={t.terminalKeys}>
       {/* a tap beside an open panel closes it, and does nothing more */}
       {open && <div className="fixed inset-0 z-10" onPointerDown={stay} onMouseDown={stay} onClick={close} />}
       {open === "arrows" && <div style={{ maxHeight: most }} className="absolute z-20 right-0 bottom-full mb-1 grid overflow-y-auto overscroll-contain grid-cols-[repeat(3,3.4375rem)] gap-1 rounded-lg border border-hair-strong bg-raised p-1 shadow-menu" role="group" aria-label={t.arrowPad}>

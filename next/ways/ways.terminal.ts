@@ -1530,6 +1530,128 @@ export const TERMINAL_WAYS: Ways = {
     equal(await line.inputValue(), "");
   } },
 
+  "what another window chooses for a terminal counts in one that is open, and what somebody said of this one stays": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), leaves = (is: boolean): Promise<void> => page.evaluate(`document.hasFocus = () => ${!is}; dispatchEvent(new Event("${is ? "blur" : "focus"}"))`);
+    terminal.print("$ here");
+    await open(TERMINAL);
+    await shows(page, "here");
+    await until(() => terminal.sizes.length > 0);
+    await leaves(false);
+    const size = terminal.sizes.at(-1)!, last = (one: string): Promise<void> => until(() => terminal.sizes.at(-1) === one);
+    const other = await page.context().newPage(), choose = async (name: string): Promise<void> => {
+      await other.getByRole("radiogroup", { name: "Terminal display mode" }).getByRole("radio", { name }).click();
+      // the window with the terminal has heard of it
+      await page.evaluate("new Promise((done) => setTimeout(done, 200))");
+    };
+    await other.goto(new URL("/next/settings/terminal", page.url()).href);
+    // a terminal has this window's size for everybody only as long as it is to fit
+    await choose("Original width");
+    await last("alone");
+    await choose("Fit to screen");
+    await last(size);
+    // herdr's own window shares it from now on, and not any more
+    const shares = other.getByRole("switch", { name: "Use alongside herdr's own window" });
+    await shares.click();
+    await leaves(true);
+    await last("alone");
+    await leaves(false);
+    await last(size);
+    await leaves(true);
+    await last("alone");
+    await shares.click();
+    await last(size);
+    const asked = terminal.sizes.length;
+    await leaves(false);
+    await leaves(true);
+    await Bun.sleep(1_500);
+    equal(terminal.sizes.length, asked, terminal.sizes.join());
+    // whoever gave this one its own size back keeps that, whatever else is chosen
+    await shares.click();
+    await leaves(false);
+    terminal.grid = { columns: 60, rows: 20 };
+    terminal.redraw();
+    await page.getByRole("button", { name: "Make the terminal as large as this window" }).click();
+    await last(size);
+    await page.getByRole("button", { name: "Give the terminal its own size back" }).click();
+    await last("own");
+    await other.getByRole("switch", { name: "Password field" }).click();
+    await Bun.sleep(200);
+    await leaves(true);
+    await Bun.sleep(1_500);
+    await leaves(false);
+    await Bun.sleep(300);
+    equal(terminal.sizes.at(-1), "own");
+  } },
+
+  "how one types counts in every open terminal once it is chosen in another window or by the button of one, and words that wait keep their line": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    await chosen(page, { settings: { defaultView: "terminal" } });
+    for (const pane of ["pay", "export"]) pc.terminal(pane).print(`$ ${pane}`);
+    await open(TERMINAL);
+    const left = page.getByRole("region", { name: "결제 중복 막기", exact: true }), right = page.getByRole("region", { name: "내보내기 버튼", exact: true });
+    const lines = page.getByRole("textbox", { name: "Input line" }), are = (many: number): Promise<void> => until(async () => await lines.count() === many);
+    for (const [part, name] of [[left, "pay"], [right, "export"]] as const) await until(async () => (await part.textContent())!.includes(`$ ${name}`));
+    await are(0);
+    const other = await page.context().newPage(), typing = other.getByRole("combobox", { name: "Terminal input mode" });
+    await other.goto(new URL("/next/settings/terminal", page.url()).href);
+    const choose = async (name: string): Promise<void> => { await typing.click(); await other.getByRole("option", { name }).click(); };
+    await choose("Input line");
+    await are(2);
+    await right.getByRole("textbox", { name: "Input line" }).fill("not sent yet");
+    await choose("Direct typing");
+    await are(1);
+    equal(await lines.inputValue(), "not sent yet");
+    // by the button of one of them: the settings of the other window say the same
+    await left.click();
+    await left.getByRole("button", { name: "Input line" }).click();
+    await are(2);
+    await see(typing.getByText("Input line"));
+    await right.getByRole("textbox", { name: "Input line" }).fill("");
+    await left.getByRole("button", { name: "Input line" }).click();
+    await are(0);
+    await see(typing.getByText("Direct typing"));
+  } },
+
+  "what another window chooses for the keys, two taps and wide lines counts on an open phone": { async walk({ page, pc, open }) {
+    await page.addInitScript(() => { localStorage["ovis:terminal-display-mode"] ??= '"original"'; navigator.vibrate = () => { document.body.dataset["shaken"] = "1"; return true; }; });
+    const terminal = pc.terminal("pay");
+    terminal.grid = { columns: 100, rows: 20 };
+    terminal.print("$ here");
+    await open(TERMINAL);
+    await shows(page, "here");
+    await see(page.locator("[data-key]"));
+    await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: async () => "pasted" } }); });
+    const attach = page.getByRole("group", { name: "Terminal keys" }).getByRole("button", { name: "Attach files" });
+    equal(await attach.count(), 0);
+    // turned on in a second window of this device, as its settings do
+    const other = await page.context().newPage(), chooses = (key: string, value: unknown): Promise<void> => other.evaluate(([key, value]) => { localStorage.setItem(`ovis:${key}`, value!); }, [key, JSON.stringify(value)]);
+    await other.goto(new URL("/next/settings", page.url()).href);
+    for (const key of ["terminal-attach-button", "key-bar-haptics", "terminal-double-tap-paste"]) await chooses(key, true);
+    await chooses("terminal-display-mode", "wrap");
+    await see(attach);
+    const key = page.locator("[data-key]").first();
+    await key.dispatchEvent("pointerdown", { pointerType: "touch", pointerId: 7, button: 0 });
+    await key.dispatchEvent("pointerup", { pointerType: "touch", pointerId: 7, button: 0 });
+    await see(page.locator("body[data-shaken]"));
+    const at = await middle(canvas(page));
+    await fingers(page, [{ 1: at }, {}, { 1: at }], 60);
+    await until(() => terminal.typed === "pasted");
+    await see(face(page).locator(".terminal-fold"));
+    await tap(page.getByRole("button", { name: "More" }));
+    await see(page.getByText("Original width"));
+    await tap(page.getByText("Original width"));
+    await gone(face(page).locator(".terminal-fold"));
+    // and what was turned on goes again
+    await chooses("terminal-attach-button", false);
+    await gone(attach);
+    await chooses("terminal-double-tap-paste", false);
+    await fingers(page, [{}, {}, {}, {}, {}, {}, {}, { 1: at }, {}, { 1: at }], 60);
+    await Bun.sleep(300);
+    equal(terminal.typed, "pasted");
+  } },
+
   "two taps paste where somebody chose that, and what the keys and the field were used for is counted": { async walk({ page, pc, open }) {
     await chosen(page, { "terminal-double-tap-paste": true, "terminal-attach-button": true, "settings": { keyBarItems: [{ type: "text", text: "ls", enter: true }, { type: "control", control: "attach" }] } });
     const terminal = pc.terminal("pay"), used = (): string[] => pc.told.flatMap(({ used }) => used ?? []);
@@ -1782,6 +1904,8 @@ export const TERMINAL_WAYS: Ways = {
     await left.getByRole("button", { name: "Split down" }).click();
     await until(() => pc.layouts.length > 0);
     deepEqual(pc.layouts.map((change) => "pane" in change && [change.do, change.pane]), [["split", "pay"]]);
+    // what is typed until that is answered is for the pane that it makes
+    await until(async () => await page.locator("body > textarea").count() === 0);
     // by the keyboard too the one that gets the whole tab is the one that is shown
     await right.getByRole("button", { name: "Zoom pane" }).press("Enter");
     await until(() => page.url().includes("/pane/export"));

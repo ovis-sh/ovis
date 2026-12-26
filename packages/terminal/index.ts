@@ -41,7 +41,7 @@ export { extendTouchRange, edgeScrollDelta } from "./touchSelection.ts";
 export { createTouchFling, createVelocityTracker, FLING_SLOP_PX, TOUCH_GLIDE_STEP_INTERVAL_MS } from "./touchFling.ts";
 export { createTouchWheelPacer } from "./touchWheelPacer.ts";
 export { finalStep, HERDR_MOUSE_SCROLL_LINES, wheelSteps } from "./wheelSteps.ts";
-export { type KeyBarItem, keyBarFloats, keyBarItemId, keyBarItemLabel, recordedKeyBar, storedKeyBar } from "./keyBar.ts";
+export { type KeyBarItem, keyBarFloats, keyBarItemId, keyBarItemLabel, keyBarLayoutOf, recordedKeyBar, storedKeyBar } from "./keyBar.ts";
 export { createKeyRepeat, isRepeatableKeyBarItem } from "./keyRepeat.ts";
 export { KeyboardControlStore } from "./keyboardControl.ts";
 export { clearSentHistory, sentHistory, setSentHistoryRecording, subscribeSentHistory } from "./sentHistory.ts";
@@ -192,6 +192,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   const follow = (): void => {
     const loose = !fold.active && larger();
     host.toggleAttribute("data-adopted-grid", loose);
+    // for what the graphics card draws (webgl/place.ts). Today's screens set only the first one, also each time their window is left: their letters would jump with it
+    host.toggleAttribute("data-larger-grid", loose);
     term.setNativeScroll(options.touch && !loose && !fold.active);
     if (moved || !settled.ready()) return;
     let top = 0;

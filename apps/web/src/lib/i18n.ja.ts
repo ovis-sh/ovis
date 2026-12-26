@@ -510,6 +510,7 @@ const BASE: Record<string, string> = {
   "Message box": "入力欄",
   "Terminal line": "ターミナルの入力行",
   "Held message": "保留中のメッセージ",
+  "May have arrived already": "すでに届いている可能性があります",
   "Held input": "保持した入力",
   "Other accounts": "その他のアカウント",
   "Plan limits": "プランの使用量を表示",

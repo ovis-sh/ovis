@@ -515,6 +515,7 @@ const BASE: Record<string, string> = {
   "Message box": "输入框",
   "Terminal line": "终端输入行",
   "Held message": "保留的消息",
+  "May have arrived already": "可能已经送达",
   "Held input": "保留的输入",
   "Other accounts": "其他账号",
   "Plan limits": "显示套餐用量",

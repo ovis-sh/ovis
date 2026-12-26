@@ -1,9 +1,10 @@
 import { useLayoutEffect } from "react";
+import { isSet } from "./go.ts";
 import { settings } from "./settings.ts";
 import { used } from "./used.ts";
 
 /** Everything a key does, wherever one types, with the old client's name for it. The one for who waits is new, no browser takes it for itself; and so is the one to what one said above, which a browser leaves to a page that wants it. */
-const KEYS = {
+export const KEYS = {
   waiting: ["1", null], search: ["k", "palette"], face: ["j", "toggle-view"], quote: ["9", "quote-chat"], find: ["f", "find"], mine: ["m", null],
   write: ["e", "focus-input"], up: ["PageUp", "scroll-up"], down: ["PageDown", "scroll-down"], list: ["b", "toggle-sidebar"], begin: ["o", "new-session"], settings: [",", "settings"],
   tabBefore: ["[", "previous-tab"], tabAfter: ["]", "next-tab"], paneBefore: ["ArrowUp", "previous-pane"], paneAfter: ["ArrowDown", "next-pane"],
@@ -14,7 +15,7 @@ const KEYS = {
   reopen: [null, "reopen-panel"],
 } as const satisfies Record<string, readonly [string | null, string | null]>;
 export type Key = keyof typeof KEYS;
-/** They act also over what lies above the screen. The others are left to that. */
+/** They act also over what lies above the screen, but over the settings only the first. The others are left to that. */
 const OVER_ALL: ReadonlySet<Key> = new Set(["waiting", "search", "face", "quote", "find"]);
 /** The list over the screen of a small window is no question: from there they lead on too. */
 const OVER_LIST: ReadonlySet<Key> = new Set(["begin", "settings", "list"]);
@@ -95,7 +96,7 @@ function afterComposition(): void {
 export function onKey(event: KeyboardEvent): void {
   const key = keyIn(event), act = key && acts.get(key);
   // what somebody chose is not typed into a program either while there is nothing for it to do
-  if (!key || !act && !isOwn(key) || marks(event) || !OVER_ALL.has(key) && isUnder(event, key)) return;
+  if (!key || !act && !isOwn(key) || marks(event) || !(OVER_ALL.has(key) && (key === "waiting" || !isSet())) && isUnder(event, key)) return;
   event.preventDefault();
   event.stopPropagation();
   if (!act || event.repeat && !HELD.has(key)) return;

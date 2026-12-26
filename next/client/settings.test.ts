@@ -1,0 +1,721 @@
+import { afterEach, beforeEach, expect, it } from "bun:test";
+import { preferencesConflict } from "../protocol/preferences.ts";
+
+const store = new Map<string, string>();
+const styles = new Map<string, string>();
+const dataset: Record<string, string> = {};
+const listeners = new Map<string, Set<(ev?: unknown) => void>>();
+let pushRegistered = false;
+
+const subscription = {
+  endpoint: "https://push.example/sub1",
+  options: { applicationServerKey: new Uint8Array(0).buffer },
+  toJSON: () => ({ endpoint: "https://push.example/sub1", keys: { p256dh: "k1", auth: "a1" } }),
+  unsubscribe: async () => true,
+};
+
+Object.assign(globalThis, {
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  localStorage: {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => { store.set(k, v); },
+    removeItem: (k: string) => { store.delete(k); },
+    clear: () => { store.clear(); },
+  },
+  CSS: { supports: () => true },
+  Notification: { permission: "default", requestPermission: async () => "granted" },
+  PushManager: function PushManager() {},
+  caches: { open: async () => ({ put: async () => {}, delete: async () => true }) },
+  location: { href: "http://127.0.0.1/next/settings", pathname: "/next/settings", hash: "", search: "", origin: "http://127.0.0.1", protocol: "http:" },
+  navigator: {
+    language: "en-US", userAgent: "Bun", platform: "Linux x86_64", maxTouchPoints: 0,
+    locks: { request: async (_n: string, fn: () => Promise<unknown>) => await fn() },
+    serviceWorker: {
+      ready: Promise.resolve({ scope: "/", pushManager: { getSubscription: async () => pushRegistered ? subscription : null, subscribe: async () => subscription } }),
+      getRegistration: async () => ({ scope: "/", pushManager: { getSubscription: async () => pushRegistered ? subscription : null, subscribe: async () => subscription } }),
+      register: async () => ({ scope: "/", pushManager: { getSubscription: async () => pushRegistered ? subscription : null, subscribe: async () => subscription } }),
+    },
+  },
+  getComputedStyle: () => ({
+    get fontFamily() { return styles.get("--font-ui") ?? '"Ovis Sans", sans-serif'; },
+    getPropertyValue: () => "#111316",
+  }),
+  document: {
+    documentElement: {
+      dataset,
+      style: {
+        setProperty: (p: string, v: string) => { styles.set(p, v); },
+        removeProperty: (p: string) => { styles.delete(p); },
+        getPropertyValue: (p: string) => styles.get(p) ?? "",
+      },
+    },
+    body: {},
+    head: { append() {} },
+    createElement: () => ({}),
+    querySelector: () => null,
+    adoptedStyleSheets: [],
+    addEventListener() {},
+    removeEventListener() {},
+  },
+  window: globalThis,
+  addEventListener: (ev: string, fn: (e?: unknown) => void) => { (listeners.get(ev) ?? listeners.set(ev, new Set()).get(ev)!).add(fn); },
+  removeEventListener: (ev: string, fn: (e?: unknown) => void) => { listeners.get(ev)?.delete(fn); },
+  dispatchEvent: (ev: Event) => { for (const fn of listeners.get(ev.type) ?? []) fn(ev); return true; },
+  performance: { getEntriesByType: () => [], now: () => 0 },
+});
+
+const settingsMod = await import("./settings.ts");
+const syncMod = await import("./settings-sync.ts");
+const takenMod = await import("./taken.ts");
+const chatMod = await import("./chat/settings.ts");
+const termMod = await import("./terminal/settings.ts");
+
+const realFetch = globalThis.fetch;
+
+beforeEach(() => {
+  store.clear();
+  styles.clear();
+  pushRegistered = false;
+  (globalThis.Notification as { permission: string }).permission = "default";
+  for (const k of Object.keys(dataset)) delete dataset[k];
+  for (const k of Object.keys(settingsMod.all)) delete settingsMod.all[k];
+  for (const k of Object.keys(settingsMod.heard)) delete settingsMod.heard[k];
+  settingsMod.said.byPc = {};
+  (syncMod as { resetSyncForTest?: () => void }).resetSyncForTest?.();
+  globalThis.fetch = (async () => new Response(JSON.stringify({ revision: 1, settings: {}, fonts: [] }), { status: 200 })) as unknown as typeof fetch;
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+const reqUrl = (input: RequestInfo | URL): string => typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+
+it("set() writes exact old-client storage keys, updates live getters, applies CSS variables, and clears followHerdrFocus", () => {
+  settingsMod.set("uiFontSize", 16);
+  expect(settingsMod.uiSize()).toBe(16);
+  expect(styles.get("--ui")).toBe(String(16 / 14));
+  expect(JSON.parse(store.get("ovis:settings")!)["uiFontSize"]).toBe(16);
+
+  settingsMod.set("fileFontSize", 18);
+  expect(settingsMod.fileSize()).toBe(18);
+  expect(store.get("ovis:file-font-size")).toBe("18");
+
+  settingsMod.set("chatWidth", "wide");
+  expect(settingsMod.settings.chatWidth).toBe("wide");
+  expect(dataset["chat"]).toBe("wide");
+
+  settingsMod.set("expandThinking", true);
+  expect(chatMod.chatSettings.thoughtsOpen).toBe(true);
+  expect(store.get("ovis:expand-thinking")).toBe("true");
+
+  settingsMod.set("terminalDisplayMode", "original");
+  expect(termMod.terminalSettings.wide).toBe("original");
+  expect(store.get("ovis:terminal-display-mode")).toBe('"original"');
+
+  // Point 13: switching off releasePaneAway also clears followHerdrFocus
+  settingsMod.change({ releasePaneAway: true, followHerdrFocus: true });
+  settingsMod.set("releasePaneAway", false);
+  expect(JSON.parse(store.get("ovis:settings")!)["releasePaneAway"]).toBe(false);
+  expect(JSON.parse(store.get("ovis:settings")!)["followHerdrFocus"]).toBe(false);
+});
+
+it("keeps alertInput and alertDone device-only (no /api/preferences PUT, works when watching) and syncs across windows", async () => {
+  const puts: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    puts.push(`${init?.method ?? "GET"} ${reqUrl(input)}`);
+    return new Response(JSON.stringify({ revision: 1, settings: {} }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  // Point 5: watch-only device can still change alertInput / alertDone and sends zero /api/preferences PUTs
+  settingsMod.set("alertDone", "always", { address: "", watch: true });
+  settingsMod.set("alertInput", false, { address: "", watch: true });
+  await Bun.sleep(650);
+  expect(settingsMod.alertsOf.done).toBe("always");
+  expect(settingsMod.alertsOf.question).toBe(false);
+  expect(puts.some((c) => c.includes("/api/preferences"))).toBe(false);
+
+  // Point 4: another window modifies ovis:alert-filters & ovis:settings; toggling another filter here preserves it
+  store.set("ovis:alert-filters", JSON.stringify({ permission: false, pcsOff: ["pc-2"] }));
+  store.set("ovis:settings", JSON.stringify({ alertDone: "off", alertInput: true }));
+  settingsMod.set("alertFilters", { error: false });
+  const savedFilters = JSON.parse(store.get("ovis:alert-filters")!) as Record<string, unknown>;
+  expect(savedFilters["permission"]).toBe(false);
+  expect(savedFilters["pcsOff"]).toEqual(["pc-2"]);
+  expect(savedFilters["error"]).toBe(false);
+  expect(settingsMod.alertsOf.done).toBe("off");
+  expect(settingsMod.alertsOf.question).toBe(true);
+});
+
+it("debounces rapid edits, skips pending keys in take(), and merges quickReplies on 409 revision_conflict", async () => {
+  const puts: { settings: Record<string, unknown>; expected_revision?: number }[] = [];
+  let rev = 1;
+  let serverSettings: Record<string, unknown> = { quickReplies: ["a", "b"] };
+  let bumpedOnce = false;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.endsWith("/api/preferences") && (init?.method ?? "GET") === "GET") {
+      return new Response(JSON.stringify({ revision: rev, settings: serverSettings }), { status: 200 });
+    }
+    if (url.endsWith("/api/preferences") && init?.method === "PUT") {
+      const body = JSON.parse(typeof init.body === "string" ? init.body : "") as { settings: Record<string, unknown>; expected_revision?: number };
+      puts.push(body);
+      if (!bumpedOnce && body.expected_revision === 1) {
+        bumpedOnce = true;
+        rev = 2;
+        serverSettings = { quickReplies: ["a", "b", "from-other"] };
+        return new Response(JSON.stringify(preferencesConflict({ revision: rev, settings: serverSettings })), { status: 409 });
+      }
+      rev++;
+      serverSettings = { ...serverSettings, ...body.settings };
+      return new Response(JSON.stringify({ revision: rev, settings: serverSettings }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+
+  settingsMod.said.byPc = { quickReplies: ["a", "b"] };
+  settingsMod.change({ quickReplies: ["a", "b"] });
+
+  // Point 2: rapid keystrokes debounce into one PUT and take() skips pending keys
+  settingsMod.set("quickReplies", ["a", "b", "f"]);
+  settingsMod.set("quickReplies", ["a", "b", "from-here"]);
+  takenMod.take({ quickReplies: ["a", "b"] });
+  expect(chatMod.chatSettings.quickReplies).toEqual(["a", "b", "from-here"]);
+  expect(puts.length).toBe(0);
+
+  // Wait for debounce + 409 conflict retry (Point 1)
+  await Bun.sleep(750);
+  expect(puts.length).toBe(2);
+  expect(puts[0]!.expected_revision).toBe(1);
+  expect(puts[1]!.expected_revision).toBe(2);
+  expect(serverSettings["quickReplies"]).toEqual(["a", "b", "from-other", "from-here"]);
+  expect(chatMod.chatSettings.quickReplies).toEqual(["a", "b", "from-other", "from-here"]);
+
+  // Non-list shared edits omit expected_revision
+  settingsMod.set("theme", "light");
+  await Bun.sleep(700);
+  expect(puts.at(-1)!.settings["theme"]).toBe("light");
+  expect(puts.at(-1)!.expected_revision).toBeUndefined();
+});
+
+it("clears imported customThemes on the PC while keeping its themes list", async () => {
+  const puts: Record<string, unknown>[] = [];
+  const serverCustom = { themes: [{ id: "imp1", name: "Mine" }], dark: "imp1", light: "imp2" };
+  store.set("ovis:custom-themes", JSON.stringify(serverCustom));
+  settingsMod.said.byPc = { customThemes: { dark: "imp1", light: "imp2" } };
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.endsWith("/api/preferences") && (init?.method ?? "GET") === "GET") {
+      return new Response(JSON.stringify({ revision: 3, settings: { customThemes: serverCustom } }), { status: 200 });
+    }
+    if (url.endsWith("/api/preferences") && init?.method === "PUT") {
+      const body = JSON.parse(typeof init.body === "string" ? init.body : "") as { settings: Record<string, unknown> };
+      puts.push(body.settings);
+      return new Response(JSON.stringify({ revision: 4, settings: { customThemes: body.settings["customThemes"], darkTheme: body.settings["darkTheme"] } }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+
+  settingsMod.set("darkTheme", "amber");
+  await Bun.sleep(700);
+  expect(puts.length).toBe(1);
+  expect(puts[0]!["darkTheme"]).toBe("amber");
+  expect(puts[0]!["customThemes"]).toEqual({ themes: [{ id: "imp1", name: "Mine" }], dark: null, light: "imp2" });
+});
+
+it("rolls back local edits on 403 and exposes alert sync failure with retry", async () => {
+  // Point 12: 403 rolls back local edit and sets blocked
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.endsWith("/api/preferences") && init?.method === "PUT") return new Response(JSON.stringify({ error: { code: "read_only" } }), { status: 403 });
+    return new Response(JSON.stringify({ revision: 1, settings: {} }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  settingsMod.set("theme", "light", { address: "", watch: false });
+  expect(settingsMod.settings.theme).toBe("light");
+  await Bun.sleep(700);
+  expect(settingsMod.settings.theme).toBeNull();
+  expect((syncMod as { saveStateNow?: () => { blocked: boolean; failed: string | null } }).saveStateNow?.().blocked).toBe(true);
+
+  // Point 6: failed stayOn() sets failed state, retrySave() retries /v1/alerts and clears it
+  (syncMod as { resetSyncForTest?: () => void }).resetSyncForTest?.();
+  pushRegistered = true;
+  (globalThis.Notification as { permission: string }).permission = "granted";
+  let alertFail = true;
+  let alertPuts = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.includes("/v1/alerts")) {
+      if (alertFail) return new Response(null, { status: 503 });
+      if (init?.method === "PUT") { alertPuts++; return new Response(null, { status: 204 }); }
+      return new Response(JSON.stringify({ key: "" }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ revision: 1, settings: {} }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  settingsMod.set("alertDone", "always", { address: "", watch: true });
+  await Bun.sleep(50);
+  expect((syncMod as { saveStateNow?: () => { failed: string | null } }).saveStateNow?.().failed).not.toBeNull();
+  alertFail = false;
+  await syncMod.retrySave({ address: "", watch: true });
+  expect(alertPuts).toBe(1);
+  expect((syncMod as { saveStateNow?: () => { failed: string | null } }).saveStateNow?.().failed).toBeNull();
+});
+
+it("does not pile up chosen fonts across apply() calls and sends zero telemetry POSTs", async () => {
+  const telemetryCalls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.includes("/api/telemetry")) telemetryCalls.push(`${init?.method ?? "GET"} ${url}`);
+    return new Response(JSON.stringify({ revision: 1, settings: {}, fonts: [] }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  // Point 11: repeated apply() and font switches never pile up
+  settingsMod.apply();
+  settingsMod.set("uiFontFamily", '"FontA"');
+  settingsMod.apply();
+  settingsMod.apply();
+  expect(styles.get("--font-ui")).toBe('"FontA", "Ovis Sans", sans-serif');
+  settingsMod.set("uiFontFamily", '"FontB"');
+  expect(styles.get("--font-ui")).toBe('"FontB", "Ovis Sans", sans-serif');
+  expect(styles.get("--font-ui")).not.toContain("FontA");
+
+  // Point 10: no telemetry requests sent
+  await Bun.sleep(50);
+  expect(telemetryCalls).toEqual([]);
+});
+
+it("60e A: guards customThemes with expected_revision so a concurrent import on another device is not deleted", async () => {
+  let rev = 1;
+  let serverCustom = { themes: [{ id: "imp1", name: "One" }], dark: "imp1" as string | null, light: null as string | null };
+  const puts: { settings: Record<string, unknown>; expected_revision?: number }[] = [];
+  store.set("ovis:custom-themes", JSON.stringify(serverCustom));
+  settingsMod.said.byPc = { customThemes: { dark: "imp1", light: null } };
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.endsWith("/api/preferences") && (init?.method ?? "GET") === "GET") {
+      return new Response(JSON.stringify({ revision: rev, settings: { customThemes: serverCustom } }), { status: 200 });
+    }
+    if (url.endsWith("/api/preferences") && init?.method === "PUT") {
+      const body = JSON.parse(typeof init.body === "string" ? init.body : "") as { settings: Record<string, unknown>; expected_revision?: number };
+      puts.push(body);
+      if (body.expected_revision !== undefined && body.expected_revision !== rev) {
+        return new Response(JSON.stringify(preferencesConflict({ revision: rev, settings: { customThemes: serverCustom } })), { status: 409 });
+      }
+      rev++;
+      serverCustom = body.settings["customThemes"] as typeof serverCustom;
+      return new Response(JSON.stringify({ revision: rev, settings: { ...body.settings, customThemes: serverCustom } }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+
+  syncMod.loadPreferences({ address: "", watch: false });
+  await Bun.sleep(20);
+  // Another device imports imp2 while settings are open here
+  rev = 2;
+  serverCustom = { themes: [{ id: "imp1", name: "One" }, { id: "imp2", name: "Two" }], dark: "imp1", light: null };
+
+  settingsMod.set("darkTheme", "amber");
+  await Bun.sleep(700);
+  expect(puts[0]!.expected_revision).toBe(1);
+  expect(puts.length).toBe(2);
+  expect(serverCustom).toEqual({ themes: [{ id: "imp1", name: "One" }, { id: "imp2", name: "Two" }], dark: null, light: null });
+});
+
+it("60e B: removing or editing a quick reply added by another device after an older base does not bring it back", async () => {
+  let rev = 1;
+  let serverReplies = ["a"];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.endsWith("/api/preferences") && (init?.method ?? "GET") === "GET") {
+      return new Response(JSON.stringify({ revision: rev, settings: { quickReplies: serverReplies } }), { status: 200 });
+    }
+    if (url.endsWith("/api/preferences") && init?.method === "PUT") {
+      const body = JSON.parse(typeof init.body === "string" ? init.body : "") as { settings: Record<string, unknown>; expected_revision?: number };
+      if (body.expected_revision !== undefined && body.expected_revision !== rev) {
+        return new Response(JSON.stringify(preferencesConflict({ revision: rev, settings: { quickReplies: serverReplies } })), { status: 409 });
+      }
+      rev++;
+      serverReplies = body.settings["quickReplies"] as string[];
+      return new Response(JSON.stringify({ revision: rev, settings: { quickReplies: serverReplies } }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+
+  syncMod.loadPreferences({ address: "", watch: false });
+  await Bun.sleep(20);
+  // Another device adds "c" and it shows here via take()
+  rev = 2;
+  serverReplies = ["a", "c"];
+  takenMod.take({ quickReplies: ["a", "c"] });
+
+  // Removing "c" here must not bring "c" back on 409
+  settingsMod.set("quickReplies", ["a"]);
+  await Bun.sleep(700);
+  expect(serverReplies).toEqual(["a"]);
+  expect(settingsMod.all["quickReplies"]).toEqual(["a"]);
+
+  // Another device adds "c" again; editing "c" -> "cd" must not leave both
+  rev = 4;
+  serverReplies = ["a", "c"];
+  takenMod.take({ quickReplies: ["a", "c"] });
+  settingsMod.set("quickReplies", ["a", "cd"]);
+  await Bun.sleep(700);
+  expect(serverReplies).toEqual(["a", "cd"]);
+  expect(settingsMod.all["quickReplies"]).toEqual(["a", "cd"]);
+});
+
+it("goes on from what the PC has just kept when somebody types on during a save and another device adds a reply", async () => {
+  let rev = 1, serverReplies = ["a"], puts = 0;
+  const answer = (status = 200): Response => new Response(JSON.stringify(status === 200 ? { revision: rev, settings: { quickReplies: serverReplies } } : preferencesConflict({ revision: rev, settings: { quickReplies: serverReplies } })), { status });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!reqUrl(input).endsWith("/api/preferences")) return new Response("{}", { status: 200 });
+    if ((init?.method ?? "GET") === "GET") return answer();
+    const body = JSON.parse(typeof init!.body === "string" ? init!.body : "") as { settings: Record<string, unknown>; expected_revision?: number };
+    if (body.expected_revision !== rev) return answer(409);
+    rev++;
+    serverReplies = body.settings["quickReplies"] as string[];
+    const kept = answer();
+    if (++puts === 1) {
+      await Bun.sleep(100);
+      // the other device is quicker than the next save from here
+      rev++;
+      serverReplies = [...serverReplies, "c"];
+    }
+    return kept;
+  }) as unknown as typeof fetch;
+  syncMod.loadPreferences({ address: "", watch: false });
+  await Bun.sleep(20);
+  takenMod.take({ quickReplies: ["a"] });
+  settingsMod.set("quickReplies", ["a", "b"]);
+  await Bun.sleep(650);
+  settingsMod.set("quickReplies", ["a", "bb"]);
+  await Bun.sleep(900);
+  expect([...serverReplies].sort()).toEqual(["a", "bb", "c"]);
+});
+
+it("60e C & G: storage events preserve pending keys across two windows and ignore non-settings keys", () => {
+  settingsMod.set("quickReplies", ["a", "ab"]);
+  const beforeVer = settingsMod.settingsVersion();
+
+  // G: non-settings ovis:* keys do zero work
+  for (const noisy of ["ovis:last-viewed-pane", "ovis:composer-draft:p1", "ovis:next-places"]) {
+    store.set(noisy, '"x"');
+    globalThis.dispatchEvent(Object.assign(new Event("storage"), { key: noisy }));
+  }
+  expect(settingsMod.settingsVersion()).toBe(beforeVer);
+
+  // C: Window B writes an older echo to ovis:settings; Window A keeps its pending quickReplies
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"], density: "compact" }));
+  globalThis.dispatchEvent(Object.assign(new Event("storage"), { key: "ovis:settings" }));
+  expect(settingsMod.settingsVersion()).toBeGreaterThan(beforeVer);
+  expect(settingsMod.all["quickReplies"]).toEqual(["a", "ab"]);
+  expect(settingsMod.all["density"]).toBe("compact");
+});
+
+it("60e D, E, F, H: times out requests, keeps alert retry alive, clears 403 block on grant/reconnect, sends keepalive during in-flight save, and auto-retries on reconnect", async () => {
+  // E: rapid two alert edits where first succeeds and second fails -> Retry still works
+  pushRegistered = true;
+  (globalThis.Notification as { permission: string }).permission = "granted";
+  let alertPutCount = 0;
+  let alertCalls = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.includes("/v1/alerts")) {
+      if (init?.method === "PUT") {
+        const n = ++alertCalls;
+        if (n === 1) { await Bun.sleep(10); alertPutCount++; return new Response(null, { status: 204 }); }
+        if (n === 2) { await Bun.sleep(30); return new Response(null, { status: 503 }); }
+        alertPutCount++; return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({ key: "" }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+
+  settingsMod.set("alertDone", "always", { address: "", watch: true });
+  settingsMod.set("alertInput", false, { address: "", watch: true });
+  await Bun.sleep(80);
+  expect(syncMod.saveStateNow().failed).not.toBeNull();
+  await syncMod.retrySave({ address: "", watch: true });
+  expect(alertPutCount).toBe(2);
+  expect(syncMod.saveStateNow().failed).toBeNull();
+
+  // F: 403 block clears when watch permission is granted back or PC reconnects
+  syncMod.resetSyncForTest();
+  let mode: "403" | "500" | "ok" = "403";
+  let sawSignal = false;
+  let keepalivePuts: Record<string, unknown>[] = [];
+  let releaseHold: (() => void) | null = null;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.endsWith("/api/preferences")) {
+      if (init?.signal instanceof AbortSignal) sawSignal = true;
+      if ((init?.method ?? "GET") === "GET") return new Response(JSON.stringify({ revision: 1, settings: {} }), { status: 200 });
+      if (init?.keepalive) {
+        keepalivePuts.push((JSON.parse(typeof init.body === "string" ? init.body : "{}") as { settings: Record<string, unknown> }).settings);
+        return new Response(JSON.stringify({ revision: 2, settings: {} }), { status: 200 });
+      }
+      if (releaseHold) await new Promise<void>((r) => { const prev = releaseHold!; releaseHold = () => { prev(); r(); }; });
+      if (mode === "403") return new Response(JSON.stringify({ error: { code: "read_only" } }), { status: 403 });
+      if (mode === "500") return new Response(JSON.stringify({ error: { message: "down" } }), { status: 500 });
+      return new Response(JSON.stringify({ revision: 2, settings: (JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { settings: Record<string, unknown> }).settings }), { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+
+  const syncPc = (syncMod as { syncPc?: (pc: { address: string; watch: boolean; connection: string }) => void }).syncPc;
+  syncPc?.({ address: "", watch: false, connection: "live" });
+  settingsMod.set("theme", "light", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(sawSignal).toBe(true);
+  expect(syncMod.saveStateNow().blocked).toBe(true);
+  // Permission granted back (watch flips true -> false) clears block
+  mode = "ok";
+  syncPc?.({ address: "", watch: true, connection: "live" });
+  syncPc?.({ address: "", watch: false, connection: "live" });
+  expect(syncMod.saveStateNow().blocked).toBe(false);
+  settingsMod.set("theme", "light", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(settingsMod.settings.theme).toBe("light");
+
+  // H (reconnect auto-retry): failed save retries automatically when PC reconnects
+  mode = "500";
+  settingsMod.set("language", "ko", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(syncMod.saveStateNow().failed).not.toBeNull();
+  mode = "ok";
+  syncPc?.({ address: "", watch: false, connection: "lost" });
+  syncPc?.({ address: "", watch: false, connection: "live" });
+  await Bun.sleep(50);
+  expect(syncMod.saveStateNow().failed).toBeNull();
+
+  // H (pagehide keepalive while save in flight): edit made during in-flight PUT goes out on pagehide
+  let unblock!: () => void;
+  releaseHold = () => {};
+  const holdPromise = new Promise<void>((r) => { unblock = r; });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (url.endsWith("/api/preferences") && init?.method === "PUT") {
+      const body = JSON.parse(typeof init.body === "string" ? init.body : "{}") as { settings: Record<string, unknown> };
+      if (init.keepalive) { keepalivePuts.push(body.settings); return new Response(JSON.stringify({ revision: 3, settings: body.settings }), { status: 200 }); }
+      await holdPromise;
+      return new Response(JSON.stringify({ revision: 3, settings: body.settings }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ revision: 2, settings: {} }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  settingsMod.set("showThinking", true, { address: "", watch: false });
+  await Bun.sleep(650);
+  // First PUT is now in flight; edit another shared key and close page
+  settingsMod.set("showQuickReplies", true, { address: "", watch: false });
+  globalThis.dispatchEvent(new Event("pagehide"));
+  expect(keepalivePuts.some((p) => p["showQuickReplies"] === true)).toBe(true);
+  unblock();
+  await Bun.sleep(20);
+});
+
+/** A PC that keeps what it is told and counts its revisions as the real one does. `before` answers in its place, where it answers at all. */
+function pcWith(settings: Record<string, unknown>, before: (method: string, body: { settings: Record<string, unknown>; expected_revision?: number }) => Promise<Response | null> | Response | null = () => null) {
+  const pc = { revision: 1, settings, puts: [] as { settings: Record<string, unknown>; expected_revision?: number }[], gets: 0 };
+  const doc = (): { revision: number; settings: Record<string, unknown> } => ({ revision: pc.revision, settings: pc.settings });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!reqUrl(input).endsWith("/api/preferences")) return new Response("{}", { status: 200 });
+    const method = init?.method ?? "GET", body = JSON.parse(typeof init?.body === "string" ? init.body : '{"settings":{}}') as { settings: Record<string, unknown>; expected_revision?: number };
+    if (method === "GET") pc.gets++; else pc.puts.push(body);
+    const instead = await before(method, body);
+    if (instead) return instead;
+    if (method === "GET") return Response.json(doc());
+    if (body.expected_revision !== undefined && body.expected_revision !== pc.revision) return Response.json(preferencesConflict(doc()), { status: 409 });
+    pc.revision++;
+    pc.settings = { ...pc.settings, ...body.settings };
+    return Response.json(doc());
+  }) as unknown as typeof fetch;
+  return pc;
+}
+const refusal = (): Response => Response.json({ error: { code: "read_only" } }, { status: 403 });
+const kept = (key: string): Record<string, unknown> => JSON.parse(store.get(key) ?? "{}") as Record<string, unknown>;
+
+it("puts both themes and both brought themes back when a PC refuses two theme changes at once", async () => {
+  const custom = { themes: [{ id: "imp1" }, { id: "imp2" }], dark: "imp1", light: "imp2" }, themes = { darkTheme: "codex", lightTheme: "codex" };
+  store.set("ovis:settings", JSON.stringify({ theme: "dark", ...themes }));
+  store.set("ovis:themes", JSON.stringify(themes));
+  store.set("ovis:custom-themes", JSON.stringify(custom));
+  settingsMod.refresh(false);
+  pcWith({}, (method) => method === "PUT" ? refusal() : null);
+  settingsMod.set("darkTheme", "amber", { address: "", watch: false });
+  settingsMod.set("lightTheme", "charcoal", { address: "", watch: false });
+  expect(settingsMod.chosen("dark")).toBe("amber");
+  await Bun.sleep(700);
+  expect(syncMod.saveStateNow().blocked).toBe(true);
+  expect([settingsMod.chosen("dark"), settingsMod.chosen("light")]).toEqual(["codex", "codex"]);
+  expect(kept("ovis:themes")).toEqual(themes);
+  expect(kept("ovis:custom-themes")).toEqual(custom);
+});
+
+it("goes back to what the PC took last, and not to what stood here before that, when it refuses the next change", async () => {
+  let puts = 0;
+  const pc = pcWith({ quickReplies: ["a"], darkTheme: "codex" }, async (method) => {
+    if (method !== "PUT") return null;
+    if (++puts > 1) return refusal();
+    await Bun.sleep(150);
+    return null;
+  });
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"], darkTheme: "codex", lightTheme: "codex" }));
+  settingsMod.refresh(false);
+  settingsMod.said.byPc = { quickReplies: ["a"], darkTheme: "codex" };
+  settingsMod.set("quickReplies", ["a", "b"], { address: "", watch: false });
+  settingsMod.set("darkTheme", "amber", { address: "", watch: false });
+  await Bun.sleep(650);
+  settingsMod.set("quickReplies", ["a", "bb"], { address: "", watch: false });
+  settingsMod.set("darkTheme", "charcoal", { address: "", watch: false });
+  await Bun.sleep(900);
+  expect(pc.settings["quickReplies"]).toEqual(["a", "b"]);
+  expect(settingsMod.all["quickReplies"]).toEqual(["a", "b"]);
+  expect(kept("ovis:settings")["quickReplies"]).toEqual(["a", "b"]);
+  expect(settingsMod.chosen("dark")).toBe("amber");
+});
+
+it("keeps the reply another device added while the settings of the PC were still on their way here", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((go) => { release = go; });
+  let first = true;
+  const pc = pcWith({ quickReplies: ["a"] }, async (method) => { if (method === "GET" && first) { first = false; await held; } return null; });
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"] }));
+  settingsMod.refresh(false);
+  syncMod.loadPreferences({ address: "", watch: false });
+  settingsMod.set("quickReplies", ["a", "local"]);
+  pc.revision = 2;
+  pc.settings = { quickReplies: ["a", "remote"] };
+  release();
+  await Bun.sleep(750);
+  expect(pc.settings["quickReplies"]).toEqual(["a", "remote", "local"]);
+  expect(settingsMod.all["quickReplies"]).toEqual(["a", "remote", "local"]);
+});
+
+it("keeps the reply another device added before the first read, which only the save itself makes", async () => {
+  const pc = pcWith({ quickReplies: ["a", "remote"] });
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"] }));
+  settingsMod.refresh(false);
+  settingsMod.set("quickReplies", ["a", "local"]);
+  await Bun.sleep(700);
+  expect(pc.settings["quickReplies"]).toEqual(["a", "remote", "local"]);
+});
+
+it("keeps the reply another device added while a setting of another kind was being saved", async () => {
+  const pc = pcWith({ quickReplies: ["a"] }, async (method, { settings }) => {
+    if (method === "PUT" && "theme" in settings) await Bun.sleep(200);
+    return null;
+  });
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"] }));
+  settingsMod.refresh(false);
+  syncMod.loadPreferences({ address: "", watch: false });
+  await Bun.sleep(20);
+  settingsMod.set("theme", "light");
+  await Bun.sleep(650);
+  // the answer to that save has the reply of the other device, and this page has not shown it yet
+  pc.revision = 2;
+  pc.settings = { quickReplies: ["a", "remote"] };
+  settingsMod.set("quickReplies", ["a", "local"]);
+  await Bun.sleep(900);
+  expect(pc.settings["quickReplies"]).toEqual(["a", "remote", "local"]);
+});
+
+it("sends nothing while the PC cannot be read first, says so, and sends it with the revision once it can", async () => {
+  let down = true;
+  const pc = pcWith({ quickReplies: ["a"] }, (method) => method === "GET" && down ? new Response(null, { status: 503 }) : null);
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"] }));
+  settingsMod.refresh(false);
+  settingsMod.set("quickReplies", ["a", "local"]);
+  await Bun.sleep(700);
+  expect(pc.puts).toEqual([]);
+  expect(syncMod.saveStateNow().failed).not.toBeNull();
+  // closing the page now must not replace a list nobody here has read either
+  globalThis.dispatchEvent(new Event("pagehide"));
+  await Bun.sleep(10);
+  expect(pc.puts).toEqual([]);
+  down = false;
+  pc.revision = 7;
+  pc.settings = { quickReplies: ["a", "remote"] };
+  await syncMod.retrySave({ address: "", watch: false });
+  expect(pc.puts.map((put) => put.expected_revision)).toEqual([7]);
+  expect(pc.settings["quickReplies"]).toEqual(["a", "remote", "local"]);
+  expect(syncMod.saveStateNow().failed).toBeNull();
+});
+
+it("sends a reply with the revision it was made from when the page is closed at once", async () => {
+  const pc = pcWith({ quickReplies: ["a"] });
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"] }));
+  settingsMod.refresh(false);
+  syncMod.loadPreferences({ address: "", watch: false });
+  await Bun.sleep(20);
+  settingsMod.set("quickReplies", ["a", "local"]);
+  globalThis.dispatchEvent(new Event("pagehide"));
+  await Bun.sleep(10);
+  expect(pc.puts).toEqual([{ settings: { quickReplies: ["a", "local"] }, expected_revision: 1 }]);
+});
+
+it("shows what the PC took also after another window had written an older value while it was being saved", async () => {
+  pcWith({}, async (method) => { if (method === "PUT") await Bun.sleep(150); return null; });
+  settingsMod.set("darkTheme", "amber", { address: "", watch: false });
+  settingsMod.set("showThinking", true, { address: "", watch: false });
+  await Bun.sleep(650);
+  store.set("ovis:settings", JSON.stringify({ ...kept("ovis:settings"), darkTheme: "codex", showThinking: false }));
+  store.set("ovis:themes", JSON.stringify({ darkTheme: "codex" }));
+  globalThis.dispatchEvent(Object.assign(new Event("storage"), { key: "ovis:settings" }));
+  await Bun.sleep(250);
+  settingsMod.refresh();
+  expect(settingsMod.pending.size).toBe(0);
+  expect(settingsMod.all["showThinking"]).toBe(true);
+  expect(settingsMod.chosen("dark")).toBe("amber");
+  expect(kept("ovis:settings")).toMatchObject({ darkTheme: "amber", showThinking: true });
+});
+
+it("keeps the size and the wrapping of a terminal for the page where the browser stores nothing, until another window stores them", () => {
+  const setItem = localStorage.setItem.bind(localStorage);
+  store.set("ovis:terminal-display-mode", '"wrap"');
+  localStorage.setItem = () => { throw new Error("QuotaExceededError"); };
+  try { termMod.keepSize(17); termMod.keepWrap(false); } finally { localStorage.setItem = setItem; }
+  expect(termMod.terminalSettings.size).toBe(17);
+  expect(termMod.terminalSettings.wide).toBe("original");
+  store.set("ovis:terminal-font-size", JSON.stringify({ value: 11, mirrored: null }));
+  store.set("ovis:terminal-display-mode", '"fit"');
+  expect(termMod.terminalSettings.size).toBe(11);
+  expect(termMod.terminalSettings.wide).toBe("fit");
+});
+
+it("asks a PC that cannot answer for its settings once, however often its list changes, and again after it was away", async () => {
+  const pc = pcWith({}, (method) => method === "GET" ? new Response(null, { status: 503 }) : null), live = { address: "", watch: false, connection: "live" };
+  for (let i = 0; i < 20; i++) { syncMod.syncPc(live); await Bun.sleep(2); }
+  expect(pc.gets).toBe(1);
+  syncMod.syncPc({ ...live, connection: "lost" });
+  syncMod.syncPc(live);
+  expect(pc.gets).toBe(2);
+});
+
+it("hears what became of a setting sent as the page was left, once somebody comes back to the page", async () => {
+  store.set("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "codex", lightTheme: "codex" }));
+  settingsMod.refresh(false);
+  const pc = pcWith({}, (method) => method === "PUT" ? refusal() : null);
+  settingsMod.set("theme", "light", { address: "", watch: false });
+  globalThis.dispatchEvent(new Event("pagehide"));
+  await Bun.sleep(10);
+  expect(pc.puts).toHaveLength(1);
+  globalThis.dispatchEvent(new Event("pageshow"));
+  await Bun.sleep(20);
+  expect(syncMod.saveStateNow().blocked).toBe(true);
+  expect(settingsMod.pending.size).toBe(0);
+  expect(settingsMod.settings.theme).toBe("dark");
+  expect(kept("ovis:settings")["theme"]).toBe("dark");
+});
+
+it("tells the page of the way of typing that the button of a terminal was pressed for", () => {
+  let heard = 0;
+  const stop = settingsMod.subscribeSettings(() => { heard++; });
+  termMod.keepLine(true);
+  stop();
+  expect([termMod.terminalSettings.line, heard]).toEqual([true, 1]);
+});

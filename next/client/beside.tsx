@@ -3,7 +3,7 @@ import { type ReactNode, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { Edge, useSize } from "./edge.tsx";
 import { Held } from "./held.tsx";
-import { exit, go } from "./go.ts";
+import { go } from "./go.ts";
 import { press, useKey, written } from "./keys.ts";
 import { stands } from "./moves.ts";
 import { Mark, SettingsLink, StatusSign, TOOL } from "./parts.tsx";
@@ -11,25 +11,24 @@ import type { PcView } from "./pc.ts";
 import { canBegin, isAway, isOn, linkTo, ownOf, panesOf, pcAt, shownOf, workspacesOf } from "./pcs.ts";
 import { standOf, type ReadMarks } from "./read.ts";
 import { use } from "./used.ts";
-import { FIRST_HERE, HOME, SERVED, settingsAt } from "./way.ts";
+import { HOME } from "./way.ts";
 import { t } from "./words.ts";
 
 interface StripProps { pcs: readonly PcView[]; read: ReadMarks; chosen: string | undefined }
 
 /** The list beside the screen on a PC: as wide as somebody wants it, or folded to a strip of marks. Without a list the screen has all of it. */
-export function Beside({ list, toList, folded, fold, children, ...strip }: StripProps & { /** Where there is no room beside the screen: opens the list over it, or closes it. */ toList: () => void; folded: boolean; fold: (now: boolean) => () => void; /** It has the button that folds it away. */ list: ((hide: () => void) => ReactNode) | null; children: ReactNode }) {
+export function Beside({ list, toList, folded, fold, under, children, ...strip }: StripProps & { /** The settings lie over all of it: it stays in sight, and nobody gets there. */ under: boolean; /** Where there is no room beside the screen: opens the list over it, or closes it. */ toList: () => void; folded: boolean; fold: (now: boolean) => () => void; /** It has the button that folds it away. */ list: ((hide: () => void) => ReactNode) | null; children: ReactNode }) {
   const [width, resize] = useSize("ovis:next-list-width", "ovis:sidebar-width");
   // on the PC of what is open beside the list
   const { pcs, chosen } = strip, on = pcAt(pcs, chosen) ?? ownOf(pcs);
   const begins = canBegin(pcs, on) && on.connection !== "signed_out";
   useKey("list", list ? fold(!folded) : toList);
   useKey("begin", begins ? () => go(`${HOME}${on.address}/new`) : undefined);
-  // as its button does (settingsLink)
-  useKey("settings", () => { if (FIRST_HERE && (SERVED || pcs.some(({ connection }) => connection === "live"))) exit(settingsAt(), true); else location.assign(settingsAt()); });
+  useKey("settings", () => go(`${HOME}/settings`));
   const plus = begins && <a className={`${TOOL} text-dim`} href={`${HOME}${on.address}/new`} aria-label={t.newWork} title={t.newWork}><Plus size={16} /></a>;
   const open = <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={written("list", t.showList)} onClick={fold(false)}><PanelLeftOpen size={16} /></button>;
   return (
-    <div className="flex h-full overflow-clip bg-chrome">
+    <div inert={under} className="flex h-full overflow-clip bg-chrome">
       {list && (folded ? <Held instead={() => <div className="pt-[calc(.5rem+var(--top))]">{open}</div>}><Strip {...strip} open={open} plus={plus} unfold={fold(false)} /></Held> : <>
         <div ref={stands} className="flex-none border-r border-hair bg-chrome pt-safe" style={{ width: `min(${width ?? 300}px, 50vw)` }}>
           {list(fold(true))}

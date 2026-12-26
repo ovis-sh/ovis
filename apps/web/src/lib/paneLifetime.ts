@@ -26,7 +26,7 @@ export type UnsentKind = "message" | "line" | "held" | "pending";
 /** `agent_only`: a message box's draft that was for an agent alone (#511), which goes back into a box as one */
 /** `v`: HELD_RECORD_VERSION on held input kept since the masked-prompt fix (lib/draft.ts); a held record without it reads as nothing */
 /** `copy`: of a row its page still shows (pendingMessages.ts keepUnconfirmed), so no text left a pane */
-export interface UnsentText { id: string; machine_id: string; pane_id: string; pane_title?: string; kind: UnsentKind; text: string; at: number; agent_only?: true; message_id?: string; v?: number; copy?: true }
+export interface UnsentText { id: string; machine_id: string; pane_id: string; pane_title?: string; kind: UnsentKind; text: string; at: number; agent_only?: true; message_id?: string; v?: number; copy?: true; /** nobody knows whether it arrived: the new screens' message to a PC that left the list (next/client/earlier.ts) */ unsure?: true }
 
 export const CARD_TEXT_PREFIX = "ovis:card-text:";
 export const REPLY_COMMENTS_PREFIX = "ovis:reply-comments:";
@@ -79,7 +79,7 @@ function parseUnsent(id: string, raw: string | null): UnsentText | null {
   try {
     const value: unknown = JSON.parse(raw ?? "null");
     if (typeof value !== "object" || value === null) return null;
-    const { machine_id, pane_id, pane_title, kind, text, at, agent_only, message_id, v, copy } = value as Partial<UnsentText>;
+    const { machine_id, pane_id, pane_title, kind, text, at, agent_only, message_id, v, copy, unsure } = value as Partial<UnsentText>;
     if (typeof machine_id !== "string" || typeof pane_id !== "string" || typeof text !== "string" || typeof at !== "number"
       || (kind !== "message" && kind !== "line" && kind !== "held" && kind !== "pending") || (kind === "held" && v !== HELD_RECORD_VERSION)) return null;
     return {
@@ -94,6 +94,7 @@ function parseUnsent(id: string, raw: string | null): UnsentText | null {
       ...(typeof message_id === "string" && message_id ? { message_id } : {}),
       ...(kind === "held" ? { v } : {}),
       ...(copy === true ? { copy } : {}),
+      ...(unsure === true ? { unsure } : {}),
     };
   } catch { return null; }
 }

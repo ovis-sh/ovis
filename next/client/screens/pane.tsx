@@ -10,7 +10,7 @@ import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
 import { copyTold } from "../copy.ts";
 import { useLeft } from "../drafts.ts";
-import { go } from "../go.ts";
+import { go, isSet } from "../go.ts";
 import { Held } from "../held.tsx";
 import { inFront, isHere, onUse } from "../here.ts";
 import { press, useKey, written } from "../keys.ts";
@@ -27,7 +27,7 @@ import { pullChoices, PullFoot } from "../pull.tsx";
 import { standOf } from "../read.ts";
 import { recall, remember } from "../remember.ts";
 import { Restarted } from "../restarted.tsx";
-import { settings } from "../settings.ts";
+import { settings, settingsVersion, subscribeSettings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
 import { FIRST_HERE, HOME, isOwn, screenAt, today } from "../way.ts";
 import { None, useAway } from "../why.tsx";
@@ -78,8 +78,9 @@ export function PaneScreen(props: ScreenProps) {
   const address = at["pc"]!;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown } = named(at["face"]);
+  useSyncExternalStore(subscribeSettings, settingsVersion);
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), updates = useUpdates(!narrow && pcs.some((one) => one.connection === "live" && !one.watch)), why = useAway(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
-  const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone);
+  const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone !== false);
   const [offered, offer] = useState<readonly Choice[]>([]);
   useAwake(settings.staysLit && pane !== undefined && !covered);
 
@@ -87,9 +88,9 @@ export function PaneScreen(props: ScreenProps) {
   const came = useRef<{ place: string; at: number }>(undefined), done = pane?.status === "done";
   useEffect(() => {
     const place = pane && `${address}|${pane.id}`;
-    const add = (): void => { if (place && done && !covered) read.add(place, pane); };
+    const add = (): void => { if (place && done && !covered && !isSet()) read.add(place, pane); };
     const look = (): void => {
-      if (!place || covered || !inFront()) { came.current = undefined; return; }
+      if (!place || covered || isSet() || !inFront()) { came.current = undefined; return; }
       if (came.current?.place !== place) came.current = { place, at: Date.now() };
       if (isHere() && Date.now() - came.current.at < CAME_MS) add();
     };
@@ -209,7 +210,7 @@ export function PaneScreen(props: ScreenProps) {
       {narrow && pc && pane && shown !== "terminal" && why && <why.Trouble pcs={pcs} pc={pc} />}
       {layout.said}
       {pc && pane && <Restarted key={`stopped ${address}|${pane.id}`} pcs={[pc]} pane={pane.id} />}
-      {gone && left && <left.Gone href={today(address, at["pane"], shown || "chat")} close={() => drafts.readLeft(address)} />}
+      {gone && left && <left.Gone kind={gone} href={today(address, at["pane"], shown || "chat")} close={() => drafts.readLeft(address)} />}
       {pc && pane ? <div className="flex min-h-0 flex-1 wide:bg-chrome">
         <div style={waitBox ? { maxWidth: boxAt > 0 ? `clamp(25%,${boxAt}px,75%)` : "50%" } : undefined} className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
           head={!narrow && tab && !(PHONE && "pane" in tab.shape) ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} turn={turnOf(one)}

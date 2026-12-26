@@ -1,11 +1,11 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { accountsOf, choice, choose, type Choice, glanceAt, glanceOf, isCurrent, isOver, percentOf, serviceOf, sourcesOf, toneOf, type Window } from "./allowance.ts";
 import { ageOf, hubProblemsOf, noteOf, t } from "./limits-words.ts";
 import { Limits } from "./limits.tsx";
 import { Mark, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { ownOf, pcOf } from "./pcs.ts";
-import { settings } from "./settings.ts";
+import { pending, settings, settingsVersion, subscribeSettings } from "./settings.ts";
 import { use } from "./used.ts";
 import { percent, since } from "./words.ts";
 
@@ -13,6 +13,7 @@ const TEXT = { high: "text-blocked", warn: "text-notice", ok: "text-text" }, BAR
 
 /** What is left of the accounts, at the foot of the list: one entry for each service, as many as have room. A press opens all there is to know. */
 export function Usage({ pcs }: { pcs: readonly PcView[] }) {
+  useSyncExternalStore(subscribeSettings, settingsVersion);
   const now = useNow(30_000), [glance] = useState(glanceAt), [chosen, setChosen] = useState(choice);
   const services = accountsOf(sourcesOf(pcs, chosen.source), chosen.sort, glance, now);
   const change = (some: Partial<Choice>): void => { choose(some); setChosen({ ...chosen, ...some }); };
@@ -35,7 +36,7 @@ export function Usage({ pcs }: { pcs: readonly PcView[] }) {
   }, [count]);
 
   // a PC that is off cannot take back what it told before they were turned off. One that was chosen has its choice, though it tells of no account
-  if (!(pcOf(ownOf(pcs))?.usage ?? settings.usage) || (services.length === 0 && !pcs.some(({ entities }) => [...entities.values()].some(({ kind }) => kind === "limit")))) return null;
+  if (!(pending.has("showUsage") ? settings.usage : (pcOf(ownOf(pcs))?.usage ?? settings.usage)) || (services.length === 0 && !pcs.some(({ entities }) => [...entities.values()].some(({ kind }) => kind === "limit")))) return null;
   const said = [...hubProblemsOf(services).map((kind) => t.usageProblem[kind]()), ...services.flatMap(([agent, accounts]) => accounts.map((account) => {
     const window = glanceOf(account, glance), short = account.windows.find((other) => other !== window && !isOver(other, now) && toneOf(other.used) === "high");
     const say = ({ used }: Window): string => t.counted(percent(percentOf(used, chosen.count)), chosen.count), note = noteOf(account, now), age = ageOf(account, now);

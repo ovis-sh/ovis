@@ -126,6 +126,9 @@ it("shows what was sent until the record has it, and not where another conversat
   // twice the same words are two messages, and one that was refused is told wherever it is
   expect(left([...all, sent("again", "b", "b1")], [...here, entry("b2", 2, { type: "user", text: "Go on" })])).toEqual(["again"]);
   expect(left([sent("no", "a", "a9", "refused")], here)).toEqual(["no"]);
+  // an expired message that never left is not matched to later identical words, while an unsure one still can be
+  const expired = (request: string, unsure?: boolean): Sent => ({ request, address: "", pane: "p", made: 1, settled: 2, state: "expired", ...unsure && { unsure }, what: { kind: "message", text: "Go on", files: [], conversation: null, after: null } });
+  expect(found([expired("not-sent"), expired("maybe-sent", true)], viewOf([...here, entry("b2", 2, { type: "user", text: "Go on" })], { conversation: "b" }))).toEqual(new Map([["maybe-sent", "b b2"]]));
 });
 
 it("shows no word of a conversation that /clear has emptied, and one that nobody has answered yet stays", () => {
@@ -227,6 +230,23 @@ it("takes no entry for two messages, and none for one that was written elsewhere
   expect([...found([sent("1", "Go on", null, { made: 80 }), sent("2", "Go on", null)], viewOf(twice))]).toEqual([["2", "a two"]]);
   // two conversations begin alike: `two` was another message there
   expect(left([sent("1", "Fix A", "one", { entry: "b two" }, "b"), sent("2", "Fix B", "one")], [one, said("two", "Fix B")])).toEqual([]);
+  // somebody went back at the terminal so the entry it was sent after is gone: match the new entry, never an earlier one
+  const e1 = said("e1", "Go on", 50), e2 = entry("e2", 60, { type: "text" }), e4 = said("e4", "Go on", 105), e5 = entry("e5", 110, { type: "text" });
+  const afterRewind = sent("r1", "Go on", "e3", { made: 100, settled: 100 });
+  const gone = new Map<string, string | null>([["e3", "e2"]]);
+  expect([...found([afterRewind], viewOf([e1, e2], { before: "e0", after: "e2", gone }))]).toEqual([]);
+  expect([...found([afterRewind], viewOf([e1, e2, e4, e5], { before: "e0", after: "e5", gone }))]).toEqual([["r1", "a e4"]]);
+  expect(left([afterRewind], [e1, e2, e4, e5], { before: "e0", after: "e5", gone }, 106)).toEqual([]);
+  // rewound all the way to the beginning: gone maps the taken-back entry to null
+  expect([...found([sent("r2", "Start over", "e3")], viewOf([said("e4", "Start over", 105)], { after: "e4", gone: new Map([["e3", null]]) }))]).toEqual([["r2", "a e4"]]);
+  // with `after` missing and not in `gone`, a wholly loaded chat must never tie a new message to an earlier one with the same words
+  const earlier = said("e1", "continue", 100_000), reply = entry("e2", 105_000, { type: "text" });
+  const newer = sent("r3", "continue", "taken", { made: 280_000, settled: 280_000 });
+  expect([...found([newer], viewOf([earlier, reply], { after: "e2" }))]).toEqual([]);
+  // when `gone` records the rewind, the older "continue" still does not match and a lost one is told missing
+  const rewoundView = viewOf([earlier, reply], { after: "e2", gone: new Map([["taken", "e2"]]) });
+  expect([...found([newer], rewoundView)]).toEqual([]);
+  expect(isMissing(newer, rewoundView, [newer], found([newer], rewoundView))).toBe(true);
 });
 
 it("is done with a command that no record has once the agent rests, or comes to what was sent after it", () => {
@@ -394,4 +414,7 @@ it("keeps the id of a stretch of work while earlier steps of it come in", () => 
   expect([ids(4), ids(3), ids(1), ids(0)]).toEqual([["d", "half", "f"], ["d", "half", "f"], ["d", "half", "f"], ["go", "d", "half", "f"]]);
   // told apart by what comes in between, each has its own again
   expect(ids(0, [sent("and this", "Look at that too", null)], new Map([["and this", "d"]]))).toEqual(["go", "a", "and this", "d", "half", "f"]);
+  // when a found upper part joins the lower rest, the stretch keeps the upper part's id so work opened there stays open
+  const joined = new Map<string, string>(), of = (entries: Entry[]): string[] => steady(rowsOf(entries, [], { resting: false, thinking: false, begun: false }), joined).map(({ id }) => id);
+  expect([of(all.slice(4, 6)), of(all.slice(1, 3)), of(all.slice(1, 6))]).toEqual([["d"], ["a"], ["a"]]);
 });
