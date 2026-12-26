@@ -103,6 +103,22 @@ export function Side({ label, open, width, onClose, onGone, children }: { label:
   );
 }
 
+/** A panel that comes in from the right over a phone's page, under its header. It goes with a tap beside it, Escape, and a phone's back, which whoever opens it sees to. */
+export function FromRight({ label, open, onClose, children }: { label: string; open: boolean; onClose: () => void; children: ReactNode }) {
+  const moves = "duration-180 ease-[cubic-bezier(.2,0,0,1)]", panel = useRef<HTMLDivElement>(null);
+  return (
+    <Dialog.Root open={open} onOpenChange={(now) => { if (!now) onClose(); }}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className={`fixed inset-0 ${UNDER} bg-scrim transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${moves}`} />
+        <Dialog.Popup ref={panel} initialFocus={panel} className={`fixed right-0 bottom-0 ${UNDER} flex w-75 max-w-[80vw] flex-col bg-chrome text-sm shadow-drawer outline-none transition-transform ${moves}`} style={({ transitionStatus }) => transitionStatus ? { transform: "translateX(100%)" } : {}}>
+          <Dialog.Title className="px-4 py-3 font-semibold text-strong">{label}</Dialog.Title>
+          {children}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
 interface MenuProps { head: ReactNode; choices: readonly Choice[]; row: string; inside: (choice: Choice) => ReactNode }
 
 /** The menu of `More` on a phone; without a button that of a row a finger rested on. */

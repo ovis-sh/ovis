@@ -43,7 +43,7 @@ const useHeldPages = later(() => import("./held-pages.tsx"));
 const OPENS = "hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong";
 
 /** The workspaces of every PC with their worktrees, and below them every agent. `chosen` is the pane shown beside it, and `hide` folds the list away. */
-export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: ScreenProps & { chosen?: string | undefined; hide?: (() => void) | undefined }) {
+export function List({ pcs: all, outbox, drafts, read, chosen, covered, pending, hide }: ScreenProps & { chosen?: string | undefined; hide?: (() => void) | undefined }) {
   const pcs = shownOf(all), own = ownOf(all);
   // nobody knows what an agent does on a PC that is off
   const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, since: undefined, context: undefined } : pane);
@@ -178,6 +178,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
           {keys && !wanted && tree !== "alone" && <kbd aria-hidden className={`flex-none font-sans touch:hidden ${SMALL}`}>{keys}</kbd>}
         </label>
         {tree === "alone" && <><Waits places={everyone.filter((place) => groupOf(place) === "blocked")} /><Arrange order={orderIn(tree, order)} arrange={(change) => { reorder({ ...order, ...change }); free(); }} /></>}
+        {pending && <pending.Toggle phone />}
         {plus}
         {hides}
       </div>

@@ -7544,6 +7544,407 @@ export const WAYS: Ways = {
     await ordersLate(page, pc, () => open("/next/"), "Priority", "sheet");
   } },
 
+  "a helper that finished waits beside the page though its family works on, until somebody reads it": { size: { width: 1440, height: 800 }, async walk({ page, pc, open }) {
+    pc.change("retry", { status: "idle" });
+    pc.change("count", { status: "working", parent: "retry" });
+    pc.change("refund", { status: "working", parent: "retry" });
+    await open("/next/pane/log");
+    const agents = page.locator(".agents"), toggle = page.locator("main.pane").getByRole("button", { name: /^Pending/ }), rows = pending(page).locator("li"), titles = (): Promise<string[]> => pending(page).locator(".title").allTextContents();
+    await agents.getByRole("button", { name: "Helpers of 재시도 테스트" }).click();
+    // closed until somebody wants it, and then it is told who was there before
+    await see(page.locator("main.pane").getByRole("button", { name: "Pending, 2 waiting" }));
+    equal(await pending(page).count(), 0);
+    await toggle.click();
+    await until(async () => (await titles()).join() === ["결제 중복 막기", "내보내기 버튼"].join());
+    // by the clock of its PC it finished long ago
+    pc.change("refund", { status: "done", since: Date.now() - 3_600_000, said: "The button is there." });
+    await until(async () => (await titles()).join() === ["환불 단추 만들기", "결제 중복 막기", "내보내기 버튼"].join());
+    await see(rows.first().getByText("from 재시도 테스트"));
+    await see(rows.first().getByText("The button is there."));
+    await until(async () => await agents.getByText("환불 단추 만들기").count() === 0);
+    // it is read, and counts no more before its PC knows; its row stays under the pointer
+    pc.loseNext = Infinity;
+    await rows.first().click();
+    await page.waitForURL(/\/pane\/refund/);
+    await see(page.getByRole("button", { name: "Pending, 2 waiting" }));
+    equal((await titles()).length, 3);
+    equal(await rows.first().locator("a[data-over]").count(), 1);
+    await page.mouse.move(700, 400);
+    await until(async () => (await titles()).join() === ["결제 중복 막기", "내보내기 버튼"].join());
+    // one that somebody read elsewhere leads there still, as long as it is held
+    await rows.nth(1).hover();
+    pc.change("export", { status: "idle" });
+    await see(rows.nth(1).locator("a[data-over].opacity-60"));
+    await rows.nth(1).click();
+    await page.waitForURL(/\/pane\/export/);
+    await page.mouse.move(700, 400);
+    await until(async () => (await titles()).join() === "결제 중복 막기");
+    // it is there again after a reload, and closes for good
+    await page.reload();
+    await see(pending(page));
+    await pending(page).getByRole("button", { name: "Close pending" }).click();
+    await until(() => page.evaluate("document.activeElement.matches('main.pane [data-pending]')"));
+    await page.reload();
+    await see(toggle);
+    equal(await pending(page).count(), 0);
+  } },
+
+  "on a phone who waits comes in over the pane, which nobody reads meanwhile": { async walk({ page, pc, open }) {
+    pc.change("export", { status: "working" });
+    await open("/next/pane/export");
+    await see(page.locator("header").getByRole("button", { name: "More" }));
+    const drawer = page.getByRole("dialog", { name: "Pending" }), show = async (): Promise<void> => { await page.getByRole("button", { name: "More" }).first().tap(); await page.getByRole("menuitem", { name: /^Pending/ }).or(page.getByRole("button", { name: /^Pending/ })).last().tap(); await see(drawer); await Bun.sleep(300); };
+    await show();
+    pc.looked = 0;
+    pc.change("export", { status: "done", since: Date.now() });
+    await see(drawer.getByText("내보내기 버튼"));
+    await drawer.getByText("Pending", { exact: true }).tap();
+    await Bun.sleep(500);
+    equal(pc.looked, 0);
+    // the pane that lies under it: it only has to go
+    await drawer.getByText("내보내기 버튼").tap();
+    await gone(drawer);
+    await until(() => pc.looked > 0);
+    equal(new URL(page.url()).pathname, "/next/pane/export");
+    await show();
+    await drawer.getByText("결제 중복 막기").tap();
+    await page.waitForURL(/\/pane\/pay/);
+    await gone(drawer);
+    // back leads to where the row was pressed, and not through the drawer
+    await page.goBack();
+    await page.waitForURL(/\/pane\/export/);
+    equal(await drawer.count(), 0);
+    await page.goForward();
+    await page.waitForURL(/\/pane\/pay/);
+    await show();
+    await page.goBack();
+    await gone(drawer);
+    match(page.url(), /\/pane\/pay/);
+  } },
+
+  "who waits is the same on every device, and an agent that failed waits until it goes on": { size: { width: 1440, height: 800 }, async walk({ page, pc, open }) {
+    const start = `localStorage.setItem("ovis:next-pending", "1")`, titles = (of: Page): Promise<string[]> => pending(of).locator(".title").allTextContents(), both = ["결제 중복 막기", "내보내기 버튼"].join();
+    await page.addInitScript(start);
+    await open("/next/pane/log");
+    // a browser of its own: two tabs would tell each other what was read
+    const context = await page.context().browser()!.newContext({ viewport: { width: 1440, height: 800 }, locale: "en-US" }), other = await context.newPage();
+    try {
+      await other.addInitScript(start);
+      await other.goto(page.url());
+      await until(async () => (await titles(page)).join() === both && (await titles(other)).join() === both);
+      pc.loseNext = 1;
+      await pending(page).getByText("내보내기 버튼").click();
+      await see(page.getByRole("button", { name: "Pending, 1 waiting" }));
+      equal((await titles(other)).join(), both);
+      // once its PC knows, here too
+      await until(async () => (await titles(other)).join() === "결제 중복 막기");
+    } finally { await context.close(); }
+    pc.change("count", { status: "idle", failed: true, since: Date.now(), said: "Overloaded" });
+    await page.mouse.move(700, 400);
+    const failed = pending(page).locator("li", { hasText: "재고 세기" });
+    await see(failed.getByRole("img", { name: "Stopped on an error" }));
+    await failed.click();
+    await page.waitForURL(/\/pane\/count/);
+    await page.mouse.move(700, 400);
+    await Bun.sleep(500);
+    equal(await failed.count(), 1);
+    pc.change("count", { status: "working", failed: undefined });
+    await gone(failed);
+    // what its runtime said last says nothing of now
+    pc.put({ ...pc.entities.get("pc") as Pc, problem: "It does not answer" });
+    await see(pending(page).getByText("Nobody waits for you."));
+  } },
+
+  "seventy-five agents that finish at once are all there, and none moves under the pointer": { size: { width: 1440, height: 800 }, async walk({ page, pc, open }) {
+    const ids = Array.from({ length: 75 }, (_, i) => `many${i}`), all = (status: Pane["status"]): Pane[] => ids.map((id, i) => ({ kind: "pane", id, agent: { id: "claude", name: "Claude Code" }, status, title: `Job ${i}`, folder: "/home/me/shop", since: Date.now() }));
+    pc.put(...all("working"), { kind: "workspace", id: "many", name: "many", panes: ids, tabs: [] }, { ...pc.entities.get("pc") as Pc, workspaces: ["checkout", "stock", "refund", "many"] });
+    await page.addInitScript(`localStorage.setItem("ovis:next-pending", "1")`);
+    await open("/next/pane/log");
+    const rows = pending(page).locator("li"), names = (): Promise<string[]> => rows.locator(".title").allTextContents();
+    await until(async () => await rows.count() === 2);
+    const before = await names();
+    await rows.first().hover();
+    pc.put(...all("done"));
+    await see(page.getByRole("button", { name: "Pending, 77 waiting" }));
+    deepEqual(await names(), before);
+    const began = performance.now();
+    await page.mouse.move(700, 400);
+    await until(async () => await rows.count() === 77);
+    ok(performance.now() - began < 2_000);
+  } },
+
+  "under who waits on a phone the key for the next one goes on from the pane that is open": { async walk({ page, pc, open }) {
+    asks(pc, "export");
+    await open("/next/pane/pay");
+    await page.locator("header").getByRole("button", { name: "More" }).tap();
+    await page.getByText("Pending", { exact: true }).tap();
+    await see(page.getByRole("dialog", { name: "Pending" }));
+    await Bun.sleep(300);
+    await page.keyboard.press("ControlOrMeta+Shift+Digit1");
+    await page.waitForURL(/\/pane\/export/);
+  } },
+
+  "beside who waits no note lies over the page, and once that is closed only what comes then is told on top": { size: { width: 1440, height: 800 }, async walk({ page, pc, pcs, open }) {
+    await open("/next/pane/log");
+    await see(page.locator("main.pane").getByRole("button", { name: "Pending, 2 waiting" }));
+    await Bun.sleep(500);
+    // closed, a question is told on top and stays there
+    asks(pc, "count");
+    await see(note(page).getByText("재고 세기"));
+    await page.locator("main.pane").getByRole("button", { name: "Pending, 3 waiting" }).click();
+    await see(pending(page));
+    await gone(note(page));
+    // not for one frame either
+    await page.evaluate(`{ window.told = 0; const look = () => { if (document.querySelector("section.note")) window.told += 1; requestAnimationFrame(look); }; look(); }`);
+    asks(pc, "refund");
+    pc.change("retry", { status: "done", since: Date.now() });
+    await see(page.getByRole("button", { name: "Pending, 5 waiting" }));
+    for (const name of ["환불 단추 만들기", "재시도 테스트"]) await see(pending(page).getByText(name));
+    await Bun.sleep(1_000);
+    equal(await page.evaluate("told"), 0);
+    // while the rows are held one that comes is in none of them: it is told on top until it is
+    await pending(page).locator("li").first().hover();
+    asks(pcs.get("mini")!, "flag");
+    await see(note(page).getByText("--retry 옵션"));
+    equal(await pending(page).getByText("--retry 옵션").count(), 0);
+    await page.mouse.move(700, 600);
+    await see(pending(page).getByText("--retry 옵션"));
+    await gone(note(page));
+    // what was told there is not told again
+    await pending(page).getByRole("button", { name: "Close pending" }).click();
+    await Bun.sleep(1_000);
+    equal(await note(page).count(), 0);
+    pc.change("export", { status: "working", since: Date.now() });
+    asks(pc, "export");
+    await see(note(page).getByText("내보내기 버튼"));
+    // one on a PC that is hidden is in no list: it is told on top all the same
+    await page.evaluate(`localStorage.setItem("ovis:hidden-pcs", '["mini"]')`);
+    await page.reload();
+    await page.locator("main.pane").getByRole("button", { name: /^Pending/ }).click();
+    await see(pending(page));
+    await Bun.sleep(500);
+    asks(pcs.get("mini")!, "flag", { id: "another" });
+    await see(note(page).getByText("--retry 옵션"));
+    equal(await pending(page).getByText("--retry 옵션").count(), 0);
+  } },
+
+  "to look at one is not to be done with it, where somebody wants that: it waits until they close it, and is gone on every device then": { size: { width: 1440, height: 800 }, async walk({ page, pc, open }) {
+    const titles = (of: Page): Promise<string[]> => pending(of).locator(".title").allTextContents(), both = ["결제 중복 막기", "내보내기 버튼"].join(), status = (): string => (pc.entities.get("pane:export") as Pane).status;
+    await page.addInitScript(`localStorage.setItem("ovis:next-pending", "1")`);
+    await open("/next/pane/log");
+    const keep = pending(page).getByRole("checkbox", { name: "Keep until I close it" });
+    equal(await keep.isChecked(), false);
+    await keep.check();
+    // somebody looks, does something there, and goes elsewhere
+    await pending(page).getByText("내보내기 버튼").click();
+    await page.waitForURL(/\/pane\/export/);
+    await page.mouse.move(700, 400);
+    await page.keyboard.press("Shift");
+    await Bun.sleep(1_000);
+    equal(status(), "done");
+    equal((await titles(page)).join(), both);
+    await see(pending(page).locator("a[data-looked]", { hasText: "내보내기 버튼" }));
+    await page.reload();
+    await until(async () => (await titles(page)).join() === both);
+    ok(await keep.isChecked());
+    await Bun.sleep(500);
+    equal(status(), "done");
+    // a phone of theirs, where it is closed
+    const context = await page.context().browser()!.newContext({ viewport: { width: 1440, height: 800 }, locale: "en-US" }), other = await context.newPage();
+    try {
+      await other.addInitScript(`localStorage.setItem("ovis:next-pending", "1")`);
+      await other.goto(new URL("/next/pane/log", page.url()).href);
+      await until(async () => (await titles(other)).join() === both);
+      await pending(other).getByRole("button", { name: "Done with 내보내기 버튼" }).click();
+      await until(() => status() === "idle");
+      equal(new URL(other.url()).pathname, "/next/pane/log");
+      await until(async () => (await titles(page)).join() === "결제 중복 막기");
+    } finally { await context.close(); }
+    // what asks is done with only by an answer, and what works again comes back as another one
+    equal(await pending(page).getByRole("button", { name: /^Done with/ }).count(), 0);
+    pc.change("export", { status: "working", since: Date.now() });
+    pc.change("export", { status: "done", since: Date.now() + 1 });
+    await until(async () => (await titles(page)).join() === ["내보내기 버튼", "결제 중복 막기"].join());
+    equal(await pending(page).locator("a[data-looked]").count(), 0);
+    // as before without it
+    await keep.uncheck();
+    await page.mouse.move(700, 400);
+    await page.keyboard.press("Shift");
+    await until(() => status() === "idle");
+  } },
+
+  "what is kept until somebody closes it is told apart by a look, goes on under the keyboard, and is the same in every tab": { size: { width: 1440, height: 800 }, async walk({ page, pc, open }) {
+    const status = (pane: string): string => (pc.entities.get(`pane:${pane}`) as Pane).status, keep = (of: Page): Locator => pending(of).getByRole("checkbox", { name: "Keep until I close it" });
+    const isThere = (is: boolean): Promise<void> => page.evaluate(`document.hasFocus = () => ${is}; dispatchEvent(new Event("${is ? "focus" : "blur"}"))`);
+    const on = (): Promise<string> => page.evaluate(`document.activeElement.closest("aside") ? document.activeElement.textContent || document.activeElement.type : ""`);
+    await page.addInitScript(`localStorage.setItem("ovis:next-pending", "1")`);
+    await open("/next/pane/count");
+    await keep(page).check();
+    // it finishes while nobody is at the page that shows it
+    await isThere(false);
+    pc.change("count", { status: "done", since: Date.now() });
+    const row = pending(page).getByRole("listitem").filter({ hasText: "재고 세기" });
+    await see(row);
+    await Bun.sleep(500);
+    equal(await row.locator("a[data-looked]").count(), 0);
+    await isThere(true);
+    await page.keyboard.press("Shift");
+    await see(row.locator("a[data-looked]"));
+    equal(status("count"), "done");
+    pc.change("pay", { quiet: true });
+    pc.change("retry", { status: "done", since: Date.now() });
+    await until(async () => await pending(page).getByRole("listitem").count() === 3);
+    // closed by a key, the keyboard goes on from the next row, from the last one to that before it, and from the only one to what stands below
+    for (const [name, next] of [["재시도 테스트", "재고 세기"], ["내보내기 버튼", "재고 세기"], ["재고 세기", "checkbox"]] as const) {
+      await pending(page).getByRole("button", { name: `Done with ${name}` }).focus();
+      await page.keyboard.press("Enter");
+      await until(async () => (await on()).includes(next));
+    }
+    equal(await pending(page).getByRole("listitem").count(), 0);
+    await until(() => status("count") === "idle" && status("export") === "idle");
+    // one that finished again under the pointer cannot be closed for the first time, also where nobody knows when that was
+    pc.change("export", { status: "done", since: undefined });
+    const again = pending(page).getByRole("listitem").filter({ hasText: "내보내기 버튼" }), close = again.getByRole("button");
+    await again.hover();
+    await see(close);
+    pc.change("export", { status: "working" });
+    await see(again.locator("a[data-over]"));
+    pc.change("export", { status: "done" });
+    await gone(again.locator("a[data-over]"));
+    equal(await close.count(), 0);
+    await page.mouse.move(700, 400);
+    await see(close);
+    // nor is it one that somebody has looked at
+    await again.getByRole("link").click();
+    await page.mouse.move(700, 400);
+    await page.keyboard.press("Shift");
+    await see(again.locator("a[data-looked]"));
+    await rowOf(page.locator(".agents"), "결제 중복 막기").click();
+    pc.change("export", { status: "working" });
+    await gone(again);
+    pc.change("export", { status: "done" });
+    await see(again);
+    equal(await again.locator("a[data-looked]").count(), 0);
+    // an agent whose alerts are off has no row to close: a look is enough
+    pc.change("export", { status: "done", since: Date.now(), quiet: true });
+    await rowOf(page.locator(".agents"), "내보내기 버튼").click();
+    await page.keyboard.press("Shift");
+    await until(() => status("export") === "idle");
+    // what one says late makes no row higher while the pointer is on one below it
+    await rowOf(page.locator(".agents"), "결제 중복 막기").click();
+    pc.change("export", { status: "done", since: Date.now(), quiet: undefined, said: undefined });
+    pc.change("retry", { status: "working", said: undefined });
+    pc.change("retry", { status: "done", since: Date.now(), said: undefined });
+    await until(async () => await pending(page).getByRole("listitem").count() === 2);
+    const below = pending(page).getByRole("listitem").nth(1), top = async (): Promise<number> => (await below.boundingBox())!.y, stood = await top();
+    await below.hover();
+    pc.change("retry", { said: "늦게 온 말" });
+    await Bun.sleep(500);
+    equal(await top(), stood);
+    await page.mouse.move(700, 400);
+    await see(pending(page).getByText("늦게 온 말"));
+    pc.change("retry", { status: "idle" });
+    // what another tab is told holds here at once
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await keep(other).uncheck();
+    await until(async () => !await keep(page).isChecked());
+    await keep(other).check();
+    await until(() => keep(page).isChecked());
+  } },
+
+  "where somebody closes the rows themselves, one without a row is read by a look, also while the panel is not there": { size: { width: 1440, height: 800 }, async walk({ page, pc, open }) {
+    const status = (): string => (pc.entities.get("pane:export") as Pane).status;
+    await page.addInitScript(`localStorage.setItem("ovis:next-pending-keeps", "1")`);
+    pc.lacks = /\/pending-/;
+    await open("/next/pane/export");
+    await page.mouse.move(700, 400);
+    await page.keyboard.press("Shift");
+    await Bun.sleep(1_000);
+    equal(status(), "done");
+    equal(await page.locator("button[data-pending]").count(), 0);
+    pc.change("export", { quiet: true });
+    await Bun.sleep(300);
+    await page.keyboard.press("Shift");
+    await until(() => status() === "idle");
+  } },
+
+  "a row that is held does not lead to another terminal once its runtime was started anew": { size: { width: 1440, height: 800 }, async walk({ page, pc, open }) {
+    await page.addInitScript(`localStorage.setItem("ovis:next-pending", "1")`);
+    await open("/next/pane/log");
+    const row = pending(page).locator("li", { hasText: "내보내기 버튼" });
+    await row.hover();
+    pc.put({ ...pc.entities.get("pc") as Pc, run: "second" });
+    pc.change("export", { status: "idle", title: "Another one" });
+    await see(row.locator("a[data-over]"));
+    equal(await row.locator("a[href]").count(), 0);
+    await row.click();
+    await Bun.sleep(300);
+    equal(new URL(page.url()).pathname, "/next/pane/log");
+  } },
+
+  "who waits stands beside the page where there is room, and else over it, whatever is opened first": { size: { width: 1440, height: 800 }, async walk({ page, open }) {
+    await page.addInitScript(`localStorage.setItem("ovis:next-pending", "1")`);
+    await open("/next/pane/log");
+    const lies = (): Promise<string> => pending(page).evaluate((panel) => getComputedStyle(panel).position), main = async (): Promise<number> => Math.round((await page.locator("main.pane").boundingBox())!.width);
+    await see(pending(page));
+    equal(await lies(), "static");
+    equal(await main(), 1440 - 300 - 300);
+    await page.locator("header").getByRole("link", { name: "Files", exact: true }).click();
+    await until(async () => await lies() === "fixed");
+    await Bun.sleep(300);
+    equal(await lies(), "fixed");
+    await page.setViewportSize({ width: 1900, height: 800 });
+    await until(async () => await lies() === "static");
+    // a small window keeps the room of its bar for the tabs: the button is in the menu there
+    await pending(page).getByRole("button", { name: "Close pending" }).click();
+    await page.setViewportSize({ width: 900, height: 800 });
+    await gone(page.locator("main.pane").getByRole("button", { name: /^Pending/ }));
+    await page.locator("header").getByRole("button", { name: "More" }).first().click();
+    await page.getByRole("menuitem", { name: /^Pending/ }).click();
+    await until(async () => await lies() === "fixed");
+    await pending(page).getByRole("button", { name: "Close pending" }).click();
+    await until(() => page.locator("main.pane > header").getByRole("button", { name: "More" }).last().evaluate((button) => button === document.activeElement));
+    // without a pane there is no menu
+    await open("/next/pane/nobody");
+    await pending(page).getByRole("button", { name: "Close pending" }).click();
+    await page.locator("main.pane > header").getByRole("button", { name: /^Pending/ }).click();
+    await until(async () => await lies() === "fixed");
+    await open("/next/pane/log");
+    await until(async () => await lies() === "fixed");
+    await page.setViewportSize({ width: 1000, height: 800 });
+    // over the page it goes once it was of use
+    await pending(page).locator("li").first().click();
+    await gone(pending(page));
+    await until(() => page.evaluate("document.activeElement.matches('[data-pending]')"));
+  } },
+
+  "where no pane is on the screen who waits has its button too, and a note leads there": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    await open("/next/new");
+    const toggle = page.getByRole("button", { name: "Pending, 2 waiting" });
+    await toggle.click();
+    await see(pending(page));
+    equal(await toggle.getAttribute("aria-pressed"), "true");
+    await until(() => toggle.evaluate((button) => button === document.activeElement));
+    await toggle.click();
+    await gone(pending(page));
+    await until(() => toggle.evaluate((button) => button === document.activeElement));
+    await open("/next/pane/log");
+    await see(page.locator("main.pane").getByRole("button", { name: /^Pending/ }));
+    await Bun.sleep(500);
+    // what came just now takes no press yet. Pressed as it comes: a busy runner is too slow for a click from outside
+    await page.evaluate(`void (globalThis.pressed = new Promise((done) => { const comes = new MutationObserver(() => { const more = [...document.querySelectorAll("section.note button")].find(({ textContent }) => textContent === "1 more"); if (!more) return; comes.disconnect(); more.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); more.click(); done(); }); comes.observe(document.body, { childList: true, subtree: true, characterData: true }); }))`);
+    asks(pc, "count");
+    asks(pc, "refund");
+    const more = note(page).getByRole("button", { name: "1 more" });
+    await page.evaluate("pressed");
+    await Bun.sleep(300);
+    equal(await pending(page).count(), 0);
+    await Bun.sleep(1_500);
+    await more.click();
+    await see(pending(page));
+  } },
+
   "the helpers of an agent stand under it, and where they are folded away one that asks comes out": { async walk({ page, pc, open }) {
     pc.change("refund", { parent: "retry" });
     // a helper's own helper stands with the others
@@ -13762,6 +14163,8 @@ async function looksAgain(page: Page): Promise<void> {
   await Bun.sleep(300);
 }
 const note = (page: Page): Locator => page.getByRole("region", { name: "News from other panes" });
+/** Who waits, beside the page. */
+const pending = (page: Page): Locator => page.getByRole("complementary", { name: "Pending" });
 /** The agent of `pane` asks something, with the id of the pane and a `?`. */
 function asks(pc: ScriptedPc, pane: string, more: Partial<Question> = {}): void {
   pc.change(pane, { status: "blocked", since: Date.now() });

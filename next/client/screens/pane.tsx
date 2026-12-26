@@ -22,10 +22,11 @@ import icon from "../icon.png?no-inline";
 import { useAwake } from "../awake.ts";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy, useUpdates } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { faceOf, isAway, isHeld, isOn, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
+import { faceOf, isAway, isHeld, isOn, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, rowOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullFoot } from "../pull.tsx";
 import { standOf } from "../read.ts";
 import { recall, remember } from "../remember.ts";
+import { keeps } from "../pending-open.ts";
 import { Restarted } from "../restarted.tsx";
 import { settings, settingsVersion, subscribeSettings } from "../settings.ts";
 import { shows, use, used, viewed } from "../used.ts";
@@ -74,7 +75,7 @@ const CAME_MS = 10_000;
 
 /** One pane, as the face its address names. */
 export function PaneScreen(props: ScreenProps) {
-  const { pcs, read, at, covered, drafts, folded } = props;
+  const { pcs, read, at, covered, drafts, folded, pending } = props;
   const address = at["pc"]!;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const { face: shown } = named(at["face"]);
@@ -88,7 +89,12 @@ export function PaneScreen(props: ScreenProps) {
   const came = useRef<{ place: string; at: number }>(undefined), done = pane?.status === "done";
   useEffect(() => {
     const place = pane && `${address}|${pane.id}`;
-    const add = (): void => { if (place && done && !covered && !isSet()) read.add(place, pane); };
+    // where somebody wants to say themselves when they are done with one, to look is not enough (pending.tsx)
+    const add = (): void => {
+      if (!place || !done || covered || isSet()) return;
+      const row = keeps() ? rowOf(pcs, address, pane) : undefined;
+      if (row === undefined) read.add(place, pane); else pending?.saw(row, pane);
+    };
     const look = (): void => {
       if (!place || covered || isSet() || !inFront()) { came.current = undefined; return; }
       if (came.current?.place !== place) came.current = { place, at: Date.now() };
@@ -171,6 +177,7 @@ export function PaneScreen(props: ScreenProps) {
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
       ...offered,
       ...narrow && files ? [files] : [],
+      ...!roomy && pending ? [pending.choice()] : [],
       ...!roomy && alerts.can ? [{ icon: alerts.icon, label: t.alerts, hint: t.alertsNow(alerts.is), act: alerts.turn }] : [],
       // the list's search field is gone while folded
       ...!narrow && folded ? [{ icon: Search, label: t.search, keys: written("search"), act: () => press("search") }] : [],
@@ -198,6 +205,7 @@ export function PaneScreen(props: ScreenProps) {
           {pc && pane && (narrow
             ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
             : <>{switchOf(pane)}{turnOf(pane, `${TOOL} @min-[38rem]:hidden`, 16)}{files && <a {...files.uses} className={TOOL} href={files.href} aria-label={files.label} title={files.label}><FolderOpen size={16} /></a>}</>)}
+          {(roomy || !more) && pending && <pending.Toggle />}
           {roomy && <AlertButton {...alerts} />}
           {more}
         </div>

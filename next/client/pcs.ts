@@ -114,6 +114,13 @@ export function shownOf(pcs: readonly PcView[]): readonly PcView[] {
   const all = pcs.filter(({ twin }) => !twin), shown = all.filter(({ id }) => !settings.hiddenPcs.includes(id ?? "local"));
   return shown.length > 0 ? shown : all;
 }
+/** The key of the row in which a finish of `pane` stands in the panel of who waits (screens/pending.tsx), or would once its PC is heard again; undefined where it never has one. */
+export function rowOf(pcs: readonly PcView[], address: string, pane: Pane): string | undefined {
+  const at = pcs.find((pc) => pc.address === address);
+  // the list has the same PC by its other address
+  const pc = shownOf(pcs).find((pc) => at?.twin ? pc.server === at.server : pc === at);
+  return pc && pane.agent && !pane.quiet && !pane.failed ? `${pc.address}|${pane.id}` : undefined;
+}
 /** Also while it is cut off for a moment, but not where somebody did that. */
 export const isOn = ({ connection, brief, cut }: PcView): boolean => connection === "live" || (brief && !cut);
 /** It does not answer, and that is not for this device having no connection: what stood there last asks nobody now. */
