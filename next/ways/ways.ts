@@ -5465,18 +5465,23 @@ export const WAYS: Ways = {
     await until(async () => /^· \d+s$/.test(await clock.innerText().catch(() => "")));
   } },
 
-  "the time of the turn before goes away once an agent was woken, though nobody tells anything then": { async walk({ page, pc, open }) {
+  "the time of the turn before goes away once an agent was woken, also where only other panes have news then": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
     const ago = (seconds: number): number => Date.now() - seconds * 1_000;
     await page.clock.install();
     pc.gone("question:q1");
     pc.change("pay", { status: "working", since: ago(18 * 3_600) });
     pc.chats.set("pay", talk({ type: "user", text: "Watch the build", at: ago(18 * 3_600) }, { type: "text", text: "I watch it.", ends: true, at: ago(1) }));
     await open();
-    const clock = page.getByText("Working…").locator("~ .tabular-nums");
+    const clock = page.locator(".chat").getByText("Working…").locator("~ .tabular-nums");
     await see(clock);
-    await page.clock.fastForward(10_000);
+    // their news keeps the line: one that is silent is asked for anew after some seconds, and that would draw the chat
+    for (let i = 0; i < 12; i++) {
+      await page.clock.runFor(1_000);
+      pc.change("retry", { title: `News ${i}` });
+      await see(page.locator(".list").getByText(`News ${i}`, { exact: true }).first());
+    }
     await gone(clock);
-    await see(page.getByText("Working…"));
+    await see(page.locator(".chat").getByText("Working…"));
   } },
 
   "from when a watch wakes the agent until its first step nothing but that it works is seen": { async walk({ page, pc, open }) {
