@@ -17,8 +17,9 @@ export const openedFrom = (): HTMLElement | null => opener instanceof HTMLElemen
 export const isSet = (): boolean => areSettings(screenAt(location.href));
 /** The screen that is drawn: the one of the address, or the one under the settings. Whoever opened them by their address has the list there. */
 export function drawn(): string {
-  const { under } = place();
-  return !isSet() ? screenAt(location.href) : since && since.over === under ? since.is : under ?? `${HOME}/`;
+  if (!isSet()) return screenAt(location.href);
+  keepSince();
+  return since?.is ?? place().under ?? `${HOME}/`;
 }
 /** They lead back to what they lie over, past their own places in the history. */
 export function closeSettings(): void {
@@ -34,7 +35,6 @@ function keepSince(): void {
   if (!since || since.over !== under) since = is === undefined ? undefined : { over: under, is };
   else if (is !== since.is) history.replaceState({ ...history.state, is: since.is }, "");
 }
-if (isSet()) keepSince();
 /** On the way back, which takes the browser a moment: a second click in it must not lead out of the app. */
 let leaving = false;
 /** It leads only from what lay over the screen to the screen. */
@@ -68,7 +68,7 @@ addEventListener("popstate", (event) => {
     const here = screenAt(location.href), to = closes ?? (since?.over === here ? since.is : here);
     closes = since = undefined;
     if (to !== here) history.replaceState(history.state, "", to);
-  } else keepSince();
+  }
   changed();
 }, true);
 
@@ -146,7 +146,7 @@ export function go(href: string, replace = false, byItself = false): void {
   if (set && !opens && !uncovering) {
     const is = drawn();
     // what lies under the settings leads on by itself, and they stay
-    if (replace && screen !== is) { alone = true; since = { over: under, is: screen }; keepSince(); changed(); }
+    if (replace && screen !== is) { alone = true; since = { over: under, is: screen }; changed(); }
     if (!replace && screen === is) closeSettings();
     if (replace || screen === is) return;
   }
