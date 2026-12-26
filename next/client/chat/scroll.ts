@@ -189,8 +189,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     const { row, top, foot, at, last, nameless, width, block } = now, end = lastOf(box), to = box.scrollTop, side = HANGS ? 1 : -1, off = (from: number): number => side * (to - from);
     // width changed (turned phone, narrower window, box opened beside): hold the block at the upper edge instead of shifting with the foot
     if (width > 0 && box.clientWidth > 0 && box.clientWidth !== width && row.isConnected) {
-      const target = block.element.isConnected ? block.element : row, rect = target.getBoundingClientRect(), edge = box.getBoundingClientRect().top;
-      const wanted = block.element === target ? (block.offset < 0 ? -block.part * rect.height : block.offset) : top - topOf(box);
+      const isHere = block.element.isConnected, rect = isHere ? spanOf(block) : row.getBoundingClientRect(), edge = box.getBoundingClientRect().top;
+      const wanted = isHere ? (block.offset < 0 ? -block.part * rect.height : block.offset) : top - topOf(box);
       const moved = rect.top - edge - wanted;
       if (Math.abs(moved) >= 1) put(box, to + moved);
       const nextTop = topOf(row);
@@ -383,28 +383,43 @@ function placeOf(row: Element, below: number): Place | undefined {
   return id ? { row: id, below, ...(named as HTMLElement).dataset["out"] !== undefined && { out: true }, ...next && { next } } : undefined;
 }
 
-/** A block inside a held row standing at the upper edge of the box: `offset` below that edge, or `part` of its own height where it begins above it. */
-interface Block { element: Element; offset: number; part: number }
+/** What stands at the upper edge: a block, or `until` the one nested in it only its own words above that, as of a list item with a list in it. */
+interface Span { element: Element; until?: Element | undefined }
+/** One inside a held row standing at the upper edge of the box: `offset` below that edge, or `part` of its own height where it begins above it. */
+interface Block extends Span { offset: number; part: number }
 /** `went`: somebody has scrolled since, and it is not noted yet where to. */
 interface Holding { row: Element; top: number; foot: number; at: number; last: number; nameless: boolean; went: boolean; width: number; block: Block }
-/** The block inside `root` that stands at `edge`: descends into containers and stops at leaf blocks (paragraphs, headings, list items, table rows, code figures). */
-function blockAt(root: Element, edge: number): Element {
+const isInline = (element: Element): boolean => /^(?:inline|contents)/.test(getComputedStyle(element).display);
+/** What inside `root` stands at `edge`: descends into containers and stops at leaf blocks (paragraphs, headings, table rows, code figures), and at a container's own words. */
+function blockAt(root: Element, edge: number): Span {
   const who = root.firstElementChild;
-  let best = who?.hasAttribute("data-who") ? who.nextElementSibling ?? root : root;
+  let element = who?.hasAttribute("data-who") ? who.nextElementSibling ?? root : root;
   for (;;) {
-    const style = getComputedStyle(best), next = style.display === "flex" && !style.flexDirection.startsWith("column")
-      ? Array.from(best.children).find((child) => child.getBoundingClientRect().bottom > edge + 1)
-      : firstBelow(best.children, edge + 1);
-    if (!next) return best;
-    const { display } = getComputedStyle(next);
-    if (display.startsWith("inline") || display === "contents") return best;
-    if (next.matches("p, h1, h2, h3, h4, h5, h6, pre, figure, tr, hr")) return next;
-    best = next;
+    const style = getComputedStyle(element), next = style.display === "flex" && !style.flexDirection.startsWith("column")
+      ? Array.from(element.children).find((child) => child.getBoundingClientRect().bottom > edge + 1)
+      : firstBelow(element.children, edge + 1);
+    if (!next) return { element };
+    let until: Element | null = next;
+    while (until && isInline(until)) until = until.nextElementSibling;
+    if (until !== next || endOfWords(next.previousSibling) > edge + 1) return { element, until: until ?? undefined };
+    if (next.matches("p, h1, h2, h3, h4, h5, h6, pre, figure, tr, hr")) return { element: next };
+    element = next;
   }
 }
+/** How far down the words go that stand right in a container, and not in a block of their own. */
+function endOfWords(node: Node | null): number {
+  if (node?.nodeType !== Node.TEXT_NODE || !node.nodeValue!.trim()) return -Infinity;
+  const words = document.createRange();
+  words.selectNode(node);
+  return words.getBoundingClientRect().bottom;
+}
+const spanOf = ({ element, until }: Span): { top: number; height: number } => {
+  const { top, height } = element.getBoundingClientRect();
+  return { top, height: until?.isConnected ? until.getBoundingClientRect().top - top : height };
+};
 const blockIn = (box: HTMLElement, row: Element): Block => {
-  const edge = box.getBoundingClientRect().top, element = blockAt(row, edge), { top, height } = element.getBoundingClientRect(), offset = top - edge;
-  return { element, offset, part: offset < 0 && height > 0 ? Math.min(1, -offset / height) : 0 };
+  const edge = box.getBoundingClientRect().top, span = blockAt(row, edge), { top, height } = spanOf(span), offset = top - edge;
+  return { ...span, offset, part: offset < 0 && height > 0 ? Math.min(1, -offset / height) : 0 };
 };
 /** A row as it stands there now. */
 const heldIn = (box: HTMLElement, row: Element): Holding => ({ row, top: topOf(row), foot: footOf(box), at: box.scrollTop, last: lastOf(box), nameless: isWritten(row), went: false, width: box.clientWidth, block: blockIn(box, row) });

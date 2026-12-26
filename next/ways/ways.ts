@@ -5977,6 +5977,26 @@ export const WAYS: Ways = {
     await stays("file box opened beside chat");
   } },
 
+  "a phone turned over the words of a point that has points of its own keeps these at the upper edge": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const words = "and more words that need several lines on a phone held upright, and fewer on one that lies on its side ".repeat(5).trim();
+    pc.chats.set("pay", talk({ type: "user", text: "Explain everything" }, { type: "text", text: Array.from({ length: 30 }, (_, i) => `- Point ${i + 1}, ${words}\n  - Part ${i + 1}, ${words}`).join("\n"), ends: true }));
+    await open();
+    const log = page.getByRole("log"), point = log.locator("li", { hasText: /^\s*Point 15,/ });
+    await see(log.getByText(/^\s*Part 30,/));
+    const offsetOf = (): Promise<number> => point.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest(".scroller")!.getBoundingClientRect().top)), widthOf = (): Promise<number> => log.evaluate((box) => box.clientWidth);
+    await point.evaluate((el) => { const box = el.closest(".scroller")!; box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top; });
+    await see(page.getByRole("button", { name: /To the newest|New below/ }));
+    await until(async () => Math.abs(await offsetOf()) <= 2);
+    const upright = await widthOf();
+    for (const [width, height] of [[844, 390], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await until(async () => (await widthOf() === upright) === (width === 390));
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      await until(async () => Math.abs(await offsetOf()) <= 6).catch(async () => { throw new Error(`Point 15 stood at ${await offsetOf()} px, ${width} px wide`); });
+    }
+  } },
+
   "a phone turned while the code block being read still grows keeps its lines at the upper edge": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
