@@ -416,7 +416,7 @@ it("60e C & G: storage events preserve pending keys across two windows and ignor
   expect(settingsMod.all["density"]).toBe("compact");
 });
 
-it("60e D, E, F, H: times out requests, keeps alert retry alive, clears 403 block on grant/reconnect, sends keepalive during in-flight save, and auto-retries on reconnect", async () => {
+it("60e D, E, F, H: times out requests, keeps alert retry alive, clears 403 block on grant/reconnect, and sends keepalive during in-flight save", async () => {
   // E: rapid two alert edits where first succeeds and second fails -> Retry still works
   pushRegistered = true;
   (globalThis.Notification as { permission: string }).permission = "granted";
@@ -481,17 +481,6 @@ it("60e D, E, F, H: times out requests, keeps alert retry alive, clears 403 bloc
   settingsMod.set("theme", "light", { address: "", watch: false });
   await Bun.sleep(700);
   expect(settingsMod.settings.theme).toBe("light");
-
-  // H (reconnect auto-retry): failed save retries automatically when PC reconnects
-  mode = "500";
-  settingsMod.set("language", "ko", { address: "", watch: false });
-  await Bun.sleep(700);
-  expect(syncMod.saveStateNow().failed).not.toBeNull();
-  mode = "ok";
-  syncPc?.({ address: "", watch: false, connection: "lost" });
-  syncPc?.({ address: "", watch: false, connection: "live" });
-  await Bun.sleep(50);
-  expect(syncMod.saveStateNow().failed).toBeNull();
 
   // H (pagehide keepalive while save in flight): edit made during in-flight PUT goes out on pagehide
   let unblock!: () => void;
@@ -696,20 +685,121 @@ it("asks a PC that cannot answer for its settings once, however often its list c
   expect(pc.gets).toBe(2);
 });
 
-it("hears what became of a setting sent as the page was left, once somebody comes back to the page", async () => {
-  store.set("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "codex", lightTheme: "codex" }));
+const LIVE = { address: "", watch: false, connection: "live" }, down = (): Response => Response.json({ error: { message: "down" } }, { status: 500 });
+
+it("never saves a permission that was not saved by itself, whatever else is changed and however often the PC comes back, until somebody tries it again", async () => {
+  let fails = true;
+  const pc = pcWith({ claudeLaunchMode: "default" }, (method) => method === "PUT" && fails ? down() : null);
+  syncMod.syncPc(LIVE);
+  await Bun.sleep(20);
+  settingsMod.set("claudeLaunchMode", "bypassPermissions", LIVE);
+  await Bun.sleep(700);
+  expect(syncMod.saveStateNow().failed).toBe("down");
+  fails = false;
+  for (let i = 0; i < 2; i++) { syncMod.syncPc({ ...LIVE, connection: "lost" }); syncMod.syncPc(LIVE); await Bun.sleep(20); }
+  expect(pc.settings["claudeLaunchMode"]).toBe("default");
+  expect([syncMod.sharedValue("claudeLaunchMode"), syncMod.saveStateNow().failed]).toEqual(["default", "down"]);
+  await syncMod.retrySave(LIVE);
+  expect(pc.settings["claudeLaunchMode"]).toBe("bypassPermissions");
+  expect([syncMod.sharedValue("claudeLaunchMode"), syncMod.saveStateNow().failed]).toEqual(["bypassPermissions", null]);
+});
+
+it("keeps a permission on this device, where its other windows and its next page find it, only once the PC has it", async () => {
+  store.set("ovis:settings", JSON.stringify({ claudeLaunchMode: "plan", darkTheme: "codex", lightTheme: "codex" }));
   settingsMod.refresh(false);
-  const pc = pcWith({}, (method) => method === "PUT" ? refusal() : null);
-  settingsMod.set("theme", "light", { address: "", watch: false });
+  let answer!: () => void;
+  const answered = new Promise<void>((r) => { answer = r; });
+  pcWith({ claudeLaunchMode: "plan" }, async (method) => { if (method === "PUT") await answered; return null; });
+  settingsMod.set("claudeLaunchMode", "bypassPermissions", LIVE);
+  settingsMod.set("agentPermissions", { agy: "on" }, LIVE);
+  settingsMod.set("showThinking", true, LIVE);
+  expect([syncMod.sharedValue("claudeLaunchMode"), syncMod.sharedValue("agentPermissions")]).toEqual(["bypassPermissions", { agy: "on" }]);
+  await Bun.sleep(700);
+  expect(kept("ovis:settings")).toMatchObject({ claudeLaunchMode: "plan", showThinking: true });
+  expect("agentPermissions" in kept("ovis:settings")).toBe(false);
+  // what another window keeps meanwhile takes nothing of it away here
+  globalThis.dispatchEvent(Object.assign(new Event("storage"), { key: "ovis:settings" }));
+  expect(syncMod.sharedValue("claudeLaunchMode")).toBe("bypassPermissions");
+  answer();
+  await Bun.sleep(20);
+  expect(kept("ovis:settings")).toMatchObject({ claudeLaunchMode: "bypassPermissions", agentPermissions: { agy: "on" } });
+});
+
+it("tries only what was chosen here again, and leaves what another device made stricter since", async () => {
+  let fails = true;
+  const pc = pcWith({ agentPermissions: { agy: "on" }, quickReplies: ["a"] }, (method) => method === "PUT" && fails ? down() : null);
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["a"] }));
+  settingsMod.refresh(false);
+  syncMod.loadPreferences(LIVE);
+  await Bun.sleep(20);
+  settingsMod.set("agentPermissions", { agy: "on", grok: "plan" }, LIVE);
+  settingsMod.set("quickReplies", ["a", "mine"], LIVE);
+  await Bun.sleep(700);
+  expect(syncMod.saveStateNow().failed).toBe("down");
+  fails = false;
+  settingsMod.set("showThinking", true, LIVE);
+  await Bun.sleep(700);
+  expect(pc.settings["showThinking"]).toBe(true);
+  pc.revision++;
+  pc.settings = { ...pc.settings, agentPermissions: {}, quickReplies: ["b"] };
+  await syncMod.retrySave(LIVE);
+  expect(pc.settings["agentPermissions"]).toEqual({ grok: "plan" });
+  expect(pc.settings["quickReplies"]).toEqual(["b", "mine"]);
+  expect(syncMod.saveStateNow().failed).toBeNull();
+});
+
+it("shows what the PC has where it saved a change and only its answer was lost", async () => {
+  const pc = pcWith({ piApprovals: true, agentPermissions: {} }, (method, body) => {
+    if (method === "GET") return null;
+    pc.revision++; pc.settings = { ...pc.settings, ...body.settings };
+    return new Response(null, { status: 504 });
+  });
+  syncMod.loadPreferences(LIVE);
+  await Bun.sleep(20);
+  settingsMod.set("piApprovals", false, LIVE);
+  settingsMod.set("agentPermissions", { agy: "on" }, LIVE);
+  await Bun.sleep(700);
+  expect([syncMod.sharedValue("piApprovals"), syncMod.sharedValue("agentPermissions")]).toEqual([false, { agy: "on" }]);
+  expect(syncMod.saveStateNow()).toMatchObject({ failed: null, saving: false });
+  expect(kept("ovis:settings")).toMatchObject({ piApprovals: false, agentPermissions: { agy: "on" } });
+  expect(pc.puts).toHaveLength(1);
+});
+
+it("sends what was chosen while another change was being refused", async () => {
+  let puts = 0;
+  const pc = pcWith({}, async (method) => { if (method !== "PUT" || puts++ > 0) return null; await Bun.sleep(700); return down(); });
+  settingsMod.set("claudeLaunchMode", "bypassPermissions", LIVE);
+  await Bun.sleep(620);
+  settingsMod.set("codexLaunchMode", "readOnly", LIVE);
+  await Bun.sleep(900);
+  expect(pc.settings).toEqual({ codexLaunchMode: "readOnly" });
+  expect(syncMod.saveStateNow()).toMatchObject({ failed: "down", saving: false });
+});
+
+it("gives up a save of themes that somebody brought along once where the PC cannot be read", async () => {
+  store.set("ovis:custom-themes", JSON.stringify({ themes: [{ id: "imp1" }], dark: "imp1", light: null }));
+  const pc = pcWith({}, () => down());
+  settingsMod.set("darkTheme", "amber", LIVE);
+  await Bun.sleep(700);
+  expect([syncMod.saveStateNow().failed, pc.puts.length, settingsMod.pending.size]).toEqual(["down", 0, 0]);
+  expect(pc.gets).toBeLessThan(4);
+});
+
+it.each([["was refused", { claudeLaunchMode: "plan" }, true], ["was taken", { claudeLaunchMode: "bypassPermissions" }, false]] as const)("does not send a permission again once somebody comes back to the page it was sent from as that was left, and says so where it %s", async (_, now, failed) => {
+  store.set("ovis:settings", JSON.stringify({ claudeLaunchMode: "default", darkTheme: "codex", lightTheme: "codex" }));
+  settingsMod.refresh(false);
+  const pc = pcWith({ claudeLaunchMode: "default" }, (method) => method === "PUT" ? down() : null);
+  settingsMod.set("claudeLaunchMode", "bypassPermissions", LIVE);
   globalThis.dispatchEvent(new Event("pagehide"));
   await Bun.sleep(10);
   expect(pc.puts).toHaveLength(1);
+  // hours later: another device has chosen since, or the PC took it
+  pc.settings = now;
   globalThis.dispatchEvent(new Event("pageshow"));
-  await Bun.sleep(20);
-  expect(syncMod.saveStateNow().blocked).toBe(true);
-  expect(settingsMod.pending.size).toBe(0);
-  expect(settingsMod.settings.theme).toBe("dark");
-  expect(kept("ovis:settings")["theme"]).toBe("dark");
+  await Bun.sleep(700);
+  expect(pc.puts).toHaveLength(1);
+  expect([syncMod.sharedValue("claudeLaunchMode"), syncMod.saveStateNow().failed !== null, settingsMod.pending.size]).toEqual([now.claudeLaunchMode, failed, 0]);
+  expect(kept("ovis:settings")["claudeLaunchMode"]).not.toBe(failed ? "bypassPermissions" : "default");
 });
 
 it("tells the page of the way of typing that the button of a terminal was pressed for", () => {
@@ -718,4 +808,148 @@ it("tells the page of the way of typing that the button of a terminal was presse
   termMod.keepLine(true);
   stop();
   expect([termMod.terminalSettings.line, heard]).toEqual([true, 1]);
+});
+
+
+it("73: rolls back failed permission/model saves so they never look saved, supports Discard and Retry, and never piggybacks failed edits", async () => {
+  let fail = true;
+  const puts: Record<string, unknown>[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (!url.endsWith("/api/preferences")) return new Response("{}", { status: 200 });
+    if ((init?.method ?? "GET") === "GET") return new Response(JSON.stringify({ revision: 1, settings: { claudeLaunchMode: "default" } }), { status: 200 });
+    const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { settings: Record<string, unknown> };
+    puts.push(body.settings);
+    if (fail) return new Response(JSON.stringify({ error: { message: "disk full" } }), { status: 500 });
+    return new Response(JSON.stringify({ revision: 2, settings: { claudeLaunchMode: "default", ...body.settings } }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  syncMod.loadPreferences({ address: "", watch: false }, true);
+  await Bun.sleep(20);
+  settingsMod.set("claudeLaunchMode", "bypassPermissions", { address: "", watch: false });
+  await Bun.sleep(700);
+  // Failed save immediately rolled back — neither sharedValue nor localStorage looks saved
+  expect(syncMod.sharedValue("claudeLaunchMode")).toBe("default");
+  expect(JSON.parse(store.get("ovis:settings") ?? "{}")["claudeLaunchMode"]).toBeUndefined();
+  expect(syncMod.saveStateNow().failed).toBe("disk full");
+
+  // Unrelated edit while previous permission save failed must NOT piggyback bypassPermissions
+  fail = false;
+  settingsMod.set("agentLocks", true, { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(puts.at(-1)).toEqual({ agentLocks: true });
+  expect(syncMod.sharedValue("claudeLaunchMode")).toBe("default");
+
+  // Explicit Retry sends the failed batch and commits only on 200
+  await syncMod.retrySave({ address: "", watch: false });
+  expect(puts.at(-1)).toEqual({ claudeLaunchMode: "bypassPermissions" });
+  expect(syncMod.sharedValue("claudeLaunchMode")).toBe("bypassPermissions");
+  expect(syncMod.saveStateNow().failed).toBeNull();
+
+  // Discard clears a failed save and keeps confirmed value
+  fail = true;
+  settingsMod.set("codexLaunchMode", "fullAccess", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(syncMod.sharedValue("codexLaunchMode")).toBeUndefined();
+  expect(syncMod.saveStateNow().failed).toBe("disk full");
+  syncMod.discardFailed();
+  expect(syncMod.saveStateNow().failed).toBeNull();
+  fail = false;
+  await syncMod.retrySave({ address: "", watch: false });
+  expect(puts.at(-1)).toEqual({ codexLaunchMode: "fullAccess" }); // no new PUT after discard
+});
+
+it("73: merges 409 conflicts on agentPermissions and agentModels while preserving unknown values and keys", async () => {
+  let rev = 1;
+  let serverSettings: Record<string, unknown> = {
+    claudeLaunchMode: "futureMode",
+    agentPermissions: { agy: "strict", futureAgent: "keep-me" },
+    agentModels: { agy: { model: "gemini-next", effort: "turbo" }, futureAgent: { model: "x-1", effort: "" } },
+  };
+  let bumped = false;
+  const puts: { settings: Record<string, unknown>; expected_revision?: number }[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = reqUrl(input);
+    if (!url.endsWith("/api/preferences")) return new Response("{}", { status: 200 });
+    if ((init?.method ?? "GET") === "GET") return new Response(JSON.stringify({ revision: rev, settings: serverSettings }), { status: 200 });
+    const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { settings: Record<string, unknown>; expected_revision?: number };
+    puts.push(body);
+    if (!bumped && body.expected_revision === 1) {
+      bumped = true;
+      rev = 2;
+      serverSettings = {
+        ...serverSettings,
+        agentPermissions: { ...(serverSettings["agentPermissions"] as Record<string, unknown>), omp: "write" },
+        agentModels: { ...(serverSettings["agentModels"] as Record<string, unknown>), omp: { model: "omp-pro", effort: "" } },
+      };
+      return new Response(JSON.stringify(preferencesConflict({ revision: rev, settings: serverSettings })), { status: 409 });
+    }
+    rev++;
+    serverSettings = { ...serverSettings, ...body.settings };
+    return new Response(JSON.stringify({ revision: rev, settings: serverSettings }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  syncMod.loadPreferences({ address: "", watch: false }, true);
+  await Bun.sleep(20);
+  expect(syncMod.sharedValue("claudeLaunchMode")).toBe("futureMode");
+  const basePerms = syncMod.sharedValue("agentPermissions") as Record<string, unknown>;
+  const baseModels = syncMod.sharedValue("agentModels") as Record<string, unknown>;
+
+  settingsMod.set("agentPermissions", { ...basePerms, opencode: "on" }, { address: "", watch: false });
+  settingsMod.set("agentModels", { ...baseModels, pi: { model: "pi-1", effort: "" } }, { address: "", watch: false });
+  await Bun.sleep(750);
+
+  expect(puts[0]!.expected_revision).toBe(1);
+  expect(puts[1]!.expected_revision).toBe(2);
+  expect(serverSettings["claudeLaunchMode"]).toBe("futureMode");
+  expect(serverSettings["agentPermissions"]).toEqual({ agy: "strict", futureAgent: "keep-me", omp: "write", opencode: "on" });
+  expect(serverSettings["agentModels"]).toEqual({ agy: { model: "gemini-next", effort: "turbo" }, futureAgent: { model: "x-1", effort: "" }, omp: { model: "omp-pro", effort: "" }, pi: { model: "pi-1", effort: "" } });
+});
+
+it("73: mirrors usageSort/usageSource to legacy storage, clears local next-usage override, and rolls back on failure", async () => {
+  store.set("ovis:next-usage", JSON.stringify({ count: "used", sort: "used", source: "*" }));
+  let fail = false;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!reqUrl(input).endsWith("/api/preferences")) return new Response("{}", { status: 200 });
+    if ((init?.method ?? "GET") === "GET") return new Response(JSON.stringify({ revision: 1, settings: { usageSort: "manual" } }), { status: 200 });
+    if (fail) return new Response(JSON.stringify({ error: { message: "err" } }), { status: 500 });
+    const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { settings: Record<string, unknown> };
+    return new Response(JSON.stringify({ revision: 2, settings: body.settings }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  settingsMod.set("usageSort", "remaining", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(store.get("ovis:usage-sort")).toBe('"remaining"');
+  expect(JSON.parse(store.get("ovis:next-usage") ?? "{}")["sort"]).toBeUndefined();
+
+  fail = true;
+  settingsMod.set("usageSource", "mini", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(store.get("ovis:usage-source")).toBeUndefined();
+  expect(syncMod.sharedValue("usageSource")).toBeUndefined();
+});
+
+it("keeps what another device added to a map of the agents while another setting was being saved, and before the first read", async () => {
+  const pc = pcWith({ agentPermissions: { agy: "strict" } }, async (method, { settings }) => { if (method === "PUT" && "theme" in settings) await Bun.sleep(200); return null; });
+  syncMod.loadPreferences({ address: "", watch: false }, true);
+  await Bun.sleep(20);
+  settingsMod.set("theme", "light", { address: "", watch: false });
+  await Bun.sleep(650);
+  const shown = syncMod.sharedValue("agentPermissions") as Record<string, unknown>;
+  pc.revision = 2;
+  pc.settings = { agentPermissions: { agy: "strict", omp: "write" } };
+  settingsMod.set("agentPermissions", { ...shown, pi: "on" }, { address: "", watch: false });
+  await Bun.sleep(900);
+  expect(pc.settings["agentPermissions"]).toEqual({ agy: "strict", omp: "write", pi: "on" });
+});
+
+it("puts every choice of the limits back that this device had for itself when two are refused at once", async () => {
+  store.set("ovis:next-usage", JSON.stringify({ count: "used", sort: "used", source: "*" }));
+  pcWith({}, (method) => method === "PUT" ? refusal() : null);
+  settingsMod.set("usageCount", "left", { address: "", watch: false });
+  settingsMod.set("usageSort", "remaining", { address: "", watch: false });
+  await Bun.sleep(700);
+  expect(kept("ovis:next-usage")).toEqual({ count: "used", sort: "used", source: "*" });
+  expect(store.get("ovis:usage-sort")).toBeUndefined();
 });

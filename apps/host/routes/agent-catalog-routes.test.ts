@@ -276,6 +276,31 @@ it("does not warm the agent catalog until explicitly requested", async () => {
   }
 });
 
+it("runs and looks up nothing for a device that only watches, which gets what is known already", async () => {
+  await withTempDir("ovis-catalog-watched-", async (home) => {
+    const claude = join(home, "claude");
+    writeFileSync(claude, "fixture executable");
+    let runs = 0, lookups = 0;
+    const detector = new AgentDetector({ home, env: {}, locate: async (binary) => { lookups++; return binary === "claude" ? claude : null; }, run: async () => { runs++; return { stdout: `2.1.${runs}`, stderr: "", exitCode: 0, timedOut: false }; } });
+    const read = async (readOnly: boolean, looks?: boolean): Promise<AgentCatalogResponse> => (await handleAgentCatalogRequest(new Request("http://ovis/api/agent-catalog?recheck=1"), "/api/agent-catalog", detector, "linux", readOnly, looks))!.json() as Promise<AgentCatalogResponse>;
+    const state = (catalog: AgentCatalogResponse) => catalog.agents.find((agent) => agent.id === "claude")!.state;
+    // nobody who drives this PC has looked yet, and one that watches it from another PC is told no more
+    for (const catalog of [await read(true), await read(false, false)]) {
+      expect(catalog.agents.map((agent) => agent.id)).toEqual(AGENT_CATALOG.map((entry) => entry.id));
+      expect(catalog.agents.every((agent) => agent.state.installed === null && agent.state.version === null)).toBe(true);
+    }
+    expect([runs, lookups]).toEqual([0, 0]);
+    expect(state(await read(false))).toMatchObject({ installed: true, version: "2.1.1" });
+    const looked = lookups;
+    // also once the agent is another one
+    writeFileSync(claude, "another fixture executable");
+    expect(state(await read(true))).toMatchObject({ installed: true, version: "2.1.1" });
+    expect([runs, lookups]).toEqual([1, looked]);
+    expect(state(await read(false))).toMatchObject({ version: "2.1.2" });
+    expect(state(await read(true))).toMatchObject({ version: "2.1.2" });
+  });
+});
+
 it("logs a failed startup catalog warm-up and keeps serving requests", async () => {
   const root = mkdtempSync(join(tmpdir(), "ovis-catalog-warm-error-"));
   const logged = Promise.withResolvers<void>();
