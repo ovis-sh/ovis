@@ -13790,6 +13790,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // nobody types any more: what another device saves shows
     told({ codexLaunchModel: "other-2", codexLaunchEffort: "low" });
     await until(async () => await model.inputValue() === "other-2");
+    // the name from before is typed again on purpose, though another device saved one meanwhile
+    await model.fill("other-");
+    told({ codexLaunchModel: "other-3", codexLaunchEffort: "high" });
+    await until(async () => (await effort.textContent())?.trim() === "high");
+    await model.fill("other-2");
+    await model.press("Enter");
+    await until(() => pc.preferences["codexLaunchModel"] === "other-2");
+    equal(await model.inputValue(), "other-2");
     // and what somebody gives up is that again
     await model.fill("never");
     await model.press("Escape");
