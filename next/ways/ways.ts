@@ -7590,7 +7590,7 @@ export const WAYS: Ways = {
     // and has the mark of the agent there
     equal(await row("brave-valley").locator(".mark").count(), 1);
     await open("/next/pane/log");
-    await see(page.getByRole("heading", { name: "로그" }));
+    await see(page.locator(".pane-terminal"));
     await open("/next/");
     await see(row("brave-valley"));
     equal(await row("brave-valley").getAttribute("href"), "/next/pane/log");
