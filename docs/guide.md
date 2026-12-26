@@ -784,8 +784,9 @@ See [INSTALL.md](../INSTALL.md#2-choose-the-install-method).
 - **Worktrees:** Ovis can manage worktrees when it owns the local core's layout.
 - **Other machines:** each machine the core reaches (`hc machine add vps`, or added in the Herdr
   app) is a PC of its own in the sidebar, reached through this PC's core with nothing of Ovis
-  installed on it. Its files are read there, as its user; diffs, git, file search and editing are
-  not offered for it. Temporary machines (`hc machine add --temp`) are not shown.
+  installed on it. Its files are read there, as its user, and so is Claude Code's Chat, where the
+  machine has `/bin/sh`: Ovis keeps a private copy of the conversation on this PC while it runs.
+  Other agents use Terminal there. Diffs, git, file search and editing are not offered for it. Temporary machines (`hc machine add --temp`) are not shown.
 
 ## Configuration
 

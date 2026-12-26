@@ -836,15 +836,15 @@ export function createServer(
   const releaseCommandHistory = holdCommandHistory();
   core.start();
 
-  // Safe single-line terminal command typing (e.g. Claude Code /model & /effort switches) on local herdr-core.
-  if (capabilities().attach === "hc" && hcMachine() === null) {
+  // Safe single-line terminal command typing (e.g. Claude Code /model & /effort switches) on herdr-core, another machine of it included.
+  if (capabilities().attach === "hc") {
     useTerminalCommandDeps({
       heldApprovals: (pane) => approvals.held(pane),
       freeInput: (pane, kind, sent, deadline, mayType) => core.freeAgentInput(pane, kind, sent, deadline, mayType),
       inputEmpty: (pane, kind) => core.inputEmpty(pane, kind),
     });
     // keepers an older Ovis started for agent-called agents outlive it in their terminals: end them once
-    void endLeftoverAcpKeepers(stateDir).catch((error: unknown) => console.warn(`acp: an older Ovis's keepers were not ended: ${error instanceof Error ? error.message : String(error)}`));
+    if (hcMachine() === null) void endLeftoverAcpKeepers(stateDir).catch((error: unknown) => console.warn(`acp: an older Ovis's keepers were not ended: ${error instanceof Error ? error.message : String(error)}`));
   }
   // an agent an earlier run started keeps its hook for its whole life: once the core is here to
   // take what it tells, its launch is taken up again, so its turns still end and its cards still show (resume)

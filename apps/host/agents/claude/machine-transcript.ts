@@ -1,0 +1,137 @@
+import { appendFile, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join, posix } from "node:path";
+import type { HcConnection } from "../../../../packages/hc/connection.ts";
+import { userHome } from "../../../../packages/protocol/user-home.ts";
+import { coreConnection } from "../../herdr-core/runtime.ts";
+import { ConversationNotStarted, ConversationUnavailable } from "../common/conversation-shared.ts";
+import { SESSION_ID } from "./claude-sessions.ts";
+
+/**
+ * Claude Code's transcript on another machine of the core (#4994). Nothing of Ovis runs there, so that machine's own
+ * `/bin/sh` finds it through this PC's core (`machine.exec`), as machine-files.ts reads its files: as that machine's
+ * user, from the pid hc names in front of the terminal, which is never looked up on this PC. Its bytes are kept in the
+ * private home folder that machine's server runs with (machine-bridge.ts), where every reader of a transcript here
+ * reads them as a local file; a later read carries over only what Claude wrote since.
+ */
+type Core = Pick<HcConnection, "call">;
+
+/** Under hc's 8 MB of output for one call, with room for the facts before the bytes. */
+const CHUNK_BYTES = 7_000_000;
+/** How much of the copy's end is read again each time: it no longer matches where another file took its inode, or it was rewritten. */
+const OVERLAP_BYTES = 1024;
+const EXEC_SECONDS = 20;
+const CALL_MS = 30_000;
+
+/**
+ * `$1` Claude's pid, `$2` the file (device:inode) the copy here is of, `$3` where to go on from, `$4` the most to send.
+ * Prints the session, then, once Claude wrote its transcript, the path, device:inode, size and the offset the bytes
+ * start at, each NUL-terminated, and the bytes. Exit 2: no session is recorded for that process; a record an earlier
+ * process of the same pid left is refused by its start time, where the machine has /proc, and so is one whose
+ * conversation moved to a background job.
+ */
+const SCRIPT = `pid=$1 had=$2 from=$3 max=$4 dir=
+[ -r "/proc/$pid/environ" ] && dir=$(tr '\\000' '\\n' < "/proc/$pid/environ" | sed -n 's/^CLAUDE_CONFIG_DIR=//p' | head -n 1)
+[ -n "$dir" ] || dir=$HOME/.claude
+record=$dir/sessions/$pid.json
+[ -f "$record" ] && [ -r "$record" ] && kill -0 "$pid" 2>/dev/null || exit 2
+field() { sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "$record" | head -n 1; }
+start=$(field procStart)
+if [ -n "$start" ] && [ -r "/proc/$pid/stat" ]; then
+  now=$(sed 's/.*) //' "/proc/$pid/stat" | cut -d ' ' -f 20)
+  [ "$start" = "$now" ] || exit 2
+fi
+[ -z "$(field parkedJobId)" ] || exit 2
+id=$(field sessionId)
+case $id in ""|*[!0-9a-fA-F-]*) exit 2 ;; esac
+printf '%s\\000' "$id"
+file=
+for f in "$dir"/projects/*/"$id.jsonl"; do
+  [ -f "$f" ] && [ ! -L "$f" ] && [ -r "$f" ] || continue
+  if [ -z "$file" ] || [ "$f" -nt "$file" ]; then file=$f; fi
+done
+[ -n "$file" ] || exit 0
+exec < "$file"
+is=$(stat -L -c %d:%i -- "$file" 2>/dev/null || stat -L -f %d:%i -- "$file") || exit 4
+size=$(($(wc -c < "$file")))
+[ "$is" = "$had" ] && [ "$from" -le "$size" ] || from=0
+printf '%s\\000%s\\000%s\\000%s\\000' "$file" "$is" "$size" "$from"
+tail -c "+$((from + 1))" | head -c "$max"`;
+
+interface Copy { path: string; identity: string; length: number; end: Buffer }
+interface Part { session: string; file: { path: string; identity: string; size: number; from: number; bytes: Buffer } | null }
+
+async function readPart(hc: Core, pid: number, copy: Copy | undefined): Promise<Part> {
+  const ran = await hc.call("machine.exec", {
+    argv: ["/bin/sh", "-c", SCRIPT, "ovis-claude", String(pid), copy?.identity ?? "", String(copy === undefined ? 0 : copy.length - copy.end.byteLength), String(CHUNK_BYTES)],
+    env: { LC_ALL: "C" }, timeout: EXEC_SECONDS,
+  }, CALL_MS).catch(() => null);
+  if (ran === null || ran.timed_out || ran.truncated) throw new ConversationUnavailable("transcript_missing");
+  if (ran.code !== 0) throw new ConversationUnavailable(ran.code === 2 ? "no_session_id" : "transcript_missing");
+  const out = Buffer.from(ran.stdout, "base64");
+  const facts: string[] = [];
+  let at = 0;
+  for (let end = out.indexOf(0); end !== -1 && facts.length < 5; end = out.indexOf(0, at)) {
+    facts.push(out.toString("utf8", at, end));
+    at = end + 1;
+  }
+  const [session, path, identity, size, from] = facts;
+  if (session === undefined || !SESSION_ID.test(session)) throw new ConversationUnavailable("no_session_id");
+  if (path === undefined) return { session, file: null };
+  if (identity === undefined || size === undefined || from === undefined) throw new ConversationUnavailable("transcript_missing");
+  return { session, file: { path, identity, size: Number(size), from: Number(from), bytes: out.subarray(at) } };
+}
+
+/** The transcripts of one machine's Claude Code, kept under `home`, its server's own home folder. */
+export class MachineTranscripts {
+  private readonly copies = new Map<string, Copy>();
+  private readonly reading = new Map<string, Promise<string>>();
+  private cleared: Promise<void> | null = null;
+  constructor(private readonly home: string) {}
+
+  /** The copy of the transcript of the Claude in front of terminal `terminal`, brought up to date. */
+  read(hc: Core, terminal: string): Promise<string> {
+    const now = this.reading.get(terminal);
+    if (now !== undefined) return now;
+    const read = this.update(hc, terminal).finally(() => this.reading.delete(terminal));
+    this.reading.set(terminal, read);
+    return read;
+  }
+
+  private async update(hc: Core, terminal: string): Promise<string> {
+    // what an earlier run of this server kept is read afresh
+    await (this.cleared ??= rm(join(this.home, ".claude", "projects"), { recursive: true, force: true }));
+    const pid = (await hc.call("terminal.get", { terminal }).catch(() => null))?.foreground?.pid;
+    if (typeof pid !== "number") throw new ConversationUnavailable("no_session_id");
+    for (;;) {
+      const copy = this.copies.get(terminal);
+      const { session, file } = await readPart(hc, pid, copy);
+      if (file === null) throw new ConversationNotStarted(session, "claude-transcript", session);
+      const path = join(this.home, ".claude", "projects", basename(posix.dirname(file.path)), `${session}.jsonl`);
+      let { bytes } = file;
+      if (copy !== undefined && copy.path === path && copy.identity === file.identity && file.from === copy.length - copy.end.byteLength
+        && bytes.subarray(0, copy.end.byteLength).equals(copy.end)) {
+        bytes = bytes.subarray(copy.end.byteLength);
+        if (bytes.byteLength > 0) await appendFile(path, bytes);
+        else if (copy.length < file.size) throw new ConversationUnavailable("transcript_missing");
+      } else if (file.from === 0) {
+        await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+        // put in the old one's place while that still holds its inode: readers tell another transcript by it
+        await writeFile(`${path}.new`, bytes, { mode: 0o600 });
+        await rename(`${path}.new`, path);
+      } else {
+        this.copies.delete(terminal);
+        continue;
+      }
+      const length = file.from + file.bytes.byteLength;
+      this.copies.set(terminal, { path, identity: file.identity, length, end: Buffer.from(file.bytes.subarray(-OVERLAP_BYTES)) });
+      if (length >= file.size) return path;
+    }
+  }
+}
+
+let transcripts: MachineTranscripts | null = null;
+
+/** The transcript of the Claude in terminal `terminal` of the machine this server shows (hcMachine), as a file here. */
+export function machineClaudeTranscript(terminal: string): Promise<string> {
+  return (transcripts ??= new MachineTranscripts(userHome())).read(coreConnection(), terminal);
+}
