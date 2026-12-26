@@ -1,7 +1,8 @@
 // `bun scripts/bench/next-client.ts [--runs 10] [--surface desktop|phone] [--input empty|usual|heavy] [--only start|actions|terminal] [--dist <folder>] [--out <file>]` measures what the page of the new screens (next/client) does
 // for what people do most, built as a PC serves it (`bun run build`), in Chromium against the scripted PCs of next/ways.
 // The PC and the page share one clock, so a time goes from the moment the PC said something, or somebody pressed, to the
-// start of the frame after the one that shows it. Beside it stand the main thread's work and how often the page was laid out.
+// start of the frame after the one that shows it. Beside it stand the main thread's work, how often the page was laid out,
+// how often React drew something (`draws`), and the reads and writes of what the device keeps (localStorage and IndexedDB).
 // `--dist` names another build: two of them are compared by turns on one machine, as its other work changes from minute to minute.
 import { gzipSync } from "node:zlib";
 import { writeFileSync } from "node:fs";
@@ -19,8 +20,12 @@ declare global {
   interface Window {
     /** When the frame after the one that brought `text` into the page began, on the clock both sides share. */
     __shown(text: string): Promise<number>;
+    /** Since the page began. */
+    __counts: Counts;
   }
 }
+
+interface Counts { draws: number; reads: number; writes: number }
 
 const WARMUP = 3, WAIT_MS = 10_000;
 /** The page has come to rest once its main thread worked less than this between two looks. */
@@ -42,6 +47,7 @@ export interface Row {
   readonly layouts?: Summary; readonly styles?: Summary;
   /** What the page asked the PC for. */
   readonly requests?: Summary;
+  readonly draws?: Summary; readonly reads?: Summary; readonly writes?: Summary;
 }
 interface Cost { task: number; script: number; layouts: number; styles: number; requests: number }
 interface Scene { page: Page; pc: ScriptedPc; cdp: CDPSession; surface: Surface; input: Input; runs: number; rows: Row[] }
@@ -50,6 +56,20 @@ const clock = (): number => performance.timeOrigin + performance.now();
 
 /** Runs in the page before its own scripts. Only what changed is looked through, so the looking costs the page next to nothing. */
 function install(): void {
+  const counts = window.__counts = { draws: 0, reads: 0, writes: 0 };
+  const count = (of: object, what: "reads" | "writes", names: readonly string[]): void => {
+    for (const name of names) {
+      const real: unknown = Reflect.get(of, name);
+      if (typeof real !== "function") throw new Error(`there is no ${name} to count`);
+      Reflect.set(of, name, function (this: unknown, ...given: unknown[]): unknown { counts[what] += 1; return Reflect.apply(real, this, given); });
+    }
+  };
+  count(Storage.prototype, "reads", ["getItem"]);
+  count(Storage.prototype, "writes", ["setItem", "removeItem"]);
+  count(IDBObjectStore.prototype, "reads", ["get", "getAll"]);
+  count(IDBObjectStore.prototype, "writes", ["put", "delete"]);
+  // React tells its tools of each time that it has put something onto the page
+  Object.assign(window, { __REACT_DEVTOOLS_GLOBAL_HOOK__: { supportsFiber: true, renderers: new Map(), inject: () => 1, onCommitFiberUnmount() {}, onPostCommitFiberRoot() {}, onCommitFiberRoot() { counts.draws += 1; } } });
   window.__shown = (text) => new Promise((resolve, reject) => {
     const over = setTimeout(() => { watch.disconnect(); reject(new Error(`"${text}" did not show`)); }, 10_000);
     const watch = new MutationObserver((records) => {
@@ -77,18 +97,20 @@ async function rested(cdp: CDPSession, pc: ScriptedPc): Promise<void> {
 }
 
 /** Takes `act` again and again; it answers how long it took. What it needs `before`, and what puts all back `after`, is not counted. */
-async function measure({ cdp, pc, surface, input, runs, rows }: Scene, path: string, act: (round: number) => Promise<number>, { before: prepare, after: restore }: { before?: (round: number) => Promise<void>; after?: () => Promise<void> } = {}): Promise<void> {
-  const ms: number[] = [], costs: Cost[] = [];
+async function measure({ page, cdp, pc, surface, input, runs, rows }: Scene, path: string, act: (round: number) => Promise<number>, { before: prepare, after: restore }: { before?: (round: number) => Promise<void>; after?: () => Promise<void> } = {}): Promise<void> {
+  const ms: number[] = [], costs: (Cost & Counts)[] = [], counted = (): Promise<Counts> => page.evaluate(() => ({ ...window.__counts }));
   for (let round = 0; round < WARMUP + runs; round++) {
     await prepare?.(round);
-    const before = await costOf(cdp, pc), took = await act(round), after = await costOf(cdp, pc);
+    // asking the page is work of its main thread too, and so stands outside of what is measured of that
+    const had = await counted(), before = await costOf(cdp, pc), took = await act(round), after = await costOf(cdp, pc), has = await counted();
     await restore?.();
     if (round < WARMUP) continue;
     ms.push(took);
-    costs.push({ task: after.task - before.task, script: after.script - before.script, layouts: after.layouts - before.layouts, styles: after.styles - before.styles, requests: after.requests - before.requests });
+    costs.push({ task: after.task - before.task, script: after.script - before.script, layouts: after.layouts - before.layouts, styles: after.styles - before.styles, requests: after.requests - before.requests,
+      draws: has.draws - had.draws, reads: has.reads - had.reads, writes: has.writes - had.writes });
   }
-  const of = (name: keyof Cost): Summary => summarize(costs.map((cost) => cost[name]));
-  rows.push({ path, surface: surface.name, input: input.name, ms: summarize(ms), taskMs: of("task"), scriptMs: of("script"), layouts: of("layouts"), styles: of("styles"), requests: of("requests") });
+  const of = (name: keyof (Cost & Counts)): Summary => summarize(costs.map((cost) => cost[name]));
+  rows.push({ path, surface: surface.name, input: input.name, ms: summarize(ms), taskMs: of("task"), scriptMs: of("script"), layouts: of("layouts"), styles: of("styles"), requests: of("requests"), draws: of("draws"), reads: of("reads"), writes: of("writes") });
 }
 
 /** The PC says something in `tell`, and the page shows `text` for it. */
@@ -158,9 +180,9 @@ async function opened(browser: Browser, { size, touch, slow }: Surface, url: str
 }
 
 async function start(browser: Browser, pc: ScriptedPc, surface: Surface, input: Input, origin: string, runs: number, rows: Row[]): Promise<void> {
-  const first: number[] = [], all: number[] = [], task: number[] = [], script: number[] = [], requests: number[] = [];
+  const first: number[] = [], all: number[] = [], task: number[] = [], script: number[] = [], requests: number[] = [], counts: Counts[] = [];
   for (let round = -1; round < runs; round++) {
-    const came = pc.came.length, { context, cdp, shows } = await opened(browser, surface, `${origin}/next/${input.entries ? "pane/pay" : ""}`, input.entries ? `pay ${input.entries - 1}:` : "New work"), cost = await costOf(cdp, pc);
+    const came = pc.came.length, { context, page, cdp, shows } = await opened(browser, surface, `${origin}/next/${input.entries ? "pane/pay" : ""}`, input.entries ? `pay ${input.entries - 1}:` : "New work"), cost = await costOf(cdp, pc), counted = await page.evaluate(() => ({ ...window.__counts }));
     await context.close();
     if (round < 0) continue;
     first.push(shows.first);
@@ -168,9 +190,11 @@ async function start(browser: Browser, pc: ScriptedPc, surface: Surface, input: 
     task.push(cost.task);
     script.push(cost.script);
     requests.push(cost.requests - came);
+    counts.push(counted);
   }
   rows.push({ path: "start: first picture", surface: surface.name, input: input.name, ms: summarize(first) });
-  rows.push({ path: input.entries ? "start: the chat shows" : "start: nothing is there yet", surface: surface.name, input: input.name, ms: summarize(all), taskMs: summarize(task), scriptMs: summarize(script), requests: summarize(requests) });
+  rows.push({ path: input.entries ? "start: the chat shows" : "start: nothing is there yet", surface: surface.name, input: input.name, ms: summarize(all), taskMs: summarize(task), scriptMs: summarize(script), requests: summarize(requests),
+    draws: summarize(counts.map(({ draws }) => draws)), reads: summarize(counts.map(({ reads }) => reads)), writes: summarize(counts.map(({ writes }) => writes)) });
 }
 
 async function actions(scene: Scene): Promise<void> {
@@ -345,7 +369,7 @@ async function main(): Promise<void> {
   const result = { schema: 1, commit: readCommit(), build, machine: readMachine(), load1: { before, after: load1() }, runs, firstLoadBytes: await firstLoad(dist), rows, failed };
   if (values.out) writeFileSync(values.out, `${JSON.stringify(result, null, 2)}\n`);
   console.log(`<<<NEXT_CLIENT_BENCH\n${JSON.stringify(result)}\nNEXT_CLIENT_BENCH>>>`);
-  for (const { path, surface, input, ms, taskMs, scriptMs, layouts, styles, requests } of rows) console.log(`${path.padEnd(32)} ${surface.padEnd(8)} ${input.padEnd(6)} min ${ms.min} median ${ms.median} ms${taskMs ? `, tasks ${taskMs.min}/${taskMs.median} ms, scripts ${scriptMs?.median} ms` : ""}${layouts ? `, ${layouts.median} layouts, ${styles?.median} styles` : ""}${requests ? `, ${requests.median} requests` : ""}`);
+  for (const { path, surface, input, ms, taskMs, scriptMs, layouts, styles, requests, draws, reads, writes } of rows) console.log(`${path.padEnd(32)} ${surface.padEnd(8)} ${input.padEnd(6)} min ${ms.min} median ${ms.median} ms${taskMs ? `, tasks ${taskMs.min}/${taskMs.median} ms, scripts ${scriptMs?.median} ms` : ""}${layouts ? `, ${layouts.median} layouts, ${styles?.median} styles` : ""}${requests ? `, ${requests.median} requests` : ""}${draws ? `, ${draws.median} draws, ${reads?.median} reads, ${writes?.median} writes` : ""}`);
   console.log(`first load ${result.firstLoadBytes} bytes, build ${build.entry}`);
   for (const { surface, input, what, reason } of failed) console.log(`FAILED ${what} ${surface} ${input}: ${reason}`);
   if (failed.length > 0) process.exitCode = 1;
