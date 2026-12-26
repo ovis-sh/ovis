@@ -58,6 +58,40 @@ const nothing = async (page: Page, at: string): Promise<void> => {
 };
 
 export const THUMB_WAYS: Ways = {
+  "the settings of a phone are a sheet over the list, whose Back leads to its pages first and then out": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await tap(page.locator("a.back"));
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    const opens = async (): Promise<void> => { await tap(list(page).getByRole("link", { name: "Settings", exact: true })); await see(settings.getByRole("heading", { name: "Settings", level: 1 })); };
+    await see(list(page));
+    await page.locator(".list").evaluate((el) => { Object.assign(el, { kept: true }); });
+    await opens();
+    await until(async () => { const { x, y, width, height } = (await settings.boundingBox())!; return x === 0 && width === 390 && Math.abs(height - 776) <= 1 && Math.abs(y + height - 844) <= 1; });
+    const into = async (): Promise<void> => { await settings.getByRole("link", { name: "Chat" }).tap(); await see(settings.getByRole("heading", { name: "Chat", level: 1 })); };
+    await into();
+    await page.goBack();
+    await see(settings.getByRole("heading", { name: "Settings", level: 1 }));
+    await page.goBack();
+    await gone(settings);
+    equal(path(page), "/next/");
+    await see(list(page));
+    // out of a page of them at once, and no Back leads into them again
+    await opens();
+    await into();
+    await settings.getByRole("button", { name: "Close settings" }).tap();
+    await gone(settings);
+    equal(path(page), "/next/");
+    equal(await page.locator(".list").evaluate((el) => (el as unknown as { kept?: boolean }).kept), true, "the list was made anew");
+    // pulled down it goes too
+    await opens();
+    await fingers(page, Array.from({ length: 12 }, (_, i) => ({ 1: [195, 90 + i * 40] as At })));
+    await gone(settings);
+    equal(path(page), "/next/");
+    await page.goBack();
+    await until(() => path(page) === "/next/pane/pay");
+  } },
+
   "a finger that goes to the right draws the list out under it, and what has a use for the stroke itself keeps it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const code = "const all = await db.keys.find(client, key, { until: Date.now(), and: [\"what makes this line longer than a phone is wide\"] });";

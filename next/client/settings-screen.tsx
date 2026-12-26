@@ -5,19 +5,18 @@ import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, us
 import { alertsNow, canAlert, TURNED, turnOff, turnOn } from "./alerts.ts";
 import { Awaited } from "./awaited.tsx";
 import { chatSettings, DEFAULT_REPLIES } from "./chat/settings.ts";
-import { cameFrom, go } from "./go.ts";
 import { KEYS, type Key, written } from "./keys.ts";
 import { later } from "./later.ts";
 import type { ScreenProps } from "./main.tsx";
 import { ONE_SIDED } from "./one-sided.ts";
-import { matching, settingsLink, TOOL, useNarrow } from "./parts.tsx";
+import { matching, settingsLink, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
-import { lastLooked, ownOf, pcOf } from "./pcs.ts";
+import { ownOf, pcOf } from "./pcs.ts";
 import { recall } from "./remember.ts";
 import { alertsOf, all, chatSize, chosen, fields, fileSize, heard, pending, saved, set, settings, settingsVersion, subscribeSettings, touch, uiSize } from "./settings.ts";
 import { discardFailed, RENDERER_CHOICES, RENDERER_KEY, retrySave, storedRenderer, syncPc, useSaveState } from "./settings-sync.ts";
 import { HISTORY_MB, SIZES, terminalSettings } from "./terminal/settings.ts";
-import { fetch, HOME } from "./way.ts";
+import { fetch, HOME, NARROW } from "./way.ts";
 import { isOutdated, t } from "./words.ts";
 import type { SettingsWords } from "./words/settings/en.ts";
 
@@ -44,10 +43,11 @@ const PALETTES: Record<string, string> = {
   "catppuccin dark": "#1e1e2e #181825 #2c2d3e #313244 #cba6f7 #cdd6f4 #bac2de #d1d5e1", "catppuccin light": "#eff1f5 #e6e9ef #fafbfc #ccd0da #712fc6 #4c4f69 #5c5f77 #4c4f5f",
   "tokyo-night dark": "#1a1b26 #1a1b26 #24283b #414868 #7aa2f7 #c0caf5 #a9b1d6 #c7cbdd", "tokyo-night light": "#e1e2e7 #e1e2e7 #c4c8da #a8aecb #2e7de9 #274dab #41508a #4f5664",
 };
+/** Where they are a sheet with one page at a time: as today's, up to 640 pixels, and not where the panes are. */
+export const useNarrow = matching(NARROW);
 const usePhone = matching("(pointer: coarse) and (max-width: 500px), (pointer: coarse) and (max-height: 500px)"), useDarkSystem = matching("(prefers-color-scheme: dark)");
 export const CARD = "overflow-hidden rounded-lg border border-hair bg-frame divide-y divide-hair", BTN = "inline-flex min-h-8.5 items-center justify-center gap-1.5 rounded-md border border-line-strong bg-raised px-3 text-sm text-strong hover:bg-hover disabled:opacity-50 touch:min-h-11";
 export const INPUT = "h-8.5 min-w-0 rounded-md border border-line-strong bg-input px-2.5 text-sm text-strong outline-none focus:border-accent disabled:opacity-50 touch:h-11", ARROWS: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" };
-let returnTo: string | undefined;
 
 export const Card = ({ title, children }: { title?: string | undefined; children: ReactNode }) => <section className="flex min-w-0 flex-col gap-2">{title && <h2 className="px-4 text-xs font-semibold text-dim">{title}</h2>}<div className={CARD}>{children}</div></section>;
 export const Row = ({ icon: Icon, label, note, wide, children }: { icon?: LucideIcon; label: string; note?: ReactNode; wide?: boolean; children: ReactNode }) => (
@@ -100,7 +100,7 @@ const Stepper = ({ label, text, value, min, max, step = 1, dec, inc, onChange }:
 function FontField({ label, value, placeholder, onCommit }: { label: string; value: string; placeholder: string; onCommit: (v: string) => void }) {
   const [draft, setDraft] = useState(value); useEffect(() => setDraft(value), [value]);
   const commit = (): void => { const clean = draft.trim().slice(0, 120); setDraft(clean); if (clean !== value) onCommit(clean); };
-  return <input className={`${INPUT} w-40 max-wide:flex-1`} value={draft} placeholder={placeholder} aria-label={label} spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); commit(); } }} />;
+  return <input className={`${INPUT} w-40 max-wide:flex-1`} value={draft} placeholder={placeholder} aria-label={label} spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Escape" && draft !== value && !e.nativeEvent.isComposing) { e.stopPropagation(); setDraft(value); } if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); commit(); } }} />;
 }
 const Chip = ({ icon: Icon, label, on, disabled = false, onClick }: { icon: LucideIcon; label: string; on: boolean; disabled?: boolean | undefined; onClick: () => void }) => (
   <button type="button" aria-pressed={on} disabled={disabled} onClick={onClick} className={`inline-flex min-h-8 items-center gap-1.5 rounded-full border px-3 text-xs touch:min-h-10 ${on ? "border-accent bg-accent-soft font-medium text-strong" : "border-line-strong bg-input text-dim hover:text-text"} disabled:opacity-50`}><Icon size={14} aria-hidden="true" /><span>{label}</span></button>
@@ -263,17 +263,14 @@ function AboutPage({ w, own }: { w: SettingsWords; own: PcView }) {
   </>;
 }
 
-/** Settings of the new Ovis, in today's layout and groups, reading and writing the shared settings store. */
-export function SettingsView({ pcs, at, w }: ScreenProps & { w: SettingsWords }) {
+/** Settings of the new Ovis, in today's layout and groups, reading and writing the shared settings store. What they lie in is settings-dialog.tsx. */
+export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsWords; close: () => void }) {
   useSyncExternalStore(subscribeSettings, settingsVersion);
   const narrow = useNarrow(), phone = usePhone(), own = ownOf(pcs), save = useSaveState(), watchOnly = own.watch || save.blocked;
   useEffect(() => { syncPc(own); }, [own.address, own.watch, own.connection]);
   const on = pcs.some(({ connection }) => connection === "live"), groups = GROUPS.filter(([id]) => id !== "shortcuts" || !phone);
-  const raw = at["page"] === "environments" || at["page"] === "account" ? "devices" : at["page"] as Group | undefined, page = groups.some(([id]) => id === raw) ? raw! : narrow ? null : "appearance", from = cameFrom();
-  if (from && !from.startsWith(`${HOME}/settings`)) returnTo = from;
-  const close = (): void => go(returnTo && !returnTo.startsWith(`${HOME}/settings`) ? returnTo : lastLooked(pcs) ?? `${HOME}/`);
+  const raw = at["page"] === "environments" || at["page"] === "account" ? "devices" : at["page"] as Group | undefined, page = groups.some(([id]) => id === raw) ? raw! : narrow ? null : "appearance";
   const agentsMod = useAgentsPages(page !== null && AGENT_PAGES.has(page));
-  useEffect(() => { const onKey = (e: KeyboardEvent): void => { if (e.key === "Escape" && !e.defaultPrevented && !(e.target instanceof Element && e.target.closest("[role=dialog], [role=listbox], input"))) close(); }; window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey); });
   const navLink = (id: Group, Icon: LucideIcon, replace: boolean) => <a key={id} href={`${HOME}/settings/${id}`} data-replace={replace ? "" : undefined} aria-current={page === id ? "page" : undefined} className={`flex min-h-9 items-center gap-2.5 rounded-md px-3 text-sm touch:min-h-11 ${page === id ? "bg-row font-medium text-strong" : "text-dim hover:bg-hover hover:text-text"}`}><Icon size={16} className="flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{w.groups[id]}</span>{narrow && <ChevronRight size={16} className="flex-none text-dim" aria-hidden="true" />}</a>;
   const otherLink = <a {...settingsLink(on)} className="flex min-h-9 items-center gap-2.5 rounded-md px-3 text-sm text-dim hover:bg-hover hover:text-text touch:min-h-11"><ExternalLink size={16} className="flex-none" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{w.otherSettings}</span>{narrow && <ChevronRight size={16} className="flex-none text-dim" aria-hidden="true" />}</a>;
   const banners = <>{watchOnly && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.watchOnly}</p>}{save.failed && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blocked bg-blocked-soft px-4 py-2.5 text-xs"><p className="min-w-0 flex-1 text-strong">{save.retrying ? w.saving : w.saveFailed}</p><div className="flex items-center gap-2"><button type="button" className={BTN} disabled={save.retrying} onClick={discardFailed}>{w.discard}</button><button type="button" className={BTN} disabled={save.retrying} onClick={() => void retrySave(own)}>{w.retry}</button></div></div>}</>;
@@ -289,16 +286,16 @@ export function SettingsView({ pcs, at, w }: ScreenProps & { w: SettingsWords })
   const sections = PAGES.map(([heading, pages]) => [heading, pages.filter(([id]) => groups.some(([one]) => one === id))] as const);
   const content = <div className="mx-auto flex w-full max-w-176 flex-col gap-4">{banners}{page ? body : <>{sections.map(([heading, pages], i) => <Card key={i} title={heading ? w.sections[heading] : undefined}>{pages.map(([id, icon]) => <div key={id} className="px-1 py-0.5">{navLink(id, icon, false)}</div>)}</Card>)}<div className={CARD}><div className="px-1 py-0.5">{otherLink}</div></div></>}</div>;
   return (
-    <main className={`flex h-full min-w-0 bg-panel ${narrow ? "flex-col" : ""}`}>
-      {!narrow && <nav aria-label={t.settings} style={{ width: "13rem" }} className="flex flex-none flex-col border-r border-hair bg-bg pt-safe"><div className="flex h-12.75 flex-none items-center px-4"><span className="text-base font-semibold text-strong">{t.settings}</span></div><div className="scrolls flex flex-1 flex-col gap-0.5 px-2 pb-3">{sections.map(([heading, pages], i) => <div key={i} className={`flex flex-col gap-0.5 ${i > 0 ? "mt-3" : ""}`}>{heading && <p className="mb-1 px-3 text-xs font-semibold text-dim">{w.sections[heading]}</p>}{pages.map(([id, icon]) => navLink(id, icon, true))}</div>)}<hr className="my-2 h-px border-0 bg-hair" />{otherLink}</div></nav>}
+    <div className={`flex h-full min-w-0 bg-panel ${narrow ? "flex-col" : ""}`}>
+      {!narrow && <nav aria-label={t.settings} style={{ width: "15rem" }} className="flex flex-none flex-col border-r border-hair bg-bg pt-safe"><div className="flex h-12.75 flex-none items-center px-4"><span className="text-base font-semibold text-strong">{t.settings}</span></div><div className="scrolls flex flex-1 flex-col gap-0.5 px-2 pb-3">{sections.map(([heading, pages], i) => <div key={i} className={`flex flex-col gap-0.5 ${i > 0 ? "mt-3" : ""}`}>{heading && <p className="mb-1 px-3 text-xs font-semibold text-dim">{w.sections[heading]}</p>}{pages.map(([id, icon]) => navLink(id, icon, true))}</div>)}<hr className="my-2 h-px border-0 bg-hair" />{otherLink}</div></nav>}
       <div className={`flex min-w-0 flex-1 flex-col bg-panel ${narrow ? "" : "pt-safe"}`}>
         <header className={`flex flex-none items-center gap-2 border-b border-hair ${narrow ? "h-[calc(3.25rem+var(--top))] bg-chrome px-safe-3 pt-safe" : "h-12.75 px-5"}`}>
           {narrow && page && <a href={`${HOME}/settings`} aria-label={w.back} className={`${TOOL} text-dim`}><ArrowLeft size={18} aria-hidden="true" /></a>}
           <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-strong">{page ? w.groups[page] : t.settings}</h1>
           <button type="button" aria-label={w.close} className={`${TOOL} text-dim`} onClick={close}><X size={18} aria-hidden="true" /></button>
         </header>
-        <div className={`scrolls flex-1 ${narrow ? "px-safe-4 py-4 pb-safe" : "p-5"}`}>{content}</div>
+        <div key={page} className={`scrolls flex-1 ${narrow ? "px-safe-4 py-4 pb-safe" : "p-5"}`}>{content}</div>
       </div>
-    </main>
+    </div>
   );
 }

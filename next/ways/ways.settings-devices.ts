@@ -57,7 +57,15 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     pc.dev.pairTtlMs = 700;
     pc.dev.pairForPc = "ovis-pc:secret-token-xyz";
     await page.getByRole("button", { name: "Add a connection" }).click();
-    const sheet = page.getByRole("dialog");
+    const sheet = page.getByRole("dialog", { name: "Add a connection" });
+    // it lies over the settings and goes alone
+    await see(sheet);
+    await page.keyboard.press("Escape");
+    await gone(sheet);
+    await see(page.getByRole("dialog", { name: "Settings" }));
+    await page.getByRole("button", { name: "Add a connection" }).click();
+    await see(sheet);
+    equal(await sheet.evaluate((el) => { const { x, y, width } = el.getBoundingClientRect(); return el.contains(el.ownerDocument.elementFromPoint(x + width / 2, y + 20)); }), true);
     await sheet.getByRole("button", { name: "Get a pairing code" }).click();
     const shownCode = (await sheet.locator("output").textContent())?.replace(/\s/g, "") ?? "";
     equal(shownCode.length, 6);
@@ -197,9 +205,10 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     // Watch-only mode hides all write actions and never sends forbidden writes
     pc.dev.signedOut = false;
     pc.watch = true;
-    pc.forbidden = 0;
     await open("/next/settings/devices");
     await see(page.getByText("This device can only watch."));
+    // the pane under the settings asks for its changed files before the page knows that it may only watch
+    pc.forbidden = 0;
     await see(page.getByText("Account sign-in and changes require a device that can drive this PC."));
     equal(await page.getByRole("button", { name: "Add a connection" }).count(), 0);
     equal(await page.getByRole("button", { name: /Rename / }).count(), 0);
@@ -277,9 +286,9 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
         await page.getByText("More settings").tap();
         equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
         await page.getByRole("button", { name: "Add a connection" }).tap();
-        await see(page.getByRole("dialog"));
+        await see(page.getByRole("dialog", { name: "Add a connection" }));
         equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
-        await page.getByRole("dialog").getByRole("button", { name: "Close" }).tap();
+        await page.getByRole("dialog", { name: "Add a connection" }).getByRole("button", { name: "Close" }).tap();
       } else {
         await see(page.getByText("@alice"));
         equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
