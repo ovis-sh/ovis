@@ -1362,7 +1362,8 @@ export const WAYS: Ways = {
     await page.mouse.down();
     const had = [...new Set([...came, ...await page.evaluate<string[]>("had")])], run = had.filter((path) => path.endsWith(".js"));
     deepEqual(had.filter((path) => path.endsWith(".wasm")), []);
-    const texts = await Promise.all(run.map((path) => Bun.file(`${import.meta.dirname}/../../dist${path}`).text()));
+    const texts = await Promise.all(run.map(async (path) => (await fetch(new URL(path, page.url()))).text()));
+    ok(texts.length > 0 && texts.every((text) => text !== ""));
     deepEqual(run.filter((_, i) => texts[i]!.includes("ovis-ghostty-drew")), []);
     // a terminal's bold letters are those of bold code too
     await until(() => asked && pc.parts.some((path) => path.includes("/JetBrainsMono-Bold")));
