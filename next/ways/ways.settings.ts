@@ -213,7 +213,7 @@ export const SETTINGS_WAYS: Ways = {
     const mini = pcs.get("mini")!;
     mini.catalog = catalogOf(["claude"]);
     await open("/next/settings/agents");
-    await sheet(page).getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: /^mini/ }).click();
+    await sheet(page).getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: /^맥미니/ }).click();
     const press = (name: string) => sheet(page).getByRole("button", { name, exact: true }), unsure = (why: string) => sheet(page).getByRole("alert").getByText(`It is not certain whether Codex is installed. ${why}`);
     await sheet(page).getByText("Install another agent (2)", { exact: true }).click();
     // it was begun there, and only the answer is lost
