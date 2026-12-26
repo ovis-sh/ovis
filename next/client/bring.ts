@@ -1,4 +1,7 @@
-import { ownFile } from "./way.ts";
+/*
+ * It imports nothing, and least of all way.ts: the hosted shell and the phone apps import a part themselves before they hand
+ * in their way to a PC (apps/web/src/next/boot.ts), and way.ts looks for that only once, as it is first run.
+ */
 
 /** The files of parts that are here, or on their way, and those that did not come when they were last asked for. */
 const files = new Map<string, Promise<void>>(), lost = new Set<string>();
@@ -14,6 +17,12 @@ const link = (path: string): Promise<void> => new Promise((resolve, reject) => {
   one.onerror = () => { one.remove(); reject(new Error(`${path} did not come`)); };
   document.head.append(one);
 });
+/** Whole, so that the browser has it for the module. It comes from whoever hands out the page, and not from a PC. */
+async function ownFile(path: string): Promise<void> {
+  const answer = await fetch(path);
+  if (!answer.ok || !answer.headers.get("content-type")?.includes("javascript")) throw new Error(`${path} did not come: ${answer.status}`);
+  await answer.blob();
+}
 /** What the page itself began with is here: the entry, and the style, which stands in the lists of what parts within parts need. */
 const isHere = (path: string): boolean => !path.endsWith(".js") || document.querySelector(`script[src="${path}"]`) !== null;
 function file(path: string): Promise<void> {
