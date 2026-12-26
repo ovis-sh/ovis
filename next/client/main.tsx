@@ -96,7 +96,7 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   const shown = here ?? (narrow ? find(recall(LAST) ?? "") : undefined);
 
   // whoever looks at a pane when it ends goes to the one beside it, or to the next if that ends before they are there. The browser may take a moment, in which the pane is drawn as it was whatever else is told: or all that stands around it would be taken away and made anew
-  const stood = useRef<{ key: string; views: readonly PcView[]; pc: PcView; pane: string; /** Where it leads, once it does, and whether that is somebody's own doing. */ next?: string; mine?: boolean }>(undefined), /** The last way on from there. */ way = useRef<object>(undefined), [, again] = useState(0);
+  const stood = useRef<{ key: string; views: readonly PcView[]; pc: PcView; pane: string; /** Where it leads, once it does, and whether that is somebody's own doing. */ next?: string; mine?: boolean }>(undefined), [, again] = useState(0);
   const pane = shown?.Screen === PaneScreen ? shown.at["pane"]! : undefined, key = pane === undefined ? "" : `${shown!.at["pc"]}|${pane}`, pc = views.find(({ address }) => address === shown?.at["pc"]);
   const missing = pane !== undefined && (!pc || (pc.connection === "live" && !paneOf(pc, pane)));
   const was = stood.current, leads = here && isLeaving() && was?.next !== undefined && was.key === key;
@@ -146,9 +146,8 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
     const mine = gone.mine ?? (ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS);
     if (mine) led.at = performance.now();
     stood.current = { ...gone, key, next: beside === undefined ? "" : `${pc!.address}|${beside}`, mine };
-    // where that has to wait, the one beside it may end too, and this be drawn and lead on from there first
-    const on = way.current = {};
-    go(HOME + next, true, !mine, () => way.current === on);
+    // where that has to wait it leads on only from here: somebody may have pressed a link before
+    go(HOME + next, true, !mine, () => drawn() === HOME + path);
   });
   useEffect(() => { if (here && !gone && pc) remember(LAST, path); });
   const FOLDED = "ovis:next-list-folded", [folded, setFolded] = useState(() => recall(FOLDED) === "1"), fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };

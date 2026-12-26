@@ -39,6 +39,8 @@ function keepSince(): void {
 let leaving = false;
 /** It leads only from what lay over the screen to the screen. */
 let uncovering = false;
+/** Where somebody goes, or is led, after such a step: in the order in which it was asked for. */
+const waiting: (() => void)[] = [];
 /** Another page is on its way in place of these screens. */
 let ending = false;
 let changed = (): void => {};
@@ -115,7 +117,7 @@ function back(places: number, other: () => void): void {
   }
 }
 
-export const isLeaving = (): boolean => leaving || ending;
+export const isLeaving = (): boolean => leaving || ending || waiting.length > 0;
 /** Pushes a place for an overlay over the current screen. */
 export function cover(): void {
   late = undefined;
@@ -154,7 +156,12 @@ export function go(href: string, replace = false, byItself = false, still = (): 
   }
   // what lies over this screen goes first, and its places in the history with it
   if (!leaving && overlays()) uncover(overlays());
-  if (uncovering) return addEventListener("popstate", () => { if (still()) go(href, replace, byItself); }, { once: true });
+  if (uncovering || waiting.length) {
+    // one listener for all: between two of them the browser lets the page be drawn, which would lead on by itself from where nobody is to stay
+    if (!waiting.length) addEventListener("popstate", () => { for (const goes of waiting.splice(0)) goes(); }, { once: true });
+    waiting.push(() => { if (still()) go(href, replace, byItself, still); });
+    return;
+  }
   alone = byItself;
   if (opens && !set) { since = undefined; opener = document.activeElement; }
   const next = { from: here, ...opens && { under: set ? under : here, deep: set ? deep + 1 : 1, is: since?.is } };

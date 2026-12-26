@@ -106,13 +106,13 @@ export function Side({ label, open, width, onClose, onGone, children }: { label:
 /** The menu of `More` on a phone; without a button that of a row a finger rested on. */
 export function PhoneMenu({ label, head, button, onClose, onClickCapture, choices, row, inside, tapped = false }: { label: string; head: ReactNode; choices: readonly Choice[]; row: string; inside: (choice: Choice) => ReactNode } & ({ tapped: boolean; button: ReactElement; onClose?: never; onClickCapture?: never } | { onClose: () => void; onClickCapture: (event: MouseEvent) => void; button?: never; tapped?: never })) {
   // a row that comes or goes in the middle of a press would put another one under the finger, which then gets the click. A finger may rest there for long
-  const [pressed, press] = usePressed(60_000), still = useRef(choices);
-  if (!pressed) still.current = choices;
+  const [pressed, press] = usePressed(60_000), still = useRef({ head, choices });
+  if (!pressed) still.current = { head, choices };
   return (
     <Sheet label={label} {...button ? { trigger: button, tapped } : { open: true, onClose, focus: () => null }}>
       <div onClickCapture={onClickCapture} onPointerDownCapture={press} className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-5">
-        {head && <p className="truncate px-2 pt-2 pb-2.5 font-mono text-xs">{head}</p>}
-        {partsOf(still.current).map((those, at) => <div key={at} {...those[0].part && { role: "group", "aria-label": those[0].part }} className={at > 0 ? "mt-1 border-t border-hair" : ""}>
+        {still.current.head && <p className="truncate px-2 pt-2 pb-2.5 font-mono text-xs">{still.current.head}</p>}
+        {partsOf(still.current.choices).map((those, at) => <div key={at} {...those[0].part && { role: "group", "aria-label": those[0].part }} className={at > 0 ? "mt-1 border-t border-hair" : ""}>
           {those[0].part && <p aria-hidden className="px-2 pt-2 text-xs text-dim">{those[0].part}</p>}
           {those.map((choice, index) => {
             const key = `${index} ${choice.label}`, look = { disabled: choice.off, className: `${row} min-h-12 gap-3 disabled:opacity-50`, children: inside(choice), onClick: choice.act };

@@ -71,9 +71,9 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
 
   try {
     const { go, isLeaving, onNavigate, overlays, uncover } = await import("./go.ts");
-    let navigated = 0, downstream = 0;
+    let navigated = 0, downstream = 0, leaves = false;
     const stop = onNavigate(() => { navigated++; });
-    target.addEventListener("popstate", () => { downstream++; });
+    target.addEventListener("popstate", () => { downstream++; leaves = isLeaving(); });
 
     // 1. Safari fault 58: traverseTo resolves committed/finished without moving or sending popstate
     uncover(1);
@@ -127,7 +127,7 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
     target.dispatchEvent(new FakePopState("popstate", { state: history.state }));
     expect(navigated).toBe(7);
 
-    // 7. After a step somebody is led on where that still holds, and goes on from there to what they pressed meanwhile
+    // 7. After a step somebody is led on where that still holds, and goes on from there to what they pressed meanwhile. Whoever hears of the step before that is told that they are on their way
     mode = "slow";
     for (const [still, from] of [[true, "other"], [false, "pay"]] as const) {
       entries.push({ key: "k11", url: "http://pc/next/pane/pay/chat", state: { from: "/next/" } }, { key: "k12", url: "http://pc/next/pane/pay/chat", state: { from: "/next/", over: 1 } });
@@ -137,6 +137,7 @@ it("settles when traverseTo finishes without popstate and ignores a late popstat
       at -= 1;
       target.dispatchEvent(new FakePopState("popstate", { state: history.state }));
       expect(entries.slice(-2).map(({ url }) => new URL(url).pathname)).toEqual([`/next/pane/${from}/chat`, "/next/pane/third/chat"]);
+      expect([leaves, isLeaving()]).toEqual([true, false]);
     }
 
     // 8. A step that takes the browser longer than a second is waited for: what was pressed meanwhile comes after it, once
