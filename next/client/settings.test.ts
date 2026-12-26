@@ -67,6 +67,7 @@ Object.assign(globalThis, {
 const settingsMod = await import("./settings.ts");
 const syncMod = await import("./settings-sync.ts");
 const takenMod = await import("./taken.ts");
+const brought = await import("./own-themes.ts");
 const chatMod = await import("./chat/settings.ts");
 const termMod = await import("./terminal/settings.ts");
 const { startsWith } = await import("./starts.ts");
@@ -1083,4 +1084,94 @@ it("holds a choice about the limits until the page is closed where the browser s
     store.set("ovis:next-usage", JSON.stringify({ sort: "used" }));
     expect(choice()).toMatchObject({ count: "left", sort: "used" });
   } finally { localStorage.setItem = setItem; }
+});
+
+const seeds = (ground: string, text: string): Record<string, string> => Object.fromEntries("0123456789ABCDEF".split("").map((digit) => [`base0${digit}`, digit === "0" ? ground : digit < "8" && digit > "0" ? text : "#cc8855"]));
+const themeOf = async (name: string, ground = "#101418", text = "#e0e4e8") => {
+  const result = await brought.read(new File([JSON.stringify({ name, dark: seeds(ground, text) })], "theme.json"), {});
+  if ("error" in result) throw new Error(result.error);
+  return result.theme;
+};
+const told = (custom: Record<string, unknown>) => ({ customThemes: { dark: custom["dark"], light: custom["light"] } });
+
+it("brings a theme along to those another device brought meanwhile, and keeps it here as today's client does", async () => {
+  const mine = await themeOf("Mine"), theirs = await themeOf("Theirs", "#201010");
+  const pc = pcWith({ customThemes: { themes: [], dark: null, light: null } });
+  syncMod.loadPreferences(LIVE);
+  await Bun.sleep(20);
+  pc.revision = 2;
+  pc.settings = { customThemes: { themes: [theirs], dark: theirs.id, light: null } };
+  syncMod.editThemes(brought.bring(mine), LIVE);
+  await Bun.sleep(20);
+  // here at once, as far as this device knows them
+  expect(kept("ovis:custom-themes")).toEqual({ themes: [mine], dark: mine.id, light: null });
+  expect(kept("ovis:custom-theme-rows")).toMatchObject({ dark: { id: `custom:${mine.id}`, mode: "dark" } });
+  await Bun.sleep(700);
+  expect(pc.puts.map(({ expected_revision }) => expected_revision)).toEqual([1, 2]);
+  const both = { themes: [theirs, mine], dark: mine.id, light: null };
+  expect(pc.settings["customThemes"]).toEqual(both);
+  expect(kept("ovis:custom-themes")).toEqual(both);
+  expect([settingsMod.pending.size, syncMod.saveStateNow().failed]).toEqual([0, null]);
+});
+
+it("shows the themes the PC has where it did not take one, until somebody tries it again", async () => {
+  const mine = await themeOf("Mine"), before = await themeOf("Before", "#201010"), there = { themes: [before], dark: before.id, light: null };
+  let fails = true;
+  const pc = pcWith({ customThemes: there }, (method) => method === "PUT" && fails ? down() : null);
+  store.set("ovis:custom-themes", JSON.stringify(there));
+  syncMod.loadPreferences(LIVE);
+  await Bun.sleep(20);
+  syncMod.editThemes(brought.bring(mine), LIVE);
+  await Bun.sleep(20);
+  expect(kept("ovis:custom-themes")["dark"]).toBe(mine.id);
+  await Bun.sleep(700);
+  expect([syncMod.saveStateNow().failed, settingsMod.pending.size]).toEqual(["down", 0]);
+  expect(kept("ovis:custom-themes")).toEqual(there);
+  expect(syncMod.themesNow()).toEqual(there);
+  fails = false;
+  await syncMod.retrySave(LIVE);
+  await Bun.sleep(20);
+  expect(pc.settings["customThemes"]).toEqual({ themes: [before, mine], dark: mine.id, light: null });
+  expect(kept("ovis:custom-themes")["dark"]).toBe(mine.id);
+  expect(syncMod.saveStateNow().failed).toBeNull();
+});
+
+it("goes by the last that was chosen for a side, one of ours or a brought one, and takes a theme away everywhere", async () => {
+  const one = await themeOf("One"), other = await themeOf("Other", "#201010"), there = { themes: [one, other], dark: null, light: null };
+  const pc = pcWith({ customThemes: there });
+  syncMod.loadPreferences(LIVE);
+  await Bun.sleep(20);
+  const [first, second] = brought.ownThemes(there);
+  syncMod.editThemes(first!.choose("dark"), LIVE);
+  settingsMod.set("darkTheme", "amber", LIVE);
+  syncMod.editThemes(second!.choose("dark"), LIVE);
+  await Bun.sleep(720);
+  expect(pc.settings).toMatchObject({ darkTheme: "amber", customThemes: { ...there, dark: other.id } });
+  syncMod.editThemes(second!.away, LIVE);
+  await Bun.sleep(720);
+  expect(pc.settings["customThemes"]).toEqual({ themes: [one], dark: null, light: null });
+  expect(kept("ovis:custom-themes")).toEqual({ themes: [one], dark: null, light: null });
+  expect(store.has("ovis:custom-theme-rows")).toBe(false);
+});
+
+it("fetches a theme the PC tells of that this device has never had, once", async () => {
+  const theme = await themeOf("Brought"), custom = { themes: [theme], dark: theme.id, light: null }, pc = pcWith({ customThemes: custom });
+  takenMod.take(told(custom));
+  await Bun.sleep(30);
+  expect(kept("ovis:custom-themes")).toEqual(custom);
+  expect(kept("ovis:custom-theme-rows")).toMatchObject({ dark: { id: `custom:${theme.id}` } });
+  takenMod.take(told(custom));
+  await Bun.sleep(30);
+  expect(pc.gets).toBe(1);
+});
+
+it("says why a file brings no theme, and that there is no more room", async () => {
+  const read = async (text: string, themes: unknown = {}): Promise<unknown> => { const result = await brought.read(new File([text], "Night.yaml"), themes); return "error" in result ? [result.error, result.what] : result.theme.name; };
+  expect(await read("base00: '101418'\nbase05: 'e0e4e8'")).toBe("Night");
+  expect(await read("base00: 101418\nbase05: green")).toEqual(["bad-color", "base05"]);
+  expect(await read("{ name: 1 }")).toEqual(["not-json", undefined]);
+  expect(await read("hello")).toEqual(["not-a-theme", undefined]);
+  expect(await read("x".repeat(70_000))).toEqual(["too-large", undefined]);
+  const themes = await Promise.all(Array.from({ length: 12 }, (_, i) => themeOf(`Theme ${i}`)));
+  expect(await read("base00: '101418'\nbase05: 'e0e4e8'", { themes, dark: null, light: null })).toEqual(["full", 12]);
 });

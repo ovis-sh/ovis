@@ -14,6 +14,16 @@ function put(key: string, of: (kept: Kept) => Kept): void {
   if (Object.keys(others).length > 0) remember(key, JSON.stringify({ ...kept, ...others }));
 }
 
+let fetched = "";
+/** Fetches the themes of the PC where it goes by one that this device cannot draw: brought along on another one, or drawn here for its other side alone. */
+function fetchBrought(told: Kept): void {
+  const rows = fields(saved("ovis:custom-theme-rows")), missing = ["dark", "light"].filter((side) => typeof told[side] === "string" && fields(rows[side])["id"] !== `custom:${String(told[side])}`).map((side) => told[side]).join();
+  // once for each, whatever comes of it
+  if (missing === "" || missing === fetched || pending.has("customThemes")) return;
+  fetched = missing;
+  void import("./own-themes.ts").then(({ fetchThemes }) => fetchThemes()).catch((error: unknown) => { fetched = ""; console.warn(error); });
+}
+
 /**
  * What the PC of this page says was chosen holds, as in the old client, and is kept where that keeps it: the next page looks
  * so from its first frame, and this one at once but for the language.
@@ -21,7 +31,7 @@ function put(key: string, of: (kept: Kept) => Kept): void {
 export function take(told: Kept): void {
   // the old client has its themes beside its settings too, and goes by them first
   put("ovis:themes", (kept) => news(kept, told, Object.keys(kept)));
-  // of the themes somebody brought along, one that only the old client can still fetch and work out the colours of is left to it
+  // of the themes somebody brought along, one that this device does not have yet is fetched first
   if (!pending.has("customThemes")) put("ovis:custom-themes", (kept) => {
     const themes: unknown[] = Array.isArray(kept["themes"]) ? kept["themes"] : [];
     return Object.fromEntries(Object.entries(news(kept, fields(told["customThemes"]), ["dark", "light"])).filter(([mode, id]) => id === null ? kept[mode] : themes.some((theme) => fields(theme)["id"] === id)));
@@ -35,6 +45,7 @@ export function take(told: Kept): void {
   notifySettings();
   dispatchEvent(new Event(TOOK));
   void paint();
+  fetchBrought(fields(told["customThemes"]));
   // the page is still new to whoever opened it, and is loaded again once at most. Else the next one has the other language
   if (isOutdated() && performance.now() < 5_000 && !reloaded && navigator.userActivation?.hasBeenActive === false) location.reload();
 }
