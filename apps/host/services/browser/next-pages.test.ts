@@ -151,6 +151,18 @@ it("is done with what a person asks of a page only once its browser has taken it
   expect(over).toHaveLength(5);
 }));
 
+it("says what an agent asks the person to do in a page that it handed over, until it has that back", () => withTempDir("ovis-pages-", async (dir) => {
+  const { panels, controls, pages } = await pcOf(dir);
+  const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: SITE }), { key } = await controls.start(id, "w1:p1");
+  await controls.handOver(id, key, "Check it, then press Apply");
+  expect(pages.of("w1:p1")).toMatchObject({ held: true, page: { taken: true, driven: true, reason: "Check it, then press Apply" } });
+  await why(pages, { type: "give" });
+  expect(pages.of("w1:p1")!.page).toMatchObject({ taken: false, driven: true, reason: undefined });
+  // one that a person takes by themselves has none
+  await why(pages, { type: "take" });
+  expect(pages.of("w1:p1")!.page).toMatchObject({ taken: true, reason: undefined });
+}));
+
 it("says why it could not", () => withTempDir("ovis-pages-", async (dir) => {
   const { panels, pages } = await pcOf(dir), broken = await pcOf(join(dir, "broken"), () => Promise.reject(new Error("no Chrome found")));
   expect([

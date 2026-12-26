@@ -79,12 +79,15 @@ async function setup(dir: string, open: OpenPage, localSnapshot?: () => Promise<
   let machines = [pc(TWO_TABS)];
   let clock = 1_000;
   let keys = 0;
+  const asks: [string, boolean, string | undefined][] = [];
   const panels = new BrowserPanels({ stateDir: dir, machines: () => machines, now: () => clock, localSnapshot });
-  const controls = new BrowserControls({ panels, machines: () => machines, openPage: open, now: () => clock, newKey: () => `key-${++keys}-secret`, localSnapshot, cdp });
+  const controls: BrowserControls = new BrowserControls({ panels, machines: () => machines, openPage: open, now: () => clock, newKey: () => `key-${++keys}-secret`, localSnapshot, cdp, asks: (paneId, waiting) => { asks.push([paneId, waiting, controls.askedBy(paneId)?.reason]); } });
   const page = await panels.open({ machineId: "local", paneId: "w1:p1", url: "http://localhost:5173/" });
   await panels.open({ machineId: "local", paneId: "w1:p2", url: "http://localhost:5173/" });
   return {
     panels, controls, panelId: page.id,
+    /** what the PC was told of each pane's agent that began to wait, or did no more, and what that asked by then */
+    asks,
     /** null for one that is not read */
     roster: (panes: HerdrPane[] | null): void => { machines = [pc(panes)]; panels.observe(machines); controls.observe(); },
     tick: (ms: number): void => { clock += ms; },
@@ -556,6 +559,32 @@ describe("the agent hands the page over", () => {
     tick(1);
     await controls.handOver(panelId, key, "And this one");
     expect([controls.beside("w1:p1")!.id, controls.askedBy("w1:p1")!.reason]).toEqual([other, REASON]);
+  }));
+
+  it("the PC is told as it begins to wait and as that ends, however it does, and of nothing else that a person takes", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages(), { controls, panelId, asks, roster: shows } = await setup(dir, fake.open), told = () => asks.splice(0);
+    const over = async (key: string): Promise<void> => { await controls.handOver(panelId, key, REASON); expect(told()).toEqual([["w1:p1", true, REASON]]); };
+    const { key } = await controls.start(panelId, "w1:p1");
+    controls.take(panelId);
+    controls.handBack(panelId);
+    expect(told()).toEqual([]);
+    await over(key);
+    // what they do there is no end of it
+    controls.take(panelId);
+    await controls.input(panelId, { kind: "press", key: "Enter" });
+    expect(told()).toEqual([]);
+    controls.handBack(panelId);
+    controls.handBack(panelId);
+    expect(told()).toEqual([["w1:p1", false, undefined]]);
+    // it went to another place meanwhile
+    await over(key);
+    shows([{ ...TWO_TABS[0]!, pane_id: "w2:p7" }, ...TWO_TABS.slice(1)]);
+    fake.opened[0]!.crash();
+    expect(told()).toEqual([["w2:p7", false, undefined]]);
+    shows(TWO_TABS);
+    await over((await controls.start(panelId, "w1:p1")).key);
+    controls.close(panelId);
+    expect(told()).toEqual([["w1:p1", false, undefined]]);
   }));
 
   it("nobody waits for it any more once that agent or its panel is gone, though the person has it still", () => withTempDir("ovis-control-", async (dir) => {

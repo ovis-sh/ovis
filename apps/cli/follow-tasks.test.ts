@@ -66,15 +66,15 @@ function world() {
     wake();
   });
   /** Who has a page: null once nobody controls it. A panel that is closed is not in it. */
-  const pages = new Map<string, { holder: ControlHolder | null; seq: number }>();
-  const page = (id: string, holder: ControlHolder | "closed" | null) => {
-    if (holder === "closed") pages.delete(id); else pages.set(id, { holder, seq: (pages.get(id)?.seq ?? 0) + 1 });
+  const pages = new Map<string, { holder: ControlHolder | null; seq: number; last?: { kind: string; reason?: string; at: number } }>();
+  const page = (id: string, holder: ControlHolder | "closed" | null, last?: { kind: string; reason?: string; at: number }) => {
+    if (holder === "closed") pages.delete(id); else pages.set(id, { holder, seq: (pages.get(id)?.seq ?? 0) + 1, ...last && { last } });
     for (const wake of [...wakes]) wake();
   };
   const controlState = async (id: string, { after, signal }: { after?: number; signal: AbortSignal }) => {
     await answers(signal);
     state.looks++;
-    const now = () => { reach(); const { holder, seq } = pages.get(id) ?? (() => { throw new OvisError({ kind: "not_found", code: "browser_panel_closed", message: "closed" }); })(); return { seq, control: holder && { holder }, frame: null }; };
+    const now = () => { reach(); const { holder, seq, last } = pages.get(id) ?? (() => { throw new OvisError({ kind: "not_found", code: "browser_panel_closed", message: "closed" }); })(); return { seq, control: holder && { holder, agent: { pane_id: "w1:p2" }, last_action: last ?? null }, frame: null }; };
     if (now().seq > (after ?? 0)) return now();
     await new Promise<void>((resolve) => {
       const over = () => { wakes.delete(wake); resolve(); }, wake = () => { if (!state.up || pages.get(id)?.seq !== after) over(); };
@@ -84,7 +84,7 @@ function world() {
     return now();
   };
   const client = {
-    browser: { controlState },
+    browser: { controlState, list: async () => { reach(); return [...pages.keys()].map((id) => ({ id, owners: [{ pane_id: "w1:p2" }] })); } },
     tasks: { list: async ({ signal }: { signal?: AbortSignal } = {}) => { await answers(signal); state.lists++; return [...tasks.values()]; }, wait },
     sessions: {
       list: async ({ signal }: { signal?: AbortSignal } = {}) => { await answers(signal); if (!state.roster) throw away(); return [...panes].map(([paneId, pane]) => ({ paneId, ...pane })); },
@@ -209,6 +209,24 @@ describe("ovis sdk follow", () => {
     const other = world();
     other.put(A, { waiting: true, to: "unreadable" });
     expect((await other.follow(A)).out).toContain("Ovis cannot read it: look at its tab.");
+  });
+
+  it("says what a worker asks its person to do in a page that it handed over, at once and once, and what it asks on its screen as well", async () => {
+    const { put, at, follow, state, cards, page } = world();
+    put(A, {});
+    // a page that the person took by themselves is no word of the worker's
+    page("bp_theirs00", "person", { kind: "take-over", at: 1 });
+    at(1_000, () => { page(PAGE, "person", { kind: "hand-over", reason: "Sign in,\u001b please", at: 1_000 }); put(A, { waiting: true }); });
+    const first = await follow(A);
+    expect(first.out).toContain("waits for its person in a web page that it handed over to them:\n  | Sign in,  please\nNext: only they can use that page. Go on with the rest.");
+    expect(state.clock).toBeLessThan(5_000);
+    expect((await follow(first.next, { timeoutMs: 60_000 })).out).toContain("Nothing new");
+    at(state.clock + 60_000, () => { cards.set("w1:p2", { id: "c1", question: "Run npm test?", options: ["Yes"] }); });
+    const second = await follow(first.next);
+    expect(second.out).toContain("asks its person something:\n  | Run npm test?");
+    at(state.clock + 20_000, () => { cards.clear(); page(PAGE, "agent", { kind: "hand-back", at: 2_000 }); put(A, { waiting: false }); });
+    at(state.clock + 90_000, () => { put(A, report("done")); });
+    expect((await follow(second.next)).out).toContain("reported");
   });
 
   it("says what a tab asks before its task is sent, and that nobody starts it again", async () => {

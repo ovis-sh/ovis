@@ -19,6 +19,8 @@ it("looks at every agent in a tab as it is now, and names what weighs most", asy
   expect(await close([pane("a", "idle"), pane("b", "blocked"), pane("c", "working")])).toBe("works");
   expect(await close([pane("a", "unknown"), pane("b", "blocked")])).toBe("asks");
   expect(await close([pane("a", "working", { background: true })])).toBe("goes_on");
+  // it waits for a page that a person has, with its turn over
+  expect(await close([pane("a", "done", { handed: { at: 1, reason: "Sign in" } })])).toBe("asks");
   expect(await close([pane("a", "idle")], true)).toBe("unknown");
   // it was told something while its record was read
   const busy = [pane("a", "idle")];
