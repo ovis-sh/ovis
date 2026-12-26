@@ -47,7 +47,7 @@ export async function keep(folder: string, name: string, body: ReadableStream<Ui
 
 const MOST_NAME = 160;
 /** A name as somebody has it, as far as each system takes one: without what leads elsewhere or means something to Windows, and a long one without the end of what stands before its kind. */
-function nameFor(name: string): string {
+export function nameFor(name: string): string {
   const [all, before = "", kind = ""] = /^(.*?)(\.[^.]{1,20})?$/su.exec(name.normalize("NFC").replace(/[\p{Cc}<>:"/\\|?*]+/gu, "_").replace(/[. ]+$/, ""))!;
   // a letter that is cut through is none
   const short = Buffer.byteLength(before) > MOST_NAME ? Buffer.from(before).subarray(0, MOST_NAME).toString().replace(/\uFFFD+$/, "") : before;

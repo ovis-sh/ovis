@@ -32,6 +32,7 @@ import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { CONTROL_VIEWPORT, type ControlFrame, type PageDialog, type PageFile } from "../../../../packages/protocol/browser-control.ts";
 import { DialogOpen, dialogOf, Dialogs } from "./page-dialogs.ts";
+import { Downloads, downloadsFolder, type PageNote, type Saves } from "./page-downloads.ts";
 import { openField, type OpenField } from "./page-fields.ts";
 import { PageFiles } from "./page-files.ts";
 import { Frames } from "./page-frames.ts";
@@ -116,6 +117,9 @@ export interface ControlledPage extends PageWindow {
   dialog(): PageDialog | undefined;
   /** answers it, and says whether it was open still */
   answer(dialog: string, accept: boolean, text?: string): Promise<boolean>;
+  /** the last thing that one of them did and no picture shows, until somebody `reads` it */
+  note(): PageNote | undefined;
+  reads(note: string): void;
   /** gives the one in front the size of what shows it, or with null its own again; over as `input` is */
   view(view: PageView | null): Promise<void>;
 }
@@ -123,7 +127,7 @@ export interface ControlledPage extends PageWindow {
 export interface PageEvents {
   /** each frame the browser draws of the one in front, and the address that this had then, or null where it has drawn none yet, as its page takes long to come */
   readonly onFrame: (frame: ControlFrame | null, at?: string) => void;
-  /** its address, its title or its way changed, another one stands in front, a dialog has opened or closed, or a field asks for a file or does no more */
+  /** its address, its title or its way changed, another one stands in front, a dialog has opened or closed, a field asks for a file or does no more, or there is another note */
   readonly onChange?: (() => void) | undefined;
   /** the page opened a window */
   readonly onWindow?: ((window: PageWindow) => void) | undefined;
@@ -375,8 +379,8 @@ function refuse(pipe: Pipe, { targetId, sessionId }: Came): void {
   void pipe.call("Target.closeTarget", { targetId }).catch(() => undefined);
 }
 
-/** The page of a control as the browser's own windows are given to it. */
-interface Tab {
+/** The page of a control as the browser's own windows are given to it, and what it saves. */
+interface Tab extends Saves {
   /** the page, and each window that it ever had */
   readonly known: ReadonlySet<string>;
   /** when it asked last for a window that names no opener, as a link does that is pressed with Ctrl or the middle button */
@@ -405,6 +409,7 @@ interface Running {
   /** the spots beside its own screen where a page's is, or null where it has none for them */
   readonly spots: Set<number> | null;
   readonly tabs: Set<Tab>;
+  readonly downloads: Downloads;
   /** makes a page */
   make(params: Record<string, unknown>): Promise<Came>;
   /** asks it to close, and kills it if it has not within CLOSE_WAIT_MS */
@@ -454,7 +459,8 @@ function surroundings(): NodeJS.ProcessEnv {
   return process.platform !== "linux" || /utf-?8/i.test(LC_ALL || LC_CTYPE || LANG || "") ? process.env : { ...process.env, LC_ALL: "", LC_CTYPE: "C.UTF-8" };
 }
 
-async function startBrowser(profile: string): Promise<Running> {
+/** The browser on that profile. Its pages save into the folder `saves`, and `holds` keeps it for as long as one is under way there. */
+async function startBrowser(profile: string, saves: string, holds: () => () => void): Promise<Running> {
   const chrome = findChrome();
   if (chrome === null) throw new Error("no Chrome, Chromium, Edge or Brave found (set OVIS_CHROME_PATH)");
   // the profile holds the agent's sign-ins: this user's alone, a folder made by an earlier release or by hand included
@@ -492,7 +498,7 @@ async function startBrowser(profile: string): Promise<Running> {
   const pipe = new Pipe(output as Writable, input as Readable);
   const exits = new Set<() => void>();
   let spots: Set<number> | null = new Set();
-  const tabs = new Set<Tab>();
+  const tabs = new Set<Tab>(), downloads = new Downloads(pipe, saves, holds);
   /** the pages that came and nobody has yet, and those that are being made here: only the answer to that says which they are */
   const came = new Map<string, Came>(), making = new Set<Promise<Came>>();
   const make = (params: Record<string, unknown>): Promise<Came> => {
@@ -517,6 +523,7 @@ async function startBrowser(profile: string): Promise<Running> {
   void gone.then(() => {
     ended = true;
     pipe.end(new Error("the browser ended"));
+    downloads.drops();
     if (child.pid !== undefined) clearLock(profile, child.pid);
     if (!closing) for (const exit of [...exits]) exit();
   });
@@ -557,6 +564,8 @@ async function startBrowser(profile: string): Promise<Running> {
       else void Promise.allSettled([...making]).then(() => comes(page));
     });
     await pipe.call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }] });
+    pipe.on("Browser.downloadWillBegin", (params) => downloads.begins(params, [...tabs].find(({ known }) => known.has(params["frameId"] as string))));
+    await downloads.takes().catch(() => undefined);
     // a headless shell leaves an agent's picture of a page unanswered that is on another screen than its first
     if (String((await pipe.call("Browser.getVersion"))["product"]).startsWith("Headless")) spots = null;
   } catch (error) {
@@ -564,7 +573,7 @@ async function startBrowser(profile: string): Promise<Running> {
     await gone;
     throw error;
   }
-  return { pipe, gone, exits, spots, tabs, make, close };
+  return { pipe, gone, exits, spots, tabs, downloads, make, close };
 }
 
 /** What the windows of a page have in common: the screen that they are on, how sharp it is now, whether it can be sharper than one dot to a pixel (from Chrome 147 on), and their dialogs. */
@@ -589,11 +598,15 @@ interface Driven extends PageWindow {
 interface Hears extends Pick<PageEvents, "onFrame" | "onChange"> {
   /** it asks for a window that will name no opener */
   readonly onAsk: () => void;
+  /** it, or a frame in it, begins to save a file, by Chrome's `Page.downloadWillBegin` */
+  readonly onDownload: (params: Record<string, unknown>) => void;
+  /** somebody does something there: a press, a key, another address */
+  readonly onAct: () => void;
   readonly onClose: () => void;
 }
 
 /** Lets a page that came run, in front and in the size `first`, and does there what is asked. It tells what it looks like and where it is for as long as it stands in front. */
-function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first: PageView, mac: boolean, { onFrame, onChange, onAsk, onClose }: Hears): Driven {
+function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first: PageView, mac: boolean, { onFrame, onChange, onAsk, onDownload, onAct, onClose }: Hears): Driven {
   const { dialogs } = common;
   const files = new PageFiles(pipe, targetId, (params, on) => does("DOM.setFileInputFiles", params, CALL_WAIT_MS, on), () => changed()), frames = new Frames(pipe, targetId, sessionId, (on) => files.hears(on));
   const offs: (() => void)[] = [() => frames.ends(), () => files.ends()];

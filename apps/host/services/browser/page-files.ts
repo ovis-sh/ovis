@@ -96,9 +96,11 @@ export class PageFiles {
     if (asking?.objectId) void this.chrome.call("Runtime.callFunctionOn", { objectId: asking.objectId, functionDeclaration: noFileScript }, asking.sessionId).catch(() => undefined);
   }
 
-  /** Input goes to the page. */
-  passes(method: string, { type }: Record<string, unknown>): void {
-    if (this.asking && method.startsWith("Input.") && !GOES_ON.test(String(type))) this.cancel();
+  /** Input goes to the page. Whether that begins something there. */
+  passes(method: string, { type }: Record<string, unknown>): boolean {
+    const begins = method.startsWith("Input.") && !GOES_ON.test(String(type));
+    if (begins && this.asking) this.cancel();
+    return begins;
   }
 
   /**
