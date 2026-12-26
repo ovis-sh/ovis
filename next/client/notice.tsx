@@ -10,7 +10,7 @@ import type { PcView } from "./pc.ts";
 import { pcOf, shownOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { saved } from "./settings.ts";
-import { APP, ended, fetch, HOME, joins, leaveFor, PAGE, SERVED, today, troubled, visitAt } from "./way.ts";
+import { APP, devicesAt, ended, fetch, HOME, joins, leaveFor, PAGE, SERVED, today, troubled, visitAt } from "./way.ts";
 import { clock, language, t } from "./words.ts";
 
 const WORDS = {
@@ -169,7 +169,8 @@ export function Notice({ pc, pcs, newHere }: { pc: PcView; pcs: readonly PcView[
   const close = (line: Line): void => { setAway((put) => [...put, line.name]); putDown(line); };
   // the line stays until one is back: another one in its place would take the link along before the browser follows it
   const settings = (words: string, page: string, line?: Omit<Line, "text">, section?: string): ReactNode => {
-    const { href, onClick } = settingsLink(live, page, section);
+    // the page of the devices is one of these screens
+    const { href, onClick } = page === "environments" && !section && SERVED ? { href: devicesAt(), onClick: () => {} } : settingsLink(live, page, section);
     return <a className={LINK} href={href} onClick={(event) => { if (line) putDown(line); onClick(event); }}>{words}</a>;
   };
   // where another page looks after the alerts, that is where they are turned on
