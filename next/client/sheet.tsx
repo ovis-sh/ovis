@@ -98,7 +98,7 @@ export function Side({ label, open, under, width, onClose, onGone, children }: {
       <Dialog.Portal keepMounted>
         <Dialog.Backdrop ref={shade} className={`fixed inset-0 ${UNDER} touch-none bg-scrim transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${moves}`} />
         {/* opened by the key of the search, it has its field already */}
-        <Dialog.Popup ref={list} initialFocus={!under && (() => document.querySelector<HTMLElement>(".list input[data-sought]") ?? document.querySelector<HTMLElement>(".list") ?? true)} className={`fixed bottom-0 left-0 ${UNDER} ${width} touch-pan-y shadow-drawer outline-none transition-transform [transform:translateX(0)] data-starting-style:[transform:translateX(-100%)] data-ending-style:[transform:translateX(-100%)] ${moves}`}>
+        <Dialog.Popup ref={list} inert={under} initialFocus={!under && (() => document.querySelector<HTMLElement>(".list input[data-sought]") ?? document.querySelector<HTMLElement>(".list") ?? true)} className={`fixed bottom-0 left-0 ${UNDER} ${width} touch-pan-y shadow-drawer outline-none transition-transform [transform:translateX(0)] data-starting-style:[transform:translateX(-100%)] data-ending-style:[transform:translateX(-100%)] ${moves}`}>
           <Dialog.Title className="sr-only">{label}</Dialog.Title>
           <Rests.Provider value={rests.current.away}>{rests.current.shown}</Rests.Provider>
         </Dialog.Popup>

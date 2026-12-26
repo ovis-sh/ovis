@@ -249,4 +249,72 @@ export const NEW_WAYS: Ways = {
     await open("/next/new");
     await see(page.getByText(/It may have started all the same/));
   } },
+
+  "whoever leaves new work before the PC answers is told of it when they come back, until it does": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    const popup = page.getByRole("dialog").filter({ has: page.getByRole("heading", { level: 1 }) }), warned = popup.getByText(/It may have started all the same/), start = popup.getByRole("button", { name: "Start", exact: true }), first = field(page, "First message (optional)");
+    const opens = async (): Promise<void> => { await page.keyboard.press("Control+Shift+O"); await see(popup); await see(start); };
+    /** Presses `button`, and is out again with Back while the PC takes its time. */
+    const leaves = async (button: Locator): Promise<void> => {
+      pc.delayMs = 3_000;
+      pc.came.length = 0;
+      await button.click();
+      await until(() => pc.came.includes("/v1/layout"));
+      pc.delayMs = 0;
+      await page.goBack();
+      await gone(popup);
+    };
+    await see(page.locator("[role=log]"));
+    // it goes once the PC says that it is there
+    await opens();
+    await leaves(start);
+    await opens();
+    await see(warned);
+    await gone(warned);
+    equal(pc.layouts.length, 1);
+    // one that nobody answered for is tried again: also meanwhile
+    pc.loseNext = 1;
+    await start.click();
+    await see(popup.getByRole("button", { name: "Start all the same" }));
+    await leaves(popup.getByRole("button", { name: "Start all the same" }));
+    await opens();
+    await see(warned);
+    await gone(warned);
+    // what was thrown away does not come back with a late refusal
+    const [claude, ...others] = pc.agents;
+    pc.agents = [{ ...claude!, first: true }, ...others];
+    await page.reload();
+    await picks(page, "Claude Code");
+    await first.fill("Fix the login");
+    pc.refuses = "No";
+    await leaves(start);
+    await opens();
+    await see(warned);
+    await popup.getByRole("button", { name: "Cancel", exact: true }).click();
+    await gone(popup);
+    await opens();
+    await see(warned);
+    await gone(warned);
+    await page.reload();
+    await see(first);
+    equal(await first.inputValue(), "");
+  } },
+
+  "the keyboard does not get into the list of a phone while new work still loads over it": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    const bring = pc.hold(/\/new-.*\.js$/);
+    await open("/next/");
+    const list = page.locator(".list"), link = page.getByRole("link", { name: "New work · 쓰래드리퍼" });
+    await see(link);
+    await tap(link);
+    await until(() => page.evaluate<boolean>("document.activeElement?.getAttribute('aria-label') === 'New work'"));
+    for (const key of ["Shift+Tab", "Shift+Tab", "Tab", "Tab"]) { await page.keyboard.press(key); ok(!await active(list), key); }
+    bring();
+    await see(agent(page));
+    // and it is to be used again once that has gone
+    await page.goBack();
+    await gone(agent(page));
+    await tap(link);
+    await see(agent(page));
+  } },
 };
