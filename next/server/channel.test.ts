@@ -1,5 +1,5 @@
 import { afterEach, expect, it, setSystemTime } from "bun:test";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Channel, type Place } from "./channel.ts";
 import { collieFolder, runtimeFor, runtimeOf, until } from "./collie.fixture.ts";
@@ -16,10 +16,11 @@ const told = (line: any): string => line.request?.subtype ?? line.response?.requ
 
 runs("sends each line whole and one after the other: one that has begun first, then Stop, an answer and the messages", async () => {
   const program = there(), channel = channelIn(program), long = "long. ".repeat(40_000);
-  program.says(init, program.asks("ask", "Bash", { command: "ls" }));
-  await until(() => channel.asks.length === 1);
+  program.says(init);
   const first = channel.say(long);
   await Bun.sleep(60);
+  program.says(program.asks("ask", "Bash", { command: "ls" }));
+  await until(() => channel.asks.length === 1);
   const second = channel.say("second"), answer = channel.answer(channel.asks[0]!, { behavior: "allow" }), stop = channel.stop();
   expect((await program.hears(4)).map(told)).toEqual(["long. ", "interrupt", "ask", "second"]);
   expect(await Promise.all([first, answer, second])).toEqual(["all", "all", "all"]);
@@ -109,7 +110,6 @@ runs("takes away what the program said once it was read and is long, though not 
   expect(program.said().length).toBeGreaterThan(1_100_000);
   program.says(over);
   await until(() => program.said() === "");
-  expect(readFileSync(join(program.folder, "answered"), "utf8")).toBe("");
   // and hears what comes after that
   program.says({ ...init, session_id: "two" });
   await until(() => channel.session === "two" && channel.status === "working");
@@ -154,4 +154,26 @@ runs("closes to it where keys and passwords lie and all that is Ovis's, and work
   expect(permissions.ask.filter((rule) => rule.startsWith("Read"))).toEqual([]);
   for (const place of ["~/.ssh/**", "~/.aws/**", "~/.claude*/**", "~/.codex*/**", "//**/.env", "//**/.env.*", "//**/*.key", "//**/devices.json", "//proc/**", `/${ovis}/**`, `/${program.folder}/**`]) expect(permissions.deny).toContain(`Read(${place})`);
   expect(channel.home.startsWith(`${ovis}/`)).toBe(false);
+});
+
+runs("lets no message past a question that came up while it waited, and nothing at all once whoever wants it may not any more", async () => {
+  const program = there(), channel = channelIn(program), ends = new AbortController(), first = channel.say("long. ".repeat(40_000));
+  await Bun.sleep(60);
+  const second = channel.say("second"), third = channel.say("third", ends.signal);
+  await Bun.sleep(60);
+  ends.abort();
+  program.says(init, program.asks("ask", "Bash", {}));
+  expect((await program.hears(1)).map(told)).toEqual(["long. "]);
+  expect(await Promise.all([first, second, third])).toEqual(["all", "question", "none"]);
+  expect(await channel.stop(ends.signal).catch(() => "nothing")).toBe("nothing");
+  expect(channel.status).toBe("blocked");
+});
+
+runs("says that an answer went also where it cannot be written down", async () => {
+  const program = there(), channel = channelIn(program);
+  program.says(init, program.asks("ask", "Bash", {}));
+  await until(() => channel.asks.length === 1);
+  chmodSync(program.folder, 0o500);
+  try { expect(await channel.answer(channel.asks[0]!, { behavior: "allow" })).toBe("all"); } finally { chmodSync(program.folder, 0o700); }
+  expect(channel.asks).toEqual([]);
 });

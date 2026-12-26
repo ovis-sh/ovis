@@ -115,8 +115,8 @@ class CollieChats extends Chats {
 export class CollieQuestions extends Questions {
   readonly #channel: Channel;
   readonly #runtime: Runtime;
-  /** What was answered of a request that asks several things, each by its words. */
-  #given: { id: string; answers: Record<string, string> } | undefined;
+  /** The request whose answer is on its way: one of two that come at once is the answer, whatever the other says. */
+  #under: string | undefined;
 
   constructor(runtime: Runtime, chats: Chats, channel: Channel) { super(runtime, chats); this.#channel = channel; this.#runtime = runtime; }
 
@@ -136,27 +136,33 @@ export class CollieQuestions extends Questions {
       ...is, id: `${COLLIE}:${id}`, text: `Allow ${tool}?`, tool, ...aboutOf(ask), many: false, write: false,
       options: [{ id: "yes", label: "Yes", detail: null }, { id: "no", label: "No", detail: null }],
     } };
-    const at = Math.min(Object.keys(this.#given?.id === id ? this.#given.answers : {}).length, all.length - 1), { question: text, options, multiSelect } = all[at]!;
+    const at = Math.min(Object.keys(this.#channel.given(id)).length, all.length - 1), { question: text, options, multiSelect } = all[at]!;
     return { ask, key: text, last: at === all.length - 1, question: {
       ...is, id: `${COLLIE}:${id}:${at}`, text, about: null, prose: true, many: multiSelect === true, write: true, ...all.length > 1 && { place: `${at + 1}/${all.length}` },
       options: options.map(({ label, description }, i) => ({ id: `${i + 1}`, label, detail: description ?? null })),
     } };
   }
 
-  async answer({ question: id, options, text }: Answer): Promise<Result> {
+  async answer({ question: id, options, text }: Answer, access?: AbortSignal): Promise<Result> {
     const now = this.asked();
     if (now?.question.id !== id) return { result: "gone", now: now?.question ?? null };
+    if (now.ask.id === this.#under) return { result: "gone", now: null };
+    access?.throwIfAborted();
     const { ask, key, last, question } = now, chosen = question.options.filter((option) => options.includes(option.id)), words = [...chosen.map(({ label }) => label), ...text?.trim() ? [text.trim()] : []];
     if (key === undefined) {
       const [one] = chosen;
       if (!one) return { result: "refused", why: "failed" };
-      return became(await this.#channel.answer(ask, one.id === "yes" ? { behavior: "allow", updatedInput: ask.input } : { behavior: "deny", message: NO }));
+      return this.#hand(ask, one.id === "yes" ? { behavior: "allow", updatedInput: ask.input } : { behavior: "deny", message: NO }, access);
     }
     if (words.length === 0) return { result: "refused", why: "failed" };
-    const answers = { ...this.#given?.id === ask.id && this.#given.answers, [key]: words.join(", ") };
-    if (last) return became(await this.#channel.answer(ask, { behavior: "allow", updatedInput: { ...ask.input, answers } }));
-    this.#given = { id: ask.id, answers };
+    const answers = { ...this.#channel.given(ask.id), [key]: words.join(", ") };
+    if (last) return this.#hand(ask, { behavior: "allow", updatedInput: { ...ask.input, answers } }, access);
+    this.#channel.give(ask.id, answers);
     return { result: "delivered" };
+  }
+  async #hand(ask: Ask, response: object, access: AbortSignal | undefined): Promise<Result> {
+    this.#under = ask.id;
+    try { return became(await this.#channel.answer(ask, response, access)); } finally { this.#under = undefined; }
   }
 }
 
@@ -184,7 +190,7 @@ class CollieTalk extends Talk {
 
   override async views(pane: string): ReturnType<Talk["views"]> { return pane === COLLIE ? { view: false } : super.views(pane); }
   override answer(pane: string, given: Answer, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
-    return pane === COLLIE ? this.#once(given.request, () => this.cards.answer(given), begins) : super.answer(pane, given, access, begins);
+    return pane === COLLIE ? this.#once(given.request, () => this.cards.answer(given, access), begins) : super.answer(pane, given, access, begins);
   }
   override message(pane: string, given: Message, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
     return pane === COLLIE ? this.#once(given.request, () => this.#say(given, access), begins) : super.message(pane, given, access, begins);
@@ -193,7 +199,7 @@ class CollieTalk extends Talk {
     return pane !== COLLIE ? super.goOn(pane, given) : this.channel.status === "working" ? Promise.resolve({ result: "refused", why: "working" }) : this.#say(given);
   }
   override stop(pane: string, given: Stop, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
-    return pane === COLLIE ? this.#once(given.request, async () => became(await this.channel.stop()), begins) : super.stop(pane, given, access, begins);
+    return pane === COLLIE ? this.#once(given.request, async () => became(await this.channel.stop(access)), begins) : super.stop(pane, given, access, begins);
   }
   // nothing of the sort is offered of an agent that says nothing of its models and its queue
   override model(...[pane, to, ...how]: Parameters<Talk["model"]>): Promise<Receipt> {
@@ -212,6 +218,6 @@ class CollieTalk extends Talk {
     if (conversation != null && chat?.conversation !== conversation) return { result: "refused", why: "conversation" };
     this.#writes(COLLIE);
     const went = await this.channel.say(said, access);
-    return went === "not_installed" || went === "signed_out" ? { result: "refused", why: went } : became(went === "failed" ? "none" : went);
+    return went === "not_installed" || went === "signed_out" || went === "question" ? { result: "refused", why: went } : became(went === "failed" ? "none" : went);
   }
 }

@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync, truncateSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync, truncateSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import * as z from "zod/mini";
 import type { Written } from "../agents/agent.ts";
@@ -53,7 +53,7 @@ const CLAUDE = "@AGENTS.md\n\n@MEMORY.md\n";
 
 /** Why nothing was begun: its program is not on this PC, or nobody is signed in with it. */
 export type Missing = "not_installed" | "signed_out";
-/** What became of a line that was to go in: all of it, nothing, or its beginning, which the rest follows as soon as there is room. */
+/** What became of a line that was to go in: all of it, nothing, or its beginning, which the rest follows as soon as there is room. A message does not go past a question. */
 export type Went = "all" | "none" | "part";
 /** It asks whether it may use this tool; or, with its own tool for that, what the person thinks. */
 export interface Ask { id: string; use: string | undefined; tool: string; input: Record<string, unknown>; description: string | undefined; asked: number }
@@ -67,9 +67,13 @@ const Said = z.object({
 });
 const Results = z.array(z.object({ tool_use_id: z.optional(z.string()) }));
 /** What an Ovis that starts anew has to know beside what was said. `cut`: a line may have gone in by half, and nobody has the rest of it. */
-const Kept = z.object({ session: z.optional(z.string()), record: z.optional(z.string()), cut: z.optional(z.boolean()) });
+const Kept = z.object({
+  session: z.optional(z.string()), record: z.optional(z.string()), cut: z.optional(z.boolean()),
+  /** The requests that were answered, and what was said so far to one that asks several things. */
+  answered: z.optional(z.array(z.string())), given: z.optional(z.object({ id: z.string(), answers: z.record(z.string(), z.string()) })),
+});
 
-interface Due { bytes: Buffer; at: number; rank: number; until: number; late?: true; over: (went: Went) => void }
+interface Due { bytes: Buffer; at: number; rank: number; until: number; access: AbortSignal | undefined; late?: true; over: (went: Went | "question") => void }
 
 const read = (path: string): string => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
 const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
@@ -84,7 +88,7 @@ export interface Place { folder: string; home: string; closed: readonly string[]
 export class Channel {
   readonly home: string;
   readonly #folder: string; readonly #closed: readonly string[];
-  readonly #in: string; readonly #out: string; readonly #start: string; readonly #kept: string; readonly #answered: string;
+  readonly #in: string; readonly #out: string; readonly #start: string; readonly #kept: string;
   #known: z.infer<typeof Kept> = {};
   asks: readonly Ask[] = [];
   /** The words it writes now, or wrote last. */
@@ -111,7 +115,7 @@ export class Channel {
     const real = this.#folder = realpathSync(folder);
     this.home = realpathSync(home);
     this.#closed = [...new Set([folder, ...closed].flatMap((path) => { try { return [path, realpathSync(path)]; } catch { return [path]; } }))];
-    [this.#in, this.#out, this.#start, this.#kept, this.#answered] = ["in", "out", "start", "session.json", "answered"].map((name) => join(real, name)) as [string, string, string, string, string];
+    [this.#in, this.#out, this.#start, this.#kept] = ["in", "out", "start", "session.json"].map((name) => join(real, name)) as [string, string, string, string];
     try { this.#known = Kept.parse(JSON.parse(read(this.#kept))); } catch { /* nobody has said anything to it yet */ }
     this.#isBroken = this.#known.cut === true;
     this.#read();
@@ -139,35 +143,39 @@ export class Channel {
   }
 
   /** Says it, and starts the program first where none runs. */
-  async say(text: string, access?: AbortSignal): Promise<Went | Missing | "failed"> {
+  async say(text: string, access?: AbortSignal): Promise<Went | Missing | "question" | "failed"> {
     const stops = this.#stops, why = await (this.#begins ??= this.#begin(access).finally(() => { this.#begins = undefined; }));
     if (why) return why;
     access?.throwIfAborted();
     // somebody took it back while the program was starting
     if (this.#stops !== stops) return "none";
-    const went = await this.#put({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null }, 2);
+    const went = await this.#put({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null }, 2, access);
     if (went === "all") { this.#works = true; this.#tell("state"); this.#wake(); }
     return went;
   }
 
-  async answer({ id }: Ask, response: object): Promise<Went> {
-    const went = await this.#put({ type: "control_response", response: { subtype: "success", request_id: id, response } }, 1);
+  async answer({ id }: Ask, response: object, access?: AbortSignal): Promise<Went> {
+    const went = await this.#put({ type: "control_response", response: { subtype: "success", request_id: id, response } }, 1, access) as Went;
     if (went === "none") return went;
     // what it says next may be long in coming, and an Ovis that starts before that would ask it again
-    appendFileSync(this.#answered, `${id}\n`, { mode: 0o600 });
+    this.#keep({ answered: [...this.#known.answered ?? [], id], given: undefined });
     this.#drop((ask) => ask.id === id);
     return went;
   }
+  /** What was said so far to the request `id`, which asks several things, each by its words. */
+  given(id: string): Record<string, string> { return this.#known.given?.id === id ? this.#known.given.answers : {}; }
+  give(id: string, answers: Record<string, string>): void { this.#keep({ given: { id, answers } }); }
 
   /**
    * Ends its turn. A program that does not hear of it, or goes on all the same, is ended itself: the next message starts it anew,
    * in the same conversation. "part" where that could not be done either.
    */
-  async stop(): Promise<Went> {
+  async stop(access?: AbortSignal): Promise<Went> {
+    access?.throwIfAborted();
     if (this.#starts) this.#stops += 1;
     if (!this.#works && this.asks.length === 0) return "all";
     const turn = this.#turns, end = Date.now() + STOP_MS;
-    void this.#put({ type: "control_request", request_id: crypto.randomUUID(), request: { subtype: "interrupt" } }, 0);
+    void this.#put({ type: "control_request", request_id: crypto.randomUUID(), request: { subtype: "interrupt" } }, 0, access);
     this.#wake();
     while (this.#turns === turn && Date.now() < end) await Bun.sleep(WORKS_MS);
     if (this.#turns !== turn) return "all";
@@ -184,10 +192,10 @@ export class Channel {
 
   close(): void { this.#over = true; this.#wake(); }
 
-  /** One line after the other, each whole, those of a lower rank first; a line that has begun goes on before any other. */
-  #put(line: object, rank: number): Promise<Went> {
-    const { promise, resolve } = Promise.withResolvers<Went>(), before = this.#due.findIndex((due) => due.at === 0 && due.rank > rank);
-    this.#due.splice(before < 0 ? this.#due.length : before, 0, { bytes: Buffer.from(`${JSON.stringify(line)}\n`), at: 0, rank, until: Date.now() + ROOM_MS, over: resolve });
+  /** One line after the other, each whole, those of a lower rank first; a line that has begun goes on before any other. None begins once `access` has ended. */
+  #put(line: object, rank: number, access?: AbortSignal): Promise<Went | "question"> {
+    const { promise, resolve } = Promise.withResolvers<Went | "question">(), before = this.#due.findIndex((due) => due.at === 0 && due.rank > rank);
+    this.#due.splice(before < 0 ? this.#due.length : before, 0, { bytes: Buffer.from(`${JSON.stringify(line)}\n`), at: 0, rank, until: Date.now() + ROOM_MS, access, over: resolve });
     void this.#write();
     return promise;
   }
@@ -201,10 +209,20 @@ export class Channel {
       pipe = openSync(this.#in, constants.O_WRONLY | constants.O_NONBLOCK);
       for (let due = this.#due[0]; due; due = this.#due[0]) {
         let room = 0;
+        // it may have asked something since: whoever wrote this did not know of it
+        const no = due.at > 0 ? null : due.access?.aborted ? "none" : due.rank === 2 && this.#asksNow() ? "question" : null;
+        if (no) { this.#due.shift(); due.over(no); continue; }
         if (due.bytes.length > WHOLE) this.#cut(true);
         try { room = writeSync(pipe, due.bytes, due.at); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error; }
         due.at += room;
-        if (due.at === due.bytes.length) { this.#due.shift(); this.#cut(false); due.over("all"); continue; }
+        if (due.at === due.bytes.length) {
+          this.#due.shift();
+          this.#cut(false);
+          due.over("all");
+          // whose question was answered by it is no longer asked when the next line comes
+          await Promise.resolve();
+          continue;
+        }
         if (room > 0) continue;
         const now = Date.now();
         // the rest of a line that has begun goes in whenever there is room: the program ends at one that is cut
@@ -218,6 +236,7 @@ export class Channel {
       this.#cut(false);
     }
   }
+  #asksNow(): boolean { this.#read(); return this.asks.length > 0; }
   #cut(cut: boolean): void { if (cut !== (this.#known.cut === true) && !this.#isBroken) this.#keep({ cut }); }
 
   /** Whether a program has the pipe open. */
@@ -262,11 +281,11 @@ echo 'Collie of Ovis runs here. What it says is in Ovis.'
 exec claude -p --input-format stream-json --output-format stream-json --include-partial-messages --verbose --permission-prompt-tool stdio --permission-mode default --tools ${TOOLS.join()} --strict-mcp-config --settings "$D/settings.json"${session ? ` --resume ${quoted(session)}` : ""} <> "$D/in" >> "$D/out" 3>&2 2> "$D/err"
 `);
     rmSync(this.#in, { force: true });
-    for (const path of [this.#out, this.#answered, join(folder, "err")]) writePrivate(path, "");
+    for (const path of [this.#out, join(folder, "err")]) writePrivate(path, "");
     this.#at = 0;
     this.#why = undefined;
     this.#isSignedOut = this.#isBroken = false;
-    this.#keep({ cut: false });
+    this.#keep({ cut: false, answered: [], given: undefined });
     const pane = await this.runtime.change({ do: "new_workspace", folder: this.home, name: NAME }, access);
     if (pane === null) return "failed";
     // so every shell can say it, fish too, and the terminal ends with the program
@@ -357,19 +376,19 @@ exec claude -p --input-format stream-json --output-format stream-json --include-
       const some = Buffer.allocUnsafe(size - this.#at), end = some.subarray(0, readSync(file, some, 0, some.length, this.#at)).lastIndexOf(10) + 1;
       if (end === 0) return;
       this.#at += end;
-      const answered = read(this.#answered), changes = this.#changes, { status } = this;
-      for (const line of some.toString("utf8", 0, end).split("\n")) if (line) this.#hear(line, answered);
+      const changes = this.#changes, { status } = this;
+      for (const line of some.toString("utf8", 0, end).split("\n")) if (line) this.#hear(line);
       if (this.status !== status && this.#changes === changes) this.#tell("state");
       if (this.words !== words) this.#tell("words");
       // at rest it writes no line, which would be lost between the two
       if (this.#works || this.asks.length > 0 || this.#at < MOST_SAID || this.#at !== fstatSync(file).size) return;
       truncateSync(this.#out, 0);
-      truncateSync(this.#answered, 0);
+      this.#keep({ answered: [] });
       this.#at = 0;
     } finally { closeSync(file); }
   }
 
-  #hear(line: string, answered: string): void {
+  #hear(line: string): void {
     let said: z.infer<typeof Said>;
     // a line that a later version writes otherwise says nothing here
     try { said = Said.parse(JSON.parse(line)); } catch { return; }
@@ -387,7 +406,7 @@ exec claude -p --input-format stream-json --output-format stream-json --include-
     } else if (type === "assistant" && own) {
       if (said.error === "authentication_failed") this.#isSignedOut = true;
     } else if (type === "control_request" && request?.subtype === "can_use_tool" && id !== undefined) {
-      if (!answered.includes(id)) { this.asks = [...this.asks, { id, use: request.tool_use_id, tool: request.tool_name ?? "", input: request.input ?? {}, description: request.description, asked: Date.now() }]; this.#tell("state"); }
+      if (!this.#known.answered?.includes(id)) { this.asks = [...this.asks, { id, use: request.tool_use_id, tool: request.tool_name ?? "", input: request.input ?? {}, description: request.description, asked: Date.now() }]; this.#tell("state"); }
     } else if (type === "control_cancel_request") this.#drop((ask) => ask.id === id);
     else if (type === "control_response") { if (said.response?.request_id) this.#heard.add(said.response.request_id); }
     else if (type === "user") {

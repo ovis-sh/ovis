@@ -14,7 +14,9 @@ function there(...workspaces: Parameters<typeof runtimeOf>) {
   const question = async () => (await collie.questions.look(COLLIE))!.question;
   /** The question that comes up. */
   const first = async () => { await until(async () => await question() !== null); return (await question())!; };
-  return { program, collie, talk: collie.talk(collie.runtime, collie.questions, collie.chats, new Receipts(null), new Turns()), question, first };
+  /** An Ovis that starts after this one. */
+  const anew = () => { collie.stop(); const next = new Collie(runtimeOf(["Collie", program.home]), program.place); open.push(() => next.stop()); return next; };
+  return { program, anew, collie, talk: collie.talk(collie.runtime, collie.questions, collie.chats, new Receipts(null), new Turns()), question, first };
 }
 
 runs("is one more pane of the PC, and leaves out the workspace it runs in and none that is somebody's", async () => {
@@ -53,4 +55,31 @@ runs("asks what it wants to know one after the other, and answers it once, with 
   expect(await talk.answer(COLLIE, { request: "3", question: second.id, options: ["1", "2"], text: null })).toMatchObject({ result: "delivered" });
   expect(await program.hears(1)).toMatchObject([{ response: { request_id: "q", response: { behavior: "allow", updatedInput: { answers: { "Which colour?": "Green", "Where?": "Red, Blue" } } } } }]);
   expect(await question()).toBeNull();
+});
+
+runs("takes one answer to each question, whoever else gives one at the same moment", async () => {
+  const { program, talk, first } = there();
+  program.says(program.asks("a", "Bash", { command: "rm -r build" }));
+  const { id } = await first(), answer = (request: string, option: string) => talk.answer(COLLIE, { request, question: id, options: [option], text: null });
+  expect(await Promise.all([answer("one", "yes"), answer("two", "no")])).toMatchObject([{ result: "delivered" }, { result: "gone" }]);
+  expect(await program.hears(1)).toMatchObject([{ response: { request_id: "a", response: { behavior: "allow" } } }]);
+  await expect(program.hears(1)).rejects.toThrow("Only 0 of 1");
+}, 10_000);
+
+runs("goes on with the second question after a restart, and tells the answer to the first with it", async () => {
+  const { program, talk, anew, first } = there(), options = [{ label: "Red" }, { label: "Blue" }];
+  program.says(program.asks("q", "AskUserQuestion", { questions: [{ question: "Which colour?", options }, { question: "Where?", options }] }));
+  expect(await talk.answer(COLLIE, { request: "1", question: (await first()).id, options: ["2"], text: null })).toMatchObject({ result: "delivered" });
+  const { questions } = anew(), { question } = (await questions.look(COLLIE))!;
+  expect(question).toMatchObject({ text: "Where?", place: "2/2" });
+  await questions.answer({ request: "2", question: question!.id, options: ["1"], text: null });
+  expect(await program.hears(1)).toMatchObject([{ response: { response: { updatedInput: { answers: { "Which colour?": "Blue", "Where?": "Red" } } } } }]);
+});
+
+runs("does nothing for a device that has no access any more", async () => {
+  const { program, talk, question, first } = there(), access = AbortSignal.abort();
+  program.says(program.asks("a", "Bash", { command: "rm -r build" }));
+  const { id } = await first();
+  expect(await talk.answer(COLLIE, { request: "one", question: id, options: ["yes"], text: null }, access)).toMatchObject({ result: "refused" });
+  expect((await question())?.id).toBe(id);
 });
