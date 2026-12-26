@@ -7,7 +7,7 @@ const unchecked = (raw: unknown): boolean => parsed(String(raw))["v"] !== 2;
 
 /**
  * Takes from this device what an earlier release kept and no page may show or keep: a terminal's line that looks like a key, and held input that may be a password.
- * `names` are of what may hold such. At each start, as a tab still open on such a release writes it back.
+ * `names` are of what may hold such. Not only at a start: a tab still open on such a release writes it at any time (drafts.ts).
  */
 export function forgetOldInput(names: readonly string[]): void {
   for (const name of names) {

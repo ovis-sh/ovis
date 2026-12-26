@@ -1130,6 +1130,23 @@ export const TERMINAL_WAYS: Ways = {
     await shows(page, "$");
     equal(await line.inputValue(), "");
     equal(await page.evaluate("localStorage['ovis:terminal-line:pay'] ?? null"), null);
+    // nor one that a tab still open on such a release writes there now, while a line of it that is no key comes over
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await shows(other, "$");
+    const its = other.getByRole("textbox", { name: "Input line" }), kept = async (): Promise<unknown> => page.evaluate("localStorage['ovis:terminal-line:pay'] ?? null");
+    for (const text of ["make all", `export KEY=sk-ant-${"aB3".repeat(12)}`]) {
+      await other.evaluate((text) => { localStorage["ovis:terminal-line:pay"] = text; }, text);
+      await until(async () => await line.inputValue() === (text === "make all" ? text : ""));
+    }
+    equal(await kept(), null);
+    // and one that is typed in these screens is in its own window alone
+    await its.fill(`export KEY=sk-ant-${"aB3".repeat(12)}`);
+    await Bun.sleep(300);
+    equal(await line.inputValue(), "");
+    equal(await kept(), null);
+    await its.fill("");
+    await other.close();
     // who looked for something meanwhile goes on there
     await line.focus();
     await findIn(page, "$");
