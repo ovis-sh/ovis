@@ -1,0 +1,9 @@
+### Changed
+- While you use a page that an agent drives in the browser panel, the agent can no longer read it, take
+  a screenshot of it or follow it with a tool such as Playwright, so a password or a code you type there
+  stays yours. Until now the agent was only kept from clicking, typing and running scripts. Nor can it end
+  its control or close the panel under you. Once the page is the agent's again, its tool connects anew.
+
+### Fixed
+- A page in the browser panel keeps its height after a tool that an agent connected to it, and that had
+  set the page's size, disconnects.

@@ -164,7 +164,7 @@ it.skipIf(process.platform === "win32")("gives an agent's own connection a sessi
   const frames: ControlFrame[] = [];
   const page = await browser.openPage({ onFrame: (frame) => frames.push(frame), onExit: () => undefined });
   const sent: { id?: number; method?: string; sessionId?: string; result?: unknown; error?: { code: number } }[] = [];
-  const agent = new AgentCdp(page.wire, { refusal: () => null, did: () => undefined }, { send: (text) => sent.push(JSON.parse(text)), close: () => undefined });
+  const agent = new AgentCdp(page.wire, { did: () => undefined }, { send: (text) => sent.push(JSON.parse(text)), close: () => undefined });
   /** waits, for at most 2 s, until `done` says the agent was sent what it waits for */
   const told = async (done: () => boolean): Promise<void> => {
     for (let tries = 0; tries < 200 && !done(); tries++) await Bun.sleep(10);

@@ -21,12 +21,13 @@
  * - a view of another size (`Emulation.setDeviceMetricsOverride`): the panel draws the page, and maps the person's
  *   clicks, at CONTROL_VIEWPORT.
  *
- * The person comes first, as with the actions of browser-control.ts: while they hold the page, a command that acts on
- * it (ACTS: input, a navigation, a script, a DOM write, a scroll, a dialog), or registers a script for it, is answered
- * with an error that names `browser_control_paused`, checked right before it is sent. A script (`Runtime.evaluate`, `Runtime.callFunctionOn`)
+ * The person comes first, as with the actions of browser-control.ts: once they take the page, the connection tells
+ * nothing of it (pause). Every command is answered with an error that names `browser_control_paused`, the ones under way
+ * included, and no event comes. A script (`Runtime.evaluate`, `Runtime.callFunctionOn`)
  * is answered as one that threw that error instead: Playwright words any other failure of a script as a navigation and
  * tries its action again until it times out, where a thrown error stops the action at once with the code in its
- * message. Reads, and the settings a tool makes as it connects, still answer.
+ * message. The connection stays open meanwhile, as a closed one tells a tool no reason, and closes once the page is the
+ * agent's again: what the tool knew of the page is old by then, and it connects anew.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -35,7 +36,7 @@ import {
 import { BROWSER_REFUSALS, type BrowserRefusal } from "../../../../packages/protocol/browser-panel.ts";
 import type { CdpEvent, CdpReply, PageWire } from "./headless-page.ts";
 
-/** Commands that act on the page: refused while the person holds it. */
+/** Commands that act on the page: the panel says what they did (note). */
 const ACTS: ReadonlySet<string> = new Set([
   "DOM.focus", "DOM.removeAttribute", "DOM.removeNode", "DOM.scrollIntoViewIfNeeded", "DOM.setAttributeValue", "DOM.setAttributesAsText",
   "DOM.setNodeValue", "DOM.setOuterHTML",
@@ -151,10 +152,8 @@ const dragsFiles = (params: Record<string, unknown>): boolean => {
   return Array.isArray(files) && files.length > 0;
 };
 
-/** What the control tells the connection, and is told by it (browser-control.ts). */
+/** What the control is told by the connection (browser-control.ts). */
 export interface AgentGate {
-  /** why the agent may not act on the page now (`browser_control_paused`, `browser_control_ended`), or null when it may */
-  refusal(): BrowserRefusal | null;
   /** what the agent did, as the panel says it (ControlAction) */
   did(kind: ControlAction["kind"], extra?: { target?: string; chars?: number }): void;
 }
@@ -181,6 +180,8 @@ export class AgentCdp {
   private readonly browsers = new Set<string>();
   /** each session on the page opened through one of those, which hears of it */
   private readonly via = new Map<string, string>();
+  /** the commands the tool waits for, each by what refuses it once the person takes the page */
+  private readonly unanswered = new Set<() => void>();
   /** the calls sent on to Chrome and not answered yet, each by what drops it */
   private readonly pending = new Set<() => void>();
   /** the PDF streams this connection's printToPDF was given, which IO reads */
@@ -192,13 +193,16 @@ export class AgentCdp {
   /** the session the tool's auto-attach brings, or is bringing */
   private autoAttached: Promise<string> | null = null;
   private closed = false;
+  /** the person took the page */
+  private paused = false;
 
   constructor(private readonly wire: PageWire, private readonly gate: AgentGate, private readonly socket: CdpSocket) {
     this.unlisten = wire.listen((event) => this.hear(event));
   }
 
+  /** Everything the tool hears goes out here, and no event once the person took the page. */
   private emit(message: Record<string, unknown>): void {
-    if (!this.closed) this.socket.send(JSON.stringify(message));
+    if (!this.closed && !(this.paused && "method" in message)) this.socket.send(JSON.stringify(message));
   }
 
   /** One message of the agent's tool. */
@@ -210,11 +214,17 @@ export class AgentCdp {
     const method: unknown = message?.["method"];
     const params: unknown = message?.["params"] ?? {};
     const session: unknown = message?.["sessionId"];
-    const reply = (body: Record<string, unknown>): void => this.emit({ id, ...(typeof session === "string" ? { sessionId: session } : {}), ...body });
+    // each command once: what comes for one that was refused meanwhile is not told
+    const reply = (body: Record<string, unknown>): void => {
+      if (this.unanswered.delete(refuse)) this.emit({ id, ...(typeof session === "string" ? { sessionId: session } : {}), ...body });
+    };
     const fail = (error: unknown): void => {
       const refused = error instanceof CdpRefused ? error : new CdpRefused(-32000, error instanceof Error ? error.message : String(error));
       reply({ error: { code: refused.code, message: refused.message, ...(refused.data === undefined ? {} : { data: refused.data }) } });
     };
+    const refuse = (): void => typeof method === "string" && SCRIPTS.has(method) ? reply({ result: thrown("browser_control_paused") }) : fail(controlRefused("browser_control_paused"));
+    this.unanswered.add(refuse);
+    if (this.paused) return refuse();
     const given = record(params);
     if (typeof id !== "number" || typeof method !== "string" || given === null || (session !== undefined && typeof session !== "string")) {
       fail(new CdpRefused(-32600, "Invalid request"));
@@ -273,16 +283,7 @@ export class AgentCdp {
     if (method === "Page.navigate" && controlUrl(params["url"]) === null) throw controlRefused("browser_not_web");
     if (method === "Emulation.setDeviceMetricsOverride" && !sameView(params)) throw new CdpRefused(-32000, VIEW);
     let heard = forwarded;
-    // a script registered for the page runs on the person's own next navigation, or at once (runImmediately): it waits
-    // for the page like a script does. An empty one, Playwright's mark of its own world, runs nothing
-    if (method === "Page.addScriptToEvaluateOnNewDocument" && params["source"] !== "") {
-      const refusal = this.gate.refusal();
-      if (refusal !== null) throw controlRefused(refusal);
-    }
     if (ACTS.has(method)) {
-      const refusal = this.gate.refusal();
-      if (refusal !== null && SCRIPTS.has(method)) return Promise.resolve(thrown(refusal));
-      if (refusal !== null) throw controlRefused(refusal);
       // the panel says what Chrome did, not what was asked of it
       heard = (answer) => {
         if (done(method, answer)) this.note(method, params);
@@ -425,7 +426,7 @@ export class AgentCdp {
   private async attach(via: string | undefined): Promise<string> {
     const targetInfo = await this.info();
     const id = await this.wire.attach();
-    if (this.closed) {
+    if (this.closed || this.paused) {
       this.wire.detach(id);
       throw new CdpRefused(-32000, "The connection closed.");
     }
@@ -492,10 +493,24 @@ export class AgentCdp {
     }
   }
 
-  /** Ends the connection's sessions on the page; the page, its other sessions and the control are untouched. */
+  /**
+   * The person took the page: nothing of it is told on this connection any more (the file's comment). Its sessions end in
+   * Chrome, and with them what they had set there: a script for each new document, a blocked address, a frame that waits
+   * for the tool to let it run.
+   */
+  pause(): void {
+    this.paused = true;
+    this.letGo();
+    for (const refuse of this.unanswered) refuse();
+  }
+
   close(): void {
-    if (this.closed) return;
     this.closed = true;
+    this.letGo();
+  }
+
+  /** Ends the connection's sessions on the page; the page, its other sessions and the control are untouched. */
+  private letGo(): void {
     this.unlisten();
     // a call Chrome has not answered waits for nothing now
     for (const cancel of this.pending) cancel();
