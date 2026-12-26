@@ -532,7 +532,11 @@ export class AgentCdp {
         this.forget(child);
         this.detached(child, ended.on, via);
       }
-      if (method === "Target.targetDestroyed" && this.told.delete(params["targetId"] as string) && this.discover) this.emit({ method, params: { targetId: params["targetId"] }, ...this.discover });
+      if (method === "Target.targetDestroyed") {
+        const targetId = params["targetId"] as string;
+        this.autoAttached?.delete(targetId);
+        if (this.told.delete(targetId) && this.discover) this.emit({ method, params: { targetId }, ...this.discover });
+      }
       return;
     }
     const heard = this.sessions.get(sessionId);

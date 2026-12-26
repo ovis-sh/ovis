@@ -70,8 +70,8 @@ export function Browser({ pc, pane, ends }: BoxProps) {
   const box = useRef<HTMLDivElement>(null), picture = useRef<HTMLCanvasElement>(null), field = useRef<HTMLTextAreaElement>(null), address = useRef<HTMLInputElement>(null), take = useRef<HTMLButtonElement>(null);
   const sharpest = isRelayed(pc.address) ? SHARPEST_RELAYED : SHARPEST, mine = uses && page?.taken === true, { dialog, pick, file } = page ?? {}, /** What they press and write goes to the page. */ hears = mine && !dialog && !file;
   const agent = pane.agent?.name, /** Its turn is over: it has the page still, and does nothing there. */ rests = pane.status === "idle" || pane.status === "done", /** Its pane is gone, and a person has it still. */ isLeft = !paneOf(pc, pane.id);
-  /** What the page is, or without a connection what it was as it was drawn last: it may have gone on since. */
-  const is = lost && drawn && drawn.url !== page?.url ? drawn : page, url = sent ?? is?.url ?? "";
+  /** What the page is; or what it was as it was drawn last, while that is all there is to see of it: another window has come in front since, or there is no connection, and it may have gone on. */
+  const is = drawn && (drawn.window !== page?.window || lost && drawn.url !== page?.url) ? drawn : page, url = sent ?? is?.url ?? "";
 
   /** Puts what is marked there into the clipboard, whose place the browser holds until it has come; with nothing marked it keeps what it has. */
   async function copies(): Promise<void> {

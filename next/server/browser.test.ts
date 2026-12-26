@@ -12,23 +12,25 @@ const PAGE = { url: "https://example.com/", title: "Example", loading: false, ba
 const picture = (size = 10): Uint8Array => new Uint8Array(size);
 /** An answer comes a few turns later. */
 const answered = async (): Promise<void> => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); };
+/** What was done, and in which of the page's windows where one was named. */
+type Done = [pane: string, deed: Deed, within?: string];
 
 /** The page beside `p`, which another window still knows as `before`, whoever has it, and what the windows here had done with it. */
 function host(first: Partial<Beside> | null = {}) {
   let now: Beside | null = first && { id: "one", held: false, page: PAGE, picture: null, ...first }, changed = (): void => {}, waiting: (() => void)[] | undefined;
-  const sizes: [string, Room | null][] = [], deeds: [string, Deed][] = [], within: (string | undefined)[] = [], taken = (): Promise<void> | undefined => waiting && new Promise((done) => { waiting!.push(done); });
+  const sizes: [string, Room | null][] = [], deeds: Done[] = [], taken = (): Promise<void> | undefined => waiting && new Promise((done) => { waiting!.push(done); });
   const files = { has: true, given: [] as [string, string, readonly string[]][], gone: [] as string[], over: (): void => {} };
   const pages: Pages = {
     of: (pane) => pane === "p" || pane === "before" ? now : null,
     listen: (hear) => { changed = hear; },
     size: async (page, room) => { sizes.push([page, room]); await taken(); },
-    does: async (pane, deed, where) => { deeds.push([pane, deed]); within.push(where); await taken(); return deed.type === "open" ? { type: "failed", why: "address" } : deed.type === "copy" ? { type: "copied", n: deed.n, text: "marked" } : undefined; },
+    does: async (pane, deed, within) => { deeds.push(within === undefined ? [pane, deed] : [pane, deed, within]); await taken(); return deed.type === "open" ? { type: "failed", why: "address" } : deed.type === "copy" ? { type: "copied", n: deed.n, text: "marked" } : undefined; },
     gives: async (pane, file, paths, over) => { files.given.push([pane, file, paths]); files.over = over; return files.has; },
     left: () => [],
   };
   const hands = async (pane: string, path: string): Promise<Handed> => { if (path.includes("secret")) throw new Error("Nobody is given that"); return { path: `${pane}:${path}`, gone: () => { files.gone.push(path); } }; };
   return {
-    browsers: new Browsers(pages, hands), sizes, deeds, /** The window that each of those was named with. */ within,
+    browsers: new Browsers(pages, hands), sizes, deeds,
     /** The files that the page was given, whether it `has` them, and those that are not needed any more: it is told so of all of the last ones with `over`. */ files,
     /** Its browser takes nothing any more, but for so many as it `takes` then, the oldest first. */
     stops: (): void => { waiting = []; },
@@ -50,8 +52,11 @@ function open(browsers: Browsers, viewer: string, { width = 700, height = 800, s
 const room = (width: number, height = 800, sharpness = 2): Room => ({ width, height, sharpness });
 const moves = (x: number, buttons = 0) => ({ type: "pointer", do: "move", x, y: 0, buttons }) as const, turns = (down: number) => ({ type: "wheel", x: 0, y: 0, across: 1, down }) as const;
 const presses = (what: "down" | "up") => ({ type: "pointer", do: what, x: 0.5, y: 0.5, buttons: what === "down" ? 1 : 0, clicks: 1 }) as const, writes = (text: string) => ({ type: "text", text }) as const;
+const composes = (text: string) => ({ type: "composing", text }) as const, strikes = (what: "down" | "up", again?: true) => ({ type: "key", do: what, key: "a", code: "KeyA", number: 65, ...again && { again } }) as const;
 /** What was done there, in short: where the mouse was, how far the wheel went, and the words themselves. */
-const brief = (deeds: [string, Deed][]) => deeds.map(([, deed]) => deed.type === "pointer" ? `${deed.do} ${deed.x}` : deed.type === "wheel" ? `wheel ${deed.across} ${deed.down}` : deed.type === "text" ? deed.text : deed.type);
+const brief = (deeds: Done[]) => deeds.map(([, deed]) => deed.type === "pointer" ? `${deed.do} ${deed.x}` : deed.type === "wheel" ? `wheel ${deed.across} ${deed.down}` : deed.type === "text" ? deed.text : deed.type);
+/** Also in which of its windows, and what each key did. */
+const placed = (deeds: Done[]) => deeds.map((done) => `${done[2] ?? "in front"}: ${done[1].type === "key" ? `key ${done[1].again ? "again" : done[1].do}` : done[1].type === "composing" ? `${done[1].text}…` : brief([done])[0]}`);
 
 it("tells what the page is now, at first and whenever it is another one, and that there is none", async () => {
   const { browsers, is } = host(null), one = open(browsers, "a");
@@ -224,14 +229,14 @@ it("gives a page a file of somebody's own device, sent as one for a message is, 
 });
 
 it("has nothing that somebody pressed or wrote go to a window that came in front of what they see, or behind it", async () => {
-  const { browsers, deeds, is } = host({ picture: picture(1), front: "page", drawnIn: "page" }), one = open(browsers, "a"), typed = { type: "key", do: "down", key: "a", code: "KeyA", number: 65 } as const;
+  const { browsers, deeds, is } = host({ picture: picture(1), front: "page", drawnIn: "page" }), one = open(browsers, "a"), typed = strikes("down");
   // they may still see one of before, as after a connection that was lost for long
   for (const word of [writes("nothing is shown yet"), presses("down")] as const) one.says(word);
   one.says({ type: "seen", frames: 1 });
   one.says(presses("down"));
   await is({ front: "window" });
   // a button that is down comes up; the one that is not pressed there does not
-  for (const word of [presses("up"), presses("down"), presses("up"), writes("secret"), { type: "composing", text: "s" }, typed] as const) one.says(word);
+  for (const word of [presses("up"), presses("down"), presses("up"), writes("secret"), composes("s"), composes(""), typed] as const) one.says(word);
   // where they point and where they go is what they see next
   for (const word of [moves(0.2), { type: "reload" }] as const) one.says(word);
   expect(brief(deeds.splice(0))).toEqual(["down 0.5", "up 0.5", "move 0.2", "reload"]);
@@ -264,7 +269,7 @@ it("takes no window for seen whose first picture could not be shown", async () =
 });
 
 it("has a button come up where it went down, whoever else has pressed the same one in another window since", async () => {
-  const { browsers, deeds, within, is } = host({ picture: picture(1), front: "page", drawnIn: "page" }), one = open(browsers, "a"), other = open(browsers, "b");
+  const { browsers, deeds, is } = host({ picture: picture(1), front: "page", drawnIn: "page" }), one = open(browsers, "a"), other = open(browsers, "b");
   one.says({ type: "seen", frames: 1 });
   one.says(presses("down"));
   await is({ picture: picture(2), front: "window", drawnIn: "window" });
@@ -278,7 +283,77 @@ it("has a button come up where it went down, whoever else has pressed the same o
   other.says(presses("up"));
   // and as its window goes
   other.wired.close();
-  expect([brief(deeds), within]).toEqual([["down 0.5", "down 0.5", "down 0.5", "move 0.6", "move 0.7", "up 0.5", "up 0.5", "up -1"], [undefined, undefined, undefined, "window", "page", "page", "window", "window"]]);
+  expect(placed(deeds)).toEqual(["page: down 0.5", "window: down 0.5", "window: down 0.5", "window: move 0.6", "page: move 0.7", "page: up 0.5", "window: up 0.5", "window: up -1"]);
+});
+
+it("has what somebody began in one of its windows go on and end there, however soon another one came in front of that", async () => {
+  const { browsers, deeds, is } = host({ picture: picture(1), front: "page", drawnIn: "page", page: { ...PAGE, taken: true } }), one = open(browsers, "a");
+  one.says({ type: "seen", frames: 1 });
+  for (const word of [presses("down"), strikes("down"), composes("ㅎ")]) one.says(word);
+  await is({ front: "window" });
+  for (const word of [moves(0.2, 1), strikes("down", true), composes("하")]) one.says(word);
+  // nor does it matter whose picture they see by then
+  await is({ picture: picture(2), drawnIn: "window" });
+  one.says({ type: "seen", frames: 2 });
+  for (const word of [moves(0.3, 1), composes("한"), writes("한"), presses("up"), strikes("up")]) one.says(word);
+  await answered();
+  expect(placed(deeds.splice(0))).toEqual(["down 0.5", "key down", "ㅎ…", "move 0.2", "key again", "하…", "move 0.3", "한…", "한", "up 0.5", "key up"].map((did) => `page: ${did}`));
+  for (const word of [presses("down"), moves(0.4, 1), presses("up"), strikes("down"), strikes("up"), composes("ㄱ"), composes(""), writes("Kim")]) one.says(word);
+  await answered();
+  expect(placed(deeds.splice(0))).toEqual(["down 0.5", "move 0.4", "up 0.5", "key down", "key up", "ㄱ…", "…", "Kim"].map((did) => `window: ${did}`));
+});
+
+it("has nothing go on in a window that did not begin in it", async () => {
+  const { browsers, deeds, is } = host({ picture: picture(1), front: "page", drawnIn: "page", page: { ...PAGE, taken: true } }), one = open(browsers, "a");
+  one.says({ type: "seen", frames: 1 });
+  await is({ front: "window" });
+  for (const word of [presses("down"), strikes("down"), composes("ㅎ")]) one.says(word);
+  await is({ picture: picture(2), drawnIn: "window" });
+  one.says({ type: "seen", frames: 2 });
+  for (const word of [moves(0.2, 1), presses("up"), strikes("down", true), strikes("up"), composes("하"), writes("하")]) one.says(word);
+  expect(placed(deeds.splice(0))).toEqual([]);
+  // what they had not written to its end as they gave the page back is over, and the next is one of its own
+  one.says(composes("ㄱ"));
+  await is({ page: PAGE });
+  await is({ front: "page", picture: picture(3), drawnIn: "page", page: { ...PAGE, taken: true } });
+  one.says({ type: "seen", frames: 3 });
+  one.says(writes("Lee"));
+  expect(placed(deeds)).toEqual(["window: ㄱ…", "page: Lee"]);
+});
+
+it("turns the wheel in the window that they see, and counts what is turned in another one apart from that", async () => {
+  const { browsers, deeds, is, stops, takes } = host({ picture: picture(1), front: "page", drawnIn: "page" }), one = open(browsers, "a");
+  one.says(turns(100));
+  one.says({ type: "seen", frames: 1 });
+  stops();
+  for (const down of [1, 2, 3]) one.says(turns(down));
+  await is({ front: "window" });
+  one.says(turns(100));
+  await is({ picture: picture(2), drawnIn: "window" });
+  one.says({ type: "seen", frames: 2 });
+  for (const down of [10, 20]) one.says(turns(down));
+  for (let left = 0; left < 3; left++) await takes();
+  expect(placed(deeds)).toEqual(["page: wheel 1 1", "page: wheel 2 5", "window: wheel 2 30"]);
+});
+
+it("knows a key that is down still where the connection was lost meanwhile", async () => {
+  const { browsers, deeds, is } = host({ picture: picture(1), front: "page", drawnIn: "page" }), one = open(browsers, "a");
+  one.says({ type: "seen", frames: 1 });
+  one.says(strikes("down"));
+  one.wired.close();
+  await is({ front: "window" });
+  const again = open(browsers, "a");
+  for (const word of [strikes("up"), strikes("up")]) again.says(word);
+  expect(placed(deeds)).toEqual(["page: key down", "page: key up"]);
+});
+
+it("sends no picture of what a window has come in front of since", async () => {
+  const { browsers, is } = host({ picture: picture(1), front: "page", drawnIn: "page" }), one = open(browsers, "a"), window = { ...PAGE, url: "https://accounts.example/", window: "window" };
+  // drawn just before it came, and nobody was sent it yet
+  await is({ front: "window", picture: picture(2), page: window });
+  expect([one.words.at(-1), one.pictures.length]).toEqual([{ type: "page", uses: true, page: window }, 1]);
+  await is({ picture: picture(3), drawnIn: "window" });
+  expect(one.pictures.map(({ length }) => length)).toEqual([1, 3]);
 });
 
 it("says that what is in front has drawn nothing yet, and sends the picture of before once more when that is there again", async () => {
@@ -306,6 +381,15 @@ it("lets a device that only watches hear of the page, with no picture of it, and
     expect(pictures).toEqual([]);
   }
   expect([sizes, deeds, files.given]).toEqual([[], [], []]);
+});
+
+it("tells a device that only watches nothing of a window that the page opens while a person has it, nor on what way it is", async () => {
+  const mine: Beside["page"] = { ...PAGE, back: true, taken: true }, { url: _, title: __, ...rest } = PAGE, { browsers, is } = host({ held: true, page: mine, front: "page" }), one = open(browsers, "a", { may: false });
+  for (const page of [{ ...mine, back: false, loading: true, window: "window" }, { ...mine, back: false, window: "window", forward: true }, { ...mine, loading: true }, mine]) await is({ front: page.window ?? "page", page });
+  expect(one.words).toEqual([{ type: "page", uses: false, page: { ...rest, taken: true } }]);
+  // given back with it, the page is the agent's, and may be watched
+  await is({ held: false, front: "window", page: { ...PAGE, window: "window" } });
+  expect(one.words.slice(1)).toEqual([{ type: "page", uses: false, page: { ...PAGE, window: "window" } }]);
 });
 
 it("is left when the right to it ends", async () => {
@@ -393,7 +477,7 @@ it("takes no more letters than so many either, however few words they are", asyn
 });
 
 it("lets go of a button that a window held down as it went, and presses nothing by that", async () => {
-  const gone = { type: "pointer", do: "up", x: -1, y: -1, button: 0, buttons: 0, clicks: 0 }, does = (deeds: [string, Deed][]) => deeds.splice(0).map(([, deed]) => deed);
+  const gone = { type: "pointer", do: "up", x: -1, y: -1, button: 0, buttons: 0, clicks: 0 }, does = (deeds: Done[]) => deeds.splice(0).map(([, deed]) => deed);
   for (const goes of ["is lost", "leaves", "is followed by another one", "sees the page given back"] as const) {
     const { browsers, deeds, stops } = host(), one = open(browsers, "a"), other = open(browsers, "b");
     stops();

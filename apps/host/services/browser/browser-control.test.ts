@@ -16,7 +16,7 @@ import { pane, roster } from "./roster.test-helpers.ts";
 /** A page that records, in one list for every page, each input it was sent; `hold` keeps its next call of a kind pending. A window it `opens` is one more, named as `1.1`. While what it `asks` is open it does nothing. */
 function pages() {
   const sent: string[] = [];
-  const opened: (ControlledPage & { closed: boolean; fresh: boolean; views: (PageView | null)[]; inputs: string[][]; frame(frame: ControlFrame | null): void; leads(to: string): void; opens(url: string): PageWindow; asks(...dialogs: PageDialog[]): void; crash(): void })[] = [];
+  const opened: (ControlledPage & { closed: boolean; fresh: boolean; views: (PageView | null)[]; inputs: string[][]; frame(frame: ControlFrame | null, at?: string): void; leads(to: string): void; opens(url: string): PageWindow; asks(...dialogs: PageDialog[]): void; crash(): void })[] = [];
   /** each page's DevTools Protocol, as an agent's own connection meets it */
   const wires: ReturnType<typeof fakeWire>[] = [];
   const held = new Map<string, { gate: PromiseWithResolvers<void>; began: PromiseWithResolvers<void> }>();
@@ -1068,7 +1068,7 @@ describe("watching a control", () => {
     const now = await controls.state(panelId);
     const framed = controls.state(panelId, now.seq);
     fake.opened[0]!.frame({ data: "data:image/jpeg;base64,AAAA", width: 1280, height: 800 });
-    expect((await framed).frame).toEqual({ data: "data:image/jpeg;base64,AAAA", width: 1280, height: 800, target_id: "target-1" });
+    expect((await framed).frame).toEqual({ data: "data:image/jpeg;base64,AAAA", width: 1280, height: 800 });
 
     const stop = new AbortController();
     const waiting = controls.state(panelId, (await controls.state(panelId)).seq, stop.signal);
@@ -1345,26 +1345,32 @@ describe("a window that the page opens", () => {
     const { controls, panelId } = await setup(dir, fake.open);
     const { key } = await controls.start(panelId, "w1:p1"), page = fake.opened[0]!;
     await controls.handOver(panelId, key, "Sign in, please");
+    const asks = () => controls.state(panelId, undefined, undefined, true), before = await asks();
+    let woken = 0;
+    void controls.state(panelId, before.seq, undefined, true).then(() => { woken += 1; });
+    page.opens(SIGN_IN).close();
     page.opens(SIGN_IN);
-    expect((await controls.state(panelId, undefined, undefined, true)).control).toEqual(expect.objectContaining({ target_id: "target-1", url: "", title: "" }));
-    expect((await controls.state(panelId, undefined, undefined, true)).control).not.toHaveProperty("window");
+    expect(await asks()).toEqual(before);
+    expect(before.control).toEqual(expect.objectContaining({ target_id: "target-1", url: "", title: "" }));
+    expect(before.control).not.toHaveProperty("window");
     await refused(controls.act(panelId, key, { kind: "close-window" }), "browser_control_paused");
     expect(controls.beside("w1:p1")).toMatchObject({ taken: true, reason: "Sign in, please" });
 
     // what they pressed on a picture of the page before it came is not for this one
     expect(await failed(controls.input(panelId, { kind: "click", x: 1, y: 2 }, "target-1"))).toBe("A window has opened or closed since.");
-    expect(await controls.input(panelId, { kind: "click", x: 3, y: 4 }, "target-1.1")).toMatchObject({ window: true, url: SIGN_IN });
+    expect(await controls.input(panelId, { kind: "click", x: 3, y: 4 }, "target-1.2")).toMatchObject({ window: true, url: SIGN_IN });
     // today's screen of before names none
     await controls.input(panelId, { kind: "text", text: "Kim" });
-    expect(await controls.input(panelId, { kind: "close-window" }, "target-1.1")).toMatchObject({ window: false, target_id: "target-1", url: "http://localhost:5173/" });
+    expect(await controls.input(panelId, { kind: "close-window" }, "target-1.2")).toMatchObject({ window: false, target_id: "target-1", url: "http://localhost:5173/" });
     await controls.input(panelId, { kind: "close-window" });
     await controls.input(panelId, { kind: "press", key: "Tab" }, "target-1");
-    expect(fake.sent).toEqual(["1.1 click 3,4", "1.1 type Kim", "1 press Tab"]);
+    expect(fake.sent).toEqual(["1.2 click 3,4", "1.2 type Kim", "1 press Tab"]);
     expect(page.closed).toBe(false);
     // where they want to go they go in the one that they see
     page.opens(SIGN_IN);
     await controls.openBeside("w1:p1", "https://example.com/");
-    expect(fake.sent.at(-1)).toBe("1.2 go https://example.com/");
+    expect(fake.sent.at(-1)).toBe("1.3 go https://example.com/");
+    expect(woken).toBe(0);
     expect(controls.handBack(panelId)).toMatchObject({ holder: "agent", window: true });
   }));
 
@@ -1377,13 +1383,20 @@ describe("a window that the page opens", () => {
     expect(known()).toEqual(["the page", "http://localhost:5173/", "target-1"]);
     page.opens(SIGN_IN);
     expect(known()).toEqual(["the page", "http://localhost:5173/", "target-1"]);
-    // today's panel is told too that its picture is still of the page
-    expect(await controls.state(panelId)).toMatchObject({ frame: { data: "the page", target_id: "target-1" }, control: { window: true, target_id: "target-1.1" } });
+    // today's panel, which shows the picture that it is given under the address that it is given, has none of the page any more
+    const told = async () => { const { frame, control } = await controls.state(panelId); return [frame?.data, control?.url]; };
+    expect(await told()).toEqual([undefined, SIGN_IN]);
     page.frame(null);
-    expect(known()).toEqual([undefined, undefined, undefined]);
-    expect(await controls.state(panelId)).toMatchObject({ frame: null, control: { window: true } });
+    expect([known(), await told()]).toEqual([[undefined, undefined, undefined], [undefined, SIGN_IN]]);
     page.frame(drawn("the window"));
-    expect(known()).toEqual(["the window", SIGN_IN, "target-1.1"]);
+    expect([known(), await told()]).toEqual([["the window", SIGN_IN, "target-1.1"], ["the window", SIGN_IN]]);
+    page.opens("https://example.com/");
+    expect(await told()).toEqual([undefined, "https://example.com/"]);
+    // the page behind goes on meanwhile, and what is shown of it at first, once they closed, is of where it was before
+    page.leads("http://localhost:5173/signed-in");
+    for (const window of [...page.windows()]) window.close();
+    page.frame(drawn("the page"), "http://localhost:5173/");
+    expect(known()).toEqual(["the page", "http://localhost:5173/", "target-1"]);
   }));
 });
 

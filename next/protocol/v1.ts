@@ -454,8 +454,8 @@ const side = z.coerce.number().check(z.int(), z.gte(1), z.lte(4_000)), sharpness
  * of Ovis, and refuses an agent; a program on the PC that forges a window's request is not told apart from one.
  *
  * A page may open windows, as one does for a sign-in. The newest of them stands in front of it until it closes: what is said
- * below of the page is then of that one, and what is done here is done there. What somebody presses or writes goes to none
- * that has come in front since the last picture they were shown.
+ * below of the page is then of that one, and what is done here is done there. What somebody presses, turns or writes goes to
+ * none that has come in front since the last picture they were shown, and what they have begun in one ends in that.
  *
  *   viewer    as with a terminal: one whose connection was lost keeps its place for a while
  *   width, height, sharpness  the room it has. The page gets that of the window which was opened last, or used last. Any
@@ -486,9 +486,10 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           else somebody does in the page. `file`: what a field asks for in a page that a person has, on the site it is `from`: of the
  *           kinds that it `takes`, as `accept` names them for an `input`, or of any; as `many` as there are, or one; or a whole
  *           `folder`. It goes with whatever else they do there, and the field gets none then
- *           `uses`: whether this device may use it. One that may only watch gets no picture, no dialog, no pick and no file, nor, while a
- *           person has the page, its `url` and its `title`. `shape`: of the mouse where that was last in a page that a person has, as CSS
- *           names it (`cursor`); without it the usual one
+ *           `uses`: whether this device may use it. One that may only watch gets no picture, no dialog, no pick and no file. While a
+ *           person has the page it hears that and the `reason`, and nothing of where the page is, how it comes, or a
+ *           `window` of it. `shape`: of the mouse where that was last in a page that a person has, as CSS names it
+ *           (`cursor`); without it the usual one
  *   failed  what this viewer asked for last could not be done: no `browser` starts on the PC, it is `full`, as it keeps
  *           only so many pages at a time, that is no `address` of a web page, or the page or its pane is `gone`. Or it is
  *           `stuck`: the page has not answered for so long, and so much waits for it, that nothing more is taken just now. `file`: the
