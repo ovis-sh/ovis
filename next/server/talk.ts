@@ -450,8 +450,10 @@ export class Talk {
       let look = await this.#look(pane);
       const said = this.#said.get(pane);
       // a message that began this turn may have been delivered before the runtime heard that the agent works
-      if (look && !look.question && !works(look) && said?.before !== null && said?.before === look.state.mark && Date.now() - said.at < TAKEN_MS) {
-        look = (await this.#see(pane, (now) => !now || now.question !== null || now.state.mark !== said.before, 1)).look;
+      if (look && !look.question && !works(look) && said?.before !== null && said?.before === look.state.mark) {
+        // counted from that message, however often it is stopped
+        const left = said.at + TAKEN_MS - Date.now();
+        if (left > 0) look = (await this.#see(pane, (now) => !now || now.question !== null || now.state.mark !== said.before, 1, left)).look;
       }
       // the status may be behind its screen, which then shows no work any more
       if (look && !look.question && works(look) && !keys(look)) look = (await this.#see(pane, (now) => !now || now.question !== null || !works(now) || keys(now) !== null, 1)).look;

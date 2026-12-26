@@ -549,4 +549,19 @@ it("gives back slash commands put back into the line on Stop without delaying re
     expect(Date.now() - start).toBeLessThan(500);
     expect(typed.at(-1)).toEqual({ key: "enter" });
   }
+  // 4. A message that the runtime never heard to begin a turn, and a command after it: every Stop waits only for what is left of the three seconds since that message
+  {
+    const { talk, typed } = pane("claude", (after) => after === 0 ? box("") : after === 1 ? box("Look again") : after === 2 ? `❯ Look again\n${box("")}` : after === 3 ? `❯ Look again\n${box("/cost")}` : `❯ Look again\n${box("")}`,
+      () => ({ status: "idle", mark: "1" }));
+    expect((await talk.message("p", { request: crypto.randomUUID(), text: "Look again", files: [], conversation: null })).result).toBe("delivered");
+    const sent = Date.now();
+    expect((await talk.message("p", { request: crypto.randomUUID(), text: "/cost", files: [], conversation: null })).result).toBe("delivered");
+    await Bun.sleep(sent + 2_000 - Date.now());
+    expect(await talk.stop("p", { request: crypto.randomUUID() })).toMatchObject({ result: "delivered" });
+    expect(Date.now() - sent).toBeLessThan(3_500);
+    const again = Date.now();
+    expect(await talk.stop("p", { request: crypto.randomUUID() })).toMatchObject({ result: "delivered" });
+    expect(Date.now() - again).toBeLessThan(500);
+    expect(typed.at(-1)).toEqual({ key: "enter" });
+  }
 }, 20_000);
