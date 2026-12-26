@@ -119,6 +119,12 @@ export const leaveFor = (href: string): void => { remember(SCREENS, "today"); lo
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
 /** A page as whoever handed out this one, a PC or app.ovis.sh, has it now (page.ts). */
 export const askPage = (path: string, signal: AbortSignal): Promise<Response> => globalThis.fetch(path, { signal });
+/** A file of this client itself, whole, so that the browser has it for whatever imports it next: it comes from whoever hands out the page, and not from a PC. */
+export async function ownFile(path: string): Promise<void> {
+  const answer = await globalThis.fetch(path);
+  if (!answer.ok || !answer.headers.get("content-type")?.includes("javascript")) throw new Error(`${path} did not come: ${answer.status}`);
+  await answer.blob();
+}
 /**
  * What stands in a style file of this client. Where an `import` failed once, Chrome before 156 never asks again; and while a style sheet is on its way Safari draws nothing of the page.
  * It is asked for as the page's own link for it does (vite.config.ts), or Safari fetches it twice.
