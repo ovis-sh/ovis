@@ -1,0 +1,408 @@
+{
+ "links: a program's link (OSC 8)": {
+  "chromium desktop": {
+   "ovis": "yes click: https://example.com/osc8",
+   "xterm": "yes click: https://example.com/osc8",
+   "wterm": "yes Ctrl+click: https://example.com/osc8"
+  },
+  "chromium phone": {
+   "ovis": "yes tap: https://example.com/osc8",
+   "xterm": "yes tap: https://example.com/osc8",
+   "wterm": "NO nothing opens"
+  },
+  "webkit desktop": {
+   "ovis": "yes click: https://example.com/osc8",
+   "xterm": "yes click: https://example.com/osc8",
+   "wterm": "yes Ctrl+click: https://example.com/osc8"
+  },
+  "webkit phone": {
+   "ovis": "yes tap: https://example.com/osc8",
+   "xterm": "yes tap: https://example.com/osc8",
+   "wterm": "NO nothing opens"
+  }
+ },
+ "links: an address in the text": {
+  "chromium desktop": {
+   "ovis": "yes click: https://example.com/path?q=1&x=한글",
+   "xterm": "yes click: https://example.com/path?q=1&x=한글",
+   "wterm": "NO nothing opens"
+  },
+  "chromium phone": {
+   "ovis": "yes tap: https://example.com/path?q=1&x=한글",
+   "xterm": "yes tap: https://example.com/path?q=1&x=한글",
+   "wterm": "NO nothing opens"
+  },
+  "webkit desktop": {
+   "ovis": "yes click: https://example.com/path?q=1&x=한글",
+   "xterm": "yes click: https://example.com/path?q=1&x=한글",
+   "wterm": "NO nothing opens"
+  },
+  "webkit phone": {
+   "ovis": "yes tap: https://example.com/path?q=1&x=한글",
+   "xterm": "yes tap: https://example.com/path?q=1&x=한글",
+   "wterm": "NO nothing opens"
+  }
+ },
+ "links: an address over several rows": {
+  "chromium desktop": {
+   "ovis": "yes click: https://example.com/wrapped-address/wrapped-address/wrapped-",
+   "xterm": "yes click: https://example.com/wrapped-address/wrapped-address/wrapped-",
+   "wterm": "NO nothing opens"
+  },
+  "chromium phone": {
+   "ovis": "yes tap: https://example.com/wrapped-address/wrapped-address/wrapped-",
+   "xterm": "yes tap: https://example.com/wrapped-address/wrapped-address/wrapped-",
+   "wterm": "NO nothing opens"
+  },
+  "webkit desktop": {
+   "ovis": "yes click: https://example.com/wrapped-address/wrapped-address/wrapped-",
+   "xterm": "yes click: https://example.com/wrapped-address/wrapped-address/wrapped-",
+   "wterm": "NO nothing opens"
+  },
+  "webkit phone": {
+   "ovis": "yes tap: https://example.com/wrapped-address/wrapped-address/wrapped-",
+   "xterm": "yes tap: https://example.com/wrapped-address/wrapped-address/wrapped-",
+   "wterm": "NO nothing opens"
+  }
+ },
+ "links: a file path": {
+  "chromium desktop": {
+   "ovis": "yes click: src/lib/terminal.ts:42:7",
+   "xterm": "yes click: src/lib/terminal.ts:42:7",
+   "wterm": "NO nothing opens"
+  },
+  "chromium phone": {
+   "ovis": "yes tap: src/lib/terminal.ts:42:7",
+   "xterm": "yes tap: src/lib/terminal.ts:42:7",
+   "wterm": "NO nothing opens"
+  },
+  "webkit desktop": {
+   "ovis": "yes click: src/lib/terminal.ts:42:7",
+   "xterm": "yes click: src/lib/terminal.ts:42:7",
+   "wterm": "NO nothing opens"
+  },
+  "webkit phone": {
+   "ovis": "yes tap: src/lib/terminal.ts:42:7",
+   "xterm": "yes tap: src/lib/terminal.ts:42:7",
+   "wterm": "NO nothing opens"
+  }
+ },
+ "resize: narrower and back keeps every line": {
+  "chromium phone": {
+   "ovis": "yes 31 lines, then 31",
+   "xterm": "yes 31 lines, then 31",
+   "wterm": "yes 31 lines, then 31"
+  },
+  "chromium desktop": {
+   "ovis": "yes 31 lines, then 31",
+   "xterm": "yes 31 lines, then 31",
+   "wterm": "yes 31 lines, then 31"
+  },
+  "webkit desktop": {
+   "ovis": "yes 31 lines, then 31",
+   "xterm": "yes 31 lines, then 31",
+   "wterm": "yes 31 lines, then 31"
+  },
+  "webkit phone": {
+   "ovis": "yes 31 lines, then 31",
+   "xterm": "yes 31 lines, then 31",
+   "wterm": "yes 31 lines, then 31"
+  }
+ },
+ "resize: the prompt stays in view with half the rows": {
+  "chromium phone": {
+   "ovis": "yes prompt on row 19, grid 0 to 340px of 340px",
+   "xterm": "yes prompt on row 19, grid 0 to 340px of 340px",
+   "wterm": "yes prompt on row 19, grid 0 to 340px of 340px"
+  },
+  "chromium desktop": {
+   "ovis": "yes prompt on row 17, grid 9 to 315px of 306px",
+   "xterm": "yes prompt on row 17, grid 0 to 306px of 306px",
+   "wterm": "yes prompt on row 17, grid 0 to 306px of 306px"
+  },
+  "webkit desktop": {
+   "ovis": "yes prompt on row 17, grid 9 to 315px of 306px",
+   "xterm": "yes prompt on row 17, grid 0 to 306px of 306px",
+   "wterm": "yes prompt on row 17, grid 0 to 306px of 306px"
+  },
+  "webkit phone": {
+   "ovis": "yes prompt on row 19, grid 0 to 340px of 340px",
+   "xterm": "yes prompt on row 19, grid 0 to 340px of 340px",
+   "wterm": "yes prompt on row 19, grid 0 to 340px of 340px"
+  }
+ },
+ "history: 5,000 lines kept": {
+  "webkit phone": {
+   "ovis": "yes 7801 rows from 00001 history line",
+   "xterm": "yes 7801 rows from 00001 history line",
+   "wterm": "yes 7801 rows from 00001 history line"
+  },
+  "chromium desktop": {
+   "ovis": "yes 5001 rows from 00001 history line",
+   "xterm": "yes 5001 rows from 00001 history line",
+   "wterm": "yes 5001 rows from 00001 history line"
+  },
+  "chromium phone": {
+   "ovis": "yes 7801 rows from 00001 history line",
+   "xterm": "yes 7801 rows from 00001 history line",
+   "wterm": "yes 7801 rows from 00001 history line"
+  },
+  "webkit desktop": {
+   "ovis": "yes 5001 rows from 00001 history line",
+   "xterm": "yes 5001 rows from 00001 history line",
+   "wterm": "yes 5001 rows from 00001 history line"
+  }
+ },
+ "history: a swipe scrolls back": {
+  "webkit phone": {
+   "ovis": "yes the browser's own scroller holds the rows (no swipe can be made in a script here)",
+   "xterm": "NO no element the browser itself can scroll",
+   "wterm": "yes the browser's own scroller holds the rows (no swipe can be made in a script here)"
+  },
+  "chromium phone": {
+   "ovis": "yes 22 rows",
+   "xterm": "NO 0 rows",
+   "wterm": "yes 23 rows"
+  }
+ },
+ "history: the wheel scrolls back": {
+  "chromium desktop": {
+   "ovis": "yes 37 rows",
+   "xterm": "yes 15 rows",
+   "wterm": "yes 71 rows"
+  },
+  "webkit desktop": {
+   "ovis": "yes 70 rows",
+   "xterm": "yes 88 rows",
+   "wterm": "yes 71 rows"
+  }
+ },
+ "history: scrolled back, new output leaves the view": {
+  "chromium desktop": {
+   "ovis": "yes 04929 history line 가 then 04929 history line 가",
+   "xterm": "yes 04951 history line 가 then 04951 history line 가",
+   "wterm": "yes 04895 history line 가 then 04895 history line 가"
+  },
+  "chromium phone": {
+   "ovis": "yes 04968 history line 가 then 04968 history line 가",
+   "wterm": "yes 04967 history line 가 then 04967 history line 가"
+  },
+  "webkit desktop": {
+   "ovis": "yes 04896 history line 가 then 04896 history line 가",
+   "xterm": "yes 04878 history line 가 then 04878 history line 가",
+   "wterm": "yes 04895 history line 가 then 04895 history line 가"
+  }
+ },
+ "resume: taken back, every line once": {
+  "chromium desktop": {
+   "ovis": "yes 5001 rows, then 5001",
+   "xterm": "yes 5001 rows, then 5001",
+   "wterm": "yes 5001 rows, then 5001"
+  },
+  "chromium phone": {
+   "ovis": "yes 7801 rows, then 7801",
+   "xterm": "yes 7801 rows, then 7801",
+   "wterm": "yes 7801 rows, then 7801"
+  },
+  "webkit desktop": {
+   "ovis": "yes 5001 rows, then 5001",
+   "xterm": "yes 5001 rows, then 5001",
+   "wterm": "yes 5001 rows, then 5001"
+  },
+  "webkit phone": {
+   "ovis": "yes 7801 rows, then 7801",
+   "xterm": "yes 7801 rows, then 7801",
+   "wterm": "yes 7801 rows, then 7801"
+  }
+ },
+ "selection: by touch": {
+  "chromium phone": {
+   "ovis": "see the phone run: no script here can press long",
+   "xterm": "see the phone run: no script here can press long",
+   "wterm": "see the phone run: no script here can press long"
+  },
+  "webkit phone": {
+   "ovis": "see the phone run: no script here can press long",
+   "xterm": "see the phone run: no script here can press long",
+   "wterm": "see the phone run: no script here can press long"
+  }
+ },
+ "selection: a drag over two lines": {
+  "chromium desktop": {
+   "ovis": "yes 단어 하나 word\nsecond",
+   "xterm": "yes 단어 하나 word\nsecond",
+   "wterm": "yes 단어 하나 word\nsecond"
+  },
+  "webkit desktop": {
+   "ovis": "yes 단어 하나 word\nsecond",
+   "xterm": "yes 단어 하나 word\nsecond",
+   "wterm": "yes 단어 하나 word\nsecond"
+  }
+ },
+ "selection: a double click takes a word": {
+  "chromium desktop": {
+   "ovis": "yes 하나",
+   "xterm": "yes 하나",
+   "wterm": "yes 하나"
+  },
+  "webkit desktop": {
+   "ovis": "yes 하나",
+   "xterm": "yes 하나",
+   "wterm": "yes 하나"
+  }
+ },
+ "screen reader: new output is said": {
+  "chromium desktop": {
+   "ovis": "yes the line",
+   "xterm": "yes the line",
+   "wterm": "yes the line"
+  },
+  "chromium phone": {
+   "ovis": "yes the line",
+   "xterm": "yes the line",
+   "wterm": "yes the line"
+  },
+  "webkit desktop": {
+   "ovis": "yes the line",
+   "xterm": "yes the line",
+   "wterm": "yes the line"
+  },
+  "webkit phone": {
+   "ovis": "yes the line",
+   "xterm": "yes the line",
+   "wterm": "yes the line"
+  }
+ },
+ "screen reader: the field has a name": {
+  "chromium desktop": {
+   "ovis": "yes textarea Terminal input",
+   "xterm": "yes textarea Terminal input",
+   "wterm": "yes textarea Terminal"
+  },
+  "chromium phone": {
+   "ovis": "yes textarea Terminal input",
+   "xterm": "yes textarea Terminal input",
+   "wterm": "yes textarea Terminal"
+  },
+  "webkit desktop": {
+   "ovis": "yes textarea Terminal input",
+   "xterm": "yes textarea Terminal input",
+   "wterm": "yes textarea Terminal"
+  },
+  "webkit phone": {
+   "ovis": "yes textarea Terminal input",
+   "xterm": "yes textarea Terminal input",
+   "wterm": "yes textarea Terminal"
+  }
+ },
+ "password: Ovis's reader finds the hidden prompt": {
+  "chromium desktop": {
+   "ovis": "yes [sudo] password for user:",
+   "xterm": "yes [sudo] password for user:",
+   "wterm": "yes [sudo] password for user:"
+  },
+  "chromium phone": {
+   "ovis": "yes [sudo] password for user:",
+   "xterm": "yes [sudo] password for user:",
+   "wterm": "yes [sudo] password for user:"
+  },
+  "webkit desktop": {
+   "ovis": "yes [sudo] password for user:",
+   "xterm": "yes [sudo] password for user:",
+   "wterm": "yes [sudo] password for user:"
+  },
+  "webkit phone": {
+   "ovis": "yes [sudo] password for user:",
+   "xterm": "yes [sudo] password for user:",
+   "wterm": "yes [sudo] password for user:"
+  }
+ },
+ "pictures: Kitty": {
+  "chromium desktop": {
+   "ovis": "yes 17% of the corner is the picture",
+   "xterm": "NO 0% of the corner is the picture",
+   "wterm": "yes 17% of the corner is the picture"
+  },
+  "chromium phone": {
+   "ovis": "yes 17% of the corner is the picture",
+   "xterm": "NO 0% of the corner is the picture",
+   "wterm": "yes 17% of the corner is the picture"
+  },
+  "webkit phone": {
+   "ovis": "yes 17% of the corner is the picture",
+   "xterm": "NO 0% of the corner is the picture",
+   "wterm": "yes 17% of the corner is the picture"
+  },
+  "webkit desktop": {
+   "ovis": "yes 17% of the corner is the picture",
+   "xterm": "NO 0% of the corner is the picture",
+   "wterm": "yes 17% of the corner is the picture"
+  }
+ },
+ "pictures: iTerm2, with its size": {
+  "chromium desktop": {
+   "ovis": "yes 17% of the corner is the picture",
+   "xterm": "yes 17% of the corner is the picture",
+   "wterm": "NO 0% of the corner is the picture"
+  },
+  "chromium phone": {
+   "ovis": "yes 17% of the corner is the picture",
+   "xterm": "yes 17% of the corner is the picture",
+   "wterm": "NO 0% of the corner is the picture"
+  },
+  "webkit phone": {
+   "ovis": "yes 16% of the corner is the picture",
+   "xterm": "NO 0% of the corner is the picture",
+   "wterm": "NO 0% of the corner is the picture"
+  },
+  "webkit desktop": {
+   "ovis": "yes 16% of the corner is the picture",
+   "xterm": "yes 16% of the corner is the picture",
+   "wterm": "NO 0% of the corner is the picture"
+  }
+ },
+ "pictures: iTerm2, without": {
+  "chromium desktop": {
+   "ovis": "yes 17% of the corner is the picture",
+   "xterm": "NO 0% of the corner is the picture",
+   "wterm": "NO 0% of the corner is the picture"
+  },
+  "chromium phone": {
+   "ovis": "yes 17% of the corner is the picture",
+   "xterm": "NO 0% of the corner is the picture",
+   "wterm": "NO 0% of the corner is the picture"
+  },
+  "webkit phone": {
+   "ovis": "yes 16% of the corner is the picture",
+   "xterm": "NO 0% of the corner is the picture",
+   "wterm": "NO 0% of the corner is the picture"
+  },
+  "webkit desktop": {
+   "ovis": "yes 16% of the corner is the picture",
+   "xterm": "NO 0% of the corner is the picture",
+   "wterm": "NO 0% of the corner is the picture"
+  }
+ },
+ "pictures: Sixel": {
+  "chromium desktop": {
+   "ovis": "yes 3% of the corner is the picture",
+   "xterm": "yes 11% of the corner is the picture",
+   "wterm": "NO 0% of the corner is the picture"
+  },
+  "chromium phone": {
+   "ovis": "yes 1% of the corner is the picture",
+   "xterm": "yes 11% of the corner is the picture",
+   "wterm": "NO 0% of the corner is the picture"
+  },
+  "webkit phone": {
+   "ovis": "yes 1% of the corner is the picture",
+   "xterm": "yes 11% of the corner is the picture",
+   "wterm": "NO 0% of the corner is the picture"
+  },
+  "webkit desktop": {
+   "ovis": "yes 3% of the corner is the picture",
+   "xterm": "yes 11% of the corner is the picture",
+   "wterm": "NO 0% of the corner is the picture"
+  }
+ }
+}

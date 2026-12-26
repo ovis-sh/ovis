@@ -1,0 +1,200 @@
+{
+ "label": "webkit desktop webgl on Apple M4",
+ "summary": {
+  "12 panes": {
+   "ovis": {
+    "runs": 3,
+    "ms": 3078,
+    "bytes": 3191016,
+    "frames": 180,
+    "p50": 17,
+    "p95": 18,
+    "max": 108,
+    "slow": 1,
+    "blockedMs": 26,
+    "parsedMs": 3057,
+    "renderers": "webgl2",
+    "taskMs": null,
+    "load": 2.9,
+    "errors": ""
+   },
+   "xterm": {
+    "runs": 3,
+    "ms": 3082,
+    "bytes": 3191016,
+    "frames": 183,
+    "p50": 17,
+    "p95": 18,
+    "max": 46,
+    "slow": 1,
+    "blockedMs": 0,
+    "parsedMs": 3058,
+    "renderers": "webgl2",
+    "taskMs": null,
+    "load": 2.9,
+    "errors": ""
+   },
+   "wterm": {
+    "runs": 3,
+    "ms": 3085,
+    "bytes": 3191016,
+    "frames": 183,
+    "p50": 17,
+    "p95": 19,
+    "max": 62,
+    "slow": 1,
+    "blockedMs": 0,
+    "parsedMs": 3061,
+    "renderers": "webgl2",
+    "taskMs": null,
+    "load": 2.9,
+    "errors": ""
+   }
+  }
+ },
+ "samples": {
+  "12 panes": {
+   "ovis": [
+    {
+     "ms": 3078,
+     "bytes": 3191016,
+     "frames": 181,
+     "p50": 17,
+     "p95": 18,
+     "max": 97,
+     "slow": 1,
+     "blockedMs": 26,
+     "parsedMs": 3057,
+     "renderers": "webgl2",
+     "taskMs": null,
+     "load": 2.818359375,
+     "errors": ""
+    },
+    {
+     "ms": 3078,
+     "bytes": 3191016,
+     "frames": 180,
+     "p50": 17,
+     "p95": 18,
+     "max": 112,
+     "slow": 1,
+     "blockedMs": 28,
+     "parsedMs": 3057,
+     "renderers": "webgl2",
+     "taskMs": null,
+     "load": 3.0283203125,
+     "errors": ""
+    },
+    {
+     "ms": 3083,
+     "bytes": 3191016,
+     "frames": 180,
+     "p50": 17,
+     "p95": 18,
+     "max": 108,
+     "slow": 1,
+     "blockedMs": 23,
+     "parsedMs": 3059,
+     "renderers": "webgl2",
+     "taskMs": null,
+     "load": 2.94580078125,
+     "errors": ""
+    }
+   ],
+   "xterm": [
+    {
+     "ms": 3076,
+     "bytes": 3191016,
+     "frames": 183,
+     "p50": 17,
+     "p95": 18,
+     "max": 47,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3058,
+     "renderers": "webgl2",
+     "taskMs": null,
+     "load": 2.75244140625,
+     "errors": ""
+    },
+    {
+     "ms": 3082,
+     "bytes": 3191016,
+     "frames": 183,
+     "p50": 17,
+     "p95": 18,
+     "max": 46,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3058,
+     "renderers": "webgl2",
+     "taskMs": null,
+     "load": 2.94384765625,
+     "errors": ""
+    },
+    {
+     "ms": 3083,
+     "bytes": 3191016,
+     "frames": 184,
+     "p50": 17,
+     "p95": 18,
+     "max": 36,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3060,
+     "renderers": "webgl2",
+     "taskMs": null,
+     "load": 3.10986328125,
+     "errors": ""
+    }
+   ],
+   "wterm": [
+    {
+     "ms": 3077,
+     "bytes": 3191016,
+     "frames": 183,
+     "p50": 17,
+     "p95": 18,
+     "max": 62,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3061,
+     "renderers": "webgl2",
+     "taskMs": null,
+     "load": 2.85205078125,
+     "errors": ""
+    },
+    {
+     "ms": 3085,
+     "bytes": 3191016,
+     "frames": 182,
+     "p50": 17,
+     "p95": 19,
+     "max": 62,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3061,
+     "renderers": "webgl2",
+     "taskMs": null,
+     "load": 2.85205078125,
+     "errors": ""
+    },
+    {
+     "ms": 3089,
+     "bytes": 3191016,
+     "frames": 184,
+     "p50": 17,
+     "p95": 19,
+     "max": 65,
+     "slow": 1,
+     "blockedMs": 0,
+     "parsedMs": 3058,
+     "renderers": "webgl2",
+     "taskMs": null,
+     "load": 2.9404296875,
+     "errors": ""
+    }
+   ]
+  }
+ }
+}

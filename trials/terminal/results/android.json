@@ -1,0 +1,57 @@
+{
+ "android": "16",
+ "chrome": "133.0.6943.137",
+ "gboard": "15.1.08.726012951-preload-x86_64",
+ "results": {
+  "types 한글, space": {
+   "plain field": "\"한글 \"",
+   "ovis": "yes \"한글 \"",
+   "xterm": "yes \"한글 \"",
+   "wterm": "NO \"ㅎㅏㄴㄱㅡㄹ \"",
+   "xterm+input": "yes \"한글 \"",
+   "wterm+input": "yes \"한글 \""
+  },
+  "types 값 becomes 갑사": {
+   "plain field": "\"갑사 \"",
+   "ovis": "yes \"갑사 \"",
+   "xterm": "yes \"갑사 \"",
+   "wterm": "NO \"ㄱㅏㅂㅅㅏ \"",
+   "xterm+input": "yes \"갑사 \"",
+   "wterm+input": "yes \"갑사 \""
+  },
+  "types Backspace inside a syllable": {
+   "plain field": "\"한글 \"",
+   "ovis": "yes \"한글 \"",
+   "xterm": "yes \"한글 \"",
+   "wterm": "NO \"ㅎㅏㄴ글 \"",
+   "xterm+input": "yes \"한글 \"",
+   "wterm+input": "yes \"한글 \""
+  },
+  "types 한글, Enter with the syllable open": {
+   "plain field": "\"한글⏎\"",
+   "ovis": "yes \"한글⏎\"",
+   "xterm": "yes \"한글⏎\"",
+   "wterm": "NO \"ㅎㅏㄴㄱㅡㄹ⏎\"",
+   "xterm+input": "yes \"한글⏎\"",
+   "wterm+input": "yes \"한글⏎\""
+  },
+  "types Backspace into a sent word": {
+   "plain field": "\"가나다 \"",
+   "ovis": "yes \"가나다 \"",
+   "xterm": "NO \"가나ㄷㅏ \"",
+   "wterm": "NO \"ㄱㅏㄴㅏㄷ다 \"",
+   "xterm+input": "yes \"가나다 \"",
+   "wterm+input": "yes \"가나다 \""
+  },
+  "a swipe scrolls back": {
+   "ovis": "yes 18 rows",
+   "xterm": "NO 0 rows",
+   "wterm": "yes 18 rows"
+  },
+  "a long press selects": {
+   "ovis": "NO {\"own\":\"\",\"native\":\"\"}",
+   "xterm": "NO {\"own\":\"\",\"native\":\"\"}",
+   "wterm": "yes {\"own\":\"한글\",\"native\":\"한글\"}"
+  }
+ }
+}

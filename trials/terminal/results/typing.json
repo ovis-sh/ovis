@@ -1,0 +1,443 @@
+[
+ {
+  "device": "Mac Safari",
+  "name": "한글, space",
+  "expected": "한글 ",
+  "got": {
+   "wterm+input": "한글 ",
+   "xterm": "ㅎㄱ ",
+   "xterm-beta": "ㅎㄱ ",
+   "wterm": "ㅎ하한ㄱ그글 ",
+   "xterm+input": "한글 ",
+   "ovis": "한글 "
+  },
+  "composing": {
+   "wterm+input": "한",
+   "xterm": "",
+   "xterm-beta": "",
+   "wterm": "",
+   "xterm+input": "한",
+   "ovis": "한"
+  }
+ },
+ {
+  "device": "Mac Safari",
+  "name": "값 becomes 갑사",
+  "expected": "갑사 ",
+  "got": {
+   "wterm+input": "갑사 ",
+   "xterm": "ㄱ사 ",
+   "wterm": "ㄱ가갑값갑사 ",
+   "xterm-beta": "ㄱ사 ",
+   "xterm+input": "갑사 ",
+   "ovis": "갑사 "
+  },
+  "composing": {
+   "wterm+input": "갑",
+   "xterm": "",
+   "wterm": "",
+   "xterm-beta": "",
+   "xterm+input": "갑",
+   "ovis": "갑"
+  }
+ },
+ {
+  "device": "Mac Safari",
+  "name": "한, Enter",
+  "expected": "한⏎",
+  "got": {
+   "wterm+input": "한⏎",
+   "xterm": "ㅎ⏎",
+   "wterm": "ㅎ하한⏎",
+   "xterm-beta": "ㅎ⏎",
+   "xterm+input": "한⏎",
+   "ovis": "한⏎"
+  },
+  "composing": {
+   "wterm+input": "한",
+   "xterm": "",
+   "wterm": "",
+   "xterm-beta": "",
+   "xterm+input": "한",
+   "ovis": "한"
+  }
+ },
+ {
+  "device": "Mac Safari",
+  "name": "Backspace inside a syllable",
+  "expected": "a",
+  "got": {
+   "wterm+input": "a",
+   "wterm": "ㅎ하한하ㅎa",
+   "xterm": "ㅎa",
+   "xterm-beta": "ㅎa",
+   "ovis": "a",
+   "xterm+input": "a"
+  },
+  "composing": {
+   "wterm+input": "한",
+   "wterm": "",
+   "xterm": "",
+   "xterm-beta": "",
+   "ovis": "한",
+   "xterm+input": "한"
+  }
+ },
+ {
+  "device": "Mac Safari",
+  "name": "dictation corrects itself",
+  "expected": "This is a test.⏎",
+  "got": {
+   "wterm+input": "This is a test.⏎",
+   "wterm": "thithisthis isthis is a testThis is a test.⏎",
+   "xterm-beta": "⏎",
+   "xterm": "⏎",
+   "ovis": "This is a test.⏎",
+   "xterm+input": "This is a test.⏎"
+  },
+  "composing": {
+   "wterm+input": "this is",
+   "wterm": "",
+   "xterm-beta": "",
+   "xterm": "",
+   "ovis": "this is",
+   "xterm+input": "this is"
+  }
+ },
+ {
+  "device": "iPad Safari",
+  "name": "abc한글, space",
+  "expected": "abc한글 ",
+  "got": {
+   "wterm": "abcㅎㅏㄴㄱㅡㄹ ",
+   "xterm": "abcㅎㅏㄴㄱㅡㄹ ",
+   "xterm+input": "abc한글 ",
+   "wterm+input": "abc한글 ",
+   "xterm-beta": "abcㅎㅏㄴㄱㅡㄹ ",
+   "ovis": "abc한글 "
+  },
+  "composing": {
+   "wterm": "",
+   "xterm": "",
+   "xterm+input": "",
+   "wterm+input": "",
+   "xterm-beta": "",
+   "ovis": ""
+  }
+ },
+ {
+  "device": "iPad Safari",
+  "name": "한, Enter",
+  "expected": "한⏎",
+  "got": {
+   "wterm": "ㅎㅏㄴ⏎",
+   "wterm+input": "한⏎",
+   "xterm+input": "한⏎",
+   "xterm": "ㅎㅏㄴ⏎",
+   "xterm-beta": "ㅎㅏㄴ⏎",
+   "ovis": "한⏎"
+  },
+  "composing": {
+   "wterm": "",
+   "wterm+input": "한",
+   "xterm+input": "한",
+   "xterm": "",
+   "xterm-beta": "",
+   "ovis": "한"
+  }
+ },
+ {
+  "device": "iPad Safari",
+  "name": "dictation corrects itself",
+  "expected": "This is a test.⏎",
+  "got": {
+   "xterm+input": "This is a test.⏎",
+   "wterm+input": "This is a test.⏎",
+   "wterm": "thithisthis isthis is a testThis is a test.⏎",
+   "xterm": "⏎",
+   "xterm-beta": "⏎",
+   "ovis": "This is a test.⏎"
+  },
+  "composing": {
+   "xterm+input": "this is",
+   "wterm+input": "this is",
+   "wterm": "",
+   "xterm": "",
+   "xterm-beta": "",
+   "ovis": "this is"
+  }
+ },
+ {
+  "device": "iPhone Safari",
+  "name": "한글, space",
+  "expected": "한글 ",
+  "got": {
+   "xterm": "ㅎㅏㄴㄱㅡㄹ ",
+   "wterm+input": "한글 ",
+   "wterm": "ㅎㅏㄴㄱㅡㄹ ",
+   "xterm-beta": "ㅎㅏㄴㄱㅡㄹ ",
+   "ovis": "한글 ",
+   "xterm+input": "한글 "
+  },
+  "composing": {
+   "xterm": "",
+   "wterm+input": "한",
+   "wterm": "",
+   "xterm-beta": "",
+   "ovis": "한",
+   "xterm+input": "한"
+  }
+ },
+ {
+  "device": "iPhone Safari",
+  "name": "한, Enter",
+  "expected": "한⏎",
+  "got": {
+   "xterm": "ㅎㅏㄴ⏎",
+   "wterm": "ㅎㅏㄴ⏎",
+   "wterm+input": "한⏎",
+   "ovis": "한⏎",
+   "xterm-beta": "ㅎㅏㄴ⏎",
+   "xterm+input": "한⏎"
+  },
+  "composing": {
+   "xterm": "",
+   "wterm": "",
+   "wterm+input": "한",
+   "ovis": "한",
+   "xterm-beta": "",
+   "xterm+input": "한"
+  }
+ },
+ {
+  "device": "iPhone Safari",
+  "name": "dictation corrects itself",
+  "expected": "This is a test.⏎",
+  "got": {
+   "xterm": "⏎",
+   "wterm+input": "This is a test.⏎",
+   "wterm": "thithisthis isthis is a testThis is a test.⏎",
+   "ovis": "This is a test.⏎",
+   "xterm-beta": "⏎",
+   "xterm+input": "This is a test.⏎"
+  },
+  "composing": {
+   "xterm": "",
+   "wterm+input": "this is",
+   "wterm": "",
+   "ovis": "this is",
+   "xterm-beta": "",
+   "xterm+input": "this is"
+  }
+ },
+ {
+  "device": "iPhone Safari",
+  "name": "a keyboard puts in a whole sentence",
+  "expected": "안녕하세요⏎",
+  "got": {
+   "xterm": "안⏎",
+   "wterm+input": "안녕하세요⏎",
+   "wterm": "안녕하세요⏎",
+   "ovis": "안녕하세요⏎",
+   "xterm-beta": "안⏎",
+   "xterm+input": "안녕하세요⏎"
+  },
+  "composing": {
+   "xterm": "",
+   "wterm+input": "",
+   "wterm": "",
+   "ovis": "",
+   "xterm-beta": "",
+   "xterm+input": ""
+  }
+ },
+ {
+  "device": "Android Chrome",
+  "name": "한글, space",
+  "expected": "한글 ",
+  "got": {
+   "wterm": "한글 ",
+   "ovis": "한글 ",
+   "wterm+input": "한글 ",
+   "xterm": "한글 ",
+   "xterm-beta": "한글 ",
+   "xterm+input": "한글 "
+  },
+  "composing": {
+   "wterm": "한",
+   "ovis": "한",
+   "wterm+input": "한",
+   "xterm": "한",
+   "xterm-beta": "‎한‎",
+   "xterm+input": "한"
+  }
+ },
+ {
+  "device": "Android Chrome",
+  "name": "한글, Enter with the syllable open",
+  "expected": "한글⏎",
+  "got": {
+   "wterm": "한글⏎",
+   "ovis": "한글⏎",
+   "wterm+input": "한글⏎",
+   "xterm": "한글⏎",
+   "xterm-beta": "한글⏎",
+   "xterm+input": "한글⏎"
+  },
+  "composing": {
+   "wterm": "한",
+   "ovis": "한",
+   "wterm+input": "한",
+   "xterm": "한",
+   "xterm-beta": "‎한‎",
+   "xterm+input": "한"
+  }
+ },
+ {
+  "device": "Android Chrome",
+  "name": "a suggestion replaces the word typed",
+  "expected": "the ",
+  "got": {
+   "wterm": "the ",
+   "ovis": "the ",
+   "wterm+input": "the ",
+   "xterm": "the ",
+   "xterm-beta": "the ",
+   "xterm+input": "the "
+  },
+  "composing": {
+   "wterm": "teh",
+   "ovis": "teh",
+   "wterm+input": "teh",
+   "xterm": "teh",
+   "xterm-beta": "‎teh‎",
+   "xterm+input": "teh"
+  }
+ },
+ {
+  "device": "Android Chrome",
+  "name": "SwiftKey: tes, test, test, space",
+  "expected": "test ",
+  "got": {
+   "wterm": "testesttest ",
+   "ovis": "test ",
+   "wterm+input": "test ",
+   "xterm-beta": "testesttest ",
+   "xterm": "test ",
+   "xterm+input": "test "
+  },
+  "composing": {
+   "wterm": "",
+   "ovis": "",
+   "wterm+input": "",
+   "xterm-beta": "",
+   "xterm": "",
+   "xterm+input": ""
+  }
+ },
+ {
+  "device": "Desktop Chrome",
+  "name": "한글, Enter with the syllable open",
+  "expected": "한글⏎",
+  "got": {
+   "wterm": "한글⏎",
+   "xterm": "한글⏎",
+   "xterm-beta": "한글⏎",
+   "xterm+input": "한글⏎",
+   "wterm+input": "한글⏎",
+   "ovis": "한글⏎"
+  },
+  "composing": {
+   "wterm": "한",
+   "xterm": "한",
+   "xterm-beta": "‎한‎",
+   "xterm+input": "한",
+   "wterm+input": "한",
+   "ovis": "한"
+  }
+ },
+ {
+  "device": "Desktop Chrome",
+  "name": "Japanese: にほんご to 日本語",
+  "expected": "日本語⏎",
+  "got": {
+   "xterm": "日本語⏎",
+   "xterm+input": "日本語⏎",
+   "wterm+input": "日本語⏎",
+   "wterm": "日本語⏎",
+   "xterm-beta": "日本語⏎",
+   "ovis": "日本語⏎"
+  },
+  "composing": {
+   "xterm": "日本語",
+   "xterm+input": "日本語",
+   "wterm+input": "日本語",
+   "wterm": "日本語",
+   "xterm-beta": "‎日本語‎",
+   "ovis": "日本語"
+  }
+ },
+ {
+  "device": "Desktop Chrome",
+  "name": "Chinese: nihao to 你好",
+  "expected": "你好⏎",
+  "got": {
+   "xterm": "你好⏎",
+   "xterm+input": "你好⏎",
+   "wterm": "你好⏎",
+   "wterm+input": "你好⏎",
+   "ovis": "你好⏎",
+   "xterm-beta": "你好⏎"
+  },
+  "composing": {
+   "xterm": "ni hao",
+   "xterm+input": "ni hao",
+   "wterm": "ni hao",
+   "wterm+input": "ni hao",
+   "ovis": "ni hao",
+   "xterm-beta": "‎ni hao‎"
+  }
+ },
+ {
+  "device": "Desktop Chrome",
+  "name": "a composition given up",
+  "expected": "a",
+  "got": {
+   "xterm": "a",
+   "xterm+input": "a",
+   "wterm+input": "a",
+   "wterm": "a",
+   "ovis": "a",
+   "xterm-beta": "a"
+  },
+  "composing": {
+   "xterm": "하",
+   "xterm+input": "하",
+   "wterm+input": "하",
+   "wterm": "하",
+   "ovis": "하",
+   "xterm-beta": "‎하‎"
+  }
+ },
+ {
+  "device": "Desktop Chrome",
+  "name": "Linux: a digit picks a candidate",
+  "expected": "地的",
+  "got": {
+   "xterm": "21",
+   "xterm+input": "地的",
+   "wterm+input": "地的",
+   "wterm": "21",
+   "ovis": "地的",
+   "xterm-beta": "21"
+  },
+  "composing": {
+   "xterm": "",
+   "xterm+input": "",
+   "wterm+input": "",
+   "wterm": "",
+   "ovis": "",
+   "xterm-beta": ""
+  }
+ }
+]
