@@ -14,10 +14,12 @@ export type Ask = { type: Act } | { type: "open"; url: string };
 export interface Shown {
   /** undefined until the PC has said it, null where there is none. */
   page: Page | null | undefined;
+  /** Where somebody sent it from here, until it has left the place where it was, or rests there after all: what they named may be a file, and no page. No longer than the connection that this was said on: it may not have come there. */
+  sent: string | null;
   /** Whether this device may use it, and is shown it. */
   uses: boolean;
-  /** There is a picture of it. */
-  drawn: boolean;
+  /** What it was as the picture came that is shown of it, null where there is none. */
+  drawn: Page | null;
   /** There is no connection, and not only for a moment. */
   lost: boolean;
   failed: Said<"failed">["why"] | null;
@@ -34,7 +36,7 @@ const COPIED_MS = 1_700;
 export class BrowserLine {
   readonly #viewer = uuid();
   readonly #changed = new Set<() => void>();
-  #shown: Shown = { page: undefined, uses: true, drawn: false, lost: false, failed: null };
+  #shown: Shown = { page: undefined, sent: null, uses: true, drawn: null, lost: false, failed: null };
   #draw: (picture: ImageBitmap) => void = () => {};
   /** The room there is, and what of it the PC was told. */
   #room: Room = { width: 1, height: 1, sharpness: 1 };
@@ -51,13 +53,15 @@ export class BrowserLine {
   #losing: ReturnType<typeof setTimeout> | undefined;
   /** Asked for before there was a connection: the one thing that waits for it. */
   #wants: Ask | null = null;
+  /** Where the page was as it was sent elsewhere, whether it has rested there, and whether it has begun to go since: it may only load on what was there. */
+  #left = { url: "", rested: false, goes: false };
   /** Who waits for what is marked, by the number that was asked with, and the last one of these. */
   readonly #copies = new Map<number, (text: string | null) => void>();
   #asked = 0;
 
   /** Pictures that came on this connection, and the newest one that nobody was shown yet. */
   #came = 0;
-  #next: ArrayBuffer | null = null;
+  #next: { bytes: ArrayBuffer; of: Page | null } | null = null;
   #painting = false;
   /** Another one once the page is: a picture that was still being read is of the one before. */
   #round = 0;
@@ -112,7 +116,11 @@ export class BrowserLine {
   readonly fails = (failed: Shown["failed"]): void => this.#show({ failed });
   readonly ask = (what: Ask): void => {
     this.fails(null);
-    if (!this.say(what) && what.type === "open") this.#wants = what;
+    const said = this.say(what), { page } = this.#shown;
+    if (what.type !== "open") return;
+    this.#wants = said ? null : what;
+    this.#left = { url: page?.url ?? "", rested: page?.loading === false, goes: false };
+    this.#show({ sent: what.url });
   };
   /** The text that is marked in the page: "" where none is, null where it could not be read. */
   readonly copied = (): Promise<string | null> => new Promise((give) => {
@@ -150,6 +158,7 @@ export class BrowserLine {
     clearTimeout(this.#quiet);
     this.#quiet = undefined;
     for (const give of this.#copies.values()) give(null);
+    if (!this.#wants) this.#show({ sent: null });
   }
   #lose(): void {
     const socket = this.#socket, stood = this.#greeted !== null && Date.now() - this.#greeted > AWAY_MS;
@@ -169,7 +178,7 @@ export class BrowserLine {
     this.#quiet = undefined;
     if (typeof data !== "string") {
       this.#came += 1;
-      this.#next = data;
+      this.#next = { bytes: data, of: this.#shown.page ?? null };
       void this.#paint();
       return;
     }
@@ -180,26 +189,32 @@ export class BrowserLine {
     clearTimeout(this.#losing);
     this.#losing = undefined;
     if (!word.page) { this.#round += 1; this.#next = null; }
-    this.#show({ page: word.page, uses: word.uses, lost: false, ...!word.page && { drawn: false } });
+    this.#show({ page: word.page, uses: word.uses, lost: false, ...!word.page && { drawn: null }, ...word.page && this.#hasLeft(word.page) && { sent: null } });
     if (this.#greeted !== null) return;
     this.#greeted = Date.now();
     this.size(this.#room);
-    if (this.#wants) this.say(this.#wants);
-    this.#wants = null;
+    if (this.#wants) this.ask(this.#wants);
+  }
+  #hasLeft({ url, loading }: Page): boolean {
+    const left = this.#left;
+    if (url !== left.url || (left.goes && !loading)) return true;
+    left.goes = left.rested && loading;
+    left.rested ||= !loading;
+    return false;
   }
 
   /** Draws the newest picture, one at a time: those that came while one was read are passed over. On a page that nobody sees none is drawn, and the PC sends no more until it hears that one was. */
   async #paint(): Promise<void> {
     if (this.#painting) return;
     this.#painting = true;
-    for (let bytes = this.#next; bytes && !document.hidden; bytes = this.#next) {
+    for (let next = this.#next; next && !document.hidden; next = this.#next) {
       const socket = this.#socket, frames = this.#came, round = this.#round;
       this.#next = null;
-      const picture = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" })).catch(() => null);
+      const picture = await createImageBitmap(new Blob([next.bytes], { type: "image/jpeg" })).catch(() => null);
       if (picture && round === this.#round) {
         this.#draw(picture);
         // it answers again
-        this.#show({ drawn: true, ...this.#shown.failed === "stuck" && { failed: null } });
+        this.#show({ drawn: next.of, ...this.#shown.failed === "stuck" && { failed: null } });
       }
       picture?.close();
       if (socket === this.#socket) this.say({ type: "seen", frames });

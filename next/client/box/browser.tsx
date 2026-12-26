@@ -62,16 +62,12 @@ function Address({ url, goes, wrong, changes, input, back }: { url: string; goes
 
 /** The web page beside a pane, in the browser of its PC: its agent uses it, or a person, who can take it over, use it with their mouse and keys as in any browser, and give it back. */
 export function Browser({ pc, pane, ends }: BoxProps) {
-  const [line] = useState(() => new BrowserLine(`${pc.address}/v1/panes/${encodeURIComponent(pane.id)}/browser`)), { page, uses, drawn, lost, failed } = useSyncExternalStore(line.subscribe, line.now);
+  const [line] = useState(() => new BrowserLine(`${pc.address}/v1/panes/${encodeURIComponent(pane.id)}/browser`)), { page, sent, uses, drawn, lost, failed } = useSyncExternalStore(line.subscribe, line.now);
   const box = useRef<HTMLDivElement>(null), picture = useRef<HTMLCanvasElement>(null), field = useRef<HTMLTextAreaElement>(null), address = useRef<HTMLInputElement>(null), take = useRef<HTMLButtonElement>(null);
   const sharpest = isRelayed(pc.address) ? SHARPEST_RELAYED : SHARPEST, mine = uses && page?.taken === true;
   const agent = pane.agent?.name, /** Its turn is over: it has the page still, and does nothing there. */ rests = pane.status === "idle" || pane.status === "done", /** Its pane is gone, and a person has it still. */ isLeft = !paneOf(pc, pane.id);
-  /** Where the person sent it, until it has left the place where it was, or rests there after all: what they named may be a file, and no page. `goes`: it has begun to, and not only loads on what was there. */
-  const [sent, setSent] = useState<{ to: string; from: string; rests: boolean; goes: boolean } | null>(null), url = sent?.to ?? page?.url ?? "";
-  if (sent && page) {
-    if (page.url !== sent.from || (sent.goes && !page.loading)) setSent(null);
-    else if (page.loading === sent.rests) setSent({ ...sent, rests: !page.loading, goes: page.loading });
-  }
+  /** What the page is, or without a connection what it was as it was drawn last: it may have gone on since. */
+  const is = lost && drawn && drawn.url !== page?.url ? drawn : page, url = sent ?? is?.url ?? "";
 
   /** Puts what is marked there into the clipboard, whose place the browser holds until it has come; with nothing marked it keeps what it has. */
   async function copies(): Promise<void> {
@@ -124,7 +120,6 @@ export function Browser({ pc, pane, ends }: BoxProps) {
     // one that this PC serves is shown in these screens as it is, where the browser allows that
     else if (page === null && SERVED && pc.address === "" && reached(url, location)?.framed) ends.show(`web/${encodeURIComponent(url)}`);
     else {
-      setSent({ to: url, from: page?.url ?? "", rests: page?.loading === false, goes: false });
       toPage();
       line.ask({ type: "open", url });
     }
@@ -133,7 +128,7 @@ export function Browser({ pc, pane, ends }: BoxProps) {
   const press = (type: Act, focus = false) => (): void => { if (focus) toPage(); line.ask({ type }); };
   const act = (label: string, type: Act, look = PLAIN) => <button key={type} ref={type === "take" ? take : undefined} type="button" disabled={lost} className={`${BUTTON} ${look}`} onClick={press(type, type === "take")}>{label}</button>;
 
-  const name = page?.title || url.replace(/^https?:\/\//i, "").replace(/\/.*$/s, "") || t.webPage;
+  const name = is?.title || url.replace(/^https?:\/\//i, "").replace(/\/.*$/s, "") || t.webPage;
   // nobody else would have it back
   const own = mine && !page.driven && !agent;
   useEffect(() => { ends.leaves?.(own ? () => line.ask({ type: "close" }) : null); return () => ends.leaves?.(null); }, [own]);

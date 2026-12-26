@@ -69,6 +69,41 @@ it("sends an address that was asked for before the PC was there once it is, and 
   expect(last().heard.length).toBe(2);
 });
 
+it("names where the page was sent until it has left, or rests there after all, and no longer than the connection that this went out on", async () => {
+  const to = "https://example.com/next", opens = (): void => line.ask({ type: "open", url: to }), says = (page: Partial<Page>): void => last().says({ type: "page", uses: true, page: { ...PAGE, ...page } });
+  opens();
+  says({ loading: true });
+  expect(line.now().sent).toBe(to);
+  says({ url: to, loading: true });
+  expect(line.now().sent).toBeNull();
+  // it still loaded what was there, and then a file came
+  says({ loading: true });
+  opens();
+  says({ loading: false });
+  expect(line.now().sent).toBe(to);
+  says({ loading: true });
+  says({ loading: false });
+  expect(line.now().sent).toBeNull();
+  // it may not have come there, also where nobody reads that the connection was lost
+  opens();
+  last().cut();
+  expect(line.now().sent).toBeNull();
+  await after(100);
+  expect([sockets.length, line.now().lost, line.now().sent]).toEqual([2, false, null]);
+  // the one that waits for a connection goes out on it, wherever the page is by then
+  does = "refuses";
+  last().cut();
+  opens();
+  await after(5_000);
+  expect(line.now()).toMatchObject({ lost: true, page: PAGE, sent: to });
+  does = "waits";
+  await after(4_000);
+  says({ url: "https://example.com/other" });
+  expect([last().heard, line.now().sent]).toEqual([[{ type: "open", url: to }], to]);
+  last().cut();
+  expect(line.now().sent).toBeNull();
+});
+
 it("comes back by itself as the same viewer, and calls the connection lost only where that takes longer than a moment", async () => {
   does = "waits";
   last().cut();
@@ -125,7 +160,7 @@ it("draws the newest picture, passes over those that came while one was read, an
   await until(() => reads!.length === 1);
   reads.shift()!();
   await until(() => reads!.length === 1);
-  expect([drawn, last().heard, line.now().drawn]).toEqual([["one"], [{ type: "seen", frames: 1 }], true]);
+  expect([drawn, last().heard, line.now().drawn]).toEqual([["one"], [{ type: "seen", frames: 1 }], PAGE]);
   reads.shift()!();
   await until(() => drawn.length === 2);
   await after(0);
@@ -136,9 +171,17 @@ it("draws the newest picture, passes over those that came while one was read, an
   last().says({ type: "page", uses: true, page: null });
   reads.shift()!();
   await until(() => last().heard.length === 3);
-  expect([drawn.length, line.now().drawn]).toEqual([2, false]);
-  // or of one that nobody shows any more
+  expect([drawn.length, line.now().drawn]).toEqual([2, null]);
+  // that the page has another address by now takes none back: it may draw nothing after that
   last().says({ type: "page", uses: true, page: PAGE });
+  last().shows("item");
+  await until(() => reads!.length === 1);
+  last().says({ type: "page", uses: true, page: { ...PAGE, url: "https://example.com/item" } });
+  reads.shift()!();
+  await until(() => last().heard.length === 4);
+  // but it is known where it was then
+  expect([drawn.at(-1), line.now().drawn]).toEqual(["item", PAGE]);
+  // or of one that nobody shows any more
   last().shows("last");
   await until(() => reads!.length === 1);
   const { length } = closed;
@@ -146,7 +189,7 @@ it("draws the newest picture, passes over those that came while one was read, an
   stop = null;
   reads.shift()!();
   await until(() => closed.length > length);
-  expect([drawn.length, closed.at(-1)]).toEqual([2, "last"]);
+  expect([drawn.length, closed.at(-1)]).toEqual([3, "last"]);
 });
 
 it("draws nothing where nobody sees it, and has a new connection when somebody comes back after long", async () => {
