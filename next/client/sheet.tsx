@@ -105,8 +105,8 @@ export function Side({ label, open, width, onClose, onGone, children }: { label:
 
 /** The menu of `More` on a phone; without a button that of a row a finger rested on. */
 export function PhoneMenu({ label, head, button, onClose, onClickCapture, choices, row, inside, tapped = false }: { label: string; head: ReactNode; choices: readonly Choice[]; row: string; inside: (choice: Choice) => ReactNode } & ({ tapped: boolean; button: ReactElement; onClose?: never; onClickCapture?: never } | { onClose: () => void; onClickCapture: (event: MouseEvent) => void; button?: never; tapped?: never })) {
-  // a row that comes or goes in the middle of a press would put another one under the finger, which then gets the click
-  const [pressed, press] = usePressed(), still = useRef(choices);
+  // a row that comes or goes in the middle of a press would put another one under the finger, which then gets the click. A finger may rest there for long
+  const [pressed, press] = usePressed(60_000), still = useRef(choices);
   if (!pressed) still.current = choices;
   return (
     <Sheet label={label} {...button ? { trigger: button, tapped } : { open: true, onClose, focus: () => null }}>

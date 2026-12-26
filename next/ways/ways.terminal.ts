@@ -3133,7 +3133,8 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.down();
     terminal.redraw();
     await shows(page, "here");
-    await Bun.sleep(300);
+    // however long the finger rests there
+    await Bun.sleep(3_300);
     await page.mouse.up();
     await see(search);
     // and they stand there the next time
