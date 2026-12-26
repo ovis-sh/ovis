@@ -201,7 +201,7 @@ it("lets a device that only watches hear of the page, with no picture of it, and
     says({ type: "take" });
     says({ type: "size", ...room(100) });
     says({ type: "open", url: "https://example.com/" });
-    await is({ held: true, page: { ...PAGE, taken: true, shape: "pointer" }, picture: picture() });
+    await is({ held: true, page: { ...PAGE, taken: true, shape: "pointer", dialog: { id: "7", kind: "alert", from: "example.com", says: "Your balance is 30" } }, picture: picture() });
     // the last picture is still of where the person was
     await is({ held: false, page: { ...PAGE, pictured: "https://example.com/of-the-person" } });
     const { url: _, title: __, ...rest } = PAGE;
@@ -250,6 +250,16 @@ it("has a move wait only so long for one that the page's browser does not take",
   expect(brief(deeds)).toEqual(["move 0.1", "move 0.2"]);
   // a clock that counts whole milliseconds may show one less
   expect(performance.now() - from).toBeGreaterThanOrEqual(498);
+});
+
+it("has the answer to a dialog wait for nothing, as the page stands still until it comes", async () => {
+  const { browsers, deeds, stops } = host({ picture: picture() }), one = open(browsers, "a"), answer = { type: "answer", dialog: "7", accept: true, text: "" } as const;
+  one.says({ type: "seen", frames: 1 });
+  stops();
+  for (let n = 0; n < 2_001; n++) one.says(writes("a"));
+  one.says(answer);
+  await answered();
+  expect([one.words.at(-1), deeds.length, deeds.at(-1)]).toEqual([{ type: "failed", why: "stuck" }, 2_001, ["p", answer]]);
 });
 
 it("takes no more than so many words for a page whose browser takes none, from all who use it together, says so, and goes on once half of them are done", async () => {

@@ -85,6 +85,7 @@ function news(browser: ScriptedBrowser): (...all: string[]) => Promise<void> {
     if (word.type === "pointer") return `${word.do} ${held}${word.x.toFixed(2)},${word.y.toFixed(2)} ${word.button} of ${word.buttons} x${word.clicks}`;
     if (word.type === "wheel") return `wheel ${held}${word.across},${word.down}`;
     if (word.type === "text" || word.type === "composing") return `${word.type} ${word.text}`;
+    if (word.type === "answer") return `answer ${word.dialog} ${word.accept}${word.text === undefined ? "" : ` ${word.text}`}`;
     return word.type === "close_window" ? `${word.type} ${word.window}` : word.type;
   };
   return async (...all) => {
@@ -405,6 +406,66 @@ export const BROWSER_WAYS: Ways = {
     browser.put({ url: "https://accounts.example.com/login", title: "Sign in", window: "login" });
     await see(boxOf("Sign in").getByText("Claude Code is using it"));
     equal(await closes.count(), 0);
+  } },
+
+  "a web page beside a chat: what a script of the page says or asks stands over it as the page's words, and whoever has the page answers": { ...PC, async walk({ page, pc, open }) {
+    const browser = await atWork(page, pc), did = news(browser), asked = page.getByRole("alertdialog");
+    /** the buttons and the words of what is asked, whose first line says who asks */
+    const says = async (...all: string[]): Promise<void> => { await until(async () => (await asked.locator("p, button").allTextContents()).join("|") === all.join("|")).catch(async () => deepEqual(await asked.locator("p, button").allTextContents(), all)); };
+    const has = (name: string): Promise<void> => until(() => button(page, name).evaluate((button) => button === button.ownerDocument.activeElement));
+    await open();
+    await page.getByRole("link", { name: "Show it" }).click();
+    await fills(page, browser);
+    // the agent has the page, and answers: a person reads it, and may take the page over for that
+    browser.put({ dialog: { id: "1", kind: "confirm", from: "jobs.example.com", says: "Send it now?\nNobody can take it back." } });
+    await says("jobs.example.com says", "Send it now?\nNobody can take it back.");
+    await page.mouse.click(...(await within(page))(0.5, 0.05));
+    await button(page, "Take over").click();
+    await says("jobs.example.com says", "Send it now?\nNobody can take it back.", "Cancel", "OK");
+    await has("OK");
+    await page.keyboard.press("Enter");
+    await did("take", "answer 1 true");
+    await gone(asked);
+    await typesThere(page);
+
+    // what they write in it goes nowhere else, and the page has the keyboard again after it
+    browser.put({ dialog: { id: "2", kind: "prompt", from: "", says: "Your name?", value: "Kim" } });
+    await says("This page says", "Your name?", "Cancel", "OK");
+    await until(() => page.getByRole("textbox", { name: "Your answer" }).evaluate((field) => field === field.ownerDocument.activeElement));
+    await page.keyboard.type("lee");
+    await page.keyboard.press("Enter");
+    await did("answer 2 true lee");
+    await typesThere(page);
+    // a key that they hold down there since before it came answers nothing, and Escape says no
+    await page.keyboard.down("Enter");
+    browser.put({ dialog: { id: "3", kind: "confirm", from: "jobs.example.com", says: "Once more?" } });
+    await has("OK");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await page.keyboard.press("Escape");
+    await did("down Enter", "up Enter", "answer 3 false");
+    // the page's own words are not asked where it may be left
+    browser.put({ dialog: { id: "4", kind: "leave", from: "jobs.example.com", says: "" } });
+    await says("jobs.example.com", "Leave this page?\nWhat you wrote there may be lost.", "Stay", "Leave");
+    await button(page, "Stay").click();
+    await did("answer 4 false");
+    await typesThere(page);
+
+    // whoever writes to the agent goes on with that, and a page that asks again and again can be left
+    await box(page).click();
+    browser.stands = true;
+    browser.put({ dialog: { id: "5", kind: "alert", from: "jobs.example.com", says: "Hello" } });
+    await says("jobs.example.com says", "Hello", "OK");
+    await page.keyboard.type("go on");
+    equal(await box(page).inputValue(), "go on");
+    await did();
+    await button(page, "OK").click();
+    await did("answer 5 true");
+    browser.put({ dialog: { id: "6", kind: "alert", from: "jobs.example.com", says: "Hello again" } });
+    await says("jobs.example.com says", "Hello again", "OK");
+    await address(page).fill("example.com");
+    await page.keyboard.press("Enter");
+    await did("open");
   } },
 
   "a web page beside a chat: over the terminal of its agent it says so too, and what is typed there goes to the terminal": { ...PC, async walk({ page, pc, open }) {

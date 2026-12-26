@@ -7,9 +7,9 @@
  * them, once each. The field and the page keep their keys: the panel's own Escape and Tab handling skip them
  * (`data-remote-keys`).
  */
-import { useRef, type KeyboardEvent, type PointerEvent, type WheelEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent, type PointerEvent, type WheelEvent } from "react";
 
-import { CONTROL_VIEWPORT, MAX_TYPED_TEXT, NAMED_KEYS, type ControlAction, type ControlState, type PersonInput } from "../../../../packages/protocol/browser-control.ts";
+import { CONTROL_VIEWPORT, MAX_TYPED_TEXT, NAMED_KEYS, type AnswerDialog, type ControlAction, type ControlState, type PageDialog, type PersonInput } from "../../../../packages/protocol/browser-control.ts";
 import { useT, type Translate } from "../lib/i18n.ts";
 import { cn } from "./ui/cn.ts";
 
@@ -30,10 +30,33 @@ function said(t: Translate, action: ControlAction): string {
     case "scroll": return t("Scrolled the page");
     case "screenshot": return t("Took a screenshot");
     case "close-window": return t("Closed a window of the page");
+    case "answer-dialog": return t("Answered a dialog of the page");
     case "take-over": return t("You took over the page");
     case "hand-back": return t("You handed the page back");
     case "hand-over": return t("The agent handed you the page: “{reason}”", { reason: action.reason ?? "" });
   }
+}
+
+/** A dialog that the page has open: its words, and whose they are. An answer takes the page over as a click on it does. */
+function PageAsks({ dialog, onAnswer }: { dialog: PageDialog; onAnswer: (answer: AnswerDialog) => void }) {
+  const t = useT(), id = useId();
+  const [text, setText] = useState(dialog.value ?? "");
+  const { kind, from } = dialog, prompt = kind === "prompt", leave = kind === "leave";
+  const answer = (accept: boolean): void => onAnswer({ kind: "answer-dialog", dialog: dialog.id, accept, ...(accept && prompt ? { text } : {}) });
+  return (
+    <div className="browser-control-dialog flex-none border-b border-border-hairline bg-elevated px-[var(--space-3)] py-[var(--space-2-5)] text-sm" role="alertdialog"
+      aria-labelledby={`${id}from`} aria-describedby={`${id}says`} data-kind={kind}>
+      <form className="flex flex-col gap-[var(--space-2)]" onSubmit={(event) => { event.preventDefault(); answer(true); }}>
+        <p id={`${id}from`} className="m-0 truncate text-meta text-text-dim">{from === "" ? t("This page says") : t("{site} says", { site: from })}</p>
+        <p id={`${id}says`} className="m-0 max-h-[40dvh] overflow-y-auto whitespace-pre-wrap text-text-strong wrap-anywhere">{leave ? t("Leave this page? What you wrote there may be lost.") : dialog.says}</p>
+        {prompt && <input className="input" aria-label={t("Your answer")} autoComplete="off" value={text} onChange={(event) => setText(event.target.value)} />}
+        <div className="flex justify-end gap-[var(--space-2)]">
+          {kind !== "alert" && <button type="button" className="btn" onClick={() => answer(false)}>{leave ? t("Stay on the page") : t("Cancel")}</button>}
+          <button type="submit" className="btn btn-primary">{leave ? t("Leave the page") : t("OK")}</button>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 const KEYS: ReadonlySet<string> = new Set(NAMED_KEYS);
@@ -102,6 +125,7 @@ export function BrowserControlView({ state, onInput, onHandBack }: BrowserContro
         {control.window && <button type="button" className="btn browser-control-window ms-auto min-w-0 max-w-full" onClick={() => onInput({ kind: "close-window" })}><span className="min-w-0 truncate">{t("Close the window")}</span></button>}
         {person && <button type="button" className="btn browser-control-back ms-auto min-w-0 max-w-full" onClick={onHandBack}><span className="min-w-0 truncate">{t("Let the agent continue")}</span></button>}
       </div>
+      {control.dialog && <PageAsks key={control.dialog.id} dialog={control.dialog} onAnswer={onInput} />}
       <div className="browser-control-page relative w-full flex-none cursor-default overflow-hidden bg-[var(--pdf-page)] focus-within:[outline:var(--ring)]" data-remote-keys=""
         style={{ aspectRatio: `${width} / ${height}` }}
         onPointerDown={onPointerDown} onWheel={onWheel}>

@@ -233,8 +233,8 @@ export class Browsers {
     const tell = (answer?: Answer): void => { if (answer) wire?.send(JSON.stringify(answer)); };
     // whoever has it next has no button down
     if (deed.type === "give") for (const one of this.#viewers.values()) if (this.pages.of(one.pane)?.id === page) this.#letGo(one);
-    // these ask nothing of the page's browser
-    if (deed.type === "take" || deed.type === "give" || deed.type === "close" || deed.type === "close_window") return void does().then(tell);
+    // these ask nothing of the page's browser, or are what the page waits for
+    if (deed.type === "take" || deed.type === "give" || deed.type === "close" || deed.type === "close_window" || deed.type === "answer") return void does().then(tell);
     // another window has come in front of what they see, or had as they pressed the button that comes up now
     if (deed.type === "pointer" && deed.do === "up" ? !down.has(deed.button) : sees?.of !== front && (deed.type === "text" || deed.type === "composing" || ((deed.type === "pointer" || deed.type === "key") && deed.do === "down"))) return;
     const way = this.#way(deed.type === "open" || deed.type === "back" || deed.type === "forward" || deed.type === "reload" ? "goes" : "does", page);
@@ -270,7 +270,7 @@ export class Browsers {
   #tell(viewer: Viewer, again = false): void {
     const { wire, uses, waits } = viewer, beside = this.pages.of(viewer.pane), picture = beside?.picture;
     if (!wire) return;
-    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, blank: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined } });
+    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, blank: undefined, dialog: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined } });
     const told = JSON.stringify({ type: "page", uses, page } satisfies BrowserWord);
     if (again || told !== viewer.told) wire.send(told);
     viewer.told = told;

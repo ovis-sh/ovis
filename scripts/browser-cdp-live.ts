@@ -5,7 +5,8 @@
 // browser_control_paused, reads too, and so does a new connection, and a page it was still waiting for does not come;
 // once the page is handed back the connection closes, and the agent connects anew and drives again. A wrong key is
 // refused, no cookie is read, no other page opens and the view keeps its size; a window that the page opens to sign in
-// (sign-in-sites.ts) comes to it as a popup; a PDF of the page prints; closing the browser in Playwright leaves the control,
+// (sign-in-sites.ts) comes to it as a popup; it answers what a form asks (form-site.ts), and one that is open as the person
+// takes the page over is theirs to answer; a PDF of the page prints; closing the browser in Playwright leaves the control,
 // and ending the control closes the connection.
 //
 //   bun scripts/check.ts run --build bun scripts/browser-cdp-live.ts
@@ -19,6 +20,7 @@ import { withBrowser } from "./browser-page.ts";
 import { chromePath } from "./chrome-path.ts";
 import { repo } from "./bench/machine.ts";
 import { withScene } from "./bench/speed-scene.ts";
+import { formSite } from "./form-site.ts";
 import { signInSites } from "./sign-in-sites.ts";
 
 const SITE = new URL(process.env["B4_SITE"] ?? "https://example.com/").href;
@@ -248,6 +250,31 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     await site.goto(SITE, { waitUntil: "load" });
   });
 
+  const form = formSite();
+  await check("it answers a dialog of the page itself, and one that is open as the person takes the page over stays for them", async () => {
+    assert.ok(site !== null && agent !== null);
+    await site.goto(form.url);
+    const heard: string[] = [], says = site.locator("#says"), pays = site.locator("#pays"), dialog = page.locator(".browser-control-dialog");
+    site.once("dialog", (one) => { heard.push(`${one.type()} ${one.message().split("\n")[0]}`); void one.accept(); });
+    await pays.click();
+    assert.deepEqual([heard, await says.innerText()], [["confirm 30,000원을 결제할까요?"], "Paid"]);
+    // this one it leaves open
+    const opened = site.waitForEvent("dialog"), pressed = failure(pays.click());
+    await opened;
+    await dialog.getByText("30,000원을 결제할까요?").waitFor();
+    assert.match(await failure(connect()), /browser_dialog_open/);
+    const closed = disconnected(agent);
+    await dialog.getByRole("button", { name: "OK" }).click();
+    await page.getByText("You have this page. The agent waits.").waitFor();
+    await dialog.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Let the agent continue" }).click();
+    await closed;
+    await pressed;
+    ({ agent, site } = await connect());
+    assert.equal(await site.locator("#says").innerText(), "Paid");
+    await site.goto(SITE, { waitUntil: "load" });
+  });
+
   await check("it prints the page to a PDF, through the stream its own printToPDF was given", async () => {
     assert.ok(site !== null);
     const pdf = await site.pdf();
@@ -273,7 +300,7 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     assert.equal((await sdk.browser.controlState(panelId)).control, null);
   });
 
-  await sites.stop();
+  await Promise.all([sites.stop(), form.stop()]);
   return { site: SITE, checks };
 }));
 await never.stop(true);

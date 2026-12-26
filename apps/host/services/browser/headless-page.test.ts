@@ -6,6 +6,7 @@ import type { ControlFrame } from "../../../../packages/protocol/browser-control
 import { withEnv, withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { AgentCdp } from "./agent-cdp.ts";
 import { AgentBrowser, wheeled, type PageWindow } from "./headless-page.ts";
+import { DialogOpen } from "./page-dialogs.ts";
 
 it("refuses at once a browser that cannot be started, rather than waiting on it, and tries again for the next page", () => withTempDir("ovis-headless-", async (dir) => {
   const chrome = join(dir, "chrome");
@@ -47,6 +48,9 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * opens one, `window slow` one whose page takes long to come and that shows nothing before, and `window left` one that names
  * nobody as its opener, as a click with Ctrl does; `end` closes the one it runs in. Each has pictures and an address of its own.
  * `window Target.attachToTarget` opens one that closes with the answer to that call, both in one go.
+ * As Chrome does, `dialog confirm Really?` is not answered before that dialog is closed, nor is anything else that was asked
+ * meanwhile of its page or of a window of that, but where it has been. Another address closes it. A page whose address says
+ * `unsaved` asks whether it may be left. What had to wait is written down as `held`.
  * As Chrome does, too: a page whose address says `slow` stays on its way until it is stopped, and does not say meanwhile where
  * it is scrolled to. A wheel of 404 pixels and a size as wide get no answer, as some that is under way as another page
  * comes, nor does one that is sent to the address `404`, as by a server that says nothing. A picture
@@ -137,15 +141,35 @@ const ends = (page) => {
   if (!pages.delete(page.targetId)) return;
   for (const [sessionId, its] of on) if (its === page) { on.delete(sessionId); send({ method: "Target.detachedFromTarget", params: { sessionId, targetId: page.targetId } }); }
   send({ method: "Target.targetDestroyed", params: { targetId: page.targetId } });
+  if (dialogs.delete(page)) goOn();
 };
 let made = 0;
 let buffer = "";
+/** the dialogs that are open, by page, and all that waits for one of them */
+const dialogs = new Map(), late = [];
+const family = (page) => pages.has(page.openerId) ? family(pages.get(page.openerId)) : page;
+const asks = (page, type, message, over) => {
+  dialogs.set(page, over);
+  const [says, defaultPrompt = ""] = message.split("|");
+  say(page, "Page.javascriptDialogOpening", { url: page.past.entries[page.past.currentIndex].url, frameId: page.targetId, message: says, type, hasBrowserHandler: false, defaultPrompt });
+};
+/** all that had to wait has its turn before whatever came since */
+const goOn = () => { buffer = late.splice(0).join("") + buffer; };
+const closes = (page, accept, text = "") => {
+  const over = dialogs.get(page);
+  dialogs.delete(page);
+  say(page, "Page.javascriptDialogClosed", { frameId: page.targetId, result: accept, userInput: text });
+  over(accept, text);
+  goOn();
+};
 const input = createReadStream(null, { fd: 3, encoding: "utf8" });
 input.on("data", (chunk) => {
   buffer += chunk;
   for (let at = buffer.indexOf("\0"); at >= 0; at = buffer.indexOf("\0")) {
-    const { id, method, params, sessionId } = JSON.parse(buffer.slice(0, at));
+    const text = buffer.slice(0, at + 1), { id, method, params, sessionId } = JSON.parse(text.slice(0, -1));
     buffer = buffer.slice(at + 1);
+    const its = on.get(sessionId), open = its && [...dialogs.keys()].find((one) => family(one) === family(its));
+    if (open && !["Page.handleJavaScriptDialog", "Page.getNavigationHistory", "Page.navigate", "Page.navigateToHistoryEntry"].includes(method)) { note("held " + method); late.push(text); continue; }
     // a call on a session names it, and a detach the session it ends
     note(method + (sessionId ? " @" + sessionId : "") + (method === "Target.detachFromTarget" ? " " + params.sessionId : ""));
     if (sessionId || /^(Emulation|Target)/.test(method)) appendFileSync(join(dirname(profile), "asked.log"), JSON.stringify([Date.now(), sessionId ?? "browser", method, params]) + "\n");
@@ -188,6 +212,25 @@ input.on("data", (chunk) => {
     }
     if (page && (method === "Runtime.evaluate" || !url.includes("long"))) for (const done of taking.splice(0)) done();
     if (method === "Page.captureScreenshot") continue;
+    if (method === "Page.handleJavaScriptDialog") {
+      if (!dialogs.has(page)) { send({ id, error: { code: -32602, message: "No dialog is showing" } }); continue; }
+      closes(page, params.accept, params.promptText);
+      send({ id, result: {} });
+      continue;
+    }
+    if (method === "Runtime.evaluate" && params.expression.startsWith("dialog")) {
+      const [, type, message] = /^dialog (\w+) (.*)$/s.exec(params.expression);
+      asks(page, type, message, (accept, text) => send({ id, result: { result: { type: "string", value: accept + " " + text } } }));
+      continue;
+    }
+    if (/^Page\.navigate/.test(method)) {
+      if (dialogs.has(page)) closes(page, false);
+      if (url.includes("unsaved") && page.leaves !== id) {
+        asks(page, "beforeunload", "", (accept) => { if (accept) { page.leaves = id; late.unshift(text); } else send({ id, result: { frameId: page.targetId, errorText: "net::ERR_ABORTED" } }); });
+        continue;
+      }
+    }
+    if (method === "Runtime.evaluate" && params.expression.startsWith("[location")) { send({ id, result: { result: { value: [url, page.title] } } }); continue; }
     // what a script does that closes its window is not answered any more
     if (method === "Runtime.evaluate" && params.expression === "end") { ends(page); continue; }
     if (method === "Runtime.evaluate" && params.expression.startsWith("window")) {
@@ -644,6 +687,96 @@ it.skipIf(process.platform === "win32")("gives a window that names no page to th
   first.close();
   await until(() => asked("Target.closeTarget", "browser").length === 8);
   second.close();
+  await gone();
+}));
+
+/** what became of it */
+const came = (given: Promise<unknown>): Promise<unknown> => given.then((value) => value ?? "done", (error: Error) => error instanceof DialogOpen ? "a dialog is open" : error.message);
+
+it.skipIf(process.platform === "win32")("stands still while the page has a dialog open: it tells what that asks, asks only what the page need not answer itself, and goes on once it is answered", () => withFakeBrowser("", async ({ browser, asked, heard, gone }) => {
+  const frames: string[] = [], told: (string | undefined)[] = [];
+  const page = await browser.openPage({ ...EVENTS, onFrame: (frame) => frames.push(drawn(frame!)), onChange: () => { const now = page.dialog()?.says; if (now !== told.at(-1)) told.push(now); } });
+  await page.navigate("https://shop.example/cart", new AbortController().signal);
+  expect([page.dialog(), await page.answer("1", true)]).toEqual([undefined, false]);
+  const script = came(page.evaluate("dialog confirm Empty the cart?"));
+  await until(() => page.dialog() !== undefined);
+  const { id, ...dialog } = page.dialog()!;
+  expect([await script, dialog]).toEqual(["a dialog is open", { kind: "confirm", from: "shop.example", says: "Empty the cart?" }]);
+  // each of them would have hung, and what came of a press would have come after the answer
+  expect(await Promise.all([page.evaluate("1"), page.screenshot(), page.look(), page.input([wheeled(1, 1, 0, 120)]), page.input([wheeled(1, 1, 0, 120)], 30_000)].map(came))).toEqual(Array(5).fill("a dialog is open"));
+  expect([page.url(), page.title(), page.way().loading]).toEqual(["https://shop.example/cart", "Opened https://shop.example/cart", false]);
+  expect(heard().filter((line) => line.startsWith("held") && !line.endsWith("Ack"))).toEqual([]);
+  // that one is not open
+  expect([await page.answer("0", true), page.dialog()?.id, asked("Page.handleJavaScriptDialog")]).toEqual([false, id, []]);
+  expect([await page.answer(id, true), page.dialog(), await page.answer(id, true)]).toEqual([true, undefined, false]);
+  expect(asked("Page.handleJavaScriptDialog").map(({ params }) => params)).toEqual([{ accept: true }]);
+  await page.evaluate("1");
+  await until(() => frames.at(-1) === "session-1 change 1");
+  expect([frames.at(-1), told]).toEqual(["session-1 change 1", ["Empty the cart?", undefined]]);
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("tells what a prompt has in its field and answers it with a text or without, and shows only the beginning of what goes on for long", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+  const page = await browser.openPage(EVENTS);
+  /** opens it, and answers that one */
+  const asks = async (what: string, ...answer: [accept: boolean, text?: string]) => {
+    void came(page.evaluate(`dialog ${what}`));
+    await until(() => page.dialog() !== undefined);
+    const { id, ...dialog } = page.dialog()!;
+    await page.answer(id, ...answer);
+    return dialog;
+  };
+  expect(await asks("prompt Your name?|Kim", true, "Lee")).toEqual({ kind: "prompt", from: "", says: "Your name?", value: "Kim" });
+  expect(await asks("prompt Your name?", true)).toEqual({ kind: "prompt", from: "", says: "Your name?", value: "" });
+  expect(await asks(`alert ${"a".repeat(5_000)}`, false)).toEqual({ kind: "alert", from: "", says: `${"a".repeat(2_000)}…` });
+  expect(asked("Page.handleJavaScriptDialog").map(({ params }) => params)).toEqual([{ accept: true, promptText: "Lee" }, { accept: true }, { accept: false }]);
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("asks whether a page may be left, which takes no longer than any other way there, and goes or stays as it is answered", () => withFakeBrowser("", async ({ browser, gone }) => {
+  const page = await browser.openPage(EVENTS), { signal } = new AbortController(), [form, next] = ["https://example.com/unsaved", "https://example.com/next"];
+  const asks = async (): Promise<string> => { await until(() => page.dialog() !== undefined); expect(page.dialog()).toMatchObject({ kind: "leave", from: "example.com", says: "" }); return page.dialog()!.id; };
+  await page.navigate(form, signal);
+  const agents = came(page.navigate(next, signal));
+  const first = await asks();
+  expect([await agents, await page.answer(first, false), page.dialog()]).toEqual(["a dialog is open", true, undefined]);
+  await page.look().catch(() => undefined);
+  expect(page.url()).toBe(form);
+  // the way there of a person is over too: what they do next waits for nothing
+  const persons = came(page.go({ url: next }));
+  const second = await asks();
+  expect([await persons, await page.answer(second, true)]).toEqual(["done", true]);
+  await until(() => page.url() === next);
+  expect(page.url()).toBe(next);
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("takes a page and its windows to wait for a dialog of any of them, and that to be gone with the one that asked, or as another page comes there", () => withFakeBrowser("", async ({ browser, heard, gone }) => {
+  const page = await browser.openPage(EVENTS), other = await browser.openPage(EVENTS);
+  await page.evaluate("window");
+  await until(() => page.windows().length === 1);
+  const [window] = page.windows();
+  void came(window!.evaluate("dialog confirm Allow?"));
+  await until(() => page.dialog() !== undefined);
+  expect([await came(page.evaluate("1")), await came(window!.screenshot()), await came(other.evaluate("1"))]).toEqual(["a dialog is open", "a dialog is open", "done"]);
+  // the page asks as well, and is heard once the first is answered
+  window!.close();
+  await until(() => page.dialog() === undefined);
+  expect([page.dialog(), page.windows(), await came(page.evaluate("1"))]).toEqual([undefined, [], "done"]);
+  void came(page.evaluate("dialog alert Again"));
+  await until(() => page.dialog() !== undefined);
+  await page.go({ url: "https://example.com/elsewhere" });
+  await until(() => page.url() === "https://example.com/elsewhere");
+  expect([page.dialog(), await came(page.evaluate("1"))]).toEqual([undefined, "done"]);
+  expect(heard().filter((line) => line.startsWith("held") && !line.endsWith("Ack"))).toEqual([]);
+  // one that is closed with a dialog open is closed
+  void came(page.evaluate("dialog alert Again"));
+  await until(() => page.dialog() !== undefined);
+  page.close();
+  other.close();
   await gone();
 }));
 

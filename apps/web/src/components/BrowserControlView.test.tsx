@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
 import { act } from "react";
-import type { ControlFrame, ControlState, PersonInput } from "../../../../packages/protocol/browser-control.ts";
+import type { ControlFrame, ControlState, PageDialog, PersonInput } from "../../../../packages/protocol/browser-control.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { BrowserControlView } from "./BrowserControlView.tsx";
@@ -46,4 +46,26 @@ it("lets the window in front of the page be closed while there is one, and waits
   expect(page.one(".browser-control-page").textContent).toBe("Loading…");
   await act(async () => { page.one(".browser-control-window").click(); });
   expect(inputs).toEqual([{ kind: "close-window" }]);
+});
+
+it("shows the dialog of the page as the page's words, whoever has it, and answers that one by a press of a person", async () => {
+  const inputs: PersonInput[] = [], shown = async (dialog: PageDialog | undefined): Promise<(string | null)[]> => {
+    await page.render(<SettingsProvider><BrowserControlView state={{ seq: 1, control: { ...control!, ...(dialog && { dialog }) }, frame: null }} onInput={(input) => inputs.push(input)} onHandBack={() => undefined} /></SettingsProvider>);
+    return [...page.container.querySelectorAll(".browser-control-dialog :is(p, button)")].map((part) => part.textContent);
+  };
+  const press = (name: string): Promise<void> => act(async () => { [...page.container.querySelectorAll<HTMLButtonElement>(".browser-control-dialog button")].find((button) => button.textContent === name)!.click(); });
+  const asks = { id: "1", from: "shop.example", says: "Pay 30?" };
+  expect(await shown(undefined)).toEqual([]);
+  expect(await shown({ ...asks, kind: "confirm" })).toEqual(["shop.example says", "Pay 30?", "Cancel", "OK"]);
+  await press("Cancel");
+  await press("OK");
+  expect(await shown({ ...asks, id: "2", kind: "alert", from: "" })).toEqual(["This page says", "Pay 30?", "OK"]);
+  expect(await shown({ ...asks, id: "3", kind: "leave", says: "" })).toEqual(["shop.example says", "Leave this page? What you wrote there may be lost.", "Stay on the page", "Leave the page"]);
+  await press("Leave the page");
+  await shown({ ...asks, id: "4", kind: "prompt", value: "Kim" });
+  expect(page.one<HTMLInputElement>(".browser-control-dialog input").value).toBe("Kim");
+  await press("OK");
+  expect(inputs).toEqual([
+    { kind: "answer-dialog", dialog: "1", accept: false }, { kind: "answer-dialog", dialog: "1", accept: true }, { kind: "answer-dialog", dialog: "3", accept: true }, { kind: "answer-dialog", dialog: "4", accept: true, text: "Kim" },
+  ]);
 });

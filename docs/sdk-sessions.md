@@ -277,6 +277,13 @@ closes: the panel shows it, every call reads and drives it, and what the calls a
 page has its windows, up to five at a time. `browser.close_window` closes the one in front and leads back to the page, as the
 person's own button does.
 
+A page may open a dialog: an `alert`, a `confirm` or a `prompt` of a script, or the question whether it may be left though
+something written there may be lost (`leave`). The page stands still until whoever has it answers, however long that takes.
+The call that the dialog opened on answers with it, as `browser.state` does: `dialog` has its `id`, its `kind`, the site it
+is `from` and what it `says`, in the page's words. `browser.answer_dialog` answers it by that `id`, with `accept` and for a
+prompt `text`. Until then any other call that would act on the page or read it fails with `browser_dialog_open`, and so does
+a new connection of a tool. A person who has the page is shown the dialog and answers it themselves.
+
 `browser.hand_over` gives the page to the person for what is theirs to do there, with a `reason`: one line of plain text of
 up to 160 characters, without an address. The page is theirs as if they had taken it, until they give it back or close it.
 Meanwhile the agent's pane waits for them as with a question: in the list, in its count and in their devices' alerts, which

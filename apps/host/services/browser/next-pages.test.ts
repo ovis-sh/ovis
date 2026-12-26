@@ -177,6 +177,19 @@ it("shows the window that a page opened, and has it do what a person does there,
   expect(did).toEqual([]);
 }));
 
+it("tells of the dialog that a page has open, and answers it for whoever has the page and for nobody else", () => withTempDir("ovis-pages-", async (dir) => {
+  const dialog = { id: "7", kind: "prompt" as const, from: "example.com", says: "Your name?", value: "Kim" }, answers: unknown[][] = [];
+  let open: typeof dialog | undefined = dialog;
+  const { controls, panels, pages } = await pcOf(dir, async () => fakePage(SITE, () => undefined, { dialog: () => open, answer: async (...given) => { answers.push(given); open = undefined; return true; } }));
+  const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: SITE }), answer = { type: "answer", dialog: "7", accept: true, text: "Lee" } as const;
+  await controls.start(id, "w1:p1");
+  expect(pages.of("w1:p1")!.page).toMatchObject({ taken: false, dialog });
+  // its agent has it
+  expect([await why(pages, answer), answers]).toEqual([undefined, []]);
+  await pages.does("w1:p1", { type: "take" });
+  expect([await why(pages, answer), answers, pages.of("w1:p1")!.page.dialog]).toEqual([undefined, [["7", true, "Lee"]], undefined]);
+}));
+
 it("is done with what a person asks of a page only once its browser has taken it, its size too", () => withTempDir("ovis-pages-", async (dir) => {
   const { promise, resolve } = Promise.withResolvers<void>(), over: string[] = [];
   const { pages } = await pcOf(dir, async () => fakePage(SITE, () => undefined, { input: () => promise, go: () => promise, view: () => promise }));

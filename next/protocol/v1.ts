@@ -470,9 +470,12 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           `reason`: what that agent asks the person to do there, in words of its own, as it handed the page over.
  *           `pictured`: the address that the pictures after this word are still of, where the page has another one by now.
  *           `window`: it is one that the page opened, by a name of its own. `blank`: it has drawn nothing yet, as it takes
- *           long to come, and what the last picture showed is not in front any more
- *           `uses`: whether this device may use it. One that may only watch gets no picture, nor, while a person has the
- *           page, its `url` and its `title`. `shape`: of the mouse where that was last in a page that a person has, as CSS
+ *           long to come, and what the last picture showed is not in front any more. `dialog`: that it or a window of it has
+ *           open, and stands still in until whoever has the page answers: what a script `says` with `alert`, or asks with
+ *           `confirm` or `prompt`, whose field has that `value` at first; or, as `leave`, whether it may be left though
+ *           something written there may be lost. `from`: the site it is of, "" where that has none
+ *           `uses`: whether this device may use it. One that may only watch gets no picture and no dialog, nor, while a
+ *           person has the page, its `url` and its `title`. `shape`: of the mouse where that was last in a page that a person has, as CSS
  *           names it (`cursor`); without it the usual one
  *   failed  what this viewer asked for last could not be done: no `browser` starts on the PC, it is `full`, as it keeps
  *           only so many pages at a time, that is no `address` of a web page, or the page or its pane is `gone`. Or it is
@@ -480,8 +483,9 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *   copied  the answer to the `copy` with its number `n`: "" where nothing is marked, null where that could not be read, as it
  *           is longer than a `text` may be or stands in a frame of another site
  */
+const PageDialog = z.object({ id, kind: word(["alert", "confirm", "prompt", "leave"], "confirm"), from: z.string(), says: z.string(), value: z.optional(z.string()) });
 export const BrowserWord = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()), window: z.optional(z.string()), blank: z.optional(z.literal(true)) })) }),
+  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()), window: z.optional(z.string()), dialog: z.optional(PageDialog), blank: z.optional(z.literal(true)) })) }),
   z.object({ type: z.literal("failed"), why: word(["browser", "full", "address", "gone", "stuck", "failed"], "failed") }),
   z.object({ type: z.literal("copied"), n: z.int(), text: z.nullable(z.string()) }),
 ]);
@@ -495,6 +499,8 @@ export type BrowserWord = z.infer<typeof BrowserWord>;
  *   give      its agent has it back. One that a person opened is offered to the agents of the PC, and goes on as it is
  *   close     the page ends, whoever has it
  *   close_window  that `window` of the page closes, and no other that has come in front of it since
+ *   answer    what they say to the `dialog` of that `id`, if it is the one that is open still: `accept` is its OK, or that the
+ *             page may be left. `text` for a prompt
  *   pointer   the mouse, at that part of the picture from its left and its top. `buttons` are down by then; `button` went
  *             down or up, as one of so many `clicks` in a row. All of it as a browser tells it
  *   wheel     at that part of the picture, so many pixels of the page `across` and `down`
@@ -512,11 +518,12 @@ export type BrowserWord = z.infer<typeof BrowserWord>;
  *   there     asks a PC that has been quiet for long whether it is there: `page` is the answer
  */
 const part = z.number().check(z.gte(0), z.lte(1)), far = z.number().check(z.gte(-10_000), z.lte(10_000)), held = z.optional(z.array(z.enum(["alt", "ctrl", "shift", "command"])).check(z.maxLength(4)));
-const named = z.string().check(z.minLength(1), z.maxLength(32));
+const named = z.string().check(z.minLength(1), z.maxLength(32)), its = z.string().check(z.maxLength(100));
 export const BrowserInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("open"), url: z.string().check(z.minLength(1), z.maxLength(2_048)) }),
   z.object({ type: z.enum(["take", "give", "close", "back", "forward", "reload"]) }),
-  z.object({ type: z.literal("close_window"), window: z.string().check(z.maxLength(100)) }),
+  z.object({ type: z.literal("close_window"), window: its }),
+  z.object({ type: z.literal("answer"), dialog: its, accept: z.boolean(), text: z.optional(z.string().check(z.maxLength(100_000))) }),
   z.object({ type: z.literal("copy"), n: z.int() }),
   z.object({ type: z.literal("pointer"), do: z.enum(["move", "down", "up"]), x: part, y: part, button: z._default(z.int().check(z.gte(0), z.lte(4)), 0), buttons: z.int().check(z.gte(0), z.lte(31)), clicks: z._default(z.int().check(z.gte(0), z.lte(1_000)), 0), held }),
   z.object({ type: z.literal("wheel"), x: part, y: part, across: far, down: far, held }),
