@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Broken } from "../broken.tsx";
 import { type Back, Composer } from "../composer.tsx";
-import type { Pane } from "../../protocol/v1.ts";
+import { COLLIE, type Pane } from "../../protocol/v1-first.ts";
 import type { Draft } from "../drafts.ts";
 import { isCovered } from "../back.ts";
 import { go, led } from "../go.ts";
@@ -62,7 +62,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
   const asks = questionIn(pc, pane.id), model = useModel(address, pane, reader, asks?.id);
   // what its program asks about a change made here its PC answers itself
   const question = asks && model.asks(asks.id) ? undefined : asks;
-  const terminal = useMemo(() => <a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace {...use(...viewed("terminal", "pane", pane.agent))}>{t.seeTerminal}</a>, [pc.address, pane.id, pane.agent?.id]);
+  const terminal = useMemo(() => pane.id === COLLIE ? null : <a className="text-accent" href={linkTo(pc, pane.id, "terminal")} data-replace {...use(...viewed("terminal", "pane", pane.agent))}>{t.seeTerminal}</a>, [pc.address, pane.id, pane.agent?.id]);
   // to go on, or to try again, is nothing to say to who has not begun
   const unsaid = useSyncExternalStore(reader.subscribe, () => reader.view()?.entries.length === 0);
   const chat = useRef<Shown>(null);
@@ -109,6 +109,9 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
     all.push(drafts.of(draftKey));
     drafts.put(draftKey, { text: all.map(({ text }) => text).filter(Boolean).join("\n"), files: all.flatMap(({ files }) => files) });
   };
+  // the program that Collie is is not there: what was said goes back into the box, to be sent again once it is
+  const [lacks, setLacks] = useState<string | null>(null), kept = sent.findLast(({ state, why }) => state === "refused" && (why === "not_installed" || why === "signed_out"));
+  useEffect(() => { if (kept) { setLacks(t.why[kept.why!]); act.edit(kept); } }, [kept, act]);
   const opened = useOpened(pane.page !== undefined);
   const last = question && answerTo(sent, address, question), taken = last?.state === "delivered" ? last.request : undefined;
   // one that was taken before the question came up: somebody has come back to it since
@@ -131,8 +134,8 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
       {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={now} front={front} seen={seen} live={connected} earlier={place && (() => import("../new.tsx").then(({ earlierOf }) => earlierOf(pc, place, pane)).catch(() => null))} unsaid={unsaid} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
-        returned={returned}
-        send={(text, files) => send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() })} />}
+        lacks={lacks} returned={returned}
+        send={(text, files) => { setLacks(null); return send({ kind: "message", text, files: files.map((file) => ({ name: file.name, file })), ...reader.end() }); }} />}
     </Reaches>
   );
 }
