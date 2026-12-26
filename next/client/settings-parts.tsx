@@ -1,7 +1,7 @@
 import { Select } from "@base-ui/react/select";
 import { Switch } from "@base-ui/react/switch";
 import { Tooltip } from "@base-ui/react/tooltip";
-import { Check, ChevronDown, ChevronRight, type LucideIcon, Minus, Plus, RotateCcw } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ClipboardPaste, CornerDownLeft, History, type LucideIcon, Minus, Move, Paperclip, Plus, RotateCcw, TextCursorInput, TextQuote } from "lucide-react";
 import { createContext, type CSSProperties, isValidElement, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PcView } from "./pc.ts";
 import { isReached } from "./way.ts";
@@ -12,6 +12,9 @@ const PRESS = "inline-flex min-h-8.5 items-center justify-center gap-2 rounded-m
 export const BTN = `${PRESS} border-line bg-box text-strong shadow-control hover:bg-hover`, BTN_GHOST = `${PRESS} border-transparent text-text hover:bg-hover`, BTN_PRIMARY = `${PRESS} border-primary bg-primary text-on-primary hover:opacity-90`;
 const FIELD = "rounded-md border border-edge bg-input text-sm text-strong shadow-sunk disabled:opacity-50 touch:h-11";
 export const INPUT = `${FIELD} h-8.5 min-w-0 px-3 touch:text-field`;
+
+/** The signs on the key bar for what opens or does something there. */
+export const KEY_ICONS: Readonly<Record<string, LucideIcon>> = { arrows: Move, replies: TextQuote, history: History, direct: TextCursorInput, paste: ClipboardPaste, attach: Paperclip, send: CornerDownLeft };
 
 /** What is looked for in the settings, word by word: a row that says not all of them is not drawn (`.finds` hides what stands around it). */
 export const Sought = createContext<readonly string[]>([]), Words = createContext<SettingsWords | null>(null);
@@ -99,14 +102,14 @@ export function stepRadio(e: ReactKeyboardEvent<HTMLDivElement>): void {
 export const Segmented = <T extends string>({ label, value, disabled = false, options, onChange }: { label: string; value: T; disabled?: boolean | undefined; options: readonly { value: T; label: string; disabled?: boolean }[]; onChange: (value: T) => void }) => {
   const activeTab = options.some((o) => o.value === value && !disabled && !o.disabled) ? value : options.find((o) => !disabled && !o.disabled)?.value;
   const track = useRef<HTMLDivElement>(null), [across, setAcross] = useState(options.length), said = options.map((o) => o.label).join("\n");
-  // on a phone all stand in one row, or two in each, or each by itself: whichever has room for the longest
+  // on a phone all stand in one row, or in two, or two in each, or each by itself: whichever has room for the longest
   useLayoutEffect(() => {
     const all = track.current;
     if (!all) return;
     const count = all.children.length, faces = [...all.querySelectorAll<HTMLElement>(":scope > button > span")];
     const observer = new ResizeObserver(() => {
       const needs = Math.max(...faces.map((one) => one.offsetWidth)) + 8, room = all.clientWidth - 4, fits = (n: number): boolean => needs <= (room - (n - 1) * 2) / n;
-      setAcross(fits(count) ? count : fits(2) ? 2 : 1);
+      setAcross([count, Math.ceil(count / 2), 2].find(fits) ?? 1);
     });
     for (const one of [all, ...faces]) observer.observe(one);
     return () => observer.disconnect();

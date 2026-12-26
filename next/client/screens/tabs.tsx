@@ -181,14 +181,14 @@ const useOrder = later(() => import("./order.ts"));
 export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout; /** The menu of a tab is here, with all that can be done with it. */ asks: boolean }) {
   // its first menu is not taken away while it is open
   const whole = useRef(asks);
-  if (asks && !document.querySelector("[aria-haspopup][aria-expanded=true]")) whole.current = true;
+  if (asks && !whole.current && !document.querySelector("[aria-haspopup][aria-expanded=true]")) whole.current = true;
   const seen = useSyncExternalStore(read.subscribe, read.panes), narrow = useNarrow(), row = useRef<HTMLDivElement>(null), were = viewed(), part = useOrder(false);
   const tabs = tabsOf(pc, workspace).flatMap((tab, place) => {
     const ids = panesIn(tab.shape), on = ids.includes(pane.id), panes = ids.flatMap((id) => paneOf(pc, id) ?? []), front = on ? pane : paneOf(pc, lastOf(pc.address, ids, were)!);
     if (!front) return [];
     const states = panes.filter(({ agent }) => agent).map((one) => standOf(seen, `${pc.address}|${one.id}`, one));
     const agent = front.agent ? front : panes.find((one) => one.agent), background = panes.every((one) => one.status !== "working" || one.background);
-    return [{ tab, ids, on, panes, front, agent, label: nameOfTab(pc, tab, place, agent), sign: away ? null : <StatusSign status={PRESSING.find((state) => states.includes(state)) ?? "idle"} failed={panes.some((one) => one.failed)} background={background} /> }];
+    return [{ tab, ids, on, panes, front, agent, label: nameOfTab(pc, tab, place, agent), sign: away || states.length === 0 ? null : <StatusSign status={PRESSING.find((state) => states.includes(state)) ?? (states.includes("idle") ? "idle" : "unknown")} failed={panes.some((one) => one.failed)} background={background} /> }];
   });
   /** The tabs that are out of sight, or stand there only in part. */
   const [out, setOut] = useState(""), rest = narrow ? [] : tabs.filter(({ tab }) => out.split("\n").includes(tab.id));
@@ -197,7 +197,8 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
     // with room for all, but for the button that lists them, none is missing
     setOut(on.scrollWidth <= on.clientWidth + button ? "" : [...on.children].filter((tab) => { const at = tab.getBoundingClientRect(); return at.left < left - 2 || at.right > right + 2; }).map((tab) => (tab as HTMLElement).dataset["tab"]).join("\n"));
   };
-  useEffect(measure);
+  // a narrow window has no button that lists them, and to measure lays the page out
+  useEffect(() => { if (!narrow) measure(); });
   /** Somebody has moved the row away from the open tab. Until then that stays in sight, also when the row gets less room or another order. */
   const looks = useRef(false), /** The tab that has the focus was given another place by the keys, and is followed there. */ byKeys = useRef(false), order = tabs.map(({ tab }) => tab.id).join();
   const bring = (tab = row.current!.querySelector("[data-on]")): void => { tab?.scrollIntoView({ block: "nearest", inline: "nearest" }); };

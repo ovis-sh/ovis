@@ -251,6 +251,15 @@ export const SETTINGS_WAYS: Ways = {
     await gone(button("Save anyway"));
     deepEqual(await keysOf(page), { "rename-tab": "ctrl+r" });
     await see(warning);
+    // a row that the search found by its warning stays while another key is pressed for it
+    const search = sheet(page).getByRole("searchbox", { name: "Search settings" });
+    await search.fill("terminal key");
+    await see(warning);
+    await record.click();
+    await see(sheet(page).getByText("Press the new shortcut, or Escape to cancel."));
+    await page.keyboard.press("Escape");
+    await see(warning);
+    await search.fill("");
     await button("Restore defaults: Rename tab").click();
     await gone(warning);
     deepEqual(await keysOf(page), {});

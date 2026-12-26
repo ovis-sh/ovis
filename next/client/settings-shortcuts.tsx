@@ -63,7 +63,7 @@ export function ShortcutsPage({ w }: { w: SettingsWords }) {
       ...own && !LISTED.includes(own) ? [{ value: own, label: short(whole(own)) }] : [],
       ...LISTED.map((one) => { const taken = isTaken(key, whole(one)), label = short(whole(one)); return { value: one, label: taken ? `${label} — ${s.taken}` : label, disabled: taken }; }),
     ];
-    return <Row key={key} label={label} wide still={still ? "yet" : undefined} note={note && <span role="status">{note}</span>} undo={own !== undefined && !lost && !still && (() => choose(key, undefined))}>
+    return <Row key={key} label={label} wide still={still ? "yet" : undefined} note={note && <span role="status">{note}</span>} keywords={own && !still ? warns(key, own) : undefined} undo={own !== undefined && !lost && !still && (() => choose(key, undefined))}>
       <span data-whole="" className={`flex min-w-0 items-center gap-2 sheet:w-full sheet:flex-wrap ${waits !== null ? "justify-end" : ""}`}>{caps}
       <button type="button" ref={(button) => { if (button) buttons.current.set(key, button); else buttons.current.delete(key); }} aria-pressed={on} aria-label={s.recordFor(label)} className={`${BTN} aria-pressed:border-accent aria-pressed:text-strong`} onClick={() => { setSure(null); setAsks(on ? null : { key }); }}>{on ? s.pressing : o.record}</button>
       {waits !== null ? <><button type="button" className={BTN} onClick={() => sureOf(key, waits)}>{s.saveAnyway}</button><button type="button" className={BTN} onClick={() => settle(key)}>{t.cancel}</button></>
