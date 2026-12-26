@@ -3137,10 +3137,18 @@ export const TERMINAL_WAYS: Ways = {
       await see(menu.getByText("Copy link"));
       const before = await until(async () => { const one = await rows(); await Bun.sleep(100); return JSON.stringify(one) === JSON.stringify(await rows()); }).then(rows);
       equal(await late.count(), 0);
+      let stood = before;
+      if (height === 400) {
+        // the bars of the browser come and take some of it
+        await page.setViewportSize({ width: 390, height: 340 });
+        await until(() => menu.evaluate((menu) => Math.round(menu.getBoundingClientRect().bottom) === 340));
+        stood = await rows();
+        equal(await late.count(), 0);
+      }
       terminal.redraw();
       await late.waitFor({ state: "attached" });
       const after = await rows();
-      deepEqual(Object.fromEntries(Object.keys(before).map((name) => [name, after[name]])), before, `${height} px high`);
+      deepEqual(Object.fromEntries(Object.keys(stood).map((name) => [name, after[name]])), stood, `${height} px high`);
       // and the next time all stand where they always do
       await page.goBack();
       await gone(menu);
