@@ -582,6 +582,28 @@ export const AGENT_WAYS: Ways = {
     await gone(own.locator(".workspace > div").getByText("+1", { exact: true }));
   } },
 
+  "once a search ends all agents have their rows again, also under a pointer that came while somebody looked for one": { ...DESK, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.put({ ...pc.entities.get("pc") as Pc, pins: [] });
+    pc.change("export", { status: "idle" });
+    crowd(pc);
+    await planted(page, false);
+    await open("/next/pane/export");
+    const tree = ["checkout-api +2", "- 결제 중복 막기 Question", "- 내보내기 버튼", "- 재시도 테스트 Working", "- brave-valley #471", "- - 재고 세기", "- - - 나사 세기 Done", "- - 재고 보고서", "- 환불 단추 만들기 #482 Working", "cli-tools", "- --retry 옵션 Working", "landing", "- 첫 화면 문구"];
+    await grows(page, ...tree);
+    const listed = await heads(page), search = page.getByRole("searchbox", { name: "Search" });
+    for (const part of [page.locator('.pc [data-menu="workspace:|stock"]').first(), page.locator('.agents [data-menu="agent:|bolts"]')]) {
+      await page.mouse.move(900, 500);
+      await search.fill("나사 세기");
+      await grows(page, "checkout-api +2", "- 나사 세기 #471 Done");
+      await part.hover();
+      await Bun.sleep(100);
+      await search.press("Escape");
+      await grows(page, ...tree);
+      await stand(page, ...listed);
+    }
+  } },
+
   "the keys that lead to the next workspace pass over no worktree whose row is that of its agent": { ...DESK, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await planted(page, true);

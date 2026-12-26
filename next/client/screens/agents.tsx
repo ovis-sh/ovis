@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Clock } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useState } from "react";
 import type { Status } from "../../protocol/v1.ts";
 import { familiesOf, inOrder, keepOrder, type Order, orderNow } from "../agent-order.ts";
 import { subscribeSettings } from "../settings.ts";
@@ -52,6 +52,8 @@ export function Agents({ places, pinned, statusOf, chosen, searching, sent, open
     at: new Map(parts.flatMap(({ part, those }) => those.map((family, at) => [keyOf(family.agent), { part, at, seen: isSeen(part, family) }] as const))), next: places.length, heads: new Set(parts.map(({ part }) => part)),
     known: new Set(byKey.keys()), asking: new Set(places.filter((place) => groupOf(place) === "blocked").map(keyOf)), chosen,
   }));
+  // what was found is not all that there is
+  useLayoutEffect(() => { free(); }, [searching]);
   const groupOf = groupIn(statusOf);
   const byKey = new Map(places.map((place) => [keyOf(place), place])), isPinned = (place: Place): boolean => pinned.includes(keyOf(place));
   const families = familiesOf(places, (place) => place.pane.parent === undefined || isPinned(place) ? undefined : byKey.get(`${place.pc.address}|${place.pane.parent}`))
