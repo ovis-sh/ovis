@@ -11939,7 +11939,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   // a file that a part needs, and the part itself: Safari and older Chromes remember of a module that it did not come
   ...Object.fromEntries((["the part itself", "a file that it needs"] as const).map((which): [string, Ways[string]] => [`a part that did not come once is there at the next press, without the page being loaded anew: ${which}`, { async walk({ page, pc, open }) {
     const from = join(import.meta.dirname, "../../dist/next"), [part] = [...new Bun.Glob("settings-dialog-*.js").scanSync(join(from, "assets"))];
-    const needs = [...(await Bun.file(join(from, "assets", part!)).text()).matchAll(/from\s*["'`]\.\/([\w.-]+)/g)].map(([, name]) => name!).find((name) => name.startsWith("settings-parts-"));
+    const needs = [...(await Bun.file(join(from, "assets", part!)).text()).matchAll(/from\s*["'`]\.\/([\w.-]+)/g)].map(([, name]) => name!).find((name) => name.startsWith("settings-sync-"));
     const file = which === "the part itself" ? part! : needs!;
     pc.gone("question:q1");
     // before the worker keeps it
