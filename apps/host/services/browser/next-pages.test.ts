@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Deed, Pages } from "../../../../next/server/browser.ts";
 import type { ControlFrame } from "../../../../packages/protocol/browser-control.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
+import { pagesAs } from "../../herdr-core/next.ts";
 import { BrowserControls } from "./browser-control.ts";
 import { BrowserPanels } from "./browser-panels.ts";
 import type { ControlledPage, InputCall, OpenPage, PageWindow } from "./headless-page.ts";
@@ -177,6 +178,17 @@ it("shows the window that a page opened, and has it do what a person does there,
   await why(pages, { type: "give" });
   await why(pages, { type: "close_window", window: "window" });
   expect(did).toEqual([]);
+}));
+
+it("does all of it in the pane that is meant where the panes are told by other ids than the runtime has", () => withTempDir("ovis-pages-", async (dir) => {
+  const { pages } = await pcOf(dir), asked: unknown[] = [];
+  const told = pagesAs({ ...pages, of: (pane) => { asked.push(pane); return null; }, does: async (...what) => { asked.push(what); return undefined; }, left: () => [{ id: "bp_1", pane: "w2:p5", url: SITE, title: "App" }] },
+    { own: (pane) => pane === "w1:p1" ? "w2:p5" : pane, told: (own) => own === "w2:p5" ? "w1:p1" : own });
+  const up = { ...pointer, do: "up" } as const;
+  told.of("w1:p1");
+  await told.does("w1:p1", up, "w-1");
+  expect(asked).toEqual(["w2:p5", ["w2:p5", up, "w-1"]]);
+  expect(told.left().map(({ pane }) => pane)).toEqual(["w1:p1"]);
 }));
 
 it("tells of the dialog that a page has open, and answers it for whoever has the page and for nobody else", () => withTempDir("ovis-pages-", async (dir) => {
