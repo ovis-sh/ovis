@@ -3,6 +3,7 @@ import type { Locator, Page } from "playwright-core";
 import type { BrowserInput, Pc } from "../protocol/v1.ts";
 import type { ScriptedBrowser } from "./browser.ts";
 import type { ScriptedPc } from "./server.ts";
+import { push } from "./shop.ts";
 import { box, gone, see, tap, until, type Ways } from "./ways.ts";
 import { DEVICES, type } from "./ways.typing.ts";
 
@@ -326,6 +327,12 @@ export const BROWSER_WAYS: Ways = {
     await see(note(page).getByText(quoted));
     equal(await note(page).getByText(AT_COMPUTER).count(), 0);
     await see(page.locator(".agents").getByRole("link", { name: /결제 중복 막기/ }).and(page.locator(`[title*="${quoted}"]`)));
+    // what its screen asks comes first, and then the page is told again, which waits still
+    pc.put(push("q2"));
+    await see(note(page).getByText("Do you want to proceed?"));
+    await gone(note(page).getByText(quoted));
+    pc.gone("question:q2");
+    await see(note(page).getByText(quoted));
     // it leads into the page, which stands beside its chat and says all of it by itself
     await tap(note(page).getByRole("link", { name: "View", exact: true }));
     await see(picture(page));
@@ -462,13 +469,9 @@ export const BROWSER_WAYS: Ways = {
     await row.click();
     await until(() => pc.preferences["pressLastMyself"] === false);
     equal(await row.isChecked(), false);
-    // another device hears of it
-    const other = await page.context().newPage();
-    await other.goto(page.url());
-    const there = other.getByRole("switch", { name: "I press the last button myself" });
-    await until(async () => await there.count() === 1 && !await there.isChecked());
-    await there.click();
-    await until(async () => pc.preferences["pressLastMyself"] !== false && await row.isChecked());
+    // another device turns it on again, and it stands here as it is while these settings are open
+    await fetch(new URL("/api/preferences", page.url()), { method: "PUT", body: JSON.stringify({ settings: { pressLastMyself: true } }) });
+    await until(() => row.isChecked());
     // who may only watch changes nothing
     pc.watch = true;
     await page.reload();

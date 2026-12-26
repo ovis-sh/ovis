@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { Alert, AlertWishes, Entity, Event, OtherPc, Pane, Question } from "../protocol/v1.ts";
 import { entitiesIn, keyOf } from "../protocol/v1.ts";
-import { asksToAllow, plain } from "../protocol/plain.ts";
+import { asksToAllow, onlyForPage, plain } from "../protocol/plain.ts";
 import type { Counts } from "./counts.ts";
 import { writePrivate } from "./private.ts";
 import type { Listener, Push } from "./push.ts";
@@ -90,8 +90,8 @@ class Caller {
     const { id, status, handed } = pane, before = this.calls.get(id), began = this.#working.get(id);
     if (status === "working") { if (began === undefined) this.#working.set(id, pane.since ?? now); }
     else this.#working.delete(id);
-    // while the screen is read the question may be missing for a moment: the pane says that it still waits, and not only since it handed a page over
-    if (status === "blocked" && !question && before?.question && (!handed || pane.since !== handed.at)) return;
+    // while the screen is read the question may be missing for a moment: the pane says that it still waits, and not for a page alone
+    if (status === "blocked" && !question && before?.question && !onlyForPage(pane)) return;
     const ended = status === "done" ? pane.failed ? "failed" : "finished" : null;
     const kind = question || handed ? "question" : ended, mark = question ? markOf(question) : handed ? `page ${handed.at}` : ended;
     if (before && before.mark === mark && (kind === "question" || (pane.since ?? 0) - (before.pane.since ?? 0) < MENDED_MS)) {

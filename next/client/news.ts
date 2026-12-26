@@ -116,7 +116,9 @@ export class News {
       const question = questions.get(pane.id), rest = restOf(pane), before = all?.get(pane.id), busy = question !== undefined || pane.status === "working" || pane.status === "blocked";
       // kept while it rests: the PC may learn only later when the turn really ended
       const working = busy ? before?.busy ? before.working : pane.status === "working" ? pane.since ?? null : null : rest && before ? before.working : null;
-      const asked = question ? `${address}|${question.id}` : pane.handed && `${address}|${pane.id} page ${pane.handed.at}`;
+      const page = pane.handed && `${address}|${pane.id} page ${pane.handed.at}`, asked = question ? `${address}|${question.id}` : page;
+      // what its screen asks comes first, and the page that waits is told again after that
+      if (question && page) for (const told of [this.#asked, this.#said]) told.delete(page);
       const isNew = (told: Known["told"] | undefined): boolean => rest !== null && (told === null || (rest === "failed" && told === "done"));
       const news = asked ? !this.#asked.has(asked) && wantsQuestion(question) : isNew(before?.told) && wantsRest(pane, working);
       const aloud = asked ? !this.#said.has(asked) && wantsQuestion(question, alertsOf) : isNew(before?.said) && wantsRest(pane, null, alertsOf);
