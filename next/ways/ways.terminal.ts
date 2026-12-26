@@ -1400,6 +1400,8 @@ export const TERMINAL_WAYS: Ways = {
       await gone(over);
       await until(async () => await edge(typed, "bottom") === before);
     }
+    // the last frame may still be on its way
+    await until(() => page.evaluate<boolean>("window.went.at(-1) === window.went[0]"));
     const went = await page.evaluate("window.went.filter((at, i, all) => at !== all[i - 1])") as number[];
     // up and down once for each
     equal(went.length, 5, went.join());
