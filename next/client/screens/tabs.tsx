@@ -193,12 +193,16 @@ const PRESSING = ["blocked", "working", "done"] as const;
 /** What puts the tabs in another order, with a mouse and by the keys: it comes with the first of them that is near. */
 const useOrder = later(() => import("./order.ts"));
 
-/** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
-export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout; /** The menu of a tab is here, with all that can be done with it. */ asks: boolean }) {
-  // its first menu is not taken away while it is open
+/** Whether a button opens the menu of a right click, once that is here (`asks`). The first menu it had is not taken away while it is open. */
+export function useWhole(asks: boolean): boolean {
   const whole = useRef(asks);
   if (asks && !document.querySelector("[aria-haspopup][aria-expanded=true]")) whole.current = true;
-  const seen = useSyncExternalStore(read.subscribe, read.panes), narrow = useNarrow(), row = useRef<HTMLDivElement>(null), were = viewed(), part = useOrder(false);
+  return whole.current;
+}
+
+/** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
+export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: PcView; away: boolean; workspace: Workspace; pane: Pane; read: ScreenProps["read"]; layout: Layout; /** The menu of a tab is here, with all that can be done with it. */ asks: boolean }) {
+  const whole = useWhole(asks), seen = useSyncExternalStore(read.subscribe, read.panes), narrow = useNarrow(), row = useRef<HTMLDivElement>(null), were = viewed(), part = useOrder(false);
   const counted = tabsOf(pc, workspace), tabs = rowOf(pc, workspace).flatMap((tab) => {
     const ids = panesIn(tab.shape), on = ids.includes(pane.id), panes = ids.flatMap((id) => paneOf(pc, id) ?? []), front = on ? pane : paneOf(pc, lastOf(pc.address, ids, were)!);
     if (!front) return [];
@@ -273,7 +277,7 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
                   {panes.length > 1 && !small && <small className="flex-none text-xs font-normal text-dim tabular-nums">{ids.indexOf(front.id) + 1}/{ids.length}</small>}
                   <span className={`grid flex-none place-items-center empty:hidden ${small ? "" : "wide:ml-auto"}`}>{sign}</span>
                 </a>
-                {(narrow || small) && on && whole.current && layout.may ? <button type="button" data-asks className={SMALL} aria-label={t.tabActions(label)} aria-haspopup="menu"><Ellipsis size={14} /></button> : choices.length > 0 && (!(narrow || small) || on) && <span className="flex-none wide:-mr-1 wide:w-0 wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto"><More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} /></span>}
+                {(narrow || small) && on && whole && layout.may ? <button type="button" data-asks className={SMALL} aria-label={t.tabActions(label)} aria-haspopup="menu"><Ellipsis size={14} /></button> : choices.length > 0 && (!(narrow || small) || on) && <span className="flex-none wide:-mr-1 wide:w-0 wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto"><More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} /></span>}
                 {layout.may && !narrow && on && !small && <button type="button" className={SMALL} aria-label={t.closeTab} title={t.closeTab} onClick={() => layout.close(tab)}><X size={14} /></button>}
                 {!(on && layout.may) && !small && <span className="w-2 flex-none" />}
               </>}

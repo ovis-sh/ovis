@@ -54,7 +54,8 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
     return pane ? { title: pane.title, choices: [
       ...link ? [{ icon: ExternalLink, label: words.openLink, act: () => link.click() }, { icon: Copy, label: words.copyLink, act: () => void copyTold(link.href, "link") }] : [],
       ...pane.id === shown.id ? offered : [],
-      { icon: Pencil, label: t.renamePane, act: () => rename(pane) },
+      // where it stands in a head it is written there
+      { icon: Pencil, label: t.renamePane, act: () => { if (asked!.on.closest("header")) layout.name(`pane:${pane.id}`); else rename(pane); } },
       ...pane.named ? [{ icon: Eraser, label: words.clearName, act: () => void layout.change({ do: "name", pane: pane.id, name: "" }) }] : [],
       ...tab.fixed ? [] : [
         ...pane.id !== shown.id && panesIn(tab.shape).includes(shown.id) ? [{ icon: ArrowLeftRight, label: words.swap, act: () => void layout.change({ do: "swap", pane: shown.id, with: pane.id }) }] : [],
