@@ -10,7 +10,7 @@ export function addressRouteUp(machine: Pick<Machine, "id" | "state"> & Partial<
 }
 
 /** The host roster is stale after carrier loss; viewer-opened trees have independent connections. */
-function rosterLive(machine: Pick<Machine, "id">, carrierLost: boolean): boolean {
+export function rosterLive(machine: Pick<Machine, "id">, carrierLost: boolean): boolean {
   return !carrierLost || otherPcServer(machine.id) !== null;
 }
 

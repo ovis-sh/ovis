@@ -4,7 +4,11 @@ import type { Translate } from "./i18n.ts";
 export const SYSTEM_HIGH_PERCENT = 85;
 
 export function fullestDisk(disks: readonly SystemDisk[]): SystemDisk | null {
-  return disks.reduce<SystemDisk | null>((fullest, disk) => fullest === null || disk.percent > fullest.percent ? disk : fullest, null);
+  return disks.reduce<SystemDisk | null>((fullest, disk) => {
+    if (fullest === null || disk.percent > fullest.percent) return disk;
+    if (disk.percent === fullest.percent && disk.total > 0 && fullest.total > 0 && disk.used / disk.total > fullest.used / fullest.total) return disk;
+    return fullest;
+  }, null);
 }
 
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];

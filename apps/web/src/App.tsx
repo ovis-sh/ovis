@@ -851,6 +851,7 @@ export function App() {
           <RenderBoundary resetKey={null} fallback={(retry) => <RegionCrash message={t("The sidebar can't be shown.")} retry={retry} />}>
             <CrashProbe region="sidebar" />
             <ReorderContext.Provider value={reorderCoordinator}><MachineSidebar machines={sidebarMachines} allMachines={machines} watching={auth?.role === "watch"} appLayout={appLayoutOn} drawerOpen={drawerOpen} onScreen={wideScreen ? !sidebarCollapsed || sidebarPeeking : drawerOpen} filterRequest={sidebarFilterRequest} selectedMachineId={selectedMachineId} selectedPaneId={selectedPaneId} actions={actions} onSelect={onRosterOpen} closeDrawer={closeDrawer} onUsageLogin={onSidebarUsageLogin} onNew={openNewOn}
+              widePcLoad={wideScreen && !keyboardLikely}
               onOpenWorkspacePr={settings.showPullRequests ? openWorkspacePr : undefined}
               carrierLost={carrierLostProp}
               footerStart={setupRow} /></ReorderContext.Provider>

@@ -18,6 +18,7 @@ import { filterSuggestions, machineFilter, sidebarFilter, type SidebarBranchLabe
 import { SidebarFilterProvider, useSidebarFilter } from "../lib/sidebarFilterContext.ts";
 import { shownTabLabels, subscribeTabLabels } from "../lib/tabLabels.ts";
 import { UsageMeters } from "./UsageMeters.tsx";
+import { MobilePcLoad } from "./MobilePcLoad.tsx";
 import { SidebarAccountPcs } from "./SidebarAccountPcs.tsx";
 import { rowReach, ShellPcs, unlistedShellPcs } from "./ShellPcs.tsx";
 import { otherPcId, otherPcServer } from "../lib/relay/otherPcs.ts";
@@ -36,7 +37,7 @@ import "./Machines.css";
 import type { StatusDotState } from "./StatusDot.tsx";
 import "./SidebarSections.css";
 import { t, useT } from "../lib/i18n.ts";
-import { shownSidebarLists, showsWorkspaceTree } from "../lib/settings.ts";
+import { pcLoadOn, shownSidebarLists, showsWorkspaceTree } from "../lib/settings.ts";
 import { shallowEqual, useSettingsSelector, useSettingsStore } from "../lib/settingsSelectors.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
 import { machineErrorText, saysHerdrAway } from "../lib/userError.ts";
@@ -50,7 +51,7 @@ import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
 import { canHideMachine, HIDDEN_MACHINES_MAX, setHiddenMachines, useHiddenMachines, withMachineHidden } from "../lib/hiddenMachines.ts";
 import { machineOrderDropped, machineOrderMoved, setMachineOrder, useMachineOrder } from "../lib/machineOrder.ts";
 import { MachineOffLine, retryDeadline, SpokenBreak, useRecheck } from "./MachineOffLine.tsx";
-import { machineOnline, machineSessionEnded, pcSession } from "../lib/relay/pcSession.ts";
+import { machineOnline, machineSessionEnded, pcSession, rosterLive } from "../lib/relay/pcSession.ts";
 import { machineStatusDot } from "./machineStatusDot.ts";
 import { carrierLostWords, outOfReachReason, pcRemovalReason, pcRouteText, pcWordText } from "./relayPcState.tsx";
 import { pcWay } from "../lib/pcWay.ts";
@@ -98,6 +99,7 @@ export async function openAddPc(exit: "app" | "shell"): Promise<void> {
 }
 
 interface Props { machines: Machine[]; footerStart?: ReactNode; allMachines?: Machine[]; selectedMachineId: string; selectedPaneId: string | null; activity?: SidebarActivity; actions: AppActions; watching?: boolean | undefined; appLayout?: (machineId: string) => LayoutOffer; drawerOpen?: boolean; /** folded away or behind the phone's closed drawer it is still in the document */ onScreen?: boolean; filterRequest?: number; onSelect(machineId: string, paneId: string | null, focusInput?: boolean): void; onNew(machineId: string): void; onUsageLogin(paneId: string): void;
+  widePcLoad?: boolean;
   /** the roster's reads failed on a relay carrier that stayed down (useRosterError): told beside this PC's own row */
   carrierLost?: { at: number; retry(): void } | null;
   /** closes the phone's drawer, whose step off the history a page left from it waits for (sheetHistory.ts leavePageFromSheet) */
@@ -184,6 +186,7 @@ export function MachineSidebar(props: Props) {
       sidebarFilter: s.sidebarFilter,
       agentGroups: s.agentGroups,
       sidebarRows: s.sidebarRows,
+      pcLoad: s.pcLoad,
     }),
     shallowEqual,
   );
@@ -273,6 +276,7 @@ export function MachineSidebar(props: Props) {
     settleFrame.current = requestAnimationFrame(() => { if (emptyField.current && !insideSidebar(document.activeElement)) closeFilter(); });
   };
   const drawerOpen = props.drawerOpen === true;
+  const drawerWidth = useMediaQuery(DRAWER_QUERY);
   const stepRows = (event: KeyboardEvent<HTMLDivElement>) => {
     if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const target = event.target as HTMLElement;
@@ -365,6 +369,16 @@ export function MachineSidebar(props: Props) {
   // alone at full height; null while it is off
   const lists = shownSidebarLists(settings);
   const onScreen = props.onScreen !== false;
+  const loadMachines = (drawerWidth || props.widePcLoad) && pcLoadOn(settings, listedPcs)
+    ? listedPcs.filter((machine) => machine.kind !== "hc" && (machine.id === props.selectedMachineId || !hiddenIds.includes(machine.id)))
+    : [];
+  const loadTails = nameTails(loadMachines.map((machine) => ({ key: machine.id, name: machine.name, serverId: machine.relay?.server_id ?? machine.server_id })));
+  const loadPcs = loadMachines.map((machine) => ({
+    machine,
+    name: tailedName(machine.name, loadTails.get(machine.id)),
+    online: machineOnline(machine) && rosterLive(machine, props.carrierLost != null),
+  }));
+  const sessionLoadPc = loadPcs.find(({ machine, online }) => online && machine.id === props.selectedMachineId);
   useShownCount("sidebar_filter", onScreen && filterShown, LOCAL_MACHINE);
   useShownCount("sidebar_list_switch", onScreen && lists !== null, LOCAL_MACHINE);
   const agentsOnly = lists === "agents";
@@ -459,6 +473,7 @@ export function MachineSidebar(props: Props) {
       <div className="sidebar-footer-row">
         <button className="btn btn-ghost sidebar-footer-action sidebar-footer-settings" aria-label={t("Settings")} title={t("Settings (⌘⇧,)")} onClick={() => { tally(() => props.actions.counted?.("settings", "button")); props.actions.openSettings(); }}><Settings aria-hidden="true" /></button>
         <UsageMeters watching={props.watching} onLocalLogin={props.watching ? undefined : props.onUsageLogin} />
+        {sessionLoadPc && <MobilePcLoad key={JSON.stringify([sessionLoadPc.machine.id, sessionLoadPc.machine.source_boot_id])} machine={sessionLoadPc.machine} name={sessionLoadPc.name} options={loadPcs} active={onScreen && (!drawerWidth || drawerOpen)} />}
       </div>
     </footer>
   </div></SidebarFilterProvider></SidebarActivityProvider></SidebarPullRequestsContext.Provider></OnScreenContext.Provider>;

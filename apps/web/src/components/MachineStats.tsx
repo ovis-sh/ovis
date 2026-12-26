@@ -176,7 +176,7 @@ export function PcLoadStatus({ machine, active = true }: { machine: Machine | nu
 export function PcLoadSetting({ machines }: { machines: readonly Machine[] }) {
   const t = useT();
   const { settings, update } = useSettings();
-  return <SettingsRow label={t("PC load in the status bar")} description={t("The selected PC's CPU, memory and fullest disk in the status bar, on this device only.")}>
-    <Toggle label={t("PC load in the status bar")} checked={pcLoadOn(settings, machines)} onChange={(pcLoad) => update({ pcLoad })} />
+  return <SettingsRow label={t("Show PC load")} description={t("Show the selected PC's CPU, memory and fullest disk in the status bar or sidebar on this device.")}>
+    <Toggle label={t("Show PC load")} checked={pcLoadOn(settings, machines)} onChange={(pcLoad) => update({ pcLoad })} />
   </SettingsRow>;
 }
