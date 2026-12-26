@@ -81,7 +81,8 @@ export async function sendToMachineClaude(message: Submit, text: string, send: S
   try { await inputController.promptAgent(send.writer(), paneId, closeMention(closeBackslash("claude", text)), guard, confirm); }
   catch (error) {
     if (refused) throw refused;
-    if (!wrote || refusedFirstWrite(error) || (error instanceof HerdrError && error.code === "input_draft")) throw error;
+    // a send dropped after a wait (input_draft) is answered by the core here, while the machine may still type it (hc 0.1.23)
+    if (!wrote || (refusedFirstWrite(error) && (error as HerdrError).code !== "input_draft")) throw error;
     send.uncertain();
     throw new HerdrError("submit_changed", UNCONFIRMED_MESSAGE);
   }

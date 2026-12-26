@@ -23,7 +23,7 @@ import { checkoutFactsOf, checkoutHolding, defaultCheckoutPath, factsOf, git, gi
 import type { PaneInfo, PaneProcessInfo, SessionSnapshot, WorkspaceWorktreeInfo } from "../../../packages/protocol/runtime-api.ts";
 import type { WorktreeInfo } from "../../../packages/hc/worktree-info.ts";
 import type { HerdrPane, HerdrWorkspaceWorktree } from "../../../packages/protocol/protocol.ts";
-import { lostAtHc, AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, CHECKOUT_FACTS_WAIT_MS, CONSOLE_HOSTS, cwdOf, DRAFT_HOLD_MS, MACHINE_CLAUDE_HOLD_MS, envOf, herdrCode, moveLabel, namesAgent, PAINT_CLEAR, PAINT_MS, PAINT_START, paintedScreen, paneIdOf, type PanePlaces, REMOTE_CHECKOUT_FACTS_MS, REMOTE_CHECKOUT_FACTS_WAIT_MS, shellName, startLine, startShellOf, windowsProgram } from "./core-wire-parts.ts";
+import { lostAtHc, AGENT_COMMANDS, AGENT_START_MS, alternateScreenAt, CHECKOUT_FACTS_MS, CHECKOUT_FACTS_WAIT_MS, CONSOLE_HOSTS, cwdOf, DRAFT_HOLD_MS, envOf, herdrCode, moveLabel, namesAgent, PAINT_CLEAR, PAINT_MS, PAINT_START, paintedScreen, paneIdOf, type PanePlaces, REMOTE_CHECKOUT_FACTS_MS, REMOTE_CHECKOUT_FACTS_WAIT_MS, shellName, startLine, startShellOf, windowsProgram } from "./core-wire-parts.ts";
 import type { AdapterOptions } from "./core-wire.ts";
 
 interface Request { method: string; params: Record<string, unknown>; handOff?: HandOff | undefined; beforeWrite?: (() => void) | undefined }
@@ -874,7 +874,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         // person cannot send or clear from Ovis while this message holds the pane: hc is asked to drop it, and only
         // its own `cancelled` says nothing was typed. A send it had begun typing answers as usual
         const draftHeld = new AbortController();
-        const asked = setTimeout(() => draftHeld.abort(), options.otherMachine && pane.agent === "claude" ? MACHINE_CLAUDE_HOLD_MS : DRAFT_HOLD_MS);
+        const asked = setTimeout(() => draftHeld.abort(), DRAFT_HOLD_MS);
         try {
           await handOverHeld(hand, begin => hc.call("terminal.send", { terminal: paneId, text, ...(force ? { force } : {}) }, 30_000, draftHeld.signal, begin, hand.confirmWrite), lostAtHc, beforeWrite);
         } catch (error) {

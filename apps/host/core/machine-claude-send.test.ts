@@ -113,11 +113,14 @@ it("is unsure of a message whose answer was lost, or that the terminal took in a
   expect([typed.length, unsure]).toEqual([2, 2]);
 });
 
-it("is sure that nothing was typed where hc says so", async () => {
+it("is sure that nothing was typed where the machine refused it, not where the core here dropped a send it handed over", async () => {
   const bound = await target();
-  afterwards = () => { throw new HerdrError("input_draft", "held"); };
-  expect(await send({ expected_target: bound })).toBe("input_draft");
+  afterwards = () => { throw new HerdrError("agent_blocked", "a dialog", true); };
+  expect(await send({ expected_target: bound })).toBe("agent_blocked");
   expect(unsure).toBe(0);
+  afterwards = () => { throw new HerdrError("input_draft", "held", true); };
+  expect(await send({ expected_target: bound })).toBe("submit_changed");
+  expect(unsure).toBe(1);
 });
 
 it("lets a command change the conversation, and keeps none for later", async () => {
