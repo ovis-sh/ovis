@@ -4,7 +4,7 @@ import * as z from "zod/mini";
 import type { Agent } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
 import { type Answer, COLLIE, type Message, type Question, type Receipt, type Stop } from "../protocol/v1.ts";
-import { type Ask, Channel, NAME, type Went } from "./channel.ts";
+import { type Ask, Channel, NAME, type Place, type Went } from "./channel.ts";
 import { Chats, type Found, nameOf } from "./chats.ts";
 import type { Begins } from "./counts.ts";
 import { type Look, Questions } from "./questions.ts";
@@ -45,9 +45,9 @@ export class Collie {
   /** What is known of Claude where it has no screen: its record, and how it takes a file in. */
   readonly #agent: Agent;
 
-  /** `own`: the runtime of this PC. `folder`: Collie's alone. */
-  constructor(own: Runtime, folder: string) {
-    const channel = this.#channel = new Channel(own, folder), claude = agentOf("claude")!, { records } = claude;
+  /** `own`: the runtime of this PC. `place`: Collie's alone. */
+  constructor(own: Runtime, place: Place) {
+    const channel = this.#channel = new Channel(own, place), claude = agentOf("claude")!, { records } = claude;
     this.#agent = { id: COLLIE, name: NAME, staysAtWork: true, ...records && { records }, names: (path) => claude.names?.(path) ?? path, ...claude.aside && { aside: claude.aside }, commands: async () => [{ name: "clear", about: "Start a new conversation" }], tells: (_record, hear) => {
       hear(channel.words);
       return channel.follow((what) => { if (what === "words") hear(channel.words); });
@@ -83,8 +83,6 @@ export class Collie {
   isQuiet = (pane: string): boolean => pane === COLLIE;
   /** Whether that is the workspace it runs in, for whoever else reads those of the runtime. */
   runsIn = (name: string, folders: readonly string[]): boolean => this.#channel.hides(name, folders);
-  /** What of its own may be looked at though it lies among Ovis's records: what it remembers, and the files that were sent to it. */
-  get folder(): string { return this.#channel.home; }
 
   talk(...given: ConstructorParameters<typeof Talk>): Talk { return new CollieTalk(this.#channel, this.questions, this.chats, this.#agent, given); }
 

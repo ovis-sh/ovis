@@ -9,7 +9,7 @@ import { Turns } from "./turns.ts";
 const runs = it.skipIf(process.platform === "win32"), open: (() => void)[] = [];
 afterEach(() => { for (const close of open.splice(0).reverse()) close(); });
 function there(...workspaces: Parameters<typeof runtimeOf>) {
-  const program = collieFolder(), collie = new Collie(runtimeOf(...workspaces, ["Collie", program.home]), program.folder);
+  const program = collieFolder(), collie = new Collie(runtimeOf(...workspaces, ["Collie", program.home]), program.place);
   open.push(program.clear, () => collie.stop());
   const question = async () => (await collie.questions.look(COLLIE))!.question;
   /** The question that comes up. */

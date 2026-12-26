@@ -140,7 +140,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|stop|now|later|files|pie
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`. `collie`: whose `runtime`, `chats` and `questions` those given are, where there is one.
  */
 export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), page: host.page?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), pins: host.pins?.all() }) : undefined, () => host?.pulls?.() ?? true), collie: Collie | null = null): Next {
-  const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []], collie ? [collie.folder] : []);
+  const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const writing = new Writing(runtime, chats, list, collie?.agentIn);
   collie?.follow(() => void list.news());
   const pieces = new Pieces(join(folder ?? join(tmpdir(), "ovis"), "next-pieces"));

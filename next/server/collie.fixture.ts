@@ -5,14 +5,14 @@ import type { Reading, Runtime } from "./runtime.ts";
 
 /** Collie's folder with a program in it that is the test itself: it reads the pipe when it wants to, and writes what the program says. */
 export function collieFolder() {
-  const folder = join(realpathSync(mkdtempSync(join(tmpdir(), "collie-"))), "collie"), home = join(folder, "home"), out = join(folder, "out");
-  mkdirSync(home, { recursive: true });
+  const all = realpathSync(mkdtempSync(join(tmpdir(), "collie-"))), folder = join(all, "ovis/collie"), home = join(all, "ovis-collie"), out = join(folder, "out"), place = { folder, home, closed: [join(all, "ovis")] };
+  mkdirSync(folder, { recursive: true });
   if (Bun.spawnSync(["mkfifo", join(folder, "in")]).exitCode !== 0) throw new Error("No pipe was made");
   const pipe = openSync(join(folder, "in"), constants.O_RDWR | constants.O_NONBLOCK), some = Buffer.alloc(65_536);
   let rest = Buffer.alloc(0), isOpen = true;
   const ends = (): void => { if (isOpen) closeSync(pipe); isOpen = false; };
   return {
-    folder, home, out,
+    place, folder, home, out,
     says: (...lines: object[]): void => appendFileSync(out, lines.map((line) => `${JSON.stringify(line)}\n`).join("")),
     asks: (id: string, tool_name: string, input: object, description?: string): object => ({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name, input, description, tool_use_id: `use-${id}` } }),
     said: (): string => readFileSync(out, "utf8"),
@@ -32,7 +32,7 @@ export function collieFolder() {
     },
     /** The program ends. */
     ends,
-    clear: (): void => { ends(); rmSync(join(folder, ".."), { recursive: true, force: true }); },
+    clear: (): void => { ends(); rmSync(all, { recursive: true, force: true }); },
   };
 }
 

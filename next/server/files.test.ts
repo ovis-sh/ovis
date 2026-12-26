@@ -34,14 +34,6 @@ it("gives nobody a key, a password or Ovis's own records, whatever the path look
   expect(await why(files.read("nothing.md", shop))).toBe("ENOENT");
 });
 
-it("opens a folder among Ovis's own records that is no secret, and nothing that leads out of it", async () => {
-  const opens = join(own, "opened"), device = put(join(own, "device")), some = new Files([own], [opens]), picture = put(join(opens, "sent/a.md"), "words");
-  put(join(opens, ".env"));
-  symlinkSync(device, join(opens, "notes.md"));
-  expect(await (await some.read(picture, opens)).text()).toBe("words");
-  expect([await why(files.read(picture, opens)), ...await Promise.all([own, device, "../device", "notes.md", ".env"].map((path) => why(some.read(path, opens))))]).toEqual(Array(6).fill("secret"));
-});
-
 it("never waits for a pipe, nor reads a device", async () => {
   Bun.spawnSync(["mkfifo", join(shop, "pipe")]);
   expect([await why(files.read("pipe", shop)), await why(files.read("/dev/zero", shop))]).toEqual(["no_file", "no_file"]);

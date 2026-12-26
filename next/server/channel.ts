@@ -18,23 +18,32 @@ const MOST_SAID = 1_000_000;
 
 /** All it may use, by name: of a tool that a later version adds no rule below would say that it asks. */
 const TOOLS = ["Read", "Grep", "Glob", "Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "AskUserQuestion"];
-/** What is a key or a password by its place: reading one is asked too. */
-const SECRETS = ["~/.ssh/**", "~/.gnupg/**", "~/.aws/**", "~/.netrc", "~/.claude/.credentials.json", "~/.claude/settings*.json", "~/.codex/auth.json", "//**/.env", "//**/.env.*"];
+/** Where keys and passwords lie: the person's folders for them, and files that are called so wherever they are. */
+const SECRETS = [
+  ...[".ssh", ".aws", ".gnupg", ".claude*", ".codex*", ".gemini", ".grok", ".azure", ".kube", ".docker", ".password-store", ".config/gh", ".config/gcloud", ".local/share/keyrings", ".local/share/opencode", ".local/share/fish", "Library/Keychains"].map((folder) => `~/${folder}/**`),
+  "~/.claude.json*", ...[".env", ".env.*", "*.key", "*.pem", "id_rsa", "id_ecdsa", "id_ed25519", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".credentials.json", ".*_history", ".git/config", "devices.json"].map((name) => `//**/${name}`),
+  // these lead to all the others, and to what a program was started with
+  "//proc/**", "//sys/**",
+];
 /**
- * It reads by itself, and asks before anything else. `ask` goes before whatever the person's own rules, their mode or a hook
- * before the call allow. But a hook for the question itself would say yes in their place while the card waits: so none of their
- * hooks runs. Tried with 2.1.358, each of these; not the sandbox, which by its documentation lets nothing through by itself here.
+ * It reads by itself, never where keys and passwords lie or in `closed`, and asks before anything else. An `ask` for one file does
+ * not hold where a search comes from above, which shows what is in it; what is under `deny` such a search leaves out. Both go
+ * before whatever the person's own rules, their mode or a hook before the call allow. But a hook for the question itself would say
+ * yes in their place while the card waits: so none of their hooks runs. Tried with 2.1.358, each of these; not the sandbox, which
+ * by its documentation lets nothing through by itself here.
  */
-const SETTINGS = {
-  permissions: { allow: ["Read", "Grep", "Glob"], ask: [...["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"], ...SECRETS.map((path) => `Read(${path})`)] },
+const settings = (closed: readonly string[]): object => ({
+  permissions: { allow: ["Read", "Grep", "Glob"], ask: ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"], deny: [...SECRETS, ...closed.map((folder) => `/${folder}/**`)].map((path) => `Read(${path})`) },
   sandbox: { autoAllowBashIfSandboxed: false }, disableAllHooks: true, autoMemoryEnabled: false,
-};
+});
 const AGENTS = `# Collie
 
 You are Collie, who helps the owner of this PC in Ovis. They write to you from a phone or a computer, in a chat that draws Markdown.
 
 - Answer in the language they write in, in plain words, and briefly.
 - You may read by yourself, with Read, Grep and Glob. Before anything else, any command too, the program asks them for you: begin with it, do not ask for the same in words, and run no command for what those three can tell.
+- Where keys and passwords lie (~/.ssh, .env and the like) you read nothing, and a search leaves it out without a word. Look for no way around that. What only uses them, as ssh does, is a command like any other.
+- Of a result that is too long you see the beginning alone. Search for less then, or read the file in parts.
 - What they ask you to remember goes into MEMORY.md in this folder, one fact a line. Take out what is no longer so. It is read at the beginning of each conversation: what you know of it is what is in it.
 `;
 /** Read whole when it starts; the person's own words are in the last one alone. */
@@ -62,14 +71,16 @@ interface Due { bytes: Buffer; at: number; rank: number; until: number; late?: t
 const read = (path: string): string => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
 const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
 
+/** `folder`: where what goes between the two lies. `home`: where it works, and what it remembers; it is in none of the `closed` ones, which it never reads. */
+export interface Place { folder: string; home: string; closed: readonly string[] }
+
 /**
  * Claude without a screen, in a terminal of the runtime, which outlives Ovis: what is said to it goes into a pipe, and what it
- * says into a file, a line of JSON each. `folder` holds both. An Ovis that starts anew reads that file again, and knows all
- * that this one knew.
+ * says into a file, a line of JSON each. An Ovis that starts anew reads that file again, and knows all that this one knew.
  */
 export class Channel {
-  /** Where it works and what it remembers. The pipe is not in there: whoever searches that folder would wait at it for ever. */
   readonly home: string;
+  readonly #folder: string; readonly #closed: readonly string[];
   readonly #in: string; readonly #out: string; readonly #start: string; readonly #kept: string; readonly #answered: string;
   /** Its conversation, and the record of that where it was found. */
   session: string | null = null;
@@ -89,10 +100,11 @@ export class Channel {
   #follows = false; #over = false; #wake = (): void => {};
   readonly #readers = new Set<(what: "words" | "state") => void>();
 
-  constructor(private readonly runtime: Runtime, folder: string) {
-    mkdirSync(join(folder, "home"), { recursive: true, mode: 0o700 });
-    const real = realpathSync(folder);
-    this.home = join(real, "home");
+  constructor(private readonly runtime: Runtime, { folder, home, closed }: Place) {
+    for (const made of [folder, home]) mkdirSync(made, { recursive: true, mode: 0o700 });
+    const real = this.#folder = realpathSync(folder);
+    this.home = realpathSync(home);
+    this.#closed = [...new Set([folder, ...closed].flatMap((path) => { try { return [path, realpathSync(path)]; } catch { return [path]; } }))];
     [this.#in, this.#out, this.#start, this.#kept, this.#answered] = ["in", "out", "start", "session.json", "answered"].map((name) => join(real, name)) as [string, string, string, string, string];
     try { Object.assign(this, Kept.parse(JSON.parse(read(this.#kept)))); } catch { /* nobody has said anything to it yet */ }
     this.#read();
@@ -204,17 +216,17 @@ export class Channel {
    */
   async #come(session: string | null, access = new AbortController().signal): Promise<Missing | "failed" | "lost" | null> {
     await this.#clear();
-    const folder = join(this.home, "..");
+    const folder = this.#folder;
     writePrivate(join(this.home, "AGENTS.md"), AGENTS);
     writePrivate(join(this.home, "CLAUDE.md"), CLAUDE);
     if (!existsSync(join(this.home, "MEMORY.md"))) writePrivate(join(this.home, "MEMORY.md"), "");
-    writePrivate(join(folder, "settings.json"), JSON.stringify(SETTINGS));
+    writePrivate(join(folder, "settings.json"), JSON.stringify(settings(this.#closed)));
     writePrivate(this.#start, `D=${quoted(folder)}
 PATH=$PATH:$HOME/.local/bin:$HOME/.claude/local:/usr/local/bin:/opt/homebrew/bin
 not() { printf '{"type":"ovis","why":"%s"}\\n' "$1" >> "$D/out"; exit; }
 command -v claude > /dev/null || not not_installed
 claude auth status < /dev/null > /dev/null 2>&1 || not signed_out
-cd "$D/home" && rm -f "$D/in" && mkfifo -m 600 "$D/in" || exit
+cd ${quoted(this.home)} && rm -f "$D/in" && mkfifo -m 600 "$D/in" || exit
 echo $$ > "$D/start.pid"
 echo 'Collie of Ovis runs here. What it says is in Ovis.'
 exec claude -p --input-format stream-json --output-format stream-json --include-partial-messages --verbose --permission-prompt-tool stdio --permission-mode default --tools ${TOOLS.join()} --strict-mcp-config --settings "$D/settings.json"${session ? ` --resume ${quoted(session)}` : ""} <> "$D/in" >> "$D/out" 3>&2 2> "$D/err"

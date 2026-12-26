@@ -266,7 +266,7 @@ const WAYS: Way[] = [
     await Bun.sleep(1_000);
     await write(page, "이 그림을 봐 줘");
     const got = await until(() => heard().find(({ heard }) => heard), "claude hears the message"), path = /@"?([^"\n]+\.png)/.exec(got.heard!)?.[1];
-    if (!path || !existsSync(path) || !path.startsWith(join(ovis.home, "ovis/collie/home/"))) throw new Error(`claude was told of no picture in its folder: ${got.heard}`);
+    if (!path || !existsSync(path) || !path.startsWith(join(ovis.home, "ovis-collie/"))) throw new Error(`claude was told of no picture in its folder: ${got.heard}`);
     step("the picture in the chat"); const picture = main(page).locator("img").filter({ visible: true });
     await until(() => picture.evaluateAll((all) => all.some((one) => (one as unknown as { naturalWidth: number }).naturalWidth > 0)), "the picture is drawn");
     // once its record is what is shown, it comes from the PC
@@ -319,7 +319,7 @@ const WAYS: Way[] = [
     same("So often stands 콜리 on the screen", await page.getByText("콜리").count(), 0);
     same("What was loaded for it", loaded.filter((path) => /collie/i.test(path)), []);
     same("What the server answers of it", (await fetch(`${ovis.url}/v1/panes/collie/chat`)).status, 404);
-    same("Its folder is there", existsSync(join(ovis.home, "ovis/collie")), false);
+    same("Its folders are there", ["ovis/collie", "ovis-collie"].filter((folder) => existsSync(join(ovis.home, folder))), []);
     // Ovis asks any claude for its version
     same("So often claude was started to talk", heard().filter(({ args }) => args?.includes("--input-format")).length, 0);
   } },

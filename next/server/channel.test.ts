@@ -1,14 +1,14 @@
 import { afterEach, expect, it, setSystemTime } from "bun:test";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Channel } from "./channel.ts";
+import { Channel, type Place } from "./channel.ts";
 import { collieFolder, runtimeOf, until } from "./collie.fixture.ts";
 
 // it runs in a pipe with a name, which Windows has otherwise
 const runs = it.skipIf(process.platform === "win32"), open: { close: () => void }[] = [];
 afterEach(() => { setSystemTime(); for (const one of open.splice(0).reverse()) one.close(); });
 const there = () => { const made = collieFolder(); open.push({ close: made.clear }); return made; };
-const channelIn = ({ folder }: { folder: string }): Channel => { const channel = new Channel(runtimeOf(), folder); open.push(channel); return channel; };
+const channelIn = ({ place }: { place: Place }): Channel => { const channel = new Channel(runtimeOf(), place); open.push(channel); return channel; };
 const init = { type: "system", subtype: "init", session_id: "one" }, over = { type: "result", subtype: "success" };
 const told = (line: any): string => line.request?.subtype ?? line.response?.request_id ?? line.message.content.slice(0, 6);
 
@@ -93,4 +93,15 @@ runs("waits for nobody any more once the program has ended, and says nothing to 
 runs("takes a workspace for its own by the name and the folder of all its terminals alone", () => {
   const program = there(), channel = channelIn(program), { home } = program;
   expect([channel.owns("Collie", [home]), channel.owns("Collie", [home, "/shop"]), channel.owns("Collie", []), channel.owns("Collie", [""]), channel.owns("Shop", [home]), channel.hides("Collie", [""])]).toEqual([true, false, false, false, false, false]);
+});
+
+runs("closes to it where keys and passwords lie and all that is Ovis's, and works outside of that", async () => {
+  const program = there(), channel = channelIn(program), ovis = join(program.folder, "..");
+  program.ends();
+  await channel.say("Hello").catch(() => {});
+  const { permissions } = JSON.parse(readFileSync(join(program.folder, "settings.json"), "utf8")) as { permissions: Record<"allow" | "ask" | "deny", string[]> };
+  // of a search from above `ask` leaves nothing out, so none of these may be there
+  expect(permissions.ask.filter((rule) => rule.startsWith("Read"))).toEqual([]);
+  for (const place of ["~/.ssh/**", "~/.aws/**", "~/.claude*/**", "~/.codex*/**", "//**/.env", "//**/.env.*", "//**/*.key", "//**/devices.json", "//proc/**", `/${ovis}/**`, `/${program.folder}/**`]) expect(permissions.deny).toContain(`Read(${place})`);
+  expect(channel.home.startsWith(`${ovis}/`)).toBe(false);
 });
