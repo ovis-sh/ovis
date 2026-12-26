@@ -10,11 +10,11 @@ import { assign, goneIn } from "../group-edit.ts";
 import { groupNameOf, groupsNow, keyIn, NOT_REGROUPED, unread } from "../groups.ts";
 import type { Choice } from "../more.tsx";
 import type { PcView } from "../pc.ts";
-import { linkToNew, ownOf, paneOf, panesOf, pcOf, pinsIn, tabOf, tabsOf, todays, workspacesOf } from "../pcs.ts";
+import { isOn, linkToNew, ownOf, paneOf, panesOf, pcOf, pinsIn, tabOf, tabsOf, todays, workspacesOf } from "../pcs.ts";
 import { pullChoices } from "../pull.tsx";
 import { Rename } from "../rename.tsx";
 import { used } from "../used.ts";
-import { isOwn, isReached } from "../way.ts";
+import { isOwn, isReached, isRelayed } from "../way.ts";
 import { t } from "../words.ts";
 import { nameOf, onOf, treeOf } from "../workspaces.ts";
 import { CloseWorkspace } from "./close.tsx";
@@ -25,6 +25,12 @@ import { ordersRows } from "./order-rows.ts";
 import { usePcChoices } from "./pc-choices.tsx";
 import { Failed, useLayout } from "./tabs.tsx";
 import type { treeNow } from "./tree.tsx";
+
+/** Whether a PC runs, how it is reached and what holds its terminals, as far as this page knows. One that the PC of the page reaches for its account may go through a relay or not: that is not told here. */
+function standsAt(pc: PcView): string[] {
+  const runtime = pcOf(pc)?.runtime, way = pc.id === null ? "" : pc.way === "address" ? words.byAddress : !isReached(pc.address) || !isOn(pc) ? "" : isRelayed(pc.address) ? words.byRelay : words.direct;
+  return [[pc.cut ? words.cut : isOn(pc) ? words.on : t.connection[pc.connection], way].filter(Boolean).join(" · "), ...runtime ? [words.runtime(runtime)] : []];
+}
 
 /** The menu of a row of the list: a workspace, an agent or a PC; and what puts the workspaces of the `list` in another order. `isOpen` says whether the worktrees under a row show, and nothing while somebody looks for something. */
 export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree }: { pcs: readonly PcView[]; list: RefObject<HTMLElement | null>; drafts: Drafts; chosen: string | undefined; isOpen: ((pc: PcView, workspace: Workspace) => boolean) | undefined; fold: (key: string, open: boolean) => void; tree: ReturnType<typeof treeNow> }) {
@@ -62,7 +68,7 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree }: { pc
 
   const subject = (): Subject | null => {
     if (!pc) return null;
-    if (kind === "pc") return { title: pc.name, choices: ofPc(pc) };
+    if (kind === "pc") return { title: pc.name, stands: standsAt(pc), choices: ofPc(pc) };
     // nor is it that of another one once its agent is gone
     if (!workspace || (agent !== undefined && !(pane && workspace.panes.includes(agent)))) return null;
     /** The PC the page belongs to keeps the pins of all of them, as for today's page. */

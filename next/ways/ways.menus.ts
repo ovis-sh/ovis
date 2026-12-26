@@ -265,6 +265,8 @@ export const MENU_WAYS: Ways = {
     await see(page.getByRole("heading", { name: "Go on with an earlier conversation" }));
     await see(page.getByRole("button", { name: /환불 메일 문구/ }));
     deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["New workspace", "Rename…", "Disconnect", "Hide on this device", "Remove PC…"]);
+    // under its name it says whether it runs, how it is reached and with what
+    for (const says of ["On · by its address", "Runtime: herdr"]) await see(menu(page).getByText(says, { exact: true }));
     await entry(page, "New workspace").click();
     await until(() => new URL(page.url()).pathname === "/next/pc/mini/new");
   } },
