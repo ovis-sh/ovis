@@ -70,12 +70,18 @@ function serveHerdr(socket: string): void {
 
 const count = async (socket: string): Promise<number> => Counted.parse(await ask(socket, "bench.count")).calls;
 
+/** The list keeps what it knew where herdr does not answer, and that is no reading. */
+async function refresh(list: List): Promise<void> {
+  await list.refresh();
+  if (list.isStale) throw new Error("herdr did not answer a reading of the list");
+}
+
 async function settle(list: List, socket: string): Promise<void> {
   const end = performance.now() + SETTLE_MS;
   for (let quiet = 0; quiet < QUIET;) {
     if (performance.now() > end) throw new Error(`the list still looks at its panes after ${SETTLE_MS} ms`);
     await count(socket);
-    await list.refresh();
+    await refresh(list);
     quiet = await count(socket) === 1 ? quiet + 1 : 0;
   }
 }
@@ -143,8 +149,8 @@ async function main(): Promise<void> {
       await set({ panes, changed, shows: "" });
       const runtime = herdr(socket), list = listOf(new Chats(runtime), runtime);
       await settle(list, socket);
-      rows.push(await measure("list: nothing changed", `${panes} panes`, runs, socket, () => list.refresh()));
-      if (panes) rows.push(await measure("list: one pane changed", `${panes} panes`, runs, socket, () => list.refresh(), { before: () => set({ panes, changed: ++changed, shows: "" }) }));
+      rows.push(await measure("list: nothing changed", `${panes} panes`, runs, socket, () => refresh(list)));
+      if (panes) rows.push(await measure("list: one pane changed", `${panes} panes`, runs, socket, () => refresh(list), { before: () => set({ panes, changed: ++changed, shows: "" }) }));
     }
     for (const megabytes of RECORDS) {
       const file = join(projects, "talk.jsonl"), { text, last, next } = record(megabytes), input = `${megabytes} MB record`;
@@ -155,7 +161,7 @@ async function main(): Promise<void> {
       const opened = await chats.read("w:p0");
       if (opened.from !== "record" || opened.entries.length === 0 || opened.after === null) throw new Error(`the chat of ${input} was not found by its terminal`);
       rows.push(await measure("chat: opened", input, runs, socket, () => chats.read("w:p0"), { batch: 5 }));
-      rows.push(await measure("list: a chat is looked at, nothing changed", input, runs, socket, () => list.refresh()));
+      rows.push(await measure("list: a chat is looked at, nothing changed", input, runs, socket, () => refresh(list)));
       const { conversation } = opened;
       if (conversation === null) throw new Error("a record without a name");
       let at = next, after = opened.after;

@@ -161,10 +161,20 @@ async function actions(scene: Scene): Promise<void> {
   const line = page.locator(".composer [role=combobox]").first();
   await line.focus();
   await measure(scene, "message box: a letter", async (round) => {
-    const typed = page.evaluate(() => new Promise<number>((resolve) => { addEventListener("keydown", ({ timeStamp }) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now() - timeStamp))), { once: true, capture: true }); }));
-    await page.evaluate(() => 0);
-    await page.keyboard.press("abcdefghijklmnopqrstuvwxyz"[round % 26]!);
-    return await typed;
+    const letter = "abcdefghijklmnopqrstuvwxyz"[round % 26]!, wanted = await line.inputValue() + letter;
+    // the page listens before the key is pressed
+    const typed = await line.evaluateHandle((box, wanted) => ({ took: new Promise<number>((resolve, reject) => {
+      const over = setTimeout(() => reject(new Error("no key came")), 10_000);
+      addEventListener("keydown", ({ timeStamp }) => requestAnimationFrame(() => requestAnimationFrame(() => {
+        clearTimeout(over);
+        const { value } = box as HTMLTextAreaElement;
+        if (value === wanted) resolve(performance.now() - timeStamp); else reject(new Error(`the box has "${value}" and not "${wanted}"`));
+      })), { once: true, capture: true });
+    }) }), wanted);
+    await page.keyboard.press(letter);
+    const took = await typed.evaluate(({ took }) => took);
+    await typed.dispose();
+    return took;
   });
   if (surface.name === "desktop") {
     await measure(scene, "list: a pane changes its title", (round) => {
@@ -197,7 +207,7 @@ async function actions(scene: Scene): Promise<void> {
 async function terminal(scene: Scene): Promise<void> {
   const { page, pc } = scene, printed = pc.terminal("pay"), lines = "The quick brown fox looks at the door of the shop and at its lock once more.".padEnd(80, ".");
   await measure(scene, "terminal: a line shows", (round) => toldUntil(page, `line-${round}-end`, () => printed.print(`line-${round}-end\r\n`)));
-  await measure({ ...scene, runs: 5 }, "terminal: 1 MB is printed", (round) => toldUntil(page, `flood-${round}-end`, () => {
+  await measure(scene, "terminal: 1 MB is printed", (round) => toldUntil(page, `flood-${round}-end`, () => {
     for (let part = 0; part < 128; part++) printed.print(`${lines}\r\n`.repeat(100));
     printed.print(`flood-${round}-end\r\n`);
   }));
@@ -211,6 +221,13 @@ async function firstLoad(dist: string): Promise<number> {
   return sizes.reduce((sum, size) => sum + size, gzipSync(page).length);
 }
 
+/** Which build it was: the folder says little, and the commit is that of this script. A file is named for what is in it. */
+async function buildOf(dist: string): Promise<{ folder: string; entry: string }> {
+  const entry = /\/(index-[^"/]+\.js)"/.exec(await Bun.file(join(dist, "next/index.html")).text())?.[1];
+  if (entry === undefined) throw new Error(`${dist} has no build of the new screens`);
+  return { folder: dist, entry };
+}
+
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: { runs: { type: "string", default: "10" }, surface: { type: "string" }, input: { type: "string" }, only: { type: "string" }, dist: { type: "string", default: join(repo, "dist") }, out: { type: "string" } } });
   const dist = resolve(values.dist);
@@ -219,7 +236,7 @@ async function main(): Promise<void> {
   const runs = Number(values.runs);
   if (!Number.isInteger(runs) || runs < 1) throw new Error(`--runs takes a positive whole number, not ${values.runs}`);
   if (!["start", "actions", "terminal", undefined].includes(values.only)) throw new Error("--only is start, actions or terminal");
-  const before = load1(), rows: Row[] = [], failed: { surface: string; input: string; what: string; reason: string }[] = [];
+  const build = await buildOf(dist), before = load1(), rows: Row[] = [], failed: { surface: string; input: string; what: string; reason: string }[] = [];
   const browser = await chromium.launch(process.env["CHROME_PATH"] ? { executablePath: process.env["CHROME_PATH"] } : {});
   try {
     for (const surface of surfaces) for (const input of inputs) {
@@ -238,11 +255,11 @@ async function main(): Promise<void> {
       }
     }
   } finally { await browser.close(); }
-  const result = { schema: 1, commit: readCommit(), machine: readMachine(), load1: { before, after: load1() }, runs, firstLoadBytes: await firstLoad(dist), rows, failed };
+  const result = { schema: 1, commit: readCommit(), build, machine: readMachine(), load1: { before, after: load1() }, runs, firstLoadBytes: await firstLoad(dist), rows, failed };
   if (values.out) writeFileSync(values.out, `${JSON.stringify(result, null, 2)}\n`);
   console.log(`<<<NEXT_CLIENT_BENCH\n${JSON.stringify(result)}\nNEXT_CLIENT_BENCH>>>`);
   for (const { path, surface, input, ms, taskMs, scriptMs, layouts, styles, requests } of rows) console.log(`${path.padEnd(32)} ${surface.padEnd(8)} ${input.padEnd(6)} min ${ms.min} median ${ms.median} ms${taskMs ? `, tasks ${taskMs.min}/${taskMs.median} ms, scripts ${scriptMs?.median} ms` : ""}${layouts ? `, ${layouts.median} layouts, ${styles?.median} styles` : ""}${requests ? `, ${requests.median} requests` : ""}`);
-  console.log(`first load ${result.firstLoadBytes} bytes`);
+  console.log(`first load ${result.firstLoadBytes} bytes, build ${build.entry}`);
   for (const { surface, input, what, reason } of failed) console.log(`FAILED ${what} ${surface} ${input}: ${reason}`);
   if (failed.length > 0) process.exitCode = 1;
 }
