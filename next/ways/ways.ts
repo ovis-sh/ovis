@@ -6431,6 +6431,71 @@ export const WAYS: Ways = {
     ok(await inView(own), "led back to Point 15");
   } },
 
+  "a phone turned there and back shows the line that was read, with a keyboard that came before and goes after it, and close to the end of the chat": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const words = "and more words that need several lines on a phone held upright, and fewer on one that lies on its side ".repeat(5).trim();
+    pc.chats.set("pay", talk({ type: "user", text: "Explain everything" }, { type: "text", text: Array.from({ length: 30 }, (_, i) => `- Point ${i + 1}, ${words}`).join("\n"), ends: true }));
+    await open();
+    const log = page.getByRole("log"), scroller = page.locator(".chat .scroller");
+    await see(log.getByText(/^\s*Point 30,/));
+    /** The page gets these sizes some pictures after each other, as a busy browser tells of them. */
+    const gets = (...sizes: { width?: number; height?: number }[]): Promise<void> => page.evaluate(async (sizes) => {
+      for (const { width, height } of sizes) {
+        const { style } = document.getElementById("root")!;
+        if (width) style.width = `${width}px`;
+        if (height) style.height = `${height}px`;
+        for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame);
+      }
+    }, sizes);
+    const pause = (): Promise<void> => Bun.sleep(1_100);
+    for (const name of ["Point 15,", "Point 28,"]) {
+      const point = log.locator("li", { hasText: new RegExp(`^\\s*${name}`) }), offsetOf = (): Promise<number> => point.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest(".scroller")!.getBoundingClientRect().top));
+      await point.evaluate((el) => { const box = el.closest(".scroller")!; box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top; });
+      await until(async () => Math.abs(await offsetOf()) <= 2);
+      // the browser tells of a scroll in the next picture
+      await gets({});
+      const stays = (after: string): Promise<void> => until(async () => Math.abs(await offsetOf()) <= 2).catch(async () => { throw new Error(`${name} stood at ${await offsetOf()} px after ${after}`); });
+      await gets({ height: 544 });
+      await pause();
+      await gets({ width: 700, height: 190 });
+      await pause();
+      await gets({ width: 390, height: 544 });
+      await pause();
+      await gets({ height: 844 });
+      await stays("a turn there and back under a keyboard");
+      if (name === "Point 28,") {
+        await gets({ width: 700 }, { height: 390 });
+        await pause();
+        await gets({ width: 390 }, { height: 844 });
+        await stays("a turn there and back, the width first");
+        // a wide page holds all that is left. Whoever follows there what is written goes on with it
+        await gets({ width: 700 });
+        await pause();
+        pc.change("pay", { status: "working" });
+        pc.writes("pay", Array.from({ length: 12 }, (_, i) => `New ${i + 1}, ${words}`).join("\n\n"));
+        await see(log.getByText(/^New 12,/));
+        await gets({ width: 390 });
+        await pause();
+        const rest = await scroller.evaluate((box) => Math.round(Math.min(Math.abs(box.scrollTop), Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop))));
+        ok(rest < 4, `${rest} px above the end that was followed`);
+        return;
+      }
+      await gets({ height: 544 }, { height: 390 }, { width: 700 }, { height: 190 });
+      await pause();
+      await gets({ height: 390 }, { height: 844 }, { width: 390 }, { height: 544 });
+      await pause();
+      await gets({ height: 844 });
+      await stays("a keyboard that goes and comes again with each turn");
+      // whoever goes on meanwhile is not led back
+      await gets({ width: 700, height: 390 });
+      await scroller.evaluate((box) => { box.scrollTop -= 200; });
+      await pause();
+      const on = await offsetOf();
+      await gets({ width: 390, height: 844 });
+      ok(on > 100 && await offsetOf() > 60, `led back to ${await offsetOf()} px from ${on}`);
+    }
+  } },
+
   "a phone turned while the code block being read still grows keeps its lines at the upper edge": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
