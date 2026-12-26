@@ -3988,7 +3988,8 @@ export const WAYS: Ways = {
     for (let n = 0; n < 10; n++) pc.pictures.set(`${many[1]!.id}/${n}`, dot);
     pc.another("count", many);
     await see(chat.getByText("+4", { exact: true }));
-    equal(await own.count(), 6);
+    // that stands there before what draws them has come
+    await until(async () => await own.count() === 6);
   } },
 
   "the words under a picture in an answer stay where they are as it comes again": { /* a picture out of sight is not fetched */ size: { width: 1280, height: 1400 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

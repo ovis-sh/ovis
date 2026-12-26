@@ -2367,8 +2367,8 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.insertText("한");
     await until(() => page.url().endsWith("/pane/asks/terminal"));
     await until(() => pc.terminal("asks").opened === 1);
-    await page.clock.runFor(2_000);
-    await see(page.getByText("Not typed: the terminal asks for a password"));
+    // the terminal may be drawn only later on a busy machine, and what waits then waits by this clock
+    await until(async () => { await page.clock.runFor(500); return await page.getByText("Not typed: the terminal asks for a password").count() > 0; });
     equal(pc.terminal("asks").typed, "");
     equal(await page.locator("body > textarea").count(), 0);
   } },
