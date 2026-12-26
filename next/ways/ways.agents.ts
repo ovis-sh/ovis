@@ -880,4 +880,19 @@ export const AGENT_WAYS: Ways = {
     await tap(menu.locator("a[href$='/retry']"));
     await until(() => page.url().includes("/pane/retry"));
   } },
+
+  "a pull request that gets another title keeps its row in a phone's open menu": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    const menu = page.getByRole("dialog", { name: "More" }), row = menu.getByRole("button", { name: /#484 / });
+    await row.waitFor({ state: "attached" });
+    const all = (): Promise<string[]> => menu.locator("a, button").evaluateAll((all) => all.map((one) => /#\d+/.exec(one.textContent)?.[0] ?? one.textContent)), before = await until(async () => { const one = await all(); await Bun.sleep(200); return one.join() === (await all()).join(); }).then(all);
+    await row.evaluate((one) => { one.focus(); one.dataset["was"] = ""; });
+    const shop = pc.entities.get("workspace:checkout") as Workspace;
+    pc.put({ ...shop, pulls: shop.pulls!.map((pull) => pull.number === 484 ? { ...pull, title: "Another title" } : pull) });
+    await menu.getByRole("button", { name: /#484 Another title/ }).waitFor({ state: "attached" });
+    deepEqual(await all(), before);
+    ok(await menu.getByRole("button", { name: /#484 Another title/ }).evaluate((one) => one.dataset["was"] === "" && one === document.activeElement), "it is another row by now");
+  } },
 };
