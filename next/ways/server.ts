@@ -7,6 +7,7 @@ import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
 import { Again, type Agents, type AgentUpdate, type AgentUpdates, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, isSaid, keyOf, Late, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, RunAgentUpdate, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
+import { createDevicesState, handleDevicesApi } from "./server-devices.ts";
 
 const without = (shape: Shape, pane: string): Shape | null => {
   if ("pane" in shape) return shape.pane === pane ? null : shape;
@@ -107,6 +108,7 @@ export class ScriptedPc {
   runtimeHealth: RuntimeHealth | null = null;
   runtimeSwitchRefusal: { status: number; code: string; message: string } | null = null;
   readonly runtimeSwitches: RuntimeName[] = [];
+  readonly dev = createDevicesState();
   readonly dirty = new Set<string>();
   readonly patches = new Map<string, string>();
   load: Load = { cpu: .124, cores: 64, memory: { used: 71 * 1024 ** 3, size: 184 * 1024 ** 3 }, waiting: [3.2, 4, 4.4], since: Date.now() - 5 * 24 * 60 * 60_000, disks: [{ path: "/", used: 1.62 * 1024 ** 4, size: 1.8 * 1024 ** 4 }] };
@@ -717,7 +719,17 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       const [, updated] = /^\/api\/machines\/([^/]+)\/update$/.exec(pathname) ?? [], asked = ["x-herdr-machine", "x-herdr-update"].every((name) => request.headers.get(name) === "1");
       if (updated) { pcs().get(updated)!.updates += asked ? 1 : 0; return new Response(null, { status: asked ? 202 : 403 }); }
       const [, kept] = /^\/api\/machines\/([^/]+)$/.exec(pathname) ?? [];
-      if (kept && asked) { pcs().get("")!.keeps.push([kept, request.method, await request.json().catch(() => null)]); return Response.json({ ok: true }); }
+      if (kept && kept !== "address") {
+        const own = pcs().get("")!;
+        if (request.headers.get("x-herdr-machine") !== "1") return Response.json({ error: { code: "invalid_machine_request", message: "Use PC controls from this app" } }, { status: 403 });
+        if (request.headers.get(UPDATE_HEADER) !== "1") return Response.json({ error: { code: "forbidden", message: "Only the owner's own signed-in or paired devices can change this PC's PCs, from this app's own page." } }, { status: 403 });
+        if (own.watch) return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 });
+        if (own.dev.machineFail) return Response.json({ error: { code: "machine_request_failed", message: own.dev.machineFail } }, { status: 500 });
+        own.keeps.push([kept, request.method, await request.json().catch(() => null)]);
+        return Response.json({ ok: true });
+      }
+      const devicesAnswer = await handleDevicesApi(request, pathname, searchParams, pcs());
+      if (devicesAnswer) return devicesAnswer;
       if (pathname.startsWith("/api/fonts")) {
         const { fonts, fontsAsked } = pcs().get("")!, family = decodeURIComponent(pathname.slice("/api/fonts/".length)).replace(/\.woff2$/, "");
         fontsAsked.push(family);

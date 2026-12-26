@@ -5,8 +5,8 @@ export const words = {
   saving: "Sending the change to the server…", retry: "Retry", discard: "Discard", reload: "Reload app",
   reloadLanguage: "Reload to switch the page's language.", reloadUsage: "Reload to start reading plan limits if they are not shown yet.",
   nextTerminal: "A terminal opened after a change takes it.", default: "Default", reset: "Reset", off: "Off",
-  groups: { appearance: "Appearance", chat: "Chat", terminal: "Terminal", alerts: "Alerts", shortcuts: "Shortcuts", agents: "Agents", permissions: "Permissions", models: "Models", usage: "Usage", runtime: "Runtime", experimental: "Experimental", about: "About" },
-  sections: { typography: "Typography", conversation: "Conversation", composer: "Composer", quickReplies: "Quick replies", files: "Files", keyBar: "Key bar", alertsFrom: "Alerts from" },
+  groups: { appearance: "Appearance", chat: "Chat", terminal: "Terminal", alerts: "Alerts", shortcuts: "Shortcuts", agents: "Agents", permissions: "Permissions", models: "Models", usage: "Usage", runtime: "Runtime", devices: "PCs & devices", github: "GitHub", experimental: "Experimental", about: "About" },
+  sections: { typography: "Typography", conversation: "Conversation", composer: "Composer", quickReplies: "Quick replies", files: "Files", keyBar: "Key bar", alertsFrom: "Alerts from", agents: "Agents", connections: "Connections" },
   themes: { amber: "Amber", charcoal: "Charcoal", codex: "Codex", catppuccin: "Catppuccin", "catppuccin-latte": "Catppuccin Latte", "tokyo-night": "Tokyo Night", "tokyo-night-day": "Tokyo Night Day" },
   appearance: {
     theme: "Theme", dark: "Dark", light: "Light", system: "System", darkTheme: "Dark theme", lightTheme: "Light theme", showDark: "Show dark themes", showLight: "Show light themes",
