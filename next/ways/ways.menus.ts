@@ -629,7 +629,9 @@ export const MENU_WAYS: Ways = {
     equal(await left(), end - 300);
     ok(!await isIn());
     // under a mouse that has held a tab for a while the row goes where that leads
-    const { x, y } = await strip.evaluate((strip) => { const box = strip.firstElementChild!.getBoundingClientRect(); return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) }; });
+    const { x, y } = await strip.evaluate((strip) => { const box = strip.firstElementChild!.getBoundingClientRect(); const middle = box.x + box.width / 2;
+      // the name of the first tab behind the middle, and not the dots at the end of one
+      const name = [...strip.querySelectorAll("a")].map((one) => one.getBoundingClientRect()).find(({ left }) => left > middle)!; return { x: Math.round(name.left + 30), y: Math.round(box.y + box.height / 2) }; });
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x + 20, y, { steps: 4 });
