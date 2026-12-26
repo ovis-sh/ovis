@@ -1,4 +1,6 @@
 import { afterEach, expect, it } from "bun:test";
+import { appendFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { COLLIE } from "../protocol/v1.ts";
 import { Collie } from "./collie.ts";
 import { collieFolder, runtimeOf, until } from "./collie.fixture.ts";
@@ -77,6 +79,44 @@ runs("goes on with the second question after a restart, and tells the answer to 
   await questions.answer({ request: "2", question: question!.id, options: ["1"], text: null });
   expect(await program.hears(1)).toMatchObject([{ response: { response: { updatedInput: { answers: { "Which colour?": "Blue", "Where?": "Red" } } } } }]);
 });
+
+runs("shows how far an answer came whose program ended in the middle of it, where it belongs and once, on whichever page of the chat", async () => {
+  const program = collieFolder(), record = join(program.folder, "../one.jsonl"), minute = (n: number) => Date.UTC(2026, 11, 20) + n * 60_000;
+  open.push(program.clear);
+  const writes = (n: number, type: "user" | "assistant", text: string): void => appendFileSync(record, `${JSON.stringify({ type, uuid: `u${n}`, parentUuid: n ? `u${n - 1}` : null, sessionId: "one", timestamp: new Date(minute(n)).toISOString(), message: { role: type, content: type === "user" ? text : [{ type: "text", text }] } })}\n`);
+  const collieAt = () => { const collie = new Collie(runtimeOf(), program.place); open.push(() => collie.stop()); return collie; };
+  const told = (entries: readonly unknown[]) => (entries as { type: string; text: string; of?: string; failed?: true }[]).map(({ type, text, of, failed }) => [type, text.slice(0, 12), of, failed].filter(Boolean).join(" "));
+  writes(0, "user", "Go");
+  program.notes({ session: "one", record });
+  const collie = collieAt(), { conversation, after, entries } = await collie.chats.read(COLLIE);
+  // the list reads it no more often than it changes
+  expect([told(entries), told((await collie.chats.last(COLLIE, false)).entries)]).toEqual([["user Go"], ["user Go"]]);
+  const event = (event: object) => ({ type: "stream_event", event });
+  program.says({ type: "system", subtype: "init", session_id: "one" }, event({ type: "content_block_start", content_block: { type: "text" } }), event({ type: "content_block_delta", delta: { type: "text_delta", text: "Half of it" } }));
+  await until(() => collie.runtime.state(COLLIE).then((state) => state!.status === "working"));
+  program.ends();
+  await until(() => collie.runtime.state(COLLIE).then((state) => state!.status === "done"));
+  const cut = ["text Half of it", "note The answer w cut true"];
+  // whoever has read so far is told it, and it is what the chat ends with
+  expect(told((await collie.chats.read(COLLIE, { conversation: conversation!, after: after! })).entries)).toEqual(cut);
+  expect(told((await collie.chats.last(COLLIE, false)).entries)).toEqual(["user Go", ...cut]);
+  await collie.stop();
+  // a long record, with one after each of its entries in turn
+  const many = 110, long = "word ".repeat(1_200), ends = [statSync(record).size];
+  for (let n = 1; n < many; n++) { writes(n, n % 2 ? "assistant" : "user", `${n} ${long}`); ends.push(statSync(record).size); }
+  for (let first = 0; first < many; first += 5) {
+    const places = [0, 1, 2, 3, 4].map((n) => first + n);
+    program.notes({ halves: places.map((n) => ({ run: `${n}`, session: "one", at: minute(n) + 1, place: ends[n], text: `half ${n}`, stopped: n % 2 > 0 })) });
+    const { chats } = collieAt(), all: { at: number; text: string }[] = [];
+    let pages = 0;
+    // nor does one that stands further up come after what was read last
+    const { conversation, after } = await chats.read(COLLIE), later = await chats.read(COLLIE, { conversation: conversation!, after: after! });
+    expect(told(later.entries)).toEqual(places.includes(many - 1) ? [`text half ${many - 1}`, "note Stopped stop"] : []);
+    for (let page = await chats.read(COLLIE); ; page = await chats.read(COLLIE, { conversation: page.conversation!, before: page.before! })) { pages += 1; all.unshift(...page.entries as typeof all); if (page.before === null) break; }
+    expect(pages).toBeGreaterThan(2);
+    expect(all.map(({ text }) => text.split(" ").slice(0, 2).join(" "))).toEqual(Array.from({ length: many }, (_, n) => [n ? `${n} word` : "Go", ...places.includes(n) ? [`half ${n}`, n % 2 ? "Stopped" : "The answer"] : []]).flat());
+  }
+}, 30_000);
 
 runs("does nothing for a device that has no access any more", async () => {
   const { program, talk, question, first } = there(), access = AbortSignal.abort();

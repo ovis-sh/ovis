@@ -395,6 +395,25 @@ const WAYS: Way[] = [
     step("both still show what is there"); await see(today.getByText("가게"), "the terminal of Work in today's screens"); await see(work.getByText("가게"), "the terminal of Work");
   } },
 
+  { name: "13 an answer whose program ends in the middle stays as far as it came, that it was cut off is said, and it goes on", async walk(walk) {
+    const { page, ovis, heard, step } = walk, half = "첫 문장은 여기까지입니다.", says = words(page, "답이 여기서 끊겼어요");
+    step("Collie is opened"); await openCollie(walk);
+    step("claude is in the middle of an answer"); await write(page, "보리에게 인사해 줘 [half]");
+    await until(() => heard().some(({ half }) => half), "claude has said the first half");
+    process.kill(heard().find(({ half }) => half)!.pid, "SIGKILL");
+    step("claude has ended"); await see(says, "that the answer was cut off");
+    const stands = async (when: string): Promise<void> => same(`So often stand the first half and that it was cut off ${when}`, [await words(page, half).count(), await says.count()], [1, 1]);
+    // words that are written no more go after three seconds, where no record has them
+    await Bun.sleep(5_000); await stands("after a while");
+    step("the next message"); await answersStill(walk, "이어서 말해 줘");
+    await stands("above the next answer");
+    same("So often stands what claude puts in the place of the rest", await words(page, "No response requested").count(), 0);
+    await ovis.restart();
+    step("Ovis was started again"); await openCollie(walk);
+    await see(words(page, "들은 말은 이것입니다: 이어서 말해 줘"), "the answer from before the restart");
+    await stands("after a restart");
+  } },
+
   { name: "12 without OVIS_COLLIE there is nothing of it", env: { OVIS_COLLIE: "" }, async walk({ page, ovis, heard, step }) {
     step("a terminal of Work is there"); await ovis.terminal("가게");
     const loaded: string[] = [];

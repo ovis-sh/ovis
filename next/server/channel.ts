@@ -11,16 +11,18 @@ import { begin } from "./work.ts";
 export const NAME = "Collie";
 /** So long a line may wait for room in the pipe, a new program may take to say its first word, one that was told to stop to do so, one whose terminal was closed to end, and the rest of a line to go in while Ovis ends. */
 const ROOM_MS = 10_000, START_MS = 20_000, STOP_MS = 5_000, END_MS = 3_000, LAST_MS = 2_000;
+/** So long after it has ended nothing more of what it said is written down. */
+const LATE_MS = 200;
 /** A line no longer than this goes into a pipe whole or not at all, on every system. */
 const WHOLE = 512;
 /** Between two looks at what it said: while it works, and at rest. Whether it is still there is asked no more often than the latter. */
 const WORKS_MS = 40, RESTS_MS = 1_000;
 /**
  * What it says goes into files, one after the other, each of so many pieces of at most so many bytes. Ovis takes one away once it
- * was read, and while so many of them wait, as where no Ovis runs, the program waits too: an answer that never ends fills no disk.
+ * was read, and while so many of them wait, 64 MB, as where no Ovis runs, the program waits too: an answer that never ends fills no disk.
  * None is ever made shorter while something is written into it, for a line could come just then.
  */
-const PIECES = 1_000, PIECE = 8_192, MOST_FILES = 100;
+const PIECES = 500, PIECE = 2_048, MOST_FILES = 64;
 /** A longer line is let go, and so is what an answer has beyond so many letters: nothing that is needed here is as long, but a picture that it has read may be. */
 const MOST_LINE = 16_000_000, MOST_WORDS = 1_000_000;
 
@@ -87,7 +89,10 @@ const Kept = z.object({
   /** What was known at a place in what it says: whoever starts anew reads on from there. */
   from: z.optional(z.object({ file: z.number(), at: z.number(), works: z.boolean(), asks: z.array(Asked), words: z.nullable(z.object({ part: z.number(), text: z.string(), over: z.exactOptional(z.boolean()) })) })),
   /** The requests that were answered since, and what was said so far to one that asks several things. */
-  answered: z.optional(z.array(z.string())), given: z.optional(z.object({ id: z.string(), answers: z.record(z.string(), z.string()) })),
+  answered: z.optional(z.array(z.string())),
+  /** Answers that were never finished, as their program ended. `place`: how long the record was then. `text`: what the record has not. `stopped`: somebody wanted it so. */
+  halves: z.optional(z.array(z.object({ run: z.string(), session: z.string(), at: z.number(), place: z.number(), text: z.string(), stopped: z.boolean() }))),
+  given: z.optional(z.object({ id: z.string(), answers: z.record(z.string(), z.string()) })),
 });
 
 const SOME = Buffer.allocUnsafe(262_144);
@@ -119,6 +124,8 @@ export class Channel {
   /** Its pipe holds half a line that an Ovis before this one wrote: whatever comes after it, the program ends at it. */
   #isBroken = false;
   #works = false; #isSignedOut = false; #why: Missing | undefined;
+  /** Somebody waits for it to stop. */
+  #isStopped = false;
   /** So far its files were read, where the last whole line ended there, and what came of the next one, which is so long by now. */
   #file = 0; #at = 0; #whole = { file: 0, at: 0 }; #line: Buffer[] = []; #long = 0;
   /** Which of Ovis's own requests it has answered. */
@@ -170,6 +177,9 @@ export class Channel {
   get session(): string | null { return this.#known.session ?? null; }
   get record(): string | undefined { return this.#known.record; }
 
+  /** Its last answers that were never finished. */
+  get halves(): NonNullable<z.infer<typeof Kept>["halves"]> { return this.#known.halves ?? []; }
+
   get status(): Status { return this.asks.length > 0 ? "blocked" : this.#works ? "working" : this.session ? "done" : "idle"; }
   get mark(): string { return `collie.${this.#changes}`; }
   /** Its process, while it runs. */
@@ -219,12 +229,15 @@ export class Channel {
     }
     if (!this.#works && this.asks.length === 0) return "all";
     const turn = this.#turns, end = Date.now() + STOP_MS;
-    void this.#put({ type: "control_request", request_id: crypto.randomUUID(), request: { subtype: "interrupt" } }, 0, access);
-    this.#wake();
-    while (this.#turns === turn && Date.now() < end && !this.#over) await Bun.sleep(WORKS_MS);
-    if (this.#turns !== turn) return "all";
-    if (this.#over) return "part";
-    return this.#clear().then(() => "all", () => "part");
+    this.#isStopped = true;
+    try {
+      void this.#put({ type: "control_request", request_id: crypto.randomUUID(), request: { subtype: "interrupt" } }, 0, access);
+      this.#wake();
+      while (this.#turns === turn && Date.now() < end && !this.#over) await Bun.sleep(WORKS_MS);
+      if (this.#turns !== turn) return "all";
+      if (this.#over) return "part";
+      return await this.#clear().then(() => "all", () => this.#lives() ? "part" : "all");
+    } finally { this.#isStopped = false; }
   }
 
   /**
@@ -398,7 +411,7 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
     return undefined;
   }
 
-  /** Closes the terminal it had, and waits until what ran there is gone: two would write into one file. Throws where it is still there. */
+  /** Closes the terminal it had, and waits until what ran there is gone: two would write into one file. Throws where it is still there, or what it said last cannot be kept. */
   #clear(): Promise<void> { return this.#clears ??= this.#clearNow().finally(() => { this.#clears = undefined; }); }
   async #clearNow(): Promise<void> {
     // it may answer only once there is another one, which this is not about
@@ -418,12 +431,14 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
     if (this.#lives()) throw new Error("What Collie ran in cannot be ended");
     // it finds its pipe closed, and what is still in it goes nowhere
     while (this.#writing) await Bun.sleep(WORKS_MS);
+    if (this.#works) await this.#last();
     this.#end();
-    // of a start that is not over yet nothing is left that could still begin
-    for (const name of readdirSync(this.#folder).filter((name) => MARK.test(name))) try { rmSync(join(this.#folder, name), { recursive: true, force: true }); } catch { /* it still says its last there: the next time */ }
     [this.#file, this.#at, this.#whole, this.#line, this.#long, this.#isBroken] = [0, 0, { file: 0, at: 0 }, [], 0, false];
     // a terminal that could not be closed is Collie's still
-    this.#keep({ ...isClosed && { run: undefined, pane: undefined }, began: undefined, cut: false, from: undefined, answered: undefined, given: undefined });
+    // what is left of an answer stands in its files alone until this is written down, as on a disk that was full
+    if (!this.#keep({ ...isClosed && { run: undefined, pane: undefined }, began: undefined, cut: false, from: undefined, answered: undefined, given: undefined })) throw new Error("What Collie said last cannot be written down");
+    // of a start that is not over yet nothing is left that could still begin
+    for (const name of readdirSync(this.#folder).filter((name) => MARK.test(name))) try { rmSync(join(this.#folder, name), { recursive: true, force: true }); } catch { /* it still says its last there: the next time */ }
   }
   /** Ends a program that does not hear its terminal close, with all it has started: the one whose number and beginning were noted, started with the settings of this very start. Without a note nothing is ended. */
   async #kill(): Promise<void> {
@@ -435,13 +450,25 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
     if (began && this.#born(began.pid) === began.born) for (const pid of its) try { process.kill(Number(pid), "SIGKILL"); } catch { /* it ended by itself */ }
   }
 
-  /** It runs no more: nobody waits for an answer, and nothing goes on. */
+  /** It runs no more: nobody waits for an answer, and nothing goes on. The one it was at stays as far as it came: its record has only what is finished. */
   #end(): void {
-    const { status } = this;
-    if (this.#works || this.asks.length > 0) this.#turns += 1;
+    if (!this.#works && this.asks.length === 0) return;
+    const { words, session } = this, { run = "", record = "" } = this.#known, text = words?.text ?? "";
+    let known = Buffer.alloc(0);
+    try { known = readFileSync(record); } catch { /* it has none yet */ }
+    this.#turns += 1;
     this.#works = false;
     this.asks = [];
-    if (this.status !== status) this.#tell("state");
+    this.words = words && { ...words, text: "", over: true };
+    // on a full disk the record may lack also what is whole
+    const half = { run, at: Date.now(), place: known.length, text: words?.over && known.includes(JSON.stringify(text).slice(1, -1)) ? "" : text, stopped: this.#isStopped };
+    this.#keep({ from: { ...this.#whole, works: false, asks: [], words: this.words }, answered: [], ...session !== null && { halves: [...this.halves.slice(-4), { ...half, session }] } });
+    this.#tell("words");
+    this.#tell("state");
+  }
+  /** Reads what it said before it ended, until nothing more of it comes. */
+  async #last(): Promise<void> {
+    for (let before = ""; before !== (before = `${this.#file} ${this.#at}`);) { await Bun.sleep(LATE_MS); this.#read(); }
   }
   #drop(which: (ask: Ask) => boolean): void {
     const left = this.asks.filter((ask) => !which(ask));
@@ -457,8 +484,12 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
     for (let asked = 0; !this.#over; ) {
       if (Date.now() - asked >= RESTS_MS) {
         asked = Date.now();
-        // it may have said something before it ended, which is written down a moment later
-        if (!this.#lives()) { await Bun.sleep(WORKS_MS); this.#read(); break; }
+        if (!this.#lives()) {
+          const { run } = this.#known;
+          await this.#last();
+          // another one may have begun meanwhile
+          if (run === this.#known.run) break;
+        }
       }
       this.#read();
       const { promise, resolve } = Promise.withResolvers<void>(), timer = setTimeout(resolve, this.#works && this.asks.length === 0 ? WORKS_MS : RESTS_MS);
@@ -519,6 +550,8 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
     if (type === "ovis") this.#why = said.why === "not_installed" || said.why === "signed_out" ? said.why : undefined;
     else if (type === "system" && subtype === "init") {
       this.#works = true;
+      // those of the turn before are in its record, which may be another one now
+      if (this.words) this.words = { ...this.words, text: "" };
       if (said.session_id && said.session_id !== this.session) this.keep(said.session_id);
     } else if (type === "stream_event" && own && event) {
       const { words } = this, { content_block: block, delta } = event;

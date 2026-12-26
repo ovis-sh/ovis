@@ -3,6 +3,7 @@ import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, 
 import { join } from "node:path";
 import { Channel, type Place } from "./channel.ts";
 import { born, collieFolder, runtimeFor, runtimeOf, until } from "./collie.fixture.ts";
+import type { Runtime } from "./runtime.ts";
 
 // it runs in a pipe with a name, which Windows has otherwise
 const runs = it.skipIf(process.platform === "win32"), open: { close: () => unknown }[] = [];
@@ -167,12 +168,18 @@ runs("takes each file away that it has read, also while words go on and a questi
   await after.close();
   const last = channelIn(program);
   expect([last.status, last.asks]).toEqual(["working", []]);
-  program.says(part({ type: "content_block_delta", delta: { type: "text_delta", text: "three" } }), over, { ...init, session_id: "two" }, over);
-  await until(() => last.session === "two" && last.status === "done");
+  program.says(part({ type: "content_block_delta", delta: { type: "text_delta", text: "three" } }), over);
+  await until(() => last.status === "done");
   expect(last.words).toEqual({ part: 1, text: "One two three", over: true });
-});
+  // none of it is of another conversation, whose first answer never comes
+  program.says({ ...init, session_id: "two" });
+  await until(() => last.session === "two");
+  program.ends();
+  await until(() => last.status === "done");
+  expect(last.halves).toMatchObject([{ session: "two", text: "", stopped: false }]);
+}, 15_000);
 
-/** A program of its own in place of claude, started as that is: told "Count" it says so many words in one block, as fast as it can, and does not end where nobody takes them. `changed`: how its start is another one here. */
+/** A program of its own in place of claude, started as that is: told "Count" it says so many words in one block, as fast as it can, and does not end where nobody takes them; with "hang" it does nothing any more then. `changed`: how its start is another one here. */
 function counting(many: number, changed: (start: string, bin: string) => string) {
   const program = there(), bin = join(program.folder, "../bin"), shells: Bun.Subprocess[] = [];
   mkdirSync(bin);
@@ -187,35 +194,38 @@ function counting(many: number, changed: (start: string, bin: string) => string)
       says({ type: "system", subtype: "init", session_id: "one" });
       tells({ type: "content_block_start", content_block: { type: "text" } });
       for (let i = 0; i < ${many}; i++) tells({ type: "content_block_delta", delta: { type: "text_delta", text: i + " " }, more: "x".repeat(300) });
+      if (heard.includes("hang")) Bun.sleepSync(60_000);
       says({ type: "result" });
       process.exit(0);
     }`);
   writeFileSync(join(bin, "claude"), `#!/bin/sh\nexec '${process.execPath}' '${join(bin, "claude.ts")}' "$@"\n`, { mode: 0o700 });
   program.ends();
-  const channel = channelIn(program, { ...runtimeFor(program), async type() {
+  const runtime: Runtime = { ...runtimeFor(program), async type() {
     const start = join(program.run(), "start");
     writeFileSync(start, changed(readFileSync(start, "utf8"), bin));
     const shell = Bun.spawn(["sh", start], { env: { ...process.env, PATH: `${bin}:${process.env["PATH"]}` }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     shells.push(shell);
     open.push({ close: () => { shell.kill("SIGKILL"); } });
-  } });
-  return { program, channel, shells, counted: (text = ""): number => text.split(" ").length - 1 };
+  } };
+  return { program, runtime, channel: channelIn(program, runtime), shells, counted: (text = ""): number => text.split(" ").length - 1 };
 }
 
 runs("loses no word of an answer without an end, and neither does that fill the disk, also while no Ovis runs", async () => {
   // as it is, but with files much shorter
-  const many = 60_000, { program, channel, shells, counted } = counting(many, (start) => start.replace("count=1000", "count=4"));
+  let most = Infinity;
+  const many = 60_000, { program, channel, shells, counted } = counting(many, (start) => { most = [/bs=(\d+)/, /count=(\d+)/, /n - (\d+)/].reduce((all, one) => all * Number(one.exec(start)![1]), 1); return start.replace("count=500", "count=16"); });
   const size = (): number => program.files().reduce((sum, path) => sum + (statSync(path, { throwIfNoEntry: false })?.size ?? 0), 0);
   expect(await channel.say("Count")).toBe("all");
   await until(() => counted(channel.words?.text) > many / 10);
   await channel.close();
   const sofar = counted(channel.words!.text);
-  // it stands still once a hundred files wait
+  // it stands still once 64 files wait, which are 64 MB
+  expect(most).toBeLessThan(66_000_000);
   let before = -1;
   for (let now = size(); now !== before; now = size()) { before = now; await Bun.sleep(1_500); }
   expect(shells[0]!.exitCode).toBeNull();
   const files = program.files().length;
-  expect([files > 90 && files <= 102, before <= 102 * 4 * 8_192]).toEqual([true, true]);
+  expect([files > 60 && files <= 66, before <= 66 * 16 * 2_048]).toEqual([true, true]);
   // and goes on with the next Ovis, which knows all that the one before it was told
   const next = channelIn(program);
   expect(counted(next.words?.text)).toBeGreaterThanOrEqual(sofar);
@@ -225,17 +235,80 @@ runs("loses no word of an answer without an end, and neither does that fill the 
   await until(() => program.files().length === 1);
 }, 60_000);
 
-runs("ends the program where what it says cannot be written down, as on a full disk, in place of waiting for it", async () => {
-  // the fifth file finds no room
-  const { channel, shells } = counting(60_000, (start, bin) => {
-    writeFileSync(join(bin, "dd"), `#!/bin/sh\ncase "$*" in */4) head -c 100 > /dev/null; exit 1; esac\nPATH=\${PATH#*:}; exec dd "$@"\n`, { mode: 0o700 });
-    return start.replace("count=1000", "count=4");
+runs("ends the program on a full disk, and keeps all that its answer had by then: for a new Ovis, and through the next message once there is room", async () => {
+  // the fifth file finds room for a part of it, and what Ovis writes down for none
+  const many = 3_000, { program, runtime, channel, shells } = counting(many, (start, bin) => {
+    writeFileSync(join(bin, "dd"), `#!/bin/sh\nPATH=\${PATH#*:}\ncase "$*" in */4) [ -e '${bin}/room' ] || { chmod 500 '${program.folder}'; dd "$@" count=5; exit 1; };; esac\nexec dd "$@"\n`, { mode: 0o700 });
+    return start.replace("count=500", "count=16");
   });
+  const { folder } = program, all = Array.from({ length: many }, (_, i) => `${i} `).join("");
+  open.push({ close: () => { chmodSync(folder, 0o700); } });
   expect(await channel.say("Count")).toBe("all");
   await until(() => channel.status === "done");
   await shells[0]!.exited;
-  expect([channel.pid, channel.words!.over]).toEqual([null, undefined]);
-}, 20_000);
+  const files = program.files(), last = readFileSync(files.at(-1)!, "utf8").split("\n").at(-2)!, [half] = channel.halves;
+  expect(half).toMatchObject({ session: "one", stopped: false });
+  expect([files.length > 0, all.startsWith(half!.text), half!.text.endsWith(` ${JSON.parse(last).event.delta.text}`), channel.pid]).toEqual([true, true, true, null]);
+  // still without room nothing goes, and nothing is taken away
+  const kept = () => program.files().map((path) => readFileSync(path, "utf8")), before = kept();
+  expect(await channel.say("Count").catch((error: Error) => error.message)).toBe("What Collie said last cannot be written down");
+  expect([before.length > 0, kept()]).toEqual([true, before]);
+  await channel.close();
+  const next = channelIn(program, runtime);
+  expect(next.halves.map(({ text }) => text)).toEqual([half!.text]);
+  chmodSync(folder, 0o700);
+  writeFileSync(join(folder, "../bin/room"), "");
+  expect(await next.say("Count")).toBe("all");
+  await until(() => next.status === "done");
+  expect([next.words!.text === all, readdirSync(folder).sort()]).toEqual([true, [program.run().split("/").at(-1)!, "session.json"].sort()]);
+  await next.close();
+  expect(channelIn(program).halves.map(({ text }) => text)).toEqual([half!.text]);
+}, 30_000);
+
+runs("keeps also what a program said that Stop had to end, and takes for cut off no answer that was finished", async () => {
+  const many = 2_000, { program, runtime, channel, shells } = counting(many, (start) => start), all = Array.from({ length: many }, (_, i) => `${i} `).join("");
+  expect(await channel.say("Count and hang")).toBe("all");
+  await until(() => channel.words?.text === all);
+  // this one is noted while it starts
+  const { pid } = channel;
+  expect(JSON.parse(readFileSync(join(program.folder, "session.json"), "utf8")).began).toEqual({ pid, born: born(pid!) });
+  expect(await soon(channel.stop())).toBe("all");
+  setSystemTime();
+  await shells[0]!.exited;
+  expect(channel.halves).toMatchObject([{ session: "one", text: all, stopped: true }]);
+  await channel.close();
+  const next = channelIn(program, runtime);
+  expect(await next.say("Count")).toBe("all");
+  await until(() => next.pid === null);
+  expect([next.status, next.words?.text === all, next.halves.length]).toEqual(["done", true, 1]);
+}, 30_000);
+
+const event = (event: object): object => ({ type: "stream_event", event }), delta = (text: string): object => event({ type: "content_block_delta", delta: { type: "text_delta", text } });
+
+runs("keeps of an answer that was cut off what its record has not, also a part of it that was whole", async () => {
+  const whole = 'The "whole" of it.\n';
+  for (const { said = whole, has = whole, over = true, left = said } of [{ left: "" }, { has: "Another one." }, { said: "The", over: false }]) {
+    const program = there(), record = join(program.folder, "../one.jsonl");
+    writeFileSync(record, `${JSON.stringify({ message: { content: [{ type: "text", text: has }] } })}\n`);
+    program.notes({ session: "one", record });
+    program.says(init, event({ type: "content_block_start", content_block: { type: "text" } }), delta(said), ...over ? [event({ type: "content_block_stop" })] : []);
+    const channel = channelIn(program);
+    expect(channel.words).toEqual({ part: 1, text: said, ...over && { over } });
+    program.ends();
+    await until(() => channel.status === "done");
+    expect(channel.halves).toMatchObject([{ place: statSync(record).size, text: left }]);
+  }
+}, 15_000);
+
+runs("reads on after a program has ended for as long as more of what it said is written down", async () => {
+  const program = there(), channel = channelIn(program), many = 60;
+  program.says(init, event({ type: "content_block_start", content_block: { type: "text" } }));
+  await until(() => channel.status === "working");
+  program.ends();
+  for (let i = 0; i < many; i++) { program.says(delta(`${i} `)); await Bun.sleep(30); }
+  await until(() => channel.status === "done");
+  expect(channel.halves[0]!.text).toBe(Array.from({ length: many }, (_, i) => `${i} `).join(""));
+});
 
 runs("reads a line that is longer than it reads at once, and all that stands around it", async () => {
   const program = there(), channel = channelIn(program), picture = { type: "noise", text: "가".repeat(3_000_000) };

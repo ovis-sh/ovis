@@ -37,7 +37,7 @@ const folder = process.cwd(), recordOf = (session: string): string => join(proce
 let session = after("--resume") ?? after("-r") ?? after("--session-id") ?? crypto.randomUUID(), record = recordOf(session);
 if ((after("--resume") ?? after("-r")) !== undefined && !existsSync(record)) { note({ lost: session }); console.error(`No conversation found with session ID: ${session}`); process.exit(1); }
 mkdirSync(dirname(record), { recursive: true });
-const told: string[] = !existsSync(record) ? [] : readFileSync(record, "utf8").split("\n").filter(Boolean).flatMap((line) => { const one = JSON.parse(line) as Line; return one.type === "user" && typeof one.message.content === "string" ? [one.message.content] : []; });
+const before = existsSync(record) ? readFileSync(record, "utf8").split("\n").filter(Boolean) : [], told: string[] = before.flatMap((line) => { const one = JSON.parse(line) as Line; return one.type === "user" && typeof one.message.content === "string" ? [one.message.content] : []; });
 
 let parent: string | null = null;
 const put = (line: object): void => { for (let rest = Buffer.from(`${JSON.stringify({ ...line, session_id: session, uuid: crypto.randomUUID() })}\n`); rest.length > 0;) rest = rest.subarray(writeSync(1, rest)); };
@@ -47,6 +47,8 @@ const keep = (type: "user" | "assistant", message: object, more: object = {}): v
   parent = uuid;
 };
 const event = (event: object): void => put({ type: "stream_event", event, parent_tool_use_id: null });
+/** What it says in its record in the place of an answer that never came, once it goes on with the conversation. */
+let owes = before.length > 0 && (JSON.parse(before.at(-1)!) as Line).type === "user";
 /** One message of the assistant, whole, as the program and its record have it once its words are over. */
 const assistant = (id: string, content: object, more: object = {}): void => {
   const message = { id, type: "message", role: "assistant", model: "claude-opus-5-6", content: [content], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } };
@@ -189,6 +191,8 @@ async function work(): Promise<void> {
   for (let text = waiting.shift(); text !== undefined; text = waiting.shift()) {
     turn = new AbortController();
     if (text !== "/clear") {
+      if (owes) keep("assistant", { model: "<synthetic>", role: "assistant", type: "message", stop_reason: "stop_sequence", content: [{ type: "text", text: "No response requested." }] });
+      owes = false;
       told.push(text);
       keep("user", { role: "user", content: text });
     }

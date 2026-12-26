@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import * as z from "zod/mini";
-import type { Agent } from "../agents/agent.ts";
+import type { Agent, Records } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
 import { type Answer, COLLIE, type Message, type Question, type Receipt, type Stop } from "../protocol/v1.ts";
 import { type Ask, Channel, NAME, type Place, type Went } from "./channel.ts";
@@ -11,6 +11,7 @@ import { type Look, Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
 import { Talk } from "./talk.ts";
+import { settled } from "./writing.ts";
 
 const NO = "The person said no to this. Do not do it another way: say what you wanted it for, or do something else.";
 
@@ -31,6 +32,24 @@ function aboutOf({ tool, input, description }: Ask): Pick<Question, "about" | "c
   return { about: JSON.stringify(input, null, 1) };
 }
 
+/** Claude's record, and in it the answers that it has not, as their program ended in the middle of them: how far each came, and that it was cut there. */
+const withHalves = (records: Records, channel: Channel): Records => ({
+  ...records,
+  mark: async (record) => `${await records.mark(record)} ${channel.halves.at(-1)?.at ?? ""}`,
+  async read(record, from = {}) {
+    const stretch = await records.read(record, from);
+    if (!stretch) return null;
+    // where it was cut stands in one page alone, and whoever has read on from there has it
+    const entries = [...stretch.entries], since = "after" in from ? Number(from.after) - 1 : Number(stretch.before ?? -1), until = "before" in from && from.before !== undefined ? Number(from.before) : Infinity;
+    for (const { run, session, at, place, text, stopped } of channel.halves) {
+      if (session !== basename(record, ".jsonl") || place <= since || place > until) continue;
+      const next = entries.findIndex((entry) => entry.at !== null && entry.at > at);
+      entries.splice(next < 0 ? entries.length : next, 0, ...text.trim() ? [{ type: "text" as const, id: `half.${run}`, at, text: settled(text) }] : [], { type: "note", id: `cut.${run}`, at, ...stopped ? { text: "Stopped", of: "stop" } : { text: "The answer was cut off here", of: "cut", failed: true } });
+    }
+    return { ...stretch, entries };
+  },
+});
+
 /**
  * Collie: a helper of Ovis's own, whom one talks to in the normal chat. It is Claude without a screen (./channel.ts), and to
  * all the rest of the server one more pane, of an agent called Collie: its `runtime` has that pane beside those of the PC's own
@@ -48,7 +67,7 @@ export class Collie {
   /** `own`: the runtime of this PC. `place`: Collie's alone, which `leave` lets go of for another Ovis. */
   constructor(own: Runtime, place: Place, private readonly leave = (): void => {}) {
     const channel = this.#channel = new Channel(own, place), claude = agentOf("claude")!, { records } = claude;
-    this.#agent = { id: COLLIE, name: NAME, staysAtWork: true, ...records && { records }, names: (path) => claude.names?.(path) ?? path, ...claude.aside && { aside: claude.aside }, commands: async () => [{ name: "clear", about: "Start a new conversation" }], tells: (_record, hear) => {
+    this.#agent = { id: COLLIE, name: NAME, staysAtWork: true, ...records && { records: withHalves(records, channel) }, names: (path) => claude.names?.(path) ?? path, ...claude.aside && { aside: claude.aside }, commands: async () => [{ name: "clear", about: "Start a new conversation" }], tells: (_record, hear) => {
       hear(channel.words);
       return channel.follow((what) => { if (what === "words") hear(channel.words); });
     } };
