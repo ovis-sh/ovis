@@ -1,5 +1,6 @@
 import { OVIS_CLAUDE_SOURCE } from "../../../../packages/protocol/live-session.ts";
 import type { AgentSessionInfo, PaneInfo } from "../../../../packages/protocol/runtime-api.ts";
+import { hcMachine } from "../../herdr-core/runtime.ts";
 import { paneGet, paneProcessInfo, snapshotProcessInfo, type ProcessInfo } from "../../herdr/client.ts";
 import { claudeGeneration, claudeSeen, observeClaude, unlessOvertaken, type ClaudeChoice } from "./claude-generation.ts";
 import { claudeForegroundSession, type RecordGuard } from "./claude-sessions.ts";
@@ -49,6 +50,9 @@ export function currentClaudePane(pane: PaneInfo): Promise<PaneInfo> {
 
 /** How long a roster or a send waits for another machine to name its Claude's session. */
 const MACHINE_LOOK_MS = 3_000;
+
+/** Whether the pane runs a Claude Code on the machine of the core this server shows. */
+export const onMachineClaude = (pane: Pick<PaneInfo, "agent">): boolean => hcMachine() !== null && pane.agent === "claude";
 
 /** currentClaudePane for a Claude on the machine this server shows; null where that machine does not say in time. */
 export async function machineClaudeNow(pane: PaneInfo): Promise<PaneInfo | null> {

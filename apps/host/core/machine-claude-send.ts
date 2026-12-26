@@ -4,7 +4,7 @@ import { canQueueText } from "../../../packages/protocol/submit.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
 import { claudeInputDraft } from "../agents/claude/claude-input.ts";
-import { claudeGeneration, machineClaudeNow } from "../agents/claude/claude-selection.ts";
+import { claudeGeneration, machineClaudeNow, onMachineClaude } from "../agents/claude/claude-selection.ts";
 import { hcMachine } from "../herdr-core/runtime.ts";
 import { HerdrError, paneGet, paneRead } from "../herdr/client.ts";
 import { noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
@@ -38,7 +38,8 @@ async function boxTaken(paneId: string): Promise<HerdrError | null> {
 interface Send {
   readonly writer: () => Writer;
   readonly lifetime: () => string | undefined;
-  readonly mayType: () => void;
+  /** Takes the sender's right to type in the pane as it is now. What it returns throws once that is lost: asked right before the write. */
+  readonly lease: () => () => void;
   /** the conversation Ovis knew in this terminal when the message came, for one that names none (claudeGeneration) */
   readonly arrived: string | undefined;
   /** the message may have been typed, whatever is answered: it is never typed again by itself */
@@ -56,7 +57,8 @@ interface Send {
 export async function sendToMachineClaude(message: Submit, text: string, send: Send): Promise<boolean> {
   if (hcMachine() === null || !plain(message)) return false;
   const paneId = message.pane_id, pane = await paneGet(paneId);
-  if (pane.agent !== "claude") return false;
+  if (!onMachineClaude(pane)) return false;
+  const mayType = send.lease();
   // the queue types a held message with the guarded paste too, and would refuse it as another conversation's
   if (message.delivery === "hold") throw new HerdrError("agent_not_ready", MACHINE_HOLD_MESSAGE);
   if (message.delivery === "queue" && pane.agent_status === "working" && !canQueueText("claude", text)) throw new HerdrError("agent_not_ready", MACHINE_COMMAND_MESSAGE);
@@ -70,7 +72,7 @@ export async function sendToMachineClaude(message: Submit, text: string, send: S
     return target !== undefined ? sessionBinding(now, send.lifetime()) === target : send.arrived !== undefined && claudeGeneration(paneId) === send.arrived;
   };
   let refused: unknown, wrote = false;
-  const guard = (): boolean => { try { send.mayType(); return wrote = true; } catch (error) { refused = error; return false; } };
+  const guard = (): boolean => { try { mayType(); return wrote = true; } catch (error) { refused = error; return false; } };
   const confirm = async (): Promise<boolean> => {
     const [conversation, taken] = await Promise.all([same(), boxTaken(paneId).catch(() => new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE))]);
     refused = conversation === null ? new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE)

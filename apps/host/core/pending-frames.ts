@@ -304,12 +304,15 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           claim = { key, hash };
           tasks.begin(key, message.pane_id, message.command_key!);
         }
-        const toMachineClaude = (text: string) => sendToMachineClaude(message, text, {
+        const toMachineClaude = (text: string, leased: BrowserLease | null) => sendToMachineClaude(message, text, {
           writer: () => messageWriter("composer", client, message.pane_id, undefined),
           lifetime: () => options.currentLifetime?.(),
-          mayType: () => {
-            authorizeSocket(client);
-            if (Date.now() - arrivedAt > (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS)) throw new HerdrError("submit_timeout", "This message waited too long; nothing was typed");
+          lease: () => {
+            const lease = leased ?? pendingLease(client, message.pane_id);
+            return () => {
+              authorizePending(client, message.pane_id, lease);
+              if (Date.now() - arrivedAt > (options.submitDeadlineMs ?? SUBMIT_DEADLINE_MS)) throw new HerdrError("submit_timeout", "This message waited too long; nothing was typed");
+            };
           },
           arrived: arrival.claudeGeneration,
           uncertain: afterWriteFailure,
@@ -331,7 +334,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           };
           const enqueue = async (canRecover: boolean): Promise<SubmitReply> => {
             const text = pendingText(message.text);
-            if (await toMachineClaude(text)) return { ok: true };
+            if (await toMachineClaude(text, lease)) return { ok: true };
             const mark = pending.mark(message.pane_id);
             const acceptWaitingCard = capabilities().agents === "reported" || message.delivery === "hold";
             let context: PendingContextRead;
@@ -516,7 +519,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           };
           if (waitsForOmp()) return queueForOmp();
           const goesAt = new Date().toISOString();
-          if (await toMachineClaude(framed.text)) { sendingAt = goesAt; return; }
+          if (await toMachineClaude(framed.text, arrived)) { sendingAt = goesAt; return; }
           if (message.typed === true && ompStarts.has(message.pane_id)) linesTyped.set(message.pane_id, (linesTyped.get(message.pane_id) ?? 0) + 1);
           const current = message.typed === true ? null : await currentIdentity(message.pane_id, null, null, originalPi);
           if (current) {

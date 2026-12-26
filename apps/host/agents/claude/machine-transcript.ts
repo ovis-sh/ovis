@@ -23,7 +23,6 @@ const EXEC_SECONDS = 20;
 const CALL_MS = 30_000;
 /** A roster and a send wait for this one, which reads a few small files. */
 const LOOK_SECONDS = 5;
-const GATHER_MS = 5;
 
 /**
  * `session <pid>` names the session (`id`) the record of that Claude process holds, and the store (`dir`) it is in. It
@@ -179,7 +178,9 @@ export interface MachineClaude { readonly pid: number; readonly session: string 
 
 /** Which session the Claude in front of a terminal of the machine runs, asked of that machine. Looks that begin together go as one call. */
 export class MachineClaudes {
+  /** The next call, which takes in every look that begins before it goes: once the one on its way has answered. */
   private asked: { pids: Set<number>; answer: Promise<Map<number, string>> } | null = null;
+  private asking: Promise<unknown> = Promise.resolve();
 
   /** Null where no Claude with a session is in front. Throws where the machine does not say, as one without `/bin/sh`. */
   async look(hc: Core, terminal: string): Promise<MachineClaude | null> {
@@ -187,7 +188,9 @@ export class MachineClaudes {
     if (typeof pid !== "number") return null;
     if (this.asked === null) {
       const pids = new Set<number>();
-      this.asked = { pids, answer: Bun.sleep(GATHER_MS).then(() => { this.asked = null; return this.ask(hc, [...pids]); }) };
+      const answer = this.asking.then(() => { this.asked = null; return this.ask(hc, [...pids]); });
+      this.asking = answer.catch(() => {});
+      this.asked = { pids, answer };
     }
     this.asked.pids.add(pid);
     const session = (await this.asked.answer).get(pid);

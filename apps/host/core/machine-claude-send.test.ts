@@ -48,7 +48,7 @@ afterEach(() => {
 
 const send = (more: { text?: string; [name: string]: unknown } = {}, mayType = () => {}, arrived?: string) => sendToMachineClaude(
   { type: "submit", id: 1, pane_id: "t1", text: "hello", payload: "hello", ...more } as Extract<ClientMessage, { type: "submit" }>, more.text ?? "hello",
-  { writer: () => ovisWriter("composer"), lifetime: () => "life", mayType, arrived, uncertain: () => { unsure++; } }).catch((error: { code?: string }) => error.code);
+  { writer: () => ovisWriter("composer"), lifetime: () => "life", lease: () => mayType, arrived, uncertain: () => { unsure++; } }).catch((error: { code?: string }) => error.code);
 const target = async () => sessionBinding(await machineClaudePane(pane), "life")!;
 
 it("sends one message through hc to the conversation it was written for", async () => {
