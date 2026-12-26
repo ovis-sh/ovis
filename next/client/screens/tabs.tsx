@@ -140,7 +140,8 @@ export function useLayout(pc: PcView | undefined, workspace: Workspace | undefin
   // another pane or agent came to it while it was asked: that is another question
   const stale = asked !== null && sureOf?.ending.join() !== asked.ending;
   useEffect(() => { if (stale) setAsked(null); }, [stale]);
-  useNeedsList(asked !== null);
+  // also until it is known whether one closes: what is asked then is asked where somebody is by now
+  useNeedsList(asked !== null || going.length > 0);
   const move = (tab: string, before: string | null): void => {
     setFailed(null);
     void place(pc!.address, orderOf(pc!, workspace!), tabsOf(pc!, workspace!), tab, before).then((outcome) => { if (outcome) say(outcome); });

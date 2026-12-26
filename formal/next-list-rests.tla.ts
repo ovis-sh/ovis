@@ -10,8 +10,8 @@
  * - `whoeverUsesItHasItAsItIsNow`: so it does for a key or a question that goes by it while it is away.
  * - `awayItIsNotDrawn`: news alone changes nothing of a list that is away and that nobody uses.
  *
- * Bounds: 3 news, 3 openings. Left out: React's own drawing, which is taken to run once after each change, and what the
- * list keeps in states of its own.
+ * Bounds: 3 news, 3 openings. Left out: React's own drawing, which is taken to run once after each change, what the list
+ * keeps in states of its own, and an old end that is told during the next way out, which Base UI takes back as it opens.
  *
  * Traceability: `next/client/resting.ts`, `next/client/sheet.tsx` (`Side`), `next/client/list-live.ts`
  */
