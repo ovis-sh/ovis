@@ -363,11 +363,11 @@ function RuntimePage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; o
   // herdr-core's row offers to take the open terminals along, before the plain switch
   const [move, setMove] = useState<{ available: boolean; install?: { version: string } } | null>(null), asksMove = !onCore && !watchOnly && health !== null, moves = asksMove && move !== null && (move.available || move.install !== undefined);
   useEffect(() => {
-    if (!asksMove) return;
+    if (!asksMove || own.connection !== "live") return;
     const abort = new AbortController();
     void fetch(apiPath(own, "runtime/move"), { cache: "no-store", signal: within(REQ_MS, abort.signal) }).then(async (r) => { if (r.ok && !abort.signal.aborted) setMove(await r.json() as typeof move); }).catch(() => {});
     return () => abort.abort();
-  }, [own.address, asksMove]);
+  }, [own.address, own.connection, asksMove]);
   const doSwitch = async (to: RuntimeName): Promise<void> => {
     setSwitchErr(null);
     try {

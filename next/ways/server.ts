@@ -106,6 +106,9 @@ export class ScriptedPc {
   statusline: StatuslineState = { supported: false, installed: false };
   statuslineFail = false;
   runtimeHealth: RuntimeHealth | null = null;
+  /** Whether it can go to herdr-core with its terminals. Until it knows it answers 503, and null is a PC that knows of no such thing. */
+  runtimeMove: { available: boolean } | "fails" | null = null;
+  moveAsks = 0;
   runtimeSwitchRefusal: { status: number; code: string; message: string } | null = null;
   readonly runtimeSwitches: RuntimeName[] = [];
   readonly dev = createDevicesState();
@@ -752,7 +755,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         }
         return target.integrationsFail ? Response.json({ error: { code: "failed", message: "integrations failed" } }, { status: 503 }) : Response.json(target.integrations satisfies IntegrationsResponse);
       }
-      const [, apiPc, apiPath] = /^(?:\/pc\/([^/]+))?(\/api\/(?:preferences|telemetry|updates|agent-catalog|integrations|agent-skills|agents\/models|usage\/statusline|health|runtime))$/.exec(pathname) ?? [];
+      const [, apiPc, apiPath] = /^(?:\/pc\/([^/]+))?(\/api\/(?:preferences|telemetry|updates|agent-catalog|integrations|agent-skills|agents\/models|usage\/statusline|health|runtime\/move|runtime))$/.exec(pathname) ?? [];
       if (apiPath) {
         const target = pcs().get(apiPc ?? "");
         if (!target || (target.off && !target.old)) return new Response(null, { status: 502 });
@@ -792,6 +795,10 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
           if (target.statuslineFail) return Response.json({ error: { code: "statusline_failed", message: "Could not change Claude's status line" } }, { status: 409 });
           target.statusline = { ...target.statusline, installed: (body as { enabled: boolean }).enabled };
           return Response.json(target.statusline satisfies StatuslineState);
+        }
+        if (apiPath === "/api/runtime/move" && target.runtimeMove) {
+          target.moveAsks++;
+          return target.runtimeMove === "fails" ? Response.json({ error: { code: "failed", message: "the PC did not look" } }, { status: 503 }) : Response.json(target.runtimeMove);
         }
         if (apiPath === "/api/health") {
           const pcEntity = target.entities.get("pc") as Pc | undefined, rt = (pcEntity?.runtime === "herdr-core" ? "herdr-core" : "herdr") as RuntimeName;

@@ -1,7 +1,7 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Page } from "playwright-core";
 import { TODAYS_ROWS } from "./settings-rows.ts";
-import { gone, see, type Ways } from "./ways.ts";
+import { gone, see, until, type Ways } from "./ways.ts";
 
 const DESKTOP = { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
 const PAGES = Object.keys(TODAYS_ROWS) as (keyof typeof TODAYS_ROWS)[];
@@ -114,5 +114,20 @@ export const SETTINGS_WAYS: Ways = {
     }
     await search.fill("no such row");
     await gone(still(page).first());
+  } },
+
+  "the way to herdr-core is offered once the PC is back that was away as it was asked": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.runtimeHealth = { runtime: "herdr", herdr: { version: "0.9.0", runtime: "herdr" }, herdr_core: { version: "0.1.24", session: "default", running: false }, herdr_runtime: { serving: "herdr", source: "saved", tui: { installed: true, running: true }, app_installed: true, switch_to: "herdr-core", locked: null, fallback: null, default_runtime: "herdr-core" } } as unknown as typeof pc.runtimeHealth;
+    pc.runtimeMove = "fails";
+    await open("/next/settings/runtime");
+    await until(() => pc.moveAsks === 1);
+    await see(sheet(page).getByRole("button", { name: "Use this" }));
+    pc.off = true;
+    pc.cut();
+    await see(sheet(page).getByRole("status").filter({ hasText: "offline" }));
+    pc.runtimeMove = { available: true };
+    pc.off = false;
+    await see(sheet(page).getByRole("link", { name: /^Move/ }));
   } },
 };
