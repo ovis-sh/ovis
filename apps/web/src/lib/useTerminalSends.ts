@@ -39,6 +39,7 @@ export interface TerminalSendsDeps {
   consumeModifiers: () => void;
   onChatSuggestion: (pane: string, value: string | null) => void;
   onImmediateSubmit: () => void;
+  onSubmitInFlight?: (pane: string, text: string) => () => void;
   paneId: string | null;
   paneRef: RefObject<string | null>;
   pendingEpochRef: RefObject<number>;
@@ -62,7 +63,7 @@ export interface TerminalSendsDeps {
 }
 
 export function useTerminalSends(deps: TerminalSendsDeps) {
-  const { onImmediateSubmit } = deps;
+  const { onImmediateSubmit, onSubmitInFlight } = deps;
   const { activeRef, agent, cancelTouchRef, chatView, coarse, composingRef, directTyping, draft, draftHeldForRef, followCursorRef, heldRef, hostRef, inputLine, keyboardHeld, keyboardOwnerRef, keyboardToggleFocusRef, lineComposingRef, lineFocus, machineId, modifiersRef, consumeModifiers, onChatSuggestion, paneId, paneRef, pendingEpochRef, pendingSubmissionsRef, reassertIfStaleRef, redrawGreeting, releaseRef, secretRef, sessionRef, setChatRefresh, setChatSent, setChatUnsent, setDraft, socketRef, stillOpenNote, stillOpenRef, submitRetention, tRef, termRef, updateSettings } = deps;
   const sendDraft = useCallback(() => {
     const socket = socketRef.current;
@@ -108,6 +109,7 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
       } : undefined, selection, withheld, asked);
     if (sent === null) return null;
     const releaseSubmit = submitRetention?.retain(pane);
+    const releaseInFlight = onSubmitInFlight?.(pane, composerMessage(text));
     const submission = delivery !== "immediate" ? { pane, socket, epoch } : null;
     if (submission) pendingSubmissionsRef.current.add(submission);
     term.scrollToBottom();
@@ -138,10 +140,11 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
       throw error;
     }).finally(() => {
       if (submission) pendingSubmissionsRef.current.delete(submission);
+      releaseInFlight?.();
       releaseSubmit?.();
       if (paneRef.current === pane && socketRef.current === socket && pendingEpochRef.current === epoch) releaseRef.current();
     });
-  }, [agent, onChatSuggestion, onImmediateSubmit, machineId, submitRetention]);
+  }, [agent, onChatSuggestion, onImmediateSubmit, onSubmitInFlight, machineId, submitRetention]);
 
   const sendComposerText = useCallback((text: string, delivery: "queue" | "immediate" = "immediate"): false | Promise<true | string> => {
     const pane = paneRef.current;

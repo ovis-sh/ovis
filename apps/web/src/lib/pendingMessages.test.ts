@@ -916,13 +916,18 @@ describe("filterCoveredPiReceipts", () => {
     expect(tabRes.covered.has("pi:tab")).toBe(true);
   });
 
-  it("matches duplicate identical texts by count and keeps extra uncovered receipts", () => {
+  it("matches duplicate identical texts by count and keeps extra uncovered receipts across re-renders", () => {
     const a = piPending("pi:1", "yes"), b = piPending("pi:2", "yes");
     const one = filterCoveredPiReceipts([a, b], [{ text: "yes" }], true);
     expect(one.visible.map((row) => row.id)).toEqual(["pi:2"]);
     expect([...one.covered]).toEqual(["pi:1"]);
 
-    const two = filterCoveredPiReceipts([a, b], [{ text: "yes" }, { text: "yes" }], true);
+    // Repeating with retained coverage must reserve the waiting send for pi:1 so pi:2 stays visible.
+    const repeated = filterCoveredPiReceipts([a, b], [{ text: "yes" }], true, one.covered);
+    expect(repeated.visible.map((row) => row.id)).toEqual(["pi:2"]);
+    expect([...repeated.covered]).toEqual(["pi:1"]);
+
+    const two = filterCoveredPiReceipts([a, b], [{ text: "yes" }, { text: "yes" }], true, repeated.covered);
     expect(two.visible).toEqual([]);
     expect([...two.covered]).toEqual(["pi:1", "pi:2"]);
   });
@@ -938,12 +943,18 @@ describe("filterCoveredPiReceipts", () => {
     expect(afterRemove.covered.size).toBe(0);
   });
 
-  it("avoids a flash before submit-result arrives while keeping slash/bang commands visible", () => {
+  it("avoids a flash only for matching in-flight non-command submits and resurfaces if the submit settles without a waiting send", () => {
     const plain = piPending("pi:1", "hello");
+    const other = piPending("pi:other", "resumed earlier");
     const template = piPending("pi:2", "/my-template");
     const bang = piPending("pi:3", "!ls");
-    const res = filterCoveredPiReceipts([plain, template, bang], [], true, undefined, true);
-    expect(res.visible.map((row) => row.id)).toEqual(["pi:2", "pi:3"]);
+    const inFlight = filterCoveredPiReceipts([plain, other, template, bang], [], true, undefined, ["hello", "/my-template", "!ls"]);
+    expect(inFlight.visible.map((row) => row.id)).toEqual(["pi:other", "pi:2", "pi:3"]);
+    expect(inFlight.covered.size).toBe(0);
+
+    // Once the in-flight submit finishes without adding a waiting send (e.g., failed), the receipt shows again.
+    const afterFail = filterCoveredPiReceipts([plain, other], [], true, inFlight.covered, []);
+    expect(afterFail.visible.map((row) => row.id)).toEqual(["pi:1", "pi:other"]);
   });
 
   it("keeps live Pi receipts visible when no conversation is shown or after reload without a timeline bubble", () => {

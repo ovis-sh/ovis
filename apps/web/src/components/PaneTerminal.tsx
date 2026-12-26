@@ -648,6 +648,18 @@ export function PaneTerminal({
   const queued = useSyncExternalStore(queueStore.subscribe, () => queueStore.read(queueOwner ?? ""));
   const pending = useSyncExternalStore(pendingMessages.subscribe, () => pendingMessages.read(queueOwner ?? ""));
   const sentWaiting = useSyncExternalStore(subscribeWaitingSends, () => (paneId === null || !connected ? NO_WAITING_SENDS : currentWaitingSends(waitingKey(machineId, paneId))));
+  const [inFlightSubmits, setInFlightSubmits] = useState<readonly { id: number; pane: string; text: string }[]>([]);
+  const nextInFlightIdRef = useRef(0);
+  const onSubmitInFlight = useCallback((pane: string, text: string): () => void => {
+    const id = ++nextInFlightIdRef.current;
+    setInFlightSubmits((current) => [...current, { id, pane, text }]);
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      setInFlightSubmits((current) => current.filter((entry) => entry.id !== id));
+    };
+  }, []);
   const coveredPiReceiptsRef = useRef<ReadonlySet<string>>(new Set());
   const ownedPending = queueOwner === null ? [] : pending.map((message) => !message.serverOwned || pendingMessages.isOwned(queueOwner, message.id, pendingScopeRef.current)
     ? message : { ...message, serverOwned: false, state: "uncertain" as const });
@@ -656,7 +668,7 @@ export function PaneTerminal({
     sentWaiting,
     chatMetadata?.pane === paneId && chatMetadata.source !== "scrollback",
     coveredPiReceiptsRef.current,
-    pendingSubmissionsRef.current.size > 0,
+    paneId === null ? [] : inFlightSubmits.filter((entry) => entry.pane === paneId).map((entry) => entry.text),
   );
   useLayoutEffect(() => {
     coveredPiReceiptsRef.current = nextCoveredPiReceipts;
@@ -808,7 +820,7 @@ export function PaneTerminal({
   }, [role]);
 
   const { pressKey, toggleModifier, abortTurn, dropSecondEscape } = useTypedKeys({ agent, agentStatus, barKeyRef, coarseRef, commitPendingText: commitComposing, compositionCommitPendingRef, composingRef, inputLineRef, modifiersRef, lockedRef, setLatch, consumeModifiers, paneId, reassertIfStaleRef, setInputError, socketRef, stopKeyRef, tRef, termRef });
-  const { sendDraft, discardDraft, submitComposerMessage, sendComposerText, sendTerminalLine, insertTerminalText, reassertGrid, pressEnter, toggleDirect } = useTerminalSends({ activeRef, agent, cancelTouchRef, chatView, coarse, composingRef, directTyping, draft, draftHeldForRef, followCursorRef, heldRef, hostRef, inputLine, keyboardHeld, keyboardOwnerRef, keyboardToggleFocusRef, lineFocus: lineRef, lineComposingRef, machineId, modifiersRef, consumeModifiers, onChatSuggestion, onImmediateSubmit: dropSecondEscape, paneId, paneRef, pendingEpochRef, pendingSubmissionsRef, reassertIfStaleRef, redrawGreeting, releaseRef, secretRef, sessionRef, setChatRefresh, setChatSent, setChatUnsent, setDraft, socketRef, stillOpenNote, stillOpenRef, submitRetention, tRef, termRef, updateSettings });
+  const { sendDraft, discardDraft, submitComposerMessage, sendComposerText, sendTerminalLine, insertTerminalText, reassertGrid, pressEnter, toggleDirect } = useTerminalSends({ activeRef, agent, cancelTouchRef, chatView, coarse, composingRef, directTyping, draft, draftHeldForRef, followCursorRef, heldRef, hostRef, inputLine, keyboardHeld, keyboardOwnerRef, keyboardToggleFocusRef, lineFocus: lineRef, lineComposingRef, machineId, modifiersRef, consumeModifiers, onChatSuggestion, onImmediateSubmit: dropSecondEscape, onSubmitInFlight, paneId, paneRef, pendingEpochRef, pendingSubmissionsRef, reassertIfStaleRef, redrawGreeting, releaseRef, secretRef, sessionRef, setChatRefresh, setChatSent, setChatUnsent, setDraft, socketRef, stillOpenNote, stillOpenRef, submitRetention, tRef, termRef, updateSettings });
 
   const { pasteTarget, attachTarget, sendReply, floatingBar, sendLine, insertLine, pasteFromBar, sentLines, putInLine, typeText } = useKeyBarInput({ machineId, settings, updateSettings, coarse, directTyping, secretActive, t, socketRef, paneRef, stackRef, lineRef, activeRef, presentedRef, secretRef, observeRef, heldRef, endedRef, releasedRef, inputLineRef, selectionSheetGeneration, attachFilesRef, gridPasteRef, noteClipboard, setInputError, commitComposing, sendTerminalLine, insertTerminalText, toggleDirect });
   const startReading = () => {

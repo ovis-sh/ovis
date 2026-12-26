@@ -657,7 +657,7 @@ export function filterCoveredPiReceipts(
   waitingSends: readonly { text: string; unanswered?: true }[],
   conversationShown: boolean,
   previouslyCovered?: ReadonlySet<string>,
-  inFlightSubmit = false,
+  inFlightTexts: readonly string[] = [],
 ): { visible: PendingMessageView[]; covered: Set<string> } {
   const covered = new Set<string>();
   if (!conversationShown) return { visible: [...messages], covered };
@@ -667,12 +667,27 @@ export function filterCoveredPiReceipts(
     const key = normalizePiPendingText(send.text);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
+  const inFlightCounts = new Map<string, number>();
+  for (const text of inFlightTexts) {
+    if (/^\s*[/!]/u.test(text)) continue;
+    const key = normalizePiPendingText(text);
+    inFlightCounts.set(key, (inFlightCounts.get(key) ?? 0) + 1);
+  }
+  const retained = new Set<string>();
+  if (previouslyCovered && previouslyCovered.size > 0) {
+    for (const message of messages) {
+      if (!message.serverOwned || message.error?.code !== "pi_transcript_pending") continue;
+      if (!previouslyCovered.has(message.id)) continue;
+      retained.add(message.id);
+      covered.add(message.id);
+      const key = normalizePiPendingText(message.text);
+      const remaining = counts.get(key) ?? 0;
+      if (remaining > 0) counts.set(key, remaining - 1);
+    }
+  }
   const visible = messages.filter((message) => {
     if (!message.serverOwned || message.error?.code !== "pi_transcript_pending") return true;
-    if (previouslyCovered?.has(message.id)) {
-      covered.add(message.id);
-      return false;
-    }
+    if (retained.has(message.id)) return false;
     const key = normalizePiPendingText(message.text);
     const remaining = counts.get(key) ?? 0;
     if (remaining > 0) {
@@ -680,7 +695,11 @@ export function filterCoveredPiReceipts(
       covered.add(message.id);
       return false;
     }
-    if (inFlightSubmit && !/^\s*[/!]/u.test(message.text)) return false;
+    const inFlight = inFlightCounts.get(key) ?? 0;
+    if (inFlight > 0) {
+      inFlightCounts.set(key, inFlight - 1);
+      return false;
+    }
     return true;
   });
   return { visible, covered };
