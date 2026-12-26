@@ -90,6 +90,8 @@ interface Control {
   /** the change with which it became theirs: the last one its agent hears of until it has the page back */
   heldAt: number;
   lastAction: ControlAction | null;
+  /** whether the person was called for a page that is handed over: not yet, where the kept roster does not show its agent (`askedBy`) */
+  called: boolean;
   /** the page's actions in turn: each one starts once the one before it has ended */
   lane: Promise<unknown>;
   /** the last input an agent's action sent to the page, until Chrome has handed it over */
@@ -216,6 +218,8 @@ export class BrowserControls {
     return this.local()?.snapshot?.panes.find((candidate) => sameAgent(agent, agentIn(candidate)));
   }
 
+  private paneId(control: Control): string { return (this.paneOf(control) ?? control.agent).pane_id; }
+
   /** Whether the pane is gone from this PC's roster. A roster not read counts as still there. */
   private paneLeft(control: Control): boolean {
     const local = this.local();
@@ -279,7 +283,7 @@ export class BrowserControls {
   private keep(panelId: string, pane: Pick<Control, "agent" | "kind">, given: Partial<Control>): Control {
     const control: Control = {
       panelId, ...pane, fresh: false, keyHash: null, opened: null, listed: true, startedAt: this.now(), page: null, window: null, seen: CONTROL_VIEWPORT, holder: "agent", personUntil: 0, heldAt: this.changes + 1,
-      lastAction: null, lane: Promise.resolve(), sent: Promise.resolve(), turn: 0, inflight: null, ended: false, release: undefined, cdp: new Map(), ...given,
+      lastAction: null, called: false, lane: Promise.resolve(), sent: Promise.resolve(), turn: 0, inflight: null, ended: false, release: undefined, cdp: new Map(), ...given,
     };
     this.controls.set(panelId, control);
     this.changed(panelId);
@@ -476,10 +480,10 @@ export class BrowserControls {
 
   /** A page that a person opened becomes a panel of its pane's tab as they give it back: agents find it by that. */
   private async list(control: Control): Promise<void> {
-    const { panelId: id, agent } = control, url = controlUrl(control.page?.url()) ?? control.opened;
+    const { panelId: id } = control, url = controlUrl(control.page?.url()) ?? control.opened;
     if (url === null) return;
     try {
-      await this.options.panels.open({ machineId: LOCAL_MACHINE, paneId: (this.paneOf(control) ?? agent).pane_id, url, id });
+      await this.options.panels.open({ machineId: LOCAL_MACHINE, paneId: this.paneId(control), url, id });
       control.listed = true;
       // closed before it had its panel
       if (control.ended) this.options.panels.close(id);
@@ -687,8 +691,11 @@ export class BrowserControls {
     return this.shown(control);
   }
 
+  /** Told also where it calls nobody yet: the roster is read anew by it, and calls them then (`observe`). */
   private asks(control: Control, waiting: boolean): void {
-    if (!this.stopped) this.options.asks?.((this.paneOf(control) ?? control.agent).pane_id, waiting);
+    const id = this.paneId(control);
+    control.called = waiting && this.askedBy(id) !== undefined;
+    if (!this.stopped) this.options.asks?.(id, waiting);
   }
 
   endByAgent(panelId: string, key: string): void {
@@ -774,9 +781,12 @@ export class BrowserControls {
     return { seq: seq(), control: shown, frame: shown === null || (agent && shown.holder === "person") ? null : watched.frame };
   }
 
-  /** Ends each control whose panel or agent pane is gone, but for a page a person has. */
+  /** Ends each control whose panel or agent pane is gone, but for a page a person has. For one that was handed over before the roster showed its agent they are called now. */
   observe(): void {
-    for (const control of [...this.controls.values()]) if (!taken(control) && this.agentLeft(control)) this.end(control);
+    for (const control of [...this.controls.values()]) {
+      if (!taken(control) && this.agentLeft(control)) this.end(control);
+      else if (asked(control) && !control.called && this.askedBy(this.paneId(control))) this.asks(control, true);
+    }
   }
 
   stop(): void {

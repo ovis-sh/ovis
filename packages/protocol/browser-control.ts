@@ -224,8 +224,9 @@ export const controlUrl = (given: unknown): string | null => typeof given === "s
 
 /** Why an agent hands its page over, as one line of plain text. The devices' alerts carry it too, and are not to say where the page is. */
 export function handOverReason(given: unknown): string | null {
-  const reason = typeof given === "string" ? given.replace(/\s+/gu, " ").trim() : "";
-  return isText(reason, MAX_REASON) && !/[\p{Cc}\p{Bidi_Control}]|:\/\/|\bwww\./iu.test(reason) ? reason : null;
+  // what does not show is taken out first: it hides an address from the check below, or turns what follows around
+  const reason = typeof given === "string" ? given.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "").replace(/\s+/gu, " ").trim() : "";
+  return isText(reason, MAX_REASON) && !/\p{Cc}|:\/\/|\bwww\./iu.test(reason) ? reason : null;
 }
 
 export const NO_REASON = `A page is handed over with a reason: what the person is to do there, in up to ${MAX_REASON} characters of plain text and without an address.`;

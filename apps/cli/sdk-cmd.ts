@@ -11,6 +11,7 @@ import {
   createOvisClient,
   getSurfaceEntry,
   isSurfaceEntryReadOnly,
+  requestJson,
   toOvisError,
   toSafeErrorPayload,
   type HttpTransportOptions,
@@ -20,6 +21,7 @@ import {
   type OvisWebSocketLike,
 } from "../../packages/sdk/index.ts";
 import { HAND_OVER } from "../../packages/protocol/browser-control.ts";
+import { lastPressOf, type SharedPreferences } from "../../packages/protocol/preferences.ts";
 import { networkForbidden } from "../../packages/sdk/transport.ts";
 import { DEFAULT_OVIS_URL, sdkHelp } from "./sdk-help.ts";
 import { exitAfterOutput } from "./cli-output.ts";
@@ -914,7 +916,10 @@ async function handleFollow(args: readonly string[], deps: SdkCommandDeps, stdou
 async function handedOverHere(deps: SdkCommandDeps): Promise<string> {
   try {
     const client = await commandClient({}, deps, { name: "ovis-sdk", tool: "browser.state" }, 0);
-    try { return `\n### On this PC\n\n${HAND_OVER[await client.browser.lastPress({ signal: AbortSignal.timeout(2_000) })]}\n`; } finally { await client.close(); }
+    try {
+      const { settings } = await requestJson<SharedPreferences>(client.transport, "/api/preferences", { cache: "no-store", signal: AbortSignal.timeout(2_000) });
+      return `\n### On this PC\n\n${HAND_OVER[lastPressOf(settings)]}\n`;
+    } finally { await client.close(); }
   } catch { return ""; }
 }
 

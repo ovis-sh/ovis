@@ -15,8 +15,8 @@ import { startFakePushService, type FakePushService } from "../services/notify/p
  * A whole server on a runtime of one agent, which hands its web page over to the person: what today's list says of it,
  * and what a phone hears, while its turn goes on and after that is over.
  */
-const PANE = "w1:p1", REASON = "Check it, then press Apply";
-let row: { pane_id: string; workspace_id: string; tab_id: string; terminal_id: string; agent: string; agent_status: AgentStatus; terminal_title: string; focused: boolean; revision: number };
+const PANE = "w1:p1", REASON = "Check it, then press Apply", /** its agent's words, as an older client shows them */ SAID = `“${REASON}”`;
+let row: { pane_id: string; workspace_id: string; tab_id: string; terminal_id: string; agent?: string | undefined; agent_status: AgentStatus; terminal_title: string; focused: boolean; revision: number };
 let handlers: collector.StatusCollectorHandlers, stubs: { mockRestore(): void }[], stateDir: string, phone: FakePushService, app: ReturnType<typeof createServer>;
 const snapshot = () => ({ agents: [{ ...row }], layouts: [], panes: [{ ...row }], protocol: 1, tabs: [], version: "test", workspaces: [] });
 
@@ -43,8 +43,9 @@ afterEach(async () => {
   rmSync(stateDir, { recursive: true, force: true });
 });
 
-/** A server that has read its runtime, with a page that its agent drives. */
-async function start() {
+/** A server that has read its runtime, with a page that its agent drives; `late`: that one came into its pane only after that. */
+async function start(late = false) {
+  if (late) delete row.agent;
   app = createServer({ port: 0, hostname: "127.0.0.1", stateDir, token: "", sidecar: false, tailscaleOwner: null, accountService: { url: "off" }, pushLoopbackHttp: true,
     alertTiming: { short: 0, long: 0, longTurn: 0 }, cardTimer: () => () => {} } as Parameters<typeof createServer>[0]);
   const { core, browserPanels, browserControls } = app.context.services, controls = browserControls!, { push, clientSnapshot, passiveSnapshot, machines, readPaneServices } = core;
@@ -52,13 +53,16 @@ async function start() {
   await machines!.refreshLocal();
   handlers.onBaseline(snapshot().panes as never, new Set(), Date.now(), new Map(), []);
   push.subscribe(phone.subscription, { input: true, done: "always" });
+  row.agent = "claude";
   const { id } = await browserPanels!.open({ machineId: "local", paneId: PANE, url: "https://example.com/" }), { key } = await controls.start(id, PANE);
-  const status = readPaneServices(), row = async (read: () => ReturnType<typeof clientSnapshot>) => { const { panes: [pane], agents: [agent] } = await read(); return [pane!.agent_status, pane!.agent_message, agent?.agent_status]; };
+  const status = readPaneServices(), rowIn = async (read: () => ReturnType<typeof clientSnapshot>) => { const { panes: [pane], agents: [agent] } = await read(); return [pane!.agent_status, pane!.agent_message, agent?.agent_status]; };
   return {
     is: (...next: AgentStatus[]): void => { for (const status of next) { setRow(status); handlers.onStatus(PANE, status, "claude"); } },
     handOver: () => controls.handOver(id, key, REASON), back: () => controls.handBack(id), close: () => controls.close(id),
+    /** Once the list that this PC keeps has the agent. */
+    kept: () => new Promise<void>((done) => { machines!.subscribe((event) => { if (event.type === "machines" && event.machines[0]!.snapshot?.panes[0]?.agent) done(); }, { internal: true }); }),
     /** How today's list has it: as a page reads it, and as another part of this PC does. */
-    listed: async () => [await row(clientSnapshot), await row(passiveSnapshot)],
+    listed: async () => [await rowIn(clientSnapshot), await rowIn(passiveSnapshot)],
     /** How whoever writes to it is told it is. */
     written: async () => (await status.deliverySnapshot()).panes[0]!.agent_status,
     /** What the phone heard since the last look. */
@@ -75,10 +79,10 @@ for (const runtime of ["herdr", "herdr-core"] as const) describe(runtime, () => 
     const { is, handOver, listed, written, heard } = await start();
     is("working");
     await handOver();
-    expect(await listed()).toEqual(both(["blocked", REASON, "blocked"]));
+    expect(await listed()).toEqual(both(["blocked", SAID, "blocked"]));
     expect(await heard()).toEqual([ASKS]);
     is("done");
-    expect(await listed()).toEqual(both(["blocked", REASON, "blocked"]));
+    expect(await listed()).toEqual(both(["blocked", SAID, "blocked"]));
     expect(await heard()).toEqual([]);
     // no question on its screen keeps anybody from writing to it
     expect(await written()).toBe("done");
@@ -98,6 +102,17 @@ for (const runtime of ["herdr", "herdr-core"] as const) describe(runtime, () => 
       is("working", "done");
       expect(await heard()).toEqual([FINISHED]);
     }
+  });
+
+  it("calls a phone for one that came into its pane just before as well, once the list of this PC has it there", async () => {
+    const { handOver, back, kept, listed, heard } = await start(true);
+    await handOver();
+    await kept();
+    expect(await heard()).toEqual([ASKS]);
+    expect(await listed()).toEqual(both(["blocked", SAID, "blocked"]));
+    back();
+    expect(await listed()).toEqual(both(["working", undefined, "working"]));
+    expect(await heard()).toEqual([]);
   });
 
   it("tells what it asks on its screen while the page waits as another question", async () => {

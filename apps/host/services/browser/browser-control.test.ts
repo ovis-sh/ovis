@@ -602,6 +602,22 @@ describe("the agent hands the page over", () => {
     expect(told()).toEqual([["w1:p1", false, undefined]]);
   }));
 
+  it("the PC is told again, and once, as its list shows an agent that came into its pane just before it did so", () => withTempDir("ovis-control-", async (dir) => {
+    const now = [{ ...TWO_TABS[0]!, agent: "claude" }, ...TWO_TABS.slice(1)];
+    const { controls, panelId, asks, roster: shows } = await setup(dir, pages().open, async () => roster(now)), told = () => asks.splice(0);
+    const { key } = await controls.start(panelId, "w1:p1");
+    // the list that is kept has nobody there who could wait
+    await controls.handOver(panelId, key, REASON);
+    expect(told()).toEqual([["w1:p1", true, undefined]]);
+    shows(TWO_TABS);
+    expect(told()).toEqual([]);
+    for (let times = 0; times < 2; times++) shows(now);
+    expect(told()).toEqual([["w1:p1", true, REASON]]);
+    controls.handBack(panelId);
+    shows(now);
+    expect(told()).toEqual([["w1:p1", false, undefined]]);
+  }));
+
   it("nobody waits for it any more once that agent or its panel is gone, though the person has it still", () => withTempDir("ovis-control-", async (dir) => {
     const { controls, panels, panelId, roster: shows } = await setup(dir, pages().open);
     const runs = (agent?: string): void => shows([{ ...TWO_TABS[0]!, ...agent && { agent } }, ...TWO_TABS.slice(1)]);

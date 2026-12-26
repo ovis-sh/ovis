@@ -1,6 +1,5 @@
 import { BROWSER_REFUSALS, browserPanelUrl, isLocalhostPage, type BrowserPanel, type BrowserPanelDisplay, type BrowserRefusal } from "../protocol/browser-panel.ts";
 import { machinePath } from "../protocol/machines.ts";
-import { lastPressOf, type SharedPreferences } from "../protocol/preferences.ts";
 import { KEY_HEADER, NO_REASON, handOverReason, type ActionResult, type AgentAction, type BrowserControl, type ControlHolder, type ControlState, type PageRead } from "../protocol/browser-control.ts";
 import { browserRequests } from "./browser-requests.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
@@ -127,8 +126,6 @@ export interface BrowserApi {
   driver(panelId: string, key: string): BrowserDriver;
   /** Who holds the panel's page and what was last done, without the image. */
   controlState(panelId: string, options?: ControlStateOptions): Promise<ControlState>;
-  /** Who does the last press on this PC now, as a control's start says it too. */
-  lastPress(options?: BrowserPanelOptions): Promise<ControlHolder>;
 }
 
 const SIGNAL_KEYS = ["signal"] as const;
@@ -281,10 +278,6 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
     async controlState(panelId, options) {
       requireText(panelId, "panelId", "browser.controlState");
       return state(panelId, options, "browser.controlState");
-    },
-    async lastPress(options) {
-      const { signal } = checked(options, SIGNAL_KEYS, "browser.lastPress") ?? {};
-      return lastPressOf((await requestJson<SharedPreferences>(transport, "/api/preferences", { method: "GET", cache: "no-store", ...(signal && { signal }) })).settings);
     },
   };
 }

@@ -217,7 +217,9 @@ describe("client.browser control", () => {
     );
     const { driver, lastPress } = await browser.control(PANEL.id, "w1:p1");
     expect(lastPress).toBe("agent");
-    for (const reason of ["", "a".repeat(161), "Sign in at https://bank.test/", "one\u0007"]) await expect(driver.handOver(reason)).rejects.toMatchObject({ kind: "usage", code: "invalid_arguments", message: NO_REASON });
+    // that start alone says it, by the PC whose page it is: the settings of another one are not to be read from here
+    expect("lastPress" in createNativeClient({ transport }, "desk").browser).toBe(false);
+    for (const reason of ["", "a".repeat(161), "Sign in at https://bank.test/", "At https:\u200b//bank.test/", "one\u0007"]) await expect(driver.handOver(reason)).rejects.toMatchObject({ kind: "usage", code: "invalid_arguments", message: NO_REASON });
     expect(await driver.handOver(" Sign in,\n please ")).toEqual(held as never);
     expect((await driver.state({ after: 6 })).seq).toBe(7);
 

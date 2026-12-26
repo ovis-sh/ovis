@@ -125,7 +125,8 @@ export function statusViews(source: ViewSources) {
       const reason = asked.get(pane.pane_id);
       if (reason === undefined) return pane;
       const { turn_failed: _failure, ...rest } = pane;
-      return { ...rest, agent_status: "blocked", agent_message: reason };
+      // in quotes, as an older client shows it as it is: these are its agent's words, not those of Ovis
+      return { ...rest, agent_status: "blocked", agent_message: `“${reason}”` };
     }) };
   }
 
