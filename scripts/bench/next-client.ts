@@ -264,6 +264,24 @@ async function actions(scene: Scene): Promise<void> {
     // a line that is lost twice within its pause waits for that, by design
     while (Date.now() - lost < 2 * RETRY_MS) await Bun.sleep(25);
   } });
+  // as a phone that was put away: nothing of the page runs, its line ends without its hearing of it, and something is said
+  const system = await page.context().browser()!.newBrowserCDPSession(), signal = async (name: "SIGSTOP" | "SIGCONT"): Promise<void> => {
+    for (const { id, type } of (await system.send("SystemInfo.getProcessInfo")).processInfo) if (type === "renderer") process.kill(id, name);
+  };
+  await measure(scene, "chat: looked at after a sleep", async (round) => {
+    const text = `Asleep ${round} here`, shown = await page.evaluateHandle((text) => ({ at: window.__shown(text) }), text);
+    await signal("SIGSTOP");
+    lost = Date.now();
+    pc.cut();
+    pc.say("pay", { ...talk({ type: "text", text })[0]!, id: `asleep ${round}` });
+    await Bun.sleep(300);
+    const began = clock();
+    await signal("SIGCONT");
+    const at = await shown.evaluate(({ at }) => at);
+    await shown.dispose();
+    if (at < began) throw new Error("the page did not stand still");
+    return at - began;
+  }, { before: async () => { while (Date.now() - lost < 2 * RETRY_MS) await Bun.sleep(25); } });
   await measure(scene, "from the chat to its terminal", () => pressed(page.locator("header a[href$='/pane/pay/terminal']").first(), { where: "section.terminal", text: "ready-to-go" }), { after: async () => {
     await goes(page, "/next/pane/pay");
     await line.waitFor();
