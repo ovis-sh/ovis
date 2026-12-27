@@ -37,6 +37,8 @@ export const editOf = (pc: PcView, pane: Pane, path: string): string => `edit:${
 
 /** The folder of a file as its pane sees it: without what is before the pane's own. */
 export const placeIn = (pane: Pane, path: string): string => { const folder = folderOf(path); return folder === pane.folder ? "" : pane.folder && folder.startsWith(`${pane.folder}/`) ? folder.slice(pane.folder.length + 1) : folder; };
+/** By which two paths of one PC are the same: Git writes one of Windows with other slashes. On Linux a `\` is a letter of a name. */
+export const alike = (path: string): string => (/^(?:[a-z]:[\\/]|\\\\)/i.test(path) ? path.replace(/\\/g, "/") : path).replace(/\/{2,}/g, "/");
 /** So large is a file, as today's screens say it. */
 export function sizeOf(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

@@ -5,7 +5,7 @@ import type { PcView } from "../pc.ts";
 // it belongs to a browser: what it reads of one while it loads
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
-const { addressOf, fixed, folderOf, linkToFile, nameOf, placed, wholePath, withoutPart } = await import("./files.ts"), { read } = await import("./read.ts");
+const { addressOf, alike, fixed, folderOf, linkToFile, nameOf, placed, wholePath, withoutPart } = await import("./files.ts"), { read } = await import("./read.ts");
 
 const asked = spyOn(globalThis, "fetch");
 afterEach(() => { asked.mockReset(); });
@@ -117,4 +117,9 @@ it("reads the letters the PC names, without the mark before them, and none again
   expect(await read("", "p", "a.txt", { before: old })).toBe(old);
   moved();
   expect(await read("", "p", "a.txt")).toMatchObject({ kind: "none", why: "moved" });
+});
+
+it("a path of Windows is the same with either slash, and on Linux a backslash is a letter of a name", () => {
+  expect(["C:\\shop\\a.ts", "C:/shop//a.ts", "\\\\nas\\shop\\a.ts", "//nas/shop/a.ts"].map(alike)).toEqual(["C:/shop/a.ts", "C:/shop/a.ts", "/nas/shop/a.ts", "/nas/shop/a.ts"]);
+  expect([alike("/shop/a\\b.ts"), alike("/shop//a/b.ts")]).toEqual(["/shop/a\\b.ts", "/shop/a/b.ts"]);
 });

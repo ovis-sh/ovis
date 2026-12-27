@@ -39,6 +39,8 @@ export const whyOf = async (answer: Response): Promise<string> => (await refusal
 
 /** Why a request to a PC had no answer: with a connection it was this one alone that got lost. */
 export const lostBy = (pc: PcView, error?: unknown): "connection" | "failed" => pc.connection === "live" && (error as Error | undefined)?.message !== "connection" ? "failed" : "connection";
+/** The same as it is told later: that the connection is gone may be known only after the request has failed. `why` is empty where nobody knows more. */
+export const lostNow = (pc: PcView, why: string): string => (why === "" || why === "failed") && pc.connection !== "live" ? "connection" : why;
 
 export async function changesOf(pc: string, pane: string, branch: boolean, signal: AbortSignal): Promise<Changes | { why: string }> {
   const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/changes${branch ? "?of=branch" : ""}`, { signal });

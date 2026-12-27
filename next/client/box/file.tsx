@@ -12,7 +12,7 @@ import { settings } from "../settings.ts";
 import { soon } from "../soon.ts";
 import { address, download, openAlone } from "../way.ts";
 import { t } from "./words.ts";
-import { about, addressOf, atFile, editOf, folderOf, madeNow, lostBy, nameOf, pictureOf, placed, save, shortOf, urlOf, wholePath } from "./files.ts";
+import { about, addressOf, atFile, editOf, folderOf, madeNow, lostBy, lostNow, nameOf, pictureOf, placed, save, shortOf, urlOf, wholePath } from "./files.ts";
 import { FolderBox } from "./folder.tsx";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, ROW, Switch, TOOL } from "./frame.tsx";
 import { type Opened, read } from "./read.ts";
@@ -162,7 +162,7 @@ function Editor({ opened, gone, edit, write, settle, setEdit, onSaved, ...given 
   /** null once this box is closed, which stops no save. */
   const latest = useRef<Edit | null>(edit);
   useEffect(() => { latest.current = edit; return () => { latest.current = null; }; }, [edit]);
-  const done = (text: string, tag: string): void => {
+  const done = (text: string, tag: string, there?: Text): void => {
     if (!latest.current) return settle(text);
     const { text: now } = latest.current;
     // what was typed while this was on its way is an edit of its own
@@ -170,7 +170,7 @@ function Editor({ opened, gone, edit, write, settle, setEdit, onSaved, ...given 
     setEdit(more);
     settle(now, more);
     setState(null);
-    onSaved({ ...opened, text, tag, size: new TextEncoder().encode(text.replace(/\n/g, opened.ends)).length });
+    onSaved({ ...opened, text, tag, size: new TextEncoder().encode(text.replace(/\n/g, opened.ends)).length, ...there });
   };
   async function store(tag: string): Promise<void> {
     if (state === "saving") return;
@@ -182,7 +182,7 @@ function Editor({ opened, gone, edit, write, settle, setEdit, onSaved, ...given 
       if ("tag" in result) return done(text, result.tag);
       const now = result.why === "changed" ? await read(pc.address, pane.id, path) : null;
       // the answer to a save before this one was lost: it is there
-      if (now?.kind === "text" && now.text === text) return done(text, now.tag);
+      if (now?.kind === "text" && now.text === text) return done(text, now.tag, now);
       if (now?.kind === "text") setTheirs(now);
       setState(now?.kind === "text" ? null : result);
     } catch (error) { setState({ why: lostBy(pc, error) === "connection" ? "connection" : "" }); }
@@ -194,7 +194,7 @@ function Editor({ opened, gone, edit, write, settle, setEdit, onSaved, ...given 
     <button type="button" className="h-8.5 flex-none rounded-md px-3 text-sm text-dim hover:bg-hover touch:h-11" onClick={() => { if (!changed || confirm(t.dropEdit)) drop(); }}>{t.cancel}</button>
     <button type="button" className="h-8.5 flex-none rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-9" disabled={state === "saving" || !changed || (gone !== undefined && !opened.editable)} onClick={() => void store(edit.tag)}>{state === "saving" ? t.saving : t.save}</button>
   </>}>
-    {state && state !== "saving" ? <p role="alert" className="flex-none border-b border-hair bg-blocked-soft px-4 py-2 text-sm">{t.notSaved} {t.noFile[state.why as keyof typeof t.noFile] ?? ""}</p>
+    {state && state !== "saving" ? <p role="alert" className="flex-none border-b border-hair bg-blocked-soft px-4 py-2 text-sm">{t.notSaved} {t.noFile[lostNow(pc, state.why) as keyof typeof t.noFile] ?? ""}</p>
       : gone !== undefined && <p role="status" className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.noFile[gone as keyof typeof t.noFile] ?? t.noFile.failed}</p>}
     {theirs && <Both mine={edit.text} theirs={theirs.text} onMine={() => void store(theirs.tag)} onTheirs={() => { drop(); onSaved(theirs); }} onBack={() => setTheirs(null)} />}
     <textarea className={`of-file min-h-0 w-full flex-1 resize-none bg-panel px-4 py-2 font-mono text-sm leading-[calc(1.25rem*var(--file-lead))] outline-none touch:text-field touch:leading-[max(1.5rem,calc(1.5rem*var(--file-lead)))] ${narrow ? "" : "whitespace-pre"} ${theirs ? "hidden" : ""}`} aria-label={nameOf(path)} autoFocus={!narrow} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"

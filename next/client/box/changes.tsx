@@ -5,7 +5,7 @@ import type { Changes } from "../../protocol/v1.ts";
 import type { Token } from "../chat/colours.ts";
 import { Counts, TOOL } from "../parts.tsx";
 import { t } from "./words.ts";
-import { folderOf, linkToFile, lostBy, nameOf, patchOf, SIGNS } from "./files.ts";
+import { folderOf, linkToFile, lostBy, lostNow, nameOf, patchOf, SIGNS } from "./files.ts";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
 import { LineNotes } from "./line-notes.tsx";
 import { type Line, Lines, Parts } from "./lines.tsx";
@@ -72,7 +72,7 @@ function Patch({ pc, pane, changes, file }: Pick<BoxProps, "pc" | "pane"> & { ch
     // read anew with each list, as the number of its lines may be the same after another change
   }, [changes, whole]);
   if (!found) return <Note>{t.opening}</Note>;
-  if ("why" in found) return <Note>{found.why ? why(found.why) : t.notShown}</Note>;
+  if ("why" in found) return <Note>{found.why ? why(lostNow(pc, found.why)) : t.notShown}</Note>;
   return "whole" in found ? <Source path={file.path} text={found.whole} wrap line={null} added /> : <Hunks path={file.path} patch={found.patch} whole={file.what === "deleted" ? null : whole} />;
 }
 

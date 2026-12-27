@@ -46,12 +46,14 @@ export const BOX_SIZE = "ovis:next-beside-boxes";
 /** How wide the boxes are in the `room` they share with their pane, where that one was given `size` pixels: as much as it, until somebody draws the line between them. */
 export const boxWidth = (size: number | null, room = "100%"): string => size === null ? `calc(${room} / 2)` : `clamp(${room} / 4, ${room} - ${size}px, ${room} * .75)`;
 /** The link outside of all boxes that was pressed last to open one, until that is there: whoever has gone nowhere else since goes on in it. */
-let pressed: Element | null = null;
-export const opens = (link: Element | null): void => { pressed = link; };
-export function wasOpened(): boolean {
+let pressed: { link: Element; box: number } | null = null;
+export const opens = (link: Element, box: number | undefined): void => { pressed = box === undefined ? null : { link, box }; };
+/** Whether that was the box in which `part` stands. */
+export function wasOpened(part: Element): boolean {
   const from = pressed, { activeElement: at } = document;
+  if (!from || part.closest<HTMLElement>("[data-box]")?.dataset["box"] !== String(from.box)) return false;
   pressed = null;
-  return from !== null && (at === null || at === document.body || at === from);
+  return at === null || at === document.body || at === from.link;
 }
 const KEPT = "ovis:next-boxes", MOST = 50;
 const NONE: readonly Open[] = [];
