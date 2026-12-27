@@ -10,7 +10,7 @@ import { ActionFailed, BrowserControls } from "./browser-control.ts";
 import { BrowserPanels, type PanelRefusal } from "./browser-panels.ts";
 import { type ControlledPage, type InputCall, IsFile, type OpenPage, type PageView, type PageWindow } from "./headless-page.ts";
 import { DialogOpen } from "./page-dialogs.ts";
-import { fakePage, fakeWire, inputLines } from "./page-wire.test-helpers.ts";
+import { coming, fakePage, fakeWire, inputLines } from "./page-wire.test-helpers.ts";
 import { pane, roster } from "./roster.test-helpers.ts";
 
 /** A page that records, in one list for every page, each input it was sent; `hold` keeps its next call of a kind pending. A window it `opens` is one more, named as `1.1`. While what it `asks` is open it does nothing. */
@@ -58,14 +58,14 @@ function pages() {
     const windows: PageWindow[] = [];
     let made = 0;
     const opens = (to: string) => {
-      const name = `${n}.${++made}`, window: PageWindow = fakePage(to, (line) => sent.push(`${name} ${line}`), {
-        targetId: `target-${name}`, title: () => "Sign in", ...does(name, () => to, "Sign in"),
+      const name = `${n}.${++made}`, { waitsFor, over } = coming(), window: PageWindow = fakePage(to, (line) => sent.push(`${name} ${line}`), {
+        targetId: `target-${name}`, title: () => "Sign in", waitsFor, ...does(name, () => to, "Sign in"),
         close: () => { windows.splice(windows.indexOf(window), 1); onChange?.(); },
       });
       windows.push(window);
-      const ready = onWindow?.(window);
+      onWindow?.(window);
       onChange?.();
-      return Object.assign(window, { ready });
+      return Object.assign(window, { ready: over() });
     };
     const page = {
       ...plain, targetId: `target-${n}`, wire: wired.wire, closed: false, fresh: options?.fresh === true,

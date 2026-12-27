@@ -332,7 +332,8 @@ and the cookies requests carry are left out of the network events it hears (a sc
 `document.cookie` shows), it sends no file, opens no page of its own and does not size this one: it is 1280x800, or as large
 as the window that shows it to the person. A page that a window stands in front of gets no input: the tool drives the window,
 or closes it first. It answers a dialog as in any Chrome, unless somebody has done so already. A window that the page opens
-waits for the tool as it does there, so that this hears also what the window asks at once, but for five seconds at most.
+waits for the tool as it does there, and for each of several, so that they hear also what the window asks at once, but for
+five seconds at most.
 While the person holds the page every command fails with `browser_control_paused`, reads too, and no event comes. The
 connection closes once the page is the agent's again, and the tool connects anew; it also closes when the control ends.
 

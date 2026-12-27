@@ -13,6 +13,12 @@ export const CALL_WAIT_MS = 30_000;
 /** How long an agent's own call waits (agent-cdp.ts): its tool sets its own waits, which may be longer than this server's. */
 export const AGENT_CALL_WAIT_MS = 10 * 60_000;
 
+/** Waits for what Chrome or a page says, but only so long: it may never say it. */
+export async function inTime<T>(given: Promise<T>, ms: number): Promise<T> {
+  const { promise: late, reject } = Promise.withResolvers<never>(), timer = setTimeout(() => reject(new Error("it was not said in time")), ms);
+  try { return await Promise.race([given, late]); } finally { clearTimeout(timer); }
+}
+
 interface Message { id?: number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { code?: number; message: string; data?: unknown }; sessionId?: string }
 type Listener = (params: Record<string, unknown>) => void;
 
