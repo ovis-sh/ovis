@@ -264,11 +264,13 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     }
   });
   // Switching back to the new screens replaces the entry that would immediately forward to them again.
-  await session.openPage({ contextOptions: AT_REST, url: undefined, viewport: { width: 1280, height: 860 }, timeoutMs: 15_000, checkErrors: true }, async ({ page }) => {
+  for (const narrow of [false, true]) await session.openPage({ contextOptions: AT_REST, url: undefined, ...narrow ? { phone: true } : { viewport: { width: 1280, height: 860 } }, timeoutMs: 15_000, checkErrors: true }, async ({ page }) => {
     await page.goto(`${origin}/build.json`);
     await page.goto(`${origin}${old}&today=1`);
     await today(page, pane);
-    await page.getByRole("button", { name: "Open the new screens" }).click();
+    const open = page.getByRole("button", { name: "Open the new screens" });
+    if (narrow) { await page.locator("#drawer-toggle").tap(); await open.tap(); }
+    else await open.click();
     await isNew(page);
     await page.goBack();
     await at(page, "/build.json");
