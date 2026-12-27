@@ -21,8 +21,9 @@ export const isOurs = (address: string, pane: string): boolean => asked.includes
 /** Asks a PC for a change to its workspaces. It is never sent again by itself: the list tells what was done. */
 export async function change(address: string, wanted: Change): Promise<Outcome> {
   asked.push(address);
-  const outcome = await request(address, wanted);
-  asked.splice(asked.indexOf(address), 1);
+  const outcome = await request(address, wanted), ends = (): void => void asked.splice(asked.indexOf(address), 1);
+  // the PC may do it yet
+  if ("unsure" in outcome) setTimeout(ends, 10_000); else ends();
   if ("pane" in outcome && outcome.pane !== null) {
     const pane = `${address}|${outcome.pane}`;
     made.add(pane);
