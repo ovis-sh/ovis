@@ -38,8 +38,8 @@ const BOOT_EARLY_MS = 1_020;
  * process would seem to have started later than what it noted right then.
  */
 function bootTime(): number {
-  // not of node:os, which rounds it up to a second; and the clock after it, so that a pause between them is no reason to keep a late one
-  const uptime = Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]) * 1000, early = Date.now() - uptime - boot;
+  // the clock before the uptime, so that a pause between them never keeps a late one; and not that of node:os, which rounds it up to a second
+  const now = Date.now(), early = now - Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]) * 1000 - boot;
   if (!(early >= 0 && early <= BOOT_EARLY_MS)) boot = Number(readFileSync("/proc/stat", "utf8").match(/^btime (\d+)$/m)?.[1]) * 1000;
   return boot;
 }
