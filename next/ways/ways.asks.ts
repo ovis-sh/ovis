@@ -18,7 +18,7 @@ const account = async (page: Page, ...names: string[]): Promise<void> => { await
 export const ASK_WAYS: Ways = {
   "a PC that waits to be added says who asks, over the settings too, and is added by a press that was meant for it": { async walk({ page, open }) {
     await account(page, "attic", "cellar");
-    await open("/next/settings/devices");
+    await open("/settings/devices");
     const settings = page.getByRole("dialog", { name: "Settings", exact: true });
     await see(settings);
     for (const words of ["Add this PC to your account?", "It calls itself “attic”.", "Asked from: Linux · Seoul, South Korea", "9 minutes left", "1 more"]) await see(card(page).getByText(words, { exact: true }));
@@ -38,7 +38,7 @@ export const ASK_WAYS: Ways = {
 
   "a press that came before the card could be read, a double one and a held key let nobody in": { ...DESKTOP, async walk({ page, open }) {
     await account(page, "attic", "cellar");
-    await open("/next");
+    await open("/");
     await see(button(page, "Add"));
     await button(page, "Add").dispatchEvent("click", { detail: 1 });
     deepEqual(await did(page), []);
@@ -63,7 +63,7 @@ export const ASK_WAYS: Ways = {
 
   "while an answer is on its way another press does nothing": { ...DESKTOP, async walk({ page, open }) {
     await account(page, "attic");
-    await open("/next");
+    await open("/");
     await see(card(page));
     await page.evaluate("window.holds = new Promise((done) => { window.go = done; }); 0");
     await read(page);
@@ -84,7 +84,7 @@ export const ASK_WAYS: Ways = {
     ok(await line.evaluate((field) => field === document.activeElement));
     await page.keyboard.type("go on");
     equal(await line.inputValue(), "go on");
-    await page.goto(new URL("/next/settings/devices", page.url()).href);
+    await page.goto(new URL("/settings/devices", page.url()).href);
     await see(card(page));
     ok(await card(page).evaluate((all) => document.activeElement?.tagName !== "BUTTON" || !all.contains(document.activeElement)));
     deepEqual(await did(page), []);
@@ -92,7 +92,7 @@ export const ASK_WAYS: Ways = {
 
   "a request whose time runs out can only be refused, and one that was replaced goes without an answer": { ...DESKTOP, async walk({ page, open }) {
     await account(page, "attic");
-    await open("/next");
+    await open("/");
     await see(card(page));
     await page.evaluate("window.says = 'expired'");
     await read(page);
@@ -107,7 +107,7 @@ export const ASK_WAYS: Ways = {
 
   "why a PC was not added stands on its card, which waits for another press": { ...DESKTOP, async walk({ page, open }) {
     await account(page, "attic");
-    await open("/next");
+    await open("/");
     await see(card(page));
     for (const [says, words] of [["old_sign_in", "Your sign-in is more than ten minutes old."], ["too_many", "This account has added as many PCs as it can today."], ["failed", "That did not work. Try again."]] as const) {
       await page.evaluate((says) => { Object.assign(window, { says }); }, says);
@@ -121,7 +121,7 @@ export const ASK_WAYS: Ways = {
 
   "a card that was closed stays closed on this device, and answers nothing": { async walk({ page, open }) {
     await account(page, "attic");
-    await open("/next");
+    await open("/");
     await see(card(page));
     await read(page);
     await button(page, "Close").tap();
@@ -136,7 +136,7 @@ export const ASK_WAYS: Ways = {
 
   "a removed device that asks to come back over Tailscale is let in or kept out on the PC itself": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.dev.returning = { id: "nABC123CNTRL", hostname: "old-pixel", login: "me@example.com", asked_at: new Date().toISOString() };
-    await open("/next");
+    await open("/");
     for (const words of ["Let this device in again?", "“old-pixel” was removed on this PC and asks to come back over Tailscale.", "Tailscale login: me@example.com", "Tailscale device: nABC123CNTRL"]) await see(card(page).getByText(words, { exact: true }));
     await read(page);
     await button(page, "Allow").click();
@@ -163,7 +163,7 @@ export const ASK_WAYS: Ways = {
 
   "a card that is being answered stays until that is over, also as a device comes that asks": { ...DESKTOP, async walk({ page, pc, open }) {
     await account(page, "attic");
-    await open("/next");
+    await open("/");
     await see(card(page));
     await page.evaluate("window.holds = new Promise((done) => { window.go = done; }); 0");
     await read(page);
@@ -180,7 +180,7 @@ export const ASK_WAYS: Ways = {
 
   "what waits for one account goes as another signs in, and the keyboard stays where somebody went on": { ...DESKTOP, async walk({ page, open }) {
     await account(page, "attic");
-    await open("/next/settings/devices");
+    await open("/settings/devices");
     await see(card(page));
     const search = page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("searchbox").first();
     await search.focus();
@@ -191,7 +191,7 @@ export const ASK_WAYS: Ways = {
 
   "a card whose answer is on its way goes too as another signs in": { ...DESKTOP, async walk({ page, open }) {
     await account(page, "attic");
-    await open("/next");
+    await open("/");
     await see(card(page));
     await page.evaluate("window.holds = new Promise((done) => { window.go = done; }); 0");
     await read(page);
@@ -211,7 +211,7 @@ export const ASK_WAYS: Ways = {
   "nothing that was asked for before a window was shut comes into it again, and an answer from then is still the only one": { ...DESKTOP, async walk({ page, open }) {
     await account(page, "attic");
     await page.addInitScript("{ const before = globalThis.ovisWay; globalThis.ovisWay = (near) => { const way = before(near); return { ...way, joins: async () => { const all = await way.joins(); if (window.late) { window.waits = true; await window.late; window.came = true; } return all; } }; }; }");
-    await open("/next");
+    await open("/");
     await see(card(page));
     const shut = async (): Promise<void> => { await page.evaluate("dispatchEvent(new Event('ovis:next-out'))"); await see(page.getByRole("button", { name: "Open Ovis" })); equal(await card(page).count(), 0); };
     await page.evaluate("window.holds = new Promise((done) => { window.go = done; }); 0");
@@ -239,7 +239,7 @@ export const ASK_WAYS: Ways = {
 
   "a window that did not hear of another sign-in finds it once somebody comes back to it": { ...DESKTOP, async walk({ page, open }) {
     await account(page, "attic");
-    await open("/next");
+    await open("/");
     await see(card(page));
     await page.evaluate("window.holds = new Promise(() => {}); 0");
     await read(page);
@@ -253,7 +253,7 @@ export const ASK_WAYS: Ways = {
   "a sign-in that ended is told of until somebody signs in, and not to them": { ...DESKTOP, async walk({ page, open }) {
     await account(page);
     await page.addInitScript("{ const before = globalThis.ovisWay; globalThis.ovisWay = (near) => ({ ...before(near), signedInAs: async () => window.as ?? null, ended: async () => window.over }); window.as = undefined; window.over = { id: 'a1', removed: false }; }");
-    await open("/next");
+    await open("/");
     const told = page.getByText("Your sign-in ended.", { exact: false });
     await see(told);
     await page.evaluate("window.over = new Promise(() => {}); window.as = 'b 2'; dispatchEvent(new Event('ovis:account-session'))");
@@ -270,7 +270,7 @@ export const ASK_WAYS: Ways = {
         all.oncomplete = () => { opens.result.close(); done(); };
       };
     }), [name, value] as const);
-    await open("/next");
+    await open("/");
     // made by the page, which gives it its form
     await until(() => page.evaluate(async () => (await indexedDB.databases()).some(({ name }) => name === "ovis-account")));
     await keep(page, "ended_signin", { account: "a", sign_in_id: "1" });
@@ -290,7 +290,7 @@ export const ASK_WAYS: Ways = {
     await account(page, "attic");
     const hidden = "Object.defineProperty(document, 'hidden', { value: true, configurable: true })";
     await page.addInitScript(hidden);
-    await open("/next");
+    await open("/");
     await Bun.sleep(2_600);
     equal(await card(page).count(), 0);
     await page.evaluate("Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))");
@@ -300,7 +300,7 @@ export const ASK_WAYS: Ways = {
   "nobody is asked before a PC has said that this device may do more than watch": { ...DESKTOP, async walk({ page, pc, open }) {
     await account(page, "attic");
     Object.assign(pc, { watch: true, silent: true });
-    await open("/next");
+    await open("/");
     await Bun.sleep(3_000);
     equal(await card(page).count(), 0);
   } },
@@ -309,7 +309,7 @@ export const ASK_WAYS: Ways = {
     await account(page, "attic");
     pc.watch = true;
     pc.dev.returning = { id: "nABC123CNTRL", hostname: "old-pixel", login: null, asked_at: new Date().toISOString() };
-    await open("/next");
+    await open("/");
     await see(page.locator(".list"));
     await Bun.sleep(2_600);
     equal(await card(page).count(), 0);
