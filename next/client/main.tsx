@@ -1,4 +1,5 @@
 import "./old.ts";
+import { Plus, SquareTerminal } from "lucide-react";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { alertsNow, alertTrouble, stayOn, TURNED } from "./alerts.ts";
@@ -126,6 +127,8 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
     for (const type of ["pointerdown", "keydown"]) addEventListener(type, over, { capture: true, signal: heard.signal });
     return () => { clearTimeout(timer); heard.abort(); };
   }, [isFresh, path]);
+  // a list that somebody has come back to, or was left at, is no app just opened when it is loaded again: its place in the history says so
+  useEffect(() => { if (!isFresh && path === "/" && set === undefined && history.state === null) history.replaceState({}, ""); }, [isFresh, path, set]);
   useLayoutEffect(() => {
     // its keyboard is for who types nowhere else, nor had begun to in the one before it
     if (last !== undefined) return go(opened.current = last, true, came || cameAlone() || document.activeElement !== document.body);
@@ -215,7 +218,8 @@ function Nothing({ pcs }: { pcs: readonly PcView[] }) {
   const own = ownOf(pcs);
   if (shownOf(pcs).some((pc) => !isAway(pcs, pc) && workspacesOf(pc).length > 0)) return t.pick;
   if (!isOn(own) || pcOf(own)?.problem) return <None pcs={pcs} pc={own} />;
-  return canBegin(pcs, own) ? <a className="text-accent" href={`${HOME}${own.address}/new`}>{t.newWork}</a> : t.noneOpen;
+  return <><SquareTerminal size={20} aria-hidden className="mx-auto mb-3" /><b className="block font-semibold text-strong">{own.name}</b>{t.noneOpen}
+    {canBegin(pcs, own) && <a className="mx-auto mt-4 flex min-h-9 w-max items-center gap-2 rounded-md border border-hair-strong bg-raised px-3.5 text-sm font-medium text-strong hover:bg-hover touch:min-h-11" href={`${HOME}${own.address}/new`}><Plus size={16} />{t.newWork}</a>}</>;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();

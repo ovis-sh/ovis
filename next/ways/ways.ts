@@ -314,7 +314,7 @@ export const WAYS: Ways = {
     const list = page.getByRole("listbox", { name: "Commands" }), shut = page.getByRole("button", { name: "Close the list" });
     await see(list);
     const [first, close, field, menu] = await Promise.all([list.getByRole("option").first(), shut, form, list].map(async (one) => (await one.boundingBox())!)) as [DOMRect, DOMRect, DOMRect, DOMRect];
-    ok(close.y + close.height <= first.y + 1 && field.y - menu.y - menu.height < 16);
+    ok(close.y + close.height <= first.y + 1 && field.y - menu.y - menu.height < 16 && field.y - menu.y - menu.height >= -1);
   } },
 
   "the app opens on a phone in the chat one was in last, and the list one goes to stays, with that chat lit": { async walk({ page, open }) {
@@ -323,6 +323,15 @@ export const WAYS: Ways = {
     await open("/next/");
     await see(list);
     await Bun.sleep(300);
+    equal(at(), "/next/");
+    // the list that somebody has gone back to is there when it is loaded again
+    await tap(page.locator(".agents").getByRole("link", { name: "결제 중복 막기" }));
+    await until(() => at().startsWith("/next/pane/pay"));
+    await page.goBack();
+    await until(() => at() === "/next/");
+    await page.reload();
+    await see(list);
+    await Bun.sleep(500);
     equal(at(), "/next/");
     await open("/next/pane/export");
     await see(box(page));
@@ -350,6 +359,9 @@ export const WAYS: Ways = {
     await card(page).getByRole("button", { name: "Whole question" }).tap();
     await gone(card(page).getByText("Scope", { exact: true }));
     ok(await card(page).getByRole("heading", { name: "Which parts?" }).isVisible());
+    // where no card has it, as in what a helper did, the line does
+    pc.gone("question:q1");
+    await until(async () => (await page.locator(".work").textContent())!.includes("Which parts?"));
   } },
 
   "a pane without an agent is a terminal by any address, and stays one when somebody starts an agent in it": { async walk({ page, pc, open }) {
@@ -8601,11 +8613,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       };
     }`);
     pc.files.set("/home/me/shop/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>');
+    const before = "data:text/html,before";
+    await page.goto(before);
     await open("/next/app/");
     await page.getByRole("link", { name: /^landing/ }).tap();
     await page.getByRole("link", { name: /^Back/ }).tap();
-    // the list the app began with is the one that leads back, and no second one
-    await until(() => page.evaluate<boolean>("history.state === null"));
+    await until(() => !page.url().includes("/pane/"));
+    // that is the list the app began with, and no second one: one step back from it is out of the app
+    await page.goBack();
+    equal(page.url(), before);
+    await page.goForward();
     await page.getByRole("link", { name: /^landing/ }).tap();
     await write(page, "이어서 해줘");
     // that folder is on another PC
@@ -10591,6 +10608,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/");
     const begins = page.getByRole("main").getByRole("link", { name: "New work" });
     await see(begins);
+    await see(page.getByRole("main").getByText("Nothing is open on this PC."));
     // a connection that is gone only just now has closed nothing
     pc.off = true;
     pc.cut();
@@ -13465,13 +13483,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("combobox", { name: "Interface font" }).click();
     await page.getByRole("option", { name: "Noto Sans" }).click();
 
-    // Point 14: Japanese shows its own name and can be chosen again
-    await page.getByRole("combobox", { name: "Language" }).click();
-    await page.getByRole("option", { name: "日本語" }).click();
-    await see(page.getByRole("combobox", { name: "Language" }).getByText("日本語"));
-    await page.getByRole("combobox", { name: "Language" }).click();
-    await page.getByRole("option", { name: "System" }).click();
-
     await page.getByRole("link", { name: "Chat", exact: true }).click();
     await page.getByRole("radiogroup", { name: "Chat width" }).getByRole("radio", { name: "Wide" }).click();
     await see(page.locator('html[data-chat="wide"]'));
@@ -13628,7 +13639,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("switch", { name: "Show pictures in the terminal" }));
     equal(await page.getByRole("radiogroup", { name: "Bar style" }).count(), 0);
     const herdr = page.getByRole("radiogroup", { name: "herdr window" });
-    equal(await herdr.getByRole("radio", { name: "Follow its focus" }).getAttribute("aria-checked"), "true");
+    // what today's follows besides is not offered here
+    equal(await herdr.getByRole("radio", { name: "Use alongside" }).getAttribute("aria-checked"), "true");
     await herdr.getByRole("radio", { name: "Separate" }).click();
     equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").followHerdrFocus), false);
 
@@ -13940,9 +13952,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await box(page).evaluate((field) => (field as unknown as { taken?: boolean }).taken), undefined, "the box took the keyboard");
   } },
 
-  "settings let the keyboard reach the themes also with one that only the old Ovis draws, and say which languages are only for that one": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "settings let the keyboard reach the themes also with one that only the old Ovis draws, and keep a language that only that one has": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "gruvbox", lightTheme: "codex" })); });
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "gruvbox", lightTheme: "codex", language: "ja" })); });
     await open("/next/settings/appearance");
     const strip = page.getByRole("radiogroup", { name: "Dark theme" });
     await see(strip);
@@ -13954,10 +13966,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.locator('html[data-palette="charcoal"]'));
     const language = page.getByRole("combobox", { name: "Language" });
     await language.click();
-    for (const name of ["日本語", "简体中文"]) await see(page.getByRole("option", { name: `${name} (old Ovis only)` }));
-    for (const name of ["English", "한국어"]) await see(page.getByRole("option", { name, exact: true }));
-    await page.getByRole("option", { name: "日本語" }).click();
-    await see(language.getByText("日本語 (old Ovis only)"));
+    await see(page.getByRole("option", { name: "한국어" }));
+    deepEqual(await page.getByRole("option").allTextContents(), ["System", "English", "한국어"]);
+    // Japanese, as today's screens have it, is not offered; this page is in English, and what was chosen there stays, also once another setting was saved
+    await see(language.getByText("English"));
+    equal(await page.evaluate("JSON.parse(localStorage.getItem('ovis:settings')).language"), "ja");
   } },
 
   "settings are found by a word of their name or of what they are for, on every page, and the way leads to where they stand": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -14063,10 +14076,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       await page.getByRole("link", { name: group }).tap();
       await see(page.getByRole("heading", { name: group, level: 1 }));
       equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
-      // a phone cannot choose "Fit to screen" here, and keeps the other two
+      // a phone has no "Fit to screen", and keeps the other two
       if (group === "Terminal") {
         const display = page.getByRole("radiogroup", { name: "Terminal display mode" });
-        equal(await display.getByRole("radio", { name: "Fit to screen" }).isDisabled(), true);
+        equal(await display.getByRole("radio").count(), 2);
         await display.getByRole("radio", { name: "Original width" }).tap();
         equal(await display.getByRole("radio", { name: "Original width" }).getAttribute("aria-checked"), "true");
       }
