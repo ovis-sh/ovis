@@ -286,6 +286,12 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-token-", ensureClient: () 
   });
   // A page of the new settings, through the earlier access gate.
   await phone(session, false, async (page) => {
+    await letIn(page, "/?settings=alerts");
+    await at(page, "/next/settings/alerts");
+    await page.getByRole("heading", { name: "Alerts", level: 1 }).waitFor();
+  });
+  // The same page over a pane keeps the pane too.
+  await phone(session, false, async (page) => {
     await letIn(page, `/?pane=${name}&ws=${workspace}&view=terminal&settings=alerts`);
     await at(page, "/next/settings/alerts");
     await page.getByRole("heading", { name: "Alerts", level: 1 }).waitFor();
