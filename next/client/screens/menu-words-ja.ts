@@ -7,7 +7,7 @@ export const ja: Words = {
   closeGroup: "グループを閉じる", withWorktrees: (n) => `ワークツリー ${n} 件のワークスペースも一緒に閉じます。チェックアウトは残ります。`,
   closePanes: (n) => `タブを閉じる（${n} 個のペイン）`, moveLeft: "タブを左に移動", moveRight: "タブを右に移動", moveOut: "ワークスペースへ移動…", moveTo: (tab) => `${tab} の移動先`, swap: "フォーカス中のペインと入れ替え", bring: "ここにペインを移動…", bringTo: (pane) => `${pane} の右に移すペイン`, pinTab: "タブを固定", unpinTab: "タブの固定を解除", closeOthers: "ほかのタブを閉じる", closeRight: "右側のタブを閉じる",
   closeTabs: (n) => `${n} 個のタブを閉じますか？`, closesTabs: (agents) => agents > 0 ? `そのうち ${agents} 個にエージェントがいます。中のエージェントと実行中のコマンドはすべて終了します。` : "中で実行中のコマンドはすべて終了します。", closeThem: (n) => n === 1 ? "タブを閉じる" : `${n} 個のタブを閉じる`,
-  tabName: "タブ名", paneName: "ペイン名", clearName: "ペイン名をクリア", save: "保存", openLink: "リンクを開く", copyLink: "リンクをコピー",
+  tabName: "タブ名", paneName: "ペイン名", clearName: "ペイン名をクリア", save: "保存", openLink: "リンクを開く", copyLink: "リンクをコピー", shareLink: "リンクを共有",
   newWorktree: "新しいワークツリー", openWorktree: "ワークツリーを開く…", deleteWorktree: "ワークツリーのチェックアウトを削除…", deleteWhat: (name) => `${name} のチェックアウトを削除しますか？`,
   deletes: (folder) => `${folder} のフォルダーが削除され、ワークスペースが閉じます。ブランチは残ります。`, delete: "削除", deleting: "削除中…", deleteAnyway: "それでも削除",
   hasChanges: "コミットしていない変更や新しいファイルがあります。それでも削除すると失われます。", maybeDeleted: "PC から応答がありません。すでに削除された可能性があるため、先に一覧を確認してください。",

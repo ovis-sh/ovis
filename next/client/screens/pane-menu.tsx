@@ -39,11 +39,11 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
         ...place(ArrowLeft, words.moveLeft, from - 1), ...place(ArrowRight, words.moveRight, from + 1),
         ...toWorkspace(pc, layout, workspace, tab, nameOfTab(pc, tab, at)),
         { icon: Bot, label: t.newAgentTab, href: linkToNew(pc, workspace.id) },
-        ...narrow || tab.fixed || !front ? [] : splits(front.id, layout),
         // where there is room for it, the name is written in the tab
         { icon: Pencil, label: t.renameTab, act: () => { if (narrow) rename(tab); else layout.name(`tab:${tab.id}`); } },
         // a PC that does not say which terminals are in it gets no new pin, and loses one it has
         ...layout.pin && (pinned || mayPin(pc, tab)) ? [{ id: "pin", icon: pinned ? PinOff : Pin, label: pinned ? words.unpinTab : words.pinTab, act: () => layout.pin!(tab, !pinned) }] : [],
+        ...narrow || tab.fixed || !front ? [] : splits(front.id, layout),
         { icon: X, label: t.closeTab, ends: true, act: () => layout.close(tab) },
         ...several(words.closeOthers, CopyX, loose(row)), ...several(words.closeRight, ArrowRightToLine, loose(row.slice(row.indexOf(tab)))),
       ];

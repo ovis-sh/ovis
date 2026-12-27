@@ -806,7 +806,7 @@ export const MENU_WAYS: Ways = {
     await menuOf(page, page.getByRole("log").first().or(page.locator(".scroller").first()));
     await entry(page, "Bring pane here…").click();
     await see(menu(page).getByText("Bring a pane right of 결제 중복 막기"));
-    deepEqual((await menu(page).getByRole("menuitem").allInnerTexts()).map((text) => text.replace(/\s*\n\s*/, ": ")), ["재고 세기: 재고 세기", "내보내기 버튼: checkout-api · 내보내기 버튼", "재시도 테스트: checkout-api · 재시도 테스트", "환불 단추 만들기: 환불 화면"]);
+    deepEqual((await menu(page).getByRole("menuitem").allInnerTexts()).map((text) => text.replace(/\s*\n\s*/, ": ")), ["재고 세기: Tab 1", "내보내기 버튼: checkout-api · Tab 1", "재시도 테스트: checkout-api · Tab 2", "환불 단추 만들기: 환불 화면"]);
     // a press that comes at once is taken for the second one of a double press, and chooses nothing
     await until(async () => { await entry(page, "내보내기 버튼").click({ timeout: 1_000 }).catch(() => {}); return pc.layouts.length === 2; });
     await menuOf(page, row(page, "pane", "log"));
@@ -856,11 +856,56 @@ export const MENU_WAYS: Ways = {
     await page.mouse.up();
   } },
 
+  "a tab that the middle button closes gives the keyboard to the next one, and the last one to that before it": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.put({ ...pc.entities.get("pc") as Pc, looks: true });
+    for (const id of ["pay", "export", "retry"]) pc.change(id, { status: "idle", background: undefined });
+    const tabs = ["pay-tab", "export-tab", "retry-tab"], tab = (id: string): Locator => row(page, "tab", `${id}-tab`);
+    pc.onChange = (change) => { if (change.do === "close_tab") { tabs.splice(tabs.indexOf(change.tab), 1); pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: tabs.map((id) => id.slice(0, -4)), tabs: [...tabs] }); } return null; };
+    await open("/next/pane/pay/chat");
+    await has(page.getByRole("combobox"));
+    await tab("export").getByRole("link").click({ button: "middle" });
+    await gone(tab("export"));
+    await has(tab("retry"));
+    await tab("retry").getByRole("link").click({ button: "middle" });
+    await gone(tab("retry"));
+    await has(tab("pay"));
+    equal(new URL(page.url()).pathname, "/next/pane/pay/chat");
+  } },
+
+  "the last pane of a workspace is asked about by the word that was pressed, and what ends something is red with its sign": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay"], tabs: ["pay-tab"] }, { kind: "tab", id: "pay-tab", name: "Payments", shape: { pane: "pay" }, alone: null });
+    await open("/next/pane/pay/chat");
+    for (const [kind, id, what, name] of [["pane", "pay", "pane", "결제 중복 막기"], ["tab", "pay-tab", "tab", "Payments"]] as const) {
+      await menuOf(page, row(page, kind, id));
+      const ends = entry(page, `Close ${what}`), ink = (one: Locator): Promise<string> => one.first().evaluate((one) => getComputedStyle(one).color);
+      equal(await ink(ends.locator("svg")), await ink(ends.locator("span")));
+      await ends.click();
+      await see(asks(page).getByText(`Close ${name}?`));
+      await see(asks(page).getByRole("button", { name: `Close ${what}`, exact: true }));
+      await asks(page).getByRole("button", { name: "Cancel" }).click();
+      await gone(asks(page));
+    }
+  } },
+
+  "More begins with the one that waits, then has what today's Ovis has, and ends no workspace; that is in the list": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/export/chat");
+    await come(page);
+    await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
+    await has(menu(page));
+    const rows = (await menu(page).getByRole("menuitem").locator("span:first-of-type").allInnerTexts()).filter((name) => name && !/^(?:Back to the earlier|Open in the old)/.test(name));
+    deepEqual(rows, ["Open the next one that waits", "Search conversation", "Changed files 3", "Pull requests", "Copy link", "To my message above", "Web page", "New tab with agent…"]);
+    await page.keyboard.press("Escape");
+    ok((await menuOf(page, row(page, "workspace", "|checkout"))).some((name) => /^Close (?:workspace|group)$/.test(name)));
+  } },
+
   "closing the other tabs asks, leaves nobody at one that is gone, and stops where one is not closed": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.onChange = (change) => { if (change.do === "close_tab") pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["export", "retry"], tabs: ["export-tab", "retry-tab"] }); pc.loseNext = pc.layouts.length === 2 ? 1 : 0; return null; };
     await open("/next/pane/pay");
-    deepEqual(await menuOf(page, row(page, "tab", "retry-tab")), ["Move tab left", "Move to workspace…", "New tab with agent…", "Split right", "Split down", "Rename tab", "Close tab", "Close other tabs"]);
+    deepEqual(await menuOf(page, row(page, "tab", "retry-tab")), ["Move tab left", "Move to workspace…", "New tab with agent…", "Rename tab", "Split right", "Split down", "Close tab", "Close other tabs"]);
     await page.keyboard.press("Escape");
     ok((await menuOf(page, row(page, "tab", "pay-tab"))).includes("Close tabs to the right"));
     await page.keyboard.press("Escape");
@@ -889,7 +934,7 @@ export const MENU_WAYS: Ways = {
     const tab = (id: string): Locator => row(page, "tab", `${id}-tab`), pins = (): unknown => pc.preferences["pinnedTabs"];
     await open("/next/pane/pay");
     const wide = (await tab("retry").boundingBox())!.width;
-    ok((await menuOf(page, tab("retry"))).join().includes("Rename tab,Pin tab,Close tab"));
+    ok((await menuOf(page, tab("retry"))).join().includes("Rename tab,Pin tab,Split right,Split down,Close tab"));
     await entry(page, "Pin tab").click();
     // under the key today's Ovis has for it, so that it is pinned there too
     await tabs("retry-tab!", "pay-tab", "export-tab");
