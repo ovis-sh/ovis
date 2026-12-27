@@ -1822,6 +1822,10 @@ export const TERMINAL_WAYS: Ways = {
     await until(async () => (await text()).includes("three> l"));
     await press("s");
     await until(async () => (await text()).includes("three> ls"));
+    // no other setting ends it
+    await page.evaluate(() => dispatchEvent(new StorageEvent("storage", { key: "ovis:key-bar-haptics" })));
+    await press("x");
+    await until(async () => (await text()).includes("three> lsx"));
     await page.evaluate(() => {
       const key = "ovis:terminal-predictive-echo";
       localStorage.setItem(key, JSON.stringify("off"));

@@ -276,9 +276,12 @@ export class TerminalBox {
       this.#forget();
     };
     box.addEventListener("mousedown", pressed, true);
+    let ahead = `${settings.predicts} ${settings.underlines}`;
     const follow = subscribeSettings(() => {
-      // drawn ahead as it was chosen before
-      this.view.unguess();
+      // what is drawn ahead was so as chosen before. Else it stays: it begins again only with the next line
+      const now = `${settings.predicts} ${settings.underlines}`;
+      if (now !== ahead) this.view.unguess();
+      ahead = now;
       const { wide } = settings, isOther = wide !== this.#wide, wasLent = this.#lent;
       this.#wanted = settings.size;
       // whatever else was chosen, the size somebody gave this one stays
