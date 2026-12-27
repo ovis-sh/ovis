@@ -2732,6 +2732,22 @@ export const MENU_WAYS: Ways = {
     equal(await asks(page).count(), 0);
   } },
 
+  "the middle button on the first small menu of a tab closes nothing": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // the whole menu does not come
+    await page.route(/\/(pane-menu|asked)-[^/]+\.js$/, () => {});
+    await open("/next/pane/pay/chat");
+    const tab = row(page, "tab", "export-tab");
+    await page.locator("[data-tab='export-tab']").hover();
+    await page.locator("[data-tab='export-tab']").getByRole("button", { name: /^Actions for/ }).click();
+    await see(menu(page));
+    await menu(page).getByRole("menuitem").last().click({ button: "middle" });
+    await settles(page);
+    deepEqual(pc.layouts, []);
+    equal(await asks(page).count(), 0);
+    await see(tab.or(page.locator("[data-tab='export-tab']")).first());
+  } },
+
   "a lock that only the PC knows of keeps the agent, which says why and stands there still": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.put({ ...pc.entities.get("pc") as Pc, looks: true });
@@ -2747,17 +2763,18 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.layouts.map((change) => change.do), ["close_tab"]);
   } },
 
-  "a lock on another PC whose Ovis is older says what it does not keep there": { ...PC, async walk({ page, pc, pcs, open }) {
+  "a lock on another PC says that it does not hold where that is opened by itself, nor for an older page where its Ovis is older": { ...PC, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     pc.preferences = { agentLocks: true, lockedAgents: [] };
     pc.put({ ...pc.entities.get("pc") as Pc, pins: [{ kind: "pane", pc: "mini", id: "flag" }], settings: projectNextSettings(pc.preferences) });
-    const mini = pcs.get("mini")!, older = page.getByRole("alert").getByText("Locked. 맥미니 runs an older Ovis"), flag = row(page, "agent", "/pc/mini|flag");
+    const mini = pcs.get("mini")!, alert = page.getByRole("alert"), here = alert.getByText("The lock does not hold where 맥미니 is opened by itself."), older = alert.getByText("맥미니 runs an older Ovis"), flag = row(page, "agent", "/pc/mini|flag");
     await open("/next/pane/pay/chat");
     await come(page);
     await menuOf(page, flag);
     await entry(page, "Lock agent").click();
+    await see(here);
     await see(older);
-    await page.getByRole("alert").getByRole("button", { name: "Dismiss" }).click();
+    await alert.getByRole("button", { name: "Dismiss" }).click();
     await menuOf(page, flag);
     await entry(page, "Unlock agent").click();
     await until(() => (pc.preferences["lockedAgents"] as string[]).length === 0);
@@ -2766,7 +2783,7 @@ export const MENU_WAYS: Ways = {
     await menuOf(page, flag);
     await entry(page, "Lock agent").click();
     await until(() => (pc.preferences["lockedAgents"] as string[]).join() === "mini:flag");
-    await settles(page);
+    await see(here);
     equal(await older.count(), 0);
   } },
 

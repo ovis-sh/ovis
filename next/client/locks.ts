@@ -2,7 +2,7 @@ import { panesIn } from "../protocol/shape.ts";
 import type { Change, Pane, Pin } from "../protocol/v1.ts";
 import { guardWith } from "./layout.ts";
 import type { PcView } from "./pc.ts";
-import { paneOf, pcOf, pinsIn, tabsOf, todays, workspacesOf } from "./pcs.ts";
+import { ownOf, paneOf, pcOf, pinsIn, tabsOf, todays, workspacesOf } from "./pcs.ts";
 import { editShared } from "./shared-edit.ts";
 import { isOwn, isReached } from "./way.ts";
 import { t } from "./words.ts";
@@ -39,10 +39,10 @@ export function lockedBy(address: string, ...changes: readonly Change[]): Pane |
 }
 guardWith((address, wanted) => { const locked = lockedBy(address, wanted); return locked ? t.isLocked(locked.title) : null; });
 
-/** What to say of a lock on a PC whose Ovis does not go by it yet: there only a page that knows it keeps it. */
+/** What to say of a lock on another PC, which does not know it: the PC of the page keeps it, and names it with what it passes on. An older Ovis there does not hear that. */
 export function weakAt(pin: Pin): string | null {
   const on = pinsIn(pcs).find((one) => keyOf(one) === keyOf(pin))?.on;
-  return on && !isOwn(on.address) && pcOf(on)?.locks !== true ? t.lockOlder(on.name) : null;
+  return on && !isOwn(on.address) ? [t.lockHere(on.name, ownOf(pcs).name), pcOf(on)?.locks !== true && t.lockOlder(on.name)].filter(Boolean).join(" ") : null;
 }
 /** Locks a pinned agent for all devices, or lets go of it. Why that was not done, or null. */
 export async function lock(own: PcView, pin: Pin, on: boolean): Promise<string | null> {
