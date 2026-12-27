@@ -153,6 +153,15 @@ export const WAYS: Ways = {
     const model = sent("model");
     await page.getByRole("radio", { name: "Sonnet 5.6" }).click();
     equal(await model, "c1");
+    // another one comes while somebody chooses: that is not the one they chose for
+    await page.locator(".composer").getByText("Sonnet 5.6").click();
+    await see(page.getByRole("radio", { name: "Opus 5.6" }));
+    pc.another("pay", talk({ type: "text", text: "The third conversation" }));
+    pc.change("pay", { status: "idle", since: Date.now() });
+    await see(page.getByText("The third conversation"));
+    const meant = sent("model");
+    await page.getByRole("radio", { name: "Opus 5.6" }).click();
+    equal(await meant, "c1");
   } },
 
   "from an alert to an answer": { async walk({ page, pc, open }) {

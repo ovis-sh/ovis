@@ -85,8 +85,9 @@ const readers: Readonly<Record<string, Reader>> = {
   },
   async pi(pane, running, _kind, fresh) {
     const session = await piTranscriptPath(pane, undefined, { processInfo: foreground(pane, running), confirmExtensionSession: fresh, allowFresh: true });
-    if (session === null) return null;
-    return session ? "path" in session ? session.path : { begun: session.unwritten.path } : undefined;
+    if (session) return "path" in session ? session.path : { begun: session.unwritten.path };
+    // what herdr reports of it was looked into and does not hold. Without a report there was nothing to look into
+    return running.report?.agent === "pi" ? null : undefined;
   },
   async omp(pane, running) {
     const route = await ompPaneRoute(pane, foreground(pane, running));
@@ -114,7 +115,8 @@ const readers: Readonly<Record<string, Reader>> = {
     if (terminal?.startedAt == null) return;
     const home = await processHermesHome(only.pid, only.argv) ?? defaultHermesHome();
     const id = hermesBreadcrumbSession(home, terminal.id, folder, terminal.startedAt);
-    if (id && running.report?.value && running.report.value !== id) return null;
+    const report = running.report?.agent === "hermes" && running.report.kind === "id" ? running.report.value : null;
+    if (id && report && report !== id) return null;
     if (id) return `${hermesDbPath(home)}#${id}`;
     return;
   },

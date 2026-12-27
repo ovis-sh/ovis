@@ -58,6 +58,12 @@ linux("the live Claude session overrides a stale hook and follows the process ac
   } finally { child.kill(); await child.exited; rmSync(dir, { recursive: true, force: true }); }
 });
 
+it("takes a Pi of which nothing is told for one without a proof, and one whose report does not hold for a conflict", async () => {
+  const running = { folder: "/shop", processes: [], session: null }, report = { agent: "pi", source: "herdr:pi", kind: "path", value: "/nowhere/a.jsonl" };
+  const read = (more: object) => heldBy("pi", "p", { ...running, ...more }, "herdr", true);
+  expect([await read({}), await read({ report })]).toEqual([undefined, null]);
+});
+
 linux("an open rollout belongs to the foreground Codex, never to another viewer of its daemon", async () => {
   const dir = mkdtempSync(join(tmpdir(), "codex-foreground-")), sessions = join(dir, "sessions");
   mkdirSync(sessions);
