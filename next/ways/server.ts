@@ -1021,7 +1021,8 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       // as app.ovis.sh has it, for the way of a phone app
       if (/^\/s\/[^/]+\/~render$/.test(pathname)) return pcs().get("")!.pageHost();
       if (pathname === "/sw.js") return new Response(Bun.file(join(import.meta.dir, "..", "client", "sw.js")));
-      return pathname.startsWith("/api/") ? new Response(null, { status: 404 }) : await page();
+      // a browser asks for icons and the like by itself, which a PC has as files
+      return /^\/(?:api\/|icons\/|(?!index\.html$)[^/]+\.\w+$)/.test(pathname) ? new Response(null, { status: 404 }) : await page();
     },
     websocket: {
       open: (wire) => { if (isLook(wire)) wire.data.terminal.open(wire); else if (isBrowsing(wire)) wire.data.browser.open(wire); else void (wire.data as Telling).tell(wire); },
