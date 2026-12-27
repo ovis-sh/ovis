@@ -20,7 +20,8 @@ const newWheel = (): Wheel => ({ dx: 0, dy: 0, meant: undefined, sending: false,
 
 export interface BrowserControlView {
   state: ControlState | null;
-  input: (input: PersonInput) => void;
+  /** `seen`: the page or the window that they had before them as they did it (BrowserControlView.tsx). */
+  input: (input: PersonInput, seen: string) => void;
   handBack: () => void;
 }
 
@@ -60,11 +61,10 @@ export function useBrowserControl(panelId: string | null, requests: Requests = h
   // the page as a read made since reading last started answered it: input goes to no page that is not shown
   const shown = read !== null && read.panelId === reading ? read : null;
   const target = shown?.panelId ?? null, state = shown?.state ?? null;
-  const input = useCallback((given: PersonInput): void => {
+  const input = useCallback((given: PersonInput, seen: string): void => {
     if (target === null || state === null) return;
-    const panelId = target, { control, frame } = state, meant = control?.window === undefined ? undefined : control.target_id;
-    // nobody presses or writes on a window that has shown nothing yet
-    if (control?.window && !frame && given.kind !== "close-window") return;
+    // an Ovis that says nothing of windows takes no name of one
+    const panelId = target, meant = state.control?.window === undefined ? undefined : seen;
     if (given.kind !== "scroll") {
       void requests.input(panelId, given, meant).catch(() => undefined);
       return;

@@ -68,7 +68,7 @@ export function Browser({ pc, pane, ends }: BoxProps) {
   const sharpest = isRelayed(pc.address) ? SHARPEST_RELAYED : SHARPEST, mine = uses && page?.taken === true;
   const agent = pane.agent?.name, /** Its turn is over: it has the page still, and does nothing there. */ rests = pane.status === "idle" || pane.status === "done", /** Its pane is gone, and a person has it still. */ isLeft = !paneOf(pc, pane.id);
   /** What the page is; or what it was as it was drawn last, while that is all there is to see of it: another window has come in front since, or there is no connection, and it may have gone on. */
-  const is = drawn && (drawn.window !== page?.window || lost && drawn.url !== page?.url) ? drawn : page, url = sent ?? is?.url ?? "";
+  const is = drawn && (drawn.front !== page?.front || lost && drawn.url !== page?.url) ? drawn : page, url = sent ?? is?.url ?? "";
 
   /** Puts what is marked there into the clipboard, whose place the browser holds until it has come; with nothing marked it keeps what it has. */
   async function copies(): Promise<void> {
@@ -81,7 +81,7 @@ export function Browser({ pc, pane, ends }: BoxProps) {
   }
   // what is still held down comes up before the connection ends
   useLayoutEffect(() => drives(picture.current!, field.current!, {
-    say: (word) => { const { page, uses } = line.now(); return uses && page?.taken === true && line.say(word); },
+    say: (word) => { const { page, uses } = line.now(); return uses && page?.taken === true && line.say(word); }, seen: line.seen,
     ask: line.ask, leave: () => address.current!.focus(), copy: () => void copies(), tooLong: () => say("long"), scale: () => into(box.current!),
   }), [line]);
   useLayoutEffect(() => line.start(roomIn(box.current!, sharpest), (image) => {
@@ -141,7 +141,7 @@ export function Browser({ pc, pane, ends }: BoxProps) {
       {page && ([[ArrowLeft, t.pageBack, "back", page.back], [ArrowRight, t.pageForward, "forward", page.forward], [RotateCw, t.reload, "reload", true]] as const).map(([Icon, label, type, can]) => <button key={type} type="button" className={`${TOOL} disabled:pointer-events-none disabled:opacity-40`} aria-label={label} title={label} disabled={!mine || lost || !can} onClick={press(type, true)}>
         <Icon size={15} className={type === "reload" && page.loading ? "animate-spin" : ""} /></button>)}
       <Address url={url} goes={mine || page === null ? open : null} wrong={failed === "address"} changes={() => line.fails(null)} input={address} back={toPage} />
-      {mine && page.window && <button type="button" title={t.backToPage} disabled={lost} className={`${BUTTON} ${PLAIN}`} onClick={press({ type: "close_window", window: page.window }, true)}>{t.closeWindow}</button>}
+      {mine && page.window && <button type="button" title={t.backToPage} disabled={lost} className={`${BUTTON} ${PLAIN}`} onClick={press({ type: "close_window", window: page.front! }, true)}>{t.closeWindow}</button>}
     </div>}
     {uses && page && (isLeft ? <Whose says={t.terminalClosed}>{act(t.closePage, "close")}</Whose>
       : mine && page.driven ? <Whose asks sign={<Hand size={15} className="flex-none text-blocked" aria-hidden />} says={page.reason ? `“${page.reason}”` : t.youHave} more={t.cannotSee(agent ?? t.anAgent)}>{act(page.reason ? t.handDone : t.giveBack, "give", FIRST)}</Whose>

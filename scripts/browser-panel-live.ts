@@ -2,9 +2,9 @@
 // pages, and another one that shows the built client. An agent opens a page and works in it; the person sees it, takes
 // it over, writes Korean in it with an input method, copies and pastes, and gives it back. It hands the page to them with
 // a reason and waits, wherever they are and also once its turn is over, until they have done it: they also sign in there with
-// another site (sign-in-sites.ts), in the window that this opens, and end a word where they began it as another one comes. They
-// open a site themselves, and find a page again that they had when its terminal was closed. browser-page-live.ts has the line
-// between the two.
+// another site (sign-in-sites.ts), in the window that this opens, end a word where they began it as another one comes, and paste
+// a password over one that has closed as their connection was lost. They open a site themselves, and find a page again that they
+// had when its terminal was closed. browser-page-live.ts has the line between the two.
 // Then it times what they feel: from a key to the picture that shows it.
 //
 //   bun scripts/check.ts run --build bun scripts/browser-panel-live.ts
@@ -49,6 +49,8 @@ process.env["OVIS_BROWSER_NO_SANDBOX"] ||= "1";
 
 interface Heard { n: number; type: string; id: string; page: string; text?: string; at?: [number, number]; trusted?: boolean; room?: [number, number, number] }
 let heard: Heard[] = [];
+/** Until then the window of `/opens` stays open. */
+let ends = Promise.withResolvers<void>();
 const FORM = String.raw`<!doctype html><meta charset="utf-8"><title>지원서</title><style>
   body { margin: 0; font: 16px "Noto Sans KR", sans-serif; background: #f4f6fb; color: #1c2430; } body > * { position: absolute; left: 20px; box-sizing: border-box; margin: 0; }
   input, textarea { font: inherit; border: 1px solid #cfd5de; border-radius: 8px; padding: 0 12px; background: #fff; }
@@ -62,16 +64,23 @@ const FORM = String.raw`<!doctype html><meta charset="utf-8"><title>지원서</t
   for (const type of ["mousedown", "click"]) addEventListener(type, (e) => tell(type, e.target.id, { at: [Math.round(e.clientX), Math.round(e.clientY)], trusted: e.isTrusted, room: [innerWidth, innerHeight, devicePixelRatio] }));
   for (const type of ["compositionstart", "compositionupdate", "compositionend"]) addEventListener(type, (e) => tell(type, e.target.id, { text: e.data }));
   // one that opens a window while somebody writes in it, as that is allowed for a while after a press
-  if (location.pathname === "/opens") addEventListener("compositionupdate", (e) => { if (e.data === "하") open("/window", "window", "popup"); });
+  let one;
+  if (location.pathname === "/opens") addEventListener("compositionupdate", (e) => {
+    if (one || e.data !== "하") return;
+    one = open("/window", "window", "popup");
+    const looks = setInterval(() => { if (one.closed) { clearInterval(looks); tell("closed", ""); } }, 20);
+  });
+  if (location.pathname === "/window") fetch("/ends").then(() => close(), () => {});
   // each key turns the corner white or black
   addEventListener("keydown", () => { count.dataset.on ^= 1; count.style.background = count.dataset.on === "1" ? "#fff" : "#000"; tell("corner", "", { text: count.dataset.on }); });
   tell("here", "", { text: location.href, room: [innerWidth, innerHeight, devicePixelRatio] });
 </script>`;
 const site = Bun.serve({
-  hostname: "127.0.0.1", port: 0,
+  hostname: "127.0.0.1", port: 0, idleTimeout: 0,
   async fetch(request): Promise<Response> {
     const { pathname } = new URL(request.url);
     if (pathname === "/heard") { heard.push(await request.json() as Heard); return new Response(); }
+    if (pathname === "/ends") { await ends.promise; return new Response(); }
     return new Response(pathname === "/second" ? "<title>Second</title><p>second" : FORM, { headers: { "content-type": "text/html; charset=utf-8" } });
   },
 });
@@ -104,6 +113,38 @@ const name = (page: Page): Promise<{ dark: number; open: number }> => picture(pa
 });
 /** The picture has a dot of it for each dot of the screen, over all of its box. */
 const sharp = (page: Page): Promise<boolean> => picture(page).evaluate((canvas) => { const { width, height, clientWidth, clientHeight, parentElement } = canvas as HTMLCanvasElement; return clientWidth === parentElement!.clientWidth && clientHeight === parentElement!.clientHeight && width === Math.round(clientWidth * devicePixelRatio) && height === Math.round(clientHeight * devicePixelRatio); });
+
+/** What befalls the line that shows a page: it is `away`, the pictures that come are `held` and not read yet, and the PC is not told that one was seen while a window is in front (`unheard`). */
+interface Trouble { away: boolean; held?: ReturnType<typeof Promise.withResolvers<void>> | undefined; unheard: boolean; /** The connection on which something was said last. */ line?: WebSocket }
+async function troubles(page: Page): Promise<{ unheard(is: boolean): Promise<void>; away(is: boolean): Promise<void>; held(is: boolean): Promise<void>; cuts(): Promise<void> }> {
+  const now = await page.evaluateHandle((closes) => {
+    const Socket = WebSocket, send = Reflect.get(Socket.prototype, "send") as (this: WebSocket, said: unknown) => void, read = createImageBitmap;
+    const trouble: Trouble = { away: false, unheard: false }, isLine = (url: string | URL): boolean => String(url).includes("/browser?");
+    Socket.prototype.send = function (said) {
+      if (isLine(this.url)) {
+        if (trouble.unheard && typeof said === "string" && said.includes('"seen"') && [...document.querySelectorAll("button")].some(({ textContent }) => textContent === closes)) return;
+        trouble.line = this;
+      }
+      send.call(this, said);
+    };
+    Object.assign(globalThis, {
+      // the PC has no such line, and lets nobody in
+      WebSocket: class extends Socket { constructor(url: string | URL) { super(trouble.away && isLine(url) ? String(url).replace("/browser?", "/nowhere?") : url); } },
+      createImageBitmap: async (picture: Blob) => { await trouble.held?.promise; return read(picture); },
+    });
+    return trouble;
+  }, "창 닫기");
+  return {
+    unheard: (is) => now.evaluate((trouble, is) => { trouble.unheard = is; }, is),
+    away: (is) => now.evaluate((trouble, is) => { trouble.away = is; if (is) trouble.line!.close(); }, is),
+    held: (is) => now.evaluate((trouble, is) => { trouble.held?.resolve(); trouble.held = is ? Promise.withResolvers<void>() : undefined; }, is),
+    /** It is lost, and another one follows, on which the PC has heard that a picture was seen. */
+    async cuts() {
+      const before = await now.evaluateHandle((trouble) => { trouble.line!.close(); return trouble.line; });
+      await page.waitForFunction(([trouble, before]) => trouble.line !== before, [now, before] as const);
+    },
+  };
+}
 
 /** `ovis sdk follow` of a page, as an agent waits for it: what it says once it ends, and whether it has. */
 function follows(origin: string, panel: string): { ended(): boolean; says: Promise<string> } {
@@ -321,30 +362,63 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await button(page, "돌려주기").click();
     await button(page, "넘겨받기").waitFor();
   });
-  await check("a word that they are writing as a window comes ends whole in the page, and the next one is the window's", async () => {
-    const address = page.getByRole("textbox", { name: "주소", exact: true }), method = await context.newCDPSession(page);
-    const composes = (text: string) => method.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length }), names = (path: string): (string | undefined)[] => told("value").filter((one) => one.page === path).map(({ text }) => text);
+  const names = (path: string): (string | undefined)[] => told("value").filter((one) => one.page === path).map(({ text }) => text);
+  /** They see that page, by its picture and not by what the PC has said of it. */
+  const sees = (path: string): Promise<void> => until(`the picture of ${path}`, async () => (await page.getByRole("textbox", { name: "주소", exact: true }).inputValue()).endsWith(path) && await sharp(page));
+  /** They write in a page, which opens a window as they do. */
+  const writes = async () => {
+    const method = await context.newCDPSession(page), composes = (text: string) => method.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
     await driver.navigate(at("/opens"));
     await button(page, "넘겨받기").click();
     await page.getByText("내가 쓰고 있어요").waitFor();
-    await until("its picture", async () => (await address.inputValue()).endsWith("/opens") && await sharp(page));
+    await sees("/opens");
     heard = [];
     await page.mouse.click(...await on(page, 100, 60));
     await until("the press", () => last("click")?.id === "name");
+    return { composes, ends: (text: string) => method.send("Input.insertText", { text }) };
+  };
+  const line = await troubles(page);
+  await check("a word that they are writing as a window comes ends whole in the page, though they see the window by then and the connection was lost, and the next one is the window's", async () => {
+    const { composes, ends } = await writes();
     for (const text of ["ㅎ", "하"]) await composes(text);
-    await button(page, "창 닫기").waitFor();
+    await sees("/window");
+    await line.cuts();
     await composes("한");
-    await method.send("Input.insertText", { text: "한" });
-    await until("it is whole in the page", () => told("compositionend").length === 1);
+    await ends("한");
+    await until("it is whole", () => told("compositionend").length === 1);
     assert.deepEqual([names("/opens"), names("/window")], [["ㅎ", "하", "한", "한"], []]);
-    await until("the window's picture", async () => (await address.inputValue()).endsWith("/window") && await sharp(page));
     await page.mouse.click(...await on(page, 100, 60));
     await until("the press there", () => last("click")?.page === "/window");
     await composes("글");
-    await method.send("Input.insertText", { text: "글" });
+    await ends("글");
     await until("the next one is there", () => names("/window").at(-1) === "글" && told("compositionend").length === 2);
     assert.equal(names("/opens").length, 4);
     await button(page, "창 닫기").click();
+    await button(page, "돌려주기").click();
+    await button(page, "넘겨받기").waitFor();
+  });
+  await check("a password that they paste over the picture of a window goes nowhere once that has closed, though the PC heard of nothing that they saw", async () => {
+    const word = await writes(), pastes = async (text: string): Promise<void> => { await page.evaluate((text) => navigator.clipboard.writeText(text), text); await page.keyboard.press("Control+v"); };
+    await line.unheard(true);
+    for (const text of ["ㅎ", "하"]) await word.composes(text);
+    await sees("/window");
+    await word.ends("하");
+    await until("the word is whole", () => told("compositionend").length === 1);
+    // it closes while there is no connection, and once there is one, there is no picture yet of what is behind it
+    await line.away(true);
+    ends.resolve();
+    await until("the window has closed", () => told("closed").length === 1);
+    await line.unheard(false);
+    await line.held(true);
+    await line.away(false);
+    await until("they are told", async () => await windows() === 0);
+    await pastes("hunter2");
+    await line.held(false);
+    await sees("/opens");
+    await pastes("mine");
+    await until("what they paste now is there", () => names("/opens").at(-1)?.endsWith("mine") === true);
+    assert.deepEqual([names("/opens"), names("/window")], [["ㅎ", "하", "하", "하mine"], []]);
+    ends = Promise.withResolvers();
     await button(page, "돌려주기").click();
     await button(page, "넘겨받기").waitFor();
     await driver.navigate(at("/"));

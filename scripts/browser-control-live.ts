@@ -1,8 +1,8 @@
 // An agent drives a test page through the SDK on a stack of this run's own (a herdr-core and an Ovis host, the web
 // app in headless Chromium): the page runs in the host's agent browser, the app's panel shows it, the person
 // takes it over in the panel in the middle of the agent's scroll, which neither acts on it nor reads it from then on,
-// signs in in a window that the page opens (sign-in-sites.ts) and closes another one, and the control ends with the agent's
-// pane.
+// signs in in a window that the page opens (sign-in-sites.ts), closes another one, and writes a word as one more comes, which
+// is not to have it. The control ends with the agent's pane.
 // It also times the terminal's key echo with the panel shown, while the agent is idle and while it drives the page,
 // the two taking turns round by round.
 //
@@ -41,6 +41,10 @@ const PAGE = String.raw`<!doctype html><html><head><title>B2 test page</title><s
     document.getElementById("person").addEventListener("click", (e) => log("person", e.isTrusted));
     document.getElementById("form").addEventListener("submit", (e) => { e.preventDefault(); document.getElementById("sent").textContent = "sent: " + document.getElementById("name").value; log("submit", e.isTrusted); });
     addEventListener("wheel", (e) => log("wheel", e.isTrusted), { passive: true });
+    // one that opens a window soon after a press, and each of the two has the keys in its field
+    const field = document.getElementById("name");
+    if (location.pathname === "/opens") document.getElementById("person").addEventListener("click", () => { field.focus(); setTimeout(() => open("/window", "", "popup"), 500); }, { once: true });
+    if (location.pathname === "/window") field.focus();
   </script></body></html>`;
 
 interface Check { name: string; ok: boolean; detail?: string }
@@ -273,6 +277,32 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     assert.equal((await driver.read()).title, "Shop, and its window is closed");
     await driver.navigate(pageUrl);
     await sites.stop();
+  });
+
+  console.error("[b2] check: a word that the person writes as a window comes is not that window's");
+  await check("a word that the person writes as a window comes is not that window's", async () => {
+    const closes = page.getByRole("button", { name: "Close the window" }), method = await page.context().newCDPSession(page);
+    /** What the form has of what stands in front, as the agent sends it. */
+    const sends = async (): Promise<string> => { await driver.click("#name"); await driver.press("Enter"); return (await driver.read({ selector: "#sent" })).text.trim(); };
+    const typed = (what: string): Promise<unknown> => page.waitForResponse((response) => response.url().endsWith("/control/input") && response.request().postData()?.includes(what) === true);
+    await driver.navigate(new URL("/opens", pageUrl).href);
+    await personClicks();
+    await method.send("Input.imeSetComposition", { text: "하", selectionStart: 1, selectionEnd: 1 });
+    await closes.waitFor();
+    // its picture is another element than that of the page behind it, and is there to be seen once it is read
+    await page.waitForFunction(() => document.querySelector<HTMLImageElement>(".browser-control-page img")?.complete);
+    const word = typed("한");
+    await method.send("Input.insertText", { text: "한" });
+    await word;
+    // the next one is
+    const next = typed("b");
+    await page.keyboard.type("b");
+    await next;
+    await handBack();
+    assert.equal(await sends(), "sent: b");
+    await driver.closeWindow();
+    assert.equal(await sends(), "sent:");
+    await driver.navigate(pageUrl);
   });
 
   // key echo in the terminal beside the panel: the agent idle, and the agent driving the page, round by round

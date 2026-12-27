@@ -54,8 +54,8 @@
 import { browserPanelUrl } from "./browser-panel.ts";
 
 /**
- * `<panel>/control`: GET reads (`?after=<seq>` waits for a change; `?frame=0` leaves the image out), POST starts,
- * DELETE ends.
+ * `<panel>/control`: GET reads (`?after=<seq>` waits for a change; `?frame=0` leaves the image out; `?watches=1`, as an Ovis
+ * says that asks for a device of its own that only watches, answers what that may see), POST starts, DELETE ends.
  */
 export const CONTROL_SEGMENT = "control";
 /** `<panel>/control/act`: one agent action, with the key in KEY_HEADER. */
@@ -216,8 +216,9 @@ export type PersonInput =
   | { kind: "text"; text: string }
   | { kind: "close-window" };
 /**
- * POST `<panel>/control/input`. `target_id`: the control's, of the page or the window that they saw as they did it. It goes to
- * no other that has come in front since. An Ovis that says nothing of a `window` takes none.
+ * POST `<panel>/control/input`. `target_id`: the control's, of the page or the window whose picture they had before them as
+ * they did it, or as they began the word that an input method wrote. It goes to no other that has come in front since. Without
+ * it, as an older window sends it, it goes to whichever is in front. An Ovis that says nothing of a `window` takes none.
  */
 export interface ControlInputRequest { input: PersonInput; target_id?: string }
 
