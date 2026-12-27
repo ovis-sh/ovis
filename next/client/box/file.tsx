@@ -12,7 +12,7 @@ import { settings } from "../settings.ts";
 import { soon } from "../soon.ts";
 import { address, download, openAlone } from "../way.ts";
 import { t } from "./words.ts";
-import { addressOf, atFile, editOf, folderOf, madeNow, nameOf, pictureOf, placed, placeIn, save, shortOf, urlOf, wholePath } from "./files.ts";
+import { about, addressOf, atFile, editOf, folderOf, madeNow, lostBy, nameOf, pictureOf, placed, save, shortOf, urlOf, wholePath } from "./files.ts";
 import { FolderBox } from "./folder.tsx";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, ROW, Switch, TOOL } from "./frame.tsx";
 import { type Opened, read } from "./read.ts";
@@ -97,7 +97,7 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
 
   const given = { pc, pane, path, ends, again };
   // a file that is gone, or is none that can be read here any more, takes nothing from whoever writes in it: behind that stands what was read last. Without it nobody knows how its lines end, and it is not saved
-  if (edit && opened && opened.kind !== "text" && edit.text !== last.current?.text) return <Editor {...given} opened={last.current ?? { kind: "text", text: "", tag: edit.tag, ends: "\n", editable: false }} gone={none?.why ?? "failed"} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} />;
+  if (edit && opened && opened.kind !== "text" && edit.text !== last.current?.text) return <Editor {...given} opened={last.current ?? { kind: "text", text: "", size: 0, tag: edit.tag, ends: "\n", editable: false }} gone={none?.why ?? "failed"} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} />;
   if (opened?.kind === "folder") return <FolderBox key={opened.folder.path} pc={pc} pane={pane} ends={ends} folder={opened.folder} takes={opened.takes} reads={reads} again={again} />;
   // until it is known whether somebody has written over it, it can be read alone
   if (opened?.kind === "text" && edit === undefined && late) return <TextFile {...given} opened={{ ...opened, editable: false }} line={line} onEdit={() => {}} />;
@@ -106,7 +106,7 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
   const name = nameOf(path), Sign = path.endsWith("/") ? Folder : FileText, shown = opened && "tag" in opened && opened.kind !== "text" ? url({ v: opened.tag }) : null;
   const opening = !opened || opened.kind === "text" || meant !== undefined || (none?.files?.length && edit === undefined);
   const fetched = "act" in whole ? <button type="button" className="text-accent" onClick={whole.act}>{t.download}</button> : <a className="text-accent" href={whole.href} download>{t.download}</a>;
-  return <Frame icon={FileText} name={name} place={placeIn(pane, path)} said={said} {...ends} onPointerDown={opening ? press : undefined} tools={shown !== null && <Tools pane={pane} path={path} whole={whole} again={again} choices={opened?.kind === "other" || !openAlone ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone?.(shown) }]} />}>
+  return <Frame icon={FileText} name={name} {...about(pane, path, opened && "size" in opened ? opened.size : undefined)} said={said} {...ends} onPointerDown={opening ? press : undefined} tools={shown !== null && <Tools pane={pane} path={path} whole={whole} again={again} choices={opened?.kind === "other" || !openAlone ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone?.(shown) }]} />}>
     {opening ? <Note>{t.opening}</Note>
       : among.length > 0 ? <div className="min-h-0 flex-1 overflow-y-auto px-safe-2 py-3">
         <p className="px-2 pb-2 text-sm text-dim wrap-anywhere">{t.severalNamed(name, path.endsWith("/"))}</p>
@@ -140,7 +140,7 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
   // a link in it is from where the file stands
   const from = useCallback((named: string): string => addressOf(pc, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
   const picture = useCallback((named: string): string | null => pictureOf(pc.address, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
-  return <Frame icon={FileText} name={nameOf(path)} place={placeIn(pane, path)} said={said} {...ends} tools={<>
+  return <Frame icon={FileText} name={nameOf(path)} {...about(pane, path, opened.size)} said={said} {...ends} tools={<>
     {reads && <Switch label={nameOf(path)}>{[true, false].map((as) => <button key={String(as)} type="button" className={PART_OF_SWITCH} aria-pressed={read === as} onClick={() => setRead(as)}>{!as ? t.source : isPage ? t.page : t.reading}</button>)}</Switch>}
     {opened.editable && <button type="button" className={TOOL} aria-label={t.edit} title={t.edit} onClick={onEdit}><Pencil size={16} /></button>}
     <Tools pane={pane} path={path} whole={whole} again={() => { again(); setTries(tries + 1); }} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], ...opened.of ? [] : [{ icon: Copy, label: t.copyAll, act: () => void copyTold(opened.text, "text") }]]} />
@@ -170,7 +170,7 @@ function Editor({ opened, gone, edit, write, settle, setEdit, onSaved, ...given 
     setEdit(more);
     settle(now, more);
     setState(null);
-    onSaved({ ...opened, text, tag });
+    onSaved({ ...opened, text, tag, size: new TextEncoder().encode(text.replace(/\n/g, opened.ends)).length });
   };
   async function store(tag: string): Promise<void> {
     if (state === "saving") return;
@@ -185,12 +185,12 @@ function Editor({ opened, gone, edit, write, settle, setEdit, onSaved, ...given 
       if (now?.kind === "text" && now.text === text) return done(text, now.tag);
       if (now?.kind === "text") setTheirs(now);
       setState(now?.kind === "text" ? null : result);
-    } catch { setState({ why: "connection" }); }
+    } catch (error) { setState({ why: lostBy(pc, error) === "connection" ? "connection" : "" }); }
   }
   // what stands there may have changed without a word since
   const drop = (): void => { setEdit(null); settle(edit.text); again(); };
 
-  return <Frame icon={Pencil} name={nameOf(path)} place={placeIn(pane, path)} {...ends} tools={<>
+  return <Frame icon={Pencil} name={nameOf(path)} {...about(pane, path, opened.size)} {...ends} tools={<>
     <button type="button" className="h-8.5 flex-none rounded-md px-3 text-sm text-dim hover:bg-hover touch:h-11" onClick={() => { if (!changed || confirm(t.dropEdit)) drop(); }}>{t.cancel}</button>
     <button type="button" className="h-8.5 flex-none rounded-md bg-primary px-3 text-sm font-semibold text-on-primary disabled:opacity-50 touch:h-9" disabled={state === "saving" || !changed || (gone !== undefined && !opened.editable)} onClick={() => void store(edit.tag)}>{state === "saving" ? t.saving : t.save}</button>
   </>}>

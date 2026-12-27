@@ -42,7 +42,7 @@ it("lets nobody edit a text whose lines end in more than one way, as saving it w
     asked.mockResolvedValueOnce(new Response(text, { headers: { "content-type": "text/plain; charset=utf-8", etag: '"1"', allow: "GET, PUT" } }));
     return read("", "p", "a.txt");
   };
-  expect(await opened("\ufeffone\r\ntwo\r\n")).toEqual({ kind: "text", text: "\ufeffone\ntwo\n", tag: '"1"', ends: "\r\n", editable: true });
+  expect(await opened("\ufeffone\r\ntwo\r\n")).toEqual({ kind: "text", text: "\ufeffone\ntwo\n", tag: '"1"', size: 13, ends: "\r\n", editable: true });
   expect(await opened("one\r\ntwo\n")).toMatchObject({ editable: false });
   expect(await opened("one\rtwo")).toMatchObject({ editable: false });
 });
@@ -54,7 +54,7 @@ describe("a long text", () => {
   it("is asked for by its beginning, which ends with a whole line and says how much it is of", async () => {
     refused();
     answers("one\ntwo\nthr", { "content-range": `bytes 0-10/${3 * MOST}` }, 206);
-    expect(await read("", "p", "a.log")).toEqual({ kind: "text", text: "one\ntwo\n", tag: '"1"', ends: "\n", editable: false, of: [8, 3 * MOST] });
+    expect(await read("", "p", "a.log")).toEqual({ kind: "text", text: "one\ntwo\n", tag: '"1"', size: 3 * MOST, ends: "\n", editable: false, of: [8, 3 * MOST] });
     expect(asked.mock.calls.map(([, init]) => (init!.headers as Record<string, string>)["range"])).toEqual([undefined, `bytes=0-${MOST - 1}`]);
   });
 
