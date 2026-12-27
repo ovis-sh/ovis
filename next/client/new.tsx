@@ -2,6 +2,7 @@ import { ArrowUp, Check, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, F
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type Agents, type Change, type Conversations, type Folder, LaunchModel, type Models, type Pane, type Start, type Workspace } from "../protocol/v1.ts";
 import { AgentChoice } from "./agent-choice.tsx";
+import { end, forget, giveBack, hear, isOut, ofForm, opens, subject, take, type Taken, throwAway, turnTo, waits, wordsOf, write, type Written, writtenIn } from "./attempts.ts";
 import { make, nameOf } from "./box/files.ts";
 import { read } from "./box/read.ts";
 import { MOST } from "./chat/comments.ts";
@@ -9,7 +10,7 @@ import { timeOf } from "./chat/foot.tsx";
 import { t as chat } from "./chat/words.ts";
 import { ROW } from "./box/frame.tsx";
 import { t as files } from "./box/words.ts";
-import { AddressFields, calledBy, gitWords, holdsSecret, isAddress, toBegin, useAddress, wordsFor } from "./git-address.tsx";
+import { AddressFields, calledBy, gitWords, holdsSecret, toBegin, useAddress, wordsFor } from "./git-address.tsx";
 import { closeOver, go } from "./go.ts";
 import { assign, goneIn, groupIn, keepGroup } from "./group-edit.ts";
 import { groupsNow, machineOf } from "./groups.ts";
@@ -54,65 +55,6 @@ const WORDS = {
     may: { on: "묻지 않고 실행", acceptEdits: "편집 자동 허용", auto: "자동", plan: "계획", dontAsk: "묻지 않기", bypassPermissions: "권한 확인 건너뛰기", readOnly: "읽기 전용", fullAccess: "전체 권한" } },
 }[language];
 type Earlier = Conversations["conversations"][number];
-/** What somebody writes in the form of a workspace, or of new work, and has not begun: it stays in this tab, for whoever looks something up in between. */
-interface Written { folder?: string | undefined; /** The address it begins at, where that is no folder. */ git?: string | undefined; name?: string; first?: string; /** What the agent may do and what it runs at, where that was chosen here: a draft begins as it was, or not at all. */ may?: { agent: string; permission: string } | undefined; how?: { agent: string; model?: string; effort?: string } | undefined; group?: { name: string | null } | undefined; /** Who was to do it, where it was begun and came back. */ agent?: string | undefined }
-/** Something that was begun in a form. Its end changes this record and nothing else: the form is about other work by then. */
-interface Attempt { form: string; /** The address or the folder it is about, as `subject` says it. */ of: string; /** It goes on; it is there, and only its message is on its way; nobody answered for it; or it did not come to be, or was only written. */ state: "goes" | "there" | "unsure" | "refused"; /** What is to be given back; null where that was thrown away, or stands in the form again. */ wrote: Written | null; /** Only who chooses its address again gets it back or hears of it: whoever began other work since was told. */ told?: boolean }
-const WRITTEN = "ovis:next-new-work";
-const stored = ((): { forms?: [string, Written][]; attempts?: [string, Attempt][] } => { try { return JSON.parse(sessionStorage.getItem(WRITTEN) ?? "{}"); } catch { return {}; } })();
-const written = new Map(stored.forms), attempts = new Map(stored.attempts);
-/** What work is about: the address it begins at, or else its folder; empty for the usual one. */
-const subject = (one: Written | null | undefined): string => one?.git ? `git:${one.git}` : one?.folder ?? "";
-/** What two wrote for the same work: none of the words is lost, and else the newer goes. */
-const joined = (was: Written | null, since: Written | null | undefined): Written => ({ ...was, ...since, first: [...new Set([was?.first, since?.first])].filter(Boolean).join("\n\n") });
-/** What an agent may do and what it runs at. */
-const runsOf = (was: Written): Written => ({ ...was.may && { may: was.may }, ...was.how && { how: was.how }, ...was.agent && { agent: was.agent } });
-/** A first message goes with those of its agent. */
-const wordsOf = (was: Written): Written => was.first?.trim() ? { first: was.first, ...runsOf(was) } : {};
-/** Without the name where nobody knows whether the start came through: it would leak into the next work. */
-const nameless = (was: Written | null): Written | null => was && { ...was.folder && { folder: was.folder }, ...was.git && { git: was.git }, ...wordsOf(was), ...runsOf(was) };
-/** An address may hold a secret, so none is written down: it stays as long as this page. */
-const withoutAddress = (one: Written): Written => ({ ...one, git: undefined, folder: one.folder && isAddress(one.folder) ? undefined : one.folder });
-const listeners = new Set<() => void>(), hear = (tell: () => void): () => void => { listeners.add(tell); return () => { listeners.delete(tell); }; };
-function save(): void {
-  // a phone may throw the page away before the PC answers: then nobody knows what came of it
-  const kept = [...attempts].filter(([, { told, state }]) => !told || state === "goes").map(([id, one]) => [id, { ...one, told: false, of: /^git:/.test(one.of) || isAddress(one.of) ? "" : one.of, state: one.state === "there" ? "goes" : one.state, wrote: one.wrote && withoutAddress(one.state === "refused" ? one.wrote : nameless(one.wrote)!) }]);
-  try { sessionStorage.setItem(WRITTEN, JSON.stringify({ forms: [...written].map(([form, one]) => [form, withoutAddress(one)]), attempts: kept })); } catch { /* until the page is closed */ }
-}
-const changed = (): void => { save(); for (const tell of listeners) tell(); };
-function write(form: string, now: Written | null): void {
-  const all = Object.entries({ ...now && written.get(form), ...now }).filter(([, value]) => value);
-  if (all.length > 0) written.set(form, Object.fromEntries(all)); else written.delete(form);
-  changed();
-}
-for (const one of attempts.values()) if (one.state === "goes") one.state = "unsure";
-save();
-const ofForm = (form: string): Attempt[] => [...attempts.values()].filter((one) => one.form === form);
-/** Whether nobody knows what came of it. */
-const isOut = ({ state }: Attempt): boolean => state === "goes" || state === "unsure";
-const hasBack = ({ state, wrote }: Attempt): boolean => wrote !== null && (state === "unsure" || state === "refused");
-/** Takes out of the attempts at one address what they have to give back; null for nothing. */
-function giveBack(form: string, of: string): Written | null {
-  let back: Written | null = null;
-  for (const [id, one] of attempts) {
-    if (one.form !== form || one.of !== of || !hasBack(one)) continue;
-    back = joined(back, one.wrote);
-    one.wrote = null;
-    if (one.state === "refused") attempts.delete(id);
-  }
-  return back;
-}
-/** What stands in a form that is opened: what was written there, with what came back for the same work. One that is empty takes the last that came back. */
-function opens(form: string): void {
-  const now = written.get(form), of = now ? subject(now) : ofForm(form).findLast((one) => !one.told && hasBack(one))?.of, back = of === undefined ? null : giveBack(form, of);
-  if (back) written.set(form, joined(back, now));
-  save();
-}
-/** Also what is on its way with the same work: it does not come back when the PC refuses that. */
-function throwAway(form: string): void {
-  for (const one of ofForm(form)) if (one.of === subject(written.get(form))) one.wrote = null;
-  write(form, null);
-}
 /** By what the address names, the PC and the kind of work that somebody chose in the form: they stay as long as what was written there. */
 const CHOSEN = "ovis:next-new-pc";
 const chosenAt = new Map<string, { pc: string | null; tree: Making }>((() => { try { return JSON.parse(sessionStorage.getItem(CHOSEN) ?? "[]"); } catch { return []; } })());
@@ -120,19 +62,11 @@ function keepChosen(place: string, now: { pc: string | null; tree: Making } | nu
   if (now) chosenAt.set(place, now); else chosenAt.delete(place);
   try { sessionStorage.setItem(CHOSEN, JSON.stringify([...chosenAt])); } catch { /* until the page is closed */ }
 }
-const waits = (form: string): boolean => written.has(form) || ofForm(form).some(({ told, state }) => !told && state !== "there");
 /** Of no use where nothing waits on that PC. */
 const chosenOf = (place: string): { pc: string | null; tree: Making } | undefined => { const now = chosenAt.get(place), form = `${now?.pc ?? ""}||`; return now && (waits(form) || draftOf(form)) ? now : undefined; };
-/** Has new work on that PC begin at an address the next time it is opened, as if somebody had written it there. What was written for that address comes back, and else what stands in the form stays; its own address keeps it too. */
+/** Has new work on that PC begin at an address the next time it is opened, as if somebody had written it there. */
 export function beginNextAt(pc: PcView, git: string): void {
-  const form = `${pc.address}||`, was = written.get(form), of = subject(was);
-  if (was && of !== subject({ git })) {
-    const own = ofForm(form).find((one) => one.of === of && one.state === "unsure");
-    if (own) own.wrote = was; else attempts.set(uuid(), { form, of, state: "refused", wrote: was, told: true });
-    const back = giveBack(form, subject({ git }));
-    if (back) written.set(form, back);
-  }
-  write(form, { git, folder: undefined });
+  turnTo(`${pc.address}||`, git);
   keepChosen(`${pc.address}|`, { pc: pc.address, tree: null });
 }
 /** The PCs that were asked for their agents since this page was loaded, or since somebody went to add one. */
@@ -212,32 +146,32 @@ const PAIR = "grid grid-cols-2 gap-3 *:only:col-span-full sheet:grid-cols-1";
 
 function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, outbox, open, setBusy, children }: Around & { /** What the address names. */ place: string; outbox: Outbox; tree: Making; setTree: (tree: Making) => void; pcs: readonly PcView[]; pc: PcView; own: PcView; workspace: Workspace | undefined; /** Somebody came for a conversation there was before. */ earlier: boolean; children: ReactNode }) {
   const known = recent(pc);
-  const /* herdr gives the number of a workspace again */ begun = `${pc.address}|${workspace?.id ?? ""}|${workspace?.name ?? ""}`, usual = workspace ? workFolder(pc, workspace) : known[0] ?? "~", [folder, pickFolder] = useState(() => (opens(begun), workspace?.folder === undefined && written.get(begun)?.folder) || usual), [browsing, setBrowsing] = useState(false), [every, showEvery] = useState(false), [pressed, setPressed] = useState(false), [meant, setMeant] = useState<string | null>(null);
+  const /* herdr gives the number of a workspace again */ begun = `${pc.address}|${workspace?.id ?? ""}|${workspace?.name ?? ""}`, usual = workspace ? workFolder(pc, workspace) : known[0] ?? "~", [folder, pickFolder] = useState(() => (opens(begun), workspace?.folder === undefined && writtenIn(begun)?.folder) || usual), [browsing, setBrowsing] = useState(false), [every, showEvery] = useState(false), [pressed, setPressed] = useState(false), [meant, setMeant] = useState<string | null>(null);
   /** Begins at an address and not in a folder; null for a folder. */
-  const [git, setGit] = useState(() => workspace ? null : written.get(begun)?.git ?? null), [refused, refuse] = useState(false), at = useAddress(pc, git), inFolder = git === null ? folder : "";
+  const [git, setGit] = useState(() => workspace ? null : writtenIn(begun)?.git ?? null), [refused, refuse] = useState(false), at = useAddress(pc, git), inFolder = git === null ? folder : "";
   const [anew] = useState(() => !askedSince.has(pc.address));
   useEffect(() => { askedSince.add(pc.address); }, []);
   // work begun now would begin beside the folder somebody just gives a name
   const [naming, setNaming] = useState<Naming>(null), making = useRef<AbortController>(null);
   /** Whoever goes elsewhere meanwhile, or thinks better of it, is not led into it. */
   const unname = (then: (naming: Naming) => Naming): void => { making.current?.abort(); setNaming(then); };
-  const { agents = null } = useAnswer<Agents>(pc, anew ? "/v1/agents?fresh=1" : "/v1/agents") ?? {}, [planned, setPlanned] = useState(() => draftOf(begun) ?? newTree()), [picked, pickAgent] = useState(() => written.get(begun)?.agent ?? planned.agent ?? recall(AGENT) ?? recall(AGENT_BEFORE) ?? "");
-  const [name, setName] = useState(() => written.get(begun)?.name ?? ""), [may, setMay] = useState(() => written.get(begun)?.may ?? null);
-  const [first, setFirst] = useState(() => written.get(begun)?.first ?? ""), [how, setHow] = useState<NonNullable<Written["how"]>>(() => written.get(begun)?.how ?? { agent: "" });
+  const { agents = null } = useAnswer<Agents>(pc, anew ? "/v1/agents?fresh=1" : "/v1/agents") ?? {}, [planned, setPlanned] = useState(() => draftOf(begun) ?? newTree()), [picked, pickAgent] = useState(() => writtenIn(begun)?.agent ?? planned.agent ?? recall(AGENT) ?? recall(AGENT_BEFORE) ?? "");
+  const [name, setName] = useState(() => writtenIn(begun)?.name ?? ""), [may, setMay] = useState(() => writtenIn(begun)?.may ?? null);
+  const [first, setFirst] = useState(() => writtenIn(begun)?.first ?? ""), [how, setHow] = useState<NonNullable<Written["how"]>>(() => writtenIn(begun)?.how ?? { agent: "" });
   // the one that was started last may not be on this PC, and then it is a plain terminal, as in today's Ovis; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
   const [state, setState] = useState<{ sending?: true; /** What is done just now, where that takes several. */ step?: string; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>({});
   /** What was begun here before may have been: whoever begins now is told so first, also in a form that was opened anew. */
-  const unsure = useSyncExternalStore(hear, () => ofForm(begun).some((one) => isOut(one) && one.of === subject(written.get(begun)))), before = useSyncExternalStore(hear, () => ofForm(begun).some((one) => isOut(one) && !one.told));
+  const unsure = useSyncExternalStore(hear, () => ofForm(begun).some((one) => isOut(one) && one.of === subject(writtenIn(begun)))), before = useSyncExternalStore(hear, () => ofForm(begun).some((one) => isOut(one) && !one.told));
   /** Somebody waits in it for the answer, and so writes nothing else there. */
   const waiting = useRef(false);
   useLayoutEffect(() => { waiting.current = open; return () => { waiting.current = false; }; }, [open]);
   const { pane: made = null, failed } = state, starting = state.sending || (made !== null && isOn(pc)), stands = made !== null && paneOf(pc, made) !== undefined;
   useSyncExternalStore(subscribeSettings, settingsVersion);
   // that of the last work in this folder, until somebody chose here
-  const groups = groupsNow(), [grouped, setGrouped] = useState(() => written.get(begun)?.group?.name), group = !groups ? null : grouped === undefined ? groupIn(pc.address, inFolder, groups.names) : groups.names.find((name) => name === grouped) ?? null;
-  const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, (one: string) => { pickFolder(one); write(begun, { folder: one === usual ? undefined : one }); setPressed(false); setMeant(null); }), setPicked = choose<string | null>(agent, (agent) => { pickAgent(agent ?? ""); if (written.get(begun)?.agent) write(begun, { agent: undefined }); plan({ ...planned, agent: agent ?? undefined }); });
+  const groups = groupsNow(), [grouped, setGrouped] = useState(() => writtenIn(begun)?.group?.name), group = !groups ? null : grouped === undefined ? groupIn(pc.address, inFolder, groups.names) : groups.names.find((name) => name === grouped) ?? null;
+  const live = pc.connection === "live", choose = <T,>(before: T, pick: (value: T) => void) => (value: T): void => { pick(value); if (value !== before) setState({}); }, setFolder = choose(folder, (one: string) => { pickFolder(one); write(begun, { folder: one === usual ? undefined : one }); returns(); setPressed(false); setMeant(null); }), setPicked = choose<string | null>(agent, (agent) => { pickAgent(agent ?? ""); if (writtenIn(begun)?.agent) write(begun, { agent: undefined }); plan({ ...planned, agent: agent ?? undefined }); });
   /** What an agent is started with: as in the settings, but for what was chosen here, and only what this PC knows of it. */
   const kept = startsWith(agent ?? "", pcOf(own)?.settings, pcOf(pc)?.settings), one = agents?.find(({ id }) => id === agent);
   const permits = (id: string | null, permission: string): Pick<Start, "permission"> => agents?.find((one) => one.id === id)?.permissions?.includes(permission) ? { permission } : {};
@@ -281,15 +215,6 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
   useEffect(showEnd, [folder, tree]);
   // terminals that are in no workspace have no folder in common, but a worktree has its own
   const asks = git === null && workspace?.folder === undefined && !(workspace && tree), unmade = asks && naming !== null && naming.name.trim() !== "";
-  /** Takes what stands in the form out of it for what begins now. */
-  const takes = () => {
-    const stood = written.get(begun), wrote = stood ? { ...stood, ...agent && { agent } } : null, of = subject(stood), id = uuid(), before = [...attempts].filter(([, one]) => one.form === begun && isOut(one)), again = before.filter(([, one]) => one.of === of).map(([id]) => id);
-    for (const [, one] of before) if (one.of !== of) one.told = true;
-    const own: Attempt = { form: begun, of, state: "goes", wrote };
-    attempts.set(id, own);
-    write(begun, null);
-    return { id, own, again, drafted: draftOf(begun) };
-  };
   const start = async (asked: Change): Promise<void> => {
     // the same again is another start: its first message is another one, or nobody would hear that it went
     const change: Change = asked === maybe && "start" in asked && asked.start?.first ? { ...asked, start: { ...asked.start, first: { ...asked.start.first, request: uuid() } } } : asked;
@@ -303,19 +228,17 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
     const open = talks.conversations.find((one) => one.pane !== null && keyOf(one) === wanted);
     // what may have begun is no draft any more, for whoever comes back meanwhile either
     if (open) {
-      const wrote = written.get(begun);
+      const wrote = writtenIn(begun);
       write(begun, null);
       if (wrote?.first?.trim()) write(begun, wordsOf(wrote));
       return setState({ pane: open.pane! });
     }
-    await sends(takes(), change, again);
+    await sends(take(begun, agent), draftOf(begun), change, again);
   };
   /** Asks the PC for what was taken, unless it failed before that, and writes down what came of it. */
-  const sends = async ({ id, own: mine, again: earlier, drafted }: ReturnType<typeof takes>, wanted: Change | { failed: string }, again: { maybe?: Change } = {}): Promise<void> => {
+  const sends = async (taken: Taken, drafted: Tree | undefined, wanted: Change | { failed: string }, again: { maybe?: Change } = {}): Promise<void> => {
     const gone = groups ? goneIn(pcs) : [], outcome: Awaited<ReturnType<typeof ask>> = "failed" in wanted ? wanted : await ask(pc.address, wanted), change = wanted as Change;
     if ("pane" in outcome) {
-      // who began it again was told of those before. A refusal says nothing of them, and they may stand all the same
-      for (const id of earlier) if (attempts.get(id)?.state === "unsure") attempts.delete(id);
       if ((asks || git !== null) && "folder" in change && change.folder) rememberFolder(pc, change.folder);
       if (outcome.pane && groups && change.do !== "open_worktree") {
         keepGroup(pc.address, "folder" in change && change.folder || inFolder, group);
@@ -323,19 +246,13 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
         void assign(gone, own, pc, { id: outcome.pane }, group);
       }
       // it was started with that: this is where one sees it, until it is in the record, and gets it back where that could not be
-      const told = "start" in change ? change.start?.first : undefined, words = !told && mine.wrote ? wordsOf(mine.wrote) : {};
+      const told = "start" in change ? change.start?.first : undefined;
       // words that nobody was told come back
-      if (words.first) Object.assign(mine, { state: "refused", wrote: words } satisfies Partial<Attempt>);
-      else if (outcome.pane && told) {
-        mine.state = "there";
-        void outbox.send(pc.address, outcome.pane, { kind: "message", text: told.text, files: [], conversation: null, after: null, begun: true }, told.request).finally(() => { attempts.delete(id); changed(); });
-      } else attempts.delete(id);
+      end(taken, !told ? "untold" : outcome.pane ? "there" : "told");
+      if (told && outcome.pane) void outbox.send(pc.address, outcome.pane, { kind: "message", text: told.text, files: [], conversation: null, after: null, begun: true }, told.request).finally(() => forget(taken));
       if (!waits(begun)) keepChosen(place, null);
-    } else if ("unsure" in outcome) Object.assign(mine, { state: "unsure", wrote: nameless(mine.wrote) } satisfies Partial<Attempt>);
-    else if (mine.wrote) Object.assign(mine, { state: "refused", told: false } satisfies Partial<Attempt>);
-    else attempts.delete(id);
-    if (waiting.current) write(begun, giveBack(begun, mine.of));
-    else changed();
+    } else end(taken, "unsure" in outcome ? "unsure" : "refused");
+    if (waiting.current) write(begun, giveBack(begun, taken.own.of));
     // but for what was written since, by somebody who came back meanwhile
     const kept = "pane" in outcome && draftOf(begun);
     if (kept && change.do === "new_worktree" && git === null) { if (kept.branch.trim() === change.branch) keepDraft(begun, null); } else if (kept && kept === drafted) keepDraft(begun, { ...kept, agent: undefined });
@@ -346,13 +263,15 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
   /** What is at the address may have to be cloned before anything can begin there. */
   const beginAt = async (chosen: Start | undefined): Promise<void> => {
     setState({ sending: true });
-    const taken = takes(), to = await toBegin(pc, git!, at, (step) => setState({ sending: true, step }));
+    const taken = take(begun, agent), drafted = draftOf(begun), to = await toBegin(pc, git!, at, (step) => setState({ sending: true, step }));
     if (isOwn(pc.address)) used("github_start");
     // some of it may be done by now
     if ("failed" in to) at.again();
-    await sends(taken, "failed" in to ? to : { ...to, ...name.trim() && { name: name.trim() }, ...chosen && { start: chosen } });
+    await sends(taken, drafted, "failed" in to ? to : { ...to, ...name.trim() && { name: name.trim() }, ...chosen && { start: chosen } });
   };
-  const beginsAt = (typed: string | null): void => { const secret = typed !== null && holdsSecret(typed), address = secret ? "" : typed; refuse(secret); setGit(address); write(begun, { git: address || undefined }); const back = address && (first === "" || first === filled.current) ? giveBack(begun, subject({ git: address })) : null; if (back) { write(begun, back); if (back.name) setName(back.name); if (back.first) setFirst(back.first); if (back.may) setMay(back.may); if (back.how) setHow(back.how); if (back.agent) pickAgent(back.agent); } setBrowsing(false); unname(() => null); setState({}); };
+  /** Whoever comes to an address or a folder that something was written for, and has written nothing else, has that back. */
+  const returns = (): void => { const back = first === "" || first === filled.current ? giveBack(begun, subject(writtenIn(begun))) : null; if (!back) return; write(begun, back); if (back.name) setName(back.name); if (back.first) setFirst(back.first); if (back.may) setMay(back.may); if (back.how) setHow(back.how); if (back.agent) pickAgent(back.agent); };
+  const beginsAt = (typed: string | null): void => { const secret = typed !== null && holdsSecret(typed), address = secret ? "" : typed; refuse(secret); setGit(address); write(begun, { git: address || undefined }); returns(); setBrowsing(false); unname(() => null); setState({}); };
   // it says what the work is about until somebody writes something else, and is no draft
   const filled = useRef(""), about = git === null ? "" : wordsFor(at);
   useEffect(() => {

@@ -201,9 +201,9 @@ async function clonesBeside(other: "pull" | "folder", all: readonly ("begins" | 
     const cloned = pc.cloned.length, at = pc.layouts.length;
     await popup.getByRole("button", { name: "Clone & start", exact: true }).click();
     await until(() => pc.cloned.length > cloned);
-    // its words outlast the page, its address does not
+    // its address does not outlast the page, only that something was begun
     const stored = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
-    ok(stored.includes("About 1") && !stored.includes("me/shop"), stored);
+    ok(stored.includes('"goes"') && !/About 1|me\/shop/.test(stored), stored);
     await page.goBack();
     await gone(popup);
     /** Opens the other work, of a pull request or in a folder. */
