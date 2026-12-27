@@ -119,50 +119,54 @@ async function linesAmong(bytes: Buffer, start: number, at: number): Promise<Lin
   }
   return lines;
 }
-/** The whole lines that begin between two bytes. */
-async function linesIn(file: FileHandle, from: number, to: number): Promise<Line[]> {
+/** The bytes between two places, and the whole lines that begin there. */
+async function partOf(file: FileHandle, from: number, to: number): Promise<{ bytes: Buffer; lines: Line[] }> {
   const start = Math.max(0, from - 1), bytes = await bytesIn(file, start, to), at = from === 0 ? 0 : bytes.indexOf(10) + 1;
-  return from > 0 && at === 0 ? [] : await linesAmong(bytes, start, at);
+  return { bytes: bytes.subarray(from - start), lines: from > 0 && at === 0 ? [] : await linesAmong(bytes, start, at) };
 }
+const linesIn = async (file: FileHandle, from: number, to: number): Promise<Line[]> => (await partOf(file, from, to)).lines;
 
 type Take = (line: Line) => Line;
-/** The lines at the end of a record that begin at the byte `from` or later, each as it was `taken`, and the `last` bytes before their `end`. `wide`: as far back as somebody asked for since older ones were let go, and `was`: before that. */
-interface Near { taken: Take; from: number; end: number; lines: Line[]; last: Buffer; was: number; wide: number }
+/** The lines at the end of a record that begin at the byte `from` or later, each as it was `taken`, and by what all bytes from there to their `end` are known again. `wide`: as far back as somebody asked for since older ones were let go, and `was`: before that. */
+interface Near { taken: Take; from: number; end: number; lines: Line[]; print: bigint; was: number; wide: number }
 /** By record, what was read of its end: whoever asks meanwhile waits. `bytes`: how much of the record that is, once it is read. */
 const nears = new Map<string, { near: Promise<Near>; bytes: number }>();
-/** So much of all records together is kept. */
-const KEPT = LONG;
-/** By so many bytes a record is known again: where it was cut or written anew, others stand there. */
-const KNOWN = 1024;
-/** The same lines and what came after them; null where they do not reach back far enough, or stand in the file no more. */
+/** So much of all records together is kept, and each counts for so much at least. */
+const KEPT = LONG, LEAST = 16 * 1024;
+const printOf = (bytes: Buffer): bigint => BigInt(Bun.hash.xxHash3(bytes));
+/**
+ * The same lines and what came after them; null where they do not reach back far enough, or stand in the file no more. Every
+ * byte of them is looked at for that: somebody may have taken a word out in their midst, and no time of a file tells that from
+ * a line that was added. It is parsing them that takes long.
+ */
 async function further(known: Near, file: FileHandle, from: number, size: number): Promise<Near | null> {
-  if (known.lines.length === 0 || known.from > from || known.end > size) return null;
-  const start = known.end - known.last.length, bytes = await bytesIn(file, start, size);
-  if (!bytes.subarray(0, known.last.length).equals(known.last)) return null;
-  const more = (await linesAmong(bytes, start, known.last.length)).map(known.taken);
-  const lines = more.length > 0 ? [...known.lines, ...more] : known.lines, end = lines.at(-1)!.end, last = Buffer.from(bytes.subarray(Math.max(0, end - start - KNOWN), end - start));
-  const wide = Math.max(known.wide, size - from), most = Math.max(known.was, wide), now = { ...known, end, lines, last, wide };
-  return size - known.from <= 2 * most ? now : { ...now, from: size - most, lines: lines.filter(({ at }) => at >= size - most), was: wide, wide: 0 };
+  if (known.lines.length === 0 || known.from > from) return null;
+  const bytes = await bytesIn(file, known.from, size), old = known.end - known.from;
+  if (printOf(bytes.subarray(0, old)) !== known.print) return null;
+  const more = (await linesAmong(bytes, known.from, old)).map(known.taken), lines = more.length > 0 ? [...known.lines, ...more] : known.lines, end = lines.at(-1)!.end;
+  const wide = Math.max(known.wide, size - from), most = Math.max(known.was, wide), isLong = size - known.from > 2 * most, begin = isLong ? size - most : known.from;
+  const print = isLong || more.length > 0 ? printOf(bytes.subarray(begin - known.from, end - known.from)) : known.print;
+  return { ...known, from: begin, end, print, ...isLong ? { lines: lines.filter(({ at }) => at >= begin), was: wide, wide: 0 } : { lines, wide } };
 }
 /**
- * The lines from a byte to the end of a record. Several look there each second, for the list, the alerts and every page, so
- * they are kept, and only what the record got since is read.
+ * The lines from a byte to the end of a record, and those before that are kept. Several look there each second, for the list,
+ * the alerts and every page, so what they tell is kept, and only what the record got since is parsed.
  */
-async function newest(record: string, file: FileHandle, from: number, size: number, taken: Take): Promise<Line[]> {
-  const before = nears.get(record)?.near, own = { bytes: 0, near: (async (): Promise<Near> => {
+async function newest(record: string, file: FileHandle, from: number, size: number, taken: Take): Promise<Near> {
+  const before = nears.get(record)?.near, own = { bytes: LEAST, near: (async (): Promise<Near> => {
     const known = await before?.catch(() => undefined), now = known?.taken === taken ? await further(known, file, from, size) : null;
     if (now) return now;
-    const lines = (await linesIn(file, from, size)).map(taken), end = lines.at(-1)?.end ?? from;
-    return { taken, from, end, lines, last: await bytesIn(file, Math.max(0, end - KNOWN), end), was: 0, wide: size - from };
+    const { bytes, lines } = await partOf(file, from, size), end = lines.at(-1)?.end ?? from;
+    return { taken, from, end, lines: lines.map(taken), print: printOf(bytes.subarray(0, end - from)), was: 0, wide: size - from };
   })() };
   // the one asked for last stands last
   nears.delete(record);
   nears.set(record, own);
   const near = await own.near;
-  own.bytes = near.end - near.from;
+  own.bytes = Math.max(LEAST, near.end - near.from);
   let all = 0;
   for (const [other, { bytes }] of [...nears].reverse()) if (all + bytes > KEPT) nears.delete(other); else all += bytes;
-  return near.lines.filter(({ at }) => at >= from);
+  return near;
 }
 
 /**
@@ -478,7 +482,13 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       return (await now).work;
     },
     read: (record, from = {}) => reading(record, async (file, size) => {
-      const begin = await beginOf(record, file, size), near = (start: number): Promise<Line[]> => newest(record, file, start, size, taken);
+      const begin = await beginOf(record, file, size);
+      // one look at the file is one at its lines, however far back they are asked for
+      let known: Near | undefined;
+      const near = async (start: number): Promise<Line[]> => {
+        if (known && known.from <= start) known.wide = Math.max(known.wide, size - start); else known = await newest(record, file, start, size, taken);
+        return known.lines.filter(({ at }) => at >= start);
+      };
       if ("after" in from) {
         const after = Number(from.after);
         if (after > size) return null;

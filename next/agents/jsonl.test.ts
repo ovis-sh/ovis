@@ -1,5 +1,5 @@
 import { afterAll, expect, it } from "bun:test";
-import { appendFileSync, copyFileSync, mkdtempSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../protocol/v1.ts";
@@ -200,6 +200,23 @@ it("tells of a record that it has read before just what somebody is told who rea
   await expect(records.read(file)).rejects.toThrow();
   writeFileSync(file, short);
   expect(words((await records.read(file))!.entries)[0]).toBe("short");
+}, 30_000);
+
+it("gives no word again that somebody took out of a record, though all behind it stands where it stood", async () => {
+  const talk = [line(said("start"), null), line(said("The key is FIXTURE_SECRET")), ...Array.from({ length: 60 }, (_, at) => line(said(`step ${at} ${"x".repeat(200)}`, "text")))].join("");
+  const shown = async (file: string): Promise<string> => JSON.stringify([await records.read(file), await records.read(file, { after: "0" })]);
+  for (const grows of [false, true]) for (const [name, change] of Object.entries({
+    "in place": (file: string, text: string) => writeFileSync(file, text),
+    "another file in its place": (file: string, text: string) => { writeFileSync(`${file}.new`, text); renameSync(`${file}.new`, file); },
+    "with the time it had": (file: string, text: string) => { const { atime, mtime } = statSync(file); writeFileSync(file, text); utimesSync(file, atime, mtime); },
+  })) {
+    const file = record(talk);
+    expect(await shown(file)).toContain("FIXTURE_SECRET");
+    change(file, readFileSync(file, "utf8").replaceAll("FIXTURE_SECRET", "**************") + (grows ? line(said("Thanks")) : ""));
+    expect([name, grows, (await shown(file)).includes("FIXTURE_SECRET")]).toEqual([name, grows, false]);
+    appendFileSync(file, line(said("And more")));
+    expect([name, grows, (await shown(file)).includes("FIXTURE_SECRET")]).toEqual([name, grows, false]);
+  }
 });
 
 it("reads of the end of a record only what is new, however many ask, and keeps no more than so much of all", async () => {
@@ -215,8 +232,30 @@ it("reads of the end of a record only what is new, however many ask, and keeps n
   // as long as it grows, what it began with is let go
   for (let at = 0; at < 300; at++) { appendFileSync(file, step()); expect(await count({}, { after: `${statSync(file).size}` })).toBe(2); }
   expect(await count({ after })).toBeGreaterThan(300);
+  // but not what somebody asks for now and then, further back than the others
+  const further = (): { after: string } => ({ after: `${statSync(file).size - 3_000_000}` });
+  await count(further());
+  for (let at = 1; at <= 180; at++) { appendFileSync(file, Array.from({ length: 8 }, () => step()).join("")); expect(await count(at % 60 ? {} : further())).toBe(16); }
   for (let at = 0; at < 30; at++) await read(record(...Array.from({ length: 150 }, () => step())));
   expect(await count({})).toBeGreaterThan(50);
+  // nor of ever so many that say next to nothing
+  const little = record(line(said("little"))), looks = async (): Promise<number> => { told = 0; await read(little); return told; };
+  expect([await looks(), await looks()]).toEqual([1, 0]);
+  for (let at = 0; at < 1_100; at++) await read(record(line(said("other"))));
+  expect(await looks()).toBe(1);
+}, 30_000);
+
+it("reads only what is new also of a record that is asked for as a whole each time", async () => {
+  let told = 0;
+  const { read } = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => { told++; return [line as Told]; } }), loose = (): string => line(answer(`${written}`, "x".repeat(9_000)));
+  const file = record(line(said("start")), ...Array.from({ length: 300 }, loose));
+  expect(words((await read(file))!.entries)).toEqual(["start"]);
+  for (let at = 0; at < 20; at++) {
+    appendFileSync(file, loose());
+    told = 0;
+    expect(words((await read(file))!.entries)).toEqual(["start"]);
+    expect(told).toBe(1);
+  }
 });
 
 it("says what was said first as its chat has it, and nothing where that is not certain", async () => {
