@@ -1445,6 +1445,27 @@ export const MENU_WAYS: Ways = {
     await gone(all);
   } },
 
+  "a finger begins work in a worktree of a pull request that has none, from the list and from the one": { async walk({ page, pc, open }) {
+    const url = "https://github.com/me/shop/pull/9";
+    pc.pulls.set("prs", { items: [{ repo: "me/shop", repo_name: "shop", host: "github", url, number: 9, title: "Without one", head_ref: "a", base_ref: "main", state: "open", draft: false, author: "mina", checks_state: "none", checks_label: "", review_decision: null, pane_id: null, workspace_id: null, repo_workspace_id: null }], repos_checked: 1, cli_warning: null });
+    await open("/next/pane/pay");
+    await come(page);
+    const all = page.getByRole("dialog", { name: /^Pull requests/ }), one = page.getByRole("dialog", { name: "Pull request #9" }), address = page.getByLabel("Repository, issue, or PR URL");
+    for (const within of [false, true]) {
+      await tap(page.locator("main > header").getByRole("button", { name: "More", exact: true }));
+      await tap(page.getByRole("dialog", { name: "More" }).getByRole("button", { name: "Pull requests", exact: true }));
+      if (within) await tap(all.getByRole("button", { name: /Without one/ }));
+      await tap((within ? one : all).getByRole("button", { name: "Start in worktree", exact: true }));
+      await see(address);
+      equal(await address.inputValue(), url);
+      equal(await page.getByRole("dialog").count(), 1);
+      // back leads to where the list was opened
+      await page.goBack();
+      await gone(address);
+      await stands(page, "/next/pane/pay");
+    }
+  } },
+
   "all open pull requests of a PC are found in the menu, by what needs somebody": { ...PC, async walk({ page, pc, open }) {
     const item = { repo: "me/shop", repo_name: "shop", host: "github", head_ref: "a", base_ref: "main", state: "open", draft: false, author: "mina", checks_state: "none", checks_label: "", review_decision: null, pane_id: null, workspace_id: null, repo_workspace_id: null };
     const items = [{ ...item, number: 1, title: "Ready one" }, { ...item, number: 2, title: "Draft one", draft: true }, { ...item, number: 3, title: "Failing one", checks_state: "fail", checks_label: "2 failing", pane_id: "refund" }, { ...item, number: 4, title: "Running one", checks_state: "pending", checks_label: "1 running" }, { ...item, number: 5, title: "Merged one", state: "merged" }];
@@ -1460,6 +1481,32 @@ export const MENU_WAYS: Ways = {
     await all.getByRole("link", { name: "Open worktree" }).click();
     await until(() => page.url().includes("/pane/refund"));
     await gone(all);
+    // one without a worktree begins in one: its address is in new work, on its PC
+    const url = "https://github.com/me/shop/pull/1";
+    pc.gits.set(url, { kind: "pr", host: "github", host_name: "github.com", repo: "me/shop", repo_name: "shop", clone_url: "https://github.com/me/shop.git", ssh_url: null, suggested_dir: "~/work/shop", existing: { workspace_id: "checkout", label: "checkout-api", cwd: "~/shop" }, number: 1, title: "Ready one", url, branch: "a", base_branch: "main", fetch_ref: "refs/pull/1/head", author: "mina", checks_state: "none", cli_warning: null });
+    const starts = { name: "Start in worktree", exact: true }, address = page.getByLabel("Repository, issue, or PR URL");
+    await opens();
+    await see(all.getByText("Failing one"));
+    equal(await all.getByRole("button", starts).count(), 3);
+    await all.getByRole("listitem").filter({ hasText: "Ready one" }).getByRole("button", starts).click();
+    await see(address);
+    await gone(all);
+    equal(await address.inputValue(), url);
+    await see(page.getByText(/^Makes a worktree of a from checkout-api/));
+    const at = pc.layouts.length;
+    await page.getByRole("dialog", { name: /^New workspace/ }).getByRole("button", { name: "Start", exact: true }).click();
+    await until(() => pc.layouts.length > at);
+    const { workspace, branch, base, do: did } = pc.layouts.at(-1) as Record<string, unknown>;
+    deepEqual([did, workspace, branch, base], ["new_worktree", "checkout", "a", "refs/pull/1/head"]);
+    await gone(address);
+    // also from what is told of it
+    await opens();
+    await all.getByRole("button", { name: /Draft one/ }).click();
+    await page.getByRole("dialog", { name: "Pull request #2" }).getByRole("button", starts).click();
+    await see(address);
+    equal(await address.inputValue(), "https://github.com/me/shop/pull/2");
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await gone(address);
     // nothing to show is said
     pc.pulls.set("prs", { items: [], repos_checked: 1, cli_warning: null });
     await opens();

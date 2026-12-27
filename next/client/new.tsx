@@ -93,6 +93,11 @@ function keepChosen(place: string, now: { pc: string | null; tree: Making } | nu
 }
 /** Of no use where nothing waits on that PC. */
 const chosenOf = (place: string): { pc: string | null; tree: Making } | undefined => { const now = chosenAt.get(place), form = `${now?.pc ?? ""}||`; return now && (written.has(form) || draftOf(form)) ? now : undefined; };
+/** Has new work on that PC begin at an address the next time it is opened, as if somebody had written it there. */
+export function beginNextAt(pc: PcView, git: string): void {
+  write(`${pc.address}||`, { git });
+  keepChosen(`${pc.address}|`, { pc: pc.address, tree: null });
+}
 /** The PCs that were asked for their agents since this page was loaded, or since somebody went to add one. */
 let askedSince = new Set<string>();
 const placeOf = (at: Record<string, string>): string => `${at["pc"] ?? ""}|${at["workspace"] ?? ""}`;
