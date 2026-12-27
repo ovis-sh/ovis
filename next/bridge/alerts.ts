@@ -44,8 +44,13 @@ export function appSwitch(pc: () => Promise<Transport>): AppAlerts {
   return {
     now,
     async turn(on) {
+      if (!on) {
+        // a PC that cannot be told now is told once somebody comes back (isAmiss): until then the phone keeps the address, or nothing could take it back
+        try { setTransport(await pc()); await removePushSubscription(); await removeOtherPushSubscriptions(() => !areOn()); } catch (error) { console.warn("Ovis: the PC does not know yet that this device wants no alerts", error); }
+        return now();
+      }
       setTransport(await pc());
-      if (!on) { await removePushSubscription(); await removeOtherPushSubscriptions(() => !areOn()); } else if (await requestNotificationPermission() === "granted") await ensurePushSubscription(wishes());
+      if (await requestNotificationPermission() === "granted") await ensurePushSubscription(wishes());
       return now();
     },
     async test() {

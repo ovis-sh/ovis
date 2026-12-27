@@ -29,6 +29,7 @@ export function record(kind: Kind, ms: number, build = buildNow()): void {
 
 /** Notes `kind` from `start` until what stands now has been painted: a frame is asked for before that, and what comes after it is behind it. */
 function painted(kind: Kind, start: number): void {
+  if (typeof requestAnimationFrame !== "function") return;
   requestAnimationFrame(() => setTimeout(() => {
     const ms = performance.now() - start;
     if (!document.hidden && (kind === "first screen" || ms <= WAITED_MS)) record(kind, ms);
@@ -36,14 +37,14 @@ function painted(kind: Kind, start: number): void {
 }
 
 let isFirst = true, opening: { key: string; since: number } | null = null;
-/** The screens stand there for the first time, with what their PC says. */
-export function firstSeen(): void { if (isFirst) { isFirst = false; painted("first screen", 0); } }
+/** The screens stand there for the first time, with what their PC says; or that is away, and how long it stays so is no speed of this device. */
+export function firstSeen(live: boolean): void { if (isFirst) { isFirst = false; if (live) painted("first screen", 0); } }
 /** Somebody goes to a pane, by its address and id, or to none. */
 export function opens(key: string | null): void { opening = key === null ? null : { key, since: performance.now() }; }
 /** What is in that pane stands there. */
 export function paneStands(key: string): void { if (opening?.key === key) { const { since } = opening; opening = null; painted("pane open", since); } }
-/** A message was sent just now, and is in the chat by the next picture. */
-export const sends = (): void => painted("send", performance.now());
+/** The PC took a message that went to it at `since`: what waited for a connection before that is no part of it. */
+export const accepted = (since: number): void => painted("send", since);
 
 /** As the earlier client writes it. `first`: the usual time of the first screen with this build. */
 export function report(): { count: number; first: number | null; text: string } {

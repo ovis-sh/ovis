@@ -4,9 +4,9 @@ const NAMES = ["machine", "ws", "pane", "view", "file", "sidebar", "settings", "
 const PAGES = ["appearance", "chat", "terminal", "alerts", "shortcuts", "agents", "permissions", "models", "usage", "runtime", "devices", "github", "experimental", "about"];
 /** Where the parts of the earlier settings stand now that are not at the top of the page they are asked for on: the page, and the card on it by its `part` (settings-parts.tsx). */
 const PARTS: Readonly<Record<string, readonly [page: string, part?: string]>> = {
-  sidebar: ["appearance", "sidebar"], "sidebar-more": ["appearance", "sidebar"], typography: ["appearance", "typography"], "typography-more": ["appearance", "typography"],
-  conversation: ["chat", "conversation"], composer: ["chat", "composer"], "composer-more": ["chat", "composer"], "quick-replies": ["chat", "quick-replies"], "file-viewer": ["chat", "files"], "file-viewer-more": ["chat", "files"],
-  "alert-pcs": ["alerts", "alerts-from"], connect: ["devices"], pcs: ["devices"], remote: ["devices"], "connect-others": ["devices"], "remote-more": ["devices"], devices: ["devices", "access"], "sidebar-pcs": ["devices", "sidebar"], relay: ["devices", "relay"], "relay-usage": ["devices", "relay-data"],
+  sidebar: ["appearance", "sidebar"], "sidebar-more": ["appearance", "list"], typography: ["appearance", "typography"], "typography-more": ["appearance", "file-size"],
+  conversation: ["chat", "conversation"], composer: ["chat", "composer"], "composer-more": ["chat"], "quick-replies": ["chat", "quick-replies"], "file-viewer": ["chat", "files"], "file-viewer-more": ["chat", "files"],
+  "alert-pcs": ["alerts", "alerts-from"], connect: ["devices"], pcs: ["devices"], remote: ["devices"], "connect-others": ["devices"], "remote-more": ["devices"], devices: ["devices"], "devices-more": ["devices", "access"], "sidebar-pcs": ["devices", "sidebar"], relay: ["devices", "relay"], "relay-usage": ["devices", "relay-data"],
   "plan-limits": ["usage"], "other-accounts": ["usage"], "usage-accounts": ["usage"], "usage-connection": ["usage"], "agent-claude": ["models"], "agent-codex": ["models"], "agent-models": ["models"], "agent-permissions": ["permissions"], runtime: ["runtime"],
 };
 const OWN = "shell-pc-";

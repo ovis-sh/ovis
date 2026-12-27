@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 
 const kept = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); }, removeItem: (key: string) => { kept.delete(key); } } });
-const { record, report } = await import("./timings.ts");
+const { firstSeen, record, report } = await import("./timings.ts");
 
 it("reports the usual time and the slow one of each kind, for this build and the one before, also of what the earlier client kept", () => {
   kept.set("ovis:device-timings", JSON.stringify([{ id: "0.5.19", samples: { "first screen": [900, 1100], other: [1] } }, { id: "0.5.18", samples: { send: [5] } }]));
@@ -15,4 +15,13 @@ it("reports the usual time and the slow one of each kind, for this build and the
 
 it("begins anew where what is kept is broken", () => {
   for (const broken of ["{", "{}", "[null]", '[{"id":"a","samples":{"send":["x"]}}]']) { kept.set("ovis:device-timings", broken); expect(report()).toEqual({ count: 0, first: null, text: "" }); }
+});
+
+it("calls no first screen slow whose PC was away, also once that is back", async () => {
+  kept.clear();
+  const had = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
+  let frames = 0;
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: () => { frames++; return 0; } });
+  try { firstSeen(false); firstSeen(true); } finally { if (had) Object.defineProperty(globalThis, "requestAnimationFrame", had); else Reflect.deleteProperty(globalThis, "requestAnimationFrame"); }
+  expect([frames, report().count]).toEqual([0, 0]);
 });

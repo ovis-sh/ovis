@@ -39,7 +39,7 @@ it("leaves to today's screens what only those have", () => {
 });
 
 it("opens the card that a link to a part of the earlier settings names, and the top of the page where there is none", () => {
-  expect(["chat&section=quick-replies", "chat&section=file-viewer-more", "environments&section=relay", "about&section=plan-limits", "about&section=about", "chat&section=unheard-of"].map((page) => shows(`/?settings=${page}`)))
-    .toEqual(["/settings/chat?part=quick-replies", "/settings/chat?part=files", "/settings/devices?part=relay", "/settings/usage", "/settings/about", "/settings/chat"]);
+  expect(["chat&section=quick-replies", "chat&section=file-viewer-more", "environments&section=relay", "about&section=plan-limits", "about&section=about", "chat&section=unheard-of", "appearance&section=sidebar-more", "appearance&section=typography-more", "chat&section=composer-more", "environments&section=devices"].map((page) => shows(`/?settings=${page}`)))
+    .toEqual(["/settings/chat?part=quick-replies", "/settings/chat?part=files", "/settings/devices?part=relay", "/settings/usage", "/settings/about", "/settings/chat", "/settings/appearance?part=list", "/settings/appearance?part=file-size", "/settings/chat", "/settings/devices"]);
   expect(shows("/?pane=w1%3Ap2&settings=usage&section=plan-limits")).toBe("/pane/w1%3Ap2?ws=&settings=usage");
 });

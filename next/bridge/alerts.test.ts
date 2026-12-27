@@ -106,6 +106,11 @@ it("turns the alerts of an app on and off by the phone's own means, and says wha
     expect(told.some((request) => !request.startsWith("GET"))).toBe(true);
     storage.setItem("ovis:settings", JSON.stringify({ alertsOn: false }));
     expect([await alerts.turn(false), held]).toEqual(["off", false]);
+    // where the PC cannot be told, they are off here all the same, and the phone keeps the address by which it is told later
+    storage.setItem("ovis:settings", JSON.stringify({ alertsOn: true }));
+    expect([await alerts.turn(true), held]).toEqual(["on", true]);
+    storage.setItem("ovis:settings", JSON.stringify({ alertsOn: false }));
+    expect([await appSwitch(() => Promise.reject(new Error("This PC cannot be reached"))).turn(false), held]).toEqual(["off", true]);
     storage.setItem("ovis:settings", JSON.stringify({ alertsOn: true }));
     may = "prompt"; answers = "denied";
     expect(await alerts.turn(true)).toBe("denied");

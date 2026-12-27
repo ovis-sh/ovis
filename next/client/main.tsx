@@ -161,8 +161,8 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
     if (!came || missing || pc?.connection === "live") opened.current = undefined;
   });
   useLayoutEffect(() => { opens(pane === undefined ? null : key); }, [key, pane]);
-  const isThere = views.some(({ connection }) => connection === "live");
-  useEffect(() => { if (isThere) firstSeen(); }, [isThere]);
+  const reaches = views.some(({ connection }) => connection === "live") ? true : views.every(({ connection }) => connection !== "connecting") ? false : null;
+  useEffect(() => { if (reaches !== null) firstSeen(reaches); }, [reaches]);
   useLayoutEffect(() => {
     if (leads) return;
     if (!gone) {
