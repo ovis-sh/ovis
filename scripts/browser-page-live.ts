@@ -165,7 +165,9 @@ async function uses(way: string, origin: string, path: string): Promise<Window> 
     await until("the page is there", () => told("here").length === 1);
     await window.is("its address and title", ({ url, title, loading }) => url === at("/") && title === "Sign in" && !loading);
     await window.fits();
-    assert.deepEqual(window.page(), { url: at("/"), title: "Sign in", loading: false, back: false, forward: false, taken: true, driven: false });
+    const { front, ...page } = window.page()!;
+    assert.ok(front, "what stands in front has a name");
+    assert.deepEqual(page, { url: at("/"), title: "Sign in", loading: false, back: false, forward: false, taken: true, driven: false });
     assert.deepEqual(told("here")[0]!.room, [700, 500, 2]);
     keep(`${way.replace(/\W+/g, "-")}.jpg`, window);
     return `${sizeOf(window.got.at(-1)!.bytes).join("x")} dots, ${window.got.at(-1)!.bytes.length} bytes`;
@@ -282,9 +284,11 @@ async function uses(way: string, origin: string, path: string): Promise<Window> 
     const took = Date.now() - from;
     slow.resolve();
     slow = Promise.withResolvers();
+    const before = window.words.length, refused = () => window.words.slice(before).find(({ type }) => type === "failed");
     window.says({ type: "open", url: "file:///etc/passwd" });
-    await until("why not", () => window.words.at(-1)?.type === "failed");
-    assert.deepEqual(window.words.at(-1), { type: "failed", why: "address" });
+    // the first picture of the page may be told of right behind it
+    await until("why not", () => refused() !== undefined);
+    assert.deepEqual(refused(), { type: "failed", why: "address" });
     return `another page came in ${took} ms while one was on its way that does not come`;
   });
   return window;
@@ -437,7 +441,8 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("page-far
     assert.deepEqual([await code(driver.read()), await code(driver.screenshot()), await code(driver.click("#go"))], Array(3).fill("browser_control_paused"));
     // one that only watches is told that somebody has it, and neither what it shows nor where it is
     await watching.is("somebody has it", ({ taken }) => taken);
-    assert.deepEqual([watching.page(), watching.got.length, watching.words[0]], [{ loading: false, back: true, forward: false, taken: true, driven: true }, 0, { type: "page", uses: false, page: { ...mine.page(), taken: false } }]);
+    const { front: _, ...was } = mine.page()!;
+    assert.deepEqual([watching.page(), watching.got.length, watching.words[0]], [{ loading: false, back: false, forward: false, taken: true, driven: true }, 0, { type: "page", uses: false, page: { ...was, taken: false } }]);
     watching.close();
     mine.says({ type: "give" });
     await mine.is("the agent has it again", ({ taken, driven }) => !taken && driven);

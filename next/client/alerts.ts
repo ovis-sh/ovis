@@ -1,7 +1,7 @@
 import type { AlertDevice, AlertKey } from "../protocol/v1.ts";
 import { within } from "./outbox.ts";
 import { recall, remember } from "./remember.ts";
-import { alertsOf, alertsOff, refresh, setAlerts, settings } from "./settings.ts";
+import { alertsOf, alertsOff, refresh, setAlerts, settings, touch } from "./settings.ts";
 import { fetch, SERVED, troubled } from "./way.ts";
 import { language } from "./words.ts";
 import { worker } from "./worker.ts";
@@ -61,7 +61,7 @@ async function subscribe(): Promise<boolean> {
     // what the browser or the PC refuses is known from now on, also where somebody turned them on long ago
     subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch((error: unknown) => { remember(FAILED, "push"); throw error; });
     const { endpoint, keys } = subscription.toJSON();
-    const device = { endpoint: endpoint!, keys: { p256dh: keys!["p256dh"]!, auth: keys!["auth"]! }, language, wishes: wishes(), ...TAKES_BACK ? { over: true } : {} } satisfies AlertDevice;
+    const device = { endpoint: endpoint!, keys: { p256dh: keys!["p256dh"]!, auth: keys!["auth"]! }, language, wishes: wishes(), ...TAKES_BACK ? { over: true } : {}, ...touch ? {} : { pages: true } } satisfies AlertDevice;
     const { ok, status } = await fetch(where(), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(device), signal: within(READY_MS) });
     if (ok) {
       remember(FAILED, null);
@@ -89,6 +89,19 @@ export async function alertTrouble(): Promise<"unmade" | "refused" | null | unde
   const is = (await answer.json() as AlertKey).refused === true;
   if (is !== refused) { refused = is; window.dispatchEvent(new Event(TURNED)); }
   return is ? "refused" : null;
+}
+
+/** What became of an alert to try them: `missing`: the PC or this browser has no address for this device. `gone`: its push service has given that address up. */
+export type Tried = "sent" | "missing" | "gone" | "watch" | "failed";
+/** Sends one to this device, now. */
+export async function tryAlert(): Promise<Tried> {
+  const subscription = await (await navigator.serviceWorker.getRegistration("/"))?.pushManager.getSubscription();
+  if (!subscription) return "missing";
+  const answer = await fetch("/api/push/test", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: subscription.endpoint }), signal: within(READY_MS) });
+  // whatever stands before the PC may answer with a page of its own
+  if (answer.status === 204) return "sent";
+  const said = await answer.json().catch(() => null) as { error?: { code?: string } } | null;
+  return ({ subscription_not_found: "missing", subscription_gone: "gone", read_only: "watch" } as const)[said?.error?.code ?? ""] ?? "failed";
 }
 
 /** Gives this device's address up, here and at the PC; `heard`: and is not done before that answers. */

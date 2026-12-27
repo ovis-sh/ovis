@@ -3,7 +3,7 @@ import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, us
 import { useBack } from "../back.ts";
 import { Edge, useSize } from "../edge.tsx";
 import { type Choice, useSheet } from "../more.tsx";
-import type { News } from "../news.ts";
+import { type News, waits } from "../news.ts";
 import { answerTo, type Outbox } from "../outbox.ts";
 import { Mark, SMALL as SMALL_TOOL, StatusSign, TOOL, useNarrow, useNow } from "../parts.tsx";
 import { linkTo, paneOf, pcOf, type Pcs } from "../pcs.ts";
@@ -123,8 +123,8 @@ const STAYS_MS = 1_000;
 interface Given { read: ReadMarks; news: News | null; outbox: Outbox }
 const NEVER = () => () => {};
 
-/** What it asks, or said last. */
-const saidOf = ({ question, pane }: Pending): string | null | undefined => question?.text || question?.about || pane.said;
+/** What it asks, also of whoever takes the page that it handed over, or said last. */
+const saidOf = ({ question, pane }: Pending): string | null | undefined => question?.text || question?.about || (pane.handed ? `“${pane.handed.reason}”` : pane.said);
 
 /** Everyone who waits. No row moves or goes under a pointer or a finger: they settle once it has left. */
 function Rows({ read, news, outbox, chose }: Given & { chose: (() => void) | undefined }): ReactNode {
@@ -136,7 +136,7 @@ function Rows({ read, news, outbox, chose }: Given & { chose: (() => void) | und
   const those = held ?? waiting, live = new Map(waiting.map((one) => [one.key, one])), onTop = useSyncExternalStore(news?.subscribe ?? NEVER, () => news?.items());
   // no note tells on top what a row here says too, before anybody sees it; but for one through which somebody gave an answer, which says what became of that
   useLayoutEffect(() => {
-    for (const { key, address, pane, question } of onTop ?? []) if (those.some(({ key: row }) => row === `${address}|${pane.id}` && (live.get(row)?.kind === "question") === (question !== undefined) && live.has(row)) && !(question && answerTo(outbox.items(), address, question))) news!.drop(key);
+    for (const { key, address, pane, question } of onTop ?? []) if (those.some(({ key: row }) => row === `${address}|${pane.id}` && (live.get(row)?.kind === "question") === waits({ question, pane }) && live.has(row)) && !(question && answerTo(outbox.items(), address, question))) news!.drop(key);
   });
   /** The row goes under the button that somebody pressed by a key: the keyboard goes on from the next one. */
   const end = ({ currentTarget, detail }: MouseEvent, { key, pane }: Pending): void => {

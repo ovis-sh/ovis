@@ -17,7 +17,7 @@
   --color-bg: var(--bg); --color-chrome: var(--chrome); --color-panel: var(--panel); --color-raised: var(--raised); --color-pop: var(--pop); --color-hover: var(--hover); --color-input: var(--input); --color-box: var(--box); --color-well: var(--well); --color-frame: var(--frame);
   --color-line: var(--line); --color-line-strong: var(--line-strong); --color-edge: var(--edge); --color-track: var(--track); --color-hair: var(--hair); --color-hair-strong: var(--hair-strong);
   --color-text: var(--text); --color-dim: var(--dim); --color-name: var(--name); --color-faint: var(--faint); --color-file: var(--file); --color-strong: var(--strong); --color-accent: var(--accent); --color-accent-soft: var(--accent-soft); --color-primary: var(--primary); --color-on-primary: var(--on-primary);
-  --color-working: var(--working); --color-blocked: var(--blocked); --color-done: var(--done); --color-notice: var(--notice); --color-working-soft: var(--working-soft); --color-blocked-soft: var(--blocked-soft); --color-done-soft: var(--done-soft); --color-notice-soft: var(--notice-soft); --color-merged: var(--merged); --color-merged-soft: var(--merged-soft);
+  --color-working: var(--working); --color-behind: var(--behind); --color-blocked: var(--blocked); --color-done: var(--done); --color-notice: var(--notice); --color-working-soft: var(--working-soft); --color-blocked-soft: var(--blocked-soft); --color-done-soft: var(--done-soft); --color-notice-soft: var(--notice-soft); --color-merged: var(--merged); --color-merged-soft: var(--merged-soft);
   --color-bubble: var(--bubble); --color-bubble-line: var(--bubble-line); --color-tab: var(--tab); --color-row: var(--row); --color-row-hover: var(--row-hover); --color-key: var(--key); --color-pill: var(--pill); --color-scrim: var(--scrim);
   --color-code: var(--code); --color-code-word: var(--code-word);
 }
@@ -49,7 +49,8 @@
 /* the edges a phone's own bars and corners take */
 @utility pt-safe { padding-top: var(--top); }
 @utility pl-safe { padding-left: env(safe-area-inset-left, 0px); }
-@utility pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+/* `--foot`: nothing, while a keyboard lies there */
+@utility pb-safe { padding-bottom: var(--foot, env(safe-area-inset-bottom, 0px)); }
 @utility px-safe-* { padding-right: calc(--spacing(--value(integer)) + env(safe-area-inset-right, 0px)); padding-left: calc(--spacing(--value(integer)) + env(safe-area-inset-left, 0px)); }
 
 @font-face { font-family: "Ovis Mono"; src: url("./fonts/JetBrainsMono-Regular.woff2") format("woff2"); font-display: swap; }
@@ -88,11 +89,10 @@ code, pre { font-family: --theme(--font-mono); font-variant-ligatures: none; }
 [data-menu]:not([data-menu^="pane:"]) { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
 /* weighs nothing, so that a class can take it away */
 :where(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* a workspace that is drawn to another place in the list, and beside which it would come */
-li[data-drawn] { opacity: .55; }
-li[data-line] { position: relative; z-index: 1; }
-li[data-line="before"] > a, li[data-line="before"] > div > a { box-shadow: inset 0 2px 0 var(--accent); }
-li[data-line="after"] { box-shadow: 0 2px 0 var(--accent); }
+/* a workspace that is drawn to another place in the list, where it still stands (screens/lift.ts) */
+li[data-drawn] { opacity: .4; }
+/* quieter than the browser's own blue, and the words in it stay as strong as they were */
+::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); color: var(--strong); }
 ::placeholder { color: var(--dim); opacity: 1; }
 /* with no layer of its own Safari draws a hint anew only where the words stood that were sent */
 textarea::placeholder { transform: translateZ(0); }
@@ -110,6 +110,8 @@ textarea::placeholder { transform: translateZ(0); }
 @keyframes billow { 0%, 100% { transform: var(--at-0); } 25% { transform: var(--at-1); } 50% { transform: var(--at-2); } 75% { transform: var(--at-3); } }
 /* the ring of an agent at work, a moving picture that the build draws in the colour of each theme (turning.ts) */
 .turns { background: var(--ring) 0 0 / 100%; }
+/* and the point it has in "Earlier Ovis", which grows lighter and darker */
+.breathes { background: var(--breath) 0 0 / 100%; }
 /* a band of the ground goes over the words */
 .shines { position: relative; overflow: hidden; }
 .shines::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 36%, color-mix(in srgb, var(--panel) 72%, transparent) 50%, transparent 64%); transform: translateX(-100%); animation: shine 2.8s steps(24) infinite; }
@@ -129,4 +131,4 @@ textarea::placeholder { transform: translateZ(0); }
 .shadow-menu[data-open] { transform-origin: var(--transform-origin, center); animation: opens .12s ease-out; }
 @keyframes opens { from { opacity: 0; scale: .97; } }
 /* what goes round without an end would flicker instead; the ring is one picture then */
-@media (prefers-reduced-motion: reduce) { .turns { background: var(--working); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' fill='none' stroke='%23000' stroke-width='2'%3E%3Ccircle cx='5.5' cy='5.5' r='4.5' opacity='.27'/%3E%3Cpath d='M2.318 2.318a4.5 4.5 0 0 1 6.364 0'/%3E%3C/svg%3E") 0 0 / 100%; } *, ::before, ::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .breathes { background: var(--behind); } .turns { background: var(--working); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' fill='none' stroke='%23000' stroke-width='2'%3E%3Ccircle cx='5.5' cy='5.5' r='4.5' opacity='.27'/%3E%3Cpath d='M2.318 2.318a4.5 4.5 0 0 1 6.364 0'/%3E%3C/svg%3E") 0 0 / 100%; } *, ::before, ::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition: none !important; } }

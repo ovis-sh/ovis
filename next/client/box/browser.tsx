@@ -8,9 +8,10 @@ import { paneOf } from "../pcs.ts";
 import { write } from "../terminal/place.ts";
 import { isRelayed, SERVED } from "../way.ts";
 import { drives } from "./browser-input.ts";
-import { type Act, BrowserLine, type Room } from "./browser-line.ts";
+import { type Act, type Ask, BrowserLine, type Room } from "./browser-line.ts";
 import { t } from "./browser-words.ts";
 import { type BoxProps, Frame, Note, TOOL } from "./frame.tsx";
+import { wanted } from "./open.ts";
 import { reached, siteTyped } from "./pages.ts";
 
 /** A page has so many pixels across at least, in which a usual site can stand: a narrower box shows it smaller. */
@@ -39,7 +40,7 @@ const BUTTON = "flex h-7 flex-none items-center rounded-md px-2.5 text-xs font-s
 /** Who has the page, and what the person can do about that. */
 function Whose({ sign, says, more, asks, children }: { sign?: ReactNode; says: string; more?: string | undefined; /** The page waits for them. */ asks?: boolean; children: ReactNode }) {
   return <div className={`${ROW} ${asks ? "bg-blocked-soft" : ""}`}>
-    {sign}<p role="status" className="min-w-0 flex-1" title={more}><span className="block truncate font-medium text-strong">{says}</span>{more && <span className="block truncate text-dim">{more}</span>}</p>{children}
+    {sign}<p role="status" className="min-w-0 flex-1" title={[says, more].filter(Boolean).join("\n")}><span className="block truncate font-medium text-strong">{says}</span>{more && <span className="block truncate text-dim">{more}</span>}</p>{children}
   </div>;
 }
 
@@ -66,8 +67,8 @@ export function Browser({ pc, pane, ends }: BoxProps) {
   const box = useRef<HTMLDivElement>(null), picture = useRef<HTMLCanvasElement>(null), field = useRef<HTMLTextAreaElement>(null), address = useRef<HTMLInputElement>(null), take = useRef<HTMLButtonElement>(null);
   const sharpest = isRelayed(pc.address) ? SHARPEST_RELAYED : SHARPEST, mine = uses && page?.taken === true;
   const agent = pane.agent?.name, /** Its turn is over: it has the page still, and does nothing there. */ rests = pane.status === "idle" || pane.status === "done", /** Its pane is gone, and a person has it still. */ isLeft = !paneOf(pc, pane.id);
-  /** What the page is, or without a connection what it was as it was drawn last: it may have gone on since. */
-  const is = lost && drawn && drawn.url !== page?.url ? drawn : page, url = sent ?? is?.url ?? "";
+  /** What the page is; or what it was as it was drawn last, while that is all there is to see of it: another window has come in front since, or there is no connection, and it may have gone on. */
+  const is = drawn && (drawn.front !== page?.front || lost && drawn.url !== page?.url) ? drawn : page, url = sent ?? is?.url ?? "";
 
   /** Puts what is marked there into the clipboard, whose place the browser holds until it has come; with nothing marked it keeps what it has. */
   async function copies(): Promise<void> {
@@ -80,7 +81,7 @@ export function Browser({ pc, pane, ends }: BoxProps) {
   }
   // what is still held down comes up before the connection ends
   useLayoutEffect(() => drives(picture.current!, field.current!, {
-    say: (word) => { const { page, uses } = line.now(); return uses && page?.taken === true && line.say(word); },
+    say: (word) => { const { page, uses } = line.now(); return uses && page?.taken === true && line.say(word); }, seen: line.seen,
     ask: line.ask, leave: () => address.current!.focus(), copy: () => void copies(), tooLong: () => say("long"), scale: () => into(box.current!),
   }), [line]);
   useLayoutEffect(() => line.start(roomIn(box.current!, sharpest), (image) => {
@@ -106,12 +107,14 @@ export function Browser({ pc, pane, ends }: BoxProps) {
   /** The keyboard goes to the page once the person has it, where they asked for that here. */
   const wants = useRef(false), toPage = (): void => { if (mine) field.current!.focus({ preventScroll: true }); else wants.current = true; };
   useLayoutEffect(() => { if (mine && wants.current) { wants.current = false; toPage(); } }, [mine]);
-  // whoever opens an empty one is about to write where to go
-  const first = useRef(true);
+  // whoever opens an empty one is about to write where to go, or has said so in the box before. A page that is there stays
+  const place = `${pc.address}|${pane.id}`, [goes] = useState(() => wanted.get(place)), first = useRef(true);
+  useEffect(() => { wanted.delete(place); }, []);
   useEffect(() => {
     if (page === undefined || !first.current) return;
     first.current = false;
-    if (page === null && !isLeft && !document.activeElement?.matches("input, textarea, [contenteditable]")) address.current!.focus();
+    if (page === null && goes) open(goes);
+    else if (page === null && !isLeft && !document.activeElement?.matches("input, textarea, [contenteditable]")) address.current!.focus();
   }, [page]);
 
   function open(typed: string): boolean {
@@ -125,7 +128,7 @@ export function Browser({ pc, pane, ends }: BoxProps) {
     }
     return url !== null;
   }
-  const press = (type: Act, focus = false) => (): void => { if (focus) toPage(); line.ask({ type }); };
+  const press = (what: Act | Ask, focus = false) => (): void => { if (focus) toPage(); line.ask(typeof what === "string" ? { type: what } : what); };
   const act = (label: string, type: Act, look = PLAIN) => <button key={type} ref={type === "take" ? take : undefined} type="button" disabled={lost} className={`${BUTTON} ${look}`} onClick={press(type, type === "take")}>{label}</button>;
 
   const name = is?.title || url.replace(/^https?:\/\//i, "").replace(/\/.*$/s, "") || t.webPage;
@@ -138,9 +141,10 @@ export function Browser({ pc, pane, ends }: BoxProps) {
       {page && ([[ArrowLeft, t.pageBack, "back", page.back], [ArrowRight, t.pageForward, "forward", page.forward], [RotateCw, t.reload, "reload", true]] as const).map(([Icon, label, type, can]) => <button key={type} type="button" className={`${TOOL} disabled:pointer-events-none disabled:opacity-40`} aria-label={label} title={label} disabled={!mine || lost || !can} onClick={press(type, true)}>
         <Icon size={15} className={type === "reload" && page.loading ? "animate-spin" : ""} /></button>)}
       <Address url={url} goes={mine || page === null ? open : null} wrong={failed === "address"} changes={() => line.fails(null)} input={address} back={toPage} />
+      {mine && page.window && <button type="button" title={t.backToPage} disabled={lost} className={`${BUTTON} ${PLAIN}`} onClick={press({ type: "close_window", window: page.front! }, true)}>{t.closeWindow}</button>}
     </div>}
     {uses && page && (isLeft ? <Whose says={t.terminalClosed}>{act(t.closePage, "close")}</Whose>
-      : mine && page.driven ? <Whose asks sign={<Hand size={15} className="flex-none text-blocked" aria-hidden />} says={t.youHave} more={t.cannotSee(agent ?? t.anAgent)}>{act(t.giveBack, "give", FIRST)}</Whose>
+      : mine && page.driven ? <Whose asks sign={<Hand size={15} className="flex-none text-blocked" aria-hidden />} says={page.reason ? `“${page.reason}”` : t.youHave} more={t.cannotSee(agent ?? t.anAgent)}>{act(page.reason ? t.handDone : t.giveBack, "give", FIRST)}</Whose>
       : mine ? agent && <Whose says={t.youOpened}>{act(t.handTo(agent), "give")}</Whose>
       : page.driven ? <Whose sign={!rests && <StatusSign status={pane.status} background={pane.background} />} says={t[rests ? "used" : "uses"](agent ?? t.anAgent)}>{act(t.takeOver, "take")}</Whose>
       : <Whose says={t.nobodyUses} more={agent && t.goesOn(agent)}>{act(t.closePage, "close")}{act(t.useIt, "take")}</Whose>)}

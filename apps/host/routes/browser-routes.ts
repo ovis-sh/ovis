@@ -8,7 +8,7 @@ import {
   type BrowserPanelClosed, type BrowserPanelDisplay, type BrowserPanelList, type BrowserPanelOpened,
 } from "../../../packages/protocol/browser-panel.ts";
 import {
-  ACT_SEGMENT, CONTROL_SEGMENT, HAND_BACK_SEGMENT, INPUT_SEGMENT, KEY_HEADER, agentAction, personInput,
+  ACT_SEGMENT, CONTROL_SEGMENT, HAND_BACK_SEGMENT, HAND_OVER_SEGMENT, INPUT_SEGMENT, KEY_HEADER, NO_REASON, agentAction, handOverReason, personInput,
   type ActionResult, type BrowserControl, type ControlStarted, type ControlState,
 } from "../../../packages/protocol/browser-control.ts";
 import { fromSdkCaller } from "../../../packages/protocol/delegation.ts";
@@ -51,8 +51,8 @@ const agentCaller = (route: RouteRequest): boolean =>
   fromSdkCaller(route.request.headers) || (fromHere(route) && !personCaller(route) && !route.request.headers.has("x-request-id"));
 
 /**
- * `<id>/control[/act|/input|/hand-back]`: an agent's control of the panel's page. Starting and acting need no one's
- * approval: the agent names its pane on this PC, and each action carries the key the start returned.
+ * `<id>/control[/act|/hand-over|/input|/hand-back]`: an agent's control of the panel's page. Starting and acting need no
+ * one's approval: the agent names its pane on this PC, and each action carries the key the start returned.
  */
 async function control(route: RouteRequest, controls: BrowserControls, id: string, rest: readonly string[]): Promise<Response> {
   const { request, url, permissions } = route;
@@ -71,10 +71,14 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
       const after = url.searchParams.get("after");
       const seq = after === null ? undefined : Number(after);
       if (seq !== undefined && !Number.isSafeInteger(seq)) return fail("invalid_query", "after is a whole number", 400);
-      // a device that only watches sees who holds the page and what was done, never the page, nor where it is while a person holds it
-      const state = await controls.state(id, seq, request.signal, agentCaller(route) || permissions.readOnly);
-      const framed = url.searchParams.get("frame") !== "0" && !permissions.readOnly;
-      return jsonResponse((framed ? state : { ...state, frame: null }) satisfies ControlState, 200, NO_STORE);
+      // a device that only watches, here or in another Ovis, which says so of it (machine-proxy.ts), sees who holds the page and
+      // what was done, never the page, nor where it is while a person holds it. An Ovis of before that word only leaves the
+      // picture out for one; a window that does so numbers its request
+      const agent = agentCaller(route), bare = url.searchParams.get("frame") === "0";
+      const watches = permissions.readOnly || url.searchParams.has("watches") || (bare && !agent && !request.headers.has("x-request-id"));
+      const state = await controls.state(id, seq, request.signal, agent || watches);
+      if (watches || bare) state.frame = null;
+      return jsonResponse(state satisfies ControlState, 200, NO_STORE);
     }
     if (method === "POST") {
       agentHere();
@@ -90,7 +94,7 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
     controls.endByAgent(id, key);
     return jsonResponse({ ended: true }, 200, NO_STORE);
   }
-  if (rest.length > 1 || ![ACT_SEGMENT, INPUT_SEGMENT, HAND_BACK_SEGMENT].includes(rest[0]!)) return fail("not_found", "not found", 404);
+  if (rest.length > 1 || ![ACT_SEGMENT, HAND_OVER_SEGMENT, INPUT_SEGMENT, HAND_BACK_SEGMENT].includes(rest[0]!)) return fail("not_found", "not found", 404);
   setRequestRoute(`${BROWSER_PANELS_PATH}/:id/${CONTROL_SEGMENT}/${rest[0]}`);
   if (method !== "POST") return fail("method_not_allowed", "Use POST", 405);
   if (rest[0] === HAND_BACK_SEGMENT) {
@@ -100,11 +104,16 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
   const given = await body();
   if (rest[0] === INPUT_SEGMENT) {
     person();
-    const input = personInput(given?.["input"]);
-    if (input === null || Object.keys(given ?? {}).length !== 1) return fail("invalid_body", "Expected { input }", 400);
-    return jsonResponse({ control: await controls.input(id, input) } satisfies { control: BrowserControl }, 200, NO_STORE);
+    const input = personInput(given?.["input"]), meant = given?.["target_id"];
+    if (input === null || Object.keys(given ?? {}).some((field) => field !== "input" && field !== "target_id") || (meant !== undefined && typeof meant !== "string")) return fail("invalid_body", "Expected { input } and, optionally, target_id", 400);
+    return jsonResponse({ control: await controls.input(id, input, meant) } satisfies { control: BrowserControl }, 200, NO_STORE);
   }
   agentHere();
+  if (rest[0] === HAND_OVER_SEGMENT) {
+    const reason = handOverReason(given?.["reason"]);
+    if (reason === null || Object.keys(given ?? {}).length !== 1) return fail("invalid_body", NO_REASON, 400);
+    return jsonResponse({ control: await controls.handOver(id, key, reason) } satisfies { control: BrowserControl }, 200, NO_STORE);
+  }
   const action = agentAction(given?.["action"]);
   if (action === null || Object.keys(given ?? {}).length !== 1) return fail("invalid_body", "Expected { action }", 400);
   return jsonResponse({ result: await controls.act(id, key, action) } satisfies { result: ActionResult }, 200, NO_STORE);

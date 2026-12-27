@@ -1,6 +1,6 @@
 import { BROWSER_REFUSALS, browserPanelUrl, isLocalhostPage, type BrowserPanel, type BrowserPanelDisplay, type BrowserRefusal } from "../protocol/browser-panel.ts";
 import { machinePath } from "../protocol/machines.ts";
-import { KEY_HEADER, type ActionResult, type AgentAction, type BrowserControl, type ControlState, type PageRead } from "../protocol/browser-control.ts";
+import { KEY_HEADER, NO_REASON, handOverReason, type ActionResult, type AgentAction, type BrowserControl, type ControlHolder, type ControlState, type PageRead } from "../protocol/browser-control.ts";
 import { browserRequests } from "./browser-requests.ts";
 import { OvisError, assertKnownKeys } from "./errors.ts";
 import { type OvisTransport, assertValidMachineId, readSnapshot, requestJson, sendJson } from "./transport.ts";
@@ -35,13 +35,19 @@ export interface ControlOptions extends BrowserPanelOptions {
   readonly fresh?: boolean | undefined;
 }
 
+export interface ControlStateOptions extends BrowserPanelOptions {
+  /** The `seq` of an earlier answer: this one comes once something has changed since, or after about 25 seconds. While the person holds the page, only that they no longer do is a change. */
+  readonly after?: number | undefined;
+}
+
 /**
  * Where a tool that speaks the Chrome DevTools Protocol connects to the controlled page, on this PC's loopback:
  * `chromium.connectOverCDP(cdp.url, { headers: cdp.headers })` in Playwright. The connection sees one browser holding
- * this one page; its cookie reads are refused (a script it runs in the page sees what `document.cookie` shows), it
- * sends no file, opens no other page and does not size this one: it is 1280x800, or as large as the window that shows it
- * to the person. While the person holds the page every command fails with `browser_control_paused`, a read too, and no
- * event comes. It closes once the page is the agent's again, to be connected anew, and when the control ends.
+ * this one page and the windows that it opens; its cookie reads are refused (a script it runs in the page sees what
+ * `document.cookie` shows), it sends no file, opens no page of its own and does not size this one: it is 1280x800, or as
+ * large as the window that shows it to the person. A page that a window stands in front of gets no input. While the person
+ * holds the page every command fails with `browser_control_paused`, a read too, and no event comes. It closes once the page
+ * is the agent's again, to be connected anew, and when the control ends.
  */
 export interface BrowserCdp {
   readonly url: string;
@@ -52,6 +58,7 @@ export interface BrowserCdp {
 /**
  * An agent's control of one panel's page (packages/protocol/browser-control.ts): the page is a tab of the agent's
  * browser on this PC, on the agent profile (or a fresh one), and every call names the key the control started with.
+ * While a window that the page opened is open, every call is of the newest one, and says `window`.
  * While the person holds the page every call but `state` is refused with `browser_control_paused`, `read`, `screenshot`
  * and one that was under way included. Once the control has ended (its pane or the panel is gone) every call is refused
  * with `browser_control_ended`.
@@ -73,9 +80,17 @@ export interface BrowserDriver {
   press(key: string, options?: BrowserPanelOptions): Promise<ActionResult>;
   scroll(dy: number, options?: BrowserPanelOptions & { readonly dx?: number | undefined }): Promise<ActionResult>;
   /** The page's view as a PNG, base64. */
-  screenshot(options?: BrowserPanelOptions): Promise<{ mime: "image/png"; data: string }>;
+  screenshot(options?: BrowserPanelOptions): Promise<{ mime: "image/png"; data: string; window?: true }>;
+  /** Closes the window in front of the page, never the page. */
+  closeWindow(options?: BrowserPanelOptions): Promise<ActionResult>;
   /** Who holds the page and what was last done; no image (`screenshot` takes one), and no address or title while the person holds it. */
-  state(options?: BrowserPanelOptions): Promise<ControlState>;
+  state(options?: ControlStateOptions): Promise<ControlState>;
+  /**
+   * Gives the page to the person, for what is theirs to do there: a sign-in, a code, the last press. `reason` tells them what, on
+   * their devices' alerts too: a line of plain text, without an address. The page is theirs until they give it back or close it,
+   * which `state` with `after` waits for.
+   */
+  handOver(reason: string, options?: BrowserPanelOptions): Promise<BrowserControl>;
   end(options?: BrowserPanelOptions): Promise<void>;
 }
 
@@ -107,18 +122,20 @@ export interface BrowserApi {
   close(panelId: string, options?: CloseBrowserPanelOptions): Promise<BrowserPanel | null>;
   /**
    * Starts the control of a panel's page for the agent in `paneId`, a pane of this PC. No one is asked: the person sees
-   * the page and what is done to it in the panel, and takes it over by using it.
+   * the page and what is done to it in the panel, and takes it over by using it. `lastPress`: who does the last press that pays,
+   * sends an application, posts or deletes, as the person has set it for this PC; an Ovis that takes no hand-over yet names nobody.
    */
-  control(panelId: string, paneId: string, options?: ControlOptions): Promise<{ control: BrowserControl; driver: BrowserDriver }>;
+  control(panelId: string, paneId: string, options?: ControlOptions): Promise<{ control: BrowserControl; driver: BrowserDriver; lastPress?: ControlHolder }>;
   /** The driver of a control started earlier, from its key. */
   driver(panelId: string, key: string): BrowserDriver;
   /** Who holds the panel's page and what was last done, without the image. */
-  controlState(panelId: string, options?: BrowserPanelOptions): Promise<ControlState>;
+  controlState(panelId: string, options?: ControlStateOptions): Promise<ControlState>;
 }
 
 const SIGNAL_KEYS = ["signal"] as const;
 const OPEN_KEYS = ["profile", "place", "signal"] as const;
 const CONTROL_KEYS = ["fresh", "signal"] as const;
+const STATE_KEYS = ["after", "signal"] as const;
 const CLOSE_KEYS = ["tabId", "signal"] as const;
 const READ_KEYS = ["selector", "signal"] as const;
 const TYPE_KEYS = ["selector", "submit", "signal"] as const;
@@ -175,6 +192,10 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
     if (profile !== undefined && profile !== (local ? "viewer" : "agent")) return "browser_profile_not_shared";
     return pc === "local" ? null : "browser_pc_unsupported";
   };
+  const state = (panelId: string, options: ControlStateOptions | undefined, context: string): Promise<ControlState> => {
+    const { after, signal } = checked(options, STATE_KEYS, context) ?? {};
+    return requests.controlState(panelId, after, signal, false);
+  };
   const driver = (panelId: string, key: string, cdpUrl: string | null = null): BrowserDriver => {
     requireText(panelId, "panelId", "browser.driver");
     requireText(key, "key", "browser.driver");
@@ -201,9 +222,15 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
       async screenshot(options) {
         const result = await act({ kind: "screenshot" }, checked(options, SIGNAL_KEYS, "browser.screenshot")?.signal);
         if (result.kind !== "screenshot") throw new OvisError({ kind: "protocol", code: "unexpected_response", message: "browser.screenshot got no image back." });
-        return { mime: result.mime, data: result.data };
+        return { mime: result.mime, data: result.data, ...(result.window && { window: true }) };
       },
-      state: (options) => requests.controlState(panelId, undefined, checked(options, SIGNAL_KEYS, "browser.state")?.signal, false),
+      closeWindow: (options) => act({ kind: "close-window" }, checked(options, SIGNAL_KEYS, "browser.closeWindow")?.signal),
+      state: (options) => state(panelId, options, "browser.state"),
+      async handOver(given, options) {
+        const { signal } = checked(options, SIGNAL_KEYS, "browser.handOver") ?? {}, reason = handOverReason(given);
+        if (reason === null) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: NO_REASON });
+        return requests.handOver(panelId, key, reason, signal);
+      },
       end: (options) => requests.endControl(panelId, key, checked(options, SIGNAL_KEYS, "browser.end")?.signal),
     };
   };
@@ -249,13 +276,13 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
       requireText(paneId, "paneId", "browser.control");
       const { fresh, signal } = checked(options, CONTROL_KEYS, "browser.control") ?? {};
       if (fresh !== undefined && typeof fresh !== "boolean") throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.control takes fresh as true or false." });
-      const { control, key, cdp } = await requests.startControl(panelId, paneId, signal, fresh === true);
-      return { control, driver: driver(panelId, key, cdp?.url ?? null) };
+      const { control, key, cdp, last_press: lastPress } = await requests.startControl(panelId, paneId, signal, fresh === true);
+      return { control, driver: driver(panelId, key, cdp?.url ?? null), ...(lastPress === undefined ? {} : { lastPress }) };
     },
     driver: (panelId, key) => driver(panelId, key),
     async controlState(panelId, options) {
       requireText(panelId, "panelId", "browser.controlState");
-      return requests.controlState(panelId, undefined, checked(options, SIGNAL_KEYS, "browser.controlState")?.signal, false);
+      return state(panelId, options, "browser.controlState");
     },
   };
 }

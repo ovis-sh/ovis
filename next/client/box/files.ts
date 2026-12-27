@@ -37,6 +37,16 @@ export const editOf = (pc: PcView, pane: Pane, path: string): string => `edit:${
 
 /** The folder of a file as its pane sees it: without what is before the pane's own. */
 export const placeIn = (pane: Pane, path: string): string => { const folder = folderOf(path); return folder === pane.folder ? "" : pane.folder && folder.startsWith(`${pane.folder}/`) ? folder.slice(pane.folder.length + 1) : folder; };
+/** By which two paths of one PC are the same: Git writes one of Windows with other slashes. On Linux a `\` is a letter of a name. */
+export const alike = (path: string): string => (/^(?:[a-z]:[\\/]|\\\\)/i.test(path) ? path.replace(/\\/g, "/") : path).replace(/\/{2,}/g, "/");
+/** So large is a file, as today's screens say it. */
+export function sizeOf(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const megabytes = bytes / 2 ** 20;
+  return megabytes < 1 ? `${Math.round(bytes / 1024)} KB` : `${Math.round(megabytes * (megabytes < 10 ? 10 : 1)) / (megabytes < 10 ? 10 : 1)} MB`;
+}
+/** What stands behind the name of a file: its size, once that is known, and its folder. */
+export const about = (pane: Pane, path: string, size?: number): { place: string; whole: string } => ({ place: [size !== undefined && sizeOf(size), placeIn(pane, path)].filter(Boolean).join(" · "), whole: wholePath(pane, path) });
 /** The whole of it so. */
 export const shortOf = (pane: Pane, path: string): string => { const folder = placeIn(pane, path); return `${folder}${folder && !/[\\/]$/.test(folder) ? "/" : ""}${nameOf(path)}`; };
 
@@ -62,8 +72,16 @@ export async function namedIn(pc: string, pane: string, folder: string, words: s
   return answer.ok ? (await answer.json() as NamedFiles).files : await whyOf(answer);
 }
 
-export async function patchOf(pc: string, pane: string, from: string, { path, was }: Changes["files"][number], signal: AbortSignal): Promise<string> {
-  const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/changes?${new URLSearchParams({ from, path, ...was === null ? {} : { was } })}`, { signal });
+/** The Markdown below `folder`, by the paths from there; `more`: there are others. An older PC gives the best hundred that have these letters in their names. */
+export async function documentsIn(pc: string, pane: string, folder: string, plain: boolean, signal: AbortSignal): Promise<{ files: readonly string[]; more: boolean } | string> {
+  const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/files?${new URLSearchParams({ named: ".md", documents: "", below: folder, most: "100", ...plain && { plain: "" } })}`, { signal });
+  if (!answer.ok) return await whyOf(answer);
+  const { files, more = files.length >= MOST_NAMED } = await answer.json() as NamedFiles;
+  return { files: files.filter((path) => /\.(?:md|markdown|mdx)$/i.test(path)).sort(), more };
+}
+
+export async function patchOf(pc: string, pane: string, { from, to }: Pick<Changes, "from" | "to">, { path, was }: Changes["files"][number], signal: AbortSignal): Promise<string> {
+  const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/changes?${new URLSearchParams({ from, path, ...to !== undefined && { to }, ...was === null ? {} : { was } })}`, { signal });
   if (!answer.ok) throw new Error(await whyOf(answer));
   return answer.text();
 }

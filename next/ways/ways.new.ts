@@ -1,0 +1,588 @@
+import { deepEqual, equal, ok } from "node:assert/strict";
+import type { Locator, Page } from "playwright-core";
+import { talk } from "./shop.ts";
+import { box, gone, leftBelow, picks, see, tap, until, type Ways } from "./ways.ts";
+import { entry, menuOf, row, withTrees } from "./ways.menus.ts";
+import { fingers } from "./ways.terminal.ts";
+
+/** New work lies over the screen it was asked for from, as today's does. */
+const PC = { size: { width: 1440, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } };
+const path = (page: Page): string => new URL(page.url()).pathname;
+const field = (page: Page, name: string): Locator => page.getByRole("textbox", { name, exact: true });
+const agent = (page: Page): Locator => page.getByRole("combobox", { name: "Agent", exact: true });
+const keep = (on: Locator): Promise<void> => on.evaluate((el) => { Object.assign(el, { kept: true }); });
+const kept = (on: Locator): Promise<boolean> => on.evaluate((el) => (el as unknown as { kept?: boolean }).kept === true);
+const active = (on: Locator): Promise<boolean> => on.evaluate((el) => el.contains(el.ownerDocument.activeElement));
+/** What is in it scrolls nowhere. */
+const whole = (on: Locator): Promise<boolean> => on.evaluate((el) => [...el.querySelectorAll("*")].every((one) => one.tagName === "TEXTAREA" || one.scrollHeight <= one.clientHeight + 1 || !/auto|scroll/.test(getComputedStyle(one).overflowY)));
+
+export const NEW_WAYS: Ways = {
+  "new work lies over a chat, which stays as it is, and every way out leads back there with what was written kept": { ...PC, async walk({ page, pc, open }) {
+    withTrees(pc);
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Turn line ${i} with enough words to take space.` }))));
+    await open("/next/pane/pay");
+    const log = page.locator("[role=log]"), popup = page.getByRole("dialog", { name: /^New worktree/ });
+    await see(log.getByText("Turn line 119"));
+    await box(page).fill("half a message");
+    await log.evaluate((el) => { el.scrollTop = getComputedStyle(el).flexDirection === "column-reverse" ? -800 : 800; });
+    await keep(log);
+    let place = -1;
+    await until(async () => { const was = place; await Bun.sleep(400); place = await leftBelow(log); return place === was; });
+    const stays = async (): Promise<void> => { equal(await kept(log), true, "the chat was made anew"); equal(await leftBelow(log), place); equal(await box(page).inputValue(), "half a message"); };
+    const opens = async (): Promise<void> => { await menuOf(page, row(page, "workspace", "|checkout")); await entry(page, "New worktree").click(); await see(popup); await until(() => active(field(page, "Branch"))); };
+    await opens();
+    equal(path(page), "/next/new/checkout/worktree");
+    await see(popup.getByRole("heading", { name: /^New worktree · checkout-api/ }));
+    await stays();
+    // in the middle, as wide as today's
+    await until(async () => (await popup.boundingBox())!.width === 525);
+    const { x, y, height } = (await popup.boundingBox())!;
+    ok(Math.abs(x + 262.5 - 720) <= 1 && Math.abs(y + height / 2 - 450) <= 1);
+    ok(await whole(popup));
+    equal(await log.evaluate((el) => el.closest("[inert]") !== null), true);
+    for (let i = 0; i < 20; i++) { await page.keyboard.press("Tab"); await until(() => active(popup)); }
+    const outs: Record<string, () => Promise<unknown>> = { "the button": () => popup.getByRole("button", { name: "Close", exact: true }).click(), Escape: () => page.keyboard.press("Escape"), "a press beside it": () => page.mouse.click(8, 450), Back: () => page.goBack() };
+    for (const [name, out] of Object.entries(outs)) {
+      if (!await popup.count()) await opens();
+      await field(page, "Branch").fill(`fix/${name.replace(/\W/g, "-")}`);
+      await out();
+      await gone(popup);
+      equal(path(page), "/next/pane/pay", name);
+      await stays();
+      await opens();
+      equal(await field(page, "Branch").inputValue(), `fix/${name.replace(/\W/g, "-")}`, name);
+    }
+    // nor does it go with the page
+    await page.reload();
+    equal(await field(page, "Branch").inputValue(), "fix/Back");
+    await see(log);
+    // only who says so is without it
+    await popup.getByRole("button", { name: "Cancel", exact: true }).click();
+    await gone(popup);
+    equal(path(page), "/next/pane/pay");
+    await opens();
+    ok(/^worktree\//.test(await field(page, "Branch").inputValue()));
+    equal(pc.layouts.length, 0);
+  } },
+
+  "new work lies over a terminal, which goes on, and leads to what was begun, whose Back is the pane before": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay");
+    await open("/next/");
+    await open("/next/pane/pay/terminal");
+    const screen = page.locator("section.terminal").first(), popup = page.getByRole("dialog", { name: /^New tab/ });
+    await until(() => terminal.sizes.length > 0);
+    await Bun.sleep(500);
+    await keep(screen);
+    const before = [terminal.opened, terminal.sizes.join()];
+    await menuOf(page, row(page, "tab", "pay-tab"));
+    await entry(page, "New tab with agent…").click();
+    await see(popup);
+    terminal.print("said meanwhile\r\n");
+    await until(async () => (await screen.textContent())!.includes("said meanwhile"));
+    await until(() => active(agent(page)));
+    // Escape is first for the list of the agents
+    await agent(page).click();
+    await see(page.getByRole("option", { name: "Codex" }));
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("option", { name: "Codex" }));
+    await Bun.sleep(200);
+    ok(await popup.isVisible());
+    // and with the keys alone somebody is chosen
+    await page.keyboard.press("Enter");
+    await see(page.getByRole("option", { name: "Codex" }));
+    await until(() => active(page.getByRole("listbox")));
+    await page.keyboard.type("Cod");
+    await see(page.locator("[role=option][data-highlighted]", { hasText: "Codex" }));
+    await page.keyboard.press("Enter");
+    await until(async () => await agent(page).textContent() === "Codex");
+    deepEqual([terminal.opened, terminal.sizes.join(), await kept(screen)], [...before, true]);
+    // nobody gets out of it by a stray press while it starts
+    pc.delayMs = 1_500;
+    await popup.getByRole("button", { name: "Start", exact: true }).click();
+    await see(popup.getByText("Starting…"));
+    await page.keyboard.press("Escape");
+    await page.mouse.click(8, 450);
+    ok(await popup.isVisible());
+    pc.delayMs = 0;
+    await until(() => /\/pane\/new\d+/.test(path(page)));
+    await gone(popup);
+    deepEqual(pc.layouts.at(-1), { do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex" } });
+    await page.goBack();
+    await until(() => path(page) === "/next/pane/pay/terminal");
+    equal(await popup.count(), 0);
+    // who was started last is there the next time
+    await menuOf(page, row(page, "tab", "pay-tab"));
+    await entry(page, "New tab with agent…").click();
+    await until(async () => await agent(page).textContent() === "Codex");
+  } },
+
+  "an agent that was started and ended while nobody looked leaves a terminal, and so does one that never came": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const home = { kind: "workspace" as const, id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"] };
+    let id = "";
+    const shell = (): void => { pc.put({ kind: "pane", id, title: "sh", folder: "/work", agent: null, status: "idle" }); };
+    pc.onChange = (change) => {
+      if (change.do !== "new_tab") return null;
+      home.panes = [...home.panes, id];
+      home.tabs = [...home.tabs, `${id}-tab`];
+      shell();
+      pc.put({ kind: "tab", id: `${id}-tab`, name: null, shape: { pane: id }, alone: null }, home);
+      return id;
+    };
+    const starts = async (one: string): Promise<void> => {
+      id = one;
+      await open("/next/new/checkout");
+      await picks(page, "Codex");
+      await page.getByRole("button", { name: "Start", exact: true }).tap();
+      await until(() => path(page) === `/next/pane/${one}`);
+    }, chat = page.getByRole("link", { name: "Chat", exact: true }), terminal = page.locator("section.terminal");
+    await starts("brief");
+    // they leave before the PC tells of the agent, which ends before they are back
+    await page.locator("a.back").tap();
+    await until(() => path(page) === "/next/");
+    pc.put({ kind: "pane", id, title: "Codex", folder: "/work", agent: { id: "codex", name: "Codex" }, status: "idle" });
+    await see(page.locator(".agents").getByRole("link", { name: "Codex" }));
+    shell();
+    await gone(page.locator(".agents").getByRole("link", { name: "Codex" }));
+    await page.goBack();
+    // at once, and not when the time for one that never comes is over
+    await terminal.waitFor({ timeout: 3_000 });
+    equal(await chat.count(), 0);
+    // of one that the PC never tells of nobody waits for longer than this
+    await starts("never");
+    await terminal.waitFor({ timeout: 15_000 });
+    equal(await chat.count(), 0);
+  } },
+
+  "new work opened by its address lies over the list, and leads out to it": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const popup = page.getByRole("dialog", { name: /^New workspace/ });
+    await open("/next/new");
+    await see(popup);
+    await see(page.locator(".list"));
+    ok(await whole(popup));
+    await field(page, "Optional workspace label").fill("shelf");
+    await page.keyboard.press("Escape");
+    await gone(popup);
+    // beside the list a wide window shows what was looked at last
+    await until(() => path(page).startsWith("/next/pane/"));
+    await open("/next/new");
+    equal(await field(page, "Optional workspace label").inputValue(), "shelf");
+    // the terminal under it ends, and it stays
+    await open("/next/pane/retry");
+    await see(page.locator("[role=log], section.terminal"));
+    await page.keyboard.press("Control+Shift+O");
+    await see(popup);
+    pc.gone("pane:retry");
+    await Bun.sleep(500);
+    equal(path(page), "/next/new");
+    ok(await active(popup));
+    await page.keyboard.press("Escape");
+    await gone(popup);
+    ok(path(page).startsWith("/next/pane/") && path(page) !== "/next/pane/retry", path(page));
+  } },
+
+  "new work on a phone is a sheet from below that is pulled down, and its Back closes the list of agents first": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await tap(page.locator("a.back"));
+    const list = page.locator(".list"), popup = page.getByRole("dialog", { name: /^New workspace/ });
+    await see(list);
+    await keep(list);
+    const opens = async (): Promise<void> => { await tap(page.getByRole("link", { name: "New work · 쓰래드리퍼" })); await see(popup); await until(async () => { const { x, y, width, height } = (await popup.boundingBox())!; return x === 0 && width === 390 && height <= 776.5 && Math.abs(y + height - 844) <= 1; }); };
+    await opens();
+    for (const one of [agent(page), field(page, "Directory"), popup.getByRole("button", { name: "Cancel", exact: true }), popup.getByRole("button", { name: "Start", exact: true })]) ok((await one.boundingBox())!.height >= 44, "as large as a finger");
+    await agent(page).tap();
+    await see(page.getByRole("option", { name: "Codex" }));
+    await page.goBack();
+    await gone(page.getByRole("option", { name: "Codex" }));
+    equal(path(page), "/next/new");
+    await picks(page, "Claude Code");
+    await field(page, "Optional workspace label").fill("shelf");
+    // the list of the agents gives its place in the history back a moment after it has gone
+    await until(() => page.evaluate<boolean>("!history.state.over"));
+    await page.goBack();
+    await gone(popup);
+    equal(path(page), "/next/");
+    ok(await kept(list), "the list was made anew");
+    await opens();
+    equal(await field(page, "Optional workspace label").inputValue(), "shelf");
+    // an alert leads out of it, and Back in again: over the list, which comes back with it
+    await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
+    await until(() => path(page) === "/next/pane/count");
+    await page.goBack();
+    await see(popup);
+    await until(() => active(popup));
+    await until(() => popup.evaluate((el) => el.contains(el.ownerDocument.elementFromPoint(195, 800))));
+    equal(await field(page, "Optional workspace label").inputValue(), "shelf");
+    const { y } = (await popup.boundingBox())!;
+    await fingers(page, Array.from({ length: 12 }, (_, i) => ({ 1: [195, y + 14 + i * 40] as [number, number] })));
+    await gone(popup);
+    equal(path(page), "/next/");
+    await page.goBack();
+    await until(() => path(page) === "/next/pane/pay");
+  } },
+
+  "that new work may have begun is told again to whoever closes its form and comes back, whatever was written there": { ...PC, async walk({ page, pc, open }) {
+    withTrees(pc);
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    const popup = page.getByRole("dialog").filter({ has: page.getByRole("heading", { level: 1 }) }), warned = popup.getByText(/It may have started all the same/), start = popup.getByRole("button", { name: "Start", exact: true });
+    const opens = async (name: string): Promise<void> => { await menuOf(page, name === "New worktree" ? row(page, "workspace", "|checkout") : row(page, "tab", "pay-tab")); await entry(page, name).click(); await see(popup); };
+    const loses = async (button: Locator): Promise<void> => { pc.loseNext = 1; await button.click(); await see(popup.getByRole("button", { name: "Start all the same" })); await see(warned); };
+    const away = async (): Promise<void> => { await page.keyboard.press("Escape"); await gone(popup); };
+    // a form that nobody touched
+    await opens("New tab with agent…");
+    await loses(start);
+    await away();
+    await opens("New tab with agent…");
+    await see(warned);
+    // neither a word more, nor what is thrown away, nor a page that is loaded again says what came of it
+    await field(page, "Tab name (optional)").fill("Again");
+    await see(warned);
+    await popup.getByRole("button", { name: "Cancel", exact: true }).click();
+    await gone(popup);
+    await opens("New tab with agent…");
+    await see(warned);
+    equal(await field(page, "Tab name (optional)").inputValue(), "");
+    await page.reload();
+    await see(warned);
+    // nor does a refusal
+    pc.refuses = "No";
+    await start.click();
+    await see(popup.getByText("No", { exact: true }));
+    pc.refuses = null;
+    await away();
+    await opens("New tab with agent…");
+    await see(warned);
+    // who begins once more was told
+    const before = pc.layouts.length;
+    await start.click();
+    await gone(popup);
+    equal(pc.layouts.length, before + 1);
+    await opens("New tab with agent…");
+    await see(start);
+    equal(await warned.count(), 0);
+    // with only a branch
+    await away();
+    await opens("New worktree");
+    await field(page, "Branch").fill("fix/twice");
+    await loses(popup.getByRole("button", { name: "Create worktree" }));
+    await away();
+    await opens("New worktree");
+    await see(warned);
+    equal(await field(page, "Branch").inputValue(), "fix/twice");
+  } },
+
+  "that new work may have begun is told after the page was thrown away while an untouched form began": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/new");
+    pc.delayMs = 3_000;
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    await see(page.getByText("Starting…"));
+    await until(() => pc.came.includes("/v1/layout"));
+    pc.delayMs = 0;
+    await open("/next/new");
+    await see(page.getByText(/It may have started all the same/));
+  } },
+
+  "whoever leaves new work before the PC answers is told of it when they come back, until it does": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    const popup = page.getByRole("dialog").filter({ has: page.getByRole("heading", { level: 1 }) }), warned = popup.getByText(/It may have started all the same/), start = popup.getByRole("button", { name: "Start", exact: true }), first = field(page, "First message (optional)");
+    const opens = async (): Promise<void> => { await page.keyboard.press("Control+Shift+O"); await see(popup); await see(start); };
+    /** Presses `button`, and is out again with Back while the PC takes its time. */
+    const leaves = async (button: Locator): Promise<void> => {
+      pc.delayMs = 3_000;
+      pc.came.length = 0;
+      await button.click();
+      await until(() => pc.came.includes("/v1/layout"));
+      pc.delayMs = 0;
+      await page.goBack();
+      await gone(popup);
+    };
+    await see(page.locator("[role=log]"));
+    // it goes once the PC says that it is there
+    await opens();
+    await leaves(start);
+    await opens();
+    await see(warned);
+    await gone(warned);
+    equal(pc.layouts.length, 1);
+    // one that nobody answered for is tried again: also meanwhile
+    pc.loseNext = 1;
+    await start.click();
+    await see(popup.getByRole("button", { name: "Start all the same" }));
+    await leaves(popup.getByRole("button", { name: "Start all the same" }));
+    await opens();
+    await see(warned);
+    await gone(warned);
+    // what was thrown away does not come back with a late refusal
+    const [claude, ...others] = pc.agents;
+    pc.agents = [{ ...claude!, first: true }, ...others];
+    await page.reload();
+    await picks(page, "Claude Code");
+    await first.fill("Fix the login");
+    pc.refuses = "No";
+    await leaves(start);
+    await opens();
+    await see(warned);
+    await popup.getByRole("button", { name: "Cancel", exact: true }).click();
+    await gone(popup);
+    await opens();
+    await see(warned);
+    await gone(warned);
+    await page.reload();
+    await see(first);
+    equal(await first.inputValue(), "");
+  } },
+
+  "the keyboard does not get into the list of a phone while new work still loads over it": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    const bring = pc.hold(/\/new-.*\.js$/);
+    await open("/next/");
+    const list = page.locator(".list"), link = page.getByRole("link", { name: "New work · 쓰래드리퍼" });
+    await see(link);
+    await tap(link);
+    await until(() => page.evaluate<boolean>("document.activeElement?.getAttribute('aria-label') === 'New work'"));
+    for (const key of ["Shift+Tab", "Shift+Tab", "Tab", "Tab"]) { await page.keyboard.press(key); ok(!await active(list), key); }
+    bring();
+    await see(agent(page));
+    // and it is to be used again once that has gone
+    await page.goBack();
+    await gone(agent(page));
+    await tap(link);
+    await see(agent(page));
+  } },
+
+  "that an earlier conversation can be gone on with stays in sight on a phone, however many fields an agent has": { size: { width: 390, height: 640 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.agents = pc.agents.map((one) => one.id === "claude" ? { ...one, first: true } : one);
+    for (const path of ["/next/new/checkout", "/next/new"]) {
+      await open(path);
+      if (path === "/next/new") await field(page, "Directory").fill("/home/me/shop");
+      await picks(page, "Claude Code");
+      const line = page.getByRole("button", { name: "Go on with an earlier conversation" });
+      await see(field(page, "First message (optional)"));
+      await see(line);
+      // whole, above what starts it, and nothing lies over it
+      ok(await line.evaluate((line) => { const { left, top, bottom } = line.getBoundingClientRect(); return top > 0 && [top + 4, bottom - 4].every((y) => line.contains(document.elementFromPoint(left + 40, y))); }));
+      ok((await line.boundingBox())!.height >= 44);
+      // the last field can be read whole above it
+      const last = field(page, "First message (optional)");
+      await last.evaluate((last) => last.scrollIntoView({ block: "end" }));
+      ok((await last.boundingBox())!.y + (await last.boundingBox())!.height <= (await line.boundingBox())!.y + 1);
+      await tap(line);
+      await see(page.getByRole("button", { name: /환불 메일 문구/ }));
+    }
+  } },
+
+  "an earlier session says how it began and when, and goes on with one press": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/new/checkout/earlier");
+    const popup = page.getByRole("dialog", { name: /^Earlier sessions/ }), mail = popup.getByRole("button", { name: /환불 메일 문구/ });
+    await see(mail.getByText("환불이 끝났을 때 보내는 메일의 말을 더 짧게 고쳐 줘."));
+    ok(/\d{1,2}:\d{2}/.test((await mail.locator("time").textContent())!));
+    ok((await mail.boundingBox())!.height >= 44);
+    // it is where it is open already
+    await see(popup.getByRole("link", { name: /결제 중복 막기/ }).getByText("open now"));
+    // nothing beside them begins something else
+    equal(await popup.getByRole("button", { name: /^Start/ }).count(), 0);
+    await tap(mail);
+    await until(() => pc.typed.some((one) => one.includes('"resume":"a2b4"')));
+  } },
+
+  "whoever looks for a folder on a phone sees the end of a long path, finds one by its name and takes it": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const deep = `/home/me/${"projects/customers/northern-region/".repeat(2)}checkout`;
+    pc.files.set(`${deep}/src/a.ts`, "a");
+    pc.files.set(`${deep}/docs/a.md`, "a");
+    await open("/next/new");
+    const folder = field(page, "Directory"), find = page.getByRole("searchbox", { name: "Filter folders" }), use = page.getByRole("button", { name: "Use this folder" }), one = (name: string): Locator => page.getByRole("button", { name, exact: true });
+    const atEnd = (): Promise<boolean> => folder.evaluate((el) => el.scrollWidth > el.clientWidth && el.scrollLeft >= el.scrollWidth - el.clientWidth - 2);
+    await folder.fill(deep);
+    await tap(one("Browse"));
+    await until(atEnd);
+    await see(one("src"));
+    // the end of where one is stands in sight too
+    ok(await page.locator("fieldset").getByTitle(deep, { exact: true }).evaluate((el) => { const range = el.ownerDocument.createRange(), text = el.firstChild!.firstChild!, all = el.getBoundingClientRect(); range.setStart(text, text.textContent!.length - 8); range.setEnd(text, text.textContent!.length); const end = range.getBoundingClientRect(); return end.left >= all.left - 1 && end.right <= all.right + 1; }));
+    await find.fill("DOC");
+    await gone(one("src"));
+    await see(one("docs"));
+    // Enter begins nothing, and Escape takes only the words
+    await find.press("Enter");
+    await find.press("Escape");
+    equal(await find.inputValue(), "");
+    await see(one("src"));
+    await find.fill("nowhere");
+    await see(page.getByText("No folder here has “nowhere” in its name."));
+    await find.fill("src");
+    await tap(one("src"));
+    equal(await folder.inputValue(), `${deep}/src`);
+    await until(async () => await find.inputValue() === "");
+    for (const button of [one("Folder above"), one("Home folder"), use, find]) ok((await button.boundingBox())!.height >= 44);
+    await tap(use);
+    await gone(find);
+    equal(await folder.inputValue(), `${deep}/src`);
+    equal(pc.layouts.length, 0);
+    await tap(one("Browse"));
+    await tap(one("Home folder"));
+    await until(async () => await folder.inputValue() === "~");
+  } },
+
+  "whoever looks for a folder on a computer types at once, and Enter begins nothing": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/new");
+    const find = page.getByRole("searchbox", { name: "Filter folders" }), popup = page.getByRole("dialog", { name: /^New workspace/ });
+    await field(page, "Directory").fill("/home/me/shop");
+    await page.getByRole("button", { name: "Browse", exact: true }).click();
+    await until(() => active(find));
+    await see(page.getByRole("button", { name: "src", exact: true }));
+    await page.keyboard.type("nowhere");
+    await see(page.getByText("No folder here has “nowhere” in its name."));
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    equal(await find.inputValue(), "");
+    await see(popup);
+    await page.getByRole("button", { name: "Use this folder" }).click();
+    await gone(find);
+    equal(await field(page, "Directory").inputValue(), "/home/me/shop");
+    equal(pc.layouts.length, 0);
+  } },
+
+  "an agent that is not there yet is added from the list of agents, and what was written waits": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await see(page.locator("[role=log]"));
+    await open("/next/new/checkout");
+    const name = field(page, "Tab name (optional)");
+    await see(name);
+    // what it is called without one
+    equal(await name.getAttribute("placeholder"), "Tab 4");
+    await name.fill("refunds");
+    const before = await agent(page).textContent();
+    await tap(agent(page));
+    await tap(page.getByRole("option", { name: "Add another agent…" }));
+    await until(() => path(page) === "/next/settings/agents");
+    await gone(name);
+    await page.goBack();
+    await until(async () => path(page) === "/next/new/checkout" && await name.inputValue() === "refunds");
+    equal(await agent(page).textContent(), before);
+    equal(pc.layouts.length, 0);
+  } },
+
+  "whoever comes back from adding an agent finds it there, and the PC and all that was chosen for this launch": { size: { width: 390, height: 844 }, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const [address, other] = [...pcs].find(([at]) => at !== "")!, claude = pc.agents.find(({ id }) => id === "claude")!;
+    other.agents = [{ ...claude, first: true, permissions: ["acceptEdits", "plan"], efforts: ["low", "high"], models: true }];
+    other.offers.set("claude", { models: [{ id: "opus", name: "Opus 5.6", efforts: ["low", "high"], usual: "high" }] });
+    await open("/next/new");
+    const name = page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: (other.entities.get("pc") as { name: string }).name, exact: true });
+    await tap(name);
+    await picks(page, "Claude Code");
+    await field(page, "First message (optional)").fill("Fix the login");
+    const may = page.getByRole("combobox", { name: "Permissions" });
+    await may.selectOption("plan");
+    const effort = page.getByRole("combobox", { name: "Effort" });
+    await effort.selectOption("low");
+    await tap(agent(page));
+    await tap(page.getByRole("option", { name: "Add another agent…" }));
+    await until(() => path(page) === "/next/settings/agents");
+    other.agents = [...other.agents, { id: "pi", name: "Pi" }];
+    pc.came.length = 0;
+    await page.goBack();
+    await until(async () => await may.count() === 1 && await may.inputValue() === "plan");
+    equal(await name.getAttribute("aria-pressed"), "true");
+    equal(await field(page, "First message (optional)").inputValue(), "Fix the login");
+    ok(pc.came.some((one) => one.includes(address) && one.endsWith("/v1/agents?fresh=1")), pc.came.join());
+    await tap(agent(page));
+    await see(page.getByRole("option", { name: "Pi", exact: true }));
+    await page.keyboard.press("Escape");
+    await gone(page.getByRole("option"));
+    // the draft is as it was also where the page was loaded anew, in the settings or in the form, and where it was closed
+    const stands = async (): Promise<void> => {
+      await until(async () => await may.count() === 1 && await may.inputValue() === "plan");
+      equal(await name.getAttribute("aria-pressed"), "true");
+      equal(await effort.inputValue(), "low");
+      equal(await field(page, "First message (optional)").inputValue(), "Fix the login");
+    };
+    await tap(agent(page));
+    await tap(page.getByRole("option", { name: "Add another agent…" }));
+    await until(() => path(page) === "/next/settings/agents");
+    await page.reload();
+    await see(page.getByRole("dialog"));
+    pc.came.length = 0;
+    await page.goBack();
+    await stands();
+    ok(pc.came.some((one) => one.endsWith("/v1/agents?fresh=1")), pc.came.join());
+    await page.reload();
+    await stands();
+    await tap(page.getByRole("button", { name: "Close", exact: true }));
+    await gone(may);
+    await open("/next/new");
+    await stands();
+    // only who throws it away is without it
+    await tap(page.getByRole("button", { name: "Cancel", exact: true }));
+    await gone(may);
+    await open("/next/new");
+    await see(agent(page));
+    equal(await name.getAttribute("aria-pressed"), "false");
+    await tap(name);
+    await picks(page, "Claude Code");
+    await see(may);
+    equal(await may.inputValue(), "");
+    // nor does it come back with more where nobody could say what became of it
+    await may.selectOption("plan");
+    other.loseNext = 1;
+    await tap(page.getByRole("button", { name: "Start", exact: true }));
+    await see(page.getByRole("button", { name: "Start all the same" }));
+    await page.reload();
+    await until(async () => await may.count() === 1 && await may.inputValue() === "plan");
+    await see(page.getByText(/It may have started all the same/));
+    // and it begins as it was, after another page too
+    await field(page, "First message (optional)").fill("Fix the login");
+    await may.selectOption("plan");
+    await effort.selectOption("low");
+    await page.reload();
+    await stands();
+    await tap(page.getByRole("button", { name: /^Start/ }));
+    await until(() => other.typed.some((one) => one.includes('"permission":"plan"') && one.includes('"effort":"low"') && one.includes("Fix the login")));
+  } },
+
+  "the folder that is seen is the one that is used, and there is a way out of one that cannot be read": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // an answer that comes though nobody waits for it any more
+    await page.addInitScript(`(() => { const ask = window.fetch; window.fetch = (url, init) => String(url?.url ?? url).includes("late-one") ? new Promise((go) => setTimeout(go, 1500)).then(() => { window.late = true; return ask(typeof url === "string" ? url : url.url, { ...init, signal: undefined }); }) : ask(url, init); })()`);
+    // the home folder, as a PC says where it is
+    pc.files.set("/~/shop/a.ts", "a");
+    pc.files.set("/home/me/late-one/inside/a.ts", "a");
+    await open("/next/new");
+    const folder = field(page, "Directory"), use = page.getByRole("button", { name: "Use this folder" }), one = (name: string): Locator => page.getByRole("button", { name, exact: true });
+    await folder.fill("");
+    await tap(one("Browse"));
+    await see(one("shop"));
+    await tap(use);
+    await gone(use);
+    ok(/^\/.*~$/.test(await folder.inputValue()), await folder.inputValue());
+    ok(await one("Start").isEnabled());
+    // the first look finds nothing, nor what it would be in
+    await folder.fill("/nowhere/at/all");
+    await tap(one("Browse"));
+    await see(page.getByText("There is no such file."));
+    await tap(one("Folder above"));
+    await until(async () => await folder.inputValue() === "/nowhere/at");
+    await tap(one("Home folder"));
+    await until(async () => await folder.inputValue() === "~");
+    await folder.fill("/home/me/late-one");
+    await Bun.sleep(400);
+    await folder.fill("/home/me/shop");
+    await see(one("src"));
+    await until(() => page.evaluate<boolean>("window.late === true"));
+    await Bun.sleep(400);
+    ok(await one("src").isEnabled());
+    equal(await one("inside").count(), 0);
+    await tap(use);
+    equal(await folder.inputValue(), "/home/me/shop");
+  } },
+};

@@ -1,7 +1,7 @@
 /** The settings record's shape and its defaults. lib/settings-sanitize.ts reads a stored record into it; lib/settings.ts keeps, saves and applies it. */
 
 import { DEFAULT_THEME, type ThemeId } from "./themes.ts";
-import { NO_CUSTOM_THEMES, type CustomThemes } from "./customThemes.ts";
+import { NO_CUSTOM_THEMES, type CustomThemes } from "../../../../packages/terminal/themes/customThemes.ts";
 import type { LanguageSetting } from "./i18n/language.ts";
 import type { DoneAlerts } from "../../../../packages/protocol/notify-policy.ts";
 import type { AgentGroupSort } from "../../../../packages/protocol/attention.ts";
@@ -88,6 +88,8 @@ export interface Settings {
   ompHeldFiles: boolean;
   /** hc 0.1.23's restore_screen: a terminal hc brings back after a loss shows the screen it lost (apps/host/herdr-core/restore-screen.ts) */
   restoreLostScreen: boolean;
+  /** an agent is told to hand a web page over for the last press that pays, sends, posts or deletes (packages/protocol/browser-control.ts HAND_OVER); the new screens have its row */
+  pressLastMyself: boolean;
   lockedAgents: string[];
   /** the tabs every browser of the server draws pinned, by key (lib/tabPins.ts) */
   pinnedTabs: string[];
@@ -283,6 +285,7 @@ export const DEFAULT_SETTINGS: Settings = {
   opencodeParentEnds: false,
   ompHeldFiles: false,
   restoreLostScreen: false,
+  pressLastMyself: true,
   lockedAgents: [],
   pinnedTabs: [],
   agentNamedGroups: false,

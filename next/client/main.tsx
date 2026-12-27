@@ -1,4 +1,5 @@
 import "./old.ts";
+import { Plus, SquareTerminal } from "lucide-react";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { alertsNow, alertTrouble, stayOn, TURNED } from "./alerts.ts";
@@ -9,15 +10,15 @@ import { cameAlone, drawn, go, isLeaving, led, onNavigate, removed } from "./go.
 import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, tellHere } from "./here.ts";
 import { keptUnder, STORE_MS } from "./kept.ts";
-import { onKey, useKey } from "./keys.ts";
+import { keysNow, onKey, useKey } from "./keys.ts";
 import { type Later, later } from "./later.ts";
-import { useSheet } from "./more.tsx";
 import { letters } from "./letters.ts";
 import type { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useMarks, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { besideOf, canBegin, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
+import { PullsHere } from "./pull.tsx";
+import { besideOf, canBegin, hasBegun, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { useArrange } from "./screens/agents.tsx";
 import { BoxScreen } from "./screens/box.tsx";
@@ -27,9 +28,9 @@ import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./scree
 import { SettingsScreen } from "./screens/settings.tsx";
 import { LAST, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
-import { followPc, followTheme, settings } from "./settings.ts";
+import { followPc, followTheme, settings, subscribeSettings } from "./settings.ts";
 import { soon } from "./soon.ts";
-import { FIRST_HERE, HOME, isOwn, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
+import { FIRST_HERE, HOME, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
 import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
 import { say } from "./writing.ts";
@@ -43,8 +44,9 @@ export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string
 /** Every screen beside the list and the path it stands at, after the address of its PC. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
   ["/pane/:pane/file/:path", BoxScreen], ["/pane/:pane/web/:page", BoxScreen], ["/pane/:pane/helper/:task", BoxScreen], ["/pane/:pane/changes", BoxScreen], ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen],
-  ["/new", NewScreen], ["/new/:workspace", NewScreen], ["/new/:workspace/:for", NewScreen],
 ];
+/** Where new work begins, which lies over the screen as the settings do. */
+const NEW = ["/new", "/new/:workspace", "/new/:workspace/:for"];
 
 /** What `path` names in `pattern`, and as `pc` the address of the PC it begins with, or null when it is another path. */
 function match(pattern: string, path: string): Record<string, string> | null {
@@ -53,6 +55,7 @@ function match(pattern: string, path: string): Record<string, string> | null {
   try { return Object.fromEntries([["pc", pc] as const, ...wanted!.flatMap((part, i) => part.startsWith(":") ? [[part.slice(1), decodeURIComponent(given![i]!)]] : [])]); } catch { return null; }
 }
 
+const useSheet = later(() => import("./sheet.tsx"));
 /** Who waits for somebody. It comes after the first picture, and hears of everyone from then on. */
 const usePending = later(() => import("./screens/pending.tsx"));
 /** Comes after the first picture, or with the first thing it has to tell. */
@@ -90,11 +93,13 @@ const standing = new Promise<void>((resolve) => { stands = resolve; });
 
 function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<News> } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
   const views = useSyncExternalStore(all.subscribe, all.views);
-  // `set`: the address of the settings, which lie over the screen at `path`
+  // `set`: the address of what lies over the screen at `path`, the settings or new work
   const [path, set] = useSyncExternalStore(onNavigate, () => [...new Set([drawn(), screenAt(location.href)])].map((at) => at.slice(HOME.length)).join(" ")).split(" ") as [string, string?];
+  // the names of the buttons have their keys beside them
+  useSyncExternalStore(subscribeSettings, keysNow);
   const narrow = useNarrow();
   const find = (path: string) => SCREENS.flatMap(([pattern, Screen]) => { const at = match(pattern, path); return at ? [{ Screen, at, path }] : []; })[0];
-  const here = find(path);
+  const here = find(path), begins = set === undefined ? null : NEW.reduce<Record<string, string> | null>((at, pattern) => at ?? match(pattern, set), null);
   const shown = here ?? (narrow ? find(recall(LAST) ?? "") : undefined);
 
   // whoever looks at a pane when it ends goes to the one beside it, or to the next if that ends before they are there. The browser may take a moment, in which the pane is drawn as it was whatever else is told: or all that stands around it would be taken away and made anew
@@ -105,16 +110,28 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   const gone = leads || (pc && missing && (was?.key === key || was?.next === key)) ? was : undefined, pcs = gone && here ? gone.views : views;
   // where nothing stands beside the list of a wide window, what was looked at last does; and what was before that, where its PC now says that it has ended, or does not answer while others do
   const opened = useRef<string>(undefined), came = opened.current === HOME + path;
-  const seeks = !narrow && (!shown || (came && (missing || isAway(views, pc!))));
+  // and the app that is opened on a phone begins there too, until somebody touches it: the list they go to later, or load again there, is what they want
+  const [isFresh, setFresh] = useState(() => path === "/" && set === undefined && history.state === null);
+  const seeks = narrow ? isFresh : !shown || (came && (missing || isAway(views, pc!)));
   const [waited, setWaited] = useState(false);
-  const last = seeks ? lastLooked(views, !waited) : undefined;
-  const waits = seeks && last === undefined && !waited && lastLooked(views, false) !== undefined;
+  const last = seeks ? lastLooked(views, narrow || !waited, !narrow) : undefined;
+  const waits = seeks && !narrow && last === undefined && !waited && lastLooked(views, false) !== undefined;
   useEffect(() => {
     if (!waits) return;
     const timer = setTimeout(() => setWaited(true), WAIT_PC_MS);
     return () => clearTimeout(timer);
   }, [waits]);
   useEffect(() => { if (!seeks && waited) setWaited(false); }, [seeks, waited]);
+  useEffect(() => {
+    if (!isFresh) return;
+    const over = (): void => setFresh(false);
+    if (path !== "/") return over();
+    const timer = setTimeout(over, WAIT_PC_MS), heard = new AbortController();
+    for (const type of ["pointerdown", "keydown"]) addEventListener(type, over, { capture: true, signal: heard.signal });
+    return () => { clearTimeout(timer); heard.abort(); };
+  }, [isFresh, path]);
+  // a list that somebody has come back to, or was left at, is no app just opened when it is loaded again: its place in the history says so
+  useEffect(() => { if (!isFresh && path === "/" && set === undefined && history.state === null) history.replaceState({}, ""); }, [isFresh, path, set]);
   useLayoutEffect(() => {
     // its keyboard is for who types nowhere else, nor had begun to in the one before it
     if (last !== undefined) return go(opened.current = last, true, came || cameAlone() || document.activeElement !== document.body);
@@ -178,9 +195,9 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   useEffect(stands, []);
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   // before the list is drawn, whose link to this pane leads to the face one sees
-  if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
-  const list = (hide?: () => void) => <Held as="list"><List {...given} chosen={chosen} hide={hide} /></Held>;
-  const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><shown.Screen {...given} /></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
+  if (shown?.Screen === PaneScreen && !(of && at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
+  const list = (hide?: () => void) => <Held as="list"><PullsHere pcs={pcs}><List {...given} chosen={chosen} hide={hide} /></PullsHere></Held>;
+  const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><PullsHere pcs={pcs}><shown.Screen {...given} /></PullsHere></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
   const top = useNote(useSyncExternalStore(news?.subscribe ?? never, () => (news?.items().length ?? 0) > 0)), note = news && top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
   const spoken = useSpoken(), links = useLinks(NO_LINK_MENU);
@@ -189,7 +206,7 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} under={set !== undefined} onClose={shown && (() => go(`${HOME}${shown.path}`))}>{list()}</Over>}{note}
-  </div></Beside><Held of={set} as="screen"><SettingsScreen {...given} open={set !== undefined} at={match("/settings/:page", set ?? "") ?? {}} /></Held></>;
+  </div></Beside><Held of={set} as="screen"><NewScreen {...given} open={begins !== null} at={begins ?? {}} /><SettingsScreen {...given} open={set !== undefined && !begins} at={match("/settings/:page", set ?? "") ?? {}} /></Held></>;
 }
 
 /** What a terminal showed last is kept by what the list says. A part of its own, as the page is not to be drawn anew when the first terminal comes. */
@@ -206,36 +223,88 @@ function Nothing({ pcs }: { pcs: readonly PcView[] }) {
   const own = ownOf(pcs);
   if (shownOf(pcs).some((pc) => !isAway(pcs, pc) && workspacesOf(pc).length > 0)) return t.pick;
   if (!isOn(own) || pcOf(own)?.problem) return <None pcs={pcs} pc={own} />;
-  return canBegin(pcs, own) ? <a className="text-accent" href={`${HOME}${own.address}/new`}>{t.newWork}</a> : t.noneOpen;
+  return <><SquareTerminal size={20} aria-hidden className="mx-auto mb-3" /><b className="block font-semibold text-strong">{own.name}</b>{t.noneOpen}
+    {canBegin(pcs, own) && <a className="mx-auto mt-4 flex min-h-9 w-max items-center gap-2 rounded-md border border-hair-strong bg-raised px-3.5 text-sm font-medium text-strong hover:bg-hover touch:min-h-11" href={`${HOME}${own.address}/new`}><Plus size={16} />{t.newWork}</a>}</>;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();
 
 /** The list of a phone, over the pane: a drawer, or before that has come only a box, which stays one until it is closed. */
-function Over({ open, under, onClose, children }: { open: boolean; /** The settings lie over it: what closes something closes them. */ under: boolean; /** Without it nothing is open below: it stays, and takes all the width. */ onClose: (() => void) | undefined; children: ReactNode }) {
+function Over({ open, under, onClose, children }: { open: boolean; /** The settings or new work lie over it: what closes something closes them. */ under: boolean; /** Without it nothing is open below: it stays, and takes all the width. */ onClose: (() => void) | undefined; children: ReactNode }) {
   const alone = !onClose, come = useSheet(), [sheet, setSheet] = useState(come), [whole, setWhole] = useState(alone), width = whole ? "w-full" : "w-75 max-w-[80vw]";
   // on its way out it stays as wide as it was, and then something is open below it
   if (open && whole !== alone) setWhole(alone);
   // never while somebody looks at the list: what is under the finger would be made anew
   if (!open && sheet !== come) { setSheet(come); setWhole(false); }
-  if (sheet) return <sheet.Side label={t.workspaces} {...{ open, width }} onClose={under ? undefined : onClose} onGone={() => setWhole(false)}>{children}</sheet.Side>;
-  return open && <div role="dialog" aria-modal aria-label={t.workspaces} tabIndex={-1} ref={focus} className={`fixed inset-0 z-30 bg-scrim outline-none ${UNDER}`} onKeyDown={({ key }) => { if (key === "Escape") onClose?.(); }}
+  if (sheet) return <sheet.Side label={t.workspaces} {...{ open, under, width }} onClose={under ? undefined : onClose} onGone={() => setWhole(false)}>{children}</sheet.Side>;
+  return open && <div inert={under} role="dialog" aria-modal aria-label={t.workspaces} tabIndex={-1} ref={focus} className={`fixed inset-0 z-30 bg-scrim outline-none ${UNDER}`} onKeyDown={({ key }) => { if (key === "Escape") onClose?.(); }}
     onClick={({ target, currentTarget }) => { if (target === currentTarget) onClose?.(); }}><div className={`h-full ${width}`}>{children}</div></div>;
 }
 
+/** No bar of a browser takes as much as the lowest keyboard. */
+const KEYBOARD_PX = 120;
+/** A line to write in and what stands around it need more: an iPhone that was turned with its keyboard open may tell of less than nothing. */
+const LEAST_PX = 48;
+/** What a phone tells while it is turned is over sooner: iOS 27 passes other heights for up to 0.11 s. */
+const STANDS_MS = 300;
+/** What a keyboard left of the page, by the width of that. Tomorrow it may be another one: each right height that stands takes the place of the one before. */
+const KEYBOARD = "ovis:next-keyboard";
+/** The app was turned: iOS goes on with its wrong heights where the page is loaded anew, until the app is started again. */
+const WAS_TURNED = "ovis:next-turned";
+/** So much of the page the box gets where nobody has written on this iPhone yet, held upright and sideways. Upright less than any keyboard seen has left: a gap over the keys is better than a box behind them. Sideways the line of the PC's load stands lowest, and in less room than this it would lie over the words. */
+const LEFT = { upright: .45, sideways: .27 };
+function keptKeyboards(of: () => string | null): [number, number][] {
+  try {
+    const all = JSON.parse(of() ?? "[]") as [number, number][];
+    return all.filter(([width, height]) => typeof width === "number" && height >= LEAST_PX);
+  } catch { return []; /* what is there is not from here */ }
+}
+function wasTurned(): boolean { try { return sessionStorage.getItem(WAS_TURNED) !== null; } catch { return false; } }
 /** The part of the window a keyboard leaves free, which a phone's browser does not take off the page by itself. */
 function followKeyboard(): void {
   const view = window.visualViewport;
   if (!view) return;
-  let free = view.height;
+  // an iPad has keys of its own more often, and nobody has seen it tell of a wrong height
+  const inApp = (navigator as { standalone?: boolean }).standalone === true && navigator.userAgent.includes("iPhone");
+  let free = view.height, wide = document.documentElement.clientWidth, turned = inApp && wasTurned(), stands: ReturnType<typeof setTimeout> | undefined;
+  /** How high the page was at the most, by its width, and what a keyboard left of that: since the app was started, and before, when it may have been another one. */
+  const most = new Map<number, number>(), left = new Map(keptKeyboards(() => sessionStorage.getItem(KEYBOARD))), before = new Map(keptKeyboards(() => recall(KEYBOARD)));
   const fit = (): void => {
     if (view.scale > 1.01) return;
-    document.documentElement.style.setProperty("--height", `${view.height}px`);
+    const { style, clientWidth, clientHeight } = document.documentElement, told = view.height, isOne = told >= LEAST_PX, writes = document.activeElement?.matches("input, textarea, [contenteditable]") === true;
+    if (isOne) most.set(clientWidth, Math.max(clientHeight, most.get(clientWidth) ?? 0));
+    // held sideways it may never have been seen without a keyboard, and is as high as the screen is wide
+    const isSideways = inApp && clientWidth === Math.max(screen.width, screen.height), whole = Math.max(most.get(clientWidth) ?? clientHeight, isSideways ? Math.min(screen.width, screen.height) : 0), isOpen = writes && whole - told > KEYBOARD_PX;
+    if (inApp && clientWidth !== wide && !turned) {
+      turned = true;
+      try { sessionStorage.setItem(WAS_TURNED, "1"); } catch { /* until the page is loaded anew */ }
+    }
+    // once an iPhone was turned, the app of its home screen is told a wrong height at each one that opens, until it is started anew: less than nothing, or only the bar over the keys. No other number there says it right
+    const isWrong = !isOne || (turned && writes && !isOpen && told < whole);
+    // of one from before and a guess the lower one: a gap over the keys, and no box behind them
+    const guess = Math.min(before.get(clientWidth) ?? Infinity, turned ? Math.round(whole * (isSideways ? LEFT.sideways : LEFT.upright)) : Infinity);
+    const height = !isWrong ? told : (writes ? left.get(clientWidth) ?? (guess < Infinity ? guess : undefined) : undefined) ?? (isOne ? told : clientWidth === wide ? free : clientHeight);
+    clearTimeout(stands);
+    // at once where it is the first one or lower than that, as somebody may turn it right away. On the way of a turn it tells of higher ones: such a one has to stand first
+    if (isOpen && !isWrong && told !== left.get(clientWidth)) {
+      const known = (): void => {
+        left.set(clientWidth, told);
+        before.set(clientWidth, told);
+        if (!inApp) return;
+        remember(KEYBOARD, JSON.stringify([...before]));
+        try { sessionStorage.setItem(KEYBOARD, JSON.stringify([...left])); } catch { /* until the page is loaded anew */ }
+      };
+      if (told <= (left.get(clientWidth) ?? before.get(clientWidth) ?? Infinity)) known(); else stands = setTimeout(known, STANDS_MS);
+    }
+    style.setProperty("--height", `${height}px`);
+    // an iPhone says that the bar at the lower edge takes its room under the keyboard too. In the app of its home screen the page itself gets lower with what is seen of it, as a window does that somebody makes smaller
+    if (clientHeight - height > KEYBOARD_PX || (writes && whole - height > KEYBOARD_PX)) style.setProperty("--foot", "0px"); else style.removeProperty("--foot");
     if (view.offsetTop > 0) window.scrollTo(0, 0);
     // that takes a field far down out of sight again, which the browser had just moved above the keyboard
     const field = document.activeElement;
-    if (view.height < free && field?.matches("input, textarea:not(.xterm-helper-textarea)")) field.scrollIntoView({ block: "nearest" });
-    free = view.height;
+    if (height < free && field?.matches("input, textarea:not(.xterm-helper-textarea)")) field.scrollIntoView({ block: "nearest" });
+    free = height;
+    wide = clientWidth;
   };
   view.addEventListener("resize", fit);
   view.addEventListener("scroll", fit);
@@ -289,7 +358,7 @@ async function start(): Promise<void> {
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   drafts.follow(all.views());
 
-  let live = "", knownPcs: string | null = null, found = false, leaving = false, onIcon: number | undefined, taken: object | undefined;
+  let live = "", knownPcs: string | null = null, leaving = false, onIcon: number | undefined, taken: object | undefined;
   all.subscribe(() => {
     const pcs = all.views(), own = ownOf(pcs);
     followPc(own);
@@ -299,6 +368,7 @@ async function start(): Promise<void> {
     if (told && told !== taken) { taken = told; import("./taken.ts").then(({ take }) => { if (told === taken) take(told); }, () => { taken = undefined; }).catch((error: unknown) => { console.warn(error); }); }
     read.follow(pcs);
     drafts.follow(pcs);
+    hasBegun(pcs);
     shows?.(pcs);
     const active = pcs.filter(({ twin }) => !twin).map(({ address }) => address), known = own.connection === "live" ? [...active].sort().join("\0") : null;
     if (known !== knownPcs) { knownPcs = known; outbox.know(known === null ? null : new Set(active)); }
@@ -307,8 +377,6 @@ async function start(): Promise<void> {
     const waiting = inNeed(pcs);
     // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
     if (FIRST_HERE && SERVED && own.connection === "signed_out") unlock();
-    // as the page found it: whoever closes the last one later is at work
-    if (!found && own.connection === "live" && !pcOf(own)?.problem) { found = true; if (FIRST_HERE && SERVED && !own.watch && workspacesOf(own).length === 0 && isOwn(pcIn(begun.slice(HOME.length)))) void withOld().then(({ guide }) => { guide(); }).catch(() => {}); }
     if (SERVED && own.connection === "update" && !leaving) {
       leaving = true;
       // nothing more can be begun here, and what was typed into a terminal goes into its line

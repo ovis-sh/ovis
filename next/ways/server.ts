@@ -1,7 +1,9 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { pickSharedSettings, preferencesConflict, projectNextSettings, UPDATE_HEADER } from "../protocol/preferences.ts";
-import { statuslineRefusal, type AgentCatalogResponse, type AgentModelsResponse, type AgentSkillsChange, type AgentSkillsResponse, type IntegrationsResponse, type RuntimeHealth, type RuntimeName, type StatuslineState } from "../protocol/settings-agents.ts";
+import { statuslineRefusal, type AgentCatalogResponse, type AgentModelsResponse, type AgentSkillsChange, type AgentSkillsResponse, type AgentTabStarted, type IntegrationsResponse, type RuntimeHealth, type RuntimeName, type StatuslineState } from "../protocol/settings-agents.ts";
+import type { Counts, Updates } from "../protocol/updates.ts";
+import type { Hub, UsageAccount, UsageReport } from "../protocol/usage.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
@@ -72,6 +74,8 @@ export class ScriptedPc {
   readonly locked = new Set<string>();
   made = 0;
   changes: Changes | null = null;
+  /** By `staged`, or `commits` and the first of them. Without one it is an older PC, which answers with `changes`. */
+  readonly compared = new Map<string, Changes>();
   agents: Agents["agents"] = [];
   /** What each of those offers before it is started. */
   readonly offers = new Map<string, Models>();
@@ -97,12 +101,36 @@ export class ScriptedPc {
   telemetryList = 2;
   readonly telemetryReadings: unknown[] = [];
   appVersion = "0.5.19";
+  /** It is updated by whoever started it, and names its version nowhere but in its health. */
+  unmanaged = false;
+  /** What it says of its releases beside that, why it does none of it, and what it was asked. */
+  releases: Partial<Updates> = {};
+  updateRefusal: { code: string; message: string } | null = null;
+  readonly updateAsks: { path: string; body: unknown }[] = [];
+  countsBlocked = false;
+  /** What it counts is not read, though it takes a change. */
+  countsUnread = false;
+  /** The herdr of this PC as the host tells of it; null where it cannot be updated from here. */
+  herdrUpdate: { phase: "idle" | "updating" | "error"; output: string | null; finished_at?: string } | null = null;
+  tailscale: "missing" | "stopped" | "running" = "running";
   /** Host-typed settings page answers and refusals for Agents, Models, Usage and Runtime. */
   catalog: AgentCatalogResponse | null = null;
   catalogFail = false;
   catalogRechecks = 0;
+  /** Which agents were asked for, and why none can be installed. Each runs in a terminal of its own, and is there once a way says so (`catalog`). */
+  readonly installs: string[] = [];
+  installRefusal: { code: string; message: string } | null = null;
+  /** So many are begun, and what stands before this PC loses the answer. */
+  installsLost = 0;
+  /** The addresses that an alert was sent to try them, and what came of it where that is not 204. */
+  readonly alertsTried: string[] = [];
+  alertTryFails: { status: number; code: string } | null = null;
+  /** What the routes of today's screens answer about its pull requests, by route and number, and by the job of a log; and what was asked. */
+  readonly pulls = new Map<string, unknown>();
+  readonly pullsAsked: string[] = [];
   integrations: IntegrationsResponse = { integrations: [] };
-  integrationsFail = false;
+  /** 404 is what a PC says whose runtime has none of them. */
+  integrationsFail: boolean | 404 = false;
   skills: AgentSkillsResponse = { app_version: "0.5.19", removed: false, outdated: false, skills: [] };
   skillsFail = false;
   readonly skillsActions: AgentSkillsChange["action"][] = [];
@@ -160,6 +188,16 @@ export class ScriptedPc {
   async part(path: string): Promise<void> {
     this.parts.push(path);
     for (const [file, until] of this.#late) if (file.test(path)) await until;
+  }
+  /** POST agent-catalog/install as the host answers it (apps/host/panes/agent-catalog-install.ts). */
+  async install(request: Request): Promise<Response> {
+    if (this.watch) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
+    const { agent } = await request.json() as { agent: string };
+    this.installs.push(agent);
+    await this.part("agent-catalog/install");
+    if (this.installsLost > 0) { this.installsLost -= 1; return new Response(null, { status: 504 }); }
+    if (this.installRefusal !== null) return Response.json({ error: this.installRefusal }, { status: 409 });
+    return Response.json({ pane_id: "count", workspace_id: "blog", command: `install ${agent}`, shell: "posix" } satisfies AgentTabStarted);
   }
   /** Its Ovis is from before /v1. */
   old = false;
@@ -436,7 +474,7 @@ export class ScriptedPc {
       return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(helper === null ? pane : `${pane}/${helper}`, query, helper, task);
     }
     if (what === "changes") await this.part(path);
-    if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.changes);
+    if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.compared.get([query.get("of"), query.get("base")].filter(Boolean).join(" ")) ?? this.changes);
     if (what === "aside") {
       const asked = await request.json() as AsideQuestion;
       this.asides.push(asked);
@@ -492,10 +530,46 @@ export class ScriptedPc {
     return Response.json(receipt);
   }
 
+  /** What this PC is signed in to as its settings list it, and what was asked for that list: taken off, or put back. */
+  usage: UsageReport = { providers: [], removed: [] };
+  readonly accountAsks: string[] = [];
+  /** An older Ovis: whoever takes an account off its list may name the account, and nothing else. */
+  accountsOld = false;
+  /** Neither its accounts nor its hub are read. */
+  accountsUnread = false;
+  /** The hub that this PC knows, its key, and why it does not answer; what was asked of it, without a key but with whether there was one. */
+  hub: Hub = { configured: false, url: "http://localhost:8317", ok: false, problem: null };
+  hubKey: string | null = null;
+  hubProblem: string | null = null;
+  readonly hubAsks: string[] = [];
+  /** As apps/host/services/usage/usage-account-list.ts keeps it: one that is taken off the list stays signed in. */
+  async accounts(request: Request): Promise<Response> {
+    const asked = await request.json() as { account: string; shown?: string }, { account, shown } = asked, gone = request.method === "DELETE", { providers, removed = [] } = this.usage, one = [...providers, ...removed].find(({ key }) => key === account);
+    this.accountAsks.push(`${request.method} ${account}`);
+    if (this.accountsOld && Object.keys(asked).length !== 1) return Response.json({ error: { code: "invalid_account", message: "Name one listed account" } }, { status: 400 });
+    if (!one) return Response.json({ error: { code: "account_not_found", message: "This PC no longer lists that account." } }, { status: 404 });
+    if (gone && shown !== undefined && shown !== one.whose) return Response.json({ error: { code: "account_changed", message: "Another account is signed in there now, and was not removed" } }, { status: 409 });
+    const rest = (all: readonly UsageAccount[]): UsageAccount[] => all.filter((other) => other !== one);
+    this.usage = { providers: gone ? rest(providers) : [...rest(providers), one], removed: gone ? [...rest(removed), one] : rest(removed) };
+    return new Response(null, { status: 204 });
+  }
+  /** As apps/host/routes/cliproxy-routes.ts: another address needs the key again, and the key is never told. */
+  async throughHub(request: Request): Promise<Response> {
+    if (request.method === "GET") return this.accountsUnread ? new Response(null, { status: 503 }) : Response.json(this.hub);
+    const body = await request.text(), { url = this.hub.url, management_key: given } = (body ? JSON.parse(body) : {}) as { url?: string; management_key?: string }, key = given ?? (this.hub.url === url ? this.hubKey : null);
+    this.hubAsks.push([request.method, url, given && "key"].filter(Boolean).join(" "));
+    if (request.method === "PUT" && !key) return Response.json({ error: { code: "cliproxy", message: "Invalid Hub request" } }, { status: 400 });
+    if (request.method === "DELETE" && url !== this.hub.url) return Response.json({ error: { code: "cliproxy_changed", message: "The Hub was changed meanwhile, and was not removed" } }, { status: 409 });
+    this.hubKey = request.method === "DELETE" ? null : key;
+    this.hub = request.method === "DELETE" ? { ...this.hub, configured: false, ok: false, problem: null } : { configured: true, url, ok: this.hubProblem === null, problem: this.hubProblem };
+    return Response.json(this.hub);
+  }
+
   async login(request: Request, path: string): Promise<Response> {
     if (request.method === "GET") return Response.json(this.signIn);
     const asked = await request.json() as Record<string, unknown>;
     this.signIns.push([path, ...Object.values(asked)].filter(Boolean).join(" "));
+    if (path === "/code") await this.part("usage/login/code");
     return path || !asked["follow"] ? path ? new Response(null, { status: 204 }) : Response.json({ pane_id: "pay" }) : Response.json({ login_id: "one" });
   }
 
@@ -736,6 +810,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       const [, updated] = /^\/api\/machines\/([^/]+)\/update$/.exec(pathname) ?? [], asked = ["x-herdr-machine", "x-herdr-update"].every((name) => request.headers.get(name) === "1");
       if (updated) { pcs().get(updated)!.updates += asked ? 1 : 0; return new Response(null, { status: asked ? 202 : 403 }); }
       const [, kept] = /^\/api\/machines\/([^/]+)$/.exec(pathname) ?? [];
+      if (pathname.startsWith("/api/machines/") && request.method !== "GET" && request.headers.get("x-herdr-machine") !== "1") return Response.json({ error: { code: "invalid_machine_request", message: "Use PC controls from this app" } }, { status: 403 });
       if (kept && kept !== "address") {
         const own = pcs().get("")!;
         if (request.headers.get("x-herdr-machine") !== "1") return Response.json({ error: { code: "invalid_machine_request", message: "Use PC controls from this app" } }, { status: 403 });
@@ -755,29 +830,63 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         if (family === "") return Response.json({ fonts: [...fonts].map(([family, { size }]) => ({ file: `${family}.woff2`, family, weight: 400, style: "normal", bytes: size, version: String(size) })) });
         return fonts.has(family) ? new Response(fonts.get(family)) : new Response(null, { status: 404 });
       }
+      if (pathname === "/api/usage") return pcs().get("")!.accountsUnread ? new Response(null, { status: 503 }) : Response.json(pcs().get("")!.usage);
+      if (pathname === "/api/usage/accounts") return await pcs().get("")!.accounts(request);
+      if (pathname === "/api/cliproxy") return await pcs().get("")!.throughHub(request);
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
+      const [installs, onPc = ""] = /^\/api\/(?:machines\/([^/]+)\/)?agent-catalog\/install$/.exec(pathname) ?? [];
+      if (installs !== undefined) return await pcs().get(onPc)!.install(request);
+      if (pathname === "/api/push/test") {
+        const own = pcs().get("")!, fails = own.alertTryFails;
+        own.alertsTried.push((await request.json() as { endpoint: string }).endpoint);
+        await own.part("push/test");
+        return fails ? Response.json({ error: { code: fails.code, message: fails.code } }, { status: fails.status }) : new Response(null, { status: 204 });
+      }
+      const [, pullPc = "local", pullSub] = /^\/api\/(?:machines\/([^/]+)\/)?workspace\/(prs?|pr\/log)$/.exec(pathname) ?? [], ofPulls = pullSub && pcs().get(pullPc === "local" ? "" : pullPc);
+      if (ofPulls) {
+        ofPulls.pullsAsked.push(pullSub + search);
+        const told = ofPulls.pulls.get([pullSub, searchParams.get("pr_number") ?? searchParams.get("job_id")].filter(Boolean).join(" "));
+        return told ? Response.json(told) : Response.json({ error: { code: "gh_signed_out", message: "gh on this PC is not signed in to GitHub" } }, { status: 409 });
+      }
       const [, machId, machSub] = /^\/api\/machines\/([^/]+)\/(agent-catalog|integrations)$/.exec(pathname) ?? [];
       if (machId && machSub) {
         const target = pcs().get(machId === "local" ? "" : machId);
         if (!target || target.off) return new Response(null, { status: 502 });
         if (machSub === "agent-catalog") {
           if (searchParams.get("recheck") === "1" && !target.watch) target.catalogRechecks++;
+          await target.part("agent-catalog");
           if (target.catalogFail) return Response.json({ error: { code: "failed", message: "catalog failed" } }, { status: 503 });
           return Response.json(target.catalog ?? { platform: "linux", agents: target.agents.map((a) => ({ id: a.id, name: a.name, detect: { binaries: [a.id] }, sign_in: null, install: null, no_install: null, min_version: null, state: { installed: true, binary: `/usr/local/bin/${a.id}`, on_path: true, version: "1.0.0", version_error: null, meets_min_version: true } })) } satisfies AgentCatalogResponse);
         }
-        return target.integrationsFail ? Response.json({ error: { code: "failed", message: "integrations failed" } }, { status: 503 }) : Response.json(target.integrations satisfies IntegrationsResponse);
+        return target.integrationsFail ? Response.json({ error: { code: "failed", message: "integrations failed" } }, { status: target.integrationsFail === 404 ? 404 : 503 }) : Response.json(target.integrations satisfies IntegrationsResponse);
       }
-      const [, apiPc, apiPath] = /^(?:\/pc\/([^/]+))?(\/api\/(?:preferences|telemetry|updates|agent-catalog|integrations|agent-skills|agents\/models|usage\/statusline|health|runtime\/move|runtime))$/.exec(pathname) ?? [];
+      const [, apiPc, apiPath] = /^(?:\/pc\/([^/]+))?(\/api\/(?:preferences|telemetry|updates(?:\/(?:check|install))?|herdr\/update|access|agent-catalog|integrations|agent-skills|agents\/models|usage\/statusline|health|runtime\/move|runtime))$/.exec(pathname) ?? [];
       if (apiPath) {
         const target = pcs().get(apiPc ?? "");
         if (!target || (target.off && !target.old)) return new Response(null, { status: 502 });
-        if (apiPath === "/api/updates") return Response.json({ current_version: target.appVersion });
+        if (apiPath === "/api/updates") return Response.json({ managed: false, phase: "idle", current_version: target.unmanaged ? null : target.appVersion, latest_revision: null, latest_version: null, available: false, checked_at: null, blocked_reason: target.unmanaged ? "Start with bun run start or the herdr plugin to enable updates." : null, error: null, ...target.releases } satisfies Updates);
+        if (apiPath === "/api/updates/check" || apiPath === "/api/updates/install") {
+          // as apps/host/services/updates/update-api.ts
+          if (request.headers.get(UPDATE_HEADER) !== "1") return Response.json({ error: { code: "invalid_update_request", message: "Use the update controls from this app." } }, { status: 403 });
+          target.updateAsks.push({ path: apiPath, body: await request.json().catch(() => null) });
+          return target.updateRefusal ? Response.json({ error: target.updateRefusal }, { status: 409 }) : Response.json({ accepted: true }, { status: 202 });
+        }
+        if (apiPath === "/api/access") return Response.json({ port: 7317, platform: "linux", tailscale: { state: target.tailscale } });
+        if (apiPath === "/api/herdr/update") {
+          if (request.method === "POST") {
+            if (request.headers.get(UPDATE_HEADER) !== "1") return Response.json({ error: { code: "invalid_update_request", message: "Use the update controls from this app." } }, { status: 403 });
+            target.herdrUpdate = { phase: "updating", output: null };
+            return Response.json({ accepted: true }, { status: 202 });
+          }
+          return Response.json({ supported: target.herdrUpdate !== null, server_version: "0.9.5", binary_version: "0.9.5", stale: false, finished_at: null, ...target.herdrUpdate ?? { phase: "idle", output: null } });
+        }
         if (apiPath === "/api/agent-catalog") {
           if (searchParams.get("recheck") === "1" && !target.watch) target.catalogRechecks++;
+          await target.part("agent-catalog");
           if (target.catalogFail) return Response.json({ error: { code: "failed", message: "catalog failed" } }, { status: 503 });
           return Response.json(target.catalog ?? { platform: "linux", agents: target.agents.map((a) => ({ id: a.id, name: a.name, detect: { binaries: [a.id] }, sign_in: null, install: null, no_install: null, min_version: null, state: { installed: true, binary: `/usr/local/bin/${a.id}`, on_path: true, version: "1.0.0", version_error: null, meets_min_version: true } })) } satisfies AgentCatalogResponse);
         }
-        if (apiPath === "/api/integrations") return target.integrationsFail ? Response.json({ error: { code: "failed", message: "integrations failed" } }, { status: 503 }) : Response.json(target.integrations satisfies IntegrationsResponse);
+        if (apiPath === "/api/integrations") return target.integrationsFail ? Response.json({ error: { code: "failed", message: "integrations failed" } }, { status: target.integrationsFail === 404 ? 404 : 503 }) : Response.json(target.integrations satisfies IntegrationsResponse);
         if (apiPath === "/api/agent-skills") {
           if (request.method === "GET") return Response.json(target.skills satisfies AgentSkillsResponse);
           if (target.watch) { target.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
@@ -817,7 +926,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
           const health: RuntimeHealth = target.runtimeHealth ?? { runtime: rt, herdr: { version: pcEntity?.version ?? "0.9.3", ...(rt === "herdr-core" ? { runtime: "herdr-core" as const } : {}) } };
           // as apps/host/routes/health-routes.ts: only an owner who drives the PC is told herdr_runtime and herdr_core, and nobody who asks for less
           const { owner, told } = accessOf(target), bridge = searchParams.get("scope") === "bridge";
-          return Response.json({ ...told, runtime: health.runtime, ...!bridge && { herdr: health.herdr }, ...!bridge && owner && { herdr_core: health.herdr_core, herdr_runtime: health.herdr_runtime } }, { headers: { "cache-control": "no-store" } });
+          return Response.json({ ...told, version: target.appVersion, runtime: health.runtime, ...!bridge && { herdr: health.herdr }, ...!bridge && owner && { herdr_core: health.herdr_core, herdr_runtime: health.herdr_runtime } }, { headers: { "cache-control": "no-store" } });
         }
         if (apiPath === "/api/runtime") {
           if (request.headers.get(UPDATE_HEADER) !== "1") return Response.json({ error: { code: "forbidden", message: "a runtime switch must come from this app's own page" } }, { status: 403 });
@@ -831,11 +940,12 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         if (apiPath === "/api/telemetry") {
           if (request.method === "POST") {
             if (request.headers.get(UPDATE_HEADER) !== "1") return Response.json({ error: { code: "invalid_telemetry_request", message: "Use the controls from this app." } }, { status: 403 });
-            target.telemetryReadings.push(await request.json().catch(() => null));
-            return Response.json({ ok: true });
-          }
+            const change = await request.json().catch(() => null) as { enabled?: unknown } | null;
+            target.telemetryReadings.push(change);
+            if (typeof change?.enabled === "boolean") target.telemetryEnabled = change.enabled;
+          } else if (target.countsUnread) return new Response(null, { status: 503 });
           const runtime = (target.entities.get("pc") as Pc | undefined)?.runtime ?? "herdr";
-          return Response.json({ enabled: target.telemetryEnabled, notice_seen: true, settings_list: target.telemetryList, counts_generation: 1, active: { runtime } });
+          return Response.json({ enabled: target.telemetryEnabled, blocked_by_env: target.countsBlocked, notice_seen: true, next: null, settings_list: target.telemetryList, counts_generation: 1, active: { runtime } } satisfies Counts & Record<string, unknown>);
         }
         if (request.method === "GET") return Response.json({ revision: target.preferencesRev, settings: target.preferences });
         if (request.method === "PUT") {

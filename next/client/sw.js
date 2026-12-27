@@ -60,7 +60,7 @@ const isFile = (answer) => answer.ok && !answer.headers.get("content-type")?.inc
 
 /**
  * What draws diagrams, formulas and pictures is larger than all else together: it is kept once there was one to draw. And
- * what reaches a PC that is not this page's (apps/web/src/next/far.ts) once there was such a PC.
+ * what reaches a PC that is not this page's (next/bridge/far.ts) once there was such a PC.
  */
 const LARGE = /\/(?:diagram|maths|katex|picture|far|transport)-/;
 
@@ -208,7 +208,7 @@ const tapped = async ({ since }) => since !== undefined && fetch("/v1/alerts/ope
 let taps = 0;
 async function open(alert) {
   const tap = ++taps;
-  const there = alert.pane ? `/next${behind(alert)}/pane/${encodeURIComponent(alert.pane)}${alert.ws ? `?ws=${encodeURIComponent(alert.ws)}` : ""}` : PAGE, all = await windows();
+  const there = alert.pane ? `/next${behind(alert)}/pane/${encodeURIComponent(alert.pane)}${alert.page ? "/web/-" : ""}${alert.ws ? `?ws=${encodeURIComponent(alert.ws)}` : ""}` : PAGE, all = await windows();
   const window = all.find(({ focused }) => focused) ?? all[0];
   if (!window) return self.clients.openWindow(there);
   // before it is in front, for a phone may refuse that; and after, for a page that slept did not hear it
