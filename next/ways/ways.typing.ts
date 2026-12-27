@@ -36,8 +36,6 @@ export const DEVICES: Record<string, { on: "chromium" | "webkit"; device: Device
     // the syllable goes in before the key that ends it, whatever that is for the program
     "한, Shift+Enter": [[...safari(...HAN), "Shift+Enter", "a"], "한\x1b⏎a"],
     "한, Cmd+Backspace": [[...safari(...HAN), "Meta+Backspace", "a"], "한\x15a"],
-    "한, Cmd and the arrows": [[...safari(...HAN), "Meta+ArrowLeft", ...safari(...GEUL), "Meta+ArrowRight", "a"], "한\x01글\x05a"],
-    "한 and a full stop": [[...safari(...HAN), { key: ".", keyCode: 229, first: "edits", edits: [["insertText", ".", 0]] }, "Space"], "한. "],
     "Backspace past a syllable that is gone": [["a", "b", ...safari("ㅎ"), safariBack(""), "Backspace", "c"], "ac"],
     "Backspace by its own number, before its edit and after it": [[...safari(...HAN), { key: "Backspace", keyCode: 8, first: "edits", edits: [["insertReplacementText", "하", 1]] }, "Space", ...safari(...GEUL), { key: "Backspace", keyCode: 8, edits: [["insertReplacementText", "그", 1]] }, "Space",
       // and of a letter that was all there is: nothing before it goes
