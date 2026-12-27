@@ -97,6 +97,11 @@ test("among lines that are all alike, and from an empty one, somebody reads on a
   long.scrollFromBottom(180);
   late.write(marked.slice(20).join("\r\n"));
   expect(rowOfPlace(ghosttyRows(late), placeIn(ghosttyRows(long))!)).toBe(ghosttyRows(long).viewportY - 20);
+  for (const vt of [long, late]) vt.write("\x1bc");
+  long.write(alike.join("\r\n"));
+  long.scrollFromBottom(180);
+  late.write(alike.slice(20).join("\r\n"));
+  expect(rowOfPlace(ghosttyRows(late), placeIn(ghosttyRows(long))!)).toBe(ghosttyRows(long).viewportY - 20);
   long.dispose();
   late.dispose();
   const other = await terminal(40, 20);

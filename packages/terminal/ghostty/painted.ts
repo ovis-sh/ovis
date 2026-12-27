@@ -61,7 +61,9 @@ function matches(text: string, all: string): Uint32Array {
  * far from the beginning, or from the end where the oldest lines are gone.
  */
 export function rowOfPlace(screen: ScreenRows, { letters, empty, above, rest, head }: Place): number | null {
-  const rows = lettersOf(screen), all = rows.join(""), wanted = all.startsWith(head) ? above : all.length - rest, long = matches(letters, all);
+  const rows = lettersOf(screen), all = rows.join(""), long = matches(letters, all);
+  // with fewer letters than before the oldest lines are gone, however it begins
+  const wanted = all.length >= above + rest && all.startsWith(head) ? above : all.length - rest;
   let best = -1, most = Math.max(1, Math.min(LEAST, letters.length));
   long.forEach((many, at) => {
     if (many < most || (many === most && best >= 0 && Math.abs(at - wanted) >= Math.abs(best - wanted))) return;
