@@ -31,7 +31,7 @@ export type PromptPairing = TailnetPrompt;
 
 /** The removed Tailscale device waiting on this PC's own window, as a prompt of this layer. */
 export function tailnetPrompts(prompt: TailnetNodePrompt | null): TailnetPrompt[] {
-  return prompt === null ? [] : [{ id: `${prompt.id} ${prompt.asked_at}`, label: prompt.hostname, digits: prompt.id, own_window: "tailnet", login: prompt.login, asked_at: prompt.asked_at }];
+  return prompt === null ? [] : [{ id: `${prompt.id}-${prompt.asked_at}`, label: prompt.hostname, digits: prompt.id, own_window: "tailnet", login: prompt.login, asked_at: prompt.asked_at }];
 }
 
 export function secondsLeft(at: number, now: number): number {

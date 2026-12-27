@@ -518,6 +518,8 @@ describe("the PC's prompt for a removed Tailscale device waiting for approval", 
     await act(async () => { jest.advanceTimersByTime(APPROVE_KEY_GUARD_MS); });
     await draw(element(tailnetPrompts(later)));
     const allow = () => prompts(root)[0]!.querySelectorAll("button")[0]!;
+    // its name is read out by the id of its sentence, which a space would cut in two
+    expect(document.getElementById(prompts(root)[0]!.getAttribute("aria-labelledby")!)?.textContent).toContain("desk");
     await act(async () => { click(allow(), POINTER); });
     expect(decided).toEqual([]);
     await act(async () => { jest.advanceTimersByTime(APPROVE_KEY_GUARD_MS); });
