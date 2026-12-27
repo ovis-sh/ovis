@@ -5,7 +5,7 @@ const megabytes = (bytes: number, round: (n: number) => number): string => `${ro
 
 /** The words of the boxes: files, what changed, a page of the PC, fetched with it. */
 const en = {
-  marks: { new: "New file", changed: "Changed since the last commit" }, clearSearch: "Clear the search",
+  marks: { new: "New file", changed: "Changed since the last commit" },
   show: "Show", files: "Files", changesTab: "Changes", documents: "Documents", documentsOnly: "Documents only", noDocuments: "No Markdown files in this folder.", homeFolder: "Home folder", readAgain: "Read the list again", openFiles: "Open files", closeFile: (name: string) => `Close ${name}`,
   compare: "Compare", staged: "Staged", commits: "Commits", branch: "Branch", fromCommit: "From commit", toCommit: "To commit", nameCommit: "Say which commit to begin with, then press Compare.", noBranch: "No branch", hideTests: "Hide test files", showTests: "Show test files", noTests: "No test files among these", testsHidden: (n: number) => `${n} test ${n === 1 ? "file" : "files"} hidden`, onlyTests: "Only test files changed here.",
   foldAll: "Close all folders", unfoldAll: "Open all folders", oneColumn: "One below the other", twoColumns: "Side by side", noRoom: "Side by side needs a wider box", findInLines: "Find in these lines", previous: "Previous match", nextMatch: "Next match", closeSearch: "Close the search", noMatch: "No matches", matchOf: (n: number, all: number) => `${n} of ${all}`, copyPatch: "Copy patch", emptyFile: "This file is empty.",
@@ -36,7 +36,7 @@ const en = {
 type Words = typeof en;
 
 const ko: Words = {
-  marks: { new: "새 파일", changed: "마지막 커밋 뒤에 바뀜" }, clearSearch: "검색어 지우기",
+  marks: { new: "새 파일", changed: "마지막 커밋 뒤에 바뀜" },
   show: "보기", files: "파일", changesTab: "변경 사항", documents: "문서", documentsOnly: "문서만", noDocuments: "이 폴더에 Markdown 문서가 없어요.", homeFolder: "홈 폴더", readAgain: "목록 새로 고침", openFiles: "열린 파일", closeFile: (name) => `${name} 닫기`,
   compare: "비교", staged: "스테이징됨", commits: "커밋", branch: "브랜치", fromCommit: "시작 커밋", toCommit: "끝 커밋", nameCommit: "시작 커밋을 적고 비교를 누르세요.", noBranch: "브랜치 없음", hideTests: "테스트 파일 숨기기", showTests: "테스트 파일 보기", noTests: "여기에는 테스트 파일이 없어요", testsHidden: (n) => `테스트 파일 ${n}개 숨김`, onlyTests: "테스트 파일만 바뀌었어요.",
   foldAll: "폴더 모두 접기", unfoldAll: "폴더 모두 펼치기", oneColumn: "위아래로 보기", twoColumns: "나란히 보기", noRoom: "나란히 보려면 상자가 더 넓어야 해요", findInLines: "바뀐 줄에서 찾기", previous: "이전 결과", nextMatch: "다음 결과", closeSearch: "찾기 닫기", noMatch: "결과 없음", matchOf: (n, all) => `${all}개 중 ${n}번째`, copyPatch: "패치 복사", emptyFile: "빈 파일이에요.",
