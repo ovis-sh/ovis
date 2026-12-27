@@ -96,10 +96,10 @@ export async function rest(page: Page, on: Locator, ms: number, by = 0): Promise
 }
 
 const FOLDER = "/home/me/.herdr/worktrees/shop/feat-refund-page";
-const SHOP = { kind: "workspace" as const, id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"], folder: "/home/me/shop", repo: { id: "/home/me/shop/.git", linked: false }, worktrees: "starts" as const };
+const SHOP = { kind: "workspace" as const, id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"], folder: "/home/me/shop", repo: { id: "/home/me/shop/.git", linked: false, told: true as const }, worktrees: "starts" as const };
 /** A repository with a worktree that is open and others that are not. */
 export function withTrees(pc: ScriptedPc): void {
-  pc.put(SHOP, { kind: "workspace", id: "refund", name: "환불 화면", panes: ["refund"], tabs: ["refund-tab"], folder: `${FOLDER}/web`, checkout: FOLDER, repo: { id: "/home/me/shop/.git", linked: true }, worktrees: "deletes" });
+  pc.put(SHOP, { kind: "workspace", id: "refund", name: "환불 화면", panes: ["refund"], tabs: ["refund-tab"], folder: `${FOLDER}/web`, checkout: FOLDER, repo: { id: "/home/me/shop/.git", linked: true, told: true }, worktrees: "deletes" });
   pc.trees = [{ path: "/home/me/shop", branch: "main", open: "checkout" }, { path: FOLDER, branch: "feat/refund-page", open: "refund" }, { path: "/home/me/old", branch: null, detached: true }, { path: "/home/me/lost", branch: "lost", gone: true }];
 }
 const make = (page: Page): Locator => page.getByRole("button", { name: "Create worktree" });
