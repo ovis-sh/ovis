@@ -1,4 +1,4 @@
-import { memo, type TextareaHTMLAttributes, useEffect, useMemo, useState } from "react";
+import { memo, type TextareaHTMLAttributes, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { coloured, MOST, type Token } from "../chat/colours.ts";
 import { byLine } from "./lines.tsx";
 import { languageOf } from "./source.tsx";
@@ -35,8 +35,8 @@ const LONG = 5_000, PAUSE_MS = 150;
  * and both grow with the text: what scrolls is the box around them, so that no letter leaves its colour.
  */
 export function Typed({ path, value, wrap, hidden, ...field }: { path: string; value: string; wrap: boolean; hidden: boolean } & Pick<TextareaHTMLAttributes<HTMLTextAreaElement>, "autoFocus" | "aria-label" | "onChange" | "onKeyDown">) {
-  // it stays the same field however long the text becomes: another one would lose the keys
-  const [draws] = useState(value.length <= MOST), [done, setDone] = useState<{ of: string; tokens: Token[] } | null>(null);
+  // it stays the same field however long the text becomes: another one would lose the keys. Too long for its colours, it shows its own letters and scrolls by itself
+  const draws = value.length <= MOST, box = useRef<HTMLDivElement>(null), text = useRef<HTMLTextAreaElement>(null), top = useRef(0), [done, setDone] = useState<{ of: string; tokens: Token[] } | null>(null);
   useEffect(() => {
     if (!draws) return;
     let here = true;
@@ -48,12 +48,12 @@ export function Typed({ path, value, wrap, hidden, ...field }: { path: string; v
   }, [value, path, draws]);
   const lines = useMemo(() => draws ? byLine(done ? carried(done.tokens, done.of, value) : [{ text: value, type: undefined }]) : [], [value, done, draws]);
   const rest = { value, spellCheck: false, autoCapitalize: "off", autoCorrect: "off", autoComplete: "off", ...field };
-  if (!draws) return <textarea {...rest} className={`of-file min-h-0 w-full flex-1 resize-none bg-panel outline-none ${TYPE} ${wrap ? "" : "whitespace-pre"} ${hidden ? "hidden" : ""}`} />;
+  useLayoutEffect(() => { (draws ? box : text).current!.scrollTop = top.current; }, [draws]);
   const both = `${TYPE} col-start-1 row-start-1 m-0 ${wrap ? "whitespace-pre-wrap wrap-break-word" : "whitespace-pre"}`;
-  return <div className={`of-file min-h-0 flex-1 overflow-auto overscroll-contain bg-panel ${hidden ? "hidden" : ""}`}>
-    <div className={`grid min-h-full ${wrap ? "grid-cols-[minmax(0,1fr)]" : "w-max min-w-full"}`}>
-      <div aria-hidden className={`pointer-events-none text-text select-none forced-colors:invisible ${both}`}>{lines.map((tokens, i) => <Row key={i} tokens={tokens} />)}</div>
-      <textarea {...rest} className={`block size-full resize-none overflow-hidden border-0 bg-transparent text-text outline-none [-webkit-text-fill-color:transparent] selection:bg-accent/30 forced-colors:[-webkit-text-fill-color:currentcolor] ${both}`} />
+  return <div ref={box} onScrollCapture={({ target }) => { if (target === (draws ? box : text).current) top.current = (target as HTMLElement).scrollTop; }} className={`of-file min-h-0 flex-1 ${draws ? "overflow-auto" : "overflow-hidden"} overscroll-contain bg-panel ${hidden ? "hidden" : ""}`}>
+    <div className={`grid ${draws ? "min-h-full" : "h-full grid-rows-[minmax(0,1fr)]"} ${wrap || !draws ? "grid-cols-[minmax(0,1fr)]" : "w-max min-w-full"}`}>
+      {draws && <div aria-hidden className={`pointer-events-none text-text select-none forced-colors:invisible ${both}`}>{lines.map((tokens, i) => <Row key={i} tokens={tokens} />)}</div>}
+      <textarea {...rest} ref={text} className={`block size-full resize-none border-0 bg-transparent text-text outline-none ${draws ? "overflow-hidden [-webkit-text-fill-color:transparent]" : "overflow-auto"} selection:bg-accent/30 forced-colors:[-webkit-text-fill-color:currentcolor] ${both}`} />
     </div>
   </div>;
 }

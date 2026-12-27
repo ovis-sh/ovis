@@ -32,9 +32,10 @@ export class Named {
     return best.map(({ path }) => path);
   }
 
-  /** Those that are Markdown, by their paths. */
-  async documents(folder: string, plain: boolean): Promise<string[]> {
-    return (await this.#of(folder, false)).filter(({ path, lower }) => /\.(?:md|markdown|mdx)$/.test(lower) && !(plain && /(?:^|\/)\./.test(path))).map(({ path }) => path).slice(0, MOST_DOCUMENTS);
+  /** Those that are Markdown, by their paths, and whether there are more. */
+  async documents(folder: string, plain: boolean): Promise<{ files: string[]; more: boolean }> {
+    const all = (await this.#of(folder, false)).filter(({ path, lower }) => /\.(?:md|markdown|mdx)$/.test(lower) && !(plain && /(?:^|\/)\./.test(path))).map(({ path }) => path);
+    return { files: all.slice(0, MOST_DOCUMENTS), more: all.length > MOST_DOCUMENTS };
   }
 
   /**

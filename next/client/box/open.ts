@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { recall, remember } from "../remember.ts";
 import { HOME } from "../way.ts";
+import { placed } from "./first.ts";
 
 /**
  * What a box shows: the end of its address (`file/…`, `changes`, `web/…`, `helper/…`), of the pane it was opened from.
@@ -39,7 +40,7 @@ export function withFront(all: readonly Open[], id: number): readonly Open[] {
 }
 const laterThan = (all: readonly Open[]): number => Math.max(0, ...all.map(({ seen = 0 }) => seen)) + 1;
 /** The file, whichever line of it. */
-const fileAt = (at: string): string => thingAt(at).replace(/%23L\d+$/, "");
+const fileAt = (at: string): string => { const thing = thingAt(at); return thing.startsWith("file/") ? placed(decodeURIComponent(thing)).path : thing; };
 
 /**
  * The boxes once `place` is open: where it stands already; a file in a tab of its own; a page or a helper in the place of

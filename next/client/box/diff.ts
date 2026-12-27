@@ -1,12 +1,15 @@
 import type { Hunk } from "../../protocol/patch.ts";
 
 type Row = Hunk["lines"][number];
+const ESCAPES: Readonly<Record<string, string>> = { "\x07": "a", "\b": "b", "\t": "t", "\n": "n", "\v": "v", "\f": "f", "\r": "r", '"': '"', "\\": "\\" };
+/** A name as Git writes it in a patch: in quotes where a sign in it would end the line or the name. */
+const quoted = (name: string): string => /[\p{Cc}"\\]/u.test(name) ? `"${name.replace(/[\p{Cc}"\\]/gu, (sign) => sign > "\x7f" ? sign : `\\${ESCAPES[sign] ?? sign.charCodeAt(0).toString(8).padStart(3, "0")}`)}"` : name;
 /** What Git would write of a file that is all new, and which it was never told of. */
 export function patchOfNew(path: string, text: string): string {
-  const head = `diff --git a/${path} b/${path}\nnew file mode 100644\n`;
+  const head = `diff --git ${quoted(`a/${path}`)} ${quoted(`b/${path}`)}\nnew file mode 100644\n`;
   if (!text) return head;
   const ended = text.endsWith("\n"), lines = (ended ? text.slice(0, -1) : text).split("\n");
-  return `${head}--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join("")}${ended ? "" : "\\ No newline at end of file\n"}`;
+  return `${head}--- /dev/null\n+++ ${quoted(`b/${path}`)}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join("")}${ended ? "" : "\\ No newline at end of file\n"}`;
 }
 
 /** Where the words stand: in which part, which line of it, and from which sign of it to which. */

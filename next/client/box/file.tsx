@@ -99,7 +99,7 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
   const given = { pc, pane, path, ends, again };
   // a file that is gone, or is none that can be read here any more, takes nothing from whoever writes in it: behind that stands what was read last. Without it nobody knows how its lines end, and it is not saved
   if (edit && opened && opened.kind !== "text" && edit.text !== last.current?.text) return <Editor {...given} opened={last.current ?? { kind: "text", text: "", size: 0, tag: edit.tag, ends: "\n", editable: false }} gone={none?.why ?? "failed"} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} />;
-  if (opened?.kind === "folder") return <FolderBox key={opened.folder.path} pc={pc} pane={pane} ends={ends} folder={opened.folder} takes={opened.takes} reads={reads} again={again} />;
+  if (opened?.kind === "folder") return <FolderBox key={opened.folder.path} pc={pc} pane={pane} path={path} ends={ends} folder={opened.folder} takes={opened.takes} reads={reads} again={again} />;
   // until it is known whether somebody has written over it, it can be read alone
   if (opened?.kind === "text" && edit === undefined && late) return <TextFile {...given} opened={{ ...opened, editable: false }} line={line} onEdit={() => {}} />;
   if (opened?.kind === "text" && edit !== undefined) return edit ? <Editor {...given} opened={opened} edit={edit} write={write} settle={settle} setEdit={setEdit} onSaved={setOpened} /> : <TextFile {...given} opened={opened} line={line} onEdit={() => setEdit({ tag: opened.tag, text: opened.text })} />;

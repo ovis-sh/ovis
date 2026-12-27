@@ -8925,12 +8925,21 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await stand("README.md", `localhost:${served.port}`, "Changed files 3");
     for (const left of [1, 0]) { await boxes.nth(2).getByRole("button", { name: "Close", exact: true }).click(); await until(async () => await page.locator("[data-box] h2", { hasText: "Changed files" }).count() === left); }
     await stand("README.md", `localhost:${served.port}`);
+    // the list of the files that stands there already becomes that of the documents, where what changed leads to those
+    await page.locator("main > header").getByRole("link", { name: "Files", exact: true }).click();
+    const list = boxes.filter({ has: page.locator("h2", { hasText: "shop" }) }), face = (name: string) => list.getByRole("button", { name, exact: true });
+    await list.getByRole("button", { name: "Keep it here" }).click();
+    equal(await face("Files").getAttribute("aria-pressed"), "true");
+    await openChanges();
+    await boxes.getByRole("link", { name: "Documents", exact: true }).click();
+    await until(async () => await face("Documents").getAttribute("aria-pressed") === "true");
   } },
 
   "what changed: also what is staged and what lies between two commits, without the tests, found, copied and side by side": { size: { width: 1700, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     const box = page.locator("[data-box]"), button = (name: string | RegExp): Locator => box.getByRole("button", { name, exact: typeof name === "string" }), all = pc.changes!;
     pc.changes = { ...all, files: [...all.files, { path: "tests/payments.test.ts", was: null, what: "changed", added: 1, removed: 1, now: "t1" }] };
+    pc.files.set("/home/me/shop/src/lib/idempotency.ts", "export const one = 1;\r\nexport const two = 2;\r\n");
     await page.addInitScript("navigator.clipboard.writeText = async (text) => { globalThis.copied = text; };");
     await open("/next/pane/pay");
     await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
@@ -8959,6 +8968,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await box.getByRole("search").count(), 0);
     await button("Copy patch").click();
     await until(async () => await page.evaluate("globalThis.copied") === pc.patches.get("src/routes/payments.ts"));
+    // of a new file with the ends its lines have on the PC, which nobody sees
+    await button("src/lib/idempotency.ts").click();
+    await see(box.getByText("export const two"));
+    await button("Copy patch").click();
+    await until(async () => (await page.evaluate<string>("globalThis.copied")).endsWith("@@ -0,0 +1,2 @@\n+export const one = 1;\r\n+export const two = 2;\r\n"));
+    await button("src/routes/payments.ts").click();
     // what went stands left of what came, with the numbers of then and now
     await page.getByRole("separator", { name: /^Width of the boxes/ }).press("ArrowLeft");
     await button("Side by side").click();
@@ -9020,6 +9035,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => (await drawn.locator(".c-kwd").last().textContent()) === "let");
     // where somebody writes stays in sight
     ok(await field.evaluate((field) => { const box = field.parentElement!.parentElement!; return box.scrollHeight - box.scrollTop - box.clientHeight; }) < 30);
+    // grown too long for its colours it shows its own letters, in the same field, and scrolls by itself; and has them again once it is short
+    const looks = (): Promise<unknown> => field.evaluate((field: HTMLTextAreaElement) => [document.activeElement === field, getComputedStyle(field).webkitTextFillColor === getComputedStyle(field).color, field.scrollHeight > field.clientHeight + 1]);
+    await field.fill(`${"word ".repeat(50)}\n`.repeat(260));
+    await until(async () => await drawn.count() === 0);
+    deepEqual(await looks(), [true, true, true]);
+    await field.fill("let short = 1;");
+    await see(drawn.locator(".c-kwd"));
+    deepEqual(await looks(), [true, false, false]);
   } },
 
   "files on a PC: they share the room of their pane alone, a name can be typed at once, and what changed has a dot": { size: { width: 1440, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

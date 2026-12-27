@@ -6,6 +6,8 @@ it("reads a new file as Git writes one", () => {
   expect(hunksOf(patchOfNew("a.ts", "one\ntwo"))).toMatchObject([{ from: 1, after: 3, lines: [{ n: 1, text: "one", sign: "+" }, { n: 2, text: "two", sign: "+" }] }]);
   expect(patchOfNew("a.ts", "one\n")).toEndWith("@@ -0,0 +1,1 @@\n+one\n");
   expect(hunksOf(patchOfNew("a.ts", ""))).toEqual([]);
+  // Git takes no name that ends its line, nor a file whose lines end in another way than they do
+  expect(patchOfNew('a\tb\n"\x01가.ts', "one\r\n")).toBe('diff --git "a/a\\tb\\n\\"\\001가.ts" "b/a\\tb\\n\\"\\001가.ts"\nnew file mode 100644\n--- /dev/null\n+++ "b/a\\tb\\n\\"\\001가.ts"\n@@ -0,0 +1,1 @@\n+one\r\n');
 });
 
 it("finds words in the lines, and sets what went beside what came", () => {

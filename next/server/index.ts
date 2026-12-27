@@ -535,8 +535,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
       if (what === "files" && request.method === "GET") {
         const words = searchParams.get("named") ?? "", below = searchParams.get("below"), documents = searchParams.has("documents"), how = { most: Math.min(Math.max(Math.trunc(Number(searchParams.get("most"))) || 20, 1), 100), plain: searchParams.has("plain") };
-        const found = await runtime.running(pane).then(async ({ folder }) => below === null && !isAbsolute(folder) ? [] : files.reach(below ?? folder, folder).then((real) => documents ? named.documents(real, how.plain) : named.find(real, words, how))).catch(() => null);
-        return found ? Response.json({ files: found } satisfies NamedFiles) : failure(404, "not_found", `Nobody knows the files of ${pane}`);
+        const found = await runtime.running(pane).then(async ({ folder }) => below === null && !isAbsolute(folder) ? { files: [] } : files.reach(below ?? folder, folder).then((real) => documents ? named.documents(real, how.plain) : named.find(real, words, how).then((files) => ({ files })))).catch(() => null);
+        return found ? Response.json(found satisfies NamedFiles) : failure(404, "not_found", `Nobody knows the files of ${pane}`);
       }
       const refused = use("POST");
       if (refused) return refused;

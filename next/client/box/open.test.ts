@@ -21,6 +21,10 @@ test("each file has a tab of its own, and the one looked at last is in sight", (
   expect(shown(withBack(line, 1))).toEqual(["file/a", "file/b"]);
   expect(withOpen(all, at("a%23L12"), { busy: [1] })).toBe(all);
 
+  // nor are lines written in another way, but `a:12` with a line of its own is a file of that name
+  expect(shown(withOpen(all, at("a%3A3-9")))).toEqual(["file/a%3A3-9", "file/b"]);
+  expect(shown(withOpen(all, at("a%3A3%23L1")))).toEqual(["file/a", "file/b", "file/a%3A3%23L1"]);
+
   // one that is pinned stands alone, and keeps what it shows
   const pinned = all.map((box) => ({ ...box, pinned: box.at === "file/a" }));
   expect([shown(tabsIn(pinned)), front(pinned)]).toEqual([["file/b"], "file/b"]);
@@ -55,6 +59,10 @@ test("a box that was opened by a short name goes on to the file, and one that wa
   // pressed once more: the tab of the short name goes, and the file's is in sight
   const two = withOpen(first, at("c")), both = found(withOpen(two, short));
   expect([shown(both), frontOf(both)?.at]).toEqual([[real, "file/c"], real]);
+  // where somebody went on to another tab meanwhile, that one stays in sight
+  const gone = withOpen(withOpen(two, short), at("c"));
+  const late = withNext(gone, gone.find((box) => box.at === "file/x%2Fb;b")!, real, true);
+  expect([shown(late), frontOf(late)?.at]).toEqual([[real, "file/c"], "file/c"]);
   // in a box that is pinned
   const pinned = first.map((box) => ({ ...box, pinned: true }));
   expect(found(withOpen(pinned, short))).toEqual(pinned);

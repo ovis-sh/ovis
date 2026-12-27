@@ -72,10 +72,12 @@ export async function namedIn(pc: string, pane: string, folder: string, words: s
   return answer.ok ? (await answer.json() as NamedFiles).files : await whyOf(answer);
 }
 
-/** The Markdown below `folder`, by the paths from there. An older PC gives the best hundred that have these letters in their names. */
-export async function documentsIn(pc: string, pane: string, folder: string, plain: boolean, signal: AbortSignal): Promise<readonly string[] | string> {
+/** The Markdown below `folder`, by the paths from there; `more`: there are others. An older PC gives the best hundred that have these letters in their names. */
+export async function documentsIn(pc: string, pane: string, folder: string, plain: boolean, signal: AbortSignal): Promise<{ files: readonly string[]; more: boolean } | string> {
   const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/files?${new URLSearchParams({ named: ".md", documents: "", below: folder, most: "100", ...plain && { plain: "" } })}`, { signal });
-  return answer.ok ? (await answer.json() as NamedFiles).files.filter((path) => /\.(?:md|markdown|mdx)$/i.test(path)).sort() : await whyOf(answer);
+  if (!answer.ok) return await whyOf(answer);
+  const { files, more = files.length >= MOST_NAMED } = await answer.json() as NamedFiles;
+  return { files: files.filter((path) => /\.(?:md|markdown|mdx)$/i.test(path)).sort(), more };
 }
 
 export async function patchOf(pc: string, pane: string, { from, to }: Pick<Changes, "from" | "to">, { path, was }: Changes["files"][number], signal: AbortSignal): Promise<string> {

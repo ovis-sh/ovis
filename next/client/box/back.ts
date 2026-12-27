@@ -1,4 +1,4 @@
-import { type Open, same, withFront } from "./open.ts";
+import { frontOf, type Open, same, tabsIn, withFront } from "./open.ts";
 
 /** The box `id` as it was a step before. */
 export const withBack = (all: readonly Open[], id: number): readonly Open[] =>
@@ -12,5 +12,7 @@ export function withNext(all: readonly Open[], box: Open, at: string, meant = fa
   if (!all.includes(box)) return all;
   const before = box.was.at(-1), place = { pane: box.pane, at }, stands = meant && all.find((other) => other !== box && same(other, place));
   if (meant && before && (stands || same(before, place))) return withBack(all, box.id);
-  return stands ? withFront(all.filter((other) => other !== box), stands.id) : all.map((other) => other === box ? { ...box, at } : other);
+  // a tab that is out of sight brings nothing before what somebody looks at now
+  const shows = !tabsIn(all).includes(box) || frontOf(all) === box, rest = all.filter((other) => other !== box);
+  return stands ? shows ? withFront(rest, stands.id) : rest : all.map((other) => other === box ? { ...box, at } : other);
 }
