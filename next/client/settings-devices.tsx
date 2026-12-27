@@ -356,7 +356,7 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
       <AccountRow account={watchOnly ? { kind: "watches" } : account} anew={() => void loadAccount()} />
     </Card>
 
-    <Card>
+    <Card group="devices">
       <Row label={<>{own.name || t.host} <Badge tone="accent">{dw.devices.thisPc}</Badge></>} note={ownRuntime || undefined}>
         {canCheck && <button type="button" className={BTN} disabled={checking} onClick={() => void loadDevices(true)}>{checking ? dw.devices.checking : dw.devices.checkNow}</button>}
       </Row>
@@ -414,7 +414,7 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
     <Fold title={dw.devices.moreSettings}>
       {load}
       {allPcs.length >= 2 && (
-        <Card title={dw.devices.showInSidebar} note={dw.devices.showInSidebarNote}>
+        <Card group="sidebar-pcs" title={dw.devices.showInSidebar} note={dw.devices.showInSidebarNote}>
           {allPcs.map((pc) => {
             const shown = !hidden.includes(pc.id ?? "local") || shownSidebarCount <= 0;
             return <Row key={pc.address} label={pc.name || t.host} note={pc.id === null ? dw.devices.hostNote : undefined}><Toggle label={dw.devices.showPcInSidebar(pc.name || t.host)} checked={shown} disabled={shown && shownSidebarCount <= 1} onChange={(v) => toggleSidebarPc(pc, v)} /></Row>;
@@ -422,7 +422,7 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
         </Card>
       )}
 
-      <Card title={dw.devices.devicesAndAccess}>
+      <Card group="devices-more" title={dw.devices.devicesAndAccess}>
         {relay?.direct !== undefined && relay.phase !== "off" && <Row label={dw.devices.directConnection} note={relay.direct.on ? dw.devices.directOn : dw.devices.directOff}>{!watchOnly && relayDirect && ownLive && <Toggle label={dw.devices.directConnection} checked={relay.direct.on} disabled={relayBusy} onChange={(v) => void relayAction("direct", { on: v })} />}</Row>}
         {revokedAllNote && <p role="status" className="px-4 py-2 text-xs text-done">{dw.devices.revokeAllDone}</p>}
         {devices !== null && devices.some((d) => !d.through_account) && <Row label={dw.devices.revokeAll} note={revokeAllLocal ? dw.devices.revokeAllLocalOnly : dw.devices.revokeAllDesc}>{!watchOnly && !revokeAllLocal && ownLive && <button type="button" className={BTN} onClick={() => setConfirm({ kind: "revokeAll", busy: false, error: null })}>{dw.devices.revokeAllBtn}</button>}</Row>}
@@ -434,7 +434,7 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
       {children}
 
       {relay && !watchOnly && relayDirect && ownLive && (
-        <Card title={dw.devices.relayTitle}>
+        <Card group="relay" title={dw.devices.relayTitle}>
           <Row label={dw.devices.relaySwitch} note={<>{relayText(relay)}{closesGate && relay.phase === "off" && relay.blocked === null && <span className="mt-1 block">{dw.devices.relayClosesGate}</span>}</>}>{relay.blocked === null && <Toggle label={dw.devices.relaySwitch} checked={relay.phase !== "off"} disabled={relayBusy} onChange={(v) => void relayAction(v ? "start" : "stop")} />}</Row>
           {relayError && <AlertBox message={relayError.message} retryLabel={dw.github.retry} disabled={relayBusy} onRetry={relayError.retry} />}
           {relay.blocked !== "serve_only" && <Row label={dw.devices.relayReset} note={dw.devices.relayResetDesc}><button type="button" className={BTN} disabled={relayBusy} onClick={() => setConfirm({ kind: "resetRelay", busy: false, error: null })}>{dw.devices.relayResetBtn}</button></Row>}
@@ -442,7 +442,7 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
       )}
 
       {usageEntries.length > 0 && (
-        <Card title={dw.devices.relayData} note={dw.devices.relayDataNote}>
+        <Card group="relay-usage" title={dw.devices.relayData} note={dw.devices.relayDataNote}>
           {usageEntries.map(([pc, u]) => (
             <div key={pc.address} className="px-4 py-3">
               <p className="mb-2 flex items-center gap-1.5 text-sm font-medium text-strong">{pc.name || t.host}{pc.id === null && <Badge tone="accent">{dw.devices.thisPc}</Badge>}</p>
