@@ -930,7 +930,8 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     const other = await page.context().newPage(), mini = { name: "Show 맥미니 in sidebar" }, hatch = { name: "Show 호스트해치 in sidebar" }, now = (at: Page, of: { name: string }): Promise<string | null> => at.getByRole("switch", of).getAttribute("aria-checked");
     await open("/next/settings/devices");
     await other.goto(page.url());
-    // what is pressed stands in front: WebKit draws a page behind another one so seldom that a press on it may not come through in time
+    // these settings are there only after 3 s in WebKit, and on a busy machine after nearly 10 s: a press before that has no time left. And what is pressed stands in front, as WebKit seldom draws a page behind another one
+    for (const at of [page, other]) await see(at.getByText("More settings"));
     for (const at of [page, other]) { await at.bringToFront(); await at.getByText("More settings").click(); await see(at.getByRole("switch", mini)); }
     await other.getByRole("switch", mini).click();
     await until(async () => await now(page, mini) === "false");
