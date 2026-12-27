@@ -1,8 +1,9 @@
 import { ArrowDown, ArrowUp, TextSearch } from "lucide-react";
 import { type ComponentProps, memo, type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import type { Entry, Pane } from "../../protocol/v1.ts";
+import { COLLIE, type Entry, type Pane } from "../../protocol/v1.ts";
 import { nameOf as lastOf } from "../box/files.ts";
+import { useBackMeanwhile } from "../back.ts";
 import type { Drafts } from "../drafts.ts";
 import { isOpen, isTrouble, type Sent } from "../outbox.ts";
 import { Mark, shortOf } from "../parts.tsx";
@@ -16,7 +17,7 @@ import { chatSettings as settings } from "./settings.ts";
 import { t } from "./words.ts";
 import { Answer, Unfolded } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
-import { type Acts, type Live, RowView, Working } from "./entries.tsx";
+import { Carded, type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
 import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isBack, isEnd, isJoined, isMissing, isPersons, isUnwritten, lastTold, MANY, printedBy, type Row, rowsOf, shown, spent, steady } from "./rows.ts";
@@ -236,10 +237,14 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
   // told by the browser: to measure it at each scroll moves what is read in WebKit
   const before = apart ? apart.before : view?.before, gap = useRef<HTMLButtonElement>(null), unbegun = entries.length > 0 && entries.length < FAR && !turn, more = useRef<HTMLButtonElement>(null);
   const isShort = entries.length < MANY, isLost = view !== null && sent.some((item) => !has!.has(item.request) && isAbove(item, view));
-  const lacks = view?.before != null && (unbegun || isLost);
+  const lacks = view?.before != null && (unbegun || isLost), [pauses, setPauses] = useState(0), hurried = useRef<string | null>(null);
   useEffect(() => {
     if (!connected || failed || reading) return;
-    const isSought = heard && seeks(view?.before != null && isShort);
+    const isSought = heard && seeks(view?.before != null && isShort), rest = reader.rests();
+    // a place that somebody left is looked for only for a moment, and does not wait, but once
+    const waits = rest > 0 && !(isSought && hurried.current !== key);
+    hurried.current = rest > 0 && (isSought || hurried.current === key) ? key : null;
+    if (waits) { const over = setTimeout(() => setPauses((times) => times + 1), rest); return () => clearTimeout(over); }
     // what the newest turn said is copied whole, and its time counts from its beginning. What was sent further up is there, or still waits.
     // So is the place where somebody left it. What is new comes first
     if ((lacks && heard) || isSought) return read(apart ? "between" : "older", reader.fill());
@@ -259,11 +264,12 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
       return watch;
     });
     return () => { for (const watch of watches) watch.disconnect(); };
-  }, [before, view?.before, apart?.end, connected, failed, heard, reading, lacks, isShort, isWhole, atEnd, seeks, reader, read, readOlder, readBetween]);
+  }, [before, view?.before, apart?.end, connected, failed, heard, key, reading, pauses, lacks, isShort, isWhole, atEnd, seeks, reader, read, readOlder, readBetween]);
   /** What somebody found in it: only the part around it is read. */
   const [searching, setSearching] = useState(0), [marked, setMarked] = useState<string | null>(null), search = useSearch(searching > 0), left = useRef<Element | null>(null);
   useEffect(() => putsKeyboardAway(scroller.current!), []);
   const find = useCallback((): void => { left.current = document.activeElement; setSearching((asked) => asked + 1); }, []);
+  useBackMeanwhile(() => setSearching(0), searching > 0 && !search);
   useKey("find", offer && front ? find : undefined);
   // a page less two lines, to read on from
   const turnPage = (by: -1 | 1) => (): void => { const box = scroller.current; box?.scrollBy({ top: by * Math.max(box.clientHeight - 48, box.clientHeight / 2), behavior: "instant" }); };
@@ -373,7 +379,7 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
   // the line that says so: the work it does now, or what led to its question
   const liveAt = live?.status === "blocked" ? stand.findLastIndex((row) => row.kind === "work" || (isMine(row) && !isUnread(row))) : stand.length - 1;
   // it waits for the first word of who may say it. A question of its own comes first
-  const empty = view && rows.length === 0, begins = empty && status !== "blocked" && drafts ? pane.agent : null;
+  const empty = view && rows.length === 0, begins = empty && status !== "blocked" && drafts ? pane.agent : null, isCollie = pane.id === COLLIE;
   const who = pane.agent && <p data-who className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>;
   const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = (newest !== undefined && newest.id !== last?.newest && nameOf(newest) !== last?.newest) || wrong.some((id) => !last?.wrong.includes(id));
   const down = useRef<HTMLButtonElement>(null), [fits, setFits] = useState(true);
@@ -397,7 +403,7 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
           {!view && !failed && <p className={note}>{known ? t.loading : cut ?? t.connection[connection]}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
           {empty && !begins && <p className={note}>{t.empty}</p>}
-          {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{pc.name} · {pane.folder}</p></div>}
+          {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{isCollie ? t.asksCollie : t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{isCollie ? t.collieMay : `${pc.name} · ${pane.folder}`}</p></div>}
           <div ref={content} onClickCapture={({ target }) => press(target as Element)} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setNear(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
             {lines.map(({ row, within, out }, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
@@ -411,7 +417,7 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
               return <Box key={`${conversation}|${nameOf(row)}`} comes={row.kind !== "foot" && (within === undefined ? looksOn && behind < SCREEN : isThere.current && i - turnAt <= screen.height / STEP)} rests={rests && behind >= OFF} high={() => heightOf(row, content.current?.clientWidth || innerWidth)} data-id={row.id} data-within={within} data-out={out} data-part={part} data-over={near === part || undefined} aria-busy={row.id === writing?.id || undefined} data-found={`${conversation}|${row.id}` === marked || undefined} className={`${row.kind === "foot" ? `ends ${inFoot && row === newestRow ? `flow-root ${ROOM}` : ""}` : within ? "ml-2.5 border-l border-line pt-3 pl-3" : i === 0 ? "" : mine && first ? "mt-8" : row.kind === "unread" ? "" : isUnread(row) ? "mt-1.5" : "mt-3"}`}>
                 {names && !unnamed && who}
                 {view?.from === "screen" && row.kind === "entry" && row.entry.type === "text" ? <pre className="wrap-anywhere whitespace-pre-wrap text-xs/normal"><Drawing text={row.entry.text} /></pre>
-                  : <Answer.Provider value={`${conversation}|${nameOf(row)}`}><Unfolded.Provider value={row.id === writing?.id}><RowView row={row} live={i === liveAt ? live : null} agent={pane.agent ? shortOf(pane.agent) : undefined} reader={reader} act={act} within={within !== undefined} onFold={toggle} /></Unfolded.Provider></Answer.Provider>}
+                  : <Answer.Provider value={`${conversation}|${nameOf(row)}`}><Unfolded.Provider value={row.id === writing?.id}><Carded.Provider value={carded !== undefined && i === liveAt}><RowView row={row} live={i === liveAt ? live : null} agent={pane.agent ? shortOf(pane.agent) : undefined} reader={reader} act={act} within={within !== undefined} onFold={toggle} /></Carded.Provider></Unfolded.Provider></Answer.Provider>}
               </Box>;
             })}
             {/* where a row of work has it, which may stand here next. An agent can be done a moment before its answer is there: that finds its name and its room, until nobody waits for one any more */}

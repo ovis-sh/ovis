@@ -175,6 +175,118 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     void pcs;
   } },
 
+  "a device that was removed in the settings' devices stays gone, though a check from before is told only then": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // only what comes through the relay can be checked
+    pc.dev.devices = [
+      { id: "0000000000000001", label: "Chrome (Mac)", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: true, via_relay: true },
+      { id: "0000000000000002", label: "Old phone", role: "drive", created_at: "2026-12-21T00:00:00Z", last_seen_at: new Date().toISOString(), current: false },
+    ];
+    // the PC has looked by then, and its answer is long on its way
+    const { promise: takes, resolve: goes } = Promise.withResolvers<void>();
+    pc.dev.checkComes = takes;
+    await open("/next/settings/environments");
+    await see(page.getByText("Old phone"));
+    await page.getByRole("button", { name: "Check now" }).click();
+    await until(() => pc.dev.deviceChecks === 1);
+    await page.getByRole("button", { name: "Remove Old phone from this PC" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
+    // its row has gone, and not only its button, which nobody can press beside the question
+    await until(async () => await page.getByText("Old phone").count() === 0);
+    goes();
+    // the check is over here too
+    await until(() => page.getByRole("button", { name: "Check now" }).isEnabled());
+    // neither in the list nor told as a new one
+    equal(await page.getByText("Old phone").count(), 0);
+  } },
+
+  "a check of the devices that takes long tells what has changed since, though the list was read again meanwhile": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const seen = { role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: false } as const;
+    pc.dev.devices = [{ ...seen, id: "0000000000000001", label: "Chrome (Mac)", current: true, via_relay: true }, { ...seen, id: "0000000000000002", label: "Old phone" }];
+    const { promise: takes, resolve: goes } = Promise.withResolvers<void>();
+    pc.dev.checkTakes = takes;
+    await open("/next/settings/environments");
+    await see(page.getByText("Old phone"));
+    await page.getByRole("button", { name: "Check now" }).click();
+    await until(() => pc.dev.deviceChecks === 1);
+    await page.getByRole("button", { name: "Rename Old phone" }).click();
+    await page.getByRole("textbox", { name: "Device name" }).fill("Work phone");
+    await page.getByRole("button", { name: "Save name" }).click();
+    await see(page.getByText("Work phone"));
+    // one more was let in from elsewhere before the check is over
+    pc.dev.devices.push({ ...seen, id: "0000000000000003", label: "Tablet" });
+    goes();
+    await see(page.getByText("Paired: Tablet."));
+    await see(page.getByRole("button", { name: "Remove Tablet from this PC" }));
+  } },
+
+  "a device that was removed does not come back by a check from before where the list could not be read since": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const seen = { role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: false } as const;
+    pc.dev.devices = [{ ...seen, id: "0000000000000001", label: "Chrome (Mac)", current: true, via_relay: true }, { ...seen, id: "0000000000000002", label: "Old phone" }];
+    const { promise: comes, resolve: arrives } = Promise.withResolvers<void>();
+    pc.dev.checkComes = comes;
+    await open("/next/settings/environments");
+    await see(page.getByText("Old phone"));
+    await page.getByRole("button", { name: "Check now" }).click();
+    await until(() => pc.dev.deviceChecks === 1);
+    pc.dev.devicesFail = true;
+    await page.getByRole("button", { name: "Remove Old phone from this PC" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+    await see(page.getByRole("alert"));
+    pc.dev.devicesFail = false;
+    arrives();
+    await gone(page.getByText("Old phone"));
+    await gone(page.getByRole("alert"));
+  } },
+
+  "the first list of the devices shows, though the one asked for after a cut could not be read": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.devices = [{ id: "0000000000000002", label: "Old phone", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: false }];
+    const { promise: takes, resolve: goes } = Promise.withResolvers<void>();
+    pc.dev.listTakes = takes;
+    await open("/next/settings/environments");
+    // the PC has it, and not only the page has sent it
+    await until(() => pc.dev.deviceLists > 0);
+    // it is on its way as the line is lost, and the page asks again once that is back
+    const second = page.waitForResponse((answer) => answer.url().endsWith("/api/devices") && answer.status() === 503);
+    pc.dev.devicesFail = true;
+    pc.cut();
+    await second;
+    await see(page.getByRole("alert"));
+    goes();
+    await see(page.getByText("Old phone"));
+    await gone(page.getByRole("alert"));
+  } },
+
+  "devices that were all revoked are not told as paired anew by a check from before": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.authVia = "token";
+    pc.dev.tokenConfigured = true;
+    pc.dev.devices = [{ id: "0000000000000002", label: "Old phone", role: "drive", created_at: "2026-12-21T00:00:00Z", last_seen_at: new Date().toISOString(), current: false, via_relay: true }];
+    await open("/next/settings/environments");
+    await see(page.getByText("Old phone"));
+    const check = Promise.withResolvers<void>(), list = Promise.withResolvers<void>();
+    pc.dev.checkComes = check.promise;
+    pc.dev.listTakes = list.promise;
+    const checked = page.waitForResponse((answer) => answer.url().endsWith("/api/devices?check=1"));
+    await page.getByRole("button", { name: "Check now" }).click();
+    await until(() => pc.dev.deviceChecks === 1);
+    await page.getByText("More settings").click();
+    await page.getByRole("button", { name: "Revoke all" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Revoke all" }).click();
+    await see(page.getByText("Every paired device was revoked, and the Tailscale devices this PC has seen are kept out."));
+    // the check comes first, and only then the list as it is now, with one that the account lets in
+    pc.dev.devices = [{ id: "0000000000000003", label: "Account phone", role: "drive", created_at: "2026-12-22T00:00:00Z", last_seen_at: new Date().toISOString(), current: false, through_account: true }];
+    check.resolve();
+    await (await checked).finished();
+    list.resolve();
+    await see(page.getByText("Account phone"));
+    equal(await page.getByText("Old phone").count(), 0);
+    await see(page.getByText("Every paired device was revoked, and the Tailscale devices this PC has seen are kept out."));
+  } },
+
   "settings devices handle refusals with retry, watch-only mode, and an away PC": { ...DESKTOP, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     pc.dev.authVia = "device";
@@ -449,6 +561,140 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     pc.herdrUpdate = { phase: "error", output: "no space left on device" };
     await see(page.getByRole("alert").getByText("no space left on device"));
     equal(await update.isDisabled(), false);
+  } },
+
+  "a release is installed from the settings once somebody said so, and only the one that was shown": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const update = page.getByRole("button", { name: "Update and restart" }), check = page.getByRole("button", { name: "Check for updates" }), sure = page.getByRole("alertdialog", { name: "Update and restart" }), yes = sure.getByRole("button", { name: "Update and restart" });
+    const offered = { managed: true, latest_revision: "b".repeat(40), latest_version: "0.6.0", available: true, checked_at: "2026-12-27T00:00:00Z", revision_bound_install: true };
+    pc.releases = { ...offered, available: false };
+    await open("/next/settings/about");
+    await see(page.getByText("Up to date."));
+    pc.releases = offered;
+    await check.press("Enter");
+    await see(page.getByText("Version v0.6.0 is available."));
+    equal(await update.evaluate((one) => one === document.activeElement), true);
+    // it starts anew under whoever works there: nothing goes out before somebody says so
+    await update.click();
+    await see(sure.getByText("herdr sessions keep running"));
+    await sure.getByRole("button", { name: "Cancel" }).click();
+    await gone(sure);
+    deepEqual(pc.updateAsks, [{ path: "/api/updates/check", body: {} }]);
+    pc.updateRefusal = { code: "update_offer_changed", message: "A different update is on offer now." };
+    await update.click();
+    await yes.click();
+    await see(page.getByRole("alert").getByText("A newer release was published after you chose this update"));
+    pc.updateRefusal = null;
+    await update.press("Enter");
+    await see(sure);
+    pc.releases = { ...offered, phase: "building" };
+    await yes.press("Enter");
+    await gone(sure);
+    // it is off by now, and has the keyboard all the same
+    await until(() => update.evaluate((one) => one === document.activeElement));
+    await see(page.getByRole("status").getByText("Installing dependencies and building…"));
+    deepEqual(pc.updateAsks.slice(1), [1, 2].map(() => ({ path: "/api/updates/install", body: { expected_revision: offered.latest_revision } })));
+    equal(await update.isDisabled(), true);
+    // nobody answers while the PC starts anew
+    pc.releases = { ...offered, phase: "restarting" };
+    await see(page.getByRole("status").getByText("Restarting the bridge…"));
+    pc.appVersion = "0.6.0";
+    pc.releases = { ...offered, available: false };
+    await see(page.getByText("Running v0.6.0"));
+    await see(page.getByText("Up to date."));
+    pc.releases = { ...offered, phase: "error", error: "Ovis 0.7.0 needs Bun 1.5 or newer." };
+    await open("/next/settings/about");
+    await see(page.getByRole("alert").getByText("Ovis 0.7.0 needs Bun 1.5 or newer."));
+    await see(update);
+    // a PC that would install whatever it finds is not asked
+    pc.releases = { ...offered, revision_bound_install: undefined };
+    await open("/next/settings/about");
+    await see(page.getByText("Restart Ovis on this PC to update from here"));
+    equal(await update.count(), 0);
+  } },
+
+  "an install whose answer was lost says how it failed once the PC does": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.releases = { managed: true, latest_revision: "b".repeat(40), latest_version: "0.6.0", available: true, checked_at: "2026-12-27T00:00:00Z", revision_bound_install: true };
+    // Playwright does not see in WebKit what the worker of the page asks for
+    await page.addInitScript("const asks = fetch; let lost = 0; globalThis.fetch = (of, how) => { const said = asks(of, how); return String(of?.url ?? of).endsWith('/api/updates/install') ? said.then(() => { if (++lost === 1) throw new TypeError('lost'); return new Response('Bad Gateway', { status: 502 }); }) : said; }");
+    await open("/next/settings/about");
+    // no answer at all, and one of something on the way to the PC
+    for (const times of [1, 2]) {
+      await page.getByRole("button", { name: "Update and restart" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Update and restart" }).click();
+      await until(() => pc.updateAsks.length === times);
+      await see(page.getByRole("alert").getByText("It may have been done all the same"));
+    }
+    // it failed before it had looked for releases again
+    pc.releases = { ...pc.releases, phase: "error", error: "Could not reach GitHub." };
+    await page.getByRole("alert").getByText("Could not reach GitHub.").waitFor({ timeout: 20_000 });
+  } },
+
+  "the counts stand as the last press left them, though the answer to an earlier one comes after it": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.telemetryEnabled = false;
+    // the first answer waits until it is let go
+    await page.addInitScript("const asks = fetch; let first = true; globalThis.fetch = async (of, how) => { const said = await asks(of, how); if (first && how?.method === 'POST' && String(of?.url ?? of).endsWith('/api/telemetry')) { first = false; await new Promise((go) => { globalThis.letGo = go; }); } return said; }");
+    await open("/next/settings/about");
+    const counts = page.getByRole("switch", { name: "Send anonymous usage counts" }), search = page.getByRole("searchbox", { name: "Search settings" });
+    await counts.click();
+    await until(() => pc.telemetryEnabled);
+    await search.fill("usage counts");
+    const found = page.getByRole("region", { name: "Search results" }).getByRole("switch", { name: "Send anonymous usage counts" });
+    await until(async () => await found.getAttribute("aria-checked") === "true");
+    await found.click();
+    await until(async () => await found.getAttribute("aria-checked") === "false");
+    await page.evaluate("letGo()");
+    await search.fill("");
+    await gone(found);
+    await until(() => counts.isEnabled());
+    equal(await counts.getAttribute("aria-checked"), "false");
+    equal(pc.telemetryEnabled, false);
+  } },
+
+  "the counts stand the same on their page and in the search over it, also where they cannot be read again": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.telemetryEnabled = false;
+    await open("/next/settings/about");
+    const counts = page.getByRole("switch", { name: "Send anonymous usage counts" }), search = page.getByRole("searchbox", { name: "Search settings" });
+    await see(counts);
+    equal(await counts.getAttribute("aria-checked"), "false");
+    await search.fill("usage counts");
+    const found = page.getByRole("region", { name: "Search results" }).getByRole("switch", { name: "Send anonymous usage counts" });
+    await see(found);
+    pc.countsUnread = true;
+    await found.click();
+    await until(async () => await found.getAttribute("aria-checked") === "true");
+    await search.fill("");
+    await gone(found);
+    equal(await counts.getAttribute("aria-checked"), "true");
+  } },
+
+  "the counts are turned off and on in the settings, and a device that only watches does neither that nor an update": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/settings/about");
+    const counts = page.getByRole("switch", { name: "Send anonymous usage counts" }), stands = async (on: boolean): Promise<void> => until(async () => await counts.getAttribute("aria-checked") === String(on));
+    await stands(true);
+    await counts.click();
+    await stands(false);
+    deepEqual([pc.telemetryReadings, pc.telemetryEnabled], [[{ enabled: false }], false]);
+    await page.getByText("What is sent").click();
+    await see(page.getByText('"runtime": "herdr"'));
+    await counts.click();
+    await stands(true);
+    equal(pc.telemetryEnabled, true);
+    pc.releases = { managed: true, latest_revision: "b".repeat(40), latest_version: "0.6.0", available: true, revision_bound_install: true };
+    pc.watch = true;
+    await open("/next/settings/about");
+    await see(page.getByText("Version v0.6.0 is available."));
+    await see(page.getByText("Send anonymous usage counts"));
+    equal(await page.getByRole("button", { name: "Update and restart" }).count() + await page.getByRole("button", { name: "Check for updates" }).count() + await counts.count(), 0);
+    pc.watch = false;
+    pc.countsBlocked = true;
+    await open("/next/settings/about");
+    await see(page.getByText("Turned off on this PC by OVIS_TELEMETRY=0"));
+    equal(await counts.count(), 0);
   } },
 
   "an update of herdr that no answer came for is uncertain only until the PC says how it ended": { ...DESKTOP, async walk({ page, pc, open }) {

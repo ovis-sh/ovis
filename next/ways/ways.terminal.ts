@@ -1406,6 +1406,27 @@ export const TERMINAL_WAYS: Ways = {
     // up and down once for each
     equal(went.length, 5, went.join());
     equal(terminal.sizes.length, sizes);
+    // one that grows while it is open, by what another tab has sent, takes the line along
+    const history = page.locator(".terminal").getByRole("button", { name: "Sent before", exact: true }), sent = page.locator(".terminal").getByRole("group", { name: "Sent before", exact: true });
+    await history.evaluate((one) => (one as HTMLElement).scrollIntoView({ block: "nearest", inline: "nearest" }));
+    await history.click();
+    await see(sent);
+    const low = await edge(sent, "top");
+    await page.evaluate(() => {
+      const kept = JSON.stringify([{ machine: "local", lines: Array.from({ length: 5 }, (_, i) => `make step${i}`) }]);
+      localStorage.setItem("ovis:sent-history", kept);
+      dispatchEvent(new StorageEvent("storage", { key: "ovis:sent-history", newValue: kept }));
+    });
+    await until(async () => await edge(sent, "top") < low - 100);
+    await until(async () => await edge(typed, "bottom") <= await edge(sent, "top") + 1);
+    // it is back with the panel gone, though the program hides its cursor and is not done drawing
+    terminal.print("\x1b[?2026h\x1b[?25l");
+    await Bun.sleep(100);
+    equal(await page.evaluate(() => new Promise<string>((done) => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      requestAnimationFrame(() => requestAnimationFrame(() => done(document.querySelector<HTMLElement>(".pane-terminal")!.style.transform || "back")));
+    })), "back");
+    terminal.print("\x1b[?25h\x1b[?2026l");
     // an empty screen needs none of it
     terminal.print("\x1b[2J\x1b[H$ new");
     await shows(page, "$ new");
@@ -2565,6 +2586,15 @@ export const TERMINAL_WAYS: Ways = {
     await canvas(page).click();
     await page.keyboard.press("Control+Shift+F");
     await see(page.getByRole("search"));
+    // with nothing to look for there is no way on, and what empties the field leaves one in it
+    const bar = page.getByRole("search"), field = bar.getByRole("searchbox"), on = bar.getByRole("button", { name: "Next match" });
+    ok(await on.isDisabled());
+    equal(await bar.getByRole("button", { name: "Clear search" }).count(), 0);
+    await field.fill("zz");
+    ok(!await on.isDisabled());
+    await bar.getByRole("button", { name: "Clear search" }).click();
+    equal(await field.inputValue(), "");
+    ok(await field.evaluate((field) => field === document.activeElement));
     await page.keyboard.press("Escape");
     await gone(page.getByRole("search"));
     const count = await findIn(page, "harbour");

@@ -62,7 +62,7 @@ export function PageFile({ file: { from, takes: kinds, many, folder }, pc, pane,
 /** The files of the PC that the page is on, by their name, or by a path from anywhere on it. */
 function OfPc({ pc, pane, gives }: Of & { gives: (path: string) => void }) {
   const id = useId(), list = useRef<HTMLUListElement>(null), [typed, setTyped] = useState(""), [at, setAt] = useState(0), words = typed.trim(), cut = Math.max(words.lastIndexOf("/"), words.lastIndexOf("\\")) + 1;
-  const [folder, name] = cut > 0 && WHOLE.test(words) ? [words.slice(0, cut), words.slice(cut)] : [pane.folder, words], found = useNamed(pc.address, pane.id, folder, name, true);
+  const [folder, name] = cut > 0 && WHOLE.test(words) ? [words.slice(0, cut), words.slice(cut)] : [pane.folder, words], found = useNamed(pc, pane.id, folder, name, true);
   const isKnown = found?.of === name && found.folder === folder, files = name && found && typeof found.files !== "string" ? found.files.map((path) => inFolder(found.folder, path)) : [];
   // one whose name nobody is told, as Git passes over it, has a path all the same
   const written = inFolder(pane.folder, words), all = cut > 0 && cut < words.length && !files.includes(written) ? [...files, written] : files;
