@@ -16,6 +16,7 @@ import { wheelPansGrid } from "../terminalWheel.ts";
 import type { PictureLimits } from "../itermPictures.ts";
 import { GHOSTTY_DREW_EVENT, GHOSTTY_VIEW_EVENT, ownView } from "./viewMoved.ts";
 import { activeBuffer, type GhosttyBuffer } from "./screenRows.ts";
+import { clearTail, type Painted } from "./painted.ts";
 import { hookedStream, ParserHooks, type OscStringState } from "./hooks.ts";
 import { itermPictureWriter } from "./itermPictureWriter.ts";
 import { cellDimensions, measureChar, proposeGrid, type CellDimensions } from "./cellMetrics.ts";
@@ -783,12 +784,33 @@ export class GhosttyTerminal {
       const cell = this.pixelCell();
       vt.resize(this.cols, this.rows, cell.width, cell.height);
       renderer.fit(this.cols, this.rows, dims.cell.width, dims.cell.height, cell);
-      this.clampView();
+      this.keepView();
     } catch (error) {
       this.fail(error);
     }
     this.inputLayer?.cursorMoved();
     this.schedule();
+  }
+
+  /** Lines broken at another width are other rows, and rows go above the screen or come back from there: libghostty keeps its view on the one that was first. */
+  private keepView(): void {
+    const { vt } = this;
+    if (!vt || this.fromBottom === 0 || vt.alternate()) return this.clampView();
+    const { scrollback, viewportTop } = vt.history();
+    this.moveView(Math.max(0, Math.min(scrollback, vt.scrollback, scrollback - viewportTop)));
+    this.viewTop = this.fromBottom > 0 ? viewportTop : null;
+  }
+
+  /** Makes room for a paint of the screen, and leaves above it what that does not show. */
+  clearTail(painted: Painted): void {
+    const { vt } = this;
+    if (!vt || this.failed !== null) return;
+    try {
+      const cell = this.pixelCell();
+      clearTail(vt, painted, (rows) => vt.resize(this.cols, rows, cell.width, cell.height));
+      this.historyRevision++;
+      this.keepView();
+    } catch (error) { this.fail(error); }
   }
 
   /** the cell in the device pixels the engine is given: what its size reports tell the program */

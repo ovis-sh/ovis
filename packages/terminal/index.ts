@@ -6,6 +6,7 @@ import { unwrapAgentRows } from "./agentCopy.ts";
 import { codexTranscriptRow } from "./codexTranscript.ts";
 import { hyperlinkProvider } from "./ghostty/hyperlinks.ts";
 import type { RendererTheme } from "./ghostty/renderer.ts";
+import { readPaint, screenText } from "./ghostty/painted.ts";
 import { SettledCursor } from "./ghostty/settledCursor.ts";
 import { GhosttyTerminal, TERMINAL_FAILED_EVENT, type TerminalFailure } from "./ghostty/terminal.ts";
 import { layoutScroll } from "./layoutScroll.ts";
@@ -69,6 +70,10 @@ export interface TerminalOptions extends Look, TypingOptions {
   agent: () => string | null;
   /** nothing is above what the program shows, where the runtime keeps the old lines: a turn of the wheel goes to the program */
   whole: () => boolean;
+  /** where the runtime keeps the old lines: OmO waits with a question, for which it takes the mouse. It heeds no wheel then, and that moves the old lines */
+  asks: () => boolean;
+  /** moves the old lines where the runtime keeps them, so many rows down, or up with a minus */
+  lines: (by: number) => unknown;
   /** whether the program marks text under the mouse by itself (OpenCode, within the panel a drag begins in) */
   marksItself: () => boolean;
   link: (target: Link) => void;
@@ -96,6 +101,8 @@ export interface Screen {
   bytes: Uint8Array;
   /** bytes of old lines to keep here; 0 where the runtime keeps them and the wheel moves them there */
   history: number;
+  /** only the size is new: the old lines stay, and so does the place somebody reads at */
+  kept?: boolean;
 }
 
 /** pictures the program may draw: a phone has less memory */
@@ -260,8 +267,11 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   // ── The wheel ──
   /** a step that is for the program, whatever part of the grid shows */
   let past = false;
-  attachTerminalWheel(term, { current: { speed: options.wheelSpeed, omoQuestion: false } }, {
-    drag: () => false, adopted: () => false, mirrored: () => false, scroll: () => {},
+  // on the main screen OmO reads the mouse for its questions alone, which its status tells only seconds later
+  const omoAsks = (): boolean => term.options.scrollback > 0 ? options.agent() === "omo" && !term.isAlternate && term.mouseTrackingMode !== "none" : options.asks();
+  attachTerminalWheel(term, { current: { speed: options.wheelSpeed, get omoQuestion() { return omoAsks(); } } }, {
+    drag: () => false, adopted: () => false, mirrored: () => false,
+    scroll: (up) => { if (term.options.scrollback > 0) term.scrollLines(-up); else options.lines(-up); },
     oneRow: (mouse) => oneRowWheel(options.agent(), term.options.scrollback > 0, term.isAlternate, mouse),
     // those rows glide to their place, as old lines do
     onAppWheel: (delta) => { if (WHOLE_ROWS[options.agent() ?? ""] && term.options.scrollback > 0 && term.isAlternate && !fold.active && !larger()) term.noteAppWheel(delta); },
@@ -413,9 +423,39 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   const swipes = (): "browser" | "wheel" | "here" | "nothing" =>
     term.nativeScrollActive ? "browser" : term.modes.mouseTrackingMode !== "none" ? "wheel" : text.baseY > 0 ? "here" : "nothing";
 
+  /** A change of size is looked at first, and what comes meanwhile waits for it. */
+  let last: Promise<void> | null = null;
+  const inTurn = (act: () => Promise<void>, waits = false): Promise<void> => {
+    if (!last && !waits) return act();
+    const mine = last = last ? last.then(act) : act();
+    void mine.then(() => { if (last === mine) last = null; });
+    return mine;
+  };
+  /**
+   * The runtime breaks its old lines anew by the same engine, and `bytes` paints its screen. Where this one shows the same by
+   * then, that is not written: it would take away which rows belong to one line. It shows another one where the old lines came
+   * with an attachment, which tells of no such rows.
+   */
+  const resize = async ({ columns, rows, bytes }: Screen): Promise<void> => {
+    const painted = await readPaint(bytes, columns, rows).catch(() => null);
+    await new Promise<void>((done) => term.write("", () => {
+      term.clearSelection();
+      term.resize(columns, rows);
+      if (screenText(text.active(), rows) === painted?.text) return done();
+      if (painted) term.clearTail(painted);
+      typing.reset();
+      again = true;
+      term.write(bytes, () => {
+        again = false;
+        done();
+      });
+    }));
+  };
+
   return {
     /** Shows `screen` in place of what is there, without an empty frame between. */
-    show: ({ columns, rows, bytes, history }: Screen): Promise<void> => new Promise((done) => {
+    show: (screen: Screen): Promise<void> => screen.kept ? inTurn(() => resize(screen), true) : inTurn(() => new Promise((done) => {
+      const { columns, rows, bytes, history } = screen;
       term.write("", () => {
         // a syllable that is being composed goes to the same program
         term.reset(true);
@@ -428,8 +468,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
         again = false;
         done();
       });
-    }),
-    write: (bytes: Uint8Array): Promise<void> => new Promise((done) => term.write(bytes, done)),
+    })),
+    write: (bytes: Uint8Array): Promise<void> => inTurn(() => new Promise((done) => term.write(bytes, done))),
     /**
      * The screen it has now, without its old lines and its pictures, for another one to show. null with none, and where it ends with
      * the prompt of a password: another one could not know that it is answered.

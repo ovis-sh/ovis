@@ -2583,6 +2583,101 @@ export const TERMINAL_WAYS: Ways = {
     await see(face(page));
   } },
 
+  ...Object.fromEntries((["a PC", "a phone"] as const).map((device) => [`on ${device} the old lines of a terminal stay when its size changes, and so does the line that is read`, { ...device === "a PC" && { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } }, async walk({ page, pcs, open }) {
+    const terminal = pcs.get("mini")!.terminal("flag"), line = (n: number): string => `line ${n} of 150 ${"and so on ".repeat(4)}`, newest = page.getByRole("button", { name: "To the newest" });
+    /** The screen alone, as its runtime paints it: the last lines in rows of that width, and a prompt. */
+    const paint = (columns: number, rows: number): string => {
+      const all = Array.from({ length: 150 }, (_, i) => line(i + 1).trimEnd()).flatMap((text) => text.match(new RegExp(`.{1,${columns}}`, "g"))!);
+      return `\x18\x1b[!p\x1b[H\x1b[2J\x1b[H${[...all.slice(1 - rows), "$ "].join("\r\n")}`;
+    };
+    const turns = (columns: number, rows: number): void => terminal.turns({ columns, rows }, paint(columns, rows));
+    // on a phone each has room, or its lines are folded for it
+    const sizes = device === "a PC" ? [[90, 30], [45, 30], [30, 12], [120, 40], [60, 20]] as const : [[48, 34], [45, 30], [30, 12], [50, 35], [40, 20]] as const;
+    terminal.grid = { columns: 40, rows: 20 };
+    terminal.print(`${Array.from({ length: 150 }, (_, i) => `${line(i + 1).trimEnd()}\r\n`).join("")}$ `);
+    await open("/next/pc/mini/pane/flag/terminal");
+    await shows(page, "line 150 of 150");
+    /** The first line that shows from its beginning. */
+    const first = (): Promise<number> => face(page).evaluate((face) => {
+      const top = face.querySelector(".pane-terminal")!.getBoundingClientRect().top, rows = face.querySelector(".terminal-fold:not([hidden])") ?? face.querySelector(".ghostty-text")!;
+      const texts = rows.ownerDocument.createTreeWalker(rows, 4), range = rows.ownerDocument.createRange();
+      for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+        const at = /line (\d+) of/.exec(text.textContent!);
+        range.selectNodeContents(text);
+        if (at && range.getBoundingClientRect().top >= top - 4) return Number(at[1]);
+      }
+      return 0;
+    });
+    const up = async (rows: number): Promise<void> => {
+      if (device === "a PC") {
+        await canvas(page).hover();
+        for (let i = 0; i < rows / 5; i++) await page.mouse.wheel(0, -100);
+        return;
+      }
+      await face(page).locator(".ghostty-text").evaluate((box, rows) => { box.scrollTop -= rows * box.querySelector(".ghostty-row")!.getBoundingClientRect().height; }, rows);
+    };
+    const rests = async (): Promise<number> => { let at = -1; await until(async () => { const now = await first(), still = now === at; at = now; await Bun.sleep(100); return still; }); return at; };
+    // who follows the newest line goes on to
+    turns(sizes[0][0], sizes[0][1]);
+    await until(async () => await first() > 110);
+    await gone(newest);
+    // WebKit takes many turns at once as one
+    await until(async () => { await up(30); await Bun.sleep(150); return await first() < 105; });
+    await see(newest);
+    const read = await rests();
+    for (const [columns, rows] of sizes.slice(1)) {
+      turns(columns, rows);
+      await until(async () => Math.abs(await first() - read) <= 1);
+      await Bun.sleep(150);
+      ok(Math.abs(await first() - read) <= 1, `at ${columns} x ${rows} it shows line ${await first()} in place of ${read}`);
+      ok(await newest.isVisible());
+    }
+    // what is printed meanwhile takes nobody away, and all is there once and in its order
+    terminal.print("line 151 of 150\r\n$ ");
+    ok(Math.abs(await rests() - read) <= 1);
+    await until(async () => { await up(200); return await first() === 1; });
+    await newest.click();
+    await shows(page, "line 151 of 150");
+    await gone(newest);
+    equal(terminal.typed.replace(REPORTS, "").replaceAll(/\p{Cc}\[[IO]/gu, ""), "");
+    // a runtime that sends the lines along has the word
+    terminal.redraw();
+    await shows(page, "line 150 of 150");
+  } } satisfies Ways[string]])),
+
+  "while OmO waits with a question that took the mouse, the wheel moves the old lines": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    const wheels = (terminal: ScriptedTerminal): number => (terminal.typed.match(/\p{Cc}\[<6[45];/gu) ?? []).length, newest = page.getByRole("button", { name: "To the newest" });
+    const mini = pcs.get("mini")!, kept = mini.terminal("flag"), omo = { ...(pc.entities.get("pane:pay") as Pane).agent!, id: "omo", name: "OmO" };
+    // its status comes later than its question
+    mini.change("flag", { agent: omo, status: "working" });
+    kept.print(`${Array.from({ length: 150 }, (_, i) => `line ${i + 1} of 150\r\n`).join("")}${MOUSE}$ `);
+    await open("/next/pc/mini/pane/flag/terminal");
+    await shows(page, "line 150 of 150");
+    await canvas(page).hover();
+    await page.mouse.wheel(0, -100);
+    await see(newest);
+    equal(wheels(kept), 0);
+    // on a screen of its own it heeds the wheel
+    kept.print("\x1b[?1049hits own screen");
+    await shows(page, "its own screen");
+    await until(async () => { await page.mouse.wheel(0, -100); return wheels(kept) > 0; });
+
+    // where the runtime keeps them it is asked, a few rows for a step
+    const { now } = await oldLines(page, pc), asked = pc.terminal("pay");
+    pc.change("pay", { agent: omo, status: "blocked" });
+    await open(TERMINAL);
+    await shows(page, "row 199");
+    await canvas(page).hover();
+    await page.mouse.wheel(0, -100);
+    await until(() => now.behind > 0);
+    await see(newest);
+    equal(now.behind % 3, 0);
+    equal(wheels(asked), 0);
+    await page.mouse.wheel(0, 100);
+    await until(() => now.behind === 0);
+    await gone(newest);
+  } },
+
   "where herdr keeps the old lines it finds them, and shows them": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const terminal = pc.terminal("pay");
