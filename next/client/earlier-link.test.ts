@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { arrival, type Known } from "./earlier-link.ts";
 
-const known: Known = { listed: () => false, drafted: () => false, inApp: false };
+const known: Known = { listed: () => false, drafted: () => false };
 const shows = (address: string, knows: Partial<Known> = {}): string | null => arrival(new URL(address, "https://pc.example").search, { ...known, ...knows });
 
 it("knows the new screen of every link of today's that one can show", () => {
@@ -31,12 +31,6 @@ it("opens the corresponding settings page, including its old names, and an empty
   expect(shows("/?new=workspace")).toBe("/new");
   expect(shows("/?new=workspace&machine=home")).toBe("/pc/home/new");
   expect(shows("/?new=workspace", { drafted: (machine) => machine === "local" })).toBeNull();
-});
-
-it("keeps the app's native alert switch available on a PC's page", () => {
-  expect(shows("/?settings=alerts", { inApp: true })).toBeNull();
-  expect(shows("/?pane=w1%3Ap1&settings=alerts", { inApp: true })).toBeNull();
-  expect(shows("/?settings=terminal", { inApp: true })).toBe("/settings/terminal");
 });
 
 it("leaves to today's screens what only those have", () => {

@@ -64,7 +64,7 @@ document.addEventListener("visibilitychange", () => { seek().catch(warn); });
 (globalThis as { ovisWay?: Handed }).ovisWay ??= (near) => ({
   ...near,
   pcs: shown,
-  ...app ? { shows: (now) => { shows(now); app.then(({ appHears }) => { appHears(now); }).catch(failed); }, troubled: async () => (await app).troubledHere(), choosePc: () => { app.then(({ chooseAnotherPc }) => chooseAnotherPc()).catch(failed); } } : { shows },
+  ...app ? { shows: (now) => { shows(now); app.then(({ appHears }) => { appHears(now); }).catch(failed); }, troubled: async () => (await app).troubledHere(), alerts: { now: async () => (await app).appsAlerts.now(), turn: async (on) => (await app).appsAlerts.turn(on), test: async () => (await app).appsAlerts.test() }, choosePc: () => { app.then(({ chooseAnotherPc }) => chooseAnotherPc()).catch(failed); } } : { shows },
   fetch: async (url, init = {}) => {
     if (!isItself(url)) return await near.fetch(url, init);
     if (!far && !looks(init)) return says(503, "machine_offline");

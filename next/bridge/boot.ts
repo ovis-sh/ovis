@@ -1,3 +1,4 @@
+import type { AppAlerts } from "../client/way.ts";
 import type { Way } from "../client/way.ts";
 import { APP_BACK_EVENT, chooseAnotherPc, inNativeApp } from "./lib/nativeApp.ts";
 import { countBack, nextHome, nextPane, nextPc, nextShows, setReady, stillReady } from "./lib/nextShell.ts";
@@ -41,8 +42,11 @@ const settings: NonNullable<Way["settings"]> = (back, at, section) => {
   return `/s/${on}/#${new URLSearchParams({ ...at && { settings: at }, ...section && { section }, today: nextHome(page) + back }).toString()}`;
 };
 // before they were looked after at this start, the PC may not know this device yet
+/** The alerts of the app, for the settings: of the PC whose page this is. */
+const itsSwitch = async (): Promise<AppAlerts> => (await import("./alerts.ts")).appSwitch(async () => { const pc = await (await (await pcs).find(page))?.connected(); if (!pc) throw new Error("This PC cannot be reached"); return pc; });
+const appsOwn: AppAlerts = { now: async () => (await itsSwitch()).now(), turn: async (on) => (await itsSwitch()).turn(on), test: async () => (await itsSwitch()).test() };
 const troubled = async () => { const pc = tried ? await (await (await pcs).find(page))?.connected() : undefined; return pc && (await import("./alerts.ts")).troubled(pc); };
-Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, ...inNativeApp() && { choosePc: () => { chooseAnotherPc().catch(warn); } }, joins: async () => (await import("./joins.ts")).joins(), ended: async () => (await import("./reaches.ts")).ended(), shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
+Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, ...inNativeApp() && { alerts: appsOwn, choosePc: () => { chooseAnotherPc().catch(warn); } }, joins: async () => (await import("./joins.ts")).joins(), ended: async () => (await import("./reaches.ts")).ended(), shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
 stillReady(page);
 
 // an alert was tapped: the worker, and in the Android app the app itself, tells the page that is open

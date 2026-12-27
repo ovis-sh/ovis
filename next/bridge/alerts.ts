@@ -1,13 +1,13 @@
 import type { AlertPrefs } from "../../packages/protocol/notify-policy.ts";
 import type { AgentStatus } from "../../packages/protocol/protocol.ts";
-import type { Way } from "../client/way.ts";
+import type { AppAlerts, AppAlertsNow, Way } from "../client/way.ts";
 import type { Entity } from "../protocol/v1.ts";
 import { readAlertFilters, withAlertFilters } from "./lib/alertFilters.ts";
 import { indexedAccountService } from "../../packages/account/service.ts";
 import { watchAccountDoorbell } from "./lib/account/doorbell.ts";
 import { LANGUAGE_SETTINGS, resolveLanguage } from "./lib/i18n/language.ts";
-import { alertIsOver, closeAlerts, refreshNotificationState } from "./lib/notifications.ts";
-import { ensurePushSubscription, heldPushSubscription, pushSupported, registerPendingPush, removeOtherPushSubscriptions, removePushSubscription } from "./lib/push.ts";
+import { alertIsOver, closeAlerts, refreshNotificationState, requestNotificationPermission } from "./lib/notifications.ts";
+import { ensurePushSubscription, heldPushSubscription, pushSupported, registerPendingPush, removeOtherPushSubscriptions, removePushSubscription, tryDevicePush } from "./lib/push.ts";
 import { indexedDeviceStore, indexedPendingPush } from "./lib/relay/device.ts";
 import { readPushHealth, refreshPushHealth } from "./lib/pushHealth.ts";
 import { SETTINGS_STORAGE_KEY } from "./lib/settingsKey.ts";
@@ -36,6 +36,23 @@ export async function stayRegistered(serverId: string | null, pc: Transport): Pr
   // turned off on the page of another PC, which could not tell this one
   await removePushSubscription();
   await removeOtherPushSubscriptions(() => !areOn());
+}
+
+/** The switch of an app for its own alerts, and one to try them. */
+export function appSwitch(pc: () => Promise<Transport>): AppAlerts {
+  const now = async (): Promise<AppAlertsNow> => { const may = await refreshNotificationState(); return !pushSupported() || may === "unsupported" ? "none" : may === "denied" ? "denied" : may === "granted" && areOn() ? "on" : "off"; };
+  return {
+    now,
+    async turn(on) {
+      setTransport(await pc());
+      if (!on) { await removePushSubscription(); await removeOtherPushSubscriptions(() => !areOn()); } else if (await requestNotificationPermission() === "granted") await ensurePushSubscription(wishes());
+      return now();
+    },
+    async test() {
+      setTransport(await pc());
+      return tryDevicePush();
+    },
+  };
 }
 
 /** What today's line tells of them, for the one of the new screens. */

@@ -44,6 +44,7 @@ export const words: SettingsWords = {
     haptics: "按键时振动", attachButton: "附加文件按钮", clipboard: "从窗格写入剪贴板", images: "在终端显示图片", codexDrag: "Codex 窗格：由 Codex 选择和滚动",
   },
   alerts: {
+    updateApp: "此版本的应用没有提醒功能。请更新应用。", deniedPhone: "手机未允许此应用发送通知。请在手机设置中允许。",
     device: "此设备上的提醒", turnOn: "开启提醒", turnOff: "关闭", httpsOnly: "推送提醒需要 HTTPS 或 localhost。在 iPhone 上请使用添加到主屏幕的应用。",
     denied: "请在浏览器设置中允许通知，然后重试。", when: "何时提醒我", question: "需回应", permission: "需要权限",
     longDone: "长时间的一轮完成", anyDone: "每一轮完成", workers: "其他 Agent 委托的任务完成", error: "因错误停止", sound: "播放提示音", fromPc: (name) => `来自 ${name} 的提醒`,

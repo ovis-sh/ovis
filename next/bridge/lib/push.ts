@@ -53,6 +53,14 @@ export async function testDevicePush(tested?: (endpoint: string) => void): Promi
   return "sent";
 }
 
+/** The same for the new settings, with what became of it where the PC did not take it. */
+export async function tryDevicePush(): Promise<"sent" | "missing" | "gone" | "watch" | "failed"> {
+  try {
+    const came = await testDevicePush();
+    return came === "sent" || came === "missing" ? came : "failed";
+  } catch (error) { return error instanceof ApiError ? ({ subscription_not_found: "missing", subscription_gone: "gone", read_only: "watch" } as const)[error.code ?? ""] ?? "failed" : "failed"; }
+}
+
 function keyBytes(base64url: string): Uint8Array<ArrayBuffer> {
   const base64 = base64url.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(base64url.length / 4) * 4, "=");
   const binary = atob(base64);

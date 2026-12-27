@@ -13825,14 +13825,31 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await bell.count(), 0);
   } },
 
-  "a PC's own page in the phone app leads to the native alert switch": { async walk({ page, open }) {
-    await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, served: true, troubled: () => Promise.resolve("unmade") });`);
+  "in the phone app its own alerts are turned on, tried and turned off in the settings, which say what the phone forbids": { async walk({ page, open }) {
+    await page.addInitScript(`
+      globalThis.phone = { is: "off", asked: [], next: "on" };
+      globalThis.ovisWay = (near) => ({ ...near, served: true, troubled: () => Promise.resolve("unmade"), alerts: {
+        now: async () => phone.is,
+        turn: async (on) => { phone.asked.push([on, JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").alertsOn !== false]); return phone.is = on ? phone.next : "off"; },
+        test: async () => { phone.asked.push("test"); return "sent"; },
+      } });`);
     await open("/");
-    await see(page.getByText("This device gets no alerts: its push subscription could not be made."));
-    const alerts = page.getByRole("link", { name: "Alerts", exact: true });
-    equal(await alerts.getAttribute("href"), "/?settings=alerts&today=%2F");
-    await open("/settings/alerts");
-    equal(await page.getByRole("dialog").getByRole("link", { name: "Alerts", exact: true }).getAttribute("href"), "/?settings=alerts&today=%2Fsettings%2Falerts");
+    await tap(page.getByRole("link", { name: "Alerts", exact: true }));
+    await until(() => new URL(page.url()).pathname === "/settings/alerts");
+    const window = page.getByRole("dialog"), press = (name: string): Promise<void> => tap(window.getByRole("button", { name, exact: true })), asked = (): Promise<unknown> => page.evaluate("phone.asked");
+    await press("Turn on alerts");
+    await see(window.getByText("Alerts are on.", { exact: true }));
+    await press("Send test");
+    await see(window.getByText("Test notification sent. Check this device for the alert."));
+    await tap(window.getByRole("button", { name: /: Turn off$/ }));
+    await see(window.getByText("Alerts are off.", { exact: true }));
+    deepEqual(await asked(), [[true, true], "test", [false, false]]);
+    // the phone says no, which is said, and is asked anew once somebody comes back from its settings
+    await page.evaluate("phone.next = 'denied'");
+    await press("Turn on alerts");
+    await see(window.getByText("The phone allows this app no notifications. Change that in the phone's settings."));
+    await page.evaluate("phone.is = 'on'; document.dispatchEvent(new Event('visibilitychange'))");
+    await see(window.getByRole("button", { name: /: Turn off$/ }));
   } },
 
   "where another page looks after the alerts, what is wrong with them is not told of this one": { async walk({ page, open }) {

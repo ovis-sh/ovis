@@ -3,7 +3,7 @@ import type { Entity, Pane } from "../protocol/v1.ts";
 import type { Transport } from "./lib/transport.ts";
 import { nextPc } from "./lib/nextShell.ts";
 import { memoryStorage, withLanguages } from "../../apps/web/src/lib/test-helpers.ts";
-import { type Shown, stayRegistered, tidyAlerts, wishes } from "./alerts.ts";
+import { appSwitch, type Shown, stayRegistered, tidyAlerts, wishes } from "./alerts.ts";
 
 const HERE = "a".repeat(32), THERE = "b".repeat(32);
 const pane = (id: string, status: Pane["status"], failed = false): [string, Entity] => [`pane:${id}`, { kind: "pane", id, status, agent: null, title: id, folder: "/", ...failed && { failed } }];
@@ -78,4 +78,39 @@ it("wishes for the alerts that today's settings have, and for those of before wh
     expect(of({ alertDone: "off", language: "en" })).toEqual([true, "off", "en"]);
     for (const none of [undefined, "{", [], { alertInput: "no", alertDone: "sometimes", language: "xx" }]) expect(of(none)).toEqual([true, "long", "ko"]);
   } finally { if (had) Object.defineProperty(globalThis, "localStorage", had); else Reflect.deleteProperty(globalThis, "localStorage"); }
+});
+
+it("turns the alerts of an app on and off by the phone's own means, and says what the phone refuses", async () => {
+  let may = "prompt", answers = "granted", held = false;
+  const asked: string[] = [], told: string[] = [], storage = memoryStorage(), had = Object.getOwnPropertyDescriptor(globalThis, "localStorage"), spoke = Object.getOwnPropertyDescriptor(navigator, "languages");
+  try {
+    Object.defineProperty(navigator, "languages", { configurable: true, value: ["en"] });
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
+    (globalThis as { Capacitor?: unknown }).Capacitor = {
+      isNativePlatform: () => true, PluginHeaders: [{ name: "OvisPush", methods: [] }],
+      nativePromise: async (_plugin: string, method: string) => {
+        asked.push(method);
+        if (method === "requestPermissions") may = answers;
+        if (method.endsWith("Permissions")) return { notifications: may };
+        if (method === "subscribe") held = true;
+        if (method === "unsubscribe") { held = false; return undefined; }
+        return { subscription: held ? { endpoint: "https://push.test/a", keys: { p256dh: "BA", auth: "AA" } } : null, earlier: [] };
+      },
+    };
+    const pc = { fetch: async (url: string, init?: RequestInit) => { told.push(`${init?.method ?? "GET"} ${url}`); return Response.json(url.includes("key") ? { key: "BA" } : {}); } } as unknown as Transport;
+    const alerts = appSwitch(async () => pc);
+    expect(await alerts.now()).toBe("off");
+    expect(await alerts.turn(true)).toBe("on");
+    expect(asked).toContain("requestPermissions");
+    // its PC was told of this phone
+    expect(told.some((request) => !request.startsWith("GET"))).toBe(true);
+    storage.setItem("ovis:settings", JSON.stringify({ alertsOn: false }));
+    expect([await alerts.turn(false), held]).toEqual(["off", false]);
+    storage.setItem("ovis:settings", JSON.stringify({ alertsOn: true }));
+    may = "prompt"; answers = "denied";
+    expect(await alerts.turn(true)).toBe("denied");
+  } finally {
+    if (had) Object.defineProperty(globalThis, "localStorage", had); else Reflect.deleteProperty(globalThis, "localStorage");
+    if (spoke) Object.defineProperty(navigator, "languages", spoke); else Reflect.deleteProperty(navigator, "languages");
+  }
 });

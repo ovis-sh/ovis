@@ -44,6 +44,7 @@ export const words: SettingsWords = {
     haptics: "キー操作時に振動", attachButton: "ファイル添付ボタン", clipboard: "ペインからクリップボードへ", images: "ターミナルに画像を表示", codexDrag: "Codex のペイン: 選択とスクロールを Codex に任せる",
   },
   alerts: {
+    updateApp: "このバージョンのアプリには通知がありません。アプリを更新してください。", deniedPhone: "このアプリの通知が端末で許可されていません。端末の設定で許可してください。",
     device: "このデバイスの通知", turnOn: "通知をオンにする", turnOff: "オフにする", httpsOnly: "プッシュ通知には HTTPS または localhost が必要です。iPhone ではホーム画面に追加したアプリを使ってください。",
     denied: "ブラウザーの設定で通知を許可してから、もう一度お試しください。", when: "通知するとき", question: "応答待ち", permission: "許可が必要",
     longDone: "長いターンの完了", anyDone: "すべてのターンの完了", workers: "ほかのエージェントのタスク完了", error: "エラーで停止", sound: "通知音を鳴らす", fromPc: (name) => `${name} からの通知`,

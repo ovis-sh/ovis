@@ -44,6 +44,7 @@ export const words: SettingsWords = {
     haptics: "키를 누를 때 진동", attachButton: "파일 첨부 버튼", clipboard: "패널에서 클립보드로 복사", images: "터미널에 그림 표시", codexDrag: "Codex에서 드래그로 기록 선택",
   },
   alerts: {
+    updateApp: "이 버전의 앱에는 알림이 없어요. 앱을 업데이트하세요.", deniedPhone: "휴대폰이 이 앱의 알림을 막고 있어요. 휴대폰 설정에서 허용하세요.",
     device: "이 기기의 알림", turnOn: "알림 켜기", turnOff: "끄기", httpsOnly: "푸시 알림은 HTTPS 또는 localhost가 필요하고, iPhone에서는 홈 화면 앱이어야 합니다.",
     denied: "브라우저 설정에서 알림을 허용한 뒤 다시 시도하세요.", when: "이럴 때 알림", question: "응답 필요", permission: "권한 필요",
     longDone: "1분 이상 작업 완료", anyDone: "작업 끝날 때마다", workers: "다른 에이전트가 맡긴 작업 완료", error: "오류로 멈춤", sound: "알림 소리 재생", fromPc: (name) => `${name}의 알림 받기`,
