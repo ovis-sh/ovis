@@ -55,7 +55,7 @@ export function usePressed(most = 3_000): [pressed: boolean, press: (event: Poin
 /** The button until its menu is here and there is something in it, which then opens for a tap that came before. */
 export function useEarly({ label, trigger, look = TOOL }: MoreProps) {
   const [tapped, setTapped] = useState(false), [pressed, press] = usePressed();
-  return { tapped, held: pressed && !tapped, button: <button type="button" className={look} aria-label={label} title={label}>{trigger}</button>, early: <button type="button" className={look} aria-label={label} title={label} aria-busy={tapped} onPointerDown={press} onClick={() => setTapped(true)}>{trigger}</button> };
+  return { tapped, held: pressed && !tapped, button: <button type="button" className={look} aria-label={label} title={label}>{trigger}</button>, early: <button type="button" className={look} aria-label={label} title={label} aria-busy={tapped} data-waits={pressed || tapped ? "" : undefined} onPointerDown={press} onClick={() => setTapped(true)}>{trigger}</button> };
 }
 
 function OnPhone(props: MoreProps) {

@@ -213,10 +213,10 @@ const PRESSING = ["blocked", "working", "done"] as const;
 /** What puts the tabs in another order, with a mouse and by the keys: it comes with the first of them that is near. */
 const useOrder = later(() => import("./order.ts"));
 
-/** Whether a button opens the menu of a right click, once that is here (`asks`). The first menu it had is not taken away while it is open. */
+/** Whether a button opens the menu of a right click, once that is here (`asks`). The first menu it had is not taken away while it is open, nor while a press waits for it (more.tsx). */
 export function useWhole(asks: boolean): boolean {
   const whole = useRef(asks);
-  if (asks && !whole.current && !document.querySelector("[aria-haspopup][aria-expanded=true]")) whole.current = true;
+  if (asks && !whole.current && !document.querySelector("[aria-haspopup][aria-expanded=true], [data-waits]")) whole.current = true;
   return whole.current;
 }
 
