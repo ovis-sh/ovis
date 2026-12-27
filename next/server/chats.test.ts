@@ -95,6 +95,31 @@ it("stays with a pane's own conversation while words that begin like what was sa
   } finally { setSystemTime(); rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
+it("takes the new OmO model's effort from its footer on a switch, until the record gives a choice", async () => {
+  const home = mkdtempSync(join(tmpdir(), "switch-")), record = join(home, "session.jsonl");
+  const of = spyOn(agentOf("omo")!.records!, "of").mockResolvedValue([record]);
+  const none = (): never => { throw new Error("Only looks"); };
+  const prompt = "Weigh the green apples", footer = readFileSync(new URL("../agents/omo/recordings/5.1.195-effort-69.txt", import.meta.url), "utf8");
+  const chats = new Chats({
+    kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
+    state: async () => ({ agent: "omo", status: "idle", mark: "1", since: 1 }), history: async () => `${prompt}\n${footer}`,
+    running: async () => ({ folder: home, processes: [], session: null }),
+  });
+  const add = (row: object) => appendFileSync(record, JSON.stringify(row) + "\n");
+  try {
+    add({ type: "message", message: { role: "user", content: prompt } });
+    add({ type: "thinking_level_change", provider: "stub", modelId: "small", thinkingLevel: "low" });
+    const first = await chats.read("p");
+    expect(first.runs?.effort).toBe("low");
+    const from = { conversation: first.conversation!, after: first.after! };
+    add({ type: "model_change", provider: "stub", modelId: "stub-large" });
+    expect(await chats.read("p", from)).toMatchObject({ fresh: false, runs: { effort: "medium" } });
+    add({ type: "thinking_level_change", provider: "stub", modelId: "stub-large", thinkingLevel: "high" });
+    expect((await chats.read("p", from)).runs?.effort).toBe("high");
+    expect((await chats.read("p")).runs?.effort).toBe("high");
+  } finally { of.mockRestore(); rmSync(home, { recursive: true }); }
+});
+
 it("says that messages wait in the agent's queue, and not that some did further up", async () => {
   let terminal = "";
   const none = (): never => { throw new Error("Only looks"); };

@@ -69,8 +69,9 @@ export function tell(line: Json): Told[] {
     case "custom_message": return line["display"] === false ? []
       : line["customType"] === "skill-prompt" ? user(line, `/skill:${line["details"]?.name} ${line["details"]?.args ?? ""}`)
       : note(line, untagged(line));
-    case "model_change": return ran(modelOf(line["provider"], line["modelId"]));
-    case "thinking_level_change": return typeof line["thinkingLevel"] === "string" ? [{ type: "runs", runs: { effort: line["thinkingLevel"] } }] : [];
+    // A switch to a model with no efforts writes no thinking_level_change to clear the last one.
+    case "model_change": return ran(modelOf(line["provider"], line["modelId"]), null);
+    case "thinking_level_change": return ran(modelOf(line["provider"], line["modelId"]), line["thinkingLevel"]);
     case "message": break;
     default: return [];
   }
@@ -92,7 +93,8 @@ export function tell(line: Json): Told[] {
         return text?.trim() ? [{ type: block["type"], at, text }] : [];
       }),
       ...note(line, message["errorMessage"], { failed: true, ...limitOf(message["errorMessage"], at) }),
-      ...ran(modelOf(message["provider"], message["model"])),
+      // The page may start long after the initial choice. The provider can map it to a different level.
+      ...ran(modelOf(message["provider"], message["model"]), message["thinkingLevel"]),
       ...message["stopReason"] === "toolUse" ? [] : [{ type: "over" as const }],
     ];
     case "toolResult": return [{ type: "answer", call: message["toolCallId"], ok: message["isError"] !== true, text: textOf(message["content"]), ...picturesOf(message["content"]), ...message["details"]?.async?.state === "running" && !message["details"].progress && { background: String(message["details"].async.jobId) }, ...EDITS.test(message["toolName"]) && { edits: editedBy(message["details"] ?? {}) } }, ...behind(message["details"], at)];
@@ -111,7 +113,13 @@ const limitOf = (words: unknown, at: number | null): NoteKind => {
   return found === undefined ? {} : { limit: { opens: minutes && at !== null ? at + Number(minutes) * 60_000 : null } };
 };
 
-const ran = (model: Runs["model"]): Told[] => model ? [{ type: "runs", runs: { model } }] : [];
+function ran(model: Runs["model"], level: unknown): Told[] {
+  const runs: Runs = {};
+  if (model) runs.model = model;
+  if (typeof level === "string" && level) runs.effort = level;
+  else if (model && level === null) runs.effort = null;
+  return model || runs.effort !== undefined ? [{ type: "runs", runs }] : [];
+}
 
 const EDITS = /^(?:edit|write|apply_patch)$/;
 /** omp and OmO name the files of an edit in its result, each in its own way. */

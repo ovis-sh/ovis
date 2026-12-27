@@ -365,7 +365,8 @@ const programOf = (agent: Agent | null | undefined, pid: number | undefined): st
 
 /** `whole`: `recorded` is all that the record says, and not only what is new in it. */
 const ran = (agent: Agent | undefined, terminal: string, recorded: Runs = {}, whole = true): { runs?: Runs } => {
-  const runs = whole ? agent?.runs?.(terminal, recorded) ?? recorded : { ...recorded, ...agent?.runs?.(terminal, null) };
+  // A change that clears the old effort names the new model. Its own footer may already say how hard it thinks.
+  const runs = whole || (recorded.model && recorded.effort === null) ? agent?.runs?.(terminal, recorded) ?? recorded : { ...recorded, ...agent?.runs?.(terminal, null) };
   return Object.keys(runs).length > 0 ? { runs } : {};
 };
 
