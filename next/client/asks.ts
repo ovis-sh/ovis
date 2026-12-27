@@ -13,6 +13,8 @@ const Nodes = z.object({ pending: z.nullable(z.object({ id: z.string(), hostname
 
 async function nodes(): Promise<z.infer<typeof Nodes>> {
   const answer = await fetch(NODES, { cache: "no-store", signal: within(10_000) });
+  // what the PC could not say just now is no word on who asks
+  if (answer.status >= 500) throw new Error(`${NODES}: ${answer.status}`);
   // another window of this PC than its own, or an Ovis from before
   return answer.ok ? Nodes.parse(await answer.json()) : { pending: null };
 }

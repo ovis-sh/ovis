@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, it } from "bun:test";
+import { afterAll, beforeEach, expect, it, spyOn } from "bun:test";
 import type { AccountService } from "../../packages/account/service.ts";
 import { AccountServiceError, type DirectoryPc } from "../../packages/account/service-wire.ts";
 import { joins } from "./joins.ts";
@@ -14,12 +14,12 @@ const refuses = (status: number, code: string) => (): never => { throw new Accou
 
 let signIns = 0;
 /** The account's service with `pcs` that wait, of a sign-in of its own; `did` is what was changed there. */
-function account(pcs: DirectoryPc[], { own = true, admit = () => {}, remove = () => {} }: { own?: boolean; admit?: () => void; remove?: () => void } = {}) {
+function account(pcs: DirectoryPc[], { own = true, admit = () => {}, remove = () => {} }: { own?: boolean; admit?: () => void; remove?: () => void | Promise<void> } = {}) {
   const did: string[] = [], session = { account: "acct", sign_in_id: `s${signIns += 1}` };
   const signedIn = {
     ownSignIn: async () => own, listUnconfirmedPcs: async () => [...pcs],
     admitPc: async (id: string, _signal: unknown, listing?: string) => { admit(); did.push(`add ${id} ${listing}`); },
-    deletePc: async (id: string, listing?: string) => { remove(); did.push(`remove ${id} ${listing}`); },
+    deletePc: async (id: string, listing?: string) => { await remove(); did.push(`remove ${id} ${listing}`); },
   };
   return { did, pcs, service: { session: async () => session, forSignIn: (of: unknown) => { expect(of).toBe(session); return signedIn; } } as unknown as AccountService };
 }
@@ -84,4 +84,12 @@ it.each([[403, "session_not_fresh", "old_sign_in"], [403, "own_sign_in_required"
   const { service, did } = account([listed()], { admit: refuses(status, code), remove: refuses(status, code) }), [one] = await joins(service);
   expect([await one!.add(), await one!.refuse()]).toEqual([why, why]);
   expect(did).toEqual([]);
+});
+
+it("says that a no failed where the service never answers it, so that somebody can try again", async () => {
+  const over = new AbortController(), timeout = spyOn(AbortSignal, "timeout").mockImplementation(() => over.signal);
+  try {
+    const { service } = account([listed()], { remove: () => { over.abort(new DOMException("No answer in time", "TimeoutError")); return new Promise(() => {}); } }), [one] = await joins(service);
+    expect(await one!.refuse()).toBe("failed");
+  } finally { timeout.mockRestore(); }
 });

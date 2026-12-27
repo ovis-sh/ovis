@@ -126,6 +126,8 @@ export const ASK_WAYS: Ways = {
     await read(page);
     await button(page, "Close").tap();
     await gone(card(page));
+    // the page begins its own record of that anew
+    deepEqual(await did(page), []);
     await page.reload();
     await Bun.sleep(2_600);
     equal(await card(page).count(), 0);

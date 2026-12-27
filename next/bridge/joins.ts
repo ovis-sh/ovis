@@ -4,6 +4,7 @@ import { type AccountSession, indexedAccountStore } from "../../packages/account
 import { ACCOUNT_OS_NAMES, accountLabel } from "../../packages/protocol/account-asker.ts";
 import type { Answered, Joining } from "../client/way.ts";
 import { addableUntil, pcNoticeClosed, unconfirmedPcNoticeKey } from "./lib/account/newPcNotice.ts";
+import { until } from "./shown.ts";
 
 /** So long the account's service may take to answer. */
 const PATIENCE_MS = 15_000;
@@ -55,7 +56,8 @@ export async function joins(all = indexedAccountService): Promise<readonly Joini
   };
   const refuse = async (pc: Listed): Promise<Answered> => {
     try {
-      await service.deletePc(pc.server_id, pc.listing_id);
+      // it takes no signal of its own, and a no that hangs would hold every other answer back
+      await until(service.deletePc(pc.server_id, pc.listing_id), patience());
       return "done";
     } catch (error) { return whyNot(error); }
   };
