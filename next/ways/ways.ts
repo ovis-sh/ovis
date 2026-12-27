@@ -9811,8 +9811,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const mini = pcs.get("mini")!, lines = Array.from({ length: 34 }, (_, i) => `+const line_${i + 1} = ${i + 1};`).join("\n");
     // the same record in two panes, and at the same place on another PC
     const record = (): Entry[] => talk({ type: "user", text: "Change both" }, { type: "tool", name: "Bash", summary: "cat secret", ok: true }, { type: "text", text: "On the way." }, { type: "tool", name: "apply_patch", summary: "a.ts, b.ts", ok: true });
-    for (const pane of ["pay", "export"]) pc.chats.set(pane, record());
+    for (const pane of ["pay", "export"]) { pc.chats.set(pane, record()); pc.change(pane, { status: "working" }); }
     mini.chats.set("flag", record());
+    mini.change("flag", { status: "working" });
     for (const [one, said] of [[pc, "of the first PC"], [mini, "of the second PC"]] as const) {
       one.details.set("e1", { given: { command: "cat secret" }, answer: said });
       one.details.set("e3", { given: { patch: `*** Begin Patch\n*** Add File: src/a.ts\n${lines}\n*** Add File: src/b.ts\n${lines}\n*** End Patch` }, answer: null });
@@ -9826,8 +9827,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await folds.first().click();
     await until(async () => await opened.count() === 3);
     await tab("export").click();
+    await until(() => page.url().includes("/pane/export"));
     await see(log.getByText("On the way."));
-    equal(await opened.count(), 0);
+    // the step is there, as in the other pane, and closed
+    equal(await secret.getAttribute("aria-expanded"), "false");
     await tab("pay").click();
     await until(async () => await opened.count() === 3);
     deepEqual(await folds.allTextContents(), ["Show less", "Show all 34 lines"]);
@@ -9835,7 +9838,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.evaluate(() => { history.pushState(null, "", "/next/pc/mini/pane/flag/chat"); dispatchEvent(new PopStateEvent("popstate")); });
     await until(() => page.url().includes("/pc/mini/"));
     await see(log.getByText("On the way."));
-    equal(await opened.count(), 0);
+    equal(await secret.getAttribute("aria-expanded"), "false");
     await secret.click();
     await until(async () => await opened.count() === 1);
     equal(await log.getByText("of the first PC").count(), 0);
