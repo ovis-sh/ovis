@@ -12687,7 +12687,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       }
       await see(note(page).getByText(words));
       await see(view);
-      const stands = await note(page).evaluate((one, seen) => {
+      const stands = await note(page).evaluate(async (one, seen) => {
+        // it comes down from above the bar: where it stands is told once it has arrived
+        await Promise.all(one.getAnimations().map(({ finished }) => finished));
         const { top, bottom, left, right } = one.getBoundingClientRect(), hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
         return { top, bottom, seen, bar: document.querySelector("main.pane > header")!.getBoundingClientRect().bottom, isOnTop: hit !== null && one.contains(hit) };
       }, height - (fits ? covers : 0));
