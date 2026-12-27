@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { agentOf } from "../index.ts";
 import { tell } from "./records.ts";
 
-it.each(["omo", "pi", "omp"])("reads the effort on a page of %s that no longer has the initial choice, and a later choice before the next reply", async (id) => {
+it.each(["omo", "pi"])("reads the effort on a page of %s that no longer has the initial choice, and a later choice before the next reply", async (id) => {
   const dir = mkdtempSync(join(tmpdir(), "levels-")), path = join(dir, "session.jsonl"), records = agentOf(id)!.records!;
   const line = (value: object) => JSON.stringify(value) + "\n";
   const model = { provider: "lab", modelId: "sample" }, chosen = (thinkingLevel: string) => line({ type: "thinking_level_change", ...model, thinkingLevel });
@@ -18,10 +18,23 @@ it.each(["omo", "pi", "omp"])("reads the effort on a page of %s that no longer h
     expect(page.entries[0]).toMatchObject({ type: "thinking", text: "Compare the weights." });
     appendFileSync(path, chosen("off"));
     expect((await records.read(path, { after: page.after }))?.runs?.effort).toBe("off");
+    const off = (await records.read(path))!;
+    expect(off.runs?.effort).toBe("off");
+    // A reply that was already in flight still reports the level it started with.
+    appendFileSync(path, reply);
+    expect((await records.read(path, { after: off.after }))?.runs?.effort).toBe("off");
     expect((await records.read(path))?.runs?.effort).toBe("off");
     appendFileSync(path, line({ type: "model_change", provider: "lab", modelId: "plain" }));
-    expect((await records.read(path))?.runs).toEqual({ model: { id: "lab/plain", name: "plain" }, effort: null });
+    expect((await records.read(path))?.runs).toEqual({ model: { id: "lab/plain", name: "plain" } });
+    // OmO writes a level restored for the new model immediately before the model itself.
+    appendFileSync(path, chosen("high") + line({ type: "model_change", ...model }));
+    expect((await records.read(path))?.runs).toEqual({ model: { id: "lab/sample", name: "sample" }, effort: "high" });
   } finally { rmSync(dir, { recursive: true }); }
+});
+
+it("leaves the level unknown when an omp reply has no thinking level", async () => {
+  const path = join(import.meta.dir, "../omp/recordings/18.8.7-session.jsonl"), page = await agentOf("omp")!.records!.read(path);
+  expect(page?.runs).toEqual({ model: { id: "handoff-fixture/handoff", name: "handoff" } });
 });
 
 it("knows a limit by its words, and when it is over where they say so", () => {

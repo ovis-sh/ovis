@@ -1,6 +1,5 @@
 import { deepEqual, equal, match, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import { runs as omoRuns } from "../agents/omo/models.ts";
 import { projectNextSettings } from "../protocol/preferences.ts";
 import type { Pane, Pc, Workspace } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
@@ -91,8 +90,7 @@ async function omoEffort({ page, pc, open }: Way): Promise<void> {
   shares(pc, { showThinking: true });
   pc.chats.set("pay", talk({ type: "user", text: "Compare them" }, { type: "thinking", text: "Weigh the apples." }, { type: "text", text: "The green one." }));
   pc.models.set("pay", { models: ["stub", "other"].map((provider) => ({ id: `${provider}/stub-large`, name: "Stub Large", efforts: ["off", "medium", "high"], usual: null })) });
-  const footer = await Bun.file(new URL("../agents/omo/recordings/5.1.195-effort-69.txt", import.meta.url)).text();
-  pc.runs.set("pay", omoRuns(footer, {}));
+  pc.runs.set("pay", { model: { id: "stub/stub-large", name: "stub-large" }, effort: "medium" });
   await open();
   const log = page.getByRole("log"), pill = page.locator(".composer [aria-haspopup=dialog]").filter({ hasText: "stub-large" }), sheet = page.getByRole("dialog", { name: "Model and reasoning" });
   const check = async (level: string): Promise<void> => {

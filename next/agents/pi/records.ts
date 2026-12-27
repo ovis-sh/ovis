@@ -69,9 +69,8 @@ export function tell(line: Json): Told[] {
     case "custom_message": return line["display"] === false ? []
       : line["customType"] === "skill-prompt" ? user(line, `/skill:${line["details"]?.name} ${line["details"]?.args ?? ""}`)
       : note(line, untagged(line));
-    // A switch to a model with no efforts writes no thinking_level_change to clear the last one.
-    case "model_change": return ran(modelOf(line["provider"], line["modelId"]), null);
-    case "thinking_level_change": return ran(modelOf(line["provider"], line["modelId"]), line["thinkingLevel"]);
+    case "model_change":
+    case "thinking_level_change": return ran(modelOf(line["provider"], line["modelId"]), line["thinkingLevel"], true);
     case "message": break;
     default: return [];
   }
@@ -113,12 +112,11 @@ const limitOf = (words: unknown, at: number | null): NoteKind => {
   return found === undefined ? {} : { limit: { opens: minutes && at !== null ? at + Number(minutes) * 60_000 : null } };
 };
 
-function ran(model: Runs["model"], level: unknown): Told[] {
+function ran(model: Runs["model"], level: unknown, choice = false): Told[] {
   const runs: Runs = {};
   if (model) runs.model = model;
   if (typeof level === "string" && level) runs.effort = level;
-  else if (model && level === null) runs.effort = null;
-  return model || runs.effort !== undefined ? [{ type: "runs", runs }] : [];
+  return model || runs.effort !== undefined ? [{ type: "runs", runs, ...choice && { choice: true } }] : [];
 }
 
 const EDITS = /^(?:edit|write|apply_patch)$/;
@@ -139,7 +137,7 @@ const place = (line: Json) => typeof line["id"] !== "string" || line["type"] ===
 
 export const piRecords = (home: string, own: (line: Json) => Told[] = tell, sessions = join(homedir(), home, "agent", "sessions")): Records =>
   jsonlRecords({
-    of: of(sessions), tell: own, place,
+    of: of(sessions), tell: own, place, choices: true,
     about(_, lines) {
       const first = lines.find((line) => line["type"] === "session");
       // omp writes the title over the file's first line, pi each name on a line of its own

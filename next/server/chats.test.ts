@@ -99,7 +99,8 @@ it("takes the new OmO model's effort from its footer on a switch, until the reco
   const home = mkdtempSync(join(tmpdir(), "switch-")), record = join(home, "session.jsonl");
   const of = spyOn(agentOf("omo")!.records!, "of").mockResolvedValue([record]);
   const none = (): never => { throw new Error("Only looks"); };
-  const prompt = "Weigh the green apples", footer = readFileSync(new URL("../agents/omo/recordings/5.1.195-effort-69.txt", import.meta.url), "utf8");
+  const prompt = "Weigh the green apples", current = readFileSync(new URL("../agents/omo/recordings/5.1.195-effort-69.txt", import.meta.url), "utf8");
+  let footer = current.replace("stub-large:medium", "small:low");
   const chats = new Chats({
     kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
     state: async () => ({ agent: "omo", status: "idle", mark: "1", since: 1 }), history: async () => `${prompt}\n${footer}`,
@@ -113,10 +114,19 @@ it("takes the new OmO model's effort from its footer on a switch, until the reco
     expect(first.runs?.effort).toBe("low");
     const from = { conversation: first.conversation!, after: first.after! };
     add({ type: "model_change", provider: "stub", modelId: "stub-large" });
-    expect(await chats.read("p", from)).toMatchObject({ fresh: false, runs: { effort: "medium" } });
+    // The change is written before the footer catches up, and the client advances its cursor.
+    const switched = await chats.read("p", from);
+    expect(switched.runs?.model?.id).toBe("stub/stub-large");
+    expect(switched.runs?.effort).toBeUndefined();
+    from.after = switched.after!;
+    footer = current;
+    expect(await chats.read("p", from)).toMatchObject({ fresh: false, entries: [], runs: { effort: "medium" } });
     add({ type: "thinking_level_change", provider: "stub", modelId: "stub-large", thinkingLevel: "high" });
     expect((await chats.read("p", from)).runs?.effort).toBe("high");
     expect((await chats.read("p")).runs?.effort).toBe("high");
+    add({ type: "model_change", provider: "stub", modelId: "plain" });
+    footer = current.replace("stub-large:medium", "plain");
+    expect((await chats.read("p", from)).runs?.effort).toBeNull();
   } finally { of.mockRestore(); rmSync(home, { recursive: true }); }
 });
 
