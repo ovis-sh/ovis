@@ -221,6 +221,8 @@ export class TerminalBox {
       copies: (text) => { if (settings.copies) void (async () => navigator.clipboard.writeText(text))().catch(() => this.#show({ copy: { text } })); },
       secret: (question) => this.#show({ question }),
       roundTrip: () => this.line.roundTrip(),
+      // the first key may come before the line is there
+      predicts: { mode: () => settings.predicts, underline: () => settings.underlines, allowed: () => this.line?.byItself() ?? false },
       drawn: () => {
         // before a key can come: without the mark Ctrl+C is the program's
         queueMicrotask(() => this.#long?.drawn());
