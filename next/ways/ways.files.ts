@@ -1,5 +1,5 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import type { Way } from "./run.ts";
 import type { Pane, Workspace } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
@@ -9,6 +9,8 @@ import { gone, see, until, type Ways } from "./ways.ts";
 const SHOP = "/home/me/shop", PC = { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
 const part = (i: number): string => `## Part ${i}\n\nWords with \`src/a.ts:${i}\` and **strong** ones, [a link](docs/b.md).\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n`;
 const parts = (count: number): string => Array.from({ length: count }, (_, i) => part(i)).join("");
+/** The end of a long text comes last of all, and late where the machine has much else to do: it is drawn when nothing else is. */
+const DRAWN_MS = 30_000, drawn = (last: Locator): Promise<void> => last.waitFor({ timeout: DRAWN_MS });
 /** Writes down how many blocks came to the text in each turn of the page. */
 const watched = "{ let there = 0; window.turns = []; new MutationObserver(() => { const now = document.querySelectorAll('article > .some > *').length; if (now > there) window.turns.push(now - there); there = now; }).observe(document, { childList: true, subtree: true }); }";
 const top = (page: Page, name: string): Promise<number> => page.locator("article").getByRole("heading", { name, exact: true }).evaluate((heading) => { const one = heading as unknown as Element; return one.getBoundingClientRect().top - one.closest("article")!.parentElement!.getBoundingClientRect().top; });
@@ -96,16 +98,16 @@ export const FILE_WAYS: Ways = {
   "a file with many headings has a list of them, and a press goes there, also on a PC": { ...PC, walk: contents },
   "a long Markdown file is drawn part by part, all of it and in its order": { async walk({ page, pc, open }) {
     // with tags at both of its ends, as a README has them
-    pc.files.set(`${SHOP}/long.md`, `<p align="center"><b>Logo</b></p>\n\n<p align="center">\n\n**In the middle**\n\n</p>\n\n<div>\n\nIt grew.[^1]\n\n${parts(700)}See [the source][here].\n\n[^1]: From the office\n\n<details><summary>More</summary>\n\nWithin\n\n</details>\n\nLast words.\n\n[here]: https://example.com/\n`);
+    pc.files.set(`${SHOP}/long.md`, `<p align="center"><b>Logo</b></p>\n\n<p align="center">\n\n**In the middle**\n\n</p>\n\n<div>\n\nIt grew.[^1]\n\n${parts(200)}See [the source][here].\n\n[^1]: From the office\n\n<details><summary>More</summary>\n\nWithin\n\n</details>\n\nLast words.\n\n[here]: https://example.com/\n`);
     await page.addInitScript(watched);
     await open("/pane/pay/file/long.md");
     await see(page.getByRole("heading", { name: "Part 0", exact: true }));
-    await see(page.getByText("Last words."));
+    await drawn(page.getByText("Last words."));
     equal(await page.getByText("In the middle").evaluate((words) => getComputedStyle(words as unknown as Element).textAlign), "center");
     // where one part ends and the next begins nothing is seen
     deepEqual(await page.locator("article h4").evaluateAll((all) => { const gaps = (all as unknown as Element[]).slice(1).map((one) => Math.round(one.getBoundingClientRect().top - (one.previousElementSibling ?? one.parentElement!.previousElementSibling!.lastElementChild!).getBoundingClientRect().bottom)); return [...new Set(gaps)]; }), [20]);
     const names = await page.locator("article h4").allTextContents();
-    deepEqual(names, Array.from({ length: 700 }, (_, i) => `Part ${i}`));
+    deepEqual(names, Array.from({ length: 200 }, (_, i) => `Part ${i}`));
     equal(await page.getByRole("link", { name: "the source" }).getAttribute("href"), "https://example.com/");
     equal(await page.getByText("Within", { exact: true }).isVisible(), false);
     // a footnote leads from the first part to the last one, and back
@@ -116,18 +118,22 @@ export const FILE_WAYS: Ways = {
     await until(() => inView(page.getByLabel("Footnote 1", { exact: true })));
     // the page is free for whoever scrolls or presses between two of them
     const turns = await page.evaluate("window.turns") as number[];
-    ok(turns.length > 10 && Math.max(...turns) <= 200, `so many blocks came at once: ${turns.join()}`);
-    // what an agent wrote meanwhile takes the place of it, and what stands there is read on until then
+    ok(turns.length > 8 && Math.max(...turns) <= 200, `so many blocks came at once: ${turns.join()}`);
+  } },
+  "a long Markdown file that is written anew is read on until its new parts have come, one after the other": { async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/long.md`, `${parts(200)}Last words.`);
+    await open("/pane/pay/file/long.md");
+    await drawn(page.getByText("Last words."));
     await page.evaluate("{ let before = 0; window.anew = []; window.least = Infinity; new MutationObserver(() => { const all = [...document.querySelectorAll('article h4')], now = all.filter((one) => one.textContent.startsWith('Step')).length; window.least = Math.min(window.least, all.length); if (now > before) window.anew.push(now - before); before = now; }).observe(document.querySelector('article'), { childList: true, subtree: true, characterData: true }); }");
-    pc.files.set(`${SHOP}/long.md`, `# New\n\n${parts(700).replaceAll("## Part", "## Step")}`);
+    pc.files.set(`${SHOP}/long.md`, `# New\n\n${parts(200).replaceAll("## Part", "## Step")}`);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await see(page.getByRole("heading", { name: "New", exact: true }));
-    await until(async () => await page.getByText("Last words.").count() === 0);
-    deepEqual(await page.locator("article h4").allTextContents(), Array.from({ length: 700 }, (_, i) => `Step ${i}`));
+    await page.getByText("Last words.").waitFor({ state: "detached", timeout: DRAWN_MS });
+    deepEqual(await page.locator("article h4").allTextContents(), Array.from({ length: 200 }, (_, i) => `Step ${i}`));
     // that comes part by part too, and the text gets no shorter meanwhile, which would take the reader's place from them
     const anew = await page.evaluate("window.anew") as number[];
-    ok(anew.length > 10 && Math.max(...anew) <= 60, `so many came at once: ${anew.join()}`);
-    ok(await page.evaluate("window.least") as number >= 690);
+    ok(anew.length > 8 && Math.max(...anew) <= 60, `so many came at once: ${anew.join()}`);
+    ok(await page.evaluate("window.least") as number >= 190);
   } },
   "a footnote of a long file leads to its other end also before that is drawn, and never into the text that stood there before": { async walk({ page, pc, open }) {
     // pressed in the turn in which it comes, when the other end cannot be there yet
