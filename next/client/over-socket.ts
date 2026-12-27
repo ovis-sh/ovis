@@ -43,8 +43,10 @@ windows?.addEventListener("message", ({ data }: MessageEvent<Said>) => {
 const CONNECTIONS = 6;
 /** So long an answer may take before somebody looks whether they are all gone, and half as long again before each further look, up to the last of these; and so long the other windows have to say what they have. */
 const ROOM_MS = 300, MOST_ROOM_MS = 3_000, HEAR_MS = 50;
+/** Who has waited so long takes it that one more connection is gone than the windows know of: to a picture, to a file that still comes, or to a window that the browser has put to sleep. */
+const LONG_MS = 2_000;
 /** Where all of the connections are gone to other requests than the one that waits, the one that has stood longest in the place of a WebSocket ends, and its window tries that anew. */
-function makeRoom(isDue: (full: boolean) => boolean): void {
+function makeRoom(isDue: (taken: number) => boolean): void {
   const all = new Map<string, Has>(), hear = ({ data }: MessageEvent<Said>): void => { if ("from" in data) all.set(data.from, data); };
   windows?.addEventListener("message", hear);
   windows?.postMessage({ asks: true } satisfies Said);
@@ -53,7 +55,7 @@ function makeRoom(isDue: (full: boolean) => boolean): void {
     // counted only now: a busy page looks before it has taken the answers that are there already
     all.set(ME, mine());
     const stands = [...all.values()].flatMap((one) => one.stands), [first] = stands.sort(([, one], [, other]) => one - other);
-    if (!isDue(stands.length + [...all.values()].reduce((sum, one) => sum + one.others, 0) - 1 >= CONNECTIONS) || !first) return;
+    if (!isDue(stands.length + [...all.values()].reduce((sum, one) => sum + one.others, 0) - 1) || !first) return;
     const [ends] = first;
     if (standing.has(ends)) standing.get(ends)!.end(); else windows?.postMessage({ ends } satisfies Said);
   }, HEAR_MS);
@@ -61,7 +63,7 @@ function makeRoom(isDue: (full: boolean) => boolean): void {
 /** Asks something that somebody waits for, as a message that goes out, and makes room for it among all windows until it is answered. Two looks in a row have to find no connection free: as a page begins it asks for many things at once, which are soon done. */
 export async function withRoom<T>(ask: () => Promise<T>): Promise<T> {
   let looks: ReturnType<typeof setTimeout>, waits = true, was = false;
-  const isDue = (full: boolean): boolean => { const due = waits && was && full; was = full; return due; };
+  const since = performance.now(), isDue = (taken: number): boolean => { const full = taken + (performance.now() - since > LONG_MS ? 1 : 0) >= CONNECTIONS, due = waits && was && full; was = full; return due; };
   const look = (after: number): void => { looks = setTimeout(() => { makeRoom(isDue); look(Math.min(1.5 * after, MOST_ROOM_MS)); }, after); };
   look(ROOM_MS);
   others += 1;
