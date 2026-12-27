@@ -13936,7 +13936,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.getByRole("button", { name: "Alerts on this device" }).count(), 0);
   } },
 
-  "what goes on by itself in a page that nobody sees is told once: by one sound, and by one alert or the push": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+  "what goes on by itself in a page that nobody sees is told once: by one sound and by one alert": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const context = page.context(), title = "Watch the build", agent = { id: "agy", name: "Antigravity" };
     pc.gone("question:q1");
     await context.addInitScript(played);
@@ -13982,22 +13982,38 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await comes(page, { status: "done" });
     await pass(61_000);
     deepEqual([await shown(), await heard(page)], [[title], [880, 660, 880, 660]]);
+  } },
 
-    // where a push tells it, the page says nothing of what goes on after that, but of an error
-    const other = await context.newPage();
-    await other.addInitScript(alone, true);
-    await other.addInitScript("localStorage.removeItem('ovis:next-alerts')");
-    await comes(page, { status: "working" });
-    await other.goto(new URL("/pane/count", page.url()).href);
-    await see(other.getByRole("heading", { name: `Step ${step}`, exact: true }));
-    await hide(other, true);
-    await comes(other, { status: "done" });
-    await hide(other, false);
-    await comes(other, { status: "working" });
-    await comes(other, { status: "done", continued: true });
-    equal(await note(other).count(), 0);
+  "where a push told of a finish that nobody saw, the page says nothing of what goes on by itself after that, but of an error": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(alone, true);
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ alertDone: "always" }))`);
+    pc.change("export", { status: "working", since: Date.now() });
+    pc.change("retry", { agent: { id: "agy", name: "Antigravity" }, title: "Watch the build", status: "working", since: Date.now() - 120_000 });
+    await elsewhere(page, open);
+    let step = 0;
+    const comes = async (change: Parameters<ScriptedPc["change"]>[1]): Promise<void> => {
+      pc.change("retry", { since: Date.now(), ...change });
+      pc.change("count", { title: `Step ${++step}` });
+      await see(page.getByRole("heading", { name: `Step ${step}`, exact: true }));
+    };
+    const hide = (hidden: boolean): Promise<void> => page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    await comes({ status: "working", since: Date.now() - 120_000 });
+    await hide(true);
+    await comes({ status: "done" });
+    await hide(false);
+    await comes({ status: "working" });
+    await comes({ status: "done", continued: true });
+    // the first thing that is told is the next one: any before it would stand there first, for some seconds
+    pc.change("export", { status: "done", since: Date.now() });
+    await see(note(page));
+    ok((await note(page).innerText()).includes("내보내기 버튼"));
+    pc.change("export", { status: "working", since: Date.now() });
+    await gone(note(page));
     pc.change("retry", { failed: true });
-    await see(note(other).getByText("Stopped on an error"));
+    await see(note(page).getByText("Stopped on an error"));
+    // the browser never said that no push can come, or this has shown nothing
+    equal(await page.evaluate("localStorage.getItem('ovis:next-alerts')"), null);
   } },
 
   "a page that is open shows its alerts by itself where no push brings them, and takes them back": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
