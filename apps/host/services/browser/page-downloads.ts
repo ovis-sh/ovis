@@ -4,8 +4,8 @@
  * name it came with, or one beside it where that is taken. A page begins only so many between two things that somebody does
  * there, and none may be larger than so much. Nothing opens a file, and nothing runs one.
  */
-import { readFileSync } from "node:fs";
-import { link, open, rename, rm } from "node:fs/promises";
+import { createReadStream, readFileSync } from "node:fs";
+import { link, open, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, parse, sep } from "node:path";
 import { nameFor } from "../../../../next/server/upload.ts";
@@ -40,10 +40,18 @@ const isThere = (error: unknown): boolean => (error as NodeJS.ErrnoException).co
 /** Has the file `own` under that name alone. It fails where there is a file of that name, and never takes its place. */
 async function named(own: string, path: string): Promise<void> {
   // both names are its own for a moment
-  if (await link(own, path).then(() => true, (error: unknown) => { if (isThere(error)) throw error; return false; })) return rm(own, { force: true }).catch(() => undefined);
-  // a disk without that, as an exFAT one: an empty file holds the name until it has it
-  await (await open(path, "wx")).close();
-  try { await rename(own, path); } catch (error) { await rm(path, { force: true }); throw error; }
+  if (!await link(own, path).then(() => true, (error: unknown) => { if (isThere(error)) throw error; return false; })) {
+    // a disk without that, as an exFAT one, gets a copy. By the time that this is there, or fails, somebody else may have a file of that name
+    const copy = await open(path, "wx"), isCopy = async (): Promise<boolean> => (await stat(path)).ino === (await copy.stat()).ino;
+    try {
+      await copy.writeFile(createReadStream(own));
+      if (!await isCopy()) throw new Error("The copy has lost its name");
+    } catch (error) {
+      if (await isCopy()) await rm(path);
+      throw error;
+    } finally { await copy.close(); }
+  }
+  await rm(own, { force: true }).catch(() => undefined);
 }
 
 interface Coming { readonly name: string; readonly page: Saves | undefined; readonly over: () => void; still?: ReturnType<typeof setTimeout>; stopped?: true }

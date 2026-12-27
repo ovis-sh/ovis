@@ -1,5 +1,5 @@
 import { afterEach, expect, it, jest, spyOn } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import * as disk from "node:fs/promises";
 import { join } from "node:path";
 import { withEnv, withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
@@ -75,8 +75,11 @@ it("has a file there whole under its name at once, so that nothing which somebod
   expect([theirs, there(), readFileSync(path, "utf8")]).toEqual([false, ["report.zip"], "a"]);
 }));
 
+/** A disk that says no by that code. */
+const fails = (code: string) => async (): Promise<never> => { throw Object.assign(new Error(code), { code }); };
+
 it("puts it there also on a disk without hard links, and beside what has its name", () => withTempDir("ovis-down-", async (folder) => {
-  using none = spyOn(disk, "link").mockImplementation(async () => { throw Object.assign(new Error("EPERM: operation not permitted, link"), { code: "EPERM" }); });
+  using none = spyOn(disk, "link").mockImplementation(fails("EPERM"));
   writeFileSync(join(folder, "report.zip"), "of before");
   const { begins, done, notes, there, kept } = pc(folder);
   begins("a", "report.zip");
@@ -84,6 +87,21 @@ it("puts it there also on a disk without hard links, and beside what has its nam
   await until(() => kept() === 0);
   expect(none).toHaveBeenCalled();
   expect([notes.at(-1), there(), readFileSync(join(folder, "report.zip"), "utf8"), readFileSync(join(folder, "report (1).zip"), "utf8")]).toEqual([{ kind: "saved", name: "report (1).zip", folder }, ["report (1).zip", "report.zip"], "of before", "a"]);
+}));
+
+// Windows may let nobody put another file in the place of one that is open
+it.skipIf(process.platform === "win32")("keeps its own name on such a disk where somebody else has a file in its place by the time that it is there, or where it finds no room, and leaves only what is whole", () => withTempDir("ovis-down-", async (folder) => {
+  const { begins, done, notes, there, kept } = pc(folder), { open } = disk, text = (name: string): string => readFileSync(join(folder, name), "utf8");
+  let made = (_path: string, _file: disk.FileHandle): void => undefined;
+  using _ = spyOn(disk, "link").mockImplementation(fails("EPERM"));
+  using __ = spyOn(disk, "open").mockImplementation(async (path, ...how) => { const file = await open(path, ...how); made(String(path), file); return file; });
+  const saves = async (guid: string, name: string): Promise<void> => { begins(guid, name); done(guid); await until(() => kept() === 0); };
+  made = (path) => { writeFileSync(join(folder, "theirs"), "theirs"); renameSync(join(folder, "theirs"), path); };
+  await saves("a", "report.zip");
+  expect([notes.at(-1), there(), text("report.zip"), text("a")]).toEqual([{ kind: "saved", name: "a", folder }, ["a", "report.zip"], "theirs", "a"]);
+  made = (_, file) => { file.writeFile = fails("ENOSPC"); };
+  await saves("b", "cv.pdf");
+  expect([notes.at(-1), there(), text("b")]).toEqual([{ kind: "saved", name: "b", folder }, ["a", "b", "report.zip"], "b"]);
 }));
 
 it("stops one that is too large, by what its server says of it or once so much has come, and leaves nothing of it", () => withTempDir("ovis-down-", async (folder) => {
