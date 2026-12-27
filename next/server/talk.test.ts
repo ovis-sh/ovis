@@ -338,6 +338,16 @@ it("sends what ends in the name of a skill or a file with the agent's list of th
   }
 }, 20_000);
 
+it("presses no Enter into a dialog that comes up while its conversation is looked up once more", async () => {
+  const [idle, draft, dialog] = await Promise.all(["input-idle", "input-draft", "approve-30"].map((name) => recorded(`codex/recordings/0.179.0-${name}.ansi`)));
+  for (const [asks, result] of [[false, "delivered"], [true, "unclear"]] as const) {
+    let last = false;
+    using _left = spyOn(Chats.prototype, "hasLeft").mockImplementation(async (_, __, said) => { last ||= said !== undefined && said !== ""; return false; });
+    const { message, typed } = pane("codex", (after) => after === 1 ? asks && last ? dialog! : draft!.replace("leftover 글", "Go on") : idle!, (after) => ({ mark: after > 1 ? "3" : "1" }));
+    expect([asks, await message("Go on"), last, ...typed]).toEqual([asks, result, true, { text: "Go on" }, ...asks ? [] : [{ key: "enter" as const }]]);
+  }
+}, 10_000);
+
 it("sends a long command of the shell where the sign for it stands before what is folded, and nobody else's sign", async () => {
   const paste = await recorded("claude/recordings/2.1.354-input-paste.ansi");
   const lines = "cat > notes.txt <<'EOF'\n" + "a line\n".repeat(11) + "EOF", empty = paste.replace("[Pasted text #1 +12 lines]", ""), folded = paste.replace("❯\u00a0[P", "!\u00a0[P");
@@ -505,6 +515,13 @@ it.skipIf(process.platform === "win32")("calls a change of the model done only b
       expect(await change({ model: "claude-sonnet-5-6" })).toMatchObject({ result: "unclear" });
       expect(typed).toEqual([{ text: "/model claude-sonnet-5-6" }]);
     }));
+    // nor into a dialog that comes up as its conversation is looked up once more
+    const dialog = await recorded("claude/recordings/2.1.356-approve-bash.txt");
+    let last = false;
+    using _left = spyOn(Chats.prototype, "hasLeft").mockImplementation(async (_, __, said) => { last ||= said !== undefined && said !== ""; return false; });
+    const asks = pane("claude", (after) => last ? dialog : line(after ? "/model claude-sonnet-5-6" : ""), () => ({}), () => before);
+    await asks.look();
+    expect([await asks.change({ model: "claude-sonnet-5-6" }), last, asks.typed]).toMatchObject([{ result: "unclear" }, true, [{ text: "/model claude-sonnet-5-6" }]]);
   } finally { process.env["PATH"] = path; rmSync(folder, { recursive: true }); }
 }, 20_000);
 

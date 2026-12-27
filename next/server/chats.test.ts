@@ -45,6 +45,27 @@ it("knows a conversation that nobody has begun, also under what is left of anoth
   } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
+it("gives a conversation to the pane that goes on with it once the agent of the one before has ended, though nobody looked there since", async () => {
+  const agent = agentOf("codex")!, original = agent.records!, words = ["Look at the login page", "It has two forms now"];
+  Object.assign(agent, { records: { of: async () => ["/tmp/a.jsonl"], mark: async () => "1", read: async () => ({ entries: words.map((text, at) => ({ type: "text" as const, id: String(at), at: null, text })), shown: words, before: null, after: "2" }) } });
+  try {
+    let seen = true;
+    const runs = new Set(["p"]), chats = new Chats({
+      kind: "herdr", state: async (pane: string) => { if (pane === "p" && !seen) throw new Error("Not now"); return runs.has(pane) ? { agent: "codex", status: "idle", mark: "1", since: 1 } : null; }, history: async () => words.join("\n"),
+      running: async () => ({ folder: "/shop", processes: [], session: null }),
+    } as unknown as Runtime);
+    expect((await chats.read("p")).from).toBe("record");
+    // while both run nobody can tell whose it is
+    runs.add("q");
+    expect((await chats.read("q")).from).toBe("screen");
+    runs.delete("p");
+    seen = false;
+    expect((await chats.read("q")).from).toBe("screen");
+    seen = true;
+    expect((await chats.read("q")).from).toBe("record");
+  } finally { Object.assign(agent, { records: original }); }
+});
+
 it("lets go of the conversation before as soon as the screen says that a new one has begun, whatever is proven then", async () => {
   // Codex still has only the record of the one before open, and OpenCode names that one. Of Grok, Hermes, omp and Antigravity nobody
   // has tried what they say then, so nothing old counts. Of Pi nothing is proven for a while, or two things are
