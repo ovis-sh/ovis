@@ -72,10 +72,12 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
       const seq = after === null ? undefined : Number(after);
       if (seq !== undefined && !Number.isSafeInteger(seq)) return fail("invalid_query", "after is a whole number", 400);
       // a device that only watches, here or in another Ovis, which says so of it (machine-proxy.ts), sees who holds the page and
-      // what was done, never the page, nor where it is while a person holds it
-      const watches = permissions.readOnly || url.searchParams.has("watches");
-      const state = await controls.state(id, seq, request.signal, agentCaller(route) || watches);
-      if (watches || url.searchParams.get("frame") === "0") state.frame = null;
+      // what was done, never the page, nor where it is while a person holds it. An Ovis of before that word only leaves the
+      // picture out for one; a window that does so numbers its request
+      const agent = agentCaller(route), bare = url.searchParams.get("frame") === "0";
+      const watches = permissions.readOnly || url.searchParams.has("watches") || (bare && !agent && !request.headers.has("x-request-id"));
+      const state = await controls.state(id, seq, request.signal, agent || watches);
+      if (watches || bare) state.frame = null;
       return jsonResponse(state satisfies ControlState, 200, NO_STORE);
     }
     if (method === "POST") {
