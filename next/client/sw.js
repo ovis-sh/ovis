@@ -220,11 +220,11 @@ let taps = 0;
 async function open(alert) {
   const tap = ++taps;
   const there = alert.pane ? `${behind(alert)}/pane/${encodeURIComponent(alert.pane)}${alert.page ? "/web/-" : ""}${alert.ws ? `?ws=${encodeURIComponent(alert.ws)}` : ""}` : PAGE, all = await windows();
-  // a window from before an update may still show the earlier page, which knows a pane by these names
-  const said = { open: there, ...alert.pane && { type: "select-pane", pane_id: alert.pane, machine_id: alert.pc ?? "local", workspace_id: alert.ws ?? null, view: "chat" } };
+  // a window from before an update may still show the earlier page, which knows a pane by these names, or these screens at /next
+  const said = (to) => ({ open: new URL(to.url).pathname.startsWith("/next") ? `/next${there}` : there, ...alert.pane && { type: "select-pane", pane_id: alert.pane, machine_id: alert.pc ?? "local", workspace_id: alert.ws ?? null, view: "chat" } });
   const window = all.find(({ focused }) => focused) ?? all[0];
   if (!window) return self.clients.openWindow(there);
   // before it is in front, for a phone may refuse that; and after, for a page that slept did not hear it
-  window.postMessage(said);
-  await window.focus().then(() => tap === taps && window.postMessage(said), () => tap === taps && self.clients.openWindow(there));
+  window.postMessage(said(window));
+  await window.focus().then(() => tap === taps && window.postMessage(said(window)), () => tap === taps && self.clients.openWindow(there));
 }

@@ -79,6 +79,8 @@ const pageOf = (pathname) => RELAY_RESOURCES && /^\/s\/[^/]+\/next\/$/.test(path
  */
 async function keepShell(response, spare, page = "/") {
   const html = await response.clone().text();
+  // the new screens' part keeps their page itself; this app's own stays for whoever goes back to an Ovis that opens with it
+  if (HAS_SCREENS && html.includes('"/next/assets/')) return;
   const cache = await caches.open(CACHE);
   for (const path of shellFiles(html)) {
     if (await cache.match(path)) continue;

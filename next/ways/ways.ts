@@ -8155,6 +8155,14 @@ export const WAYS: Ways = {
       await open(from);
       await until(() => { const { pathname, search } = new URL(page.url()); return pathname + search === to; }).catch(() => equal(page.url(), to, from));
     }
+    // places in the history that were made before the update
+    await open("/pane/count");
+    await page.evaluate(() => { history.replaceState({ from: "/next/" }, "", "/next/pane/count"); history.pushState({ from: "/next/pane/count" }, "", "/next/pane/pay"); });
+    await page.reload();
+    await until(() => new URL(page.url()).pathname === "/pane/pay");
+    await page.goBack();
+    await until(() => new URL(page.url()).pathname === "/pane/count");
+    await see(page.locator(".pane"));
     // what only the earlier page has is asked of the PC as that
     const asked = page.waitForRequest((request) => request.isNavigationRequest() && request.url().includes("today=1"));
     await open("/?settings=environments&section=account").catch(() => {});

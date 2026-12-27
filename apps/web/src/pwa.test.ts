@@ -155,6 +155,17 @@ describe("a service worker under a new cache name", () => {
     expect(await worker.get("/assets/PretendardVariable.subset.91-old.woff2")).toBe("old chunk");
   });
 
+  it("keeps the page and files of before when the PC hands out the new screens, for whoever goes back to an Ovis without them", async () => {
+    const before = { "/": "old shell", "/assets/index-1.js": "1" };
+    const worker = serviceWorker({ "ovis-v6-sheep-aaaaaaaaaaaa": before }, stampServiceWorker(sw, "bbbbbbbbbbbb", []).replace("const HAS_SCREENS = false;", "const HAS_SCREENS = true;"));
+    await worker.update();
+    worker.network.shell = '<script type="module" src="/next/assets/index-2.js"></script>';
+    expect(await worker.navigate("/?today=1")).toBe(worker.network.shell);
+    expect(worker.entries("ovis-v6-sheep-aaaaaaaaaaaa")).toEqual(expect.arrayContaining(Object.keys(before)));
+    worker.network.online = false;
+    expect(await worker.navigate("/?today=1")).toBe("old shell");
+  });
+
   it("gives the page its shell without waiting for the copy to be kept", async () => {
     const worker = serviceWorker(old());
     await worker.update();
