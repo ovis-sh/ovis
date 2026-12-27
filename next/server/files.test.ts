@@ -144,7 +144,7 @@ it("makes a file or a folder below the pane's folder, with those on the way to i
   symlinkSync(join(home, "other"), join(shop, "out"));
   for (const [path, folder, code] of [
     ["../b.md", shop, "outside"], ["out/b.md", shop, "outside"], [".git/hooks/post-merge", shop, "outside"], ["b.md", home, "outside"], ["b.md", "", "invalid"], ["a\nb", shop, "invalid"],
-    [".env", shop, "secret"], ["keys/tls.key", shop, "secret"], ["../.ssh/more/b", shop, "secret"], ["src/pay.ts/b", shop, "exists"],
+    [".env", shop, "secret"], ["keys/tls.key", shop, "secret"], ["../.ssh/more/b", shop, "secret"], ["src/pay.ts/b", shop, "exists"], ["src/pay.ts/c/b", shop, "exists"],
   ] as const) expect([path, await why(files.make(path, folder, "file"))]).toEqual([path, links(path, code)]);
   expect(existsSync(join(shop, "keys"))).toBe(false);
   expect(await Promise.all(["src", "..", ".git"].map(async (path) => (await files.read(path, shop)).headers.get("allow")))).toEqual(["GET, PUT", "GET", "GET"]);
