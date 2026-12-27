@@ -6855,6 +6855,24 @@ export const WAYS: Ways = {
     deepEqual(await gets(820), []);
   } },
 
+  "whoever goes to the end or to their last message while the chat still rolls after a finger gets there": { async walk({ page, pc, open }) {
+    // no browser here rolls after a finger, as above: that an iPhone stands where it was led was seen in its simulator
+    if (page.context().browser()!.browserType().name() !== "webkit") return;
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk({ type: "user", text: "Explain everything" }, ...Array.from({ length: 40 }, (_, i) => ({ type: "text" as const, text: `Point ${i + 1}. ${"More words of it. ".repeat(12)}` }))));
+    await open();
+    const log = page.getByRole("log"), box = page.locator(".chat .scroller");
+    await see(log.getByText(/^Point 40\./));
+    await box.evaluate((box) => { const seen = (globalThis as unknown as { seen: string[] }).seen = []; new MutationObserver(() => (seen as string[]).push(getComputedStyle(box).overflowY)).observe(box, { attributes: true, attributeFilter: ["style"] }); box.scrollTop -= 1_500; });
+    for (const [name, there] of [["To my last message", "Explain everything"], ["To the newest", "Point 40."]] as const) {
+      await page.getByRole("button", { name, exact: true }).tap();
+      await see(log.getByText(there));
+      // the box is stopped, and rolls again for the next finger
+      await until(async () => await page.evaluate("globalThis.seen.join()") === "hidden,auto");
+      await page.evaluate("void globalThis.seen.splice(0)");
+    }
+  } },
+
   "a phone turned while the code block being read still grows keeps its lines at the upper edge": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
