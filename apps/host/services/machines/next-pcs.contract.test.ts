@@ -95,6 +95,8 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   // nor is it by today's screens and the SDK, alone, with its tab or with its workspace
   const own = move_result.pane, today = async (what: string, body: object) => { const answer = await fetch(`${b.base}/api/${what}`, { method: "POST", headers: itself, body: JSON.stringify(body) }); return [answer.status, (await answer.json() as { error?: { message: string } }).error?.message]; };
   expect([await today("pane/close", { pane_id: own.pane_id }), await today("tab/close", { tab_id: own.tab_id }), await today("workspace/close", { workspace_id: own.workspace_id }), await today("worktree/remove", { workspace_id: own.workspace_id })]).toEqual(Array.from({ length: 4 }, () => [409, LOCKED]));
+  // one that is gone is not found, whatever is locked
+  expect((await today("pane/close", { pane_id: "w999:p999" }))[0]).toBe(404);
   expect(await lock(b.base, itself, false)).toBe(204);
   expect(await locked(await ask("/v1/events"))).toEqual([]);
 

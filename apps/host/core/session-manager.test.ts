@@ -82,3 +82,30 @@ it("moves only the original runtime's one-pane tab and leaves an automatic label
     move.mockRestore();
   }
 });
+
+it("looks at all that ends with what is closed, before it closes it", async () => {
+  const pane = (pane_id: string, tab_id: string, workspace_id: string) => ({ ...roster.panes[0]!, pane_id, tab_id, workspace_id }), space = (workspace_id: string, linked: boolean, repo_key = "shop") => ({ workspace_id, worktree: { is_linked_worktree: linked, repo_key } });
+  // the repository's own workspace has two tabs, one worktree of it is open beside, and another repository
+  const all = { ...roster, workspaces: [space("w1", false), space("w2", true), space("w3", false, "tools")], panes: [pane("w1:p1", "t1", "w1"), pane("w1:p2", "t2", "w1"), pane("w2:p1", "t3", "w2"), pane("w3:p1", "t4", "w3")] } as unknown as SessionSnapshot;
+  let now = all;
+  const looked: unknown[] = [], sessions = new SessionManager(() => "one", async (look) => { looked.push(await look()); return "locked"; });
+  const read = spyOn(herdr, "sessionSnapshot").mockImplementation(async () => now), closes = [spyOn(herdr, "paneClose"), spyOn(herdr, "tabClose"), spyOn(herdr, "workspaceClose")].map((spy) => spy.mockResolvedValue(undefined));
+  const get = spyOn(herdr, "paneGet").mockImplementation(async (id) => { if (id === "w9:p9") return pane("w2:p1", "t3", "w2") as Awaited<ReturnType<typeof herdr.paneGet>>; throw new herdr.HerdrError("pane_not_found", "gone", true); });
+  const ends = async (target: Parameters<typeof sessions.mayEnd>[0]): Promise<unknown> => { await expect(sessions.close({ changed: () => {}, ...target } as Parameters<typeof sessions.close>[0])).rejects.toMatchObject({ code: "agent_locked", message: "locked" }); return looked.pop(); };
+  try {
+    expect(await ends({ paneId: "w1:p1" })).toEqual({ panes: ["w1:p1"], places: [] });
+    expect(await ends({ tabId: "t1" })).toEqual({ panes: ["w1:p1"], places: ["t1"] });
+    // herdr knows a moved pane by the id it had before, and none that is gone
+    expect(await ends({ paneId: "w9:p9" })).toEqual({ panes: ["w2:p1"], places: [] });
+    expect(await ends({ paneId: "w1:p7" })).toEqual({ panes: [], places: [] });
+    // what is all of the repository's own workspace takes those of its worktrees along
+    const group = { panes: ["w1:p1", "w1:p2", "w2:p1"], places: ["w1", "w1", "w2"] };
+    expect(await ends({ workspaceId: "w1", group: false })).toEqual(group);
+    expect(await ends({ workspaceId: "w2", group: true })).toEqual({ ...group, places: ["w2", "w1", "w2"] });
+    expect(await ends({ workspaceId: "w2", group: false })).toEqual({ panes: ["w2:p1"], places: ["w2"] });
+    now = { ...all, panes: all.panes.filter(({ pane_id }) => pane_id !== "w1:p2") };
+    expect(await ends({ paneId: "w1:p1" })).toEqual({ panes: ["w1:p1", "w2:p1"], places: ["w1", "w2"] });
+    expect(await ends({ tabId: "t1" })).toEqual({ panes: ["w1:p1", "w2:p1"], places: ["t1", "w1", "w2"] });
+    for (const close of closes) expect(close).not.toHaveBeenCalled();
+  } finally { for (const spy of [read, get, ...closes]) spy.mockRestore(); }
+});

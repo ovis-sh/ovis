@@ -1,5 +1,5 @@
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
-import { HerdrError, paneClose, paneMoveToNewTab, ping, sessionSnapshot, tabClose, tabCreate, workspaceClose, workspaceCreate } from "../herdr/client.ts";
+import { HerdrError, paneClose, paneGet, paneMoveToNewTab, ping, sessionSnapshot, tabClose, tabCreate, workspaceClose, workspaceCreate } from "../herdr/client.ts";
 import { attachableIdentity } from "../herdr/terminal-select.ts";
 import { firstCollectorRead } from "../herdr-host/collector.ts";
 import { HerdrLifetime } from "../herdr-host/herdr-lifetime.ts";
@@ -44,12 +44,19 @@ export class SessionManager {
   /** Refuses what would end an agent that somebody locked (next/server/locks.ts). */
   async mayEnd(target: Ends): Promise<void> {
     const why = await this.refuses(async () => {
-      if ("paneId" in target) return { panes: [target.paneId], places: [] };
       const { workspaces, panes } = await sessionSnapshot();
-      if ("tabId" in target) return { panes: panes.filter(({ tab_id }) => tab_id === target.tabId).map(({ pane_id }) => pane_id), places: [target.tabId] };
-      const repository = target.group ? workspaces.find(({ workspace_id }) => workspace_id === target.workspaceId)?.worktree?.repo_key : undefined;
-      const places = workspaces.filter(({ workspace_id, worktree }) => workspace_id === target.workspaceId || (repository !== undefined && worktree?.repo_key === repository)).map(({ workspace_id }) => workspace_id);
-      return { panes: panes.filter(({ workspace_id }) => places.includes(workspace_id)).map(({ pane_id }) => pane_id), places };
+      // herdr still takes the id that a pane had before it was moved. One that is gone it refuses in its own words
+      const paneId = !("paneId" in target) || panes.some(({ pane_id }) => pane_id === target.paneId) ? "paneId" in target ? target.paneId : undefined
+        : await paneGet(target.paneId).then(({ pane_id }) => pane_id, (error: unknown) => { if (error instanceof HerdrError && error.code === "pane_not_found") return undefined; throw error; });
+      const ends = panes.filter((pane) => "paneId" in target ? pane.pane_id === paneId : "tabId" in target ? pane.tab_id === target.tabId : pane.workspace_id === target.workspaceId);
+      const home = "workspaceId" in target ? target.workspaceId : ends[0]?.workspace_id, own = workspaces.find(({ workspace_id }) => workspace_id === home)?.worktree;
+      // with all that a repository's own workspace has, a herdr that was set to ask nothing (confirm_close) ends the workspaces of its worktrees too
+      const isAll = "workspaceId" in target ? target.group || own?.is_linked_worktree === false : own?.is_linked_worktree === false && panes.every((pane) => pane.workspace_id !== home || ends.includes(pane));
+      const group = own && isAll ? workspaces.filter(({ worktree }) => worktree?.repo_key === own.repo_key).map(({ workspace_id }) => workspace_id) : [];
+      return {
+        panes: panes.filter((pane) => ends.includes(pane) || group.includes(pane.workspace_id)).map(({ pane_id }) => pane_id),
+        places: [..."tabId" in target ? [target.tabId] : "workspaceId" in target ? [target.workspaceId] : [], ...group],
+      };
     });
     if (why !== null) throw new HerdrError("agent_locked", why, true);
   }
