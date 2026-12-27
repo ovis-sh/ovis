@@ -258,7 +258,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts, nor for git. */
   const inOrder: Runtime = { ...runtime, change(wanted, access) {
     if (wanted.do === "new_worktree" || wanted.do === "delete_worktree") return runtime.change(wanted, access);
-    const done = changing.then(async () => { if (access?.aborted) throw revoked(); await mayClose(wanted, runtime, list, chats); return runtime.change(wanted, access); });
+    const done = changing.then(async () => { if (access?.aborted) throw revoked(); await mayClose(wanted, runtime, list, chats, turns); return runtime.change(wanted, access); });
     changing = done.catch(() => {});
     return done;
   } };
@@ -489,7 +489,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         const answer = await agentUpdates.start(given.data.agent);
         return Response.json(answer.body, { status: answer.status, headers: { "cache-control": "no-store" } });
       }
-      if (pathname === "/v1/agents") return use("GET") ?? Response.json(await installed(runtime) satisfies Agents);
+      if (pathname === "/v1/agents") return use("GET") ?? Response.json(await installed(runtime, searchParams.get("fresh") === "1") satisfies Agents);
       const program = /^\/v1\/agents\/([^/]+)\/models$/.exec(pathname)?.[1];
       if (program) return use("GET") ?? modelsOf(decodeURIComponent(program));
       if (pathname === "/v1/conversations") {

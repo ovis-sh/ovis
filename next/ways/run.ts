@@ -6,11 +6,13 @@ import { type ScriptedPc, serve } from "./server.ts";
 import { shop } from "./shop.ts";
 import { AGENT_WAYS } from "./ways.agents.ts";
 import { BROWSER_WAYS } from "./ways.browser.ts";
+import { KEY_BAR_WAYS } from "./ways.key-bar.ts";
 import { MENU_WAYS } from "./ways.menus.ts";
 import { PAGE_WAYS } from "./ways.pages.ts";
 import { RECORDED_WAYS } from "./ways.recorded.ts";
 import { SETTINGS_WAYS } from "./ways.settings.ts";
 import { SETTINGS_DEVICES_WAYS } from "./ways.settings-devices.ts";
+import { NEW_WAYS } from "./ways.new.ts";
 import { TERMINAL_WAYS } from "./ways.terminal.ts";
 import { THUMB_WAYS } from "./ways.thumb.ts";
 import { type Ways, WAYS } from "./ways.ts";
@@ -48,7 +50,7 @@ async function firstLoad(): Promise<number> {
   return [...files, words].reduce((sum, size) => sum + size, gzipSync(page).length);
 }
 const words = process.argv.slice(2);
-const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...MENU_WAYS, ...AGENT_WAYS, ...THUMB_WAYS, ...PAGE_WAYS, ...BROWSER_WAYS, ...RECORDED_WAYS, ...SETTINGS_WAYS, ...SETTINGS_DEVICES_WAYS }).flatMap(([name, way]) => [{ name, way, first: true }, ...way.both ? [{ name: `${name}, today's screens first`, way, first: false }] : []])
+const ways = Object.entries({ ...WAYS, ...TERMINAL_WAYS, ...TYPING_WAYS, ...MENU_WAYS, ...NEW_WAYS, ...AGENT_WAYS, ...THUMB_WAYS, ...PAGE_WAYS, ...BROWSER_WAYS, ...RECORDED_WAYS, ...SETTINGS_WAYS, ...KEY_BAR_WAYS, ...SETTINGS_DEVICES_WAYS }).flatMap(([name, way]) => [{ name, way, first: true }, ...way.both ? [{ name: `${name}, today's screens first`, way, first: false }] : []])
   .filter(({ name }) => words.every((word) => name.includes(word)));
 const only = process.env["OVIS_WAYS_BROWSER"];
 if (!["chromium", "webkit", undefined].includes(only)) throw new Error("OVIS_WAYS_BROWSER is chromium, webkit, or both without it");
@@ -56,10 +58,16 @@ const browsers = ([["chromium", chromium], ["webkit", webkit]] as const).filter(
 /** Of each engine; more than the processor has room for, and taps come late. */
 const AT_ONCE = Math.min(6, Math.ceil(availableParallelism() / browsers.length));
 
+/** The zone where it is about noon now. The sign of its name is the other way round: Etc/GMT-3 is three hours ahead. */
+function noonZone(): string {
+  const ahead = 12 - new Date().getUTCHours();
+  return `Etc/GMT${ahead > 0 ? "-" : "+"}${Math.abs(ahead)}`;
+}
+
 async function walk(browser: Browser, way: Ways[string], first: boolean): Promise<void> {
   const pcs = shop(), server = serve(() => pcs, DIST, 0, first);
   const { device } = way, touch = device?.touch !== 0;
-  const context = await browser.newContext({ viewport: way.size ?? { width: 390, height: 844 }, hasTouch: touch, isMobile: touch, locale: "en-US", ...device?.userAgent ? { userAgent: device.userAgent } : {} });
+  const context = await browser.newContext({ viewport: way.size ?? { width: 390, height: 844 }, hasTouch: touch, isMobile: touch, locale: "en-US", ...way.noon ? { timezoneId: noonZone() } : {}, ...device?.userAgent ? { userAgent: device.userAgent } : {} });
   if (device) await context.addInitScript(({ platform, touch }) => {
     Object.defineProperty(navigator, "platform", { get: () => platform });
     Object.defineProperty(navigator, "maxTouchPoints", { get: () => touch });

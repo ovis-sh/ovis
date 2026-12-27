@@ -1,5 +1,18 @@
 import type { SettingsWords } from "./en.ts";
 
+/** Why this Ovis does not update itself, by how its PC begins to say it. */
+const BLOCKED: readonly (readonly [string, string])[] = [
+  ["Start with bun run start", "업데이트는 허더 플러그인이나 bun run start로 실행한 Ovis에서만 할 수 있습니다. 설치한 방법으로 업데이트하세요."],
+  ["Switch the source checkout", "소스 체크아웃을 main 브랜치로 바꾼 뒤 업데이트하세요."],
+  ["Ovis runs here as an installed release", "Ovis가 여기서 설치된 릴리스로 실행됩니다. 설치 프로그램을 다시 실행해 업데이트한 뒤(curl -fsSL https://ovis.sh/install.sh | sh, Windows에서는 irm https://ovis.sh/install.ps1 | iex) Ovis를 다시 시작하세요."],
+  ["Ovis runs here as the herdr plugin's", "Ovis가 여기서 herdr 플러그인의 컴파일된 서버로 실행됩니다. herdr로 업데이트한 뒤(herdr plugin update devswha.ovis) Ovis를 다시 시작하세요."],
+  ["The source checkout has local changes", "소스 체크아웃에 저장하지 않은 변경이 있어요. 커밋하거나 옮긴 뒤 업데이트하세요."],
+  ["Updates require a Git checkout", "업데이트는 main 브랜치를 체크아웃한 Git 저장소에서만 할 수 있어요."],
+  ["This server runs from an installed update's folder", "이 서버는 설치된 업데이트 폴더에서 실행 중이에요. 소스 체크아웃에서 Ovis를 다시 시작한 뒤(허더 플러그인의 Stop 후 Start, 또는 bun run start) 업데이트하세요."],
+  ["The running version is not part of the release history", "실행 중인 버전이 릴리즈 기록에 없어요. 이전 버전으로는 자동 전환하지 않습니다."],
+  ["The source checkout changed", "소스 체크아웃이 바뀌었어요. Ovis를 다시 시작한 뒤 업데이트하세요."],
+];
+
 export const words: SettingsWords = {
   close: "설정 닫기", back: "설정으로 돌아가기", otherSettings: "다른 설정",
   watchOnly: "이 기기는 보기만 할 수 있습니다. 모든 기기에 적용되는 설정은 여기서 바꿀 수 없습니다.",
@@ -9,7 +22,7 @@ export const words: SettingsWords = {
   nextTerminal: "바꾼 뒤에 연 터미널부터 적용됩니다.", default: "기본값", reset: "재설정", off: "끄기",
   search: "모든 설정 검색", found: "검색 결과", noneFound: "일치하는 설정이 없습니다.", openPage: (page) => `${page} 열기`, restore: "기본값으로 되돌리기", more: "설정 더 보기", changed: (n) => `${n}개 바꿈`,
   groups: { appearance: "모양", chat: "채팅", terminal: "터미널", alerts: "알림", shortcuts: "단축키", agents: "에이전트", permissions: "권한", models: "모델", usage: "사용량", runtime: "런타임", devices: "PC와 기기", github: "GitHub", experimental: "실험 기능", about: "정보" },
-  sections: { typography: "타이포그래피", conversation: "대화", composer: "입력창", quickReplies: "빠른 답장", files: "파일", keyBar: "키 바", alertsFrom: "알림을 보낼 PC", agents: "에이전트", connections: "연결", thisDevice: "이 기기" },
+  sections: { typography: "타이포그래피", conversation: "대화", composer: "입력창", quickReplies: "빠른 답장", files: "파일", alertsFrom: "알림을 보낼 PC", agents: "에이전트", connections: "연결", thisDevice: "이 기기" },
   themes: { amber: "앰버", charcoal: "차콜", codex: "Codex", catppuccin: "Catppuccin", "catppuccin-latte": "Catppuccin Latte", "tokyo-night": "Tokyo Night", "tokyo-night-day": "Tokyo Night Day" },
   appearance: {
     theme: "테마", dark: "어둡게", light: "밝게", system: "시스템", darkTheme: "어두운 화면 색상", lightTheme: "밝은 화면 색상", before: "이전 테마", after: "다음 테마", showDark: "다크 테마 보기", showLight: "라이트 테마 보기",
@@ -36,6 +49,9 @@ export const words: SettingsWords = {
     longDone: "1분 이상 작업 완료", anyDone: "작업 끝날 때마다", workers: "다른 에이전트가 맡긴 작업 완료", error: "오류로 멈춤", sound: "알림 소리 재생", fromPc: (name) => `${name}의 알림 받기`,
   },
   shortcuts: {
+    pressing: "키를 누르세요…", press: "새 단축키를 누르거나 Escape로 취소하세요.", recordFor: (name) => `${name}의 단축키 기록`, taken: "이미 지정됨", saveAnyway: "그래도 저장",
+    chord: "Ctrl 또는 Alt를 누른 채 키를 누르세요. Shift는 함께 눌러도 되고 안 눌러도 됩니다.", chordMac: "⌘, Ctrl 또는 ⌥를 누른 채 키를 누르세요. Shift는 함께 눌러도 되고 안 눌러도 됩니다.", key: "이 키는 단축키로 쓸 수 없습니다.", reserved: "브라우저나 운영 체제가 이 단축키를 사용합니다.",
+    terminal: (keys) => `${keys} 키는 터미널 키입니다. 셸, 편집기, 에이전트가 사용하며, 저장하면 더 이상 패널로 전달되지 않습니다.`, browser: (keys) => `브라우저나 운영체제가 ${keys} 입력을 가로챌 수 있습니다.`,
     names: {
       waiting: "다음 응답 필요 패널 열기", search: "패널과 명령 검색", face: "채팅 / 터미널 전환", quote: "메시지에 인용", find: "터미널에서 찾기", mine: "위의 내 말로",
       write: "패널 입력창으로 이동", up: "패널 위로 스크롤", down: "패널 아래로 스크롤", list: "사이드바 열기·닫기", begin: "새 워크스페이스", settings: "설정", tabBefore: "이전 탭", tabAfter: "다음 탭",
@@ -44,7 +60,11 @@ export const words: SettingsWords = {
     },
   },
   about: {
-    version: "Ovis", running: (v) => `${v} 실행 중`, versionHelp: "이 PC에서 실행 중인 Ovis 버전입니다. '업데이트하고 다시 시작'은 표시된 버전을 설치한 뒤 Ovis를 다시 시작합니다.", latest: "최신 상태입니다.", newer: (v) => `${v} 버전이 나왔습니다.`, check: "업데이트 확인", update: "업데이트하고 다시 시작",
+    version: "Ovis", running: (v) => `${v} 실행 중`, versionHelp: "이 PC에서 실행 중인 Ovis 버전입니다. '업데이트하고 다시 시작'은 표시된 버전을 설치한 뒤 Ovis를 다시 시작합니다.", latest: "최신 상태입니다.", newer: (v) => `${v} 버전이 나왔습니다.`, check: "업데이트 확인", updateHerdr: "herdr 업데이트", updatingHerdr: "herdr 업데이트 중…", herdrFailed: "herdr를 업데이트하지 못했어요. 이유가 출력되지 않았어요.",
+    herdrHelp: "이 앱이 실행되는 PC에 최신 herdr를 설치하고, 실행 중인 패널을 새 버전으로 옮깁니다. 패널과 에이전트는 계속 실행되고, 열려 있는 터미널은 다시 연결됩니다.",
+    herdrStale: (installed, running) => `herdr ${installed}이 설치되어 있지만 실행 중인 서버는 ${running}입니다. 업데이트하면 패널이 설치된 버전으로 옮겨집니다.`,
+    blocked: (reason) => BLOCKED.find(([begins]) => reason.startsWith(begins))?.[1] ?? reason,
+    update: "업데이트하고 다시 시작",
     website: "웹사이트", openSite: "ovis.sh 열기", source: "소스 코드", starGithub: "GitHub에서 Star 누르기", community: "질문과 대화", joinDiscord: "디스코드 참여",
   },
   /** What a row is for, as today's settings say it. */
@@ -64,7 +84,7 @@ export const words: SettingsWords = {
     returnNewLine: "켜면 이 기기에서 Return은 줄을 바꾸고, 보내기 버튼으로 보냅니다. 끄면 Return으로 바로 보냅니다.",
     enterSends: "켜면 이 기기에서 Enter로 보내고 Shift+Enter로 줄을 바꿉니다. 끄면 Enter는 줄을 바꾸고 Ctrl+Enter(Mac은 ⌘+Enter)로 보냅니다.",
     longPaste: "이 기기에서 1,500자 이상 또는 25줄 이상을 붙여넣으면 텍스트 파일로 첨부합니다. ‘텍스트로 붙여넣기’를 누르면 입력창에 글이 들어갑니다.",
-    showReplies: "여기에 적은 답장을 메시지 입력창 위에 한 번 눌러 보내는 버튼으로 보여 주며, 모든 기기에 함께 적용됩니다. 직접 입력한 것처럼 보내지므로, 에이전트가 작업 중이면 차례를 기다리고 에이전트가 질문 중이면 그 답이 됩니다.",
+    showReplies: "여기에 적은 답장을 메시지 입력창 위에 한 번 눌러 보내는 버튼으로 보여 주며, 모든 기기에 함께 적용됩니다. 직접 입력한 것처럼 보내지므로, 에이전트가 작업 중이면 차례를 기다립니다. 에이전트가 질문 중이거나 입력창에 쓴 글이 있으면 버튼이 보이지 않습니다.",
     wrapCode: "이 기기에서 파일 보기와 비교 보기의 긴 줄을 다음 줄로 넘깁니다. 끄면 줄이 화면 밖으로 이어져 옆으로 스크롤합니다.",
     inputMode: "이 기기에서 터미널 패널에 입력하는 방식입니다. 직접 입력은 누르는 키를 터미널에 바로 보내고, 입력창은 터미널 아래에 글 상자를 두어 한 줄을 다 쓴 뒤에 보냅니다.",
     displayMode: "이 기기 화면에 터미널을 맞추는 방식입니다. 화면에 맞춤은 터미널을 이 화면 너비로 조절하고, 화면 폭에 맞춰 줄바꿈은 PC의 원래 너비를 유지한 채 긴 줄만 화면 폭에 맞춰 줄바꿈하며, 원래 폭으로 보기는 PC의 원래 너비를 그대로 두고 좌우로 드래그해 봅니다.",
@@ -90,6 +110,30 @@ export const words: SettingsWords = {
     suggestion: "제안은 에이전트가 다음에 보낼 만한 말을 입력창에 넣어 줍니다.",
   },
   /** The rows of today's settings that the new screens do not obey, always obey in one way, or leave to today's. */
+  themeFile: {
+    list: "가져온 테마", remove: (name) => `${name} 테마 지우기`, imported: (name) => `${name} 테마를 가져왔습니다.`, unread: "파일을 읽지 못했습니다. 다시 시도하세요.",
+    refused: {
+      "bad-color": (key) => `파일의 ${key} 값이 색이 아닙니다. 색은 #rrggbb로 적습니다.`,
+      "too-large": () => "테마 파일이라기에는 너무 큽니다.",
+      "not-a-theme": () => "파일에서 테마를 찾지 못했습니다. Base16 색(base00~base0F)이 있어야 합니다.",
+      "not-json": () => "올바른 JSON 파일이 아닙니다. 끝에 남은 쉼표나 주석이 있는지 확인하세요.",
+      "two-sides": () => "이 파일에는 한쪽보다 많은 색 묶음이 들어 있습니다. YAML 테마는 한쪽만 담습니다. 어두운 쪽과 밝은 쪽을 함께 쓰려면 JSON 파일 하나로 적으세요.",
+      "no-colors": () => "이 테마에는 배경색(base00)과 글자색(base05)이 없습니다.",
+      full: (count) => `이미 테마 ${count}개를 가져왔습니다. 먼저 하나를 지우세요.`,
+    },
+  },
+  keyBar: {
+    back: "설정으로 돌아가기", basic: "기본 키", functions: "기능 키", mine: "내 키", newKey: "새 키", textKey: "글 키", combination: "사용자 키 조합",
+    text: "입력할 글", enter: "입력 뒤 Enter 누르기", modifiers: "조합에 사용할 보조 키", base: "기본 키", single: "한 글자", character: "문자", enterOne: "한 글자를 입력하세요.",
+    again: "처음부터 다시 잇기", then: "다음 키 잇기", name: "키 이름(선택)", already: "이미 추가됨", addText: "글 키 추가", addCombination: "조합 추가",
+    fullMine: "내 키가 가득 찼습니다. 먼저 하나를 지우세요.", fullMineNew: "내 키가 가득 찼습니다. 새로 만들려면 키를 하나 지우세요.", fullBar: "키 바가 가득 찼습니다.",
+    pinned: "키보드 키는 왼쪽 끝에 고정되어 있습니다.", hint: "키를 끌어다 놓거나 누르세요.", walk: "화살표 키로 키를 고르고, Shift와 화살표로 옮기고, Delete로 키 바에서 뺍니다.",
+    left: (name) => `${name} 왼쪽으로 옮기기`, right: (name) => `${name} 오른쪽으로 옮기기`, remove: (name) => `${name} 제거`, forget: (name) => `${name} 키 지우기`,
+    undo: "되돌리기", restore: "기본값으로 되돌리기", preview: "키 바 미리보기", drop: "여기에 놓으면 키 바에서 뺍니다",
+    names: { arrows: "방향 패드", replies: "빠른 답장", history: "기록", direct: "입력창", paste: "붙여넣기", attach: "파일 첨부", send: "보내기", keyboard: "키보드",
+      ArrowUp: "위", ArrowDown: "아래", ArrowLeft: "왼쪽", ArrowRight: "오른쪽", Escape: "이스케이프", BackTab: "Shift Tab", Backspace: "백스페이스", Delete: "삭제", Insert: "인서트", PageUp: "페이지 업", PageDown: "페이지 다운",
+      "ctrl-c": "Control C", "ctrl-d": "Control D", "ctrl-z": "Control Z", pipe: "파이프", tilde: "물결표", slash: "슬래시", "-": "빼기" },
+  },
   rows: {
     themeFile: { label: "테마 파일",
       help: "Base16 테마나, 어두운 쪽과 밝은 쪽을 함께 담은 색상 파일에서 테마를 추가합니다. 파일에서는 색만 읽으며, 추가한 테마는 바로 선택되어 위 카드 목록에 나타납니다." },
@@ -129,8 +173,8 @@ export const words: SettingsWords = {
       help: "색상은 각 에이전트 로고를 브랜드 색으로, 단색은 색 없이 그립니다. 이 선택은 모든 기기에 함께 적용됩니다.",
       options: { color: "색상", mono: "단색" } },
     statusSigns: { label: "상태 표시",
-      help: "이 기기에서 사이드바와 탭에 에이전트 상태를 나타내는 표시입니다. 사이드바에서 기본은 준비됨 상태의 에이전트에 아무 표시도 하지 않고, 점과 기호는 herdr의 터미널 앱처럼 모든 상태를 표시합니다.",
-      options: { classic: "기본", dots: "점", symbols: "기호" } },
+      help: "이 기기에서 목록과 탭에 에이전트 상태를 나타내는 표시입니다. 기본은 준비됨 상태의 에이전트에 아무 표시도 하지 않습니다. 이전 Ovis는 작업 중인 에이전트를 천천히 흐려졌다 밝아지는 점으로 표시하고, 나머지는 기본과 같습니다. 점과 기호는 herdr의 터미널 앱처럼 모든 상태를 표시합니다. Herdr 앱은 그 앱과 똑같이 표시하며, 에이전트 목록이 보이는 동안 워크스페이스 줄에는 표시가 없습니다.",
+      options: { classic: "기본", earlier: "이전 Ovis", herdr: "Herdr 앱", dots: "점", symbols: "기호" } },
     working: { label: "작업 중 표시",
       help: "이 기기의 채팅에서 진행 중인 턴의 작업 상태를 표시하는 방식입니다. 양털은 구름처럼 몽글몽글 움직이는 양털을, 스파크는 회전하는 선버스트를, 미니멀은 움직임 없이 텍스트만 보여 주고, 점은 조용히 깜빡이는 점을 유지합니다.",
       options: { wool: "양털", spark: "스파크", minimal: "미니멀", dot: "점" } },
@@ -163,6 +207,8 @@ export const words: SettingsWords = {
       options: { lean: "간결", full: "기본", custom: "사용자 지정" } },
     keyBar: { label: "키 바",
       help: "터치 화면이나 좁은 창에서 터미널 패널과 함께 나오는 키 줄(Esc, Tab, Ctrl, 화살표 등)입니다. 키 바 편집에서 넣을 키와 순서를 이 기기에 맞게 정합니다." },
+    chatKeys: { label: "채팅에서 자판 위에 키 줄",
+      help: "채팅에서 입력하는 동안 자판 위에 Esc·Tab·화살표·Enter 줄이 떠서, 터미널로 가지 않고 에이전트 메뉴를 고르거나 멈출 수 있습니다." },
     herdrWindow: { label: "herdr 창",
       help: "이 PC에서 herdr 자체 창도 함께 쓸 때를 위한 설정입니다. 따로는 Ovis를 벗어나도 패널을 Ovis에 연결한 채 이곳 크기로 두고, 같이 쓰기는 쓰지 않는 패널을 잠시 뒤 herdr에 돌려주며, 포커스 따라는 여기에 더해 herdr에서 고른 패널을 Ovis에서도 보여 줍니다.",
       options: { separate: "따로", alongside: "같이 쓰기", follow: "포커스 따라" } },
@@ -185,6 +231,7 @@ export const words: SettingsWords = {
     reuseNote: "그 탭의 사이트가 이 Ovis 탭을 보고 이동시킬 수 있습니다.", commandsShort: "명령만", updatesShort: "진행 포함", inApp: "앱 안에서",
     sampleHead: "예시 답변", sampleText: "**굵게**, *기울임*, `인라인 코드`가 들어간 답변입니다.", sampleItem: "목록 항목", sampleOther: "다른 항목", sampleQuote: "인용한 메모",
     offHere: "이 기기에서 꺼짐", alertsOff: "알림 꺼짐", sent: "테스트 알림을 보냈습니다. 이 기기에 알림이 도착했는지 확인하세요.", sendFailed: "테스트 알림을 보내지 못했습니다. 다시 시도하세요.", missing: "이 기기의 푸시 구독이 없습니다. 알림을 다시 켜세요.",
+    gone: "이 기기의 알림 연결이 만료됐습니다.", onAgain: "알림 다시 켜기", onlyWatches: "이 기기는 보기만 할 수 있습니다.", sending: "보내는 중…",
     fileSizeHelp: "열어 본 파일의 글자 크기입니다(미리보기와 소스 모두). 여기서 정하기 전까지는 채팅 글자 크기를 따릅니다.",
     webLinksPhone: "웹 주소를 눌렀을 때 열리는 자리입니다. 개발 서버처럼 그 패널의 PC가 자기 localhost에서 제공하는 페이지만 앱 안에서 열리고, 다른 사이트는 항상 새 탭에서 열립니다.",
     telemetry: "익명 사용 집계 보내기",

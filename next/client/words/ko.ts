@@ -5,7 +5,7 @@ export const words: Words = {
   host: "호스트", ways: { address: "주소" }, updateOvis: "Ovis 업데이트", updatesOvis: "그 PC의 Ovis를 업데이트하는 중…",
   signIn: "먼저 이 PC에 로그인하세요.", openOvis: "Ovis 열기",
   workspaces: "워크스페이스", worktreesOf: (name) => `${name}의 워크트리`, agentsOf: (name) => `${name}의 에이전트`, agents: "에이전트", hideList: "워크스페이스 목록 숨기기", showList: "워크스페이스 목록 보이기", listWidth: "목록 너비. 끌어서 바꾸고, 두 번 누르면 처음대로", agentsHeight: "에이전트 칸 높이. 끌어서 바꾸고, 두 번 누르면 처음대로", nothingOpen: "이 PC에 열린 것이 없어요.",
-  nothingFound: "찾은 것이 없어요.", search: "찾기", searchOvis: "Ovis에서 찾기", settings: "설정", back: "뒤로", backWaiting: (n) => `뒤로, 다른 곳에서 ${n}개가 기다려요`,
+  nothingFound: "찾은 것이 없어요.", search: "찾기", searchOvis: "Ovis에서 찾기", clearSearch: "검색어 지우기", settings: "설정", back: "뒤로", backWaiting: (n) => `뒤로, 다른 곳에서 ${n}개가 기다려요`,
   question: "질문", done: "끝남", stopped: "오류로 멈춤", terminal: "터미널", chat: "채팅", notHandedOver: "전달 안 됨", unsent: "아직 안 보냄",
   onlyWatches: "이 기기는 보기만 할 수 있습니다.",
   justNow: "방금", ago: (time) => `${time} 전`,
@@ -44,5 +44,6 @@ export const words: Words = {
     unknown: "에이전트가 지금 무엇을 하는지 알 수 없어요. 닫으면 실행 중인 명령까지 함께 끝나요.", goes_on: "에이전트가 시작한 일이 아직 돌고 있거나, 나중에 이어서 하기로 되어 있어요. 닫으면 함께 끝나요.",
     not_found_again: "이 대화는 지난 대화에서 찾을 수 없어서, 닫으면 다시 이어 갈 수 없어요.",
   },
+  closesPinned: (pane) => pane ? "고정한 탭의 마지막 패널이에요. 탭도 함께 닫혀요." : "고정한 탭이에요.",
   closesWorkspace: (name) => `${name}의 마지막 탭이에요. 워크스페이스도 함께 닫히고 그 안의 것이 모두 끝나요.`,
 };
