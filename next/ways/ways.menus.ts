@@ -14,6 +14,17 @@ const asks = (page: Page): Locator => page.getByRole("alertdialog");
 /** What is pressed goes there. */
 const has = async (on: Locator): Promise<void> => { await see(on); await until(() => on.evaluate((on) => on.contains(document.activeElement))); };
 
+/** The Enter with which somebody ends the syllable they are writing there: to the field it is none. */
+async function endsSyllable(page: Page, field: Locator): Promise<void> {
+  if (page.context().browser()!.browserType().name() === "chromium") {
+    const keys = await page.context().newCDPSession(page);
+    await keys.send("Input.imeSetComposition", { text: "하", selectionStart: 1, selectionEnd: 1 });
+    await page.keyboard.press("Enter");
+  }
+  // Safari tells it by the number alone, once the syllable is written
+  for (const how of [{ isComposing: true }, { keyCode: 229 }]) equal(await field.evaluate((field, how) => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...how })), how), false);
+}
+
 /** The menus come after the first picture. */
 export const come = async (page: Page): Promise<void> => {
   await until(() => page.evaluate<boolean>("['list-menu', 'pane-menu', 'menu'].every((part) => performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes(`/${part}-`) && responseEnd > 0))"));
@@ -942,13 +953,7 @@ export const MENU_WAYS: Ways = {
       const name = page.locator("form.contents input");
       await see(name);
       await name.fill("");
-      if (page.context().browser()!.browserType().name() === "chromium") {
-        const keys = await page.context().newCDPSession(page);
-        await keys.send("Input.imeSetComposition", { text: "하", selectionStart: 1, selectionEnd: 1 });
-        await page.keyboard.press("Enter");
-      }
-      // Safari tells it by the number alone, once the syllable is written
-      for (const how of [{ isComposing: true }, { keyCode: 229 }]) equal(await name.evaluate((name, how) => name.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...how })), how), false, choice);
+      await endsSyllable(page, name);
       await Bun.sleep(200);
       equal(await name.count(), 1, choice);
       deepEqual([pc.layouts, pc.keeps], [[], []]);
@@ -959,6 +964,47 @@ export const MENU_WAYS: Ways = {
       pc.layouts.length = pc.keeps.length = 0;
     }
   } },
+
+  ...Object.fromEntries(Object.entries({
+    "a side question": { at: "/next/pane/pay", find: async (page: Page, pc: ScriptedPc) => {
+      const box = page.locator(".composer textarea");
+      pc.aside = { answer: "Three times." };
+      await box.fill("/btw how often?");
+      await box.press("Enter");
+      await see(page.getByText("Three times."));
+      return page.getByRole("textbox", { name: "Ask a follow-up…" });
+    } },
+    "a new file": { size: { width: 390, height: 844 }, at: `/next/pane/pay/file/${encodeURIComponent("/home/me/shop")}`, find: async (page: Page) => {
+      await page.getByRole("button", { name: "More" }).click();
+      await page.getByText("New file", { exact: true }).click();
+      return page.getByRole("textbox", { name: "New file" });
+    } },
+    "a device": { at: "/next/settings/environments", find: async (page: Page) => {
+      await page.getByRole("button", { name: "Rename Old phone" }).click();
+      return page.getByRole("textbox", { name: "Device name" });
+    } },
+    "a group of agents": { at: "/next/settings/experimental", find: async (page: Page) => {
+      await page.getByRole("switch", { name: "Named agent groups" }).click();
+      return page.getByRole("textbox", { name: "New group" });
+    } },
+    "a key of the bar": { at: "/next/settings/key-bar", find: async (page: Page) => {
+      await page.getByRole("button", { name: "New key", exact: true }).click();
+      return page.getByLabel("Text to type");
+    } },
+  }).map(([what, { at, find, ...how }]): [string, Ways[string]] => [`the Enter that ends a syllable sends no form with half of it: ${what}`, { ...PC, ...how, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.devices = [{ id: "0000000000000002", label: "Old phone", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: "2026-12-26T00:00:00Z", current: false }];
+    await open(at);
+    const field = await find(page, pc), isSent = (): Promise<boolean> => field.evaluateAll((all) => all.every((one) => (one as HTMLInputElement).value === ""));
+    await see(field);
+    await field.fill("한");
+    await endsSyllable(page, field);
+    await Bun.sleep(300);
+    equal(await isSent(), false);
+    await field.fill("한글");
+    await field.press("Enter");
+    await until(isSent);
+  } }])),
 
   "after a name is written in its place the keys go on at that row or tab, and where one typed before": { ...PC, async walk({ page, pc, open }) {
     pc.onChange = () => null;

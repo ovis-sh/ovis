@@ -115,6 +115,8 @@ function afterComposition(): void {
 
 /** Comes before the terminal and the message box: what is a key here is none there. */
 export function onKey(event: KeyboardEvent): void {
+  // the Enter that ends a syllable or picks a character sends no form with what is written by then
+  if (event.key === "Enter" && composes(event) && event.target instanceof HTMLInputElement) event.preventDefault();
   if (choosing.now) return;
   const key = keyIn(event), act = key && acts.get(key);
   // what somebody chose is not typed into a program either while there is nothing for it to do. Only the one that quotes goes on to it: without marked words it is the program's, as in today's screens
