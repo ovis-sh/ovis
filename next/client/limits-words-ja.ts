@@ -1,53 +1,21 @@
-import { type Account, isFreshSlow, serviceOf } from "./allowance.ts";
-import { since, t as all, until } from "./words.ts";
+import type { Words } from "./limits-words.ts";
 
-/** The words of the usage limits and of signing in again, fetched with it. */
-;
-
-const ja = {
-  usage: "サブスクリプション使用量", counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, spans: { session: "セッション", day: "日次", week: "週次", month: "月次", other: "その他の制限" },
+export const ja: Words = {
+  usage: "サブスクリプション使用量", counted: (percent, count) => count === "left" ? `残り ${percent}` : percent, spans: { session: "セッション", day: "日次", week: "週次", month: "月次", other: "その他の上限" },
   counts: { left: "残量", used: "使用量" }, readAgain: "更新", sortAccounts: "アカウントの並び順", sorts: { manual: "保存順", remaining: "残量が多い順", used: "使用量が多い順" }, readFrom: "使用量の取得元 PC",
-  allPcs: "すべての PC", noAccounts: "まだアカウントがありません。", resetsIn: (time: string) => `${time}後にリセット`, resetSince: "前回の読み取り後にリセット済み", modelLimits: "モデル別上限", noLimits: "上限の報告なし",
-  extraUse: "使用クレジット", credits: "クレジット", creditsLeft: (n: string) => `${n} クレジット`, available: "利用可能", unlimited: "無制限", spent: (sum: string) => `${sum} spent`,
-  readOn: (pc: string, when: string) => `${pc}、${when} で読む`, hubAccount: "ハブアカウント", againIn: (time: string) => `${time} 後にもう一度`, slowDownIn: (time: string) => `あまりにも頻繁に尋ねられます。 ${time} 後にもう一度読みます。`,
-  usageProblem: { signed_out: (name: string) => `サインインの有効期限が切れました。 ${name} を開いて更新します。`, locked: () => "このサインイン情報を保存したキーチェーンをサーバーが開けません。", failed: (name: string) => `${name} の使用状況を読み取ることができませんでした。`,
-    slow_down: () => "あまりにも頻繁に尋ねられます。すぐにまた読みます。", down: (name: string) => `${name} はビジーまたはダウンしています。後でもう一度試してください。`, timeout: (name: string) => `${name} は応答するまでに時間がかかりすぎました。`,
-    offline: (name: string) => `この PC は ${name} に接続できませんでした。`, unreadable: (name: string) => `${name} は Ovis が読めない回答を送信しました。`,
-    resting: () => "休憩中: 限界を使い果たした", hub_signed_out: () => "ハブに再度サインインします。", hub_refused: () => "ハブがキーを拒否しました。", hub_down: () => "ハブに到達できませんでした。", hub: () => "ハブがこのアカウントを読み取れませんでした。" },
-  parts: {} as Readonly<Record<string, string>>, spare: "制限リセット", spareLeft: (n: number) => `${n} left`, endsIn: (time: string) => `${time} 以内に期限切れになります`, signInOver: "サインインの有効期限が切れました。", signInAgain: "もう一度サインイン",
-  signInAgainTo: (name: string) => `${name} に再度サインインします`, signInTo: (name: string) => `${name} にサインインします`, signInStarts: "この PC でログインを開始しています…",
-  signInPage: (name: string) => `${name} のサインイン ページが表示されるのを待っています…`, openAndSignIn: "ログインページを開いてログインします。", openSignInPage: "ログインページを開く", enterCode: "そこにこのワンタイム コードを入力します。",
+  allPcs: "すべての PC", noAccounts: "まだアカウントがありません。", resetsIn: (time) => `${time}後にリセット`, resetSince: "前回の読み取り後にリセット済み", modelLimits: "モデル別上限", noLimits: "上限の報告なし",
+  extraUse: "使用クレジット", credits: "クレジット", creditsLeft: (n) => `${n} クレジット`, available: "利用可能", unlimited: "無制限", spent: (sum) => `${sum} 使用済み`,
+  readOn: (pc, when) => `${pc} で読み取り、${when}`, hubAccount: "ハブのアカウント", againIn: (time) => `${time}後に再開`, slowDownIn: (time) => `問い合わせが多すぎたため、${time}後に読み直します。`,
+  usageProblem: { signed_out: (name) => `サインインの有効期限が切れました。${name} を開いて更新してください。`, locked: () => "このサインイン情報を保存したキーチェーンをサーバーが開けません。", failed: (name) => `${name} の使用量を読み取れませんでした。`,
+    slow_down: () => "問い合わせが多すぎたため、しばらくして読み直します。", down: (name) => `${name} が混雑しているか停止しています。しばらくしてからもう一度お試しください。`, timeout: (name) => `${name} からの応答がタイムアウトしました。`,
+    offline: (name) => `この PC から ${name} に接続できませんでした。`, unreadable: (name) => `${name} から Ovis が読み取れない応答が返りました。`,
+    resting: () => "上限に達したため休止中", hub_signed_out: () => "ハブでもう一度サインインしてください。", hub_refused: () => "ハブがキーを拒否しました。", hub_down: () => "ハブに接続できませんでした。", hub: () => "ハブがこのアカウントを読み取れませんでした。" },
+  parts: { "Cursor models": "Cursor モデル", "Other models": "その他のモデル" }, spare: "上限のリセット", spareLeft: (n) => `残り ${n} 回`, endsIn: (time) => `${time}後に期限切れ`, signInOver: "サインインの有効期限が切れました。", signInAgain: "もう一度サインイン",
+  signInAgainTo: (name) => `${name} にもう一度サインイン`, signInTo: (name) => `${name} にサインイン`, signInStarts: "この PC でサインインを開始しています…",
+  signInPage: (name) => `${name} がサインインページを表示するのを待っています…`, openAndSignIn: "サインインページを開いてサインインしてください。", openSignInPage: "サインインページを開く", enterCode: "そのページにこのワンタイムコードを入力してください:",
   copyCode: "コードをコピー", waitsForPage: "ページでの承認を待っています…", pasteCode: "ページに表示されたコードを貼り付けてください", sendCode: "コードを送信", codeFailed: "コードを送信できませんでした",
-  codeAgain: "ログインがコードを再度求めました。もう一度貼り付けてください。", signInEnds: "ログインを完了しています…", signedIn: (account: string | null) => account ? `${account} としてサインインしました。` : "ログインしました。",
-  notSignedIn: "ログインせずに終了しました。もう一度試すか、ターミナルからログインしてください。", signInFailed: "アカウントのログインを開始できませんでした",
-  signInLost: "ログインの進行を追えません。「ターミナルを開く」を選んでそこで試してください。", signInSlow: "ログインに時間がかかっています。「ターミナルを開く」を選んでそこで試してください。",
-  onlyInTerminal: "このバージョンはターミナルでのみログインします。ターミナルを開いて完了してください。", inTerminal: "ターミナルを開く", finish: "完了",
-}
-;
-
-/** Every word this part says: its own, and those all of Ovis has. */
-export const t = { ...all, ...ja };
-
-const STALE_AGE_MS = 10 * 60_000;
-
-/** Hub-wide issues shown once at the top of the card and once in the strip, never repeated per account. */
-export const hubProblemsOf = (services: readonly [string, readonly Account[]][]): ("hub_refused" | "hub_down")[] =>
-  (["hub_refused", "hub_down"] as const).filter((kind) => services.some(([, accounts]) => accounts.some(({ problem }) => problem === kind)));
-
-/** The reading's age when a card is older than ten minutes and not already showing it. */
-export const ageOf = ({ read, off, pc, problem }: Account, now: number): string | null =>
-  read !== null && now - read >= STALE_AGE_MS && !(off && pc !== null) && problem !== "slow_down" ? since(read, now) : null;
-
-/** One status line for an account, shared by the card and the strip. `quiet`: soft colour, nothing red. */
-export function noteOf(account: Account, now: number): { text: string; quiet: boolean } | null {
-  const { problem, agent, read, until: at, renew } = account;
-  if (!problem || problem === "hub_down" || problem === "hub_refused") return null;
-  const wait = at && at > now ? until(at, now) : null;
-  if (problem === "resting") return { text: wait ? `${t.usageProblem.resting()} · ${t.againIn(wait)}` : t.usageProblem.resting(), quiet: true };
-  if (problem === "slow_down") {
-    if (isFreshSlow(account, now)) return { text: since(read!, now), quiet: true };
-    const text = wait ? t.slowDownIn(wait) : t.usageProblem.slow_down();
-    return { text: read !== null ? `${text.replace(/\.$/, "")} · ${since(read, now)}` : text, quiet: true };
-  }
-  return { text: renew && problem === "signed_out" ? t.signInOver : t.usageProblem[problem](serviceOf(agent)), quiet: problem === "locked" };
-}
+  codeAgain: "コードをもう一度求められました。再度貼り付けてください。", signInEnds: "サインインを完了しています…", signedIn: (account) => account ? `${account} でサインインしました。` : "サインインしました。",
+  notSignedIn: "サインインせずに終了しました。もう一度試すか、ターミナルからサインインしてください。", signInFailed: "アカウントのサインインを開始できませんでした",
+  signInLost: "サインインの進行を確認できません。「ターミナルを開く」を選んで、そこで試してください。", signInSlow: "サインインに時間がかかっています。「ターミナルを開く」を選んで、そこで試してください。",
+  onlyInTerminal: "このバージョンはターミナルでのみサインインできます。ターミナルを開いて完了してください。", inTerminal: "ターミナルを開く", finish: "完了",
+};

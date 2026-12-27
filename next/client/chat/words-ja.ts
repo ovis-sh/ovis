@@ -1,48 +1,35 @@
-import { t as all } from "../words.ts";
+import type { Words } from "./words.ts";
 
-/** The words of the chat and its composer, fetched with it. */
-;
-
-const ja = {
-  typeNumber: (range: string) => `${range} と入力して選択します…`, typeNumberOrWords: (range: string) => `${range} と入力するか、独自の応答を入力してください…`, typeNumbers: "選ぶ番号を入力 (例: 1 3)", typeAnswer: "返答を入力…",
-  answerAbove: "上のカードに答えてください", allowsNothing: "未送信: ここに入力した内容は何も許可されません。上のカードに答えてください。", asMessage: "メッセージとして送信",
-  chooseFirst: (range: string) => `Choose one of the options above: type ${range}.`, seeTerminal: "ターミナルを見る", findInChat: "会話を検索", empty: "まだ何も言われていません。", begins: (agent: string, folder: string) => `What should ${agent} do in ${folder}?`, older: "以前のメッセージを表示する", between: "その間のメッセージは省略されます。もっと見る",
-  chatFailed: "会話は読み取れませんでした。", fromScreen: "この会話の記録は見つかりませんでした。これは端末のテキストです。", newBelow: "以下の新規", toMine: "上記の私のメッセージへ", toMyLast: "最後のメッセージへ", isLate: "チャットは遅れています", workingNow: "作業中…", compactsNow: "会話をコンパクトにしています…", noPc: "PCにアクセスできません。再接続中…",
-  did: { edit: "編集", write: "書き込み", read: "読み取り", search: "Searched", command: "実行", plan: "計画を更新しました", ask: "あなたに尋ねました", helper: "ヘルパーさんに手渡された" }, does: { edit: "Editing", write: "Writing", read: "Reading", search: "Searching", command: "実行中", plan: "計画を更新する", ask: "あなたに尋ねます", helper: "ヘルパーが働いています" }, /** Of a step that waits for a yes. */ waits: { edit: "編集", write: "Write", read: "読み取り", search: "検索", command: "Command", plan: "計画", ask: "質問", helper: "ヘルパー" },
-  files: (edited: number, read: number) => { const n = edited || read; return `${n} ${n === 1 ? "file" : "ファイル"} ${edited ? "edited" : "read"}${edited && read ? `, ${read} read` : ""}`; }, searches: (n: number) => n === 1 ? "1 search" : `${n} 件の検索`, lookups: (n: number) => n === 1 ? "1 web lookup" : `${n} 個の Web ルックアップ`,
-  commands: (n: number) => n === 1 ? "1 command" : `${n} コマンド`, helpers: (n: number) => n === 1 ? "1 helper" : `${n} 個のヘルパー`, times: (name: string, n: number) => `${name} ×${n}`, tools: (n: number, beside: boolean) => beside ? `${n} 個のその他のツール` : `${n} tools`, inAll: (time: string, alone: boolean) => alone ? `合計 ${time}` : `(合計 ${time})`, worked: "作業完了", workedFor: (time: string) => `${time}働きました`, thought: "Thought", filesChanged: (n: number) => n === 1 ? "1 file changed" : `${n} 個のファイルが変更されました`, failedTool: "失敗",
-  nothingMore: "それ以上は何もありません。", fromSession: (name?: string) => name ? `Message from another session: ${name}` : "別のセッションからのメッセージ", taskEnded: "バックグラウンドタスクが終了しました",
-  noReport: "タスクは結果を返しませんでした.", endedAs: { failed: "失敗", cancelled: "キャンセル" }, newerEntry: "このバージョンの Ovis では、このエントリを表示できません。ターミナルを参照してください。", stoppedHere: "停止", cutHere: "答えはここで途切れました。プログラムが終了したか、PC のディスクがいっぱいです。", compacted: "会話を圧縮しました", showSummary: "概要を表示", hideSummary: "概要を隠す",
-  requestFailed: "リクエストに失敗しました", triedAgain: (n: number) => n === 1 ? "A request failed, then it was tried again" : `${n} 個のリクエストが失敗し、再度試行されました`, chartOpens: "ファイルを開く", limit: "使用制限に達しました", messageTo: (name: string) => `メッセージ ${name}…`, removeFile: (name: string) => `${name} を削除します`, image: (n: number) => `Image ${n}`, goesOnceRead: "ファイルが読み取られると実行されます", unread: (files: string) => `Left out, as it could not be read: ${files}`, tooLarge: (files: string) => `Too large to attach: ${files}. A file can have 32 MB.`, asText: "テキストとして貼り付け",
-  cutOff: (n: number) => `${n.toLocaleString()} characters of the paste did not fit: a message holds 20,000.`, closeList: "リストを閉じる", commandList: "コマンド", fileList: "ファイル", noCommand: "一致するコマンドがありません。入力を続けるか、語を変えてください。", signsLeft: (n: number) => `残り ${n} 文字`, noneLeft: (most: number) => `${most.toLocaleString()}-character limit`,
-  tooMuch: (most: number) => `This does not fit: a message has ${most.toLocaleString()} characters at most.`, stop: "停止", stopping: "停止しています…", stopUnclear: "まだ機能している可能性があります。ターミナルを見てください。", notStopped: "停止していません: PC にアクセスできません。",
-  sent: "送信済み", sending: "送信中…", waitsForOne: "その前の人を待ちます", waitsTurn: (n: number) => n === 1 ? "Waits its turn" : `${n} 個のメッセージが順番を待っています`, notRead: (agent: string, n: number) => n === 1 ? `${agent} はまだこれを読んでいません` : `${agent} は ${n} 個のメッセージをまだ読んでいません`, clearAndSend: "消して送信", opensThere: "それはターミナル内で続きます。", answersThere: "その答えはターミナルにあります。",
+export const ja: Words = {
+  typeNumber: (range) => `${range} を入力して選択…`, typeNumberOrWords: (range) => `${range} または返答を入力…`, typeNumbers: "選ぶ番号を入力（例: 1 3）", typeAnswer: "返答を入力…",
+  answerAbove: "上のカードで回答してください", allowsNothing: "送信していません。ここに入力しても何も許可されません。上のカードで回答してください。", asMessage: "メッセージとして送信",
+  chooseFirst: (range) => `上の選択肢から選び、${range} を入力してください。`, seeTerminal: "ターミナルを見る", findInChat: "会話を検索", empty: "まだ会話はありません。", begins: (agent, folder) => `${folder} で ${agent} に何を頼みますか？`, older: "以前のメッセージを表示", between: "間のメッセージを省略しています。続きを表示",
+  chatFailed: "会話を読み込めませんでした。", fromScreen: "この会話の記録が見つからないため、ターミナルの文字を表示しています。", newBelow: "新しいメッセージ", toMine: "上の自分のメッセージへ", toMyLast: "自分の最後のメッセージへ", isLate: "チャットの表示が遅れています", workingNow: "作業中…", compactsNow: "会話を圧縮中…", noPc: "PC に接続できません。再接続中…",
+  did: { edit: "編集", write: "書き込み", read: "読み取り", search: "検索", command: "実行", plan: "計画を更新", ask: "質問しました", helper: "ヘルパーに依頼" }, does: { edit: "編集中", write: "書き込み中", read: "読み取り中", search: "検索中", command: "実行中", plan: "計画を更新中", ask: "質問中", helper: "ヘルパーが作業中" }, waits: { edit: "編集", write: "書き込み", read: "読み取り", search: "検索", command: "コマンド", plan: "計画", ask: "質問", helper: "ヘルパー" },
+  files: (edited, read) => edited ? `${edited} ファイルを編集${read ? `、${read} ファイルを読み取り` : ""}` : `${read} ファイルを読み取り`, searches: (n) => `検索 ${n} 回`, lookups: (n) => `ウェブ参照 ${n} 回`,
+  commands: (n) => `コマンド ${n} 件`, helpers: (n) => `ヘルパー ${n} 件`, times: (name, n) => `${name} ×${n}`, tools: (n, beside) => `${beside ? "ほかの" : ""}ツール ${n} 件`, inAll: (time, alone) => alone ? `合計 ${time}` : `（合計 ${time}）`, worked: "作業完了", workedFor: (time) => `${time} 作業`, thought: "思考", filesChanged: (n) => `${n} ファイルを変更`, failedTool: "失敗",
+  nothingMore: "これ以上はありません。", fromSession: (name) => name ? `別のセッションからのメッセージ: ${name}` : "別のセッションからのメッセージ", taskEnded: "バックグラウンドタスクが終了しました",
+  noReport: "タスクは結果を報告しませんでした。", endedAs: { failed: "失敗", cancelled: "キャンセル" }, newerEntry: "このバージョンの Ovis では表示できない項目です。ターミナルを確認してください。", stoppedHere: "停止しました", cutHere: "回答がここで途切れています。プログラムが終了したか、PC のディスクがいっぱいです。", compacted: "会話を圧縮しました", showSummary: "要約を表示", hideSummary: "要約を閉じる",
+  requestFailed: "リクエスト失敗", triedAgain: (n) => `リクエストが ${n} 回失敗し、再試行しました`, chartOpens: "ファイルを開く", limit: "使用上限に達しました", messageTo: (name) => `${name} へのメッセージ…`, removeFile: (name) => `${name} を外す`, image: (n) => `画像 ${n}`, goesOnceRead: "ファイルを読み込みしだい送信します", unread: (files) => `読み込めなかったため外しました: ${files}`, tooLarge: (files) => `大きすぎて添付できません: ${files}。1 ファイル 32 MB までです。`, asText: "テキストとして貼り付け",
+  cutOff: (n) => `貼り付けた内容のうち ${n.toLocaleString()} 文字が入りませんでした。メッセージは 20,000 文字までです。`, closeList: "一覧を閉じる", commandList: "コマンド", fileList: "ファイル", noCommand: "一致するコマンドがありません。入力を続けるか、語を変えてください。", signsLeft: (n) => `残り ${n} 文字`, noneLeft: (most) => `${most.toLocaleString()} 文字の上限`,
+  tooMuch: (most) => `入りきりません。メッセージは ${most.toLocaleString()} 文字までです。`, stop: "停止", stopping: "停止中…", stopUnclear: "まだ作業中の可能性があります。ターミナルを確認してください。", notStopped: "停止できませんでした。PC に接続できません。",
+  sent: "送信済み", sending: "送信中…", waitsForOne: "前のメッセージを待っています", waitsTurn: (n) => n === 1 ? "順番待ち" : `${n} 件のメッセージが順番待ち`, notRead: (agent, n) => n === 1 ? `${agent} はまだ読んでいません` : `${agent} はまだ ${n} 件のメッセージを読んでいません`, clearAndSend: "消して送信", opensThere: "続きはターミナルです。", answersThere: "回答はターミナルにあります。",
   why: {
-    question: "未送信: 質問は回答を待っています。", draft: "未送信: 誰かの言葉が端末の入力ラインに表示されます。", no_input: "未送信: 端末には別のビューが表示されます。",
-    no_agent: "未送信: ここではエージェントは実行されません。", conversation: "未送信: 端末は別の会話に進みました。", working: "未完了: エージェントは機能します。休んだときにもう一度試してください。", failed: "送信されませんでした。",
-    not_installed: "未送信: コリーは、この PC にないクロード コードで動作します。インストールしてから再度送信してください。", signed_out: "未送信: この PC では誰もクロード コードにサインインしていません。そこの端末で「claude auth login」を実行し、これを再度送信します。",
-    linked: "未送信: Collie が最初に読み取るファイル (ovis-collie フォルダー内の MEMORY.md ) は、リンクまたは他の人のファイルです。通常のファイルを元の場所に置き、再度送信してください。",
+    question: "送信していません。回答を待っている質問があります。", draft: "送信していません。ターミナルの入力欄に書きかけの文字があります。", no_input: "送信していません。ターミナルに別の画面が出ています。",
+    no_agent: "送信していません。ここではエージェントが動いていません。", conversation: "送信していません。ターミナルは別の会話に移りました。", working: "実行していません。エージェントが作業中です。手が空いてからもう一度お試しください。", failed: "送信できませんでした。",
+    not_installed: "送信していません。コリーが使う Claude Code がこの PC にありません。インストールしてから、もう一度送信してください。", signed_out: "送信していません。この PC の Claude Code にサインインしていません。ターミナルで「claude auth login」を実行してから、もう一度送信してください。",
+    linked: "送信していません。ovis-collie フォルダーの MEMORY.md など、コリーが最初に読むファイルが、リンクかほかのユーザーのものです。通常のファイルに置き換えてから、もう一度送信してください。",
   },
-  asksCollie: "コリーはあなたのために何ができるでしょうか？", collieMay: "コリーは何も尋ねずに本を読み、何よりもまずあなたに尋ねます。コリーに覚えておいてほしいとお願いしたことは、新しい会話 (/clear) で知られています。", stopUnheard: "コリーはまだ働いているかもしれないので、まだこのことを聞いていません。",
-  modelAndEffort: "モデルと推論", changeModel: "モデルを変更", chooseModel: "モデルを選択", effort: (level: string) => `Reasoning effort: ${level}`,
-  changing: { model: "モデルを変更中…", effort: "推論レベルを変更中…" }, model: "モデル", reasoning: "推論", searchModels: "モデルを検索", clearSearch: "モデル検索を消去", allModels: "すべてのモデル",
-  favorites: "お気に入り", filterModels: "モデルの絞り込み", noFavorites: "モデルの横の星を押すと、ここに表示されます。", star: (name: string) => `${name} をお気に入りに追加`, unstar: (name: string) => `${name} をお気に入りから削除`,
-  showLess: "折りたたむ", allLines: (n: number) => `すべての ${n} 行を表示`, wholeMessage: "メッセージ全体を表示", failedOnes: (n: number) => `${n} が失敗しました`, messagesGot: (n: number) => n === 1 ? "1 message received" : `${n} 個のメッセージを受信しました`, tasksEnded: (n: number) => n === 1 ? "1 background task ended" : `${n} 個のバックグラウンド タスクが終了しました`,
-  thinking: "考えています", told: { note: "メモ", tip: "ヒント", important: "重要", warning: "警告", caution: "注意" }, usual: "デフォルト",
-  keepsModel: (agent: string) => `${agent} は、選択した内容を新しいセッションのデフォルトとして保持することもできます。`, readingModels: "モデルを読んでいます…", modelsUnread: "エージェントのモデルを読み取れませんでした。",
-  changeUnclear: "エージェントは変更を確認していません。端子を確認してください。",
+  asksCollie: "コリーに何を頼みますか？", collieMay: "コリーは読むことは自分で行い、それ以外は先に確認します。覚えておくよう頼んだことは、新しい会話（/clear）でも覚えています。", stopUnheard: "コリーはまだ作業中かもしれません。停止の指示はまだ届いていません。",
+  modelAndEffort: "モデルと推論", changeModel: "モデルを変更", chooseModel: "モデルを選択", effort: (level) => `推論レベル: ${level}`,
+  changing: { model: "モデルを変更中…", effort: "推論レベルを変更中…" }, model: "モデル", reasoning: "推論", searchModels: "モデルを検索", clearSearch: "モデル検索をクリア", allModels: "すべてのモデル",
+  favorites: "お気に入り", filterModels: "モデルの絞り込み", noFavorites: "モデルの横の星を押すと、ここに表示されます。", star: (name) => `${name} をお気に入りに追加`, unstar: (name) => `${name} をお気に入りから削除`,
+  showLess: "折りたたむ", allLines: (n) => `${n} 行すべて表示`, wholeMessage: "メッセージ全体を表示", failedOnes: (n) => `失敗 ${n} 件`, messagesGot: (n) => `メッセージ ${n} 件を受信`, tasksEnded: (n) => `バックグラウンドタスク ${n} 件が終了`,
+  thinking: "思考", told: { note: "メモ", tip: "ヒント", important: "重要", warning: "警告", caution: "注意" }, usual: "既定",
+  keepsModel: (agent) => `${agent} は、選んだ値を新しいセッションの既定としても保存することがあります。`, readingModels: "モデルを読み込み中…", modelsUnread: "エージェントのモデル一覧を読み取れませんでした。",
+  changeUnclear: "変更されたか確認できません。ターミナルを確認してください。",
   notChanged: {
-    question: "変更はありません: 質問は答えを待ちます。", draft: "変更なし: 誰かの言葉が端末の入力行に表示されます。", no_input: "変更なし: ターミナルには別のビューが表示されます。",
-    no_agent: "変更なし: ここではエージェントは実行されません。", conversation: "変更なし: 端末は別の会話を続けました。", working: "変更なし: エージェントは機能します。休んだときにもう一度試してください。", failed: "変更されていません。",
+    question: "変更していません。回答を待っている質問があります。", draft: "変更していません。ターミナルの入力欄に書きかけの文字があります。", no_input: "変更していません。ターミナルに別の画面が出ています。",
+    no_agent: "変更していません。ここではエージェントが動いていません。", conversation: "変更していません。ターミナルは別の会話に移りました。", working: "変更していません。エージェントが作業中です。手が空いてからもう一度お試しください。", failed: "変更できませんでした。",
   },
-}
-;
-
-/** Every word this part says: its own, and those all of Ovis has. */
-export const t = { ...all, ...ja };
-
-/** How long something took, with its seconds, or its minutes where it took hours: `2m 36s`, `1h 10m`. */
-export function spent(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000)), minutes = Math.floor(seconds / 60), hours = Math.floor(minutes / 60);
-  return [hours && t.hours(hours), minutes % 60 && t.minutes(minutes % 60), !hours && (seconds % 60 || !minutes) && t.seconds(seconds % 60)].filter((part) => typeof part === "string").join(" ");
-}
+};

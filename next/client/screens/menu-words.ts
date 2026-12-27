@@ -1,4 +1,6 @@
 import { language } from "../words.ts";
+import { ja } from "./menu-words-ja.ts";
+import { zh } from "./menu-words-zh.ts";
 
 /** The words of the menus of a right click, which come after the first picture. Those today's Ovis has are the same here. */
 const en = {
@@ -14,35 +16,7 @@ const en = {
   hasChanges: "It has changed or new files that are in no commit. They are lost if you delete it anyway.", maybeDeleted: "The PC did not answer. It may have been deleted all the same: look at the list first.",
   closesAll: (n: number) => `${n === 1 ? "The terminal in it ends" : `All ${n} terminals in it end`}, with the agents and programs that run there. Files and conversations stay.`, closing: "Closing…", maybeClosed: "No answer from the PC. It may be closed already.",
 };
-type Words = typeof en;
-
-const ja = {
-  pinWorkspace: "ワークスペースを固定", unpinWorkspace: "ワークスペースの固定を解除", pinAgent: "エージェントを固定", unpinAgent: "エージェントの固定を解除", moveToGroup: (group: string) => `${group} に移動`, leaveGroup: (group: string) => `${group} から削除`, mute: "通知をミュート", unmute: "通知のミュートを解除", newWorkspace: "新しいワークスペース", sortWorkspaces: "ワークスペースを名前順に並べ替え", rename: "名前を変更…", renamePc: "PCの名前を変更する", pcName: "PC 名", connect: "接続", disconnect: "切断", hidePc: "このデバイスで非表示",
-  on: "オン", cut: "切断済み", byAddress: "アドレス経由", byRelay: "リレー経由", direct: "直接接続", runtime: (name: string) => `Runtime: ${name}`,
-  removePc: "PC を削除", removeWhat: (pc: string) => `Remove PC ${pc}?`, removes: "この PC からだけ削除します。アクセスも止めるには、その PC の 設定 → PCとデバイス で取り消してください。", renameWorkspace: "ワークスペース名を変更", workspaceName: "ワークスペース名", fold: "折りたたむ", unfold: "展開",
-  closeGroup: "グループを閉じる", withWorktrees: (n: number) => `${n === 1 ? "The workspace of 1 worktree closes" : `${n} ワークツリーのワークスペースが閉じられます`} with it; the checkouts stay.`,
-  closePanes: (n: number) => `タブを閉じる (${n} ペイン)`, moveLeft: "タブを左に移動", moveRight: "タブを右に移動", moveOut: "ワークスペースへ移動…", moveTo: (tab: string) => `${tab} を次の場所に移動します`, swap: "フォーカス中のペインと入れ替え", bring: "ここにペインを移動…", bringTo: (pane: string) => `ペインを ${pane} の右に移動します`, pinTab: "タブを固定", unpinTab: "タブの固定を解除", closeOthers: "ほかのタブを閉じる", closeRight: "右側のタブを閉じる",
-  closeTabs: (n: number) => n === 1 ? "Close 1 tab?" : `Close ${n} tabs?`, closesTabs: (agents: number) => agents > 0 ? `${agents} of them ${agents === 1 ? "has" : "have"} an agent. Every agent and every command still running in them ends.` : "それらの中でまだ実行中のすべてのコマンドは終了します。", closeThem: (n: number) => n === 1 ? "Close tab" : `${n} 個のタブを閉じます`,
-  tabName: "タブ名", paneName: "ペイン名", clearName: "ペイン名をクリア", save: "保存", openLink: "リンクを開く", copyLink: "リンクをコピー",
-  newWorktree: "新しいワークツリー", openWorktree: "ワークツリーを開く…", deleteWorktree: "ワークツリーのチェックアウトを削除…", deleteWhat: (name: string) => `Delete the checkout of ${name}?`,
-  deletes: (folder: string) => `${folder} のフォルダーが削除され、ワー​​クスペースが閉じます。支店はそのままです。`, delete: "削除", deleting: "Deleting…", deleteAnyway: "それでも削除",
-  hasChanges: "変更されたファイル、またはコミットされていない新しいファイルがあります。いずれにしても削除すると、それらは失われます。", maybeDeleted: "PCは応答しませんでした。削除されている可能性もありますので、まずリストを見てください。",
-  closesAll: (n: number) => `${n === 1 ? "The terminal in it ends" : `その中のすべての ${n} 端子が終了します`}, with the agents and programs that run there. Files and conversations stay.`, closing: "Closing…", maybeClosed: "PCから応答がありません。もう閉店しているかもしれません。",
-};
-
-const zh = {
-  pinWorkspace: "固定工作区", unpinWorkspace: "取消固定工作区", pinAgent: "固定 Agent", unpinAgent: "取消固定 Agent", moveToGroup: (group: string) => `移至${group}`, leaveGroup: (group: string) => `从 ${group} 中删除`, mute: "静音提醒", unmute: "取消静音提醒", newWorkspace: "新建工作区", sortWorkspaces: "按名称排序工作区", rename: "重命名…", renamePc: "重命名电脑", pcName: "PC 名称", connect: "连接", disconnect: "断开连接", hidePc: "在此设备上隐藏",
-  on: "已开启", cut: "已断开", byAddress: "通过地址", byRelay: "通过中继", direct: "直接连接", runtime: (name: string) => `Runtime: ${name}`,
-  removePc: "移除 PC", removeWhat: (pc: string) => `Remove PC ${pc}?`, removes: "仅从这台 PC 移除。要同时取消它的访问权限，请在那台 PC 的 设置 → 电脑和设备 中撤销。", renameWorkspace: "重命名工作区", workspaceName: "工作区名称", fold: "折叠", unfold: "展开",
-  closeGroup: "关闭分组", withWorktrees: (n: number) => `${n === 1 ? "The workspace of 1 worktree closes" : `${n} 个工作树的工作区关闭`} with it; the checkouts stay.`,
-  closePanes: (n: number) => `关闭选项卡（${n} 个窗格）`, moveLeft: "向左移动标签页", moveRight: "向右移动标签页", moveOut: "移动到工作区…", moveTo: (tab: string) => `将 ${tab} 移至`, swap: "与当前面板交换位置", bring: "将面板移到此处…", bringTo: (pane: string) => `在 ${pane} 右侧添加一个窗格`, pinTab: "固定标签页", unpinTab: "取消固定标签页", closeOthers: "关闭其他标签页", closeRight: "关闭右侧标签页",
-  closeTabs: (n: number) => n === 1 ? "Close 1 tab?" : `Close ${n} tabs?`, closesTabs: (agents: number) => agents > 0 ? `${agents} of them ${agents === 1 ? "has" : "have"} an agent. Every agent and every command still running in them ends.` : "仍在其中运行的每个命令都会结束。", closeThem: (n: number) => n === 1 ? "Close tab" : `关闭 ${n} 个标签`,
-  tabName: "标签页名称", paneName: "窗格名称", clearName: "清除面板名称", save: "保存", openLink: "打开链接", copyLink: "复制链接",
-  newWorktree: "新建工作树", openWorktree: "打开工作树…", deleteWorktree: "删除工作树检出…", deleteWhat: (name: string) => `Delete the checkout of ${name}?`,
-  deletes: (folder: string) => `${folder} 处的文件夹被删除并且工作区关闭。分支留下来。`, delete: "删除", deleting: "Deleting…", deleteAnyway: "仍然删除",
-  hasChanges: "它已更改或未提交的新文件。如果您无论如何删除它们，它们就会丢失。", maybeDeleted: "电脑没有回答。它可能仍然被删除：首先查看列表。",
-  closesAll: (n: number) => `${n === 1 ? "The terminal in it ends" : `所有${n}个终端都结束`}, with the agents and programs that run there. Files and conversations stay.`, closing: "Closing…", maybeClosed: "PC 端没有应答。它可能已经关闭了。",
-};
+export type Words = typeof en;
 
 const ko: Words = {
   pinWorkspace: "워크스페이스 고정", unpinWorkspace: "워크스페이스 고정 해제", pinAgent: "에이전트 고정", unpinAgent: "에이전트 고정 해제", moveToGroup: (group) => `${group}(으)로 옮기기`, leaveGroup: (group) => `${group}에서 빼기`, mute: "알림 끄기", unmute: "알림 켜기", newWorkspace: "새 워크스페이스", sortWorkspaces: "워크스페이스 이름순 정렬", rename: "이름 바꾸기…", renamePc: "PC 이름 바꾸기", pcName: "PC 이름", connect: "연결", disconnect: "연결 끊기", hidePc: "이 기기에서 숨기기",

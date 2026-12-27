@@ -19,14 +19,14 @@ const WORDS = {
     left: (n: number, why: string) => `Not restored: ${n}. ${why}`, unsure: "Its start did not answer. Look at the terminal before trying again.",
   },
   ja: {
-    stopped: (n: number) => `再起動によりエージェントセッション ${n} 件が停止しました。`, all: "すべて復元", choose: "選択して復元…", later: "後で", restore: "復元", restoring: "復元中…", list: "停止したエージェントセッション", earlier: "以前のセッション…",
-    in: (agent: string, folder: string) => `${folder} の ${agent}`, about: (when: string) => `最終確認 ${when} · 新しく開始`, here: (agent: string, when: string) => `${agent} は再起動までここで動作していました（最終確認 ${when}）。復元すると新しく開始します。`,
-    left: (n: number, why: string) => `復元できませんでした: ${n} 件。${why}`, unsure: "開始の応答がありません。もう一度試す前にターミナルを確認してください。",
+    stopped: (n: number) => `再起動により、エージェントのセッション ${n} 件が停止しました。`, all: "すべて復元", choose: "選んで復元…", later: "後で", restore: "復元", restoring: "復元中…", list: "停止したエージェントのセッション", earlier: "以前のセッション…",
+    in: (agent: string, folder: string) => `${folder} の ${agent}`, about: (when: string) => `最終確認 ${when} · 新しく開始`, here: (agent: string, when: string) => `${agent} は再起動までここで動いていました（最終確認 ${when}）。復元すると新しく開始します。`,
+    left: (n: number, why: string) => `復元できませんでした: ${n} 件。${why}`, unsure: "開始の応答がありませんでした。もう一度試す前にターミナルを確認してください。",
   },
   zh: {
-    stopped: (n: number) => `重启停止了 ${n} 个 Agent 会话。`, all: "全部恢复", choose: "选择恢复…", later: "暂时不要", restore: "恢复", restoring: "正在恢复…", list: "已停止的 Agent 会话", earlier: "之前的会话…",
-    in: (agent: string, folder: string) => `${folder} 中的 ${agent}`, about: (when: string) => `上次查看 ${when} · 新建`, here: (agent: string, when: string) => `${agent} 在重启前一直运行在这里（上次查看 ${when}）。恢复会重新启动它。`,
-    left: (n: number, why: string) => `无法恢复: ${n} 个。${why}`, unsure: "启动没有响应。再次尝试前请查看终端。",
+    stopped: (n: number) => `重启停止了 ${n} 个 Agent 会话。`, all: "全部恢复", choose: "选择恢复…", later: "稍后", restore: "恢复", restoring: "正在恢复…", list: "已停止的 Agent 会话", earlier: "之前的会话…",
+    in: (agent: string, folder: string) => `${folder} 中的 ${agent}`, about: (when: string) => `最后看到 ${when} · 将重新开始`, here: (agent: string, when: string) => `${agent} 在重启前一直在这里运行（最后看到 ${when}）。恢复后会重新开始。`,
+    left: (n: number, why: string) => `未能恢复：${n} 个。${why}`, unsure: "启动没有响应。重试前请先查看终端。",
   },
   ko: {
     stopped: (n: number) => `재시작으로 에이전트 세션 ${n}개가 멈췄어요.`, all: "모두 복원", choose: "골라서 복원…", later: "나중에", restore: "복원", restoring: "복원하는 중…", list: "멈춘 에이전트 세션", earlier: "이전 세션…",

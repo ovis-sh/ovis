@@ -1,18 +1,11 @@
-import { t as all } from "./words.ts";
+import type { Words } from "./card-words.ts";
 
-/** The words of a question's card and of the note on top, fetched with them. */
-;
-
-
-const ja = {
-  recommended: "おすすめ", planReady: "コーディングを始めますか？", mendPlan: "変更内容を入力", grants: { once: "今回のみ", always: "常に許可", deny: "拒否" }, orOwnWords: "または回答を入力", inPlaceOf: (words: string) => `「${words}」の代わりに`,
-  wholeQuestion: "質問全体", answerInTerminal: "Ovis はこのダイアログを読み取ることができません。ターミナルで答えてください。", unreadable: "Ovis はこのダイアログを読み取ることができません。", ownWords: "自分の言葉で言いましょう", submit: "回答を送信", sendsAll: "これらの回答を送信しますか?", endsAt: (time: string) => `応答がない場合、${time} で拒否されます。`, notBack: "先ほどの質問は来ませんでした。ターミナルを見てください。",
-  waitsForConnection: "接続がありません。 15分以内になくなり次第終了します。", answerUnclear: "入力されましたが、それが取得されたことを示すものは何もありません。ターミナルを見てください。",
-  answerExpired: "15 分間接続がなかったため、この回答は削除されました。質問がまだある場合は、もう一度答えてください。", answerRefused: "答えられませんでした。何も入力されていませんでした。",
-  messageWaits: "接続がありません。あるとすぐに出ます。", messageWaitsBriefly: "接続がありません。あるとすぐに出ます。 10 分後に試行を停止します。", messageExpired: "10 分間接続がなかったため、このメッセージは送信されませんでした。", messageHeld: "未送信 — 完了する前のメッセージ。", messageExpiredUnsure: "10分経っても返事なし。もう届いているかもしれません。ターミナルを見てください。", messageUnsure: "PCから応答がありません。もう届いているかもしれません。もう一度尋ねます。", messageUnclear: "入力されましたが、それが取得されたことを示すものは何もありません。ターミナルを見てください。", messageMissing: "会話に記録されていません。エージェントがエラーを出した場合はターミナルにあります。",
-  mayI: { Bash: "このコマンドを実行しますか?", Read: "このファイルを読みますか?", Edit: "このファイルを変更しますか?", Write: "このファイルを書き込みますか?", NotebookEdit: "このノートを変更しますか?", WebFetch: "この Web ページを読みますか?", WebSearch: "これをウェブで検索しますか?" } as Readonly<Record<string, string>>, mayUse: (tool: string) => `Use ${tool}?`, unheard: "コリーがそれを聞いたかどうかはまだ誰も知りません。", unwritten: "会話には含まれていません。コリーはその前に終わったのかもしれません。",
-  news: "他のペインからのニュース", yes: "はい", no: "いいえ", view: "表示", others: (n: number) => `${n} more`,
-}
-;
-
-export const t = { ...all, ...ja };
+export const ja: Words = {
+  recommended: "推奨", planReady: "コーディングを始めますか？", mendPlan: "直してほしい点を書く", grants: { once: "今回のみ", always: "今後も許可", deny: "拒否" }, orOwnWords: "または回答を直接入力", inPlaceOf: (words) => `「${words}」の代わりに`,
+  wholeQuestion: "質問の全文", answerInTerminal: "Ovis が読み取れない質問です。ターミナルで回答してください。", unreadable: "Ovis が読み取れない質問です。", ownWords: "自分の言葉で回答", submit: "回答を送信", sendsAll: "これらの回答を送信しますか？", endsAt: (time) => `回答がなければ、${time} に自動で拒否されます。`, notBack: "前の質問に戻れませんでした。ターミナルを確認してください。",
+  waitsForConnection: "接続がありません。15 分以内につながれば送信します。", answerUnclear: "入力しましたが、受け付けられたか確認できません。ターミナルを確認してください。",
+  answerExpired: "15 分間接続がなかったため、この回答は破棄しました。質問がまだ残っていれば、もう一度回答してください。", answerRefused: "回答できませんでした。何も入力していません。",
+  messageWaits: "接続がありません。つながりしだい送信します。", messageWaitsBriefly: "接続がありません。つながりしだい送信します。10 分たつと送信をやめます。", messageExpired: "10 分間接続がなかったため、このメッセージは送信しませんでした。", messageHeld: "前のメッセージが終わらなかったため、送信していません。", messageExpiredUnsure: "10 分間応答がありません。すでに届いている可能性があります。ターミナルを確認してください。", messageUnsure: "PC から応答がありません。すでに届いている可能性があります。もう一度確認しています。", messageUnclear: "入力しましたが、受け付けられたか確認できません。ターミナルを確認してください。", messageMissing: "会話に記録されていません。エージェントがエラーを出した場合はターミナルにあります。",
+  mayI: { Bash: "このコマンドを実行しますか？", Read: "このファイルを読みますか？", Edit: "このファイルを変更しますか？", Write: "このファイルを書き込みますか？", NotebookEdit: "このノートブックを変更しますか？", WebFetch: "このウェブページを読みますか？", WebSearch: "これをウェブで検索しますか？" }, mayUse: (tool) => `${tool} を使いますか？`, unheard: "コリーに届いたかどうか、まだ分かりません。", unwritten: "会話に記録されていません。コリーがその前に終了した可能性があります。",
+  news: "ほかのペインからのお知らせ", yes: "はい", no: "いいえ", view: "表示", others: (n) => `ほか ${n} 件`,
+};

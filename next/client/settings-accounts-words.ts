@@ -1,4 +1,6 @@
 import { language } from "./words.ts";
+import { ja } from "./settings-accounts-words-ja.ts";
+import { zh } from "./settings-accounts-words-zh.ts";
 
 /** What only the accounts and their hub say in the settings, in today's words. */
 const EN = {
@@ -13,31 +15,9 @@ const EN = {
   hubRemove: "Remove hub", hubRemoveTitle: "Remove hub?", hubRemoveBody: (url: string) => `The accounts of ${url} disappear from this list. The hub itself is not changed.`,
 };
 
-const JA = {
-  accounts: "アカウント", signedIn: "ログイン済み", expired: "期限切れ", failed: "失敗", ofHub: "ハブ", loading: "読み込み中…", unlisted: "この PC のアカウントを読み取ることができませんでした。", tryAgain: "もう一度試す", changed: "途中で変更されたため、何も削除されませんでした。これが今の状況です。", limitsOff: "プランの制限が表示されている間、それらはここにリストされます。",
-  removeOf: (name: string) => `${name} を削除します`, removeTitle: (name: string) => `Remove ${name}?`, remove: "削除",
-  removeBody: "このアカウントをOvisから削除しますか？CLIのログインと認証情報はこのPCに残り、「Ovisから削除済み」の「復元」で戻せます。",
-  removed: "Ovisから削除済み", restore: "復元", restoreOf: (name: string) => `${name} を復元します`,
-  others: "その他のアカウント", add: "アカウントを追加", addHelp: "この PC 上の別のクロードまたはコーデックス アカウント。他のプログラムは、ターミナルで独自のコマンドを使用してサインインし、ここにリストされます。",
-  provider: "プロバイダー", name: "アカウント名", nameRule: "英小文字、数字、ハイフン", showsHere: "ログインページと、そこで求められるコードはこのブラウザに表示されます。", start: "ログインを開始",
-  hub: "ハブ", hubHelp: "CLIProxyAPIからアカウントを取り込む", connected: "接続済み", check: "ハブの接続を確認してください", hubUnread: "この PC のハブを読み取れませんでした。", keyUnsure: "PC から応答がないため、新しいキーが保存されたかどうかは不明です。キーを入力して再度接続してください。", edit: "編集", connect: "接続", connecting: "接続中…",
-  hubTitle: "ハブを接続", keyStays: "キーはこのPCにのみ保存されます。", url: "ハブURL", key: "管理キー", keepsKey: "空欄なら保存済みキーを使用",
-  hubRemove: "ハブを取り外します", hubRemoveTitle: "ハブを削除しますか？", hubRemoveBody: (url: string) => `${url} のアカウントがこのリストから消えます。ハブ自体は変更されていません。`,
-};
+export type Words = typeof EN;
 
-const ZH = {
-  accounts: "账户", signedIn: "已登录", expired: "已过期", failed: "失败", ofHub: "中心", loading: "正在加载…", unlisted: "无法读取这台电脑的帐户。", tryAgain: "重试", changed: "同时它也发生了变化，所以没有删除任何内容。现在的情况就是这样。", limitsOff: "它们列于此处，同时显示计划限制。",
-  removeOf: (name: string) => `删除${name}`, removeTitle: (name: string) => `Remove ${name}?`, remove: "移除",
-  removeBody: "要从 Ovis 移除此账号吗？CLI 登录状态和凭据会保留在这台电脑上，可在“已从 Ovis 移除”中点击“恢复”找回。",
-  removed: "已从 Ovis 移除", restore: "恢复", restoreOf: (name: string) => `恢复${name}`,
-  others: "其他账号", add: "添加账号", addHelp: "此电脑上的另一个 Claude 或 Codex 帐户。任何其他程序在终端中使用自己的命令登录，然后在此处列出。",
-  provider: "提供商", name: "账户名称", nameRule: "小写字母、数字和连字符", showsHere: "登录页面及其要求的代码会显示在这个浏览器中。", start: "开始登录",
-  hub: "中心", hubHelp: "从 CLIProxyAPI 导入账号", connected: "已连接", check: "请检查中心连接", hubUnread: "无法读取这台电脑的集线器。", keyUnsure: "PC 没有回复，因此不知道它是否保存了新密钥。输入密钥并再次连接。", edit: "编辑", connect: "连接", connecting: "正在连接…",
-  hubTitle: "连接中心", keyStays: "密钥仅保存在本机。", url: "中心 URL", key: "管理密钥", keepsKey: "留空保留原密钥",
-  hubRemove: "拆下轮毂", hubRemoveTitle: "移除中心？", hubRemoveBody: (url: string) => `${url} 的帐户从此列表中消失。集线器本身没有改变。`,
-};
-
-const KO: typeof EN = {
+const KO: Words = {
   accounts: "계정", signedIn: "로그인됨", expired: "만료됨", failed: "실패", ofHub: "허브", loading: "불러오는 중…", unlisted: "이 PC의 계정을 읽지 못했어요.", tryAgain: "다시 시도", changed: "그사이 바뀌어서 제거하지 않았어요. 지금 상태를 다시 읽었어요.", limitsOff: "요금제 한도를 표시하는 동안 여기에 나옵니다.",
   removeOf: (name) => `${name} 제거`, removeTitle: (name) => `${name} 계정을 제거할까요?`, remove: "제거",
   removeBody: "Ovis에서 이 계정을 제거할까요? CLI 로그인과 인증 정보는 이 PC에 그대로 남고, \"Ovis에서 제거됨\"의 복원으로 되돌릴 수 있습니다.",
@@ -48,4 +28,4 @@ const KO: typeof EN = {
   hubTitle: "허브 연결", keyStays: "키는 이 PC에만 저장돼요.", url: "허브 URL", key: "관리 키", keepsKey: "비워 두면 기존 키 유지",
   hubRemove: "허브 제거", hubRemoveTitle: "허브를 제거할까요?", hubRemoveBody: (url) => `${url}의 계정이 목록에서 사라져요. 허브 자체는 그대로예요.`,
 };
-export const cw = language === "ko" ? KO : language === "ja" ? JA : language === "zh" ? ZH : EN;
+export const cw = language === "ko" ? KO : language === "ja" ? ja : language === "zh" ? zh : EN;

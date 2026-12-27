@@ -1,25 +1,19 @@
-import { t as all } from "./words.ts";
+import type { Words } from "./browser-words.ts";
 
-/** The words of a web page in the browser of a PC, fetched with it. */
-;
-
-const ja = {
+export const ja: Words = {
   address: "アドレス", addressSuch: "example.com または localhost:5173", pageBack: "前のページ", pageForward: "次のページ", anAgent: "エージェント",
-  uses: (agent: string) => `${agent} が使用しています`, used: (agent: string) => `${agent} が使用していました`, takeOver: "引き継ぐ",
-  youHave: "このページをお持ちです", cannotSee: (agent: string) => `その間、${agent} はそれを見ることができません`, giveBack: "恩返しする", handDone: "完了",
-  youOpened: "このページを開いたあなたは", handTo: (agent: string) => `${agent} に渡してください`,
-  nobodyUses: "今は誰も使ってないよ", goesOn: (agent: string) => `チャットで質問すると、${agent} がそれを続けます`, useIt: "使う", closePage: "ページを閉じる",
-  closeWindow: "ウィンドウを閉じる", backToPage: "ページがこのウィンドウを開きました。閉じるとそこに戻ります",
-  terminalClosed: "開いたターミナルが閉じられています",
-  noPage: "ここにはまだページが開いていません", opensOn: (pc: string) => `上にアドレスを入力すると、${pc} のブラウザで開きます。`, showsToo: (agent: string) => `${agent} が開くページもここに表示されます。`,
-  pageClosed: "このページは閉じられています。", onlyWatches: "このデバイスは視聴のみ可能であり、ページは表示されません。",
-  keysGoThere: (key: string) => `ページ。入力した内容がそこに入力され、${key} がそのアドレスにつながります。`,
-  lost: "接続が切れました。再接続しています…",
+  uses: (agent) => `${agent} が使用中`, used: (agent) => `${agent} が使っていたページ`, takeOver: "引き継ぐ",
+  youHave: "自分が使用中", cannotSee: (agent) => `その間 ${agent} はこの画面を見られません`, giveBack: "返す", handDone: "完了",
+  youOpened: "自分が開いたページ", handTo: (agent) => `${agent} に任せる`,
+  nobodyUses: "今は誰も使っていません", goesOn: (agent) => `チャットで頼むと、${agent} が続けて使います`, useIt: "自分で使う", closePage: "ページを閉じる",
+  closeWindow: "ウィンドウを閉じる", backToPage: "ページが開いたウィンドウです。閉じると元のページに戻ります",
+  terminalClosed: "このページを開いたターミナルは閉じています",
+  noPage: "まだ開いているページはありません", opensOn: (pc) => `上にアドレスを入力すると、${pc} のブラウザーで開きます。`, showsToo: (agent) => `${agent} が開いたページもここに表示されます。`,
+  pageClosed: "このページは閉じています。", onlyWatches: "このデバイスは閲覧のみのため、ページは表示されません。",
+  keysGoThere: (key) => `ページ。入力したキーはページに届き、${key} でアドレス欄に移ります`,
+  lost: "接続が切れました。再接続中…",
   failed: {
-    browser: "そこではブラウザが起動しませんでした。その PC に Chrome、Edge、または Brave がインストールされていることを確認します。", full: "その PC ではできる限り多くのページが開かれています。まず 1 つを閉じます。", address: "これは Web ページのアドレスではありません。 1 つは example.com です。",
-    gone: "ページは閉じられました。", stuck: "ページは応答しないため、現時点ではそれ以上何も送信されません。", failed: "それはうまくいきませんでした。もう一度やり直してください。",
+    browser: "その PC でブラウザーを起動できませんでした。Chrome、Edge、Brave のいずれかがインストールされているか確認してください。", full: "その PC で開けるページ数の上限です。先に 1 つ閉じてください。", address: "ウェブページのアドレスではありません。例: example.com",
+    gone: "ページは閉じられました。", stuck: "ページが応答しないため、今は何も送っていません。", failed: "うまくいきませんでした。もう一度お試しください。",
   },
-}
-;
-
-export const t = { ...all, ...ja };
+};

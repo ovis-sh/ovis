@@ -1,41 +1,32 @@
-import { t as all } from "../words.ts";
+import { megabytes } from "./megabytes.ts";
+import type { Words } from "./words.ts";
 
-/** Of all of it a little more, so that a part is not said to be all. */
-const megabytes = (bytes: number, round: (n: number) => number): string => `${round(bytes / 2 ** 20 * 10) / 10} MB`;
-
-/** The words of the boxes: files, what changed, a page of the PC, fetched with it. */
-;
-
-const zh = {
-  marks: { new: "新建文件", changed: "自上次提交后有更改" },
-  show: "显示", files: "文件", changesTab: "更改", documents: "文档", documentsOnly: "仅文档", noDocuments: "此文件夹中没有 Markdown 文件。", firstDocuments: (n: number) => `仅查看前 ${n} 个文档。其他的可以从下面的文件夹中找到。`, homeFolder: "主文件夹", readAgain: "重新读取列表", openFiles: "打开文件", closeFile: (name: string) => `Close ${name}`,
-  compare: "比较", staged: "已暂存", commits: "提交", branch: "分支", fromCommit: "起始提交", toCommit: "目标提交", nameCommit: "输入起始提交，然后点击“比较”。", noBranch: "无分支", hideTests: "隐藏测试文件", showTests: "显示测试文件", noTests: "其中没有测试文件", testsHidden: (n: number) => `${n} test ${n === 1 ? "file" : "文件"} hidden`, onlyTests: "这里仅变更了测试文件。",
-  foldAll: "关闭所有文件夹", unfoldAll: "打开所有文件夹", oneColumn: "上下排列", twoColumns: "并排", noRoom: "并排显示需要更宽的窗格", findInLines: "在这些行中查找", previous: "上一个匹配", nextMatch: "下一个匹配", closeSearch: "关闭搜索", noMatch: "无匹配", matchOf: (n: number, all: number) => `${n} of ${all}`, copyPatch: "复制补丁", emptyFile: "此文件为空。",
-  findFile: "按名称查找文件", newFile: "新建文件", newFolder: "新建文件夹", make: "创建", nameOfNew: "名称，或文件夹/名称", showHidden: "显示隐藏文件", hideHidden: "隐藏隐藏文件", onlyHidden: "仅隐藏文件",
-  notMade: "无法创建。", noneNamed: "没有匹配的文件。", severalNamed: (name: string, isFolder: boolean) => `Several ${isFolder ? "folders" : "文件"} are named ${name}:`, moreNamed: "还有更多。", bestNamed: (n: number) => `仅查看最好的 ${n}。输入更多名称。`, emptyFolder: "空",
-  openFile: (name: string) => `Open ${name}`, notCommitted: "工作区", comparedWith: (main: string) => `与${main}相比`, viewed: "已查看", viewedFile: (name: string) => `Viewed: ${name}`, seenOf: (n: number, all: number) => `观看了 ${n} 个（共 ${all} 个）`, nothingChanged: "没有更改。", reading: "读取", source: "源代码", noWrap: "不换行",
-  page: "页面", scriptsOff: "此页面的脚本已关闭。", scriptsSend: "当它们运行时，该页面可以发送其中及其文件夹中的文件中的内容。", runScripts: "运行脚本", tookKeyboard: "此页面抢占了键盘输入，脚本已再次关闭。",
-  onlyBeginning: (here: number, all: number) => `Only the first ${megabytes(here, Math.round)} of ${megabytes(all, Math.ceil)} are shown. Download the file to read all of it.`,
-  noLine: (line: number, all: number) => `This file has ${all} ${all === 1 ? "line" : "lines"}; there is no line ${line}.`, notShownHere: (line: number) => `${line} 行不在此处显示的部分中。`,
-  pageOf: (n: number, all: number) => `第 ${n} 页（共 ${all}）`, goToPage: (n: number) => `转到页面 ${n}`, firstPages: (n: number) => `仅显示前 ${n} 页。`, pictureLeftOut: "此页面上的图片太大，无法显示。", pageNotShown: "该页面无法显示。",
-  copyPath: "复制路径", download: "下载", openAlone: "在自己的选项卡中打开", notShown: "Ovis 无法显示此文件。", unchanged: (n: number) => `${n} unchanged ${n === 1 ? "line" : "lines"}`,
-  downloading: "Downloading…",
-  downloaded: { saved: "已保存到“下载”。", again: "文件在这里。再次按“下载”。", too_large: "太大，无法保存在手机上。下载到电脑上。", update: "请更新 Ovis 应用以下载文件。", failed: "无法保存文件。" },
-  lineAt: { added: (n: number) => `添加行 ${n}`, removed: (n: number) => `删除了行 ${n}`, unchanged: (n: number) => `不变的行 ${n}` }, pickLine: "选择要添加备注的行。",
-  pickByKeys: "箭头键选择一项，Enter 写入。", addNote: "添加备注", note: "备注", aboutThisLine: "关于这一行，代理需要知道什么？", addToMessage: "添加到下一条消息",
-  noteAdded: (chat: string) => `添加注释。它会出现在您的下一条消息“${chat}”中。`, noteNotKept: "无法在此设备上保存此备注。", pin: "留在这里", unpin: "不要把它放在这里",
-  widthOfBoxes: "盒子的宽度。拖动它，或双击将其放回原处", reload: "再次加载", whichPage: "此电脑上的地址", onlyLocalPages: "此处仅打开该 PC 服务的页面，例如 localhost:5173。",
-  notFramed: "该页面通过 http 传输，浏览器不会在 Ovis 中显示该页面，而 Ovis 通过 https 传输。", onOtherPc: (name: string) => `只有 ${name} 本身到达此页面。`, inBrowserOf: (name: string) => `在${name}的浏览器中打开`, showsNoPage: (name: string) => `${name} 的 Ovis 太旧，无法在此处显示网页。先在那里更新一下。`, save: "保存", saving: "正在保存…",
-  notSaved: "未保存", dropEdit: "放弃你改变的东西？", changedMeanwhile: "同时该文件在 PC 上已更改。哪一个该留下来？", yours: "你的版本", onThePc: "PC 上的版本",
-  fromLine: (n: number) => `从 ${n} 行开始`, putMine: "救救我的人吧", takeTheirs: "拿走电脑，丢掉我的", goOnEditing: "继续编辑", helper: "Helper",
+export const zh: Words = {
+  marks: { new: "新文件", changed: "自上次提交后有更改" },
+  show: "显示", files: "文件", changesTab: "更改", documents: "文档", documentsOnly: "仅文档", noDocuments: "此文件夹中没有 Markdown 文件。", firstDocuments: (n) => `只查找了前 ${n} 个文档。其余的请打开下级文件夹查看。`, homeFolder: "主文件夹", readAgain: "刷新列表", openFiles: "已打开的文件", closeFile: (name) => `关闭 ${name}`,
+  compare: "比较", staged: "已暂存", commits: "提交", branch: "分支", fromCommit: "起始提交", toCommit: "目标提交", nameCommit: "请填写起始提交，然后按“比较”。", noBranch: "无分支", hideTests: "隐藏测试文件", showTests: "显示测试文件", noTests: "这里没有测试文件", testsHidden: (n) => `已隐藏 ${n} 个测试文件`, onlyTests: "这里仅更改了测试文件。",
+  foldAll: "折叠所有文件夹", unfoldAll: "展开所有文件夹", oneColumn: "上下显示", twoColumns: "并排显示", noRoom: "并排显示需要更宽的区域", findInLines: "在这些行中查找", previous: "上一个匹配", nextMatch: "下一个匹配", closeSearch: "关闭搜索", noMatch: "无匹配", matchOf: (n, all) => `${n} / ${all}`, copyPatch: "复制补丁", emptyFile: "此文件为空。",
+  findFile: "按名称查找文件", newFile: "新建文件", newFolder: "新建文件夹", make: "创建", nameOfNew: "名称，或 文件夹/名称", showHidden: "显示隐藏文件", hideHidden: "不显示隐藏文件", onlyHidden: "只有隐藏文件",
+  notMade: "无法创建。", noneNamed: "没有匹配的文件。", severalNamed: (name, isFolder) => `有多个名为 ${name} 的${isFolder ? "文件夹" : "文件"}：`, moreNamed: "还有更多。", bestNamed: (n) => `只查看最匹配的 ${n} 个。请输入更多名称内容。`, emptyFolder: "空",
+  openFile: (name) => `打开 ${name}`, notCommitted: "工作区更改", comparedWith: (main) => `与 ${main} 比较`, viewed: "已查看", viewedFile: (name) => `已查看：${name}`, seenOf: (n, all) => `已查看 ${n} / ${all}`, nothingChanged: "没有任何更改。", reading: "阅读", source: "源代码", noWrap: "不自动换行",
+  page: "页面", scriptsOff: "此页面的脚本已关闭。", scriptsSend: "脚本运行时，此页面可以把自身内容及其文件夹中的文件发送出去。", runScripts: "运行脚本", tookKeyboard: "此页面抢占了键盘输入，脚本已再次关闭。",
+  onlyBeginning: (here, all) => `仅显示 ${megabytes(all, Math.ceil)} 中的前 ${megabytes(here, Math.round)}。要阅读全部内容，请下载文件。`,
+  noLine: (line, all) => `此文件共 ${all} 行，没有第 ${line} 行。`, notShownHere: (line) => `第 ${line} 行不在这里显示的部分中。`,
+  pageOf: (n, all) => `第 ${n}/${all} 页`, goToPage: (n) => `转到第 ${n} 页`, firstPages: (n) => `仅显示前 ${n} 页。`, pictureLeftOut: "此页上的一张图片太大，无法显示。", pageNotShown: "无法显示此页。",
+  copyPath: "复制路径", download: "下载", openAlone: "在新标签页中打开", notShown: "Ovis 无法显示此文件。", unchanged: (n) => `${n} 行未更改`,
+  downloading: "正在下载…",
+  downloaded: { saved: "已保存到“下载”。", again: "文件已收到。请再按一次“下载”。", too_large: "文件太大，无法保存到手机。请在电脑上下载。", update: "请更新 Ovis 应用以下载文件。", failed: "无法保存文件。" },
+  lineAt: { added: (n) => `新增行 ${n}`, removed: (n) => `删除行 ${n}`, unchanged: (n) => `未更改行 ${n}` }, pickLine: "选择要添加备注的行。",
+  pickByKeys: "用方向键选择，按 Enter 书写。", addNote: "添加备注", note: "备注", aboutThisLine: "关于这一行，Agent 需要知道什么？", addToMessage: "添加到下一条消息",
+  noteAdded: (chat) => `备注已添加，会放在发给“${chat}”的下一条消息开头。`, noteNotKept: "无法在此设备上保存此备注。", pin: "固定在这里", unpin: "取消固定",
+  widthOfBoxes: "区域宽度。拖动可调整，双击恢复", reload: "重新加载", whichPage: "此电脑上的地址", onlyLocalPages: "这里只能打开此电脑提供的页面，例如 localhost:5173。",
+  notFramed: "此页面使用 http，而 Ovis 通过 https 打开，浏览器不会在其中显示它。", onOtherPc: (name) => `只有 ${name} 自己能访问此页面。`, inBrowserOf: (name) => `在 ${name} 的浏览器中打开`, showsNoPage: (name) => `${name} 上的 Ovis 版本太旧，无法在这里显示网页。请先更新它。`, save: "保存", saving: "正在保存…",
+  notSaved: "未能保存。", dropEdit: "放弃你的更改？", changedMeanwhile: "期间电脑上的此文件已被更改。要保留哪一份？", yours: "你的更改", onThePc: "电脑上的内容",
+  fromLine: (n) => `从第 ${n} 行起`, putMine: "用我的覆盖", takeTheirs: "使用电脑上的，放弃我的", goOnEditing: "继续编辑", helper: "助手",
   folderAbove: "上级文件夹", andMore: "还有更多。",
   noFile: {
-    connection: "无连接。", failed: "无法读取。", not_found: "不存在此文件。", secret: "Ovis 不会公开密钥、密码及其自己的记录。", too_large: "这段文字太长，无法在此处显示。",
-    not_allowed: "PC 不允许。", exists: "这个名字的东西已经存在了。", invalid: "这不是文件或文件夹的名称。", linked: "该文件在磁盘上有第二个名称，因此 Ovis 不会打开它。", older: "这台电脑上的 Ovis 太旧了，无法进行比较。先在那里更新一下。", no_commit: "该存储库没有此类提交。", no_file: "这不是普通的文件。", moved: "该文件刚刚被替换。再试一次。",
-    outside: "只能编辑该终端文件夹下的文件。", no_repository: "此文件夹不在 Git 存储库中。", not_trusted: "Git 不信任此文件夹，因为它属于另一个用户。", no_base: "该存储库没有可比较的主分支。", too_slow: "Git没有及时回复。", read_only: "该设备只能观看。", drive_only: "只有已登录的设备才能执行此操作。",
+    connection: "没有连接。", failed: "无法读取。", not_found: "没有这个文件。", secret: "Ovis 不会打开密钥、密码及其自身的记录。", too_large: "文本太长，无法在这里显示。",
+    not_allowed: "电脑不允许此操作。", exists: "已有同名的内容。", invalid: "这个名称不能用于文件或文件夹。", linked: "此文件在磁盘上还有另一个名称，因此 Ovis 不会打开它。", older: "此电脑上的 Ovis 版本太旧，无法比较。请先更新它。", no_commit: "此仓库中没有这个提交。", no_file: "这不是普通文件。", moved: "文件刚刚被替换。请重试。",
+    outside: "只能编辑此终端文件夹之内的文件。", no_repository: "此文件夹不在 Git 仓库中。", not_trusted: "此文件夹属于其他用户，因此 Git 不信任它。", no_base: "此仓库没有可供比较的主分支。", too_slow: "Git 未能及时响应。", read_only: "此设备只能查看。", drive_only: "只有已登录的设备才能执行此操作。",
   },
-}
-;
-
-/** Every word this part says: its own, and those all of Ovis has. */
-export const t = { ...all, ...zh };
+};

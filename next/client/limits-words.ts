@@ -1,5 +1,7 @@
 import { type Account, isFreshSlow, serviceOf } from "./allowance.ts";
 import { language, since, t as all, until } from "./words.ts";
+import { ja } from "./limits-words-ja.ts";
+import { zh } from "./limits-words-zh.ts";
 
 /** The words of the usage limits and of signing in again, fetched with it. */
 const en = {
@@ -21,48 +23,7 @@ const en = {
   signInLost: "Could not follow the sign-in. Choose Open terminal to try there.", signInSlow: "The sign-in is taking too long. Choose Open terminal to try there.",
   onlyInTerminal: "This version signs in only in its terminal. Open it to finish.", inTerminal: "Open terminal", finish: "Done",
 };
-type Words = typeof en;
-
-
-const ja = {
-  usage: "サブスクリプション使用量", counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, spans: { session: "セッション", day: "日次", week: "週次", month: "月次", other: "その他の制限" },
-  counts: { left: "残量", used: "使用量" }, readAgain: "更新", sortAccounts: "アカウントの並び順", sorts: { manual: "保存順", remaining: "残量が多い順", used: "使用量が多い順" }, readFrom: "使用量の取得元 PC",
-  allPcs: "すべての PC", noAccounts: "まだアカウントがありません。", resetsIn: (time: string) => `${time}後にリセット`, resetSince: "前回の読み取り後にリセット済み", modelLimits: "モデル別上限", noLimits: "上限の報告なし",
-  extraUse: "使用クレジット", credits: "クレジット", creditsLeft: (n: string) => `${n} クレジット`, available: "利用可能", unlimited: "無制限", spent: (sum: string) => `${sum} spent`,
-  readOn: (pc: string, when: string) => `${pc}、${when} で読む`, hubAccount: "ハブアカウント", againIn: (time: string) => `${time} 後にもう一度`, slowDownIn: (time: string) => `あまりにも頻繁に尋ねられます。 ${time} 後にもう一度読みます。`,
-  usageProblem: { signed_out: (name: string) => `サインインの有効期限が切れました。 ${name} を開いて更新します。`, locked: () => "このサインイン情報を保存したキーチェーンをサーバーが開けません。", failed: (name: string) => `${name} の使用状況を読み取ることができませんでした。`,
-    slow_down: () => "あまりにも頻繁に尋ねられます。すぐにまた読みます。", down: (name: string) => `${name} はビジーまたはダウンしています。後でもう一度試してください。`, timeout: (name: string) => `${name} は応答するまでに時間がかかりすぎました。`,
-    offline: (name: string) => `この PC は ${name} に接続できませんでした。`, unreadable: (name: string) => `${name} は Ovis が読めない回答を送信しました。`,
-    resting: () => "休憩中: 限界を使い果たした", hub_signed_out: () => "ハブに再度サインインします。", hub_refused: () => "ハブがキーを拒否しました。", hub_down: () => "ハブに到達できませんでした。", hub: () => "ハブがこのアカウントを読み取れませんでした。" },
-  parts: {} as Readonly<Record<string, string>>, spare: "制限リセット", spareLeft: (n: number) => `${n} left`, endsIn: (time: string) => `${time} 以内に期限切れになります`, signInOver: "サインインの有効期限が切れました。", signInAgain: "もう一度サインイン",
-  signInAgainTo: (name: string) => `${name} に再度サインインします`, signInTo: (name: string) => `${name} にサインインします`, signInStarts: "この PC でログインを開始しています…",
-  signInPage: (name: string) => `${name} のサインイン ページが表示されるのを待っています…`, openAndSignIn: "ログインページを開いてログインします。", openSignInPage: "ログインページを開く", enterCode: "そこにこのワンタイム コードを入力します。",
-  copyCode: "コードをコピー", waitsForPage: "ページでの承認を待っています…", pasteCode: "ページに表示されたコードを貼り付けてください", sendCode: "コードを送信", codeFailed: "コードを送信できませんでした",
-  codeAgain: "ログインがコードを再度求めました。もう一度貼り付けてください。", signInEnds: "ログインを完了しています…", signedIn: (account: string | null) => account ? `${account} としてサインインしました。` : "ログインしました。",
-  notSignedIn: "ログインせずに終了しました。もう一度試すか、ターミナルからログインしてください。", signInFailed: "アカウントのログインを開始できませんでした",
-  signInLost: "ログインの進行を追えません。「ターミナルを開く」を選んでそこで試してください。", signInSlow: "ログインに時間がかかっています。「ターミナルを開く」を選んでそこで試してください。",
-  onlyInTerminal: "このバージョンはターミナルでのみログインします。ターミナルを開いて完了してください。", inTerminal: "ターミナルを開く", finish: "完了",
-};
-
-const zh = {
-  usage: "订阅用量", counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, spans: { session: "会话", day: "每日", week: "每周", month: "每月", other: "其他限制" },
-  counts: { left: "剩余", used: "已用" }, readAgain: "刷新", sortAccounts: "账号排序", sorts: { manual: "默认顺序", remaining: "剩余最多", used: "用量最高" }, readFrom: "用量来源 PC",
-  allPcs: "所有 PC", noAccounts: "尚无账号。", resetsIn: (time: string) => `${time} 后重置`, resetSince: "上次读取后已重置", modelLimits: "模型限额", noLimits: "未报告限额",
-  extraUse: "额外用量", credits: "额度", creditsLeft: (n: string) => `${n} 个学分`, available: "可用", unlimited: "无限制", spent: (sum: string) => `${sum} spent`,
-  readOn: (pc: string, when: string) => `在 ${pc}、${when} 上阅读`, hubAccount: "中心账户", againIn: (time: string) => `${time} 再次`, slowDownIn: (time: string) => `问得太频繁； ${time} 后再次阅读。`,
-  usageProblem: { signed_out: (name: string) => `登录已过期。打开 ${name} 进行更新。`, locked: () => "服务器无法打开保存此登录信息的钥匙串。", failed: (name: string) => `无法读取 ${name} 的用法。`,
-    slow_down: () => "问得太频繁；很快再次阅读。", down: (name: string) => `${name} 正忙或宕机。稍后再试。`, timeout: (name: string) => `${name} 花了太长时间才回答。`,
-    offline: (name: string) => `此电脑无法连接到 ${name}。`, unreadable: (name: string) => `${name} 发送了一条回复，Ovis 无法读取。`,
-    resting: () => "休息：其限制已用完", hub_signed_out: () => "在中心再次登录。", hub_refused: () => "集线器拒绝密钥。", hub_down: () => "无法到达枢纽。", hub: () => "中心无法读取此账户。" },
-  parts: {} as Readonly<Record<string, string>>, spare: "限额重置", spareLeft: (n: number) => `${n} left`, endsIn: (time: string) => `${time} 后到期`, signInOver: "登录已过期。", signInAgain: "重新登录",
-  signInAgainTo: (name: string) => `再次登录${name}`, signInTo: (name: string) => `登录${name}`, signInStarts: "正在这台电脑上开始登录…",
-  signInPage: (name: string) => `正在等待 ${name} 显示其登录页面...`, openAndSignIn: "打开登录页面并登录。", openSignInPage: "打开登录页面", enterCode: "在那里输入这个一次性代码：",
-  copyCode: "复制代码", waitsForPage: "正在等待页面批准…", pasteCode: "粘贴页面显示的代码", sendCode: "发送代码", codeFailed: "无法发送代码",
-  codeAgain: "登录再次要求输入代码。请再粘贴一次。", signInEnds: "正在完成登录…", signedIn: (account: string | null) => account ? `以 ${account} 身份登录。` : "已登录。",
-  notSignedIn: "登录结束但未登录成功。请重试，或在终端中登录。", signInFailed: "无法开始账号登录",
-  signInLost: "无法跟进登录。请选择“打开终端”，在终端中重试。", signInSlow: "登录耗时过长。请选择“打开终端”，在终端中重试。",
-  onlyInTerminal: "此版本只能在终端中登录。请打开终端完成登录。", inTerminal: "打开终端", finish: "完成",
-};
+export type Words = typeof en;
 
 const ko: Words = {
   usage: "구독 사용량", counted: (percent, count) => count === "left" ? `${percent} 남음` : percent, spans: { session: "세션", day: "일간", week: "주간", month: "월간", other: "다른 한도" },
