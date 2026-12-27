@@ -512,6 +512,19 @@ describe("the PC's prompt for a removed Tailscale device waiting for approval", 
     expect(scrollCalls.get(prompts(root)[0]!) ?? 0).toBe(0);
   });
 
+  it("lets a device that asks anew in the place of its last ask in by no press that was meant for that one", async () => {
+    const node = { id: "n1", hostname: "desk", login: null, asked_at: new Date(AT).toISOString() }, later = { ...node, asked_at: new Date(AT + 1_000).toISOString() };
+    const root = await show(tailnetPrompts(node));
+    await act(async () => { jest.advanceTimersByTime(APPROVE_KEY_GUARD_MS); });
+    await draw(element(tailnetPrompts(later)));
+    const allow = () => prompts(root)[0]!.querySelectorAll("button")[0]!;
+    await act(async () => { click(allow(), POINTER); });
+    expect(decided).toEqual([]);
+    await act(async () => { jest.advanceTimersByTime(APPROVE_KEY_GUARD_MS); });
+    await act(async () => { click(allow(), POINTER); });
+    expect(decided).toEqual([["/api/devices/tailnet-nodes/answer", { id: "n1", decision: "allow", asked_at: later.asked_at }]]);
+  });
+
   it("allows and declines through answerTailnetNode and notifies onDecided", async () => {
     let notified = 0;
     const root = await show([request(), request({ id: "n2", label: "desk2", digits: "n2" })], () => { notified += 1; });

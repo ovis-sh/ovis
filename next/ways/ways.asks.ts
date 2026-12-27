@@ -206,6 +206,35 @@ export const ASK_WAYS: Ways = {
     deepEqual(await did(page), ["add attic"]);
   } },
 
+  "nothing that was asked for before a window was shut comes into it again, and an answer from then is still the only one": { ...DESKTOP, async walk({ page, open }) {
+    await account(page, "attic");
+    await page.addInitScript("{ const before = globalThis.ovisWay; globalThis.ovisWay = (near) => { const way = before(near); return { ...way, joins: async () => { const all = await way.joins(); if (window.late) { window.waits = true; await window.late; window.came = true; } return all; } }; }; }");
+    await open("/next");
+    await see(card(page));
+    const shut = async (): Promise<void> => { await page.evaluate("dispatchEvent(new Event('ovis:next-out'))"); await see(page.getByRole("button", { name: "Open Ovis" })); equal(await card(page).count(), 0); };
+    await page.evaluate("window.holds = new Promise((done) => { window.go = done; }); 0");
+    await read(page);
+    await button(page, "Add").click();
+    await see(button(page, "One moment…"));
+    await shut();
+    await page.getByRole("button", { name: "Open Ovis" }).click();
+    await see(card(page).getByText("It calls itself “attic”."));
+    ok(await button(page, "One moment…").isDisabled());
+    // a look that is still on its way as the window is shut is of nobody by the time it is open again
+    await page.evaluate("window.late = new Promise((done) => { window.comes = done; }); window.waiting.push('cellar'); window.go()");
+    await until(async () => await card(page).count() === 0);
+    await until(() => page.evaluate("window.waits === true"));
+    await shut();
+    await page.evaluate("window.late = undefined; window.comes()");
+    await until(() => page.evaluate("window.came === true"));
+    await page.evaluate("new Promise((done) => requestAnimationFrame(() => setTimeout(done)))");
+    await page.evaluate("window.as = 'b 2'; window.waiting = []");
+    await page.getByRole("button", { name: "Open Ovis" }).click();
+    await Bun.sleep(1_000);
+    equal(await card(page).count(), 0);
+    deepEqual(await did(page), ["add attic"]);
+  } },
+
   "a window that did not hear of another sign-in finds it once somebody comes back to it": { ...DESKTOP, async walk({ page, open }) {
     await account(page, "attic");
     await open("/next");

@@ -5,7 +5,7 @@ import { ended, fetch, joins, type Joining, SERVED, signedInAs } from "./way.ts"
 
 /** A device that was removed on this PC and asks to come back over Tailscale, which has proven what it is and whose. */
 export interface Returning { readonly id: string; readonly hostname: string; readonly login: string | null; readonly asked_at: string }
-export interface Asks { readonly joining: readonly Joining[]; /** Who is signed in, once that was read. */ readonly as?: string | null; readonly returning: Returning | null; readonly over: Awaited<ReturnType<NonNullable<typeof ended>>> }
+export interface Asks { /** An answer is on its way: one at a time, also where the card is gone meanwhile. */ readonly answers: boolean; /** What was answered or put away since the page was opened, by the name of each: a look from before may bring it once more. */ readonly gone: readonly string[]; readonly joining: readonly Joining[]; /** Who is signed in, once that was read. */ readonly as?: string | null; readonly returning: Returning | null; readonly over: Awaited<ReturnType<NonNullable<typeof ended>>> }
 
 /** This PC's own window, which alone may let such a device in (apps/host/services/access/tailnet-nodes.ts). */
 const HERE = SERVED && /^(?:(?:.+\.)?localhost\.?|127\..+|\[::1\])$/.test(location.hostname), NODES = "/api/devices/tailnet-nodes";
@@ -22,9 +22,9 @@ const FIRST_MS = 2_000, ACCOUNT_MS = 120_000, AGAIN_MS = 5_000;
 /** A device gives up after two minutes. */
 const DEVICE_MS = 15_000;
 
-const NOTHING: Asks = { joining: [], returning: null, over: null };
-/** Nothing of it is kept while nobody hears who signs in. */
-let now = NOTHING;
+const NOTHING: Asks = { answers: false, gone: [], joining: [], returning: null, over: null };
+/** Nothing of it is kept while nobody hears who signs in, and what was asked for before then is not heard any more. */
+let now = NOTHING, era = 0;
 const readers = new Set<() => void>();
 const tell = (news: Partial<Asks>): void => { now = { ...now, ...news }; for (const reader of readers) reader(); };
 const warn = (error: unknown): void => { console.warn("Ovis: who asks to be let in was not looked for", error instanceof Error ? error.name : ""); };
@@ -56,9 +56,9 @@ function follow(find: () => Promise<void>, first: number, every: number): { agai
 /** Somebody signed in or out, in this window or another (packages/account/store.ts): what waits for another account is not shown to them, also while theirs is still asked for. */
 const SIGN_IN = "ovis:account-session";
 /** Drops what was another's, and tells whether somebody else is signed in now. A window that did not hear of the change finds it here at its next look. */
-async function mine(): Promise<boolean> {
+async function mine(of = era): Promise<boolean> {
   const as = await signedInAs?.();
-  if (as === undefined || now.as === as) return false;
+  if (of !== era || as === undefined || now.as === as) return false;
   const joining = now.joining.filter((one) => one.as === as), over = as === null ? now.over : null, isOther = now.as !== undefined || joining.length < now.joining.length || over !== now.over;
   tell({ as, joining, over });
   return isOther;
@@ -71,19 +71,38 @@ function subscribe(reader: () => void): () => void {
   if (readers.size === 1) addEventListener(SIGN_IN, changes);
   if (readers.size === 1) running = [
     ...joins || ended ? [follow(async () => {
+      const of = era;
       await mine();
-      try { if (joins) tell({ joining: await joins() }); } finally {
+      try {
+        const joining = await joins?.();
+        // whoever has signed in since they were asked for has others
+        await mine(of);
+        if (joining && of === era) tell({ joining: joining.filter(({ as }) => now.as === undefined || as === now.as) });
+      } finally {
         // a sign-in may turn out to be over only as they are asked for
-        if (ended) { const over = await ended(); tell(over ? { over, joining: [] } : { over }); }
+        if (ended) {
+          const over = await ended();
+          await mine(of);
+          // nor is it of any matter to whoever has signed in meanwhile
+          if (of === era) tell(over && typeof now.as !== "string" ? { over, joining: [] } : { over: null });
+        }
       }
     }, FIRST_MS, ACCOUNT_MS)] : [],
     ...HERE ? [follow(async () => {
-      tell({ returning: (await nodes()).pending });
+      const of = era, { pending } = await nodes();
+      if (of === era) tell({ returning: pending });
     }, 0, DEVICE_MS)] : [],
   ];
-  return () => { readers.delete(reader); if (readers.size === 0) { removeEventListener(SIGN_IN, changes); for (const each of running) each.end(); running = []; now = NOTHING; } };
+  return () => { readers.delete(reader); if (readers.size === 0) { removeEventListener(SIGN_IN, changes); for (const each of running) each.end(); running = []; era += 1; now = { ...NOTHING, answers: now.answers, gone: now.gone }; } };
 }
 export const useAsks = (): Asks => useSyncExternalStore(subscribe, () => now);
+/** Has one answer done, and no other before it is over: null where one is on its way. */
+export async function oneAnswer<T>(act: () => Promise<T>): Promise<T | null> {
+  if (now.answers) return null;
+  tell({ answers: true });
+  try { return await act(); } finally { tell({ answers: false }); }
+}
+export const isGone = (name: string): void => tell({ gone: [...now.gone, name] });
 /** As after an answer: what waits now, and not only when its time has come. */
 export const lookAgain = (): void => { for (const each of running) each.again(); };
 
