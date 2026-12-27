@@ -5,18 +5,18 @@ import { since, t as all, until } from "./words.ts";
 ;
 
 const zh = {
-  usage: "订阅用量", counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, spans: { session: "会话", day: "每日", week: "每周", month: "每月", other: "Other limit" },
+  usage: "订阅用量", counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, spans: { session: "会话", day: "每日", week: "每周", month: "每月", other: "其他限制" },
   counts: { left: "剩余", used: "已用" }, readAgain: "刷新", sortAccounts: "账号排序", sorts: { manual: "默认顺序", remaining: "剩余最多", used: "用量最高" }, readFrom: "用量来源 PC",
   allPcs: "所有 PC", noAccounts: "尚无账号。", resetsIn: (time: string) => `Resets in ${time}`, resetSince: "上次读取后已重置", modelLimits: "模型限额", noLimits: "未报告限额",
   extraUse: "额外用量", credits: "额度", creditsLeft: (n: string) => `${n} credits`, available: "可用", unlimited: "无限制", spent: (sum: string) => `${sum} spent`,
-  readOn: (pc: string, when: string) => `Read on ${pc}, ${when}`, hubAccount: "Hub account", againIn: (time: string) => `Again in ${time}`, slowDownIn: (time: string) => `Asked too often; reading again in ${time}.`,
+  readOn: (pc: string, when: string) => `Read on ${pc}, ${when}`, hubAccount: "中心账户", againIn: (time: string) => `Again in ${time}`, slowDownIn: (time: string) => `Asked too often; reading again in ${time}.`,
   usageProblem: { signed_out: (name: string) => `Sign-in expired. Open ${name} to renew it.`, locked: () => "服务器无法打开保存此登录信息的钥匙串。", failed: (name: string) => `Could not read ${name}'s usage.`,
-    slow_down: () => "Asked too often; reading again soon.", down: (name: string) => `${name} is busy or down. Try again later.`, timeout: (name: string) => `${name} took too long to answer.`,
+    slow_down: () => "问得太频繁；很快再次阅读。", down: (name: string) => `${name} is busy or down. Try again later.`, timeout: (name: string) => `${name} took too long to answer.`,
     offline: (name: string) => `This PC could not connect to ${name}.`, unreadable: (name: string) => `${name} sent an answer Ovis cannot read.`,
-    resting: () => "Resting: its limit is used up", hub_signed_out: () => "Sign in again in the hub.", hub_refused: () => "The hub refused the key.", hub_down: () => "Could not reach the hub.", hub: () => "中心无法读取此账户。" },
+    resting: () => "休息：其限制已用完", hub_signed_out: () => "在中心再次登录。", hub_refused: () => "集线器拒绝密钥。", hub_down: () => "无法到达枢纽。", hub: () => "中心无法读取此账户。" },
   parts: {} as Readonly<Record<string, string>>, spare: "限额重置", spareLeft: (n: number) => `${n} left`, endsIn: (time: string) => `Expires in ${time}`, signInOver: "登录已过期。", signInAgain: "重新登录",
   signInAgainTo: (name: string) => `Sign in again to ${name}`, signInTo: (name: string) => `Sign in to ${name}`, signInStarts: "正在这台电脑上开始登录…",
-  signInPage: (name: string) => `Waiting for ${name} to show its sign-in page…`, openAndSignIn: "打开登录页面并登录。", openSignInPage: "打开登录页面", enterCode: "Enter this one-time code there:",
+  signInPage: (name: string) => `Waiting for ${name} to show its sign-in page…`, openAndSignIn: "打开登录页面并登录。", openSignInPage: "打开登录页面", enterCode: "在那里输入这个一次性代码：",
   copyCode: "复制代码", waitsForPage: "正在等待页面批准…", pasteCode: "粘贴页面显示的代码", sendCode: "发送代码", codeFailed: "无法发送代码",
   codeAgain: "登录再次要求输入代码。请再粘贴一次。", signInEnds: "正在完成登录…", signedIn: (account: string | null) => account ? `Signed in as ${account}.` : "已登录。",
   notSignedIn: "登录结束但未登录成功。请重试，或在终端中登录。", signInFailed: "无法开始账号登录",

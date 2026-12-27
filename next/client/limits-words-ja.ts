@@ -5,18 +5,18 @@ import { since, t as all, until } from "./words.ts";
 ;
 
 const ja = {
-  usage: "サブスクリプション使用量", counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, spans: { session: "セッション", day: "日次", week: "週次", month: "月次", other: "Other limit" },
+  usage: "サブスクリプション使用量", counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, spans: { session: "セッション", day: "日次", week: "週次", month: "月次", other: "その他の制限" },
   counts: { left: "残量", used: "使用量" }, readAgain: "更新", sortAccounts: "アカウントの並び順", sorts: { manual: "保存順", remaining: "残量が多い順", used: "使用量が多い順" }, readFrom: "使用量の取得元 PC",
   allPcs: "すべての PC", noAccounts: "まだアカウントがありません。", resetsIn: (time: string) => `Resets in ${time}`, resetSince: "前回の読み取り後にリセット済み", modelLimits: "モデル別上限", noLimits: "上限の報告なし",
   extraUse: "使用クレジット", credits: "クレジット", creditsLeft: (n: string) => `${n} credits`, available: "利用可能", unlimited: "無制限", spent: (sum: string) => `${sum} spent`,
-  readOn: (pc: string, when: string) => `Read on ${pc}, ${when}`, hubAccount: "Hub account", againIn: (time: string) => `Again in ${time}`, slowDownIn: (time: string) => `Asked too often; reading again in ${time}.`,
+  readOn: (pc: string, when: string) => `Read on ${pc}, ${when}`, hubAccount: "ハブアカウント", againIn: (time: string) => `Again in ${time}`, slowDownIn: (time: string) => `Asked too often; reading again in ${time}.`,
   usageProblem: { signed_out: (name: string) => `Sign-in expired. Open ${name} to renew it.`, locked: () => "このサインイン情報を保存したキーチェーンをサーバーが開けません。", failed: (name: string) => `Could not read ${name}'s usage.`,
-    slow_down: () => "Asked too often; reading again soon.", down: (name: string) => `${name} is busy or down. Try again later.`, timeout: (name: string) => `${name} took too long to answer.`,
+    slow_down: () => "あまりにも頻繁に尋ねられます。すぐにまた読みます。", down: (name: string) => `${name} is busy or down. Try again later.`, timeout: (name: string) => `${name} took too long to answer.`,
     offline: (name: string) => `This PC could not connect to ${name}.`, unreadable: (name: string) => `${name} sent an answer Ovis cannot read.`,
-    resting: () => "Resting: its limit is used up", hub_signed_out: () => "Sign in again in the hub.", hub_refused: () => "The hub refused the key.", hub_down: () => "Could not reach the hub.", hub: () => "ハブがこのアカウントを読み取れませんでした。" },
+    resting: () => "休憩中: 限界を使い果たした", hub_signed_out: () => "ハブに再度サインインします。", hub_refused: () => "ハブがキーを拒否しました。", hub_down: () => "ハブに到達できませんでした。", hub: () => "ハブがこのアカウントを読み取れませんでした。" },
   parts: {} as Readonly<Record<string, string>>, spare: "制限リセット", spareLeft: (n: number) => `${n} left`, endsIn: (time: string) => `Expires in ${time}`, signInOver: "サインインの有効期限が切れました。", signInAgain: "もう一度サインイン",
   signInAgainTo: (name: string) => `Sign in again to ${name}`, signInTo: (name: string) => `Sign in to ${name}`, signInStarts: "この PC でログインを開始しています…",
-  signInPage: (name: string) => `Waiting for ${name} to show its sign-in page…`, openAndSignIn: "ログインページを開いてログインします。", openSignInPage: "ログインページを開く", enterCode: "Enter this one-time code there:",
+  signInPage: (name: string) => `Waiting for ${name} to show its sign-in page…`, openAndSignIn: "ログインページを開いてログインします。", openSignInPage: "ログインページを開く", enterCode: "そこにこのワンタイム コードを入力します。",
   copyCode: "コードをコピー", waitsForPage: "ページでの承認を待っています…", pasteCode: "ページに表示されたコードを貼り付けてください", sendCode: "コードを送信", codeFailed: "コードを送信できませんでした",
   codeAgain: "ログインがコードを再度求めました。もう一度貼り付けてください。", signInEnds: "ログインを完了しています…", signedIn: (account: string | null) => account ? `Signed in as ${account}.` : "ログインしました。",
   notSignedIn: "ログインせずに終了しました。もう一度試すか、ターミナルからログインしてください。", signInFailed: "アカウントのログインを開始できませんでした",

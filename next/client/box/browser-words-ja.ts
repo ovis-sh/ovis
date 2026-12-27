@@ -4,20 +4,20 @@ import { t as all } from "./words.ts";
 ;
 
 const ja = {
-  address: "アドレス", addressSuch: "example.com or localhost:5173", pageBack: "前のページ", pageForward: "次のページ", anAgent: "An agent",
+  address: "アドレス", addressSuch: "example.com または localhost:5173", pageBack: "前のページ", pageForward: "次のページ", anAgent: "エージェント",
   uses: (agent: string) => `${agent} is using it`, used: (agent: string) => `${agent} was using it`, takeOver: "引き継ぐ",
-  youHave: "You have this page", cannotSee: (agent: string) => `${agent} cannot see it meanwhile`, giveBack: "Give back", handDone: "完了",
-  youOpened: "You opened this page", handTo: (agent: string) => `Hand it to ${agent}`,
-  nobodyUses: "Nobody uses it now", goesOn: (agent: string) => `Ask in the chat, and ${agent} goes on with it`, useIt: "使う", closePage: "ページを閉じる",
-  closeWindow: "ウィンドウを閉じる", backToPage: "The page opened this window. Closing it leads back there",
-  terminalClosed: "The terminal it was opened from is closed",
+  youHave: "このページをお持ちです", cannotSee: (agent: string) => `${agent} cannot see it meanwhile`, giveBack: "恩返しする", handDone: "完了",
+  youOpened: "このページを開いたあなたは", handTo: (agent: string) => `Hand it to ${agent}`,
+  nobodyUses: "今は誰も使ってないよ", goesOn: (agent: string) => `Ask in the chat, and ${agent} goes on with it`, useIt: "使う", closePage: "ページを閉じる",
+  closeWindow: "ウィンドウを閉じる", backToPage: "ページがこのウィンドウを開きました。閉じるとそこに戻ります",
+  terminalClosed: "開いたターミナルが閉じられています",
   noPage: "ここにはまだページが開いていません", opensOn: (pc: string) => `Type an address above, and it opens in the browser of ${pc}.`, showsToo: (agent: string) => `A page that ${agent} opens shows here, too.`,
-  pageClosed: "This page is closed.", onlyWatches: "This device may only watch, and is not shown the page.",
+  pageClosed: "このページは閉じられています。", onlyWatches: "このデバイスは視聴のみ可能であり、ページは表示されません。",
   keysGoThere: (key: string) => `The page. What you type goes there, and ${key} leads to its address`,
   lost: "接続が切れました。再接続しています…",
   failed: {
-    browser: "No browser started there. Check that Chrome, Edge or Brave is installed on that PC.", full: "That PC has as many pages open as it can. Close one first.", address: "This is no address of a web page. One is example.com.",
-    gone: "The page was closed.", stuck: "The page does not answer, so nothing more is sent to it just now.", failed: "That did not work. Try again.",
+    browser: "そこではブラウザが起動しませんでした。その PC に Chrome、Edge、または Brave がインストールされていることを確認します。", full: "その PC ではできる限り多くのページが開かれています。まず 1 つを閉じます。", address: "これは Web ページのアドレスではありません。 1 つは example.com です。",
+    gone: "ページは閉じられました。", stuck: "ページは応答しないため、現時点ではそれ以上何も送信されません。", failed: "それはうまくいきませんでした。もう一度やり直してください。",
   },
 }
 ;
