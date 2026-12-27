@@ -105,6 +105,8 @@ export class ScriptedPc {
   updateRefusal: { code: string; message: string } | null = null;
   readonly updateAsks: { path: string; body: unknown }[] = [];
   countsBlocked = false;
+  /** What it counts is not read, though it takes a change. */
+  countsUnread = false;
   /** The herdr of this PC as the host tells of it; null where it cannot be updated from here. */
   herdrUpdate: { phase: "idle" | "updating" | "error"; output: string | null; finished_at?: string } | null = null;
   tailscale: "missing" | "stopped" | "running" = "running";
@@ -890,8 +892,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
             const change = await request.json().catch(() => null) as { enabled?: unknown } | null;
             target.telemetryReadings.push(change);
             if (typeof change?.enabled === "boolean") target.telemetryEnabled = change.enabled;
-            return Response.json({ ok: true });
-          }
+          } else if (target.countsUnread) return new Response(null, { status: 503 });
           const runtime = (target.entities.get("pc") as Pc | undefined)?.runtime ?? "herdr";
           return Response.json({ enabled: target.telemetryEnabled, blocked_by_env: target.countsBlocked, notice_seen: true, next: null, settings_list: target.telemetryList, counts_generation: 1, active: { runtime } } satisfies Counts & Record<string, unknown>);
         }

@@ -6,18 +6,22 @@ import { within } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { BTN, BTN_PRIMARY, readError, Row, Toggle, Words } from "./settings-parts.tsx";
 import { Sure } from "./sure.tsx";
+import { useTold } from "./told.ts";
 import { fetch } from "./way.ts";
 import { t } from "./words.ts";
 
 const LOOK_MS = 15_000, LOOK_CLOSELY_MS = 2_000, DOCS = "https://github.com/ovis-sh/ovis/blob/main/";
-/** Asks the PC for it; answers why it did not do it, by its code and in its words. */
-const send = (url: string, body: unknown): Promise<{ code: string | null; message: string } | null> => fetch(url, { method: "POST", headers: { "content-type": "application/json", [UPDATE_HEADER]: "1" }, body: JSON.stringify(body), signal: within(LOOK_MS) })
-  .then((r) => r.ok ? null : readError(r, t.notDone), () => ({ code: null, message: t.maybeDone }));
+interface Failed { code: string | null; message: string }
+/** No answer came: whether it was done, the PC alone knows. */
+const LOST: Failed = { code: null, message: t.maybeDone };
+/** Asks the PC for it; answers with what it says, or why it did not do it, by its code and in its words. */
+const send = <T,>(url: string, body: unknown): Promise<{ said: T; why?: never } | { why: Failed }> => fetch(url, { method: "POST", headers: { "content-type": "application/json", [UPDATE_HEADER]: "1" }, body: JSON.stringify(body), signal: within(LOOK_MS) })
+  .then(async (r) => r.ok ? { said: await r.json() as T } : { why: await readError(r, t.notDone) }).catch(() => ({ why: LOST }));
 const Out = ({ to, children }: { to: string; children: string }) => <a className="font-medium text-accent hover:underline touch:inline-block touch:py-3" href={`${DOCS}${to}`} target="_blank" rel="noreferrer">{children}</a>;
 
 /** The Ovis of this PC, and a newer one. It starts anew under whoever works there, so it is asked for first. */
 export function VersionRow({ own: { address }, watchOnly }: { own: PcView; watchOnly: boolean }) {
-  const w = useContext(Words)!.about, [now, setNow] = useState<Updates | null>(null), [runs, setRuns] = useState<string | null>(null), [asking, setAsking] = useState(false), [failed, setFailed] = useState<{ code: string | null; message: string } | null>(null);
+  const w = useContext(Words)!.about, [now, setNow] = useState<Updates | null>(null), [runs, setRuns] = useState<string | null>(null), [asking, setAsking] = useState(false), [failed, setFailed] = useState<Failed | null>(null);
   /** The release that somebody was shown as they pressed: no other one is installed. */
   const [chosen, choose] = useState<{ revision: string; version: string } | null>(null), look = useRef(() => {}), closely = useRef(0);
   useEffect(() => {
@@ -43,13 +47,13 @@ export function VersionRow({ own: { address }, watchOnly }: { own: PcView; watch
   if (!version) return null;
   const ask = async (path: "check" | "install", body: object): Promise<void> => {
     setAsking(true); setFailed(null);
-    const why = await send(`${address}/api/updates/${path}`, body);
+    const { why = null } = await send(`${address}/api/updates/${path}`, body);
     setAsking(false); setFailed(why); choose(null);
     if (!why) setNow((was) => was && { ...was, phase: "checking", error: null, error_code: null });
     closely.current = Date.now() + LOOK_MS; look.current();
   };
   const { phase = "idle", available, latest_version: newer, latest_revision: revision, blocked_reason: blocked } = now ?? {}, busy = asking || phase === "checking" || phase === "building" || phase === "restarting", offered = available && newer && revision ? { version: newer, revision } : null, isOld = offered && !blocked && !now?.revision_bound_install, fits = !blocked && !isOld ? offered : null;
-  const wrong = failed?.code === "update_offer_changed" || now?.error_code === "update_offer_changed" ? w.changed : failed?.message ?? now?.error;
+  const wrong = failed?.code === "update_offer_changed" || now?.error_code === "update_offer_changed" ? w.changed : failed && !(failed === LOST && phase === "error") ? failed.message : now?.error;
   const stands = phase === "building" ? w.building : phase === "restarting" ? w.restarting : busy ? w.checking : offered ? w.newer(`v${offered.version}`) : now?.checked_at && !blocked && !wrong ? w.latest : null;
   return <><Row icon={Info} label={w.version} help={w.versionHelp} wide state={!busy && wrong ? <span role="alert" className="text-blocked">{wrong}</span> : blocked ? w.blocked(blocked) : isOld ? w.restartFirst : null}>
     <span className="text-sm text-dim">{w.running(`v${version}`)}</span>
@@ -64,15 +68,13 @@ export function VersionRow({ own: { address }, watchOnly }: { own: PcView; watch
 
 /** Whether anonymous counts go out from this PC, and all that is in them. */
 export function CountsRow({ own: { address }, watchOnly }: { own: PcView; watchOnly: boolean }) {
-  const w = useContext(Words)!, [now, setNow] = useState<Counts | null>(null), [saving, setSaving] = useState(false), [failed, setFailed] = useState<string | null>(null), url = `${address}/api/telemetry`;
-  const read = (signal?: AbortSignal): Promise<void> => fetch(url, { cache: "no-store", signal: within(LOOK_MS, signal) }).then((r) => r.ok ? r.json() as Promise<Counts> : null).then((told) => { if (told && !signal?.aborted) setNow(told); }, () => {});
-  useEffect(() => { const over = new AbortController(); void read(over.signal); return () => over.abort(); }, [url]);
+  const w = useContext(Words)!, url = `${address}/api/telemetry`, { told: now, read, put } = useTold<Counts>(url), [saving, setSaving] = useState(false), [failed, setFailed] = useState<string | null>(null);
   if (!now) return null;
   const turn = async (enabled: boolean): Promise<void> => {
     setSaving(true);
-    const why = await send(url, { enabled });
-    await read();
-    setFailed(why?.message ?? null); setSaving(false);
+    const answer = await send<Counts>(url, { enabled });
+    if (answer.why) await read(); else put(answer.said);
+    setFailed(answer.why?.message ?? null); setSaving(false);
   };
   const { enabled, blocked_by_env: blocked, next, active, counts, settings_use: changed } = now;
   return <Row icon={ChartColumn} label={w.old.telemetry} help={w.old.telemetryHelp} state={<>

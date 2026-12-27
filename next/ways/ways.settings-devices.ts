@@ -500,6 +500,39 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     equal(await update.count(), 0);
   } },
 
+  "an install whose answer was lost says how it failed once the PC does": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.releases = { managed: true, latest_revision: "b".repeat(40), latest_version: "0.6.0", available: true, checked_at: "2026-12-27T00:00:00Z", revision_bound_install: true };
+    // Playwright does not see in WebKit what the worker of the page asks for
+    await page.addInitScript("const asks = fetch; globalThis.fetch = (of, how) => { const said = asks(of, how); return String(of?.url ?? of).endsWith('/api/updates/install') ? said.then(() => { throw new TypeError('lost'); }) : said; }");
+    await open("/next/settings/about");
+    await page.getByRole("button", { name: "Update and restart" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Update and restart" }).click();
+    await see(page.getByRole("alert").getByText("It may have been done all the same"));
+    equal(pc.updateAsks.length, 1);
+    // it failed before it had looked for releases again
+    pc.releases = { ...pc.releases, phase: "error", error: "Could not reach GitHub." };
+    await page.getByRole("alert").getByText("Could not reach GitHub.").waitFor({ timeout: 20_000 });
+  } },
+
+  "the counts stand the same on their page and in the search over it, also where they cannot be read again": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.telemetryEnabled = false;
+    await open("/next/settings/about");
+    const counts = page.getByRole("switch", { name: "Send anonymous usage counts" }), search = page.getByRole("searchbox", { name: "Search settings" });
+    await see(counts);
+    equal(await counts.getAttribute("aria-checked"), "false");
+    await search.fill("usage counts");
+    const found = page.getByRole("region", { name: "Search results" }).getByRole("switch", { name: "Send anonymous usage counts" });
+    await see(found);
+    pc.countsUnread = true;
+    await found.click();
+    await until(async () => await found.getAttribute("aria-checked") === "true");
+    await search.fill("");
+    await gone(found);
+    equal(await counts.getAttribute("aria-checked"), "true");
+  } },
+
   "the counts are turned off and on in the settings, and a device that only watches does neither that nor an update": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/settings/about");
