@@ -40,14 +40,19 @@ export const Code = memo(function Code(written: Written) {
   return drawn && part ? <part.Figure code={written.code}>{plain}</part.Figure> : plain;
 });
 
-/** By its answer and its first lines, whether long code that was open there still is: for whoever comes back to it, or what they read below it would have moved. */
+/** By its answer and its first lines, whether long code that was open there still is: for whoever comes back to it, or what they read below it would have moved. Once it is written also by how long it is: a file before a change and after it begin with the same lines. */
 const stood = new Map<string, boolean>();
 
 function Listing({ code: whole, language, title }: Written) {
   const lines = whole.replace(/\n$/, "").split("\n"), long = lines.length > (/[┌╭╔][─━═]/.test(whole) ? WHOLE : LONG), head = lines.slice(0, HEAD).join("\n");
   // what somebody sees being written is not folded under their eyes
-  const unfolded = useContext(Unfolded), answer = useContext(Answer), name = `${answer}|${head}`, [open, setOpen] = useState(() => stood.get(name) ?? unfolded), code = long && !open ? head : whole, box = useRef<HTMLElement>(null);
-  useEffect(() => { if (long && answer && (open || stood.has(name))) stood.set(name, open); }, [long, answer, name, open]);
+  const unfolded = useContext(Unfolded), answer = useContext(Answer), name = `${answer}|${head}`, own = `${lines.length} ${name}`, [open, setOpen] = useState(() => stood.get(own) ?? stood.get(name) ?? unfolded), code = long && !open ? head : whole, box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!long || !answer || !(open || stood.has(name) || stood.has(own))) return;
+    if (!unfolded) stood.set(own, open);
+    // its record may have it a line longer than it was seen being written
+    if (unfolded || stood.has(name)) stood.set(name, open);
+  }, [long, answer, name, own, open, unfolded]);
   const fold = (): void => { setOpen(!open); if (open) upTo(box.current!); };
   const [done, setDone] = useState<{ code: string; tokens: Token[] } | null>(null);
   const drawn = isDrawing(code);

@@ -4650,6 +4650,29 @@ export const WAYS: Ways = {
     await until(() => pages >= by + 10);
   } },
 
+  "a PC that cannot give the older entries of a chat is left alone for a while, whatever is new, and a press still asks it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
+    let asked = 0, gives = false;
+    const fetch = pc.fetch.bind(pc);
+    pc.fetch = async (request, path, query, behind) => {
+      if (!path.endsWith("/chat") || !query.has("before") || gives) return fetch(request, path, query, behind);
+      asked += 1;
+      return Response.json({ error: { code: "failed", message: "It cannot be read" } }, { status: 500 });
+    };
+    await open();
+    await see(page.getByText("Line 119."));
+    await until(() => asked === 2);
+    for (let i = 0; i < 6; i += 1) {
+      pc.say("pay", ...talk({ type: "text", text: `News ${i}.` }).map((entry) => ({ ...entry, id: `news${i}` })));
+      await see(page.getByText(`News ${i}.`));
+    }
+    ok(asked <= 4, `asked ${asked} times while six pieces of news came`);
+    gives = true;
+    await page.getByRole("button", { name: "Show earlier messages" }).evaluate((button) => { (button as HTMLElement).click(); });
+    await page.getByText("Line 20.").waitFor({ state: "attached" });
+  } },
+
   "whoever goes up to where a chat begins is shown what is before that, however much an agent did in between": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
@@ -9377,6 +9400,25 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("Done from the first."));
     equal(await page.getByRole("log").getByText("Try from the first", { exact: true }).count(), 1);
   } },
+  "of two files in one answer that begin with the same lines the one that was opened is open for whoever comes back, and the other is not": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const file = (more: number): string => `\`\`\`js\n${Array.from({ length: 30 + more }, (_, i) => `const line_${i + 1} = ${i + 1};`).join("\n")}\n\`\`\``;
+    pc.chats.set("export", talk({ type: "text", text: "All of export." }));
+    pc.chats.set("pay", talk({ type: "user", text: "What changes?" }, { type: "text", text: `Before:\n\n${file(4)}\n\nAfter:\n\n${file(9)}`, ends: true }));
+    await open();
+    const folds = page.locator("figure > button"), are = (...all: string[]): Promise<void> => until(async () => JSON.stringify(await folds.allTextContents()) === JSON.stringify(all)).catch(async () => { throw new Error(`${(await folds.allTextContents()).join(", ")} and not ${all.join(", ")}`); });
+    const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), returns = async (): Promise<void> => { await tab("export").click(); await see(page.getByText("All of export.")); await tab("pay").click(); await see(page.getByText("After:")); };
+    await are("Show all 34 lines", "Show all 39 lines");
+    await folds.first().click();
+    await are("Show less", "Show all 39 lines");
+    await returns();
+    await are("Show less", "Show all 39 lines");
+    await folds.last().click();
+    await folds.first().click();
+    await returns();
+    await are("Show all 34 lines", "Show less");
+  } },
+
   "a stretch of work opened after returning to the end of a chat stays open once the PC answers": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });

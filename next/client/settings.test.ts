@@ -681,6 +681,18 @@ it("keeps the size and the wrapping of a terminal for the page where the browser
   expect(termMod.terminalSettings.size).toBe(13);
 });
 
+it("goes back to the size the letters of a terminal have by themselves, also on a page that is opened later", () => {
+  settingsMod.set("terminalFontSize", 17);
+  expect(termMod.terminalSettings.size).toBe(17);
+  settingsMod.set("terminalFontSize", null);
+  settingsMod.refresh();
+  expect(termMod.terminalSettings.size).toBe(13);
+  // an older tab chooses one after that
+  store.set("ovis:settings", JSON.stringify({ ...kept("ovis:settings"), terminalFontSize: 20 }));
+  settingsMod.refresh();
+  expect(termMod.terminalSettings.size).toBe(20);
+});
+
 it("asks a PC that cannot answer for its settings once, however often its list changes, and again after it was away", async () => {
   const pc = pcWith({}, (method) => method === "GET" ? new Response(null, { status: 503 }) : null), live = { address: "", watch: false, connection: "live" };
   for (let i = 0; i < 20; i++) { syncMod.syncPc(live); await Bun.sleep(2); }

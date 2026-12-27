@@ -6,7 +6,6 @@ import { within } from "./outbox.ts";
 import { recall, remember } from "./remember.ts";
 import { all, apply, change, fields, heard, keepSigns, notifySettings, onSet, paint, pending, refresh, said, saved, TOOK, UNSAID } from "./settings.ts";
 import { previewSound } from "./sound.ts";
-import { smallScreen } from "./terminal/settings.ts";
 import { fetch } from "./way.ts";
 
 export const RENDERER_CHOICES = ["auto", "webgl2", "dom"] as const, RENDERER_KEY = "ovis:renderer";
@@ -313,7 +312,8 @@ export function write(name: string, value: unknown, pc?: { address: string; watc
     remember("ovis:alert-filters", JSON.stringify(heard));
   } else if (name === "terminalFontSize") {
     const num = typeof value === "number" ? value : null;
-    remember("ovis:terminal-font-size", JSON.stringify({ value: num, mirrored: num ?? (smallScreen.matches ? 13 : 14) })); if (num !== null) change({ terminalFontSize: num });
+    // the record keeps the size it had: what differs from that is a choice of an older tab
+    remember("ovis:terminal-font-size", JSON.stringify({ value: num, mirrored: num ?? all["terminalFontSize"] ?? null })); if (num !== null) change({ terminalFontSize: num });
   } else if (name === "terminalLineHeight") remember("ovis:terminal-line-height", JSON.stringify(value === 1.1 ? { value } : value));
   else if (name in SEPARATE) {
     remember(SEPARATE[name]!, value === null ? null : JSON.stringify(value));

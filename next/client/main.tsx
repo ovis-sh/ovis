@@ -256,7 +256,8 @@ function followKeyboard(): void {
     const isWrong = !isOne || (inApp && turned && writes && !isOpen && told < whole);
     const height = !isWrong ? told : (writes ? left.get(clientWidth) : undefined) ?? (isOne ? told : clientWidth === wide ? free : clientHeight);
     clearTimeout(stands);
-    if (isOpen && !isWrong) stands = setTimeout(() => { left.set(clientWidth, told); }, STANDS_MS);
+    // the first one counts at once, as somebody may turn it right away. After that only one that stands: on the way of a turn it tells of others
+    if (isOpen && !isWrong) if (left.has(clientWidth)) stands = setTimeout(() => { left.set(clientWidth, told); }, STANDS_MS); else left.set(clientWidth, told);
     style.setProperty("--height", `${height}px`);
     // an iPhone says that the bar at the lower edge takes its room under the keyboard too. In the app of its home screen the page itself gets lower with what is seen of it, as a window does that somebody makes smaller
     open = clientHeight - height > KEYBOARD_PX || (writes && whole - height > KEYBOARD_PX);
