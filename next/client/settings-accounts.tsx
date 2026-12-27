@@ -27,7 +27,12 @@ function Field({ label, hint, ...input }: { label: string; hint?: string } & Com
 /** What the PC answers, or a throw with why it did not do it. */
 async function ask<T>(url: string, method: string, body?: unknown): Promise<T | null> {
   const r = await fetch(url, { method, cache: "no-store", signal: within(60_000), ...body !== undefined && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } });
-  if (!r.ok) { const { code, message } = await readError(r, t.notDone); throw new Refused(code === "account_changed" || code === "cliproxy_changed" ? cw.changed : message); }
+  if (!r.ok) {
+    const { code, message } = await readError(r, t.notDone);
+    // the PC gives each refusal a code: without one, something on the way to it answered, and a 504 did not wait for it
+    if (code === null || r.status === 504) throw new Error("Nobody knows whether the PC took it");
+    throw new Refused(code === "account_changed" || code === "cliproxy_changed" ? cw.changed : message);
+  }
   return r.status === 204 ? null : await r.json() as T;
 }
 class Refused extends Error {}

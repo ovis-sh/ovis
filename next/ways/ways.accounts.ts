@@ -120,7 +120,7 @@ export const ACCOUNT_WAYS: Ways = {
     pc.hub = { configured: true, url: "http://hub.local:8317", ok: true, problem: null };
     pc.hubKey = "old";
     // Playwright does not see in WebKit what the worker of the page asks for
-    await page.addInitScript("const asks = fetch; let lost = 0; globalThis.fetch = (of, how) => { const said = asks(of, how); return how?.method === 'PUT' && String(of?.url ?? of).endsWith('/api/cliproxy') && ++lost === 1 ? said.then(() => { throw new TypeError('lost'); }) : said; }");
+    await page.addInitScript("const asks = fetch; let lost = 0; globalThis.fetch = (of, how) => { const said = asks(of, how); return how?.method === 'PUT' && String(of?.url ?? of).endsWith('/api/cliproxy') && ++lost < 3 ? said.then(() => { if (lost === 1) throw new TypeError('lost'); return new Response('Bad Gateway', { status: 502 }); }) : said; }");
     await open("/next/settings/usage");
     await see(card(page).getByText("http://hub.local:8317 · Connected"));
     const search = page.getByRole("searchbox", { name: "Search settings" }), form = page.getByRole("dialog", { name: "Connect a hub" }), key = form.getByLabel("Management key", { exact: true }), go = form.getByRole("button", { name: "Connect", exact: true }), unknown = /it is not known whether it saved the new key/;
@@ -133,6 +133,11 @@ export const ACCOUNT_WAYS: Ways = {
     await go.click();
     equal(await key.evaluate((one: HTMLInputElement) => one.validity.valueMissing), true);
     equal(pc.hubAsks.length, 1);
+    // nor does one know it where something on the way to the PC answers in its place
+    await key.fill("new");
+    await go.click();
+    await until(() => pc.hubAsks.length === 2);
+    await see(form.getByRole("alert").getByText(unknown));
     await page.keyboard.press("Escape");
     await gone(form);
     await search.fill("");
@@ -142,7 +147,7 @@ export const ACCOUNT_WAYS: Ways = {
     await go.click();
     await gone(form);
     await gone(card(page).getByRole("alert"));
-    deepEqual(pc.hubAsks, ["PUT http://hub.local:8317 key", "PUT http://hub.local:8317 key"]);
+    deepEqual(pc.hubAsks, Array(3).fill("PUT http://hub.local:8317 key"));
   } },
 
   "accounts and a hub that could not be read say so, and are read again for whoever asks": { ...DESKTOP, async walk({ page, pc, open }) {
