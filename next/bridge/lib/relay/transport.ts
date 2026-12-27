@@ -148,6 +148,8 @@ export const RETRY_AT_ONCE_AFTER_MS = 10_000;
 export const CARRIER_PROBE_MS = 3_000;
 export const CARRIER_PROBE_MIN_MS = 1_000;
 const CARRIER_PROBE_RTTS = 4;
+// A missing receipt gets one check, a full probe and, for a short-lived carrier, a pause before the redial.
+const CHECK_RECEIPTS_MS = 1_500, CHECK_IDLE_MS = 12_000;
 const RETRY_JITTER_FROM_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
 /** the pause after an attempt the relay held for a PC that is away: that attempt was a wait, not a hammering */
@@ -202,6 +204,7 @@ export class RelayTransport implements Transport {
   /** the armed resume pause's check of its end on the session's clock, run on every wake detector tick */
   private pauseTick: (() => void) | undefined;
   private wakeReconnect = false;
+  private watchCut: RelayChannel | undefined;
   private cancelWatch: (() => void) | undefined;
   private probingChannel: RelayChannel | undefined;
   private cancelCarrierProbe: (() => void) | undefined;
@@ -432,6 +435,7 @@ export class RelayTransport implements Transport {
         this.endUpgrade();
         this.provenDirect.clear(); this.plannedDirect = undefined;
         this.stopWatch();
+        this.watchCut = undefined;
         this.stopCarrierProbe();
         this.channel = undefined;
         this.routeChanged();
@@ -875,12 +879,18 @@ export class RelayTransport implements Transport {
     this.stopCarrierProbe();
     this.failWaitingHttp(new CarrierDownError());
     this.routeChanged();
-    void this.resumeLoop(channel, suspension);
+    const wait = this.watchCut === channel;
+    this.watchCut = undefined;
+    void this.resumeLoop(channel, suspension, wait);
   }
 
   /** The attempts of one suspension, each chosen by the rule of relay-resume.ts before it starts. */
-  private async resumeLoop(channel: RelayChannel, suspension: number): Promise<void> {
+  private async resumeLoop(channel: RelayChannel, suspension: number, wait: boolean): Promise<void> {
     const mine = (): boolean => !this.stopped && this.resuming === channel && this.suspensions === suspension;
+    if (wait && mine() && channel.resume) {
+      const { clock, lostAt, windowMs } = channel.resume;
+      await this.pause(clock, (lostAt ?? clock.now()) + windowMs);
+    }
     let used: SuspensionUse = { misses: 0, recovery: false };
     let last: AttemptReport | undefined;
     while (mine()) {
@@ -964,6 +974,7 @@ export class RelayTransport implements Transport {
     this.resuming = undefined;
     this.plannedDirect = undefined;
     this.slept = false;
+    this.wakeReconnect = false;
     this.via = this.provisionalVia;
     // the relay that carried the resume is the session's (a race may have picked another); a direct resume keeps it
     this.relay = attempt.taken?.lane.relay ?? this.relay;
@@ -1342,7 +1353,7 @@ export class RelayTransport implements Transport {
 
   /**
    * Only the visible page needs this check. A request (also a terminal key) stays in the mux ledger until
-   * the PC confirms it. Check the ledger at most two seconds apart, and probe after twelve quiet seconds
+   * the PC confirms it. Check the ledger at most 1.5 seconds apart, and probe after twelve quiet seconds
    * even if nothing is on its way. The same probe as on wake has up to three seconds to hear from the PC.
    */
   private watch(): void {
@@ -1355,14 +1366,14 @@ export class RelayTransport implements Transport {
       if (globalThis.document?.visibilityState !== "visible") { this.stopWatch(); return; }
       const { receivedFrames, submitted, acknowledged } = channel.mux.stats;
       const now = timers.now();
-      if (receivedFrames !== last) { last = receivedFrames; quiet = now - 2_000; }
-      cancel = timers.setTimeout(check, 2_000);
-      if (submitted !== acknowledged || now - quiet >= 12_000) {
+      if (receivedFrames !== last) { last = receivedFrames; quiet = now - CHECK_RECEIPTS_MS; }
+      cancel = timers.setTimeout(check, CHECK_RECEIPTS_MS);
+      if (submitted !== acknowledged || now - quiet >= CHECK_IDLE_MS) {
         quiet = now;
-        void this.probeCarrier();
+        void this.probeCarrier(true);
       }
     };
-    let cancel = timers.setTimeout(check, 2_000);
+    let cancel = timers.setTimeout(check, CHECK_RECEIPTS_MS);
     const stop = (): void => cancel();
     this.cancelWatch = stop;
   }
@@ -1379,7 +1390,7 @@ export class RelayTransport implements Transport {
    * prove it alive too: the PONG queues behind what the PC sent before it (a backlog built while the page was hidden), so
    * a deadline that passes while frames still come in waits another one.
    */
-  probeCarrier(): Promise<"alive" | "lost"> {
+  probeCarrier(automatic = false): Promise<"alive" | "lost"> {
     const channel = this.channel;
     if (this.stopped || !channel || this.resuming) return Promise.resolve("lost");
     if (!channel.carrierOpen) { this.dropCarrier(channel); return Promise.resolve("lost"); }
@@ -1395,14 +1406,19 @@ export class RelayTransport implements Transport {
       if (this.probeFound === found) this.stopCarrierProbe();
     };
     const timers = this.options.clock ?? clock;
-    const deadline = Math.min(CARRIER_PROBE_MS, Math.max(CARRIER_PROBE_MIN_MS, CARRIER_PROBE_RTTS * (channel.mux.rttMs ?? 0)));
+    // The idle RTT says little about a busy connection. At 48 kbit/s even a single 16 KiB file
+    // frame ahead of the pong takes almost three seconds. Give the periodic check that whole interval.
+    const deadline = automatic ? CARRIER_PROBE_MS : Math.min(CARRIER_PROBE_MS, Math.max(CARRIER_PROBE_MIN_MS, CARRIER_PROBE_RTTS * (channel.mux.rttMs ?? 0)));
     const wait = (before: typeof channel.mux.stats): void => {
       this.cancelCarrierProbe = timers.setTimeout(() => {
         if (this.probeFound !== found) return;
         const now = channel.mux.stats;
         if ((now.receivedFrames !== before.receivedFrames || now.acknowledged !== before.acknowledged) && this.channel === channel && !this.stopped) { wait(now); return; }
         settle("lost");
-        if (!this.stopped && this.channel === channel) this.dropCarrier(channel);
+        if (this.stopped || this.channel !== channel) return;
+        const pause = automatic && this.upSince !== null && timers.now() - this.upSince < RETRY_AT_ONCE_AFTER_MS;
+        if (pause && channel.resumable) this.watchCut = channel;
+        this.dropCarrier(channel, !pause);
       }, deadline);
     };
     wait(channel.mux.stats);
@@ -1456,6 +1472,7 @@ export class RelayTransport implements Transport {
     this.cancelRetry = undefined;
     this.endUpgrade();
     this.stopWatch();
+    this.watchCut = undefined;
     this.stopCarrierProbe();
     this.channel?.close(); // says GOAWAY, which the abort below would cut short, and the PC would hold the session
     this.channel = undefined;

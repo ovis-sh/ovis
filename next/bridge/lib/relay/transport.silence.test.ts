@@ -23,7 +23,7 @@ async function phone() {
   const keys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
   const device = { ...offer, device_id: "01".repeat(8), public_spki: "", label: "Phone", private_key: keys.privateKey };
   const lines: MuxEngine[] = [];
-  let silent = false, pings = 0;
+  let silent = false, pings = 0, ping = 0n;
   const options: RelayTransportOptions = {
     clock, watchSilence: true,
     openChannel: async (_, options) => {
@@ -33,6 +33,7 @@ async function phone() {
           const frame = decodeFrame(bytes);
           if (frame.type !== FrameType.PING) return;
           pings++;
+          ping = frame.payload;
           if (!silent) {
             mux.receive(encodeFrame({ ...frame, type: FrameType.PONG }));
             mux.receive(encodeFrame({ type: FrameType.RECEIVED, flags: 0, stream_id: 0, payload: mux.stats.submitted }));
@@ -56,7 +57,7 @@ async function phone() {
     clock.advance(ms);
     await first.flush();
   };
-  return { transport, clock, visible, lines, first, advance, pings: () => pings };
+  return { transport, clock, visible, lines, first, advance, pings: () => pings, ping: () => ping };
 }
 
 for (const busy of [false, true]) {
@@ -84,4 +85,53 @@ it("data ahead of the pong keeps the carrier, and no check runs in the backgroun
   expect(f.lines.length).toBe(1);
   f.transport.close();
   expect(f.clock.tasks.size).toBe(0);
+});
+
+it("a short idle RTT does not cut a slow transfer between its frames", async () => {
+  const f = await phone();
+  f.first.rttMs = 200;
+  f.transport.openSocket("/v1/panes/p/terminal");
+  await Promise.resolve();
+  await f.first.flush();
+  for (let i = 1; i <= 10; i++) {
+    await f.advance(2_100);
+    expect(f.lines.length).toBe(1);
+    expect(f.first.active).toBe(true);
+    f.first.receive(encodeFrame({ type: FrameType.PING, stream_id: 0, flags: 0, payload: BigInt(i) }));
+  }
+  expect(f.pings()).toBeGreaterThan(1);
+});
+
+it("pauses before redialling a new carrier the automatic check lost", async () => {
+  const f = await phone();
+  f.transport.openSocket("/v1/panes/p/terminal");
+  await Promise.resolve();
+  await f.first.flush();
+  await f.advance(4_500);
+  expect(f.first.active).toBe(false);
+  await f.advance(249);
+  expect(f.lines.length).toBe(1);
+  await f.advance(1);
+  expect(f.lines.length).toBe(2);
+});
+
+it("keeps typing on a short-RTT carrier through pauses up to 2.5 seconds", async () => {
+  for (const pause of [1_200, 1_500, 2_000, 2_500]) {
+    const f = await phone();
+    f.first.rttMs = 70;
+    const terminal = f.first.openWs({ target: "/v1/panes/p/terminal", headers: [], protocols: [] });
+    await f.first.flush();
+    f.first.receive(encodeFrame({ type: FrameType.WS_ACCEPT, stream_id: 1, flags: 0, payload: { headers: [], protocol: null } }));
+    await f.advance(1_450);
+    terminal.send(new Uint8Array([65]));
+    await f.first.flush();
+    await f.advance(pause);
+    expect(f.first.active).toBe(true);
+    expect(f.pings()).toBe(2);
+    f.first.receive(encodeFrame({ type: FrameType.PONG, stream_id: 0, flags: 0, payload: f.ping() }));
+    f.first.receive(encodeFrame({ type: FrameType.RECEIVED, stream_id: 0, flags: 0, payload: f.first.stats.submitted }));
+    await f.advance(3_000);
+    expect(f.lines.length).toBe(1);
+    f.transport.close();
+  }
 });
