@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, it } from "bun:test";
 import { tempFolders } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -482,9 +483,7 @@ it("removes only the account that was confirmed, also where another one signed i
   const third = await told();
   expect(third.account).toBe("second@example.test");
   expect(await remove({ account, shown: second.whose })).toEqual([409, "account_changed"]);
-  // nor does one that names nobody pass for it
-  expect(await remove({ account, shown: null })).toEqual([409, "account_changed"]);
-  expect(await remove({ account, shown: 3 })).toEqual([400, "invalid_account"]);
+  for (const shown of [null, 3]) expect(await remove({ account, shown })).toEqual([400, "invalid_account"]);
   expect(list.removed()).toEqual([]);
 
   // a token that was renewed is the same account's
@@ -510,4 +509,67 @@ it("removes only the account that was confirmed, also where another one signed i
   // a page from before names none
   expect(await remove({ account })).toBe(204);
   expect(list.removed()).toEqual([account]);
+});
+
+/** The list of one provider that signs in under `root`. `told`: its one account, `anew` once the reading is old. */
+function placed(id: "codex" | "opencode", root: string) {
+  let now = 1_000;
+  const usage = new UsageService({
+    home: root, env: {}, platform: "linux", now: () => now, fetch: async () => Response.json({ rate_limit: { primary_window: { used_percent: 20, limit_window_seconds: 18_000 } }, usage: { weekly: { percent: 12 } } }),
+    keychain: async () => ({ status: "missing" }), run: async () => null, has: () => false,
+  }, USAGE_PROVIDERS.filter((provider) => provider.id === id));
+  const state = join(root, "state");
+  mkdirSync(state);
+  const list = new UsageAccountList(state, usage);
+  return {
+    list,
+    told: async (anew = false) => {
+      if (anew) now += 60 * 60_000;
+      const { providers } = await list.report();
+      expect(providers).toHaveLength(1);
+      const { key, account, whose } = providers[0]!;
+      return { key, account, whose: whose! };
+    },
+    remove: async (account: string, shown: string) => (await list.handle(new Request("http://127.0.0.1/api/usage/accounts", { method: "DELETE", body: JSON.stringify({ account, shown }) }))).status,
+  };
+}
+
+/** Another sign-in comes to the same place under the same name: before the list is read again, and after. */
+async function takesOthersForOthers({ list, told, remove }: ReturnType<typeof placed>, signIn: (token: string) => void, account: string | null) {
+  signIn("one");
+  const first = await told(), { key } = first, whose = expect.stringMatching(/^[0-9a-f]{16}$/);
+  expect(first).toEqual({ key, account, whose });
+  signIn("two");
+  expect(await remove(key, first.whose)).toBe(409);
+  const second = await told();
+  expect(second).toEqual({ key, account, whose });
+  signIn("three");
+  const third = await told(true);
+  expect(third).toEqual({ key, account, whose });
+  expect(new Set([first.whose, second.whose, third.whose]).size).toBe(3);
+  expect(await remove(key, second.whose)).toBe(409);
+  expect(list.removed()).toEqual([]);
+  expect(await remove(key, third.whose)).toBe(204);
+  expect(list.removed()).toEqual([key]);
+}
+
+it("takes another Codex sign-in to the same workspace for another account where neither says which person it is", async () => {
+  const root = newDir();
+  mkdirSync(join(root, ".codex"));
+  await takesOthersForOthers(placed("codex", root), (token) => writeFileSync(join(root, ".codex", "auth.json"), JSON.stringify({ tokens: {
+    access_token: `h.${Buffer.from(JSON.stringify({ exp: 9_999_999_999, jti: token, "https://api.openai.com/auth": { chatgpt_plan_type: "team" } })).toString("base64url")}.s`, account_id: "ws-1",
+  } })), null);
+});
+
+it("takes another OpenCode sign-in to the same workspace for another account where only what its row is called names it", async () => {
+  const root = newDir(), dir = join(root, ".local", "share", "opencode");
+  mkdirSync(dir, { recursive: true });
+  await takesOthersForOthers(placed("opencode", root), (token) => {
+    rmSync(join(dir, "opencode.db"), { force: true });
+    const db = new Database(join(dir, "opencode.db"));
+    db.exec("create table session_v2 (id text primary key); create table credential (id text primary key, integration_id text, label text, active integer, time_created integer, value text)");
+    db.query("insert into credential (id, integration_id, label, active, time_created, value) values (?, 'opencode', 'Work', 1, 1, ?)")
+      .run(`cred_${token}`, JSON.stringify({ type: "oauth", access: token, expires: 9_999_999_999_999, metadata: { orgID: "wrk_1" } }));
+    db.close();
+  }, "Work");
 });

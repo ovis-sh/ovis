@@ -12,6 +12,7 @@ import { Sure } from "./sure.tsx";
 import { useTold } from "./told.ts";
 import { fetch } from "./way.ts";
 import { Window } from "./window.tsx";
+import { t as words } from "./words.ts";
 import { t } from "./limits-words.ts";
 
 const agentOf = (provider: string): string => provider === "antigravity" ? "agy" : provider;
@@ -31,6 +32,8 @@ async function ask<T>(url: string, method: string, body?: unknown): Promise<T | 
     const { code, message } = await readError(r, t.notDone);
     // the PC gives each refusal a code: without one, something on the way to it answered, and a 504 did not wait for it
     if (code === null || r.status === 504) throw new Error("Nobody knows whether the PC took it");
+    // it knows no `shown`: an older Ovis than the one that told whose the account is
+    if (code === "invalid_account") throw new Refused(words.tooOld);
     throw new Refused(code === "account_changed" || code === "account_not_found" || code === "cliproxy_changed" ? cw.changed : message);
   }
   return r.status === 204 ? null : await r.json() as T;
@@ -64,7 +67,7 @@ export function Accounts({ own: { address, connection }, watchOnly, lists }: { o
   };
   const close = (): void => setDoing(null), idle = busy || off;
   /** `shown`: what somebody said yes to. The PC takes nothing else off its list. */
-  const list = (one: UsageAccount, method: "DELETE" | "POST"): Promise<void> => run(() => ask(`${address}/api/usage/accounts`, method, { account: one.key, ...method === "DELETE" && { shown: one.whose ?? null } }));
+  const list = (one: UsageAccount, method: "DELETE" | "POST"): Promise<void> => run(() => ask(`${address}/api/usage/accounts`, method, { account: one.key, ...method === "DELETE" && one.whose !== undefined && { shown: one.whose } }));
   const face = (one: UsageAccount) => ({ mark: <Mark agent={{ id: agentOf(one.id), name: serviceNow(one) }} size={16} />, label: one.account ?? serviceNow(one) });
   return <>
     <Card title={cw.accounts}>

@@ -119,6 +119,22 @@ export const ACCOUNT_WAYS: Ways = {
     equal(pc.hub.configured, true);
   } },
 
+  "an older Ovis of the PC is asked to take an account off as it knows it, and where it cannot is said to need an update": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.accountsOld = true;
+    has(pc, account("claude", "work"), account("codex", "home", { key: "codex@0123456789ab", whose: "one" }));
+    await open("/next/settings/usage");
+    const list = card(page), yes = page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true });
+    await list.getByRole("button", { name: "Remove Claude · work@example.com" }).click();
+    await yes.click();
+    await see(list.getByText("Claude · Removed from Ovis", { exact: true }));
+    // the PC went back to an older Ovis after it told whose this one is
+    await list.getByRole("button", { name: "Remove Codex · home@example.com" }).click();
+    await yes.click();
+    await see(list.getByRole("alert").getByText("The Ovis there is too old for it. Update it first."));
+    await see(list.getByRole("button", { name: "Remove Codex · home@example.com" }));
+    deepEqual(pc.accountAsks, ["DELETE claude:work", "DELETE codex@0123456789ab"]);
+  } },
+
   "a new key of the hub whose answer was lost is not taken for saved, on the page and in the search, and is asked for again": { ...DESKTOP, async walk({ page, pc, open }) {
     has(pc);
     pc.hub = { configured: true, url: "http://hub.local:8317", ok: true, problem: null };

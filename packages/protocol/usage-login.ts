@@ -29,10 +29,11 @@ export interface UsageLoginAccounts {
 export interface UsageAccountRemoval {
   readonly account: string;
   /**
-   * DELETE: whose account it was (ProviderUsage.whose, null where the list said none) to whoever confirmed it. Where
-   * another one stands under its key by now, nothing is removed (409 account_changed). Absent from a page from before.
+   * DELETE: whose account it was (ProviderUsage.whose) to whoever confirmed it. Where another one stands under its key by
+   * now, nothing is removed (409 account_changed). Absent where the list said none, and from a page from before; a server
+   * from before refuses a request that has it (400 invalid_account).
    */
-  readonly shown?: string | null;
+  readonly shown?: string;
 }
 
 /** What a login pane asks of its user, read from its screen: never a token, only what the CLI shows to type or open. */

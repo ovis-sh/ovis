@@ -247,7 +247,7 @@ export class UsageAccountList {
     }
     const body: unknown = await request.json().catch(() => null);
     if (!isJsonObject(body) || Object.keys(body).some((name) => name !== "account" && name !== "shown") || typeof body["account"] !== "string" || body["account"].length === 0
-      || (body["shown"] !== undefined && body["shown"] !== null && typeof body["shown"] !== "string")) {
+      || (body["shown"] !== undefined && typeof body["shown"] !== "string")) {
       return badRequest("invalid_account", "Name one listed account");
     }
     const key = body["account"];
@@ -260,7 +260,7 @@ export class UsageAccountList {
     const listed = (await this.usage.report()).providers.some((account) => account.key === key);
     if (!listed) return jsonResponse({ error: { code: "account_not_found", message: "This PC no longer lists that account" } }, 404);
     // the report may have taken its time: looked at once more, with nothing to wait for between that and the write
-    if (confirmed && (await this.usage.stands?.(key, true) === false || (this.usage.whose?.(key) ?? null) !== shown)) {
+    if (confirmed && (await this.usage.stands?.(key, true) === false || this.usage.whose?.(key) !== shown)) {
       return jsonResponse({ error: { code: "account_changed", message: "Another account is signed in there now, and was not removed" } }, 409);
     }
     this.change(({ keys, restored }) => ({

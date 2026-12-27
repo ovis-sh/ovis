@@ -58,6 +58,8 @@ interface Entry {
   askedAt: number | null;
   /** pre-upgrade key (e.g. `grok:default` or `codex:<workspace>`) for a now place-keyed local-only credential */
   legacyKey?: string;
+  /** the sign-in says which person it is, so that a renewed token is told from another sign-in at the same place */
+  person?: boolean;
   /** opaque cross-source identity hash (email + Codex workspace) used to match duplicates in the same report */
   sameAccount?: string;
   gone?: true;
@@ -194,10 +196,10 @@ export class UsageService {
     // a locked keychain says nothing of another account (collect), and one that stays locked must not keep its row for good
     if (now && "locked" in now) return true;
     // the workspace stands beside the token in Codex's file, so that one token can be there for another one; and a token
-    // that was only renewed is told by the name too, as others sign in to the same workspace
+    // that was only renewed is told by who it is, as others sign in to the same workspace: where nothing says that, it is another one
     const place = now ? legacyKeyOf(provider.id, now) : null;
     if (now && holderOf(now) === entry.holder && (place === null || place === entry.legacyKey)) return true;
-    if (now?.account && now.account.label === entry.usage?.account && place === entry.legacyKey) return true;
+    if (entry.person && now?.account?.person && now.account.label === entry.usage?.account && place === entry.legacyKey) return true;
     this.searches.delete(provider.id);
     this.entries.delete(source);
     return false;
@@ -205,12 +207,12 @@ export class UsageService {
 
   private readonly secret = randomBytes(32);
   /**
-   * Whose sign-in was read last at the place of `key` (ProviderUsage.whose): name and workspace, or the token where it has
-   * no name, which only this server can tell from the answer. Undefined for an account listed by its own id.
+   * Whose sign-in was read last at the place of `key` (ProviderUsage.whose): the person and the workspace, or the token
+   * where nothing says which person it is; only this server can tell either from it. Undefined for an account listed by its own id.
    */
   whose(key: string): string | undefined {
     const entry = [...this.entries.values()].find((held) => held.usage?.key === key && key.startsWith(`${held.usage.id}@`));
-    return entry && createHmac("sha256", this.secret).update(JSON.stringify([entry.usage?.account ?? entry.holder, entry.legacyKey])).digest("hex").slice(0, 16);
+    return entry && createHmac("sha256", this.secret).update(JSON.stringify([entry.person ? "person" : "token", entry.person ? entry.usage?.account : entry.holder, entry.legacyKey])).digest("hex").slice(0, 16);
   }
 
   /** Maps discovered place-keyed local-only keys (`grok@<hash>`, `codex@<hash>`, `opencode@<hash>`) to their legacy pre-upgrade keys. */
@@ -418,7 +420,12 @@ export class UsageService {
       }
       for (const key of named) this.dropped.delete(key);
     }
-    for (const [source, entry] of read) this.entries.set(source, entry);
+    read.forEach(([source, entry], i) => {
+      const signIn = found[i]!;
+      // what the CLI alone knows comes with its reading; a locked keychain leaves it as it was
+      entry.person = provider.forget ? entry.usage?.account != null : "locked" in signIn ? this.entries.get(source)?.person === true : signIn.account?.person === true;
+      this.entries.set(source, entry);
+    });
     const sources = read.map(([source]) => source);
     const timed = read.filter(([, entry]) => !this.isSkippedEntry(entry.usage, entry.legacyKey, this.lastSkipped, this.lastExempt));
     this.searches.set(provider.id, { readAt: now, nextAt: Math.min(now + FRESH_MS, ...timed.map(([, entry]) => entry.nextAt)), sources });
