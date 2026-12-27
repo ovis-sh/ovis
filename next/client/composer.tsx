@@ -243,7 +243,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
       return void earlier().then((to) => {
         const here = box.current;
         if (!here || here.value !== text) return;
-        if (!to) say(text, []);
+        if (!to) sayDraft(text, []);
         here.value = "";
         write("");
         if (to) go(to);
@@ -258,10 +258,10 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
       // a comment that was written since stays for the next message
       const { text, files } = drafts.of(draftKey), along = waiting(text).filter(({ id }) => first.some((one) => one.id === id));
       if (!text.trim() && files.length === 0 && along.length === 0) return;
-      say(text, files, along);
+      sayDraft(text, files, along);
       drafts.put(draftKey, { text: "", files: [] });
     }));
-    say(field.value, files, first);
+    sayDraft(field.value, files, first);
     field.value = "";
     write("", []);
   };
@@ -281,10 +281,14 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     }, () => setRefused(t.connection.lost)).finally(() => { asking.current = false; });
     return true;
   };
-  const say = (text: string, files: readonly File[], first = waiting(text)): void => {
+  const say = (text: string, files: readonly File[], first = waiting(text), mark?: string): void => {
     // a comment goes out once, and so does what it goes with, also where nothing was written
-    const shown = drafts.of(draftKey), mark = isSame(shown, { text, files, to: undefined }) ? shown.mark : undefined;
     went(draftKey, first, send(withComments(first, text), files, mark ?? first[0]?.id));
+  };
+  /** What stands in the box, by its mark: only for who empties the box then. What leaves it as it is, as a quick reply of the same words, would use up the mark, and the draft would never go. */
+  const sayDraft = (text: string, files: readonly File[], first = waiting(text)): void => {
+    const shown = drafts.of(draftKey);
+    say(text, files, first, isSame(shown, { text, files, to: undefined }) ? shown.mark : undefined);
   };
 
   const does = working && model.known && nothing ? "stop" : nothing ? "nothing" : "send";

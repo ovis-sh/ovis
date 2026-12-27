@@ -1603,6 +1603,25 @@ export const WAYS: Ways = {
     equal(pc.typed[6], "pay gets > A passage\nSays one\n\n> A passage\nSays two");
   } },
 
+  "a quick reply of the words that stand in the box goes each time it is pressed, and so do those in the box": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    await page.addInitScript(`localStorage["ovis:settings"] = JSON.stringify({ showQuickReplies: true, quickReplies: ["continue"] })`);
+    await open();
+    const reply = page.getByRole("button", { name: "continue", exact: true });
+    await box(page).fill("continue");
+    for (const times of [1, 2]) {
+      await reply.tap();
+      await until(() => pc.typed.length === times);
+      // what comes sooner than a second is one double tap
+      await page.evaluate("{ const now = Date.now; Date.now = () => now() + 2_000; }");
+    }
+    equal(await box(page).inputValue(), "continue");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 3);
+    deepEqual(pc.typed, ["pay gets continue", "pay gets continue", "pay gets continue"]);
+  } },
+
   // a private window of WebKit, as in these ways, keeps no file for another one
   "a draft with a file that two windows show goes to the agent once, though Send is pressed in both": { on: "chromium", async walk({ page, pc, open }) {
     pc.gone("question:q1");
