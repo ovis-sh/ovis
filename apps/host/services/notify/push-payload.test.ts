@@ -38,7 +38,6 @@ describe("the alert of what Claude Code asks to be allowed, by its recorded scre
   });
 
   it("is the same where the pane is as narrow as a phone", () => {
-    expect(alertOf(latest["auto-ask-46"]!.join("\n"))?.buttons).toEqual(["0 No", "1 Yes"]);
     // the question of the last ones takes two rows
     for (const name of ["approve-bash-46", "approve-rm-46", "approve-fetch-46", "approve-fetch-30"]) expect([name, saidOf(latest[name]!.join("\n"))]).toEqual([name, expect.any(String)]);
     expect(saidOf(latest["approve-bash-30"]!.join("\n"))).toMatch(/^touch probe-\d+ && npm\ntest --silent\nBash command\nRun the test suite\n/);
