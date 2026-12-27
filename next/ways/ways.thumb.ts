@@ -883,7 +883,7 @@ export const THUMB_WAYS: Ways = {
       Object.defineProperty(navigator, "clipboard", { value: { writeText: (text: string) => { (globalThis as { copied?: string }).copied = text; return Promise.resolve(); } } });
       Object.defineProperty(navigator, "share", { value: (what: ShareData) => { (globalThis as { shared?: unknown }).shared = what.url; return Promise.reject(new DOMException("closed", "AbortError")); } });
     });
-    await open("/next/pane/pay/chat");
+    await open("/pane/pay/chat");
     const link = page.getByRole("log").getByRole("link", { name: "the docs" }), sheet = page.getByRole("dialog", { name: "the docs" });
     await see(link);
     // a browser presses what a finger is lifted from, unless the page has kept it from that

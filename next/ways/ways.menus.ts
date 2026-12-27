@@ -369,7 +369,7 @@ export const MENU_WAYS: Ways = {
   } },
 
   "on herdr-core a workspace is closed alone and its worktrees stay, or all of them as a group": { ...PC, async walk({ page, pc, open }) {
-    await open("/next/pane/count");
+    await open("/pane/count");
     await come(page);
     const checkout = row(page, "workspace", "|checkout");
     // herdr closes it alone only where another one stands in the same folder of the repository
@@ -391,7 +391,7 @@ export const MENU_WAYS: Ways = {
     pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr-core" });
     await until(async () => { const has = (await menuOf(page, checkout)).join(); await page.keyboard.press("Escape"); await gone(menu(page)); return has === "Rename workspace,Close group,Close workspace,Collapse"; });
     await closesAlone(page, pc, async (name) => { await menuOf(page, checkout); await entry(page, name).click(); });
-    equal(new URL(page.url()).pathname.startsWith("/next/pane/count"), true);
+    equal(new URL(page.url()).pathname.startsWith("/pane/count"), true);
   } },
 
   "on a phone too a workspace is closed alone on herdr-core, from the list, and its worktrees stay": { async walk({ page, pc, open }) {
@@ -899,7 +899,7 @@ export const MENU_WAYS: Ways = {
     for (const id of ["pay", "export", "retry"]) pc.change(id, { status: "idle", background: undefined });
     const tabs = ["pay-tab", "export-tab", "retry-tab"], tab = (id: string): Locator => row(page, "tab", `${id}-tab`);
     pc.onChange = (change) => { if (change.do === "close_tab") { tabs.splice(tabs.indexOf(change.tab), 1); pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: tabs.map((id) => id.slice(0, -4)), tabs: [...tabs] }); } return null; };
-    await open("/next/pane/pay/chat");
+    await open("/pane/pay/chat");
     await has(page.getByRole("combobox"));
     await tab("export").getByRole("link").click({ button: "middle" });
     await gone(tab("export"));
@@ -907,7 +907,7 @@ export const MENU_WAYS: Ways = {
     await tab("retry").getByRole("link").click({ button: "middle" });
     await gone(tab("retry"));
     await has(tab("pay"));
-    equal(new URL(page.url()).pathname, "/next/pane/pay/chat");
+    equal(new URL(page.url()).pathname, "/pane/pay/chat");
   } },
 
   "whoever does something else while a tab closes is not brought back to the tabs": { ...PC, async walk({ page, pc, open }) {
@@ -916,7 +916,7 @@ export const MENU_WAYS: Ways = {
     pc.change("export", { status: "idle", background: undefined });
     const answer = Promise.withResolvers<void>(), tab = row(page, "tab", "export-tab");
     pc.onChange = () => answer.promise.then(() => { pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "retry"], tabs: ["pay-tab", "retry-tab"] }); return null; });
-    await open("/next/pane/pay/chat");
+    await open("/pane/pay/chat");
     await tab.getByRole("link").click({ button: "middle" });
     await until(() => pc.layouts.length === 1);
     await page.getByRole("button", { name: "Hide workspace list" }).click();
@@ -932,7 +932,7 @@ export const MENU_WAYS: Ways = {
     pc.put({ kind: "tab", id: "retry-tab", name: null, shape: { pane: "retry" }, alone: null });
     pc.change("retry", { agent: null, status: "idle", title: "zsh" });
     pc.change("export", { status: "working" });
-    await open("/next/pane/pay/chat");
+    await open("/pane/pay/chat");
     const tab = (id: string): Locator => row(page, "tab", `${id}-tab`);
     await tab("export").getByRole("link").click({ button: "middle" });
     await see(asks(page));
@@ -946,7 +946,7 @@ export const MENU_WAYS: Ways = {
     equal(await page.evaluate("document.activeElement === document.body"), true);
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["retry"], tabs: ["retry-tab"] });
     pc.gone("tab:pay-tab");
-    await open("/next/pane/retry/terminal");
+    await open("/pane/retry/terminal");
     // what was kept of before has it as the third one still
     const name = "Tab 1";
     await see(tab("retry").getByText(name, { exact: true }));
@@ -957,7 +957,7 @@ export const MENU_WAYS: Ways = {
     await gone(asks(page));
     // of two agents the row has the name of the one that is open
     pc.put({ kind: "tab", id: "retry-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "export" }, second: { pane: "pay" } }, alone: null }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["export", "pay"], tabs: ["retry-tab"] });
-    await open("/next/pane/pay/chat");
+    await open("/pane/pay/chat");
     await see(tab("retry").getByText("결제 중복 막기"));
     await menuOf(page, tab("retry"));
     await see(menu(page).getByText("결제 중복 막기"));
@@ -968,7 +968,7 @@ export const MENU_WAYS: Ways = {
   "the last pane of a workspace is asked about by the word that was pressed, and what ends something is red with its sign": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay"], tabs: ["pay-tab"] }, { kind: "tab", id: "pay-tab", name: "Payments", shape: { pane: "pay" }, alone: null });
-    await open("/next/pane/pay/chat");
+    await open("/pane/pay/chat");
     for (const [kind, id, what, name] of [["pane", "pay", "pane", "결제 중복 막기"], ["tab", "pay-tab", "tab", "Payments"]] as const) {
       await menuOf(page, row(page, kind, id));
       const ends = entry(page, `Close ${what}`), ink = (one: Locator): Promise<string> => one.first().evaluate((one) => getComputedStyle(one).color);
@@ -984,13 +984,13 @@ export const MENU_WAYS: Ways = {
 
   "More begins with the one that waits, then has what today's Ovis has, and ends no workspace; that is in the list": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    await open("/next/pane/export/chat");
+    await open("/pane/export/chat");
     await come(page);
     await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
     await has(menu(page));
     // each of them comes in its own time
     for (const late of ["Changed files 3", "To my message above"]) await see(entry(page, late));
-    const rows = (await menu(page).getByRole("menuitem").locator("span:first-of-type").allInnerTexts()).filter((name) => name && !/^(?:Back to the earlier|Open in the old)/.test(name));
+    const rows = (await menu(page).getByRole("menuitem").locator("span:first-of-type").allInnerTexts()).filter(Boolean);
     deepEqual(rows, ["Open the next one that waits", "Search conversation", "Changed files 3", "Pull requests", "Copy link", "To my message above", "Web page", "New tab with agent…"]);
     await page.keyboard.press("Escape");
     ok((await menuOf(page, row(page, "workspace", "|checkout"))).some((name) => /^Close (?:workspace|group)$/.test(name)));

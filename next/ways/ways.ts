@@ -13839,12 +13839,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.gone("question:q1");
     // the list comes a second after the page, which here never passes
     await page.addInitScript("{ const later = setTimeout; globalThis.setTimeout = (act, ms, ...rest) => ms === 1000 ? 0 : later(act, ms, ...rest); }");
-    await open("/next/pane/pay/chat");
+    await open("/pane/pay/chat");
     await tap(page.getByRole("button", { name: "More", exact: true }));
     equal(await page.locator(".list").count(), 0);
     await tap(page.getByRole("dialog", { name: "More" }).getByRole("button", { name: "Search", exact: true }));
     await until(() => page.evaluate("document.activeElement?.matches('input[type=search]')"));
-    equal(new URL(page.url()).pathname, "/next/");
+    equal(new URL(page.url()).pathname, "/");
   } },
 
   "on a phone More has the rows of today's Ovis first and then the new ones, and none that closes a workspace": { async walk({ page, pc, open }) {
@@ -13860,7 +13860,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const sheet = page.getByRole("dialog", { name: "More" });
     await see(sheet);
     await see(sheet.getByText("Changed files 3", { exact: true }));
-    const rows = (await sheet.locator("button > span:first-of-type, a > span:first-of-type").allInnerTexts()).filter((name) => !/^(?:Back to the earlier|Open in the old)/.test(name));
+    const rows = (await sheet.locator("button > span:first-of-type, a > span:first-of-type").allInnerTexts());
     deepEqual(rows, ["Open the next one that waits", "Search", "Search conversation", "Files", "Pull requests", "Copy link", "Alerts on this device", "Changed files 3", "To my message above", "Web page", "New tab with agent…"]);
     equal(await sheet.getByText("New tab here", { exact: true }).count(), 0);
     // tapping Changed files opens the changes screen, whose Back button returns to the pane
@@ -13881,7 +13881,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await tap(sheet.getByRole("button", { name: "Search", exact: true }));
     await gone(sheet);
     await until(() => page.evaluate("document.activeElement?.matches('input[type=search]')"));
-    equal(new URL(page.url()).pathname, "/next/");
+    equal(new URL(page.url()).pathname, "/");
     await page.goBack();
     await see(page.getByRole("button", { name: "More", exact: true }));
     // nothing uncommitted: Changed files stays on a phone too, without a count
