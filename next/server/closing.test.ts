@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Pane } from "../protocol/v1.ts";
 import { Chats } from "./chats.ts";
-import { cutsOf, mayClose } from "./closing.ts";
+import { cutsOf, LOCKED, mayClose, mayEnd } from "./closing.ts";
 import type { Runtime } from "./runtime.ts";
 import { Turns } from "./turns.ts";
 
@@ -13,6 +13,15 @@ const listOf = (panes: readonly Pane[], isStale = false) => ({ news: async () =>
 const quiet = { closes: async () => ({ goesOn: false, record: undefined, unsaid: true }) };
 /** Why it is not closed without a question; undefined where it is. */
 const why = async (asked: Promise<void>): Promise<string | undefined> => asked.then(() => undefined, (error: Error & { kind?: string }) => cutsOf(error.kind) ?? error.message);
+
+it("ends no locked agent, by its pane, its tab, its workspace or its worktree, by the id that the locks have", () => {
+  const panes = [pane("a", "idle"), pane("moved", "idle", { own: "before" })], pins = [{ kind: "pane" as const, id: "before", locked: true }, { kind: "pane" as const, id: "a" }];
+  const list = { ...listOf(panes), all: () => ({ type: "all" as const, entities: [{ kind: "workspace" as const, id: "w", name: "w", panes: ["a", "moved"], tabs: ["t"] }, { kind: "workspace" as const, id: "free", name: "free", panes: ["a"], tabs: [] }] }) };
+  for (const wanted of [{ do: "close", pane: "moved" }, { do: "close_tab", tab: "t" }, { do: "close_workspace", workspace: "w" }, { do: "delete_worktree", workspace: "w", folder: "/w" }] as const) expect(() => { mayEnd(wanted, list, pins); }).toThrow(LOCKED);
+  for (const wanted of [{ do: "close", pane: "a" }, { do: "close_workspace", workspace: "free" }, { do: "name_tab", tab: "t", name: "x" }] as const) mayEnd(wanted, list, pins);
+  // that of another PC with the same id is not it
+  mayEnd({ do: "close", pane: "moved" }, list, [{ ...pins[0]!, pc: "mini" }]);
+});
 
 it("looks at every agent in a tab as it is now, and names what weighs most", async () => {
   const close = (panes: readonly Pane[], stale = false) => why(mayClose({ do: "close_tab", tab: "t", resting: true }, {}, listOf(panes, stale), quiet, new Turns()));

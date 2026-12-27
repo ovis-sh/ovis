@@ -93,6 +93,8 @@ export class ScriptedPc {
   preferences: Record<string, unknown> = {};
   preferencesRev = 0;
   preferencesFail = false;
+  /** Its list tells of a new lock only once the way puts it there. */
+  pinsLate = false;
   preferences403 = false;
   readonly preferencesPut: Record<string, unknown>[] = [];
   readonly preferencesPuts: { settings: Record<string, unknown>; expected_revision?: number | undefined }[] = [];
@@ -1004,7 +1006,10 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
           const entity = target.entities.get("pc") as Pc | undefined;
           if (entity) {
             const showUsage = target.preferences["showUsage"];
-            target.put({ ...entity, settings: projectNextSettings(target.preferences), ...typeof showUsage === "boolean" && { usage: showUsage } });
+            // as apps/host/services/next-pins.ts tells them
+            const { agentLocks, lockedAgents } = target.preferences, locks = agentLocks === true && Array.isArray(lockedAgents) ? lockedAgents : [];
+            const pins = target.pinsLate ? undefined : entity.pins?.map(({ pc, kind, id }) => ({ ...pc !== undefined && { pc }, kind, id, ...kind === "pane" && locks.includes(`${pc ?? "local"}:${id}`) && { locked: true } }));
+            target.put({ ...entity, ...pins && { pins }, settings: projectNextSettings(target.preferences), ...typeof showUsage === "boolean" && { usage: showUsage } });
           }
           return Response.json({ revision: target.preferencesRev, settings: target.preferences });
         }

@@ -101,7 +101,7 @@ export function watched(rows: readonly Row[], before: Watched | null, { isAtWork
   const had = before && before.from !== null && at(before.from) < 0 ? null : before;
   const tail = rows.findLast(({ kind }) => kind !== "unread"), first = beginOf(rows, rows.findLastIndex((row) => !isBeside(row))), word = rows[first];
   const last = lastIn(rows.findLast((row) => row.kind === "work" || (row.kind === "entry" && (row.entry.type === "text" || isWord(row)))));
-  const sent = tail?.kind === "sent" && tail.sent.what.kind === "message" && !isTrouble(tail.sent) ? tail.id : had?.sent, isSaid = had !== null && sent !== had.sent;
+  const sent = tail?.kind === "sent" && tail.sent.what.kind === "message" && !isTrouble(tail.sent) && !tail.sent.waits ? tail.id : had?.sent, isSaid = had !== null && sent !== had.sent;
   // a turn whose beginning comes in from further up is the same one
   const was = had?.begin === undefined ? -1 : at(had.begin), isNext = isSaid || (was >= 0 && beginOf(rows, was) !== first);
   let from = !had || (!looks && follows && last !== had.seen) ? null : had.from, mid = had?.mid === true;

@@ -6,6 +6,7 @@ import { useKey } from "./keys.ts";
 import { withListNow } from "./list-live.ts";
 import type { PcView } from "./pc.ts";
 import { isOn, linkTo, paneOf, panesOf, pinsIn, shownOf, tabsOf, workspacesOf } from "./pcs.ts";
+import { asks, usePicks } from "./screens/picks.ts";
 import type { Layout } from "./screens/tabs.tsx";
 import { rowOf } from "./tab-pins.ts";
 import { lastOf, pinnedFirst, treeOf } from "./workspaces.ts";
@@ -24,6 +25,8 @@ function agentsNow(pcs: readonly PcView[]): string[] {
   return drawn.length > 0 ? [...new Set(drawn)]
     : shownOf(pcs).filter(isOn).flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace).filter(({ agent }) => agent).map(({ id }) => linkTo(pc, id))));
 }
+/** Somebody is at an agent in a box beside the pane: what closes does not mean the pane. */
+const isBeside = (): boolean => document.activeElement?.closest("[data-box]")?.querySelector("[data-agent-box]") != null;
 const placeOf = (link: string): string => link.replace(/(\/pane\/[^/]+).*$/, "$1");
 
 /** What the keys do that lead from the pane somebody looks at to another one, and those that change its tab. */
@@ -67,7 +70,9 @@ export function Steps({ pcs, pc, workspace, pane, layout }: { pcs: readonly PcVi
   useKey("splitRight", shapes ? () => void layout.change({ do: "split", pane: pane.id, to: "right" }) : undefined);
   useKey("splitDown", shapes ? () => void layout.change({ do: "split", pane: pane.id, to: "down" }) : undefined);
   useKey("zoom", shapes && !("pane" in tab.shape) ? () => void layout.change({ do: "alone", pane: pane.id, on: tab.alone === null }) : undefined);
-  useKey("closePane", may ? () => layout.close(tab, pane.id) : undefined);
-  useKey("closeTab", may ? () => layout.close(tab) : undefined);
+  // what is picked in the list is closed in its place, also where nothing here may be
+  const picks = usePicks().size > 0;
+  useKey("closePane", may || picks ? () => { if (!asks.now?.() && may && !picks && !isBeside()) layout.close(tab, pane.id); } : undefined);
+  useKey("closeTab", may ? () => { if (!isBeside()) layout.close(tab); } : undefined);
   return null;
 }

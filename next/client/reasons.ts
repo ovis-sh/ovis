@@ -21,6 +21,8 @@ const SENTENCES: readonly (readonly [RegExp, string, string, string])[] = [
     "$1 では使えない選択です: $2", "$1 不能使用此选项启动：$2"],
   [/^Nobody here knows the agents of (.+)$/, "그 컴퓨터의 에이전트는 여기서 시작할 수 없어요: $1",
     "そのコンピューターのエージェントは、ここからは開始できません: $1", "无法从这里启动那台电脑上的 Agent：$1"],
+  [/^An agent there is locked\. Unlock it in its menu first\.$/, "그 안의 에이전트가 잠겨 있어요. 메뉴에서 먼저 잠금을 해제하세요.",
+    "その中のエージェントはロックされています。先にメニューでロックを解除してください。", "其中有已锁定的 Agent。请先在它的菜单中解锁。"],
   // worktrees
   [/^Worktrees are made only on the PC that runs Ovis$/, "워크트리는 Ovis가 도는 PC에서만 만들 수 있어요.",
     "ワークツリーは Ovis が動いている PC でのみ作成できます。", "只能在运行 Ovis 的电脑上创建工作树。"],

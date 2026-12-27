@@ -1,5 +1,5 @@
 import { agentOf } from "../agents/index.ts";
-import type { Change, Cuts, Pane } from "../protocol/v1.ts";
+import type { Change, Cuts, Pane, Pin } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
 import type { Chats } from "./chats.ts";
 import type { List } from "./list.ts";
@@ -30,6 +30,16 @@ export async function mayClose(wanted: Change, runtime: Pick<Runtime, "elsewhere
   const worst = CUTS.find((one) => cuts.includes(one));
   if (worst) throw new Refusal(`${WHY[worst]}.`, `cuts ${worst}`);
 }
+
+/** Refuses what would end an agent that somebody locked: a device that asks for it may not have heard of that yet. herdr itself or a script still can. */
+export function mayEnd(wanted: Change, list: Pick<List, "pane" | "panesOf" | "all">, pins: readonly Pin[] = []): void {
+  const locked = new Set(pins.flatMap(({ pc, kind, id, locked }) => pc === undefined && kind === "pane" && locked ? [id] : []));
+  if (locked.size === 0) return;
+  const spaces = (id: string): readonly string[] => list.all().entities.flatMap((one) => one.kind === "workspace" && one.id === id ? one.panes : []);
+  const ends = wanted.do === "close" ? [wanted.pane] : wanted.do === "close_tab" ? list.panesOf(wanted.tab).map(({ id }) => id) : wanted.do === "close_workspace" || wanted.do === "delete_worktree" ? spaces(wanted.workspace) : [];
+  if (ends.some((id) => locked.has(list.pane(id)?.own ?? id))) throw new Refusal(LOCKED);
+}
+export const LOCKED = "An agent there is locked. Unlock it in its menu first.";
 
 async function cutOff({ id, agent, status, background, handed }: Pane, runtime: Pick<Runtime, "elsewhere">, chats: Pick<Chats, "closes">): Promise<Cuts | null> {
   if (handed) return "asks";
