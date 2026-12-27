@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from "react";
 
-/** The answer that this stands in, by its PC, its pane and the name that it keeps from when it is written, and that as `hashOf` has it: no word of a chat is written down here. "": nobody comes back to it. */
+/** The answer that this stands in, by its PC, its pane and its name in the record, or the one it has while it is written, and that as `hashOf` has it: no word of a chat is written down here. "": nobody comes back to it. */
 export const Answer = createContext("");
 
 /** So many are kept of what somebody opened, the ones they came to last. */
@@ -38,6 +38,13 @@ let isNew = false;
 export function press(name: string, open: boolean): void {
   if (pressed.get(name) !== open) isNew = true;
   keepLast(pressed, name, open);
+}
+const down = new Set<string>();
+/** The answer that was written as `was` is in the record, where a page that is loaded anew finds it as `now`: what was opened in it goes along. */
+export function putDown(was: string, now: string): void {
+  if (down.has(was)) return;
+  down.add(was);
+  for (const [name, open] of [...pressed]) if (name.startsWith(`${was}|`)) { pressed.delete(name); press(`${now}${name.slice(was.length)}`, open); }
 }
 function save(): void {
   if (!isNew) return;
