@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -386,6 +386,19 @@ it("gives a new agent its first message once, when its line has stood for a mome
   over.abort();
   const late = pane("claude", () => line(""));
   expect([(await late.talk.first("p", { ...given, request: crypto.randomUUID() }, over.signal)).result, late.typed]).toEqual(["refused", []]);
+  // nor while Ovis ends
+  const ends = pane("claude", () => line("")), waits = ends.talk.first("p", { ...given, request: crypto.randomUUID() }, new AbortController().signal);
+  ends.talk.end();
+  expect([(await waits).result, ends.typed]).toEqual(["refused", []]);
+  // a line that stands is there, however long the looks at it took
+  let clock = 0;
+  const slow = pane("claude", (after) => line(after === 1 ? "Go on" : ""), (after) => ({ status: after > 1 ? "working" : "idle", mark: `${after}` })), now = Date.now, time = spyOn(Date, "now").mockImplementation(() => now() + clock);
+  try {
+    const sent = slow.talk.first("p", { ...given, request: crypto.randomUUID() }, new AbortController().signal);
+    await Bun.sleep(300);
+    clock = 61_000;
+    expect((await sent).result).toBe("delivered");
+  } finally { time.mockRestore(); }
 }, 10_000);
 
 it("takes a command to one that is to be signed in, which the runtime calls blocked before the dialog of that comes up and while it is there", async () => {

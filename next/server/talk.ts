@@ -153,6 +153,10 @@ export class Talk {
     this.receipts.tell(request, went ? { result: "delivered" } : { result: "refused", why: "failed" });
   }
 
+  #ended = false;
+  /** Ovis ends: a first message that still waits for its agent is not sent. One that is being typed goes on to its Enter. */
+  end(): void { this.#ended = true; }
+
   /**
    * The first message of a new agent whose command could not take it: as any other, once its line is there. Whoever sends the
    * same one waits for this. Where the agent asks something first, as whether to trust the folder, it is not sent. Until then
@@ -163,14 +167,14 @@ export class Talk {
       try {
         let look: Look | null = null, stands = 0;
         for (const end = Date.now() + STARTS_MS; stands < STANDS; await Bun.sleep(STARTED_MS)) {
-          if (access.aborted) return { result: "refused", why: "failed" };
+          if (access.aborted || this.#ended) return { result: "refused", why: "failed" };
           look = await this.questions.look(pane).catch(() => null);
           if (look?.question) return { result: "refused", why: "question" };
           stands = look && !look.early && line(look) ? stands + 1 : 0;
-          if (Date.now() > end) return { result: "refused", why: look ? "no_input" : "no_agent" };
+          if (stands < STANDS && Date.now() > end) return { result: "refused", why: look ? "no_input" : "no_agent" };
         }
       } catch { return { result: "refused", why: "failed" }; }
-      return this.#inTurn(pane, () => this.#message(pane, given, access), begins);
+      return this.#inTurn(pane, async () => this.#ended ? { result: "refused", why: "failed" } : this.#message(pane, given, access), begins);
     });
   }
 
