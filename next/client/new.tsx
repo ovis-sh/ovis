@@ -9,7 +9,7 @@ import { timeOf } from "./chat/foot.tsx";
 import { t as chat } from "./chat/words.ts";
 import { ROW } from "./box/frame.tsx";
 import { t as files } from "./box/words.ts";
-import { AddressFields, calledBy, gitWords, holdsSecret, isAddress, toBegin, useAddress, wordsFor } from "./git-address.tsx";
+import { AddressFields, calledBy, gitWords, holdsSecret, isAddress, isFar, toBegin, useAddress, wordsFor } from "./git-address.tsx";
 import { closeOver, go } from "./go.ts";
 import { assign, goneIn, groupIn, keepGroup } from "./group-edit.ts";
 import { groupsNow, machineOf } from "./groups.ts";
@@ -337,7 +337,7 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
     filled.current = about;
   }, [about, git, at.busy]);
   const SEGMENT = "min-h-7 min-w-0 flex-auto truncate rounded-sm px-2 text-sm font-medium text-dim hover:text-text aria-pressed:bg-tab aria-pressed:text-strong aria-pressed:shadow-thumb touch:min-h-10", SEGMENTS = "flex gap-0.5 rounded-md border border-hair bg-track p-0.5 shadow-sunk";
-  const source = !workspace && <div className={SEGMENTS} role="group" aria-label={gitWords.source}>
+  const source = !workspace && (git !== null || !isFar(pc)) && <div className={SEGMENTS} role="group" aria-label={gitWords.source}>
     {([[false, gitWords.folder], [true, gitWords.git]] as const).map(([is, label]) => <button key={label} type="button" aria-pressed={(git !== null) === is} className={SEGMENT} onClick={() => { if ((git !== null) !== is) beginsAt(is ? "" : null); }}>{label}</button>)}
   </div>;
 

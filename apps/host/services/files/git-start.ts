@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } fr
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 
-import { hasGit } from "../../../../next/server/git.ts";
+import { hasGit } from "../../../../packages/hc/git.ts";
 import { gitEnvironment } from "../../../../packages/hc/worktrees.ts";
 import type {
   GitResolveResponse,

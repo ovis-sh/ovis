@@ -3,7 +3,6 @@ import { lstat, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import type { Changes } from "../protocol/v1.ts";
 import { type Files, Refused } from "./files.ts";
-import { hasGit } from "./git.ts";
 
 const MOST_FILES = 2_000;
 const MOST_LIST = 2 * 1024 * 1024;
@@ -23,7 +22,7 @@ const WHAT: Record<string, Changes["files"][number]["what"]> = { A: "added", D: 
 /** What git printed, `cut` where that was more than `most`; null where it refused. */
 export async function git(folder: string, args: string[], most = 64 * 1024): Promise<{ text: string; cut: boolean } | null> {
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))), GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
-  if (!hasGit()) throw new Refused(409, "git_unavailable", "git is not installed on this PC");
+  if (Bun.which("git") === null) throw new Refused(409, "git_unavailable", "git is not installed on this PC");
   const run = Bun.spawn(["git", ...QUIET, "-C", folder, ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: DEADLINE_MS, killSignal: "SIGKILL", maxBuffer: most });
   const [bytes, fault] = await Promise.all([new Response(run.stdout).bytes(), new Response(run.stderr).text(), run.exited]);
   if (bytes.length >= most) return { text: new TextDecoder().decode(bytes.subarray(0, most)), cut: true };
