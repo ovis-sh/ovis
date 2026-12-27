@@ -33,6 +33,13 @@ export const DEVICES: Record<string, { on: "chromium" | "webkit"; device: Device
     "Backspace inside a syllable": [[...safari(...HAN), safariBack("하"), safariBack("ㅎ"), safariBack(""), "a"], "a"],
     "dictation corrects itself": [[...dictation(true), "Enter"], "This is a test.⏎"],
     "전환, the key to the chat": [[...safari("ㅈ", "저", "전"), ...safari("ㅎ", "호", "화", "환"), "Shift+Meta+J"], "전환"],
+    // the syllable goes in before the key that ends it, whatever that is for the program
+    "한, Shift+Enter": [[...safari(...HAN), "Shift+Enter", "a"], "한\x1b⏎a"],
+    "한, Cmd+Backspace": [[...safari(...HAN), "Meta+Backspace", "a"], "한\x15a"],
+    "한, Cmd and the arrows": [[...safari(...HAN), "Meta+ArrowLeft", ...safari(...GEUL), "Meta+ArrowRight", "a"], "한\x01글\x05a"],
+    "한 and a full stop": [[...safari(...HAN), { key: ".", keyCode: 229, first: "edits", edits: [["insertText", ".", 0]] }, "Space"], "한. "],
+    "Backspace past a syllable that is gone": [["a", "b", ...safari("ㅎ"), safariBack(""), "Backspace", "c"], "ac"],
+    "Backspace by its own number, before its edit and after it": [[...safari(...HAN), { key: "Backspace", keyCode: 8, first: "edits", edits: [["insertReplacementText", "하", 1]] }, "Space", ...safari(...GEUL), { key: "Backspace", keyCode: 8, edits: [["insertReplacementText", "그", 1]] }, "Space"], "하 그 "],
   } },
   "iPad Safari": { on: "webkit", device: { platform: "MacIntel", touch: 5, userAgent: mac("27.2") }, size: { width: 1000, height: 700 }, types: {
     "abc한글, space": [["a", "b", "c", ...jamo("ㅎㅏㄴ", HAN, false), ...jamo("ㄱㅡㄹ", GEUL, false), "Space"], "abc한글 "],
@@ -57,6 +64,7 @@ export const DEVICES: Record<string, { on: "chromium" | "webkit"; device: Device
     "Chinese: nihao to 你好": [[{ compose: ["n", "ni", "ni h", "ni hao"], commit: "你好" }, "Enter"], "你好⏎"],
     "a composition given up": [[{ compose: ["ㅎ", "하"], commit: null }, "a"], "a"],
     "Linux: a digit picks a candidate": [[pick("2", 50, "地"), pick("1", 49, "的")], "地的"],
+    "Linux: Space picks a candidate, and a digit a word, which no key is told for": [[pick(" ", 32, "的"), { key: "3", keyCode: 51, edits: [["insertText", "的地", 0]] }, "1", "a", "Space"], "的的地1a "],
     // a word that is marked stands in the terminal's hidden field, for Linux to paste
     "한글 after a word was marked": [["a", { mark: "deploy" }, ...composed, "Enter"], "a한글⏎"],
     "Linux: a period from an input method after a word was marked": [["a", "b", { mark: "deploy" }, { key: "Process", keyCode: 229, edits: [["insertText", ".", 0]] }, "Enter"], "ab.⏎"],
