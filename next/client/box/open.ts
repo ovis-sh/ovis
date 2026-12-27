@@ -107,12 +107,19 @@ function written(key: string): Map<string, readonly Open[]> {
   } catch { return new Map(); }
 }
 const now = written(KEPT);
-for (const [workspace, agents] of written(KEPT_AGENTS)) {
-  const boxes = [...now.get(workspace) ?? []], last = Math.max(0, ...boxes.map(({ id }) => id));
-  // two windows may have written down more together than there can be
-  for (const [i, { nth = Infinity, ...box }] of agents.slice(-MOST_AGENTS).entries()) boxes.splice(nth, 0, { ...box, id: last + 1 + i });
-  now.set(workspace, boxes);
+/** The agents of all workspaces as they are written down, each in its place among the other boxes. One that stands there already stays the same box. */
+function readAgents(): void {
+  const kept = written(KEPT_AGENTS);
+  for (const workspace of new Set([...now.keys(), ...kept.keys()])) {
+    const had = now.get(workspace) ?? NONE, boxes = had.filter(({ at }) => !agentAt(at));
+    let last = Math.max(0, ...had.map(({ id }) => id));
+    for (const { nth = Infinity, ...box } of kept.get(workspace) ?? NONE) boxes.splice(nth, 0, { ...box, id: had.find((one) => same(one, box))?.id ?? ++last });
+    if (boxes.length > 0 || had.length > 0) now.set(workspace, boxes);
+  }
 }
+readAgents();
+// another window has put one there or closed one
+globalThis.addEventListener?.("storage", ({ key }) => { if (key !== KEPT_AGENTS) return; readAgents(); for (const tell of changed) tell(); });
 
 export function change(workspace: string, how: (all: readonly Open[]) => readonly Open[]): void {
   const before = now.get(workspace) ?? NONE, after = how(before);
@@ -122,11 +129,9 @@ export function change(workspace: string, how: (all: readonly Open[]) => readonl
     const those = (boxes: readonly Open[]): readonly Open[] => boxes.filter(({ at }) => (agentAt(at) !== undefined) === (key === KEPT_AGENTS)), had = those(before), own = those(after);
     // another tab may have written the others since, and those of other workspaces
     if (had.length === own.length && own.every((box, i) => box === had[i])) continue;
-    const all = written(key), isAmong = (some: readonly Open[], box: Open): boolean => some.some((one) => same(one, box));
-    // of the agents another window may have others beside the same pane
-    const theirs = key === KEPT ? [] : (all.get(workspace) ?? []).filter((box) => !isAmong(had, box) && !isAmong(own, box)), next = key === KEPT ? own : [...theirs, ...own.map((box) => ({ ...box, nth: after.indexOf(box) }))];
+    const all = written(key);
     all.delete(workspace);
-    if (next.length > 0) all.set(workspace, next);
+    if (own.length > 0) all.set(workspace, key === KEPT ? own : own.map((box) => ({ ...box, nth: after.indexOf(box) })));
     remember(key, JSON.stringify([...all].slice(-MOST)));
   }
   for (const tell of changed) tell();

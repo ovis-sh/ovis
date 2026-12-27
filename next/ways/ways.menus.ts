@@ -2359,6 +2359,20 @@ export const MENU_WAYS: Ways = {
     await page.reload();
     await see(count.getByRole("combobox"));
     equal(await boxes.count(), 2);
+    // a second window has the same, and what is closed in one is closed in both, also once the other opens one more
+    const other2 = await page.context().newPage(), there = other2.locator("[data-box]"), retry = boxes.getByRole("region", { name: "재시도 테스트" });
+    await other2.goto(page.url());
+    await until(async () => await there.count() === 2);
+    await retry.getByRole("button", { name: "Close", exact: true }).click();
+    await until(async () => await there.count() === 1);
+    await come(other2);
+    await other2.mouse.move(...await middle(other2.locator('.agents [data-row="|refund"]')));
+    await other2.mouse.down();
+    await other2.mouse.move(800, 400, { steps: 6 });
+    await other2.mouse.up();
+    for (const those of [there, boxes]) await until(async () => await those.count() === 2);
+    for (const one of [page, other2]) equal(await one.locator("[data-box]").getByRole("region", { name: "재시도 테스트" }).count(), 0);
+    await other2.close();
     await count.getByRole("button", { name: "Switch to the terminal" }).click();
     await see(count.locator("section.terminal"));
     await count.getByRole("button", { name: "Close", exact: true }).click();
