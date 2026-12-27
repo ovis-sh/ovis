@@ -10,7 +10,7 @@
  */
 import * as z from "zod/mini";
 import { id, known, MOST_LOOKS, pc, Pin, Question, request, time, word } from "./v1-first.ts";
-export { Changed, Entity, entitiesIn, Event, Failure, keyOf, known, Limit, MOST_LOOKS, OtherPc, Pane, Pc, Pin, Question, Receipt, Shape, Status, Stopped, Tab, Workspace, Writing } from "./v1-first.ts";
+export { Changed, COLLIE, Entity, entitiesIn, Event, Failure, keyOf, known, Limit, MOST_LOOKS, OtherPc, Pane, Pc, Pin, Question, Receipt, Shape, Status, Stopped, Tab, Workspace, Writing } from "./v1-first.ts";
 
 /** Columns or rows of a terminal, also as an address says them. */
 const cells = z.coerce.number().check(z.int(), z.gte(1), z.lte(1_000));
@@ -115,9 +115,10 @@ export const Entry = z.discriminatedUnion("type", [
    *   summary  the conversation goes on from this summary of it, which may be empty
    *   output   what a command printed that the person ran
    *   stop     the person ended the turn
+   *   cut      the program ended in the middle of the turn, of which nothing more comes
    * `limit`: what the account may use up is used up, until it `opens` again; null where nothing says when.
    */
-  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(word(["session", "task", "summary", "output", "stop"], undefined)), title: z.optional(z.string()), ended: z.optional(word(["failed", "cancelled"], "failed")), limit: z.optional(z.object({ opens: z.nullable(time) })) }),
+  z.object({ type: z.literal("note"), id, at: z.nullable(time), text: z.string(), failed: z.optional(z.literal(true)), of: z.optional(word(["session", "task", "summary", "output", "stop", "cut"], undefined)), title: z.optional(z.string()), ended: z.optional(word(["failed", "cancelled"], "failed")), limit: z.optional(z.object({ opens: z.nullable(time) })) }),
 ]);
 export type Entry = z.infer<typeof Entry>;
 /** The entries of a chat. One this version does not know stands there as a note, with its text where it has one. */
@@ -252,8 +253,9 @@ export type Finds = z.infer<typeof Finds>;
 /**
  * GET /v1/panes/:pane/files?named=: the files below its folder, or the one that `below` names, that somebody means by
  * these letters, by their paths from there, the likeliest first: 20 of them, or as many as `most` says, up to 100; `plain`: without what begins with a dot.
+ * `documents`: all that are Markdown instead, up to 1000 of them, and `more` says whether there are others; an older PC then goes by the letters, and says nothing of that.
  */
-export const NamedFiles = z.object({ files: z.array(z.string()) });
+export const NamedFiles = z.object({ files: z.array(z.string()), more: z.optional(z.boolean()) });
 export type NamedFiles = z.infer<typeof NamedFiles>;
 
 /** A step of the plan an agent keeps: still open, what it does now, or done. */
@@ -589,10 +591,11 @@ export type Folder = z.infer<typeof Folder>;
 
 /**
  * GET /v1/panes/:pane/changes: the files of the pane's Git repository that are not as in its last commit, or with
- * `?of=branch` as where its branch left the main one; what is not committed counts in both.
+ * `?of=branch` as where its branch left the main one; what is not committed counts in both. `?of=staged`: what the next
+ * commit would take, and `?of=commits&base=&head=` what lies between two of them, the last one where no `head` is named.
  *
- * With `?from=&path=`, and `&was=` for a renamed one, what changed in one of them since the commit `from`, as Git writes
- * it, in plain text. One that is `new` has no such text: all of the file is.
+ * With `?from=&path=`, and `&was=` for a renamed one, what changed in one of them since the commit `from`, or from there
+ * to `&to=`, as Git writes it, in plain text. One that is `new` has no such text: all of the file is.
  */
 export const Changes = z.object({
   /** The repository's folder, which every `path` begins in. */
@@ -602,6 +605,8 @@ export const Changes = z.object({
   /** What the branch is compared with; null for the last commit. */
   main: z.nullable(z.string()),
   from: z.string(),
+  /** The commit it is compared with, or `staged`; not there where that is the files themselves. An older PC knows only those. */
+  to: z.optional(z.string()),
   /** By path. `new`: Git does not know the file yet. `now` is another one once the file is another one. The lines `added` and `removed`, null where Git does not count them. */
   files: z.array(z.object({ path: z.string(), was: z.nullable(z.string()), what: word(["new", "added", "changed", "renamed", "deleted", "conflict"], "changed"), added: z.nullable(z.number()), removed: z.nullable(z.number()), now: z.optional(z.string()) })),
   /** There are more. */

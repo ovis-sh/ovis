@@ -303,7 +303,7 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
             </div>
             {browsing && <Browse {...{ pc, naming, setNaming, making, unname }} at={folder} onPick={setFolder} onDone={(shown) => { if (shown !== folder) setFolder(shown); setBrowsing(false); unname(() => null); }} />}
           </Field> : !tree && !earlier && <Field label={WORDS.folder}><p className="flex min-h-8.5 items-center gap-2 rounded-md border border-dashed border-line-strong px-3 text-sm text-text" title={folder}><FolderOpen size={16} className="flex-none text-dim" /><span className="truncate text-left font-mono [direction:rtl]"><span dir="ltr">{folder}</span></span></p></Field>}
-          {asks && !browsing && known.length > 1 && <Field label={WORDS.recentFolders}><ul className={`flex gap-2 ${every ? "flex-wrap" : ""}`} aria-label={WORDS.recentFolders}>{(every ? known : known.slice(0, FOLDERS)).map((one) => <li key={one} className="min-w-0"><button type="button" title={one} aria-pressed={one === folder} className={`${CHOICE} rounded-full sheet:px-2.5`} onClick={() => setFolder(one)}><FolderIcon size={14} className="flex-none text-dim sheet:hidden" /><span className="truncate">{nameOf(one)}</span></button></li>)}
+          {asks && !browsing && known.length > 1 && <Field label={WORDS.recentFolders}><ul className={`flex gap-2 ${every ? "flex-wrap" : "sheet:flex-wrap"}`} aria-label={WORDS.recentFolders}>{(every ? known : known.slice(0, FOLDERS)).map((one) => <li key={one} className="min-w-0"><button type="button" title={one} aria-pressed={one === folder} className={`${CHOICE} rounded-full sheet:px-2.5`} onClick={() => setFolder(one)}><FolderIcon size={14} className="flex-none text-dim sheet:hidden" /><span className="truncate">{nameOf(one)}</span></button></li>)}
             {!every && known.length > FOLDERS && <li className="flex-none"><button type="button" className={`${CHOICE} rounded-full text-dim`} aria-label={`${t.showMore} +${known.length - FOLDERS}`} title={t.showMore} onClick={() => showEvery(true)}>+{known.length - FOLDERS}</button></li>}</ul></Field>}
           {!workspace && where}
           {tree === "open" && from && <Trees key={from.id} pc={pc} workspace={from} onPick={(path) => void start({ do: "open_worktree", workspace: from.id, path })} />}
@@ -335,9 +335,12 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
             </div>}
             {hears && <Field label={WORDS.firstMessage}><textarea className={`${FIELD} field-sizing-content h-auto min-h-14.5 max-h-40 resize-none py-2 touch:h-auto sheet:h-auto`} rows={2} value={first} placeholder={WORDS.tellFirst} aria-label={WORDS.firstMessage} onChange={({ target }) => { setFirst(target.value); write(begun, { first: target.value }); setState({}); }} />{long && <p className="text-sm text-blocked" role="status">{chat.tooMuch(MOST)}</p>}</Field>}
           </>}
-          {isOn(pc) && !tree && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && permits(agent.id, may.permission) })} />}
         </fieldset>
       </div>
+      {/* no menu leads to them: below the fields, however many those are, they stay in sight */}
+      <fieldset disabled={starting} className={earlier ? "min-h-0 flex-auto overflow-y-auto overscroll-contain px-5 pb-4 sheet:pb-5" : "max-h-[40dvh] min-w-0 flex-none overflow-y-auto overscroll-contain px-5 pb-3 empty:hidden"}>
+        {isOn(pc) && !tree && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && permits(agent.id, may.permission) })} />}
+      </fieldset>
       <p className="flex-none px-5 pb-3 text-sm text-dim empty:hidden" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : WORDS.starting : failed || unsure ? <span className="text-blocked">{failed ?? WORDS.maybeStarted}</span> : !isOn(pc) ? t.connection[pc.connection] : unmade ? WORDS.nameFirst : tree && !from && treeWords.notNow}</p>
       <footer className="flex flex-none justify-end gap-2 border-t border-hair bg-well px-5 py-3">
         <button type="button" className={`${BUTTON} hover:bg-hover`} disabled={starting} onClick={() => { throwAway(begun); keepDraft(begun, null); keepChosen(place, null); closeOver(); }}>{t.cancel}</button>
@@ -347,7 +350,7 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
   );
 }
 
-/** So many recent folders stand in one line. */
+/** So many recent folders stand in one line, and on a phone in as many lines as their names need. */
 const FOLDERS = 4;
 
 const looked = (pc: PcView, panes: readonly string[]): number => { const seen = viewed(), at = seen.findIndex((key) => panes.some((pane) => key === `${pc.address}|${pane}`)); return at < 0 ? seen.length : at; };
@@ -409,14 +412,12 @@ function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: stri
   const [all, setAll] = useState(sought);
   // where one is open changes with the panes
   const panes = [...pc.entities.values()].flatMap((one) => one.kind === "pane" ? [`${one.id} ${one.agent?.id}`] : []).join();
-  const answer = useAnswer<Conversations>(pc, talksIn(folder), panes), found = answer?.conversations ?? [], some = found.length > 0, [open, setOpen] = useState(sought), list = useRef<HTMLUListElement>(null);
-  // whoever opens them sees them, below however many fields
-  useEffect(() => { if (open && !sought) list.current?.scrollIntoView({ block: "nearest" }); }, [open]);
+  const answer = useAnswer<Conversations>(pc, talksIn(folder), panes), found = answer?.conversations ?? [], some = found.length > 0, [open, setOpen] = useState(sought);
   if (!some) return sought && <p className="text-sm text-dim" role="status">{answer ? t.nothingFound : WORDS.readingSessions}</p>;
-  // in the form of a new tab they take one line until somebody wants them
+  // in the form of new work they take one line until somebody wants them
   return <section className="flex min-w-0 flex-col gap-1">
-    {sought ? <p className="text-xs text-dim">{WORDS.startedIn} <code className="wrap-anywhere">{folder}</code></p> : <h2><button type="button" className={`${ROW} -mx-2 w-auto! px-2 text-dim`} aria-expanded={open} onClick={() => setOpen(!open)}><History size={16} className="flex-none" />{WORDS.goOnWith}{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button></h2>}
-    {open && <ul ref={list} className="flex flex-col rounded-md border border-line p-1">
+    {sought ? <p className="text-xs text-dim">{WORDS.startedIn} <code className="wrap-anywhere">{folder}</code></p> : <h2><button type="button" className={`${ROW} -mx-2 w-auto! px-2 font-medium touch:min-h-11`} aria-expanded={open} onClick={() => setOpen(!open)}><History size={16} className="flex-none text-dim" />{WORDS.goOnWith}{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button></h2>}
+    {open && <ul className="flex flex-col rounded-md border border-line p-1">
     {(all ? found : found.slice(0, 6)).map((one) => {
       const inside = <><Mark agent={one.agent} tint="text-text" /><span className="flex min-w-0 flex-1 flex-col text-left"><span className="line-clamp-2 wrap-anywhere">{one.title}</span>{one.first && <span className="line-clamp-2 text-xs text-dim wrap-anywhere">{one.first}</span>}</span><small className="flex flex-none flex-col items-end text-xs text-dim"><time dateTime={new Date(one.at).toISOString()}>{timeOf(one.at)}</time>{one.pane !== null && WORDS.openNow}</small>{one.pane === null ? <History size={14} className="flex-none text-dim" /> : <ExternalLink size={14} className="flex-none text-dim" />}</>;
       const row = `${ROW} h-auto! py-2 pl-2`;

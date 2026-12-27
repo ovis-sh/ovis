@@ -1,8 +1,9 @@
-import { ArrowUpDown, BookOpen, Bot, Box, CalendarClock, Check, ChevronDown, Compass, Gauge, Hand, History, Lock, type LucideIcon, MessageSquare, MessagesSquare, Monitor, MousePointer2, Plus, RotateCw, ShieldOff, SignalHigh, SquareTerminal, Tags, Users } from "lucide-react";
+import { ArrowUpDown, BookOpen, Bot, Box, CalendarClock, Check, ChevronDown, Gauge, Hand, History, Lock, type LucideIcon, MessageSquare, Monitor, MousePointer2, RotateCw, ShieldOff, SignalHigh, SquareTerminal, Tags } from "lucide-react";
 import { type ComponentProps, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { UPDATE_HEADER } from "../protocol/preferences.ts";
 import { AGENT_PERMISSIONS, agentDisplayName, ALL_USAGE_MACHINES, CLAUDE_LAUNCH_MODES, CODEX_LAUNCH_MODES, MIN_HC_VERSION, MODEL_ALIASES, MODEL_NAME, modelCapability, PERMISSION_ON, skipPermission, SUPPORTED_AGENT_KINDS, supportedHcVersion, type AgentCatalogResponse, type AgentCatalogRow, type AgentIntegration, type AgentModelsResponse, type AgentSkillsChange, type AgentSkillsResponse, type RuntimeHealth, type RuntimeName, type StatuslineState } from "../protocol/settings-agents.ts";
 import type { Limit } from "../protocol/v1.ts";
+import { Awaited } from "./awaited.tsx";
 import { copy } from "./copy.ts";
 import { agentRuns, InstallButton, InstallTile, NotInstalled, useInstalls } from "./install.tsx";
 import { later } from "./later.ts";
@@ -10,8 +11,8 @@ import { within } from "./outbox.ts";
 import { Mark, matching, settingsLink } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { pcOf } from "./pcs.ts";
-import { pending, saved, set, settings } from "./settings.ts";
-import { BTN, BTN_GHOST, Card, Choice, Fold, Found, INPUT, pcApi, Row, says, Segmented, Sought, SwitchRow, Toggle, StillRow } from "./settings-parts.tsx";
+import { pending, set, settings } from "./settings.ts";
+import { BTN, BTN_GHOST, Card, Choice, Fold, Found, INPUT, pcApi, Row, says, Segmented, Sought, SwitchRow, Toggle } from "./settings-parts.tsx";
 import { GroupNames } from "./settings-groups.tsx";
 import { isHeard, sharedValue } from "./settings-sync.ts";
 import { Sure } from "./sure.tsx";
@@ -22,7 +23,7 @@ import type { AgentsSettingsWords } from "./words/settings/agents-en.ts";
 import type { SettingsWords } from "./words/settings/en.ts";
 
 export type AgentSettingsPageId = "agents" | "permissions" | "models" | "usage" | "runtime" | "experimental";
-const useSignIn = later(() => import("./signin.tsx"));
+const useSignIn = later(() => import("./signin.tsx")), useAccounts = later(() => import("./settings-accounts.tsx"));
 const useWords = later(async () => (language === "ko" ? await import("./words/settings/agents-ko.ts") : await import("./words/settings/agents-en.ts")).agentsWords);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v), rawText = (v: unknown): string => typeof v === "string" ? v : JSON.stringify(v);
 const barePc = (id: string): string => id.replace(/^(?:account|shell-pc)-(?=[0-9a-f]{32}$)/, "");
@@ -94,7 +95,7 @@ function SkillsCard({ own, watchOnly, w }: { own: PcView; watchOnly: boolean; w:
 }
 
 const useSplit = matching("(min-width: 900px)"), SUMMARY = "flex min-h-11 min-w-0 flex-1 items-center gap-3 px-4 py-2 text-left", FACT = "border-t border-hair [&>[data-row]]:min-h-11 [&>[data-row]]:px-0 [&>[data-row]]:pt-1 [&>[data-row]]:pb-0";
-function AgentsPage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; own: PcView; watchOnly: boolean; on: boolean; w: AgentsSettingsWords }) {
+function AgentsPage({ pcs, own, watchOnly, w }: { pcs: readonly PcView[]; own: PcView; watchOnly: boolean; w: AgentsSettingsWords }) {
   const [pcAddr, setPcAddr] = useState(own.address), target = pcs.find((p) => p.address === pcAddr) ?? own, isLocal = target.address === own.address;
   const { catalog, failed, checking, recheck, take } = useCatalog(target, watchOnly), checks = useRef<HTMLButtonElement>(null);
   const installs = useInstalls(target, (found, id) => {
@@ -110,7 +111,13 @@ function AgentsPage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; ow
     if (target.connection !== "live") return;
     const abort = new AbortController(); setIntErr(false);
     void fetch(pcApi(target, "integrations"), { signal: within(REQ_MS, abort.signal) })
-      .then(async (r) => { if (!r.ok) throw new Error(String(r.status)); const d = await r.json() as { integrations: AgentIntegration[] }; if (!abort.signal.aborted) setInts({ addr: target.address, list: d.integrations }); }).catch(() => { if (!abort.signal.aborted) setIntErr(true); });
+      .then(async (r) => {
+        // a PC whose runtime has none of them says so with 404, and nothing has failed there
+        const none = r.status === 404;
+        if (!r.ok && !none) throw new Error(String(r.status));
+        const { integrations } = none ? { integrations: [] } : await r.json() as { integrations: AgentIntegration[] };
+        if (!abort.signal.aborted) setInts({ addr: target.address, list: integrations });
+      }).catch(() => { if (!abort.signal.aborted) setIntErr(true); });
     return () => abort.abort();
   }, [target.address, target.connection]);
   const integrations = ints?.addr === target.address ? ints.list : [], installed = catalog?.agents.filter((a) => a.state.installed === true) ?? [], installable = catalog?.agents.filter((a) => a.state.installed === false && a.install !== null) ?? [];
@@ -138,7 +145,6 @@ function AgentsPage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; ow
     </div>}
     {target.connection !== "live" && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.pcOffline(target.name || w.runtime.thisPc)}</p>}
     <div className="-mb-3 flex flex-wrap items-center justify-end gap-3">
-      {!watchOnly && isLocal && <a className={BTN_GHOST} {...settingsLink(on, "agents", "guide")}><Compass size={14} aria-hidden="true" />{w.agents.setupGuide}</a>}
       <button ref={checks} type="button" className={`${BTN_GHOST} min-w-30`} aria-disabled={checking || target.connection !== "live" || undefined} aria-busy={checking || undefined} onClick={() => { if (!checking && target.connection === "live") recheck(); }}><RotateCw size={14} aria-hidden="true" />{checking ? w.agents.checking : w.agents.checkAgain}</button>
     </div>
     {catalog?.path_problem && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.agents.pathProblem}<br /><code className="font-mono wrap-anywhere">{catalog.path_problem}</code></p>}
@@ -164,7 +170,7 @@ function AgentsPage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; ow
       <div className="grid grid-cols-2 gap-2">{installable.map((a) => <Found key={a.id} text={[a.name, w.agents.install]}><InstallTile pc={target} agent={a} is={installs.of(a.id)} onInstall={() => installs.begin(a.id)} w={w} /></Found>)}</div>
     </Fold>}
     {!watchOnly && catalog && <NotInstalled pc={target} agents={catalog.agents} of={installs.of} w={w} />}
-    {renew?.renew && signInMod && <signInMod.SignIn agent={renew.agent} account={renew.renew} done={() => void fetch(`${own.address}/v1/limits`, { cache: "no-store" })} close={() => setRenew(null)} />}
+    {renew?.renew && signInMod && <signInMod.SignIn agent={renew.agent} whose={{ account: renew.renew }} done={() => void fetch(`${own.address}/v1/limits`, { cache: "no-store" })} close={() => setRenew(null)} />}
   </>;
 }
 
@@ -294,8 +300,8 @@ function ModelsPage({ own, watchOnly, w }: { own: PcView; watchOnly: boolean; w:
   </>;
 }
 
-function UsagePage({ pcs, own, watchOnly, on, said, w }: { pcs: readonly PcView[]; own: PcView; watchOnly: boolean; on: boolean; said: SettingsWords; w: AgentsSettingsWords }) {
-  const pcName = own.name || w.runtime.thisPc, disabled = watchOnly || own.connection !== "live", scope = w.scopeAllDevices(pcName);
+function UsagePage({ pcs, own, watchOnly, said, w }: { pcs: readonly PcView[]; own: PcView; watchOnly: boolean; said: SettingsWords; w: AgentsSettingsWords }) {
+  const accounts = useAccounts(), pcName = own.name || w.runtime.thisPc, disabled = watchOnly || own.connection !== "live", scope = w.scopeAllDevices(pcName);
   const usageOn = pending.has("showUsage") ? settings.usage : (sharedValue("showUsage") ?? pcOf(own)?.usage ?? settings.usage) === true;
   const count = sharedValue("usageCount") === "used" ? "used" : "left", glance = sharedValue("usageGlance") === "week" ? "week" : "session";
   const rawSort = sharedValue("usageSort"), sort = rawSort === "remaining" || rawSort === "used" ? rawSort : "manual";
@@ -334,7 +340,7 @@ function UsagePage({ pcs, own, watchOnly, on, said, w }: { pcs: readonly PcView[
     </Card>
     {usageOn && away.length > 0 && <p className="px-4 text-xs text-dim">{w.usage.notRead(away.join(", "))}</p>}
     {usageOn && <p className="px-4 text-xs text-dim">{w.usage.metersNote}</p>}
-    <Card><Row icon={Users} label={w.usage.otherAccounts} help={w.usage.otherAccountsDesc}><a className={BTN_GHOST} {...settingsLink(on, "usage", "other-accounts")}><Plus size={16} aria-hidden="true" />{said.old.addAccount}</a></Row></Card>
+    {accounts ? <accounts.Accounts own={own} watchOnly={watchOnly} lists={usageOn} /> : <Awaited part={useAccounts} />}
   </>;
 }
 
@@ -399,20 +405,6 @@ function RuntimePage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; o
   </>;
 }
 
-/** The Collie's face, in its own colours in every theme, as an agent's logo is. */
-const Collie = () => <svg className="size-4" viewBox="0 0 64 64">
-  <path fill="#FBE8CB" d="M32 62.500c-3.600 0-6.600-1.400-8.400-3.800-4.200 1.300-8.700-.2-11-3.700-4.400-.4-7.900-3.700-8.300-8-.2-2.600.7-5 2.400-6.700-1.700-4.300-.3-9.200 3.500-11.800 1-5 4-8 8-9h27.600c4 1 7 4 8 9 3.800 2.600 5.200 7.500 3.500 11.800 1.700 1.700 2.600 4.100 2.400 6.700-.4 4.300-3.900 7.600-8.300 8-2.300 3.500-6.800 5-11 3.700-1.800 2.400-4.800 3.800-8.400 3.800Z"/>
-  <path fill="#A9622F" d="M15 24C12.500 17.500 12.300 10.500 14.600 5.200c.7-1.500 2.400-2 3.700-1C22.300 7.300 26 11.500 28 16.500Z"/>
-  <path fill="#A9622F" d="M49 24c2.500-6.500 2.700-13.500.4-18.800-.7-1.500-2.400-2-3.700-1C41.700 7.300 38 11.500 36 16.500Z"/>
-  <path fill="#7A4320" d="M14.600 5.200c.7-1.500 2.400-2 3.700-1 2.300 1.800 4.500 4 6.200 6.400-1.500 3.400-4.400 6.600-7.600 7.900-1 .4-2-.2-2.200-1.300-.8-4.200-1.100-8.700-.1-12Z"/>
-  <path fill="#7A4320" d="M49.400 5.200c-.7-1.500-2.400-2-3.700-1-2.300 1.800-4.500 4-6.200 6.400 1.500 3.400 4.400 6.600 7.600 7.900 1 .4 2-.2 2.200-1.300.8-4.200 1.100-8.700.1-12Z"/>
-  <path fill="#D5843F" d="M32 12c9.500 0 17.300 5.500 17.300 14.500 0 6-3.300 9.800-6.800 13-2 5-2.500 9.500-4.300 13-1.300 2.600-3.500 4-6.200 4s-4.900-1.400-6.200-4c-1.800-3.500-2.300-8-4.300-13-3.500-3.200-6.800-7-6.800-13C14.700 17.500 22.500 12 32 12Z"/>
-  <path fill="#FFF9EF" d="M32 12c.9 0 1.800.1 2.600.2-.7 6.300-.5 12.300.7 17.300 1.100 4.400 5 7 5 12.500 0 3.800-1.100 7.700-2.400 10.500-1.200 2.600-3.300 4-5.900 4s-4.700-1.400-5.900-4c-1.300-2.800-2.400-6.700-2.400-10.500 0-5.500 3.900-8.100 5-12.500 1.200-5 1.400-11 .7-17.300.8-.1 1.700-.2 2.600-.2Z"/>
-  <ellipse cx="22.800" cy="27.800" rx="2.500" ry="3" fill="#2E3A59"/><ellipse cx="41.200" cy="27.800" rx="2.500" ry="3" fill="#2E3A59"/>
-  <circle cx="23.700" cy="26.700" r=".9" fill="#fff"/><circle cx="42.100" cy="26.700" r=".9" fill="#fff"/>
-  <path fill="#2E3A59" d="M32 41c2.800 0 4.700 1.100 4.700 2.900 0 2-2.600 4-4.700 4s-4.700-2-4.700-4c0-1.800 1.900-2.900 4.700-2.900Z"/>
-  <path fill="none" stroke="#2E3A59" strokeWidth="1.600" strokeLinecap="round" strokeLinejoin="round" d="M32 47.500v2.300m0 0c-1.100 1.700-3.500 1.700-4.600.2m4.600-.2c1.100 1.700 3.500 1.700 4.600.2"/>
-</svg>;
 function ExperimentalPage({ own, watchOnly, said, w }: { own: PcView; watchOnly: boolean; said: SettingsWords; w: AgentsSettingsWords }) {
   const pcName = own.name || w.runtime.thisPc, disabled = watchOnly || own.connection !== "live", e = w.experimental;
   const shared = (icon: LucideIcon, label: string, desc: string, key: string) => <SwitchRow icon={icon} label={label} help={<>{desc} {w.scopeAllDevices(pcName)}</>} usual={false} checked={sharedValue(key) === true} disabled={disabled} onChange={(v) => set(key, v, own)} />;
@@ -422,11 +414,9 @@ function ExperimentalPage({ own, watchOnly, said, w }: { own: PcView; watchOnly:
       {shared(Tags, said.rows.namedGroups.label, said.rows.namedGroups.help, "agentNamedGroups")}
       {sharedValue("agentNamedGroups") === true && <Found text={[said.rows.namedGroups.label, said.rows.namedGroups.help]}><GroupNames own={own} disabled={disabled} w={e} /></Found>}
       {shared(Lock, e.agentLocks, e.agentLocksDesc, "agentLocks")}
-      <StillRow of="collie" mark={<Collie />} value={saved("ovis:collie") === true} />
       <SwitchRow icon={MousePointer2} label={said.terminal.codexDrag} help={said.help.codexDrag} usual={false} checked={terminalSettings.codexDrag} onChange={(v) => set("codexDrag", v, own)} />
     </Card>
     <Card title={said.groups.agents}>
-      <StillRow of="sideTalks" icon={MessagesSquare} value={saved("ovis:composer-btw") === true} />
       {shared(Bot, e.opencodeParentEnds, e.opencodeParentEndsDesc, "opencodeParentEnds")}
       {shared(MessageSquare, e.ompHeldFiles, e.ompHeldFilesDesc, "ompHeldFiles")}
     </Card>
@@ -436,10 +426,10 @@ function ExperimentalPage({ own, watchOnly, said, w }: { own: PcView; watchOnly:
 export function AgentSettingsPages({ page, pcs, own, watchOnly, on, said }: { page: AgentSettingsPageId; pcs: readonly PcView[]; own: PcView; watchOnly: boolean; on: boolean; said: SettingsWords }) {
   const w = useWords();
   if (!w) return <p className="px-4 py-3 text-xs text-dim" role="status">…</p>;
-  if (page === "agents") return <AgentsPage pcs={pcs} own={own} watchOnly={watchOnly} on={on} w={w} />;
+  if (page === "agents") return <AgentsPage pcs={pcs} own={own} watchOnly={watchOnly} w={w} />;
   if (page === "permissions") return <PermissionsPage own={own} watchOnly={watchOnly} w={w} />;
   if (page === "models") return <ModelsPage own={own} watchOnly={watchOnly} w={w} />;
-  if (page === "usage") return <UsagePage pcs={pcs} own={own} watchOnly={watchOnly} on={on} said={said} w={w} />;
+  if (page === "usage") return <UsagePage pcs={pcs} own={own} watchOnly={watchOnly} said={said} w={w} />;
   if (page === "runtime") return <RuntimePage pcs={pcs} own={own} watchOnly={watchOnly} on={on} w={w} />;
   return <ExperimentalPage own={own} watchOnly={watchOnly} said={said} w={w} />;
 }

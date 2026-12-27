@@ -6,7 +6,7 @@ export const agentsWords = {
   scopeNewSessions: (pc: string) => `Saved on ${pc} for all devices. Applies to new sessions started from Ovis; a running agent is not changed.`,
   scopeAllDevices: (pc: string) => `Saved on ${pc} for all devices.`,
   agents: {
-    onThisPc: "On this PC", pcPicker: "PC", setupGuide: "Setup guide", checkAgain: "Check again", checking: "Checking…",
+    onThisPc: "On this PC", pcPicker: "PC", checkAgain: "Check again", checking: "Checking…",
     executable: "Executable", sessionResume: "Session resume", installed: "Installed", notInstalled: "Not installed",
     outdatedIntegration: "Installed, but older than this herdr: run this to update it",
     integrationDesc: "herdr's own integration for resuming this agent's session. Installing it changes the agent's settings, so Ovis shows the command to run and does not install it itself.",
@@ -51,7 +51,6 @@ export const agentsWords = {
     savedOrder: "Saved order", mostLeft: "Most left", mostUsed: "Most used", statusline: "Read Claude's limits from its status line",
     statuslineDesc: "For networks that block Claude's usage service. It wraps Claude Code's status line on this PC to read the limits Claude shows there; your own status line keeps drawing as before, and turning this off puts Claude's settings back.",
     metersNote: "Live meters for every account open from Plan limits at the foot of the list of workspaces.", notRead: (pcs: string) => `Offline or unavailable: ${pcs}`,
-    otherAccounts: "Other accounts", otherAccountsDesc: "Connect a hub, add or remove accounts, or change saved account order and visibility in Other settings.",
   },
   runtime: {
     thisPc: "This PC", otherPcs: "Other PCs", inUse: "In use", useThis: "Use this",

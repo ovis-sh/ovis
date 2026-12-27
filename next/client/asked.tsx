@@ -34,6 +34,8 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
       return on && kinds.some((kind) => on.dataset["menu"]!.startsWith(`${kind}:`)) && (!field || field.matches(".xterm-helper-textarea")) ? on : null;
     };
     const open = (on: HTMLElement, target: EventTarget | null, x: number, y: number): void => { before.current = document.activeElement; ask({ key: on.dataset["menu"]!, agent: on.dataset["agent"], on: target as Element, x, y, by, open: true }); };
+    /** The menu that comes lies under the finger that asked for it. iOS marks words half a second after that went down, and the first press beside them would only take the mark away. */
+    const hold = (is: boolean): void => { held = is; document.documentElement.style.webkitUserSelect = is ? "none" : ""; };
     const isPane = (on: HTMLElement): boolean => on.dataset["menu"]!.startsWith("pane:");
     const button = (event: MouseEvent): void => {
       if (event.type === "mousedown") {
@@ -57,7 +59,7 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
       event.stopPropagation();
       if (held) return;
       // Android may say so before the finger has rested as long as it has to here
-      if (down) { clearTimeout(rests); held = true; }
+      if (down) { clearTimeout(rests); hold(true); }
       open(on, event.target, event.clientX, event.clientY);
     }, early);
     document.addEventListener("click", (event) => {
@@ -78,13 +80,15 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
       const { left, bottom } = (event.target as Element).getBoundingClientRect(), box = on.getBoundingClientRect(), within = (at: number, from: number, to: number) => Math.min(Math.max(at, from), to);
       open(on, event.target, within(left, box.left, box.right), within(bottom, box.top, box.bottom));
     }, { signal });
-    const lift = (): void => { clearTimeout(rests); held = false; down = undefined; };
+    const lift = (): void => { clearTimeout(rests); if (held) hold(false); down = undefined; };
     document.addEventListener("touchstart", ({ target, touches }) => {
       lift();
       const on = over(target);
       if (!on || isPane(on) || touches.length > 1) return;
       down = touches[0]!;
-      rests = setTimeout(() => { held = true; by = "finger"; open(on, target, down!.clientX, down!.clientY); }, RESTS_MS);
+      // a row that is taken away meanwhile stands in no page, and only itself hears of the finger's end
+      for (const type of ["touchend", "touchcancel"]) target!.addEventListener(type, lift, { signal, passive: true });
+      rests = setTimeout(() => { hold(true); by = "finger"; open(on, target, down!.clientX, down!.clientY); }, RESTS_MS);
     }, { ...early, passive: true });
     document.addEventListener("touchmove", ({ touches: [now] }) => { if (down && now && Math.hypot(now.clientX - down.clientX, now.clientY - down.clientY) > SLOP) clearTimeout(rests); }, { ...early, passive: true });
     // what it rested on is not pressed as well
@@ -105,7 +109,7 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
 }
 
 /** What the menu says of the thing it is of, and does with it. */
-export interface Subject { title: string; place?: ReactNode; /** How it stands, in place of that, a line each; on a phone too. */ stands?: readonly string[]; choices: readonly Choice[] }
+export interface Subject { title: string; /** Where it is, under its name. */ place?: ReactNode; /** How it stands, in place of that, a line each. */ stands?: readonly string[]; choices: readonly Choice[] }
 
 /** That menu: at the pointer, and for a finger on a phone from below. It closes where there is no `subject` any more, or nothing to do with it. */
 export function AskedMenu({ asked, subject, onClose }: { asked: Asked; subject: Subject | null; onClose: () => void }) {
@@ -118,7 +122,7 @@ export function AskedMenu({ asked, subject, onClose }: { asked: Asked; subject: 
   const since = useRef(0), onClickCapture = (event: Press): void => { if (event.detail > 0 && performance.now() - since.current < DOUBLE_MS) { event.preventDefault(); event.stopPropagation(); } };
   if (over) return null;
   const { title } = into ?? subject, choices = (into ?? subject).choices.map((choice) => choice.into ? { ...choice, act: () => { since.current = performance.now(); choose({ asked, label: choice.label }); } } : choice);
-  const stands = into ? undefined : subject.stands?.map((line) => <span key={line} className="block truncate">{line}</span>);
-  if (below) return sheet && <sheet.PhoneMenu label={title} head={<><span className="font-sans text-sm font-medium text-strong">{title}</span>{stands && <span className="block font-sans text-dim">{stands}</span>}</>} {...{ choices, row, inside, onClose, onClickCapture }} />;
-  return menu && <menu.PointMenu key={`${asked.x} ${asked.y} ${into ? 1 : 0}`} x={asked.x} y={asked.y} keys={into !== undefined || asked.by === "keys"} place={stands ?? (into ? null : subject.place)} {...{ title, choices, row, inside, onClose, onClickCapture }} />;
+  const stands = into ? undefined : subject.stands?.map((line) => <span key={line} className="block truncate">{line}</span>), place = stands ?? (into ? null : subject.place);
+  if (below) return sheet && <sheet.PhoneMenu label={title} head={<><span className="font-sans text-sm font-medium text-strong">{title}</span>{place && <span className="block font-sans whitespace-normal text-dim wrap-anywhere">{place}</span>}</>} {...{ choices, row, inside, onClose, onClickCapture }} />;
+  return menu && <menu.PointMenu key={`${asked.x} ${asked.y} ${into ? 1 : 0}`} x={asked.x} y={asked.y} keys={into !== undefined || asked.by === "keys"} {...{ title, place, choices, row, inside, onClose, onClickCapture }} />;
 }
