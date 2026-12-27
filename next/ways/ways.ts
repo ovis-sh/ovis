@@ -14309,20 +14309,21 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       pc.change("count", { title: `Step ${++step}` });
       await see(page.getByRole("heading", { name: `Step ${step}`, exact: true }));
     };
-    const notes = async (times: number): Promise<void> => { await until(async () => (await heard(page)).length >= 2 * times); equal((await heard(page)).length, 2 * times); };
+    /** It has sounded so often, and does not once more: another sound would come a second later, and stay where a note goes away by itself. */
+    const notes = async (times: number): Promise<void> => { await until(async () => (await heard(page)).length >= 2 * times); await Bun.sleep(1_500); equal((await heard(page)).length, 2 * times); };
     await comes({ status: "done", backgroundCount: 1 });
     await see(news);
     await notes(1);
     // between two readings of the list somebody asked for something, and it ended
     await comes({ status: "done", backgroundCount: 1 });
     await notes(2);
-    equal(await news.count(), 1);
     // the watch did that alone here, which is no news
     await comes({ status: "done", continued: true, backgroundCount: 1 });
+    await notes(2);
     await comes({ status: "working", backgroundCount: 1 });
     await gone(news);
     await comes({ status: "done", failed: true, backgroundCount: 1 });
-    equal(await news.count(), 0);
+    await notes(2);
     await comes({ status: "working", backgroundCount: 1 });
     await comes({ status: "done", continued: true, backgroundCount: 1 });
     await see(news);
