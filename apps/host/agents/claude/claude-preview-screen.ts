@@ -7,9 +7,11 @@ const tool = /^(?:[\w.:/-]+|\S.* \(MCP\))\(/u;
 /**
  * A group of tool calls on a row of its own, with no ⎿ below it: "Running 1 shell command…", "Reading 2 files… · 3s",
  * then "Read 1 file, ran 4 shell commands". Its dot blinks while it runs, so every other frame draws it indented
- * like one more paragraph of the reply above.
+ * like one more paragraph of the reply above. A finished group counts only what tools act on, so a reply's own
+ * "Ran 3 checks" stays.
  */
-const toolGroup = /^(?:[A-Z][a-z]+ing\b.*…(?: · (?:\d+[hms] ?)+)?|(?:Ran|Read|Searched for|Edited|Listed|Created|Called) (?:\d+|an?) [a-z][^.!?:]*)$/u;
+const groupStep = String.raw`(?:ran|read|searched for|edited|listed|created) (?:\d+|an?) (?:shell commands?|files?|patterns?|director(?:y|ies))`;
+const toolGroup = new RegExp(String.raw`^(?:[A-Z][a-z]+ing (?:for )?(?:\d+|an?) .*…(?: · (?:\d+[hms] ?)+)?|(?=[A-Z])(?i:${groupStep})(?:, ${groupStep})*)$`, "u");
 const cjk = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
 /** The pill Claude's fullscreen view draws over its last row while scrolled up: "Jump to bottom · fn+↓ to scroll", "1 new message (ctrl+end) ↓" */
 const scrolledPill = /(?:^|\s{2,})(?:Jump to bottom · \S+ to scroll|\d+ new messages? \(\S+\) ↓)$/u;
