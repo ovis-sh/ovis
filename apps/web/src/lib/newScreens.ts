@@ -8,6 +8,7 @@
  * in front of it, and whoever goes back to today's on a desk has not asked for that on their phone.
  */
 import { LANGUAGE_SETTINGS, resolveLanguage } from "./i18n/language.ts";
+import { inNativeApp } from "./nativeApp.ts";
 import { SHOWN } from "./nextKept.ts";
 import { goTo, inBuild, NEW_PAGE, newHere, nextAddress, nextHome } from "./nextShell.ts";
 import { SETTINGS_STORAGE_KEY } from "./settingsKey.ts";
@@ -68,6 +69,8 @@ export function newAddress({ pathname, search, hash }: Pick<URL, "pathname" | "s
   }
   const page = settings === "environments" ? "devices" : settings === "integrations" ? "agents" : settings;
   if (page) {
+    // Even on a PC's own page, the phone app enables alerts through its native plugin.
+    if (page === "alerts" && inNativeApp()) return null;
     // Updates are at the top of About. Other sections, including account sign-in, have their own landing in today's.
     if (want.get("section") && !(page === "about" && want.get("section") === "updates")) return null;
     if (page !== "menu" && !PAGES.includes(page)) return null;

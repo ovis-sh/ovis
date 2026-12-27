@@ -60,6 +60,13 @@ it("opens the corresponding settings page, including its old names, and an empty
   expect(shows("/?new=workspace")).toBeNull();
 });
 
+it("keeps the app's native alert switch available on a PC's page", () => {
+  stand("Capacitor", { isNativePlatform: () => true });
+  expect(shows("/?settings=alerts")).toBeNull();
+  expect(shows("/?pane=w1%3Ap1&settings=alerts")).toBeNull();
+  expect(shows("/?settings=terminal")).toBe("/next/settings/terminal");
+});
+
 it("leaves to today's screens what only those have", () => {
   for (const address of ["/?settings=environments&section=account", "/?settings=remote", "/?settings=about&section=about", "/?settings=unknown", "/?pane=w1%3Ap2&settings=usage&section=plan-limits", "/?new=workspace&cwd=%2Fsrv", "/?new=workspace&agent=shell", "/?new=tab&ws=w1", "/?read=%2Fa.md&machine=local", "/?pair=123456", "/?file=%2Fa.md", "/#auth=secret", "/?pane=w1%3Ap2#auth=secret", "/#offer=x", "/callback?code=1&state=2", "/?machine=shell-pc-0123456789abcdef0123456789abcdef&pane=w1%3Ap2", "/s/0123456789abcdef0123456789abcdef/"])
     expect([address, shows(address)]).toEqual([address, null]);
