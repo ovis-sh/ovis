@@ -109,6 +109,8 @@ class Caller {
     if (!kind || !mark) return;
     // a finish that stood there already when Ovis was started is old news; a question is not
     const worked = kind === "finished" && began !== undefined ? now - began : 0, old = kind !== "question" && now < this.begun;
+    // nothing was told of what somebody asked for since: its own end may come only out of a watch
+    if (kind === "failed" && !pane.continued) for (const all of [this.#delivered, this.#pending]) all.delete(id);
     const has = kind === "finished" && pane.continued ? this.#delivered.get(id) ?? [] : [];
     const pending = kind === "finished" && pane.continued ? this.#pending.get(id) ?? [] : [];
     if (kind === "finished") { this.#delivered.set(id, has); this.#pending.set(id, pending); }

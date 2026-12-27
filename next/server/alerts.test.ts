@@ -463,6 +463,44 @@ it("calls once when a turn leaves a watch, and still calls for a failure on a wa
   expect(phone).toHaveLength(2);
 });
 
+it("tells the good end of what stopped on an error that nobody wanted to hear of, though the one before was told", async () => {
+  const ovis = await start(pane("working")), phone = await subscribe(ovis, "phone", { wishes: { questions: true, finished: "always", failed: false } });
+  put(pane("done", { backgroundCount: 1 }));
+  await pass(2);
+  expect(phone).toHaveLength(1);
+  // an error on the way of that one leaves it told
+  for (const continued of [{ continued: true as const }, {}]) {
+    put(pane("working"));
+    put(pane("done", { ...continued, failed: true, backgroundCount: 1 }));
+    await pass(12);
+    put(pane("working"));
+    put(pane("done", { continued: true, backgroundCount: 1 }));
+    await pass(70);
+    expect(phone).toHaveLength("continued" in continued ? 1 : 2);
+  }
+});
+
+it("sends one finish once to each device though the push service takes its time while a watch wakes and ends, and again only where it was refused", async () => {
+  const ovis = await start(pane("working")), wishes = { questions: true, finished: "always" as const, failed: true };
+  for (const name of ["one", "two"]) await subscribe(ovis, name, { wishes });
+  const sent: string[] = [], answers: ((status: number) => void)[] = [];
+  service.mockImplementation(((to: string) => { sent.push(to.slice(-3)); return new Promise<Response>((answer) => { answers.push((status) => { answer(new Response(null, { status })); }); }); }) as unknown as typeof fetch);
+  const wakes = async (): Promise<void> => { put(pane("working")); await pass(1); put(pane("done", { continued: true, backgroundCount: 1 })); await pass(6); };
+  put(pane("done", { backgroundCount: 1 }));
+  await pass(2);
+  await wakes();
+  expect(sent).toEqual(["one", "two"]);
+  answers[0]!(400);
+  answers[1]!(201);
+  await pass(1);
+  await wakes();
+  expect(sent).toEqual(["one", "two", "one"]);
+  answers[2]!(201);
+  await pass(1);
+  await wakes();
+  expect(sent).toEqual(["one", "two", "one"]);
+});
+
 it("tells each device the first finish it wants, including a long wake after a short turn", async () => {
   const ovis = await start(pane("working")), long = await subscribe(ovis, "long"), always = await subscribe(ovis, "always", { wishes: { questions: true, finished: "always", failed: true } });
   await pass(20);
