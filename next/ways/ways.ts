@@ -9060,10 +9060,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const [lines, found] = [await page.locator(".lines").boundingBox(), await page.locator("[data-mark] mark").boundingBox()];
     ok(lines!.height >= 100, `${lines!.height} px for the lines`);
     ok(found!.y >= lines!.y && found!.y + found!.height <= lines!.y + lines!.height);
+    // one tap picks a line at the lower edge, though the field loses the keyboard by it
+    await page.touchscreen.tap(lines!.x + lines!.width / 2, lines!.y + lines!.height - 12);
+    await see(button("Add a note"));
+    ok(await button("Add a note").isEnabled());
     await page.setViewportSize({ width: 390, height: 844 });
     await button("Close the search").tap();
     await see(files);
-    await see(page.getByText("Pick a line to add a note."));
   } },
 
   "files: the documents alone, how large each is, the folder above and that of the person": { async walk({ page, pc, open }) {
