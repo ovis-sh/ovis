@@ -37,25 +37,25 @@ const AGENT = "ovis:new-session-agent";
 const AGENT_BEFORE = "ovis:next-agent";
 const WORDS = {
   en: { newIn: (name: string) => `New tab · ${name}`, newWorkspace: "New workspace", earlierIn: (name: string) => `Earlier sessions · ${name}`, startedIn: "Sessions started in", readingSessions: "Reading sessions…", group: "Group", whereGrouped: "Where the Agents list shows it", pc: "PC", folder: "Directory", browse: "Browse", recentFolders: "Recent folders", agent: "Agent", onlyTerminal: "Shell", lookingForAgents: "Looking for the agents on this PC…", goneWorkspace: "This workspace is not open any more.",
-    goOnWith: "Go on with an earlier conversation", openNow: "open now", start: "Start", startAnyway: "Start all the same", starting: "Starting…", maybeStarted: "No answer from the PC. It may have started all the same: look in the list first.", startedBefore: "The start before this one got no answer from the PC. It may have begun: look in the list first.", clonesLost: "Nobody heard how the last clone ended. The repository may be on the PC by now: give the same address again to go on.",
+    goOnWith: "Go on with an earlier conversation", openNow: "open now", start: "Start", startAnyway: "Start all the same", starting: "Starting…", maybeStarted: "No answer from the PC. It may have started all the same: look in the list first.", startedBefore: "The start before this one got no answer from the PC. It may have begun: look in the list first.",
     firstMessage: "First message (optional)", tellFirst: "What should it do? It starts with this.", model: "Model", effort: "Effort", permissions: "Permissions", usual: "Agent default", once: "This launch only", startsWith: (how: string) => `Starts with ${how}, as in your settings.`, workspaceName: "Optional workspace label", tabName: "Tab name (optional)", noFolders: "No folders here.", noneSo: (part: string) => `No folder here has “${part}” in its name.`, nameFirst: "Make the new folder first, or cancel it.", home: "Home folder", findFolder: "Filter folders", useFolder: "Use this folder", addAgent: "Add another agent…",
     may: { on: "Run without asking", acceptEdits: "Accept edits", auto: "Auto", plan: "Plan", dontAsk: "Don't ask", bypassPermissions: "Bypass permissions", readOnly: "Read only", fullAccess: "Full access" } },
   ja: { newIn: (name: string) => `新しいタブ · ${name}`, newWorkspace: "新しいワークスペース", earlierIn: (name: string) => `以前のセッション · ${name}`, startedIn: "セッションを開始したフォルダー:", readingSessions: "セッションを読み込み中…", group: "グループ", whereGrouped: "エージェント一覧でまとめて表示するグループ", pc: "PC", folder: "作業フォルダー", browse: "参照", recentFolders: "最近のフォルダー", agent: "エージェント", onlyTerminal: "シェル", lookingForAgents: "この PC のエージェントを探しています…", goneWorkspace: "このワークスペースはもう開いていません。",
-    goOnWith: "以前の会話を続ける", openNow: "開いています", start: "開始", startAnyway: "それでも開始", starting: "開始しています…", maybeStarted: "PC から応答がありません。すでに開始している可能性があるので、先に一覧を確認してください。", startedBefore: "この前の開始に PC が応答していません。すでに開始している可能性があるので、先に一覧を確認してください。", clonesLost: "前回のクローンがどう終わったか確認できませんでした。リポジトリはすでに PC にある可能性があります。同じアドレスをもう一度入力して続けてください。",
+    goOnWith: "以前の会話を続ける", openNow: "開いています", start: "開始", startAnyway: "それでも開始", starting: "開始しています…", maybeStarted: "PC から応答がありません。すでに開始している可能性があるので、先に一覧を確認してください。", startedBefore: "この前の開始に PC が応答していません。すでに開始している可能性があるので、先に一覧を確認してください。",
     firstMessage: "最初のメッセージ（任意）", tellFirst: "何を任せますか？ この内容で開始します。", model: "モデル", effort: "推論レベル", permissions: "権限", usual: "エージェントの既定", once: "今回の起動のみ", startsWith: (how: string) => `設定どおり「${how}」で開始します。`, workspaceName: "ワークスペース名（任意）", tabName: "タブ名（任意）", noFolders: "ここにはフォルダーがありません。", noneSo: (part: string) => `名前に「${part}」を含むフォルダーはここにありません。`, nameFirst: "先に新しいフォルダーを作成するか、キャンセルしてください。", home: "ホームフォルダー", findFolder: "フォルダーを絞り込む", useFolder: "このフォルダーを使用", addAgent: "別のエージェントを追加…",
     may: { on: "確認せずに実行", acceptEdits: "編集を自動で許可", auto: "自動", plan: "計画", dontAsk: "確認しない", bypassPermissions: "権限確認をスキップ", readOnly: "読み取り専用", fullAccess: "フルアクセス" } },
   zh: { newIn: (name: string) => `新建标签页 · ${name}`, newWorkspace: "新建工作区", earlierIn: (name: string) => `之前的会话 · ${name}`, startedIn: "启动会话的文件夹：", readingSessions: "正在读取会话…", group: "分组", whereGrouped: "在 Agent 列表中归入的分组", pc: "电脑", folder: "工作目录", browse: "浏览", recentFolders: "最近的文件夹", agent: "Agent", onlyTerminal: "Shell", lookingForAgents: "正在查找此电脑上的 Agent…", goneWorkspace: "此工作区已关闭。",
-    goOnWith: "继续之前的对话", openNow: "已打开", start: "开始", startAnyway: "仍要开始", starting: "正在开始…", maybeStarted: "电脑没有响应。它可能已经开始，请先查看列表。", startedBefore: "电脑没有响应上一次开始。它可能已经开始，请先查看列表。", clonesLost: "无法得知上一次克隆的结果。仓库可能已在电脑上：请重新输入同一地址以继续。",
+    goOnWith: "继续之前的对话", openNow: "已打开", start: "开始", startAnyway: "仍要开始", starting: "正在开始…", maybeStarted: "电脑没有响应。它可能已经开始，请先查看列表。", startedBefore: "电脑没有响应上一次开始。它可能已经开始，请先查看列表。",
     firstMessage: "第一条消息（可选）", tellFirst: "要让它做什么？它会从这条消息开始。", model: "模型", effort: "推理强度", permissions: "权限", usual: "Agent 默认", once: "仅本次启动", startsWith: (how: string) => `按你的设置，以“${how}”开始。`, workspaceName: "工作区名称（可选）", tabName: "标签页名称（可选）", noFolders: "此处没有文件夹。", noneSo: (part: string) => `此处没有名称包含“${part}”的文件夹。`, nameFirst: "请先创建新文件夹，或取消。", home: "主文件夹", findFolder: "筛选文件夹", useFolder: "使用此文件夹", addAgent: "添加其他 Agent…",
     may: { on: "不询问直接运行", acceptEdits: "自动接受编辑", auto: "自动", plan: "计划", dontAsk: "不询问", bypassPermissions: "跳过权限检查", readOnly: "只读", fullAccess: "完全访问" } },
   ko: { newIn: (name: string) => `새 탭 · ${name}`, newWorkspace: "새 워크스페이스", earlierIn: (name: string) => `이전 세션 · ${name}`, startedIn: "세션을 시작한 폴더:", readingSessions: "세션 읽는 중…", group: "그룹", whereGrouped: "에이전트 목록에서 묶어 표시할 그룹", pc: "PC", folder: "작업 폴더", browse: "찾아보기", recentFolders: "최근 폴더", agent: "에이전트", onlyTerminal: "Shell", lookingForAgents: "이 PC에 있는 에이전트를 찾는 중…", goneWorkspace: "이 워크스페이스는 이제 없어요.",
-    goOnWith: "이전 대화 이어서 하기", openNow: "열려 있음", start: "시작", startAnyway: "그래도 시작", starting: "시작하는 중…", maybeStarted: "PC가 답하지 않았어요. 그래도 시작됐을 수 있으니 먼저 목록을 보세요.", startedBefore: "이보다 먼저 시작한 작업에 PC가 답하지 않았어요. 시작됐을 수 있으니 먼저 목록을 보세요.", clonesLost: "마지막 클론이 어떻게 끝났는지 듣지 못했어요. 저장소는 PC에 있을 수 있으니 같은 주소를 다시 넣어 이어가세요.",
+    goOnWith: "이전 대화 이어서 하기", openNow: "열려 있음", start: "시작", startAnyway: "그래도 시작", starting: "시작하는 중…", maybeStarted: "PC가 답하지 않았어요. 그래도 시작됐을 수 있으니 먼저 목록을 보세요.", startedBefore: "이보다 먼저 시작한 작업에 PC가 답하지 않았어요. 시작됐을 수 있으니 먼저 목록을 보세요.",
     firstMessage: "첫 메시지 (선택)", tellFirst: "무엇을 시킬까요? 이 말로 바로 시작해요.", model: "모델", effort: "추론 강도", permissions: "권한", usual: "에이전트 기본값", once: "이번 실행에만", startsWith: (how: string) => `설정해 둔 대로 ${how}로 시작해요.`, workspaceName: "워크스페이스 이름 (선택)", tabName: "탭 이름 (선택)", noFolders: "여기에는 폴더가 없어요.", noneSo: (part: string) => `이름에 “${part}”이(가) 들어간 폴더가 여기에 없어요.`, nameFirst: "새 폴더를 먼저 만들거나 취소하세요.", home: "홈 폴더", findFolder: "폴더 검색", useFolder: "이 폴더 사용", addAgent: "다른 에이전트 추가…",
     may: { on: "묻지 않고 실행", acceptEdits: "편집 자동 허용", auto: "자동", plan: "계획", dontAsk: "묻지 않기", bypassPermissions: "권한 확인 건너뛰기", readOnly: "읽기 전용", fullAccess: "전체 권한" } },
 }[language];
 type Earlier = Conversations["conversations"][number];
 /** What somebody wrote into the form of a workspace, or of new work, and has not begun: it stays in this tab, for whoever looks something up in between. */
-interface Written { folder?: string | undefined; /** The address it begins at, where that is no folder. */ git?: string | undefined; name?: string; first?: string; /** What the agent may do and what it runs at, where that was chosen here: a draft begins as it was, or not at all. */ may?: { agent: string; permission: string } | undefined; how?: { agent: string; model?: string; effort?: string } | undefined; group?: { name: string | null } | undefined; /** The last that was begun here, from the moment it is asked for: nobody knows what came of it until the PC says that it is there or refuses it. Whatever else is written or thrown away, it stays till then. */ began?: string | undefined; /** Such a one that was about something else than what stands here now. */ before?: string | undefined; /** A repository is being cloned for it, or was and nobody heard how that ended, as in a page that was loaded meanwhile. */ clones?: true | undefined }
+interface Written { folder?: string | undefined; /** The address it begins at, where that is no folder. */ git?: string | undefined; name?: string; first?: string; /** What the agent may do and what it runs at, where that was chosen here: a draft begins as it was, or not at all. */ may?: { agent: string; permission: string } | undefined; how?: { agent: string; model?: string; effort?: string } | undefined; group?: { name: string | null } | undefined; /** The last that was begun here, from the moment it is asked for: nobody knows what came of it until the PC says that it is there or refuses it. Whatever else is written or thrown away, it stays till then. */ began?: string | undefined; /** Such a one that was about something else than what stands here now. */ before?: string | undefined }
 const WRITTEN = "ovis:next-new-work";
 const written = new Map<string, Written>((() => { try { return JSON.parse(sessionStorage.getItem(WRITTEN) ?? "[]"); } catch { return []; } })());
 /** What was begun and may not have been, with what somebody wrote there since: none of the words is lost, and else the newer goes. */
@@ -87,8 +87,6 @@ for (const [name, was] of [...written]) {
 }
 /** What a PC is being asked for now. */
 const asking = new Set<string>();
-/** The forms that wait for a clone in this page. */
-const cloning = new Set<string>();
 /** What stands in a form is of one address. That of another one lies aside meanwhile, with the start that nobody answered for: `aside:<form> <address>`, only as long as this page. By the start: the address it is about, and where it lies. */
 const abouts = new Map<string, string>(), asides = new Map<string, string>();
 /** Also what is on its way with work that is being begun: it does not come back when the PC refuses that. */
@@ -122,7 +120,7 @@ export function beginNextAt(pc: PcView, git: string): void {
     write(form, other || !was ? { ...back, before: before === back.began ? undefined : before } : { ...joined(back, was), began: back.began });
   } else if (other) {
     write(form, null);
-    write(form, { ...was, began: undefined, clones: undefined, before });
+    write(form, { ...was, began: undefined, before });
   }
   write(form, { git });
   keepChosen(`${pc.address}|`, { pc: pc.address, tree: null });
@@ -221,7 +219,7 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
   const [state, setState] = useState<{ sending?: true; /** What is done just now, where that takes several. */ step?: string; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>({});
   /** What was begun here before may have been: whoever begins now is told so first, also in a form that was opened anew. */
-  const unsure = useSyncExternalStore(hear, () => !!(written.get(begun)?.began || (git && written.get(asideOf(begun, git))?.began))), before = useSyncExternalStore(hear, () => !!written.get(begun)?.before), clonesLost = useSyncExternalStore(hear, () => !!written.get(begun)?.clones && !cloning.has(begun));
+  const unsure = useSyncExternalStore(hear, () => !!(written.get(begun)?.began || (git && written.get(asideOf(begun, git))?.began))), before = useSyncExternalStore(hear, () => !!written.get(begun)?.before);
   const { pane: made = null, failed } = state, starting = state.sending || (made !== null && isOn(pc)), stands = made !== null && paneOf(pc, made) !== undefined;
   useSyncExternalStore(subscribeSettings, settingsVersion);
   // that of the last work in this folder, until somebody chose here
@@ -324,12 +322,7 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
   /** What is at the address may have to be cloned before anything can begin there. */
   const beginAt = async (chosen: Start | undefined): Promise<void> => {
     setState({ sending: true });
-    cloning.add(begun);
-    write(begun, { clones: true });
     const to = await toBegin(pc, git!, at, (step) => setState({ sending: true, step }));
-    cloning.delete(begun);
-    // a page that is on its way out loses the answer before it goes
-    if (!("failed" in to && to.failed === gitWords.lost)) write(begun, { clones: undefined });
     if (isOwn(pc.address)) used("github_start");
     // some of it may be done by now
     if ("failed" in to) { at.again(); return setState(to); }
@@ -416,7 +409,7 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
       <fieldset disabled={starting} className={earlier ? "min-h-0 flex-auto overflow-y-auto overscroll-contain px-5 pb-4 sheet:pb-5" : "max-h-[40dvh] min-w-0 flex-none overflow-y-auto overscroll-contain px-5 pb-3 empty:hidden"}>
         {isOn(pc) && !tree && git === null && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && permits(agent.id, may.permission) })} />}
       </fieldset>
-      <p className="flex-none px-5 pb-3 text-sm text-dim empty:hidden" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : state.step ?? WORDS.starting : failed || unsure ? <span className="text-blocked">{failed ?? WORDS.maybeStarted}</span> : !isOn(pc) ? t.connection[pc.connection] : unmade ? WORDS.nameFirst : tree && !from ? treeWords.notNow : clonesLost ? WORDS.clonesLost : before && WORDS.startedBefore}</p>
+      <p className="flex-none px-5 pb-3 text-sm text-dim empty:hidden" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : state.step ?? WORDS.starting : failed || unsure ? <span className="text-blocked">{failed ?? WORDS.maybeStarted}</span> : !isOn(pc) ? t.connection[pc.connection] : unmade ? WORDS.nameFirst : tree && !from ? treeWords.notNow : before && WORDS.startedBefore}</p>
       <footer className="flex flex-none justify-end gap-2 border-t border-hair bg-well px-5 py-3">
         <button type="button" className={`${BUTTON} hover:bg-hover`} disabled={starting} onClick={() => { throwAway(begun); keepDraft(begun, null); keepChosen(place, null); closeOver(); }}>{t.cancel}</button>
         {tree !== "open" && (!earlier || maybe) && <button type="submit" className={`${BUTTON} min-w-22 bg-primary text-on-primary`} disabled={starting || !live || long || /* its settings are not known yet */ own.connection === "connecting" || unmade || (!folder && asks) || (git !== null && !at.found) || agent === null || (tree === "make" && !(from && planned.branch.trim()))}>{maybe ? WORDS.startAnyway : tree ? treeWords.create : at.found && !at.found.existing ? gitWords.start : WORDS.start}</button>}

@@ -164,9 +164,11 @@ export async function toBegin(pc: PcView, address: string, { found, dir, only }:
 
 const LABEL = "text-xs font-medium text-dim", NOTE = "text-xs text-dim wrap-anywhere";
 /** The field for the address, and below it what is there and what will be done with it. */
-export function AddressFields({ pc, value, onChange, field, choice, refused, starting, at: { found, why, busy, dir, setDir, only, setOnly } }: { pc: PcView; value: string; onChange: (value: string) => void; field: string; choice: string; /** An address was taken out of the field as it held a password. */ refused: boolean; /** What was pressed goes on, and makes itself what it says it will. */ starting: boolean; at: Address }) {
-  const branch = found && !only ? branchOf(found) : null, there = found && openOn(pc, found, branch), warning = found?.cli_warning?.code, said = useRef("");
-  if (found?.existing && !starting) said.current = branch ? there ? w.joins(branch, there.name) : w.makes(branch, found.existing.label) : w.opens(found.existing.cwd);
+export function AddressFields({ pc, value, onChange, field, choice, refused, starting, at: now }: { pc: PcView; value: string; onChange: (value: string) => void; field: string; choice: string; /** An address was taken out of the field as it held a password. */ refused: boolean; /** What was pressed goes on. */ starting: boolean; at: Address }) {
+  const own = now.found && !now.only ? branchOf(now.found) : null, shown = { ...now, branch: own, there: now.found && openOn(pc, now.found, own) }, sent = useRef(shown);
+  // while it goes on this stays what was sent: the start itself makes what a look finds by then
+  if (!starting) sent.current = shown;
+  const { found, why, busy, dir, setDir, only, setOnly, branch, there } = sent.current, warning = found?.cli_warning?.code;
   return <section className="flex min-w-0 flex-col gap-1">
     <h2 className={LABEL}>{w.address}</h2>
     <input autoFocus className={`${field} font-mono`} value={value} placeholder={w.example} aria-label={w.address} aria-invalid={refused || why !== null || undefined} aria-describedby="git-address" required maxLength={2000} inputMode="url" autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} onChange={({ target }) => onChange(target.value)} />
@@ -179,7 +181,7 @@ export function AddressFields({ pc, value, onChange, field, choice, refused, sta
       </div>
       {found.existing ? <>
         {found.kind === "pr" && branchOf(found) && <div className="flex flex-wrap gap-2" role="group" aria-label={w.how}>{([[false, w.tree], [true, w.ask]] as const).map(([is, label]) => <button key={label} type="button" aria-pressed={only === is} className={choice} onClick={() => setOnly(is)}>{label}</button>)}</div>}
-        <p className={NOTE}>{said.current}</p>
+        <p className={NOTE}>{branch ? there ? w.joins(branch, there.name) : w.makes(branch, found.existing.label) : w.opens(found.existing.cwd)}</p>
       </> : <label className="flex flex-col gap-1"><span className={LABEL}>{w.into}</span>
         <input className={`${field} font-mono`} value={dir} aria-label={w.into} aria-describedby="git-into" required autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} onChange={({ target }) => setDir(target.value)} />
         <span id="git-into" className={NOTE}>{w.clones} {branch && w.makesAfter(branch)}</span></label>}

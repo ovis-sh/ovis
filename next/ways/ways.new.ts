@@ -650,6 +650,37 @@ export const NEW_WAYS: Ways = {
     deepEqual([pc.layouts.at(-1)!.do, (pc.layouts.at(-1) as { base?: string }).base], ["new_tab", "refs/pull/42/head"]);
   } },
 
+  "what begins at an address stays described as it was sent, also where the PC is looked at anew meanwhile": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const [one, other] = [7, 8].map((number) => `https://github.com/acme/web/pull/${number}`) as [string, string], there = { workspace_id: "checkout", label: "checkout-api", cwd: "~/shop" };
+    const found = (number: number, existing: typeof there | null) => ({ kind: "pr", host: "github", host_name: "github.com", repo: "acme/web", repo_name: "web", clone_url: "https://github.com/acme/web.git", ssh_url: null, suggested_dir: "~/web", existing, number, title: `Number ${number}`, url: one, branch: `b${number}`, base_branch: "main", fetch_ref: `refs/pull/${number}/head`, author: "mina", checks_state: "none", cli_warning: null });
+    pc.gits.set(one, found(7, there));
+    pc.gits.set(other, found(8, null));
+    await open("/next/new");
+    const popup = page.getByRole("dialog", { name: /^New workspace/ }), address = field(page, "Repository, issue, or PR URL");
+    await popup.getByRole("button", { name: "Git / Issue / PR", exact: true }).click();
+    await address.fill(one);
+    await see(popup.getByText(/^Makes a worktree of b7/));
+    await address.fill(other);
+    await see(popup.getByText(/Then a worktree of b8 is made/));
+    // it is cloned, and the worktree takes its time
+    pc.onChange = () => new Promise(() => {});
+    let over = (): void => {};
+    pc.cloning = new Promise((done) => { over = done; });
+    await popup.getByRole("button", { name: "Clone & start", exact: true }).click();
+    await until(() => pc.cloned.length > 0);
+    pc.gits.set(other, found(8, there));
+    pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, repo: { id: "/home/me/shop/.git", linked: false } });
+    over();
+    await until(() => pc.layouts.length > 0);
+    const asked = pc.gitsAsked.length;
+    pc.cut();
+    await until(() => pc.gitsAsked.length > asked);
+    await Bun.sleep(300);
+    equal(await popup.getByText(/Then a worktree of b8 is made/).count(), 1);
+    equal(await popup.getByText(/b7|is open here already/).count(), 0);
+  } },
+
   "a finger begins new work at the address of a repository, and what gh may not read is told": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const repo = { kind: "repo", host: "github", host_name: "github.com", repo: "acme/web", repo_name: "web", clone_url: "https://github.com/acme/web.git", ssh_url: null, suggested_dir: "~/web", existing: null };
@@ -673,25 +704,11 @@ export const NEW_WAYS: Ways = {
     await address.fill("acme/web");
     await see(begin);
     await field(page, "Clone into").fill("~/work/web");
-    // a page that is loaded during the clone says what may have come of it, and keeps no address
-    pc.cloning = new Promise(() => {});
-    await tap(begin);
-    await see(page.getByText(/^Cloning acme\/web/));
-    ok(!(await page.evaluate<string>("JSON.stringify({ ...sessionStorage })")).includes("acme"));
-    await page.reload();
-    await see(page.getByText(/^Nobody heard how the last clone ended/));
-    pc.cloning = Promise.resolve();
-    await tap(page.getByRole("button", { name: "Git / Issue / PR", exact: true }));
-    await address.fill("acme/web");
-    await field(page, "Clone into").fill("~/work/web");
     await tap(begin);
     await until(() => pc.layouts.length > 0);
     const { do: what, folder } = pc.layouts.at(-1) as { do: string; folder: string };
     deepEqual([what, folder], ["new_workspace", "/home/me/work/web"]);
     await until(() => path(page).startsWith("/next/pane/"));
-    await open("/next/new");
-    await see(page.getByRole("button", { name: "Start", exact: true }));
-    equal(await page.getByText(/^Nobody heard how/).count(), 0);
   } },
 
   "the address of a repository that holds a name and a password is refused at once, and nothing of it stays": { ...PC, async walk({ page, pc, open }) {
