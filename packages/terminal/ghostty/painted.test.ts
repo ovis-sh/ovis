@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { clearTail, placeIn, readPaint, rowOfPlace, screenText } from "./painted.ts";
+import { clearTail, placeIn, readPaint, rowOfPlace, screenText, shows } from "./painted.ts";
 import { ghosttyRows } from "./screenRows.ts";
 import { GhosttyVt } from "./vt.ts";
 
@@ -19,7 +19,7 @@ function paintOf(vt: GhosttyVt, above = false): string {
 async function turn(vt: GhosttyVt, paint: string, cols: number, rows: number): Promise<void> {
   const painted = await readPaint(new TextEncoder().encode(paint), cols, rows);
   vt.resize(cols, rows, 8, 16);
-  if (screenText(ghosttyRows(vt), rows) !== painted.text) {
+  if (!shows(vt, painted)) {
     clearTail(vt, painted, (rows) => vt.resize(cols, rows, 8, 16));
     vt.write(paint);
   }
@@ -123,6 +123,19 @@ test("a full-screen program that is given another size leaves the lines under it
   expect(viewer.alternate()).toBe(true);
   viewer.write("\x1b[?1049l");
   expect(rowsOf(viewer).filter((row) => row.startsWith("#"))).toEqual(all);
+  runtime.dispose();
+  viewer.dispose();
+});
+
+test("the lines under a full-screen program take the new size though the program shows the same", async () => {
+  const runtime = await terminal(40, 6), viewer = await terminal(40, 6), program = `${OVER}\x1b[H\x1b[2Jan editor`;
+  runtime.write(Array.from({ length: 10 }, (_, i) => `${i} `.padEnd(71, "x")).join("\r\n"));
+  viewer.write(paintOf(runtime, true) + program);
+  runtime.resize(80, 8, 8, 16);
+  await turn(viewer, paintOf(runtime) + program, 80, 8);
+  viewer.write("\x1b[?1049l");
+  expect(rowsOf(viewer).slice(-8)).toEqual(rowsOf(runtime).slice(-8));
+  expect(rowsOf(viewer).join("").replace(/\s/g, "")).toBe(rowsOf(runtime).join("").replace(/\s/g, ""));
   runtime.dispose();
   viewer.dispose();
 });

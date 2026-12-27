@@ -410,7 +410,7 @@ export class TerminalBox {
       }
       const by = this.#by;
       this.#by = 0;
-      const said = await askLines(this.opened.lines, { by }, AbortSignal.timeout(LINES_MS));
+      const said = await askLines(this.opened.lines, { by }, within(LINES_MS));
       // a step that was on its way as somebody went back has moved the lines all the same
       if (this.#returns) continue;
       // what was turned while nobody answered is not made up for later

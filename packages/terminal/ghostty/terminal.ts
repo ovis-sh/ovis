@@ -16,7 +16,7 @@ import { wheelPansGrid } from "../terminalWheel.ts";
 import type { PictureLimits } from "../itermPictures.ts";
 import { GHOSTTY_DREW_EVENT, GHOSTTY_VIEW_EVENT, ownView } from "./viewMoved.ts";
 import { activeBuffer, type GhosttyBuffer, ghosttyRows } from "./screenRows.ts";
-import { clearTail, type Painted, type Place, placeIn, rowOfPlace, screenText } from "./painted.ts";
+import { clearTail, type Painted, type Place, placeIn, rowOfPlace, shows } from "./painted.ts";
 import { hookedStream, ParserHooks, type OscStringState } from "./hooks.ts";
 import { itermPictureWriter } from "./itermPictureWriter.ts";
 import { cellDimensions, measureChar, proposeGrid, type CellDimensions } from "./cellMetrics.ts";
@@ -821,7 +821,7 @@ export class GhosttyTerminal {
     const { vt } = this;
     if (!vt || this.failed !== null) return true;
     try {
-      if (screenText(ghosttyRows(vt), rows) === painted?.text) return false;
+      if (painted && shows(vt, painted)) return false;
       if (painted) {
         const cell = this.pixelCell();
         clearTail(vt, painted, (rows) => vt.resize(cols, rows, cell.width, cell.height));

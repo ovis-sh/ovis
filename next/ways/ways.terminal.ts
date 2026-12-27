@@ -2686,7 +2686,7 @@ export const TERMINAL_WAYS: Ways = {
     await until(async () => { await page.mouse.wheel(0, -100); return wheels(kept) > 0; });
 
     // where the runtime keeps them it is asked, a few rows for a step
-    const { now } = await oldLines(page, pc), asked = pc.terminal("pay");
+    const { now, draw } = await oldLines(page, pc), asked = pc.terminal("pay");
     pc.change("pay", { agent: omo, status: "blocked" });
     await open(TERMINAL);
     await shows(page, "row 199");
@@ -2702,7 +2702,7 @@ export const TERMINAL_WAYS: Ways = {
 
     // who types while a step is still on its way is at the newest line in the end
     const fetch = pc.fetch.bind(pc), step = Promise.withResolvers<void>(), away = Promise.withResolvers<void>();
-    pc.onFind = () => { now.behind = 0; return { total: 0, at: null, behind: 0 }; };
+    pc.onFind = () => { now.behind = 0; draw(); return { total: 0, at: null, behind: 0 }; };
     pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/lines")) { step.resolve(); await away.promise; } return fetch(request, path, query, behind); };
     await page.mouse.wheel(0, -100);
     await step.promise;
@@ -2714,6 +2714,7 @@ export const TERMINAL_WAYS: Ways = {
     await Bun.sleep(200);
     equal(now.behind, 0);
     await gone(newest);
+    await shows(page, "row 199");
 
     // the button pressed twice on a slow line leads back once, and the next step goes up again
     pc.fetch = fetch;
@@ -2733,6 +2734,32 @@ export const TERMINAL_WAYS: Ways = {
     await newest.click();
     found.resolve();
     await gone(newest);
+    await shows(page, "row 199");
+
+    // one that is never answered holds the wheel up for no longer than a moment
+    const never = Promise.withResolvers<void>(), once = Promise.withResolvers<void>();
+    let returns = 0, steps = 0;
+    pc.fetch = async (request, path, query, behind) => {
+      if (path.endsWith("/lines") && steps++ === 1) await once.promise;
+      if (path.endsWith("/find") && returns++ === 0) await never.promise;
+      return fetch(request, path, query, behind);
+    };
+    await canvas(page).hover();
+    await page.mouse.wheel(0, -100);
+    await until(() => now.behind > 0);
+    await see(newest);
+    await page.mouse.wheel(0, -100);
+    await until(() => steps === 2);
+    await newest.click();
+    once.resolve();
+    await until(() => returns === 1);
+    const stood = now.behind;
+    await canvas(page).hover();
+    await page.mouse.wheel(0, -100);
+    await until(() => now.behind > stood);
+    never.resolve();
+    now.behind = 0;
+    draw();
     pc.fetch = fetch;
     await canvas(page).hover();
     await page.mouse.wheel(0, -100);

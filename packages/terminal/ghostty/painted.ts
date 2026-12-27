@@ -14,6 +14,9 @@ export function screenText(screen: ScreenRows, rows: number): string {
   return JSON.stringify([Array.from({ length: rows }, (_, row) => rowOf(screen, screen.baseY + row)), screen.cursorX, screen.cursorY]);
 }
 
+/** Whether it shows that already. Under a full-screen program stands the main screen, which that text says nothing of. */
+export const shows = (vt: GhosttyVt, { text }: Painted): boolean => !vt.alternate() && screenText(ghosttyRows(vt), vt.rows) === text;
+
 /** What an empty terminal of that size shows once `paint` was written to it: the main screen, and a full-screen program's over it. */
 export async function readPaint(paint: Uint8Array, cols: number, rows: number): Promise<Painted> {
   const vt = await GhosttyVt.create(cols, rows), all = new TextDecoder().decode(paint), over = all.lastIndexOf(OVER), main = over < 0 ? all.length : over;
