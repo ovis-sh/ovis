@@ -257,11 +257,19 @@ export const ACCOUNT_WAYS: Ways = {
     await see(card(page).getByText("lent@example.com"));
     deepEqual(pc.hubSignInAsks.map((one) => one.replace(/ https?:.*/, "")), ["POST login codex", "DELETE login s1", "POST login claude", `POST callback claude ${state}`, `POST callback claude ${state}`]);
     ok(!(await all()).includes("never-kept"));
-    // a browser that opens no tab says so, and nothing begins
+    // a browser that opens no tab has a link, and so have an app and the home screen of an iPhone, which open none for it
     await page.evaluate(() => { window.open = () => null; });
-    await through("Claude");
-    await start.click();
-    await see(claude.getByRole("alert").getByText("Allow popups to sign in"));
-    equal(pc.hubSignInAsks.length, 5);
+    const link = claude.getByRole("link", { name: "Open sign-in page" }), byLink = async (n: number): Promise<void> => {
+      await through("Claude");
+      await start.click();
+      await see(link);
+      deepEqual([await link.getAttribute("href"), await link.getAttribute("target"), context.pages().length], [`https://hub.example/authorize?state=s${n}`, "_blank", 2]);
+      pc.hubSignIns.set(`s${n}`, "ok");
+      await gone(claude);
+    };
+    await byLink(6);
+    await page.addInitScript(() => { Object.defineProperty(navigator, "standalone", { get: () => true }); });
+    await page.reload();
+    await byLink(7);
   } },
 };

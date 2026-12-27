@@ -115,8 +115,9 @@ function Add({ from, hub, begin, beginThere, connect, close }: { from: { agent?:
   </Dialog>;
 }
 
-/** Opened in the press itself, as a browser lets no page open one later; the page that comes into it has no hold on this one. Null where the browser did not let it. */
+/** Opened in the press itself, as a browser lets no page open one later; the page that comes into it has no hold on this one. Null where the browser did not let it, and in an app or from the home screen, where only a link leads to the browser: there somebody presses that. */
 function blankTab(): Window | null {
+  if ("Capacitor" in window || (navigator as { standalone?: boolean }).standalone === true || matchMedia("(display-mode: standalone), (display-mode: minimal-ui)").matches) return null;
   const tab = window.open("about:blank", "_blank");
   if (tab) tab.opener = null;
   return tab;
@@ -124,20 +125,19 @@ function blankTab(): Window | null {
 
 /** As long as the PC keeps such a sign-in (apps/host/routes/cliproxy-routes.ts), and how often it is asked. */
 const THROUGH_MS = 5 * 60_000, LOOK_MS = 1_500;
-/** A sign-in that the hub asks for, in `tab`. To close this ends it there. */
+/** A sign-in that the hub asks for, in `tab`, or by a link where there is none. To close this ends it there. */
 function ThroughHub({ address, agent, tab, done, close }: { address: string; agent: Several; tab: Window | null; done: () => void; close: () => void }) {
   const hw = cw.hubSign, at = `${address}/api/cliproxy/login`, run = useRef({ state: null as string | null, closed: false }).current;
-  const [login, setLogin] = useState<{ url: string; state: string } | null>(null), [failed, setFailed] = useState(tab ? null : hw.popups), [wrong, setWrong] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const [login, setLogin] = useState<{ url: string; state: string } | null>(null), [failed, setFailed] = useState<string | null>(null), [wrong, setWrong] = useState<string | null>(null), [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (!tab) return;
     run.closed = false;
     const of = (state: string): string => `${at}?state=${encodeURIComponent(state)}`;
     const stop = (): void => { const { state } = run; run.state = null; if (state !== null) void ask(of(state), "DELETE").catch(() => {}); };
     const follow = async (): Promise<void> => {
-      const begun = await ask<{ url: string; state: string }>(at, "POST", { provider: agent }).catch((error: unknown) => { tab.close(); throw error; });
+      const begun = await ask<{ url: string; state: string }>(at, "POST", { provider: agent }).catch((error: unknown) => { tab?.close(); throw error; });
       run.state = begun!.state;
-      if (run.closed) { tab.close(); return stop(); }
-      tab.location.href = begun!.url;
+      if (run.closed) { tab?.close(); return stop(); }
+      if (tab) tab.location.href = begun!.url;
       setLogin(begun);
       for (const until = Date.now() + THROUGH_MS; ;) {
         await new Promise((next) => setTimeout(next, LOOK_MS));
@@ -165,7 +165,7 @@ function ThroughHub({ address, agent, tab, done, close }: { address: string; age
     <div className={LINE}>
       {failed ? <p className="text-blocked wrap-anywhere" role="alert">{failed}</p> : <p role="status">{login ? hw.waits : t.signInStarts}</p>}
       {login && <>
-        <a className="self-start text-accent hover:underline" href={login.url} target="_blank" rel="noreferrer">{hw.again}</a>
+        <a className={tab ? "self-start text-accent hover:underline" : `${BTN_PRIMARY} self-start`} href={login.url} target="_blank" rel="noreferrer">{tab ? hw.again : t.openSignInPage}</a>
         <form className="flex flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void send(event.currentTarget.elements.namedItem("landed") as HTMLInputElement); }}>
           <Field label={hw.elsewhere} name="landed" type="url" required readOnly={busy} />
           {wrong && <p className="text-blocked wrap-anywhere" role="alert">{wrong}</p>}
