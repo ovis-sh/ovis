@@ -2298,7 +2298,9 @@ export const WAYS: Ways = {
     await see(box(other));
     await page.getByRole("button", { name: "Stop" }).tap();
     await until(async () => await box(page).inputValue() === "Theirs");
-    // that tab may not have taken those words into its box yet, as while somebody composes there
+    await until(async () => await box(other).inputValue() === "Theirs");
+    // that tab may not have taken those words into its box yet, as while somebody composes there. And whichever tab is first hands over what waits: here it is the one that stopped the agent
+    await handsNothingOver(other);
     const before = pc.typed.length;
     await write(other, "Mine");
     const clears = other.locator(".mine", { hasText: "Mine" }).getByRole("button", { name: "Clear it and send" });
@@ -2307,6 +2309,23 @@ export const WAYS: Ways = {
     await clears.tap();
     await until(() => pc.typed.length === before + 2);
     deepEqual(pc.typed.slice(before), ["pay clears Theirs", "pay gets Mine"]);
+  } },
+
+  "what a stop gave back goes from the line of the agent with the next message of its tab, also where another tab hands that over": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.back.push({ request: crypto.randomUUID(), text: "Theirs" });
+    await open();
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await see(box(other));
+    await page.getByRole("button", { name: "Stop" }).tap();
+    await until(async () => await box(page).inputValue() === "Theirs");
+    await handsNothingOver(page);
+    const before = pc.typed.length;
+    await write(page, "Theirs and mine");
+    await until(() => pc.typed.length === before + 2);
+    deepEqual(pc.typed.slice(before), ["pay clears Theirs", "pay gets Theirs and mine"]);
   } },
 
   "what a stop gave back goes from the box also once the page was loaded again": { async walk({ page, pc, open }) {
@@ -15447,6 +15466,8 @@ const blocks = async (on: Page): Promise<unknown> => (on.url() === "about:blank"
   const all = target.result.transaction("kept", "readwrite").objectStore("kept"), more = () => { begun(); if (!ends) all.get("none").onsuccess = more; };
   more();
 }; })`)), letsGo = (on: Page): Promise<unknown> => on.evaluate("ends = true");
+/** The messages of this tab go out by another one that is open: its own never leave it. */
+const handsNothingOver = (page: Page): Promise<unknown> => page.evaluate("{ const { fetch } = window; window.fetch = (to, ...how) => /\\/message$/.test(String(to)) ? new Promise(() => {}) : fetch(to, ...how); }");
 async function write(page: Page, text: string): Promise<void> {
   await box(page).fill(text);
   await page.getByRole("button", { name: "Send", exact: true }).tap();
