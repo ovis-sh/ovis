@@ -401,8 +401,9 @@ export class Talk {
       const ready = (now: Look | null): boolean => now !== null && !now.question && !now.early && stands(now);
       if (!(await this.#see(pane, ready, 1)).seen) return { result: "unclear", place };
       // with words in the line nobody goes to another conversation, so one that came up while they went in shows by now. A dialog may
-      // too, also while that is looked up: it would take the Enter for an answer, so the screen is looked at last
-      if (await hasLeft(words) || (conversation !== undefined && !ready(await this.questions.look(pane)))) return { result: "unclear" };
+      // too, and would take the Enter for an answer. Each of the two looks takes time in which the other may change: so both twice, the screen last
+      const isStill = async (): Promise<boolean> => !await hasLeft(words) && (conversation === undefined || ready(await this.questions.look(pane)));
+      if (!await isStill() || !await isStill()) return { result: "unclear" };
       await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access);
 
       let empty = 0;
@@ -511,7 +512,7 @@ export class Talk {
       const still = async (): Promise<boolean> => await this.chats.program(pane) === to.program && !await this.chats.hasLeft(pane, into, change.words);
       const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && quiet(now!) && line(now!) === "draft" && squeeze(agent!.written!(now!.screen)) === squeeze(change.words);
       const { seen, look: pasted } = await this.#see(pane, stands, 1);
-      if (!seen || !pasted || !await still() || !stands(await this.#still(pane, await this.#look(pane)))) return { result: "unclear" };
+      if (!seen || !pasted || !await still() || !stands(await this.#still(pane, await this.#look(pane))) || !await still() || !stands(await this.#look(pane))) return { result: "unclear" };
       await this.#press(pane, "enter", access);
 
       let last: { press: Press; at: number } | undefined, lost = 0;

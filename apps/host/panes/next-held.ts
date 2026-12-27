@@ -87,7 +87,7 @@ const readers: Readonly<Record<string, Reader>> = {
     const session = await piTranscriptPath(pane, undefined, { processInfo: foreground(pane, running), confirmExtensionSession: fresh, allowFresh: true });
     if (session) return "path" in session ? session.path : { begun: session.unwritten.path };
     // what herdr reports of it was looked into and does not hold. Without a report there was nothing to look into
-    return running.report?.agent === "pi" ? null : undefined;
+    return running.report ? null : undefined;
   },
   async omp(pane, running) {
     const route = await ompPaneRoute(pane, foreground(pane, running));
@@ -106,7 +106,7 @@ const readers: Readonly<Record<string, Reader>> = {
     const found = authorizedTranscript(path, store);
     return found && ompRouteOwns(route, found.path, running.folder) ? found.path : null;
   },
-  async hermes(_, { folder, processes }) {
+  async hermes(_, { folder, processes, report }) {
     const all = processes.filter(isHermesProcess);
     if (all.length > 1) return null;
     const only = all[0];
@@ -115,8 +115,7 @@ const readers: Readonly<Record<string, Reader>> = {
     if (terminal?.startedAt == null) return;
     const home = await processHermesHome(only.pid, only.argv) ?? defaultHermesHome();
     const id = hermesBreadcrumbSession(home, terminal.id, folder, terminal.startedAt);
-    const report = running.report?.agent === "hermes" && running.report.kind === "id" ? running.report.value : null;
-    if (id && report && report !== id) return null;
+    if (id && report?.kind === "id" && report.value !== id) return null;
     if (id) return `${hermesDbPath(home)}#${id}`;
     return;
   },
@@ -136,8 +135,10 @@ const readers: Readonly<Record<string, Reader>> = {
 
 /** A missing reader leaves the decision to the program's own integration. */
 export async function heldBy(agent: string, pane: string, running: Running, kind: Runtime["kind"], fresh: boolean): Promise<Claim> {
-  if (Object.hasOwn(readers, agent)) return readers[agent]!(pane, running, kind, fresh);
-  return undefined;
+  if (!Object.hasOwn(readers, agent)) return undefined;
+  // what stands there of the agent that ran before says nothing of this one
+  const { report, ...rest } = running;
+  return readers[agent]!(pane, report?.agent === agent ? running : rest, kind, fresh);
 }
 
 /** Make the host's process and store checks available to the reader of this pane only. */

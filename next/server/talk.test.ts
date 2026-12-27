@@ -340,11 +340,13 @@ it("sends what ends in the name of a skill or a file with the agent's list of th
 
 it("presses no Enter into a dialog that comes up while its conversation is looked up once more", async () => {
   const [idle, draft, dialog] = await Promise.all(["input-idle", "input-draft", "approve-30"].map((name) => recorded(`codex/recordings/0.179.0-${name}.ansi`)));
-  for (const [asks, result] of [[false, "delivered"], [true, "unclear"]] as const) {
-    let last = false;
-    using _left = spyOn(Chats.prototype, "hasLeft").mockImplementation(async (_, __, said) => { last ||= said !== undefined && said !== ""; return false; });
-    const { message, typed } = pane("codex", (after) => after === 1 ? asks && last ? dialog! : draft!.replace("leftover 글", "Go on") : idle!, (after) => ({ mark: after > 1 ? "3" : "1" }));
-    expect([asks, await message("Go on"), last, ...typed]).toEqual([asks, result, true, { text: "Go on" }, ...asks ? [] : [{ key: "enter" as const }]]);
+  // in the first of those looks, in the next, or in none
+  for (const [comes, result] of [[Infinity, "delivered"], [1, "unclear"], [2, "unclear"]] as const) {
+    let looks = 0;
+    using _left = spyOn(Chats.prototype, "hasLeft").mockImplementation(async (_, __, said) => { if (said) looks++; return false; });
+    const { message, typed } = pane("codex", (after) => after === 1 ? looks >= comes ? dialog! : draft!.replace("leftover 글", "Go on") : idle!, (after) => ({ mark: after > 1 ? "3" : "1" }));
+    expect([comes, await message("Go on"), ...typed]).toEqual([comes, result, { text: "Go on" }, ...result === "unclear" ? [] : [{ key: "enter" as const }]]);
+    expect(looks).toBe(Math.min(comes, 2));
   }
 }, 10_000);
 
@@ -517,11 +519,13 @@ it.skipIf(process.platform === "win32")("calls a change of the model done only b
     }));
     // nor into a dialog that comes up as its conversation is looked up once more
     const dialog = await recorded("claude/recordings/2.1.356-approve-bash.txt");
-    let last = false;
-    using _left = spyOn(Chats.prototype, "hasLeft").mockImplementation(async (_, __, said) => { last ||= said !== undefined && said !== ""; return false; });
-    const asks = pane("claude", (after) => last ? dialog : line(after ? "/model claude-sonnet-5-6" : ""), () => ({}), () => before);
-    await asks.look();
-    expect([await asks.change({ model: "claude-sonnet-5-6" }), last, asks.typed]).toMatchObject([{ result: "unclear" }, true, [{ text: "/model claude-sonnet-5-6" }]]);
+    for (const comes of [1, 2]) {
+      let looks = 0;
+      using _left = spyOn(Chats.prototype, "hasLeft").mockImplementation(async (_, __, said) => { if (said) looks++; return false; });
+      const asks = pane("claude", (after) => looks >= comes ? dialog : line(after ? "/model claude-sonnet-5-6" : ""), () => ({}), () => before);
+      await asks.look();
+      expect([comes, await asks.change({ model: "claude-sonnet-5-6" }), looks, asks.typed]).toMatchObject([comes, { result: "unclear" }, comes, [{ text: "/model claude-sonnet-5-6" }]]);
+    }
   } finally { process.env["PATH"] = path; rmSync(folder, { recursive: true }); }
 }, 20_000);
 
