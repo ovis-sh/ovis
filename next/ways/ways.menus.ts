@@ -172,11 +172,13 @@ function twoPulls(pc: ScriptedPc): string[] {
   urls.forEach((url, at) => pc.gits.set(url, { kind: "pr", host: "github", host_name: "github.com", repo: "me/shop", repo_name: "shop", clone_url: "https://github.com/me/shop.git", ssh_url: null, suggested_dir: "~/work/shop", existing: { workspace_id: "checkout", label: "checkout-api", cwd: "~/shop" }, number: at + 1, title: `Number ${at + 1}`, url, branch: `b${at + 1}`, base_branch: "main", fetch_ref: `refs/pull/${at + 1}/head`, author: "mina", checks_state: "none", cli_warning: null }));
   return urls;
 }
+/** Opens new work for a pull request, and is done once it is read: the form grows then, and a list that is pressed just then closes, as the button is let go of beside it. */
 const beginsPull = async (page: Page, title: string): Promise<void> => {
   await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Pull requests" }).click();
   await page.getByRole("listitem").filter({ hasText: title }).getByRole("button", { name: "Start in worktree", exact: true }).click();
   await see(page.getByLabel("Repository, issue, or PR URL"));
+  await see(page.getByText(new RegExp(`a worktree of ${title.replace("Number ", "b")}\\b`)));
 };
 
 /** Writes the first message over what stands there, once the one that is proposed has come: it would come between the two steps of a `fill`. */
