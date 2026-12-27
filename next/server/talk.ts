@@ -569,14 +569,18 @@ export class Talk {
       if (look && !look.question && works(look) && said && look.agent?.input && line(look) === null) {
         look = (await this.#see(pane, (now) => !now || now.question !== null || !works(now) || line(now) !== null, 1, BACK_MS)).look;
       }
-      if (!look) return { result: "refused", why: "no_agent" };
-      // there the same key says no
-      if (look.question || look.early) return { result: "refused", why: "question" };
-      if (!works(look)) return { result: "delivered" };
-      const held = line(look);
-      const key = keys(look);
-      if (!key) return { result: "refused", why: "failed" };
+      // where it asks something the same key says no
+      const ends = (now: Look | null): Result | null => !now ? { result: "refused", why: "no_agent" } : now.question || now.early ? { result: "refused", why: "question" }
+        : !works(now) ? { result: "delivered" } : keys(now) ? null : { result: "refused", why: "failed" };
+      const ended = ends(look), stood = look && line(look);
+      if (ended) return ended;
       if (await this.chats.hasLeft(pane, conversation, "", { stopping: true })) return { result: "refused", why: "conversation" };
+      // that takes time, in which the turn may end: at rest the same key opens or closes something else
+      look = await this.#look(pane);
+      const now = ends(look);
+      if (now || !look) return now ?? { result: "refused", why: "no_agent" };
+      // where it draws itself anew just then, as before
+      const held = line(look) ?? stood, key = keys(look)!;
       access?.throwIfAborted();
       typed = true;
       this.writes(pane);

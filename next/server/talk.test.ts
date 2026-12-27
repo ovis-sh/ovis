@@ -127,6 +127,13 @@ it("presses no second key at rest where the PC was slow to press the first, or t
   }));
 }, 10_000);
 
+it("presses no key to stop an agent whose turn ends while its conversation is looked up", async () => {
+  let looked = false;
+  using _left = spyOn(Chats.prototype, "hasLeft").mockImplementation(async () => { looked = true; return false; });
+  const { stop, typed, written } = pane("opencode", () => "", () => ({ status: looked ? "idle" : "working" }));
+  expect([await stop(), looked, typed, written]).toEqual(["delivered", true, [], []]);
+});
+
 it("presses no key to stop an agent whose turn is over while its command goes on", async () => {
   const { stop, typed, written } = pane("claude", () => "", () => ({ status: "working", background: true }));
   expect([await stop(), typed, written]).toEqual(["delivered", [], []]);
