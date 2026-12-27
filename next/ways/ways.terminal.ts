@@ -1785,13 +1785,18 @@ export const TERMINAL_WAYS: Ways = {
     // the first letter of a line tells whether the shell shows what is typed
     await press("l");
     ok(!(await text()).includes("one> l"));
+    // the line is slow: what is drawn ahead stays for four times as long as that
+    await Bun.sleep(600);
     terminal.print("l");
     await until(async () => (await text()).includes("one> l"));
     await press("s");
-    ok((await text()).includes("one> ls"));
+    await until(async () => (await text()).includes("one> ls"));
     // another device looks at it, and may type: what the PC has not said goes at once
+    const came = Date.now();
     terminal.company(true);
     await until(async () => !(await text()).includes("one> ls"));
+    const went = Date.now() - came;
+    ok(went < 1_000, `it went after ${went} ms`);
     terminal.print("s");
     prompt("two");
     await until(async () => (await text()).includes("two>"));
@@ -1812,16 +1817,20 @@ export const TERMINAL_WAYS: Ways = {
     prompt("three");
     await until(async () => (await text()).includes("three>"));
     await press("l");
+    await Bun.sleep(600);
     terminal.print("l");
     await until(async () => (await text()).includes("three> l"));
     await press("s");
-    ok((await text()).includes("three> ls"));
+    await until(async () => (await text()).includes("three> ls"));
     await page.evaluate(() => {
       const key = "ovis:terminal-predictive-echo";
       localStorage.setItem(key, JSON.stringify("off"));
       dispatchEvent(new StorageEvent("storage", { key }));
     });
+    const off = Date.now();
     await until(async () => !(await text()).includes("three> ls"));
+    const took = Date.now() - off;
+    ok(took < 1_000, `it went after ${took} ms`);
   } },
 
   "two taps paste where somebody chose that, and what the keys and the field were used for is counted": { async walk({ page, pc, open }) {
