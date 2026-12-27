@@ -48,7 +48,8 @@ export function begin(): void {
 
 /** The new screen that somebody came from for something, and goes back to when that is done. In the shell its page may be that of another PC. */
 function cameFrom(): string | null {
-  if (served()) { const to = visit(); return to?.startsWith("/") ? to : null; }
+  // the address may have been made by anybody: only a place on this PC, as `//` and `/\` name another one
+  if (served()) { const to = visit(); return to !== null && /^\/(?![/\\])/.test(to) ? to : null; }
   const to = inBuild() ? visit() : null;
   return to !== null && NEW_PAGE.test(to) ? to : null;
 }

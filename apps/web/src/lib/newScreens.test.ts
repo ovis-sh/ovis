@@ -47,6 +47,9 @@ it("leads whoever came from the new screens for the settings back to them, and t
   kept.set(NAMES.VISIT, "/pane/w1%3Ap2");
   expect(leadTo("build box", "w1:p4")).toBe(true);
   expect(ends()).toBe("/?machine=build+box&pane=w1%3Ap4&view=terminal");
+  // an address that anybody may have made leads nowhere but to this PC
+  stand("location", new URL("https://pc.example/"));
+  for (const elsewhere of ["//elsewhere.test/", "/\\elsewhere.test/", "https://elsewhere.test/"]) { kept.set(NAMES.VISIT, elsewhere); expect(ends()).toBe("/"); }
   // what only this page has does not lead back to it
   stand("location", new URL("https://pc.example/?settings=environments&section=account"));
   kept.set(NAMES.VISIT, "1");

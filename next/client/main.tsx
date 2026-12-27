@@ -1,5 +1,5 @@
 import "./old.ts";
-import { arrivalOf } from "./arrival.ts";
+import { arrivalOf, leaving } from "./arrival.ts";
 import { Plus, SquareTerminal } from "lucide-react";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -500,7 +500,7 @@ const first = learned.then(() => {
   const drawn = opened ? useChat.get() : match("/pane/:pane/terminal", at) && useTerminal.get().then(({ engine }) => engine);
   return drawn && Promise.race([drawn.catch(() => {}), wait(10_000)]);
 });
-start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
+if (!leaving) start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
 // they come beside a chat. Until they are here, or without a connection, the browser draws them with the device's own
 const typed = (opened ? learned : first).then(letters).catch(() => {});
 // a font somebody chose may be on the PC alone; until it is here the words are drawn as on a device without it

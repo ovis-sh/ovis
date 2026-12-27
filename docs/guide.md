@@ -21,8 +21,8 @@ message that was still queued in 0.5.19 stays there so it cannot be sent twice. 
 unavailable, the new screens use Codex and keep your earlier choice.
 
 For a few things the earlier page still opens for a moment: **Other settings** in Settings, a prefilled
-form, a specific settings row and a file in a separate tab. Closing it brings you back. The
-screenshots below show the earlier screens.
+form, a specific settings row and a file in a separate tab. Closing the settings, or loading the page
+again, brings you back. The screenshots below show the earlier screens.
 
 ## A look around
 

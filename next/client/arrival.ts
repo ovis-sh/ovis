@@ -27,6 +27,8 @@ export function arrivalOf(href: string): string | null {
 // a place in the history that somebody goes back to names others as they were called then
 const stateNow = (): unknown => history.state && JSON.parse(JSON.stringify(history.state), (_, value: unknown) => typeof value === "string" ? value.replace(FORMERLY, "") : value);
 
+/** This page is on its way to the earlier one: nothing is begun here, so that a code or a token in the address is used once, there. */
+export let leaving = false;
 if (SERVED) {
   // Back may lead to a place from before the update, which loads nothing. This is heard before the screens look where they are (go.ts)
   addEventListener("popstate", () => { if (FORMERLY.test(location.pathname)) history.replaceState(stateNow(), "", arrivalOf(location.href) ?? "/"); }, true);
@@ -35,6 +37,7 @@ if (SERVED) {
   const to = from !== null && leadsIn(from) ? from : arrivalOf(location.href);
   if (to !== null) history.replaceState(stateNow(), "", to);
   else {
+    leaving = true;
     const { search, hash } = location;
     location.replace(`/${search}&${TODAY}=1${hash}`);
   }
