@@ -10380,6 +10380,24 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await name.inputValue(), "");
   } },
 
+  "an app that was ended comes to the pane of the alert that opened it, once and only just after that": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/pane/count");
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    // what the worker leaves as an alert is tapped. The phone starts the app at its first page then
+    const taps = (ago: number): Promise<void> => page.evaluate(`caches.open("ovis-next").then((all) => all.put("/~tapped", Response.json({ open: "/pane/pay", at: Date.now() - ${ago} })))`);
+    const starts = async (at: string): Promise<void> => { await open("/"); await until(() => new URL(page.url()).pathname === at); };
+    await taps(1_000);
+    await starts("/pane/pay");
+    await see(page.getByRole("heading", { name: "결제 중복 막기" }));
+    await open("/pane/count");
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    await starts("/pane/count");
+    await taps(60_000);
+    await starts("/pane/count");
+    equal(await page.evaluate("caches.open('ovis-next').then((all) => all.match('/~tapped')).then((left) => left === undefined)"), true);
+  } },
+
   "a link to a terminal that was closed says that it shows another one, and what a finger holds is paler": { async walk({ page, pc, open }) {
     await open("/pane/w9:p9?ws=checkout-checkout-api");
     const said = page.getByRole("button", { name: /^The terminal of this link is closed\./ });
