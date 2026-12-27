@@ -110,9 +110,13 @@ export const ACCESS_WAYS: Ways = {
     const go = await held(page, "/api/account/status"), row = page.getByText("Old phone", { exact: true }), top = async (): Promise<number> => (await row.boundingBox())!.y;
     await open("/next/settings/devices");
     await see(row);
+    // it is on its way still, and says so
+    const loading = page.getByText("Loading…", { exact: true }).first(), account = page.getByText("0123456789ab");
+    await see(loading);
+    equal(await account.count(), 0);
     const before = await top();
     go();
-    await see(page.getByText("0123456789ab"));
+    await see(account);
     equal(await top(), before);
   } },
 
