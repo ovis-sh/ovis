@@ -45,6 +45,9 @@ export const isCovered = (): boolean => isOver() || overlays() > lies.filter(({ 
 /** Whether there is a way back at hand that everybody uses: that of a phone or a tablet. */
 export const handy = (): boolean => touch || matchMedia("(max-width: 768px)").matches;
 
+/** For what somebody asked for and what is `awaited`, as its part is still on its way: a phone's back calls it off, and it gets this place once it is here. Without one the back leads out of the screen. */
+export const useBackMeanwhile = (off: () => void, awaited: boolean): void => useBack(off, awaited && handy());
+
 /** For what lies over a screen: a phone's back closes it, and the last one opened first. `close` says false where it stays for now. `on`: whether it lies there, and does so. `beside`: next to what is read, and not over it. */
 export function useBack(close: () => void | false, on = true, beside = false): void {
   const now = useRef(close);
