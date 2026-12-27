@@ -1338,7 +1338,8 @@ export const TERMINAL_WAYS: Ways = {
     pc.cut();
     await page.keyboard.type("rm old");
     await goes("count");
-    await until(() => page.url().includes("/pane/count"));
+    // the terminal that was typed in is put away before there is a line again
+    await gone(page.locator("section.terminal").getByText("mine"));
     pc.off = false;
     await shows(page, "theirs");
     await canvas(page).click();
