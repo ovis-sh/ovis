@@ -17,6 +17,7 @@ import { FolderBox } from "./folder.tsx";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, ROW, Switch, TOOL } from "./frame.tsx";
 import { type Opened, read } from "./read.ts";
 import { Source } from "./source.tsx";
+import { Typed } from "./typed.tsx";
 import { useOpened } from "./use-opened.ts";
 
 type Text = Extract<Opened, { kind: "text" }>;
@@ -143,7 +144,7 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
   return <Frame icon={FileText} name={nameOf(path)} {...about(pane, path, opened.size)} said={said} {...ends} tools={<>
     {reads && <Switch label={nameOf(path)}>{[true, false].map((as) => <button key={String(as)} type="button" className={PART_OF_SWITCH} aria-pressed={read === as} onClick={() => setRead(as)}>{!as ? t.source : isPage ? t.page : t.reading}</button>)}</Switch>}
     {opened.editable && <button type="button" className={TOOL} aria-label={t.edit} title={t.edit} onClick={onEdit}><Pencil size={16} /></button>}
-    <Tools pane={pane} path={path} whole={whole} again={() => { again(); setTries(tries + 1); }} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], ...opened.of ? [] : [{ icon: Copy, label: t.copyAll, act: () => void copyTold(opened.text, "text") }]]} />
+    <Tools pane={pane} path={path} whole={whole} again={() => { again(); setTries(tries + 1); }} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], ...opened.of ? [] : [{ icon: Copy, label: t.copyAll, act: () => void copyTold(opened.text, "text") }], ...openAlone ? [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone?.(urlOf(pc.address, pane.id, path, { v: opened.tag })) }] : []]} />
   </>}>
     {opened.of && !(read && isPage) && <p className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.onlyBeginning(...opened.of)}</p>}
     {read && isPage ? page ? <page.Page key={`${pc.address} ${pane.id} ${path} ${tries}`} {...{ pc, pane, path }} text={opened.text} cut={!!opened.of} /> : <Awaited part={usePage} />
@@ -197,8 +198,7 @@ function Editor({ opened, gone, edit, write, settle, setEdit, onSaved, ...given 
     {state && state !== "saving" ? <p role="alert" className="flex-none border-b border-hair bg-blocked-soft px-4 py-2 text-sm">{t.notSaved} {t.noFile[state.why as keyof typeof t.noFile] ?? ""}</p>
       : gone !== undefined && <p role="status" className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.noFile[gone as keyof typeof t.noFile] ?? t.noFile.failed}</p>}
     {theirs && <Both mine={edit.text} theirs={theirs.text} onMine={() => void store(theirs.tag)} onTheirs={() => { drop(); onSaved(theirs); }} onBack={() => setTheirs(null)} />}
-    <textarea className={`of-file min-h-0 w-full flex-1 resize-none bg-panel px-4 py-2 font-mono text-sm leading-[calc(1.25rem*var(--file-lead))] outline-none touch:text-field touch:leading-[max(1.5rem,calc(1.5rem*var(--file-lead)))] ${narrow ? "" : "whitespace-pre"} ${theirs ? "hidden" : ""}`} aria-label={nameOf(path)} autoFocus={!narrow} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
-      value={edit.text} onChange={({ target }) => write({ tag: edit.tag, text: target.value })}
+    <Typed path={path} wrap={narrow} hidden={theirs !== null} aria-label={nameOf(path)} autoFocus={!narrow} value={edit.text} onChange={({ target }) => write({ tag: edit.tag, text: target.value })}
       onKeyDown={(event) => { if (event.key === "s" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); if (changed && (gone === undefined || opened.editable)) void store(edit.tag); } }} />
   </Frame>;
 }
