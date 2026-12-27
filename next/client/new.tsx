@@ -268,12 +268,21 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
   useEffect(showEnd, [folder, tree]);
   // terminals that are in no workspace have no folder in common, but a worktree has its own
   const asks = git === null && workspace?.folder === undefined && !(workspace && tree), unmade = asks && naming !== null && naming.name.trim() !== "";
+  /** Takes what stands in the form out of it for what begins now: what is written there from here on is about other work. */
+  const takes = () => {
+    const wrote = written.get(begun), saved = keptOf(wrote), began = uuid(), going = saved && `going:${began} ${begun}`;
+    write(begun, null);
+    write(begun, { began });
+    if (going) write(going, saved);
+    asking.add(began);
+    if (git) abouts.set(began, git);
+    return { wrote, saved, began, going, drafted: draftOf(begun) };
+  };
   const start = async (asked: Change): Promise<void> => {
     // the same again is another start: its first message is another one, or nobody would hear that it went
     const change: Change = asked === maybe && "start" in asked && asked.start?.first ? { ...asked, start: { ...asked.start, first: { ...asked.start.first, request: uuid() } } } : asked;
     unname(() => null);
     setState({ sending: true });
-    const gone = groups ? goneIn(pcs) : [];
     // what may have been started once may be so still, whatever comes of this
     const again = asked === maybe ? { maybe } : {}, wanted = resumed(change), path = talksIn(folder);
     // it may be open by now, where another device went on with it or an agent changed to it
@@ -281,17 +290,25 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
     if (!talks) return setState({ failed: t.connection.lost, ...again });
     const open = talks.conversations.find((one) => one.pane !== null && keyOf(one) === wanted);
     // what may have begun is no draft any more, for whoever comes back meanwhile either
-    const wrote = written.get(begun);
-    write(begun, null);
-    if (open && wrote?.first?.trim()) write(begun, wordsOf(wrote));
-    if (open) return setState({ pane: open.pane! });
-    const saved = keptOf(wrote), began = uuid(), going = saved && `going:${began} ${begun}`;
-    write(begun, { began });
-    if (going) write(going, saved);
-    asking.add(began);
-    if (git) abouts.set(began, git);
-    const outcome = await ask(pc.address, change);
+    if (open) {
+      const wrote = written.get(begun);
+      write(begun, null);
+      if (wrote?.first?.trim()) write(begun, wordsOf(wrote));
+      return setState({ pane: open.pane! });
+    }
+    await sends(takes(), change, again);
+  };
+  /** Asks the PC for what was taken, unless it failed before that, and puts back what has to come back. */
+  const sends = async ({ wrote, saved, began, going, drafted }: ReturnType<typeof takes>, wanted: Change | { failed: string }, again: { maybe?: Change } = {}): Promise<void> => {
+    const gone = groups ? goneIn(pcs) : [], outcome: Awaited<ReturnType<typeof ask>> = "failed" in wanted ? wanted : await ask(pc.address, wanted), change = wanted as Change;
     asking.delete(began);
+    // somebody writes about other work there by now: this one lies aside, for whoever chooses its address again
+    const since = written.get(begun);
+    if (git && since?.began === began && since.git !== git && keptOf(since)) {
+      asides.set(began, asideOf(begun, git));
+      write(asideOf(begun, git), { began });
+      write(begun, { began: undefined, before: "unsure" in outcome ? began : since.before });
+    }
     // the folder and the words of a message are not lost where nobody can say what became of it. A refusal says nothing of the one before, which may stand all the same
     const lies = asides.get(began) ?? begun;
     if (!("unsure" in outcome) && written.get(begun)?.before === began) write(begun, { before: undefined });
@@ -314,7 +331,7 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
     if (going) { if (sent) void sent.finally(() => write(going, null)); else write(going, null); }
     // but for what was written since, by somebody who came back meanwhile
     const kept = "pane" in outcome && draftOf(begun);
-    if (kept) { if (change.do !== "new_worktree") keepDraft(begun, { ...kept, agent: undefined }); else if (kept.branch.trim() === change.branch) keepDraft(begun, null); }
+    if (kept && change.do === "new_worktree" && git === null) { if (kept.branch.trim() === change.branch) keepDraft(begun, null); } else if (kept && kept === drafted) keepDraft(begun, { ...kept, agent: undefined });
     setState("unsure" in outcome ? { maybe: change } : "failed" in outcome ? { failed: treeWords.whyNot[outcome.code ?? ""] ?? outcome.failed, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined });
   };
   const begin = (chosen: Start | undefined): void => void start({ ...from && tree ? { do: "new_worktree", workspace: from.id, branch: planned.branch.trim(), ...planned.base.trim() && { base: planned.base.trim() } } : workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...(tree ? treeName(planned) : name).trim() ? { name: (tree ? treeName(planned) : name).trim() } : {}, ...chosen ? { start: chosen } : {} });
@@ -322,13 +339,13 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
   /** What is at the address may have to be cloned before anything can begin there. */
   const beginAt = async (chosen: Start | undefined): Promise<void> => {
     setState({ sending: true });
-    const to = await toBegin(pc, git!, at, (step) => setState({ sending: true, step }));
+    const taken = takes(), to = await toBegin(pc, git!, at, (step) => setState({ sending: true, step }));
     if (isOwn(pc.address)) used("github_start");
     // some of it may be done by now
-    if ("failed" in to) { at.again(); return setState(to); }
-    await start({ ...to, ...name.trim() && { name: name.trim() }, ...chosen && { start: chosen } });
+    if ("failed" in to) at.again();
+    await sends(taken, "failed" in to ? to : { ...to, ...name.trim() && { name: name.trim() }, ...chosen && { start: chosen } });
   };
-  const beginsAt = (written: string | null): void => { const secret = written !== null && holdsSecret(written), address = secret ? "" : written; refuse(secret); setGit(address); write(begun, { git: address || undefined }); setBrowsing(false); unname(() => null); setState({}); };
+  const beginsAt = (typed: string | null): void => { const secret = typed !== null && holdsSecret(typed), address = secret ? "" : typed; refuse(secret); setGit(address); write(begun, { git: address || undefined }); const lies = asideOf(begun, address ?? ""), words = written.get(lies)?.first; if (address && words && (first === "" || first === filled.current)) { setFirst(words); write(begun, { first: words }); write(lies, { first: "" }); } setBrowsing(false); unname(() => null); setState({}); };
   // it says what the work is about until somebody writes something else, and is no draft
   const filled = useRef(""), about = git === null ? "" : wordsFor(at);
   useEffect(() => {
