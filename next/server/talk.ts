@@ -212,7 +212,7 @@ export class Talk {
         // from here on its like is another question, asked anew
         if (still) this.questions.writing.delete(pane);
         else if (text || over?.text) this.questions.writing.add(pane);
-        await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key });
+        await this.runtime.type(pane, "text" in press ? { text: press.text } : { key: press.key }, access);
         last.at = Date.now();
         if (!still) continue;
         // it is gone, or its like is asked anew: without our words or ticks. One that only is not drawn over yet stands there while the agent works
@@ -239,7 +239,7 @@ export class Talk {
       if (!input) return { result: "refused", why: "failed" };
       access?.throwIfAborted();
       typed = true;
-      await this.runtime.type(pane, input);
+      await this.runtime.type(pane, input, access);
       const { seen, look: now } = await this.#see(pane, (now) => !stands(now));
       another = seen && Boolean(now?.question?.screen);
       return { result: seen ? "delivered" : "unclear" };
@@ -285,7 +285,7 @@ export class Talk {
       this.#said.set(pane, { before: sameTurn ? prev.before : null, at: sameTurn ? prev.at : 0, items: [...sameTurn ? prev.items : [], { request, text: words }] });
       this.#put.delete(pane);
       this.chats.sent.set(pane, { text: words, at: Date.now() });
-      await this.runtime.type(pane, { text: words });
+      await this.runtime.type(pane, { text: words }, access);
       // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer
       const old = shown(before.screen, words, true), [held0, began0] = rows(before.screen, words);
       const stands = (now: Look): boolean => {
@@ -397,7 +397,7 @@ export class Talk {
       access?.throwIfAborted();
       typed = true;
       this.writes(pane);
-      await this.runtime.type(pane, { text: change.words });
+      await this.runtime.type(pane, { text: change.words }, access);
       // Enter only for these words and nothing else in the line of this program, while it still rests
       const still = async (): Promise<boolean> => await this.chats.program(pane) === to.program;
       const stands = (now: Look | null): boolean => now?.agent === agent && !now!.question && quiet(now!) && line(now!) === "draft" && squeeze(agent!.written!(now!.screen)) === squeeze(change.words);
