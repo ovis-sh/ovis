@@ -5,7 +5,6 @@ import { CarrierDownError } from "./lib/transport.ts";
 import { PhonePc, PhonePcs } from "./pcs.ts";
 import { Shown } from "./shown.ts";
 import { holdBack, LateSocket } from "./socket.ts";
-import { OtherWay } from "./tunnel.ts";
 
 /** A PC over a transport whose connection the test takes away and gives back. */
 function reached(answer: (target: string) => Response, version = "0.6.0") {
@@ -25,6 +24,18 @@ function reached(answer: (target: string) => Response, version = "0.6.0") {
 const turn = (): Promise<void> => new Promise((done) => { setImmediate(done); });
 const stream = (): Response => new Response("data: {}\n\n", { headers: { "content-type": "text/event-stream" } });
 
+it("checks even a carrier that still looks open, and retries a disconnected one", async () => {
+  const calls: string[] = [];
+  const transport = { route: "relay" as "relay" | undefined, close() {}, probeCarrier() { calls.push("probe"); }, reconnectNow() { calls.push("retry"); } };
+  const pc = new PhonePc({ server_id: "a".repeat(32) } as OtherPcCandidate, () => {}, () => async () => transport as unknown as OtherPcTransport);
+  await pc.connected();
+  pc.again();
+  transport.route = undefined;
+  pc.again();
+  expect(calls).toEqual(["probe", "retry"]);
+  pc.close();
+});
+
 it("lets what only listens wait for the connection, and says of all else at once that the PC has not heard of it", async () => {
   const { pc, asked, route } = reached(stream);
   await pc.connected();
@@ -35,29 +46,6 @@ it("lets what only listens wait for the connection, and says of all else at once
   route("relay");
   expect((await events).status).toBe(200);
   expect(asked).toEqual(["/v1/events"]);
-});
-
-it("asks on at once over the other way where the first was left for it, and not where the PC was lost", async () => {
-  const asked: string[] = [];
-  let lose: (error: Error) => void = () => {};
-  // each is listened to once as it is opened, and once more by who waits for it
-  let left = 2, waited = Promise.withResolvers<void>();
-  const way = (name: string, route?: "relay") => ({ route, server: { version: "0.6.0" }, onRouteChange: () => { if (--left === 0) waited.resolve(); return () => {}; }, fetch: async () => { asked.push(name); return stream(); }, close: () => {} }) as unknown as OtherPcTransport;
-  const opened = [way("first"), way("second", "relay"), way("third")];
-  const pc = new PhonePc({ server_id: "a".repeat(32) } as OtherPcCandidate, () => {}, () => async (_, __, fatal) => { lose = fatal; return opened.shift()!; });
-  await pc.connected();
-  const events = pc.fetch("/v1/events");
-  await waited.promise;
-  [left, waited] = [4, Promise.withResolvers()];
-  lose(new OtherWay());
-  expect((await events).status).toBe(200);
-  expect(asked).toEqual(["second"]);
-  lose(new OtherWay());
-  const more = pc.fetch("/v1/events");
-  await waited.promise;
-  lose(new RelayPcOfflineError());
-  expect((await more).status).toBe(503);
-  expect(asked).toEqual(["second"]);
 });
 
 it("opens a socket once the connection is back, and closes one to a PC that is off", async () => {
@@ -275,4 +263,22 @@ it("holds to the sign-in that came last, whichever is read or answered last, and
   await turns();
   expect((await pcs.find(OTHER))?.candidate.browser?.signInId).toBe("i2");
   expect(shown.list().map(({ name }) => name)).toEqual(["", "Attic"]);
+});
+
+it("keeps nothing of a sign-in beside the list of the account's PCs", async () => {
+  jest.useFakeTimers();
+  const session = { account: "me", sign_in_id: "i1", access_token: "secret-a", refresh_token: "secret-r" };
+  const pcs = new PhonePcs(new Shown(ME), () => {}, { devices: { list: async () => [] }, accounts: { get: (async () => session) as never }, account: () => ({ list: async () => ({ account: "me", browserSignInId: null, signInAgain: session, pcs: [] }) as never }) });
+  await pcs.find(OTHER);
+  expect(localStorage.getItem("ovis:next-account-pcs")).toBe(JSON.stringify({ account: "me", pcs: [], browserSignInId: null }));
+});
+
+it("takes out at its start what an earlier version kept of a sign-in, and leaves the list, whoever is signed in by then", () => {
+  const list = { account: "me", pcs: [{ server_id: OTHER, name: "Studio" }], browserSignInId: null };
+  localStorage.setItem("ovis:next-account-pcs", JSON.stringify({ ...list, signInAgain: { access_token: "secret-a", refresh_token: "secret-r" } }));
+  new Shown(null);
+  expect(JSON.parse(localStorage.getItem("ovis:next-account-pcs")!)).toEqual(list);
+  localStorage.removeItem("ovis:next-account-pcs");
+  new Shown(null);
+  expect(localStorage.getItem("ovis:next-account-pcs")).toBeNull();
 });

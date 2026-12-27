@@ -3103,6 +3103,27 @@ export const WAYS: Ways = {
     ok(!page.url().includes("terminal"));
   } },
 
+  "a terminal that stands in for a chat says why beside its end, and keeps its rows whole, to be moved sideways": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    pc.rows = 80;
+    await open();
+    const screen = page.locator("pre", { hasText: "Only the terminal" }), why = page.getByText("No record of this conversation was found.");
+    await see(screen.getByText("row 79"));
+    const stands = (): Promise<boolean> => why.evaluate((words) => {
+      const log = words.closest("[role=log]")!, { top } = words.getBoundingClientRect(), edge = log.getBoundingClientRect().top;
+      return log.scrollHeight > log.clientHeight + 400 && top >= edge - 1 && top < edge + 40;
+    });
+    await until(stands);
+    const rows = await screen.evaluate((box) => {
+      const { height, right } = box.getBoundingClientRect(), row = parseFloat(getComputedStyle(box).lineHeight);
+      box.scrollLeft = 1e6;
+      return { many: Math.round(box.clientHeight / row), inside: height > 0 && right <= innerWidth, moved: box.scrollLeft > 0, page: document.documentElement.scrollWidth <= innerWidth };
+    });
+    deepEqual(rows, { many: 81, inside: true, moved: true, page: true });
+    ok(await stands());
+  } },
+
   "a message that the agent took and never wrote down says so, and gives its words back, also where it went before the conversation was here": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const here = Promise.withResolvers<void>(), fetch = pc.fetch.bind(pc);
@@ -3124,7 +3145,6 @@ export const WAYS: Ways = {
     pc.change("pay", { chat: "unread" });
     const screen = page.locator("pre", { hasText: "Only the terminal" });
     await see(screen);
-    ok(await screen.evaluate((box) => box.scrollWidth <= box.clientWidth && box.scrollHeight <= box.clientHeight && box.getBoundingClientRect().height > 30));
     await Bun.sleep(300);
     pc.unread.delete("pay");
     pc.change("pay", { chat: "read" });
@@ -5741,6 +5761,96 @@ export const WAYS: Ways = {
     // the short name is only its look: what is copied is the address
     await see(page.locator("p", { hasText: `${github}에서 봅니다.` }));
     ok(!(await page.getByRole("link", { name: "기록" }).getAttribute("href"))!.includes("/web/"));
+  } },
+
+  "a link has the sign of its site from the app alone, and is told from other words without its colour": { async walk({ page, pc, open }) {
+    const asked: string[] = [], look = (link: Locator, name: "textDecorationLine"): Promise<string> => link.evaluate((one, name) => getComputedStyle(one)[name], name);
+    page.on("request", (request) => { asked.push(new URL(request.url()).hostname); });
+    pc.another("count", talk({ type: "user", text: "Where?" }, { type: "text", text: "[code](https://github.com/ovis-sh/ovis), [people](https://ko.wikipedia.org/wiki/A), [other](https://github.com.example.net/a), [shop](https://shop.example/a) and [help](mailto:help@shop.example)." }));
+    await open("/next/pane/count");
+    const link = (name: string): Locator => page.getByRole("log").getByRole("link", { name, exact: true });
+    await see(link("help"));
+    await until(async () => await page.locator(".site svg").count() === 2);
+    deepEqual(await Promise.all(["code", "people", "other", "shop", "help"].map(async (name) => [await link(name).locator(".site svg").count(), await link(name).locator("svg.lucide").count(), await look(link(name), "textDecorationLine")])),
+      [[1, 0, "none"], [1, 0, "none"], [0, 1, "none"], [0, 1, "none"], [0, 0, "underline"]]);
+    await link("code").focus();
+    await page.keyboard.press("Tab");
+    equal(await look(link("people"), "textDecorationLine"), "underline");
+    deepEqual([...new Set(asked)], [new URL(page.url()).hostname]);
+  } },
+
+  "a footnote is a number that leads to its source and back, also while the answer comes in, and is copied as it was written": { async walk({ page, pc, open }) {
+    const said = `It grew by a third.[^1] And again.[^b]\n\n${"More of it.\n\n".repeat(40)}[^1]: From [the office](https://office.example/a).\n[^b]: https://b.example/x`;
+    pc.another("count", talk({ type: "user", text: "Why?" }, { type: "text", text: said }));
+    await open("/next/pane/count");
+    const log = page.getByRole("log"), first = log.getByLabel("Footnote 1", { exact: true }), note = log.locator(".footnote").first();
+    await see(note);
+    // nothing of its own lies under its words
+    equal(await note.evaluate((one) => getComputedStyle(one).backgroundColor), "rgba(0, 0, 0, 0)");
+    await log.getByLabel("Back to footnote 1 in the text").tap();
+    await until(() => inView(first));
+    await first.press("Enter");
+    await until(() => inView(note));
+    equal(await note.evaluate((one) => one === document.activeElement), true);
+    equal(await log.getByRole("link", { name: "https://b.example/x" }).getAttribute("href"), "https://b.example/x");
+    const taken = await page.evaluate(`{ const all = getSelection(), out = []; for (const one of [document.querySelector(".footnote-ref").closest("p"), document.querySelector(".footnote")]) { all.selectAllChildren(one); out.push(all.toString().trim()); } all.removeAllRanges(); out; }`);
+    deepEqual(taken, ["It grew by a third.[^1] And again.[^b]", "[^1]: From the office."]);
+    // one in code is none, and changes no address; and behind a list with code in it the notes go on
+    const kept = "https://c.example/z[^2]", cut = "https://c.example/y";
+    pc.another("count", talk({ type: "text", text: `${kept} and ${cut}[^1]\n\n- ~~~js\n  [^2]: code\n  ~~~\n\n[^1]: real` }));
+    await see(log.getByRole("link", { name: kept, exact: true }));
+    await see(log.getByRole("link", { name: cut, exact: true }));
+    await see(first);
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await open("/next/pane/pay");
+    await see(page.getByText("원인은 재시도였습니다."));
+    // what somebody reads by the time the notes come stays where it is
+    const grown = `${"It grew by a third, as they say.[^source-1] ".repeat(30)}\n\nRead on.\n\nThe end, see https://b.example/y[^source-1]\n\n`, reads = log.getByText("Read on.", { exact: true });
+    const below = (): Promise<number> => reads.evaluate((one) => one.getBoundingClientRect().top - one.closest(".says")!.getBoundingClientRect().top);
+    pc.writes("pay", grown);
+    await reads.waitFor({ state: "attached" });
+    const stood = await below();
+    equal(await first.count(), 0);
+    pc.writes("pay", `${grown}[^source-1]: The office\n\n`);
+    await until(async () => await first.count() === 31);
+    equal(await below(), stood);
+  } },
+
+  "where a link leads is told while a mouse rests on it or the keyboard is at it, and Escape there stops no agent": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.another("pay", talk({ type: "user", text: "Where?" }, { type: "text", text: "See [the guide](https://shop.example/guide?a=1), https://github.com/ovis-sh/ovis/pull/7, [what comes next](docs/plan.md), src/shop/app.ts and https://shop.example/all." }));
+    await open();
+    const link = (name: string): Locator => page.getByRole("log").getByRole("link", { name, exact: true }), tip = page.getByRole("tooltip");
+    await see(link("the guide"));
+    await until(async () => { await page.mouse.move(5, 5); await link("the guide").hover(); await tip.waitFor({ timeout: 1_000 }).catch(() => {}); return await tip.count() === 1; });
+    equal(await tip.innerText(), "https://shop.example/guide?a=1");
+    await page.mouse.move(5, 5);
+    await gone(tip);
+    await link("the guide").focus();
+    await page.keyboard.press("Tab");
+    await see(tip);
+    equal(await tip.innerText(), "https://github.com/ovis-sh/ovis/pull/7");
+    await page.keyboard.press("Escape");
+    await gone(tip);
+    await see(page.getByRole("button", { name: "Stop" }));
+    await page.keyboard.press("Tab");
+    await see(tip);
+    equal(await tip.innerText(), "docs/plan.md");
+    await page.keyboard.press("Tab");
+    await until(async () => await tip.innerText() === "src/shop/app.ts");
+    // one whose words are the address says nothing twice
+    await page.keyboard.press("Tab");
+    equal(await link("https://shop.example/all").evaluate((one) => one === document.activeElement), true);
+    equal(await tip.count(), 0);
+    // also while somebody writes
+    await box(page).click();
+    await until(async () => { await page.mouse.move(5, 5); await link("the guide").hover(); await tip.waitFor({ timeout: 1_000 }).catch(() => {}); return await tip.count() === 1; });
+    await page.keyboard.press("Escape");
+    await gone(tip);
+    await see(page.getByRole("button", { name: "Stop" }));
+    deepEqual(pc.typed, []);
   } },
 
   "a file named in an answer is the sign of its kind and its bare name, and a copy has the whole path": { async walk({ page, pc, open }) {
@@ -10092,10 +10202,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("heading", { name: "Codex" }));
     equal(pc.typed.at(-1), JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4" } }));
 
-    await page.getByRole("button", { name: "More" }).tap();
-    await page.getByRole("button", { name: "Close workspace" }).tap();
-    await see(page.getByText(/All 4 terminals in it end/));
-    await page.getByRole("alertdialog").getByRole("button", { name: "Close workspace" }).tap();
+    await openList(page, open);
+    await tap(page.locator(".list").getByRole("button", { name: "Actions for checkout-api" }).first());
+    await tap(page.getByRole("dialog", { name: "checkout-api" }).getByRole("button", { name: "Close group" }));
+    await see(page.getByText(/All 7 terminals in it end/));
+    await page.getByRole("alertdialog").getByRole("button", { name: "Close group" }).tap();
     await see(page.getByRole("link", { name: /cli-tools/ }));
     equal(await page.getByRole("link", { name: /checkout-api/ }).count(), 0);
   } },
@@ -11419,9 +11530,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
 
   "the question before a workspace is closed goes away with the workspace it asks about": { async walk({ page, pc, open }) {
-    await open("/next/pane/pay");
-    await page.getByRole("button", { name: "More" }).tap();
-    await page.getByRole("button", { name: "Close workspace" }).tap();
+    await openList(page, open);
+    await tap(page.locator(".list").getByRole("button", { name: "Actions for checkout-api" }).first());
+    await tap(page.getByRole("dialog", { name: "checkout-api" }).getByRole("button", { name: "Close group" }));
     await see(page.getByText(/terminals in it end/));
     // as a tapped alert does
     await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
@@ -13694,17 +13805,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(search(page));
   } },
 
-  "More leaves out controls already in sight on a PC, brings Search back while the list is folded, puts changed files first, and buttons carry their shortcuts": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "More leaves out controls already in sight on a PC, brings Search back while the list is folded, has the changed files, and buttons carry their shortcuts": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");
     const head = page.locator(".pane > header"), more = head.getByRole("button", { name: "More", exact: true });
     await see(more);
-    // Changed files is out of the head, and stands first in More with its count; list open leaves out switch and Search, while New tab with agent stays
+    // Changed files is out of the head, and stands in More with its count; list open leaves out switch and Search, while New tab with agent stays
     equal(await head.getByRole("link", { name: /^Changed files/ }).count(), 0);
     await more.click();
     const changed = page.getByRole("menuitem", { name: "Changed files 3", exact: true });
     await see(changed);
-    equal((await page.getByRole("menuitem").first().textContent())?.trim(), "Changed files 3");
     await see(page.getByRole("menuitem", { name: /^Search conversation/ }));
     await see(page.getByRole("menuitem", { name: /^To my message above/ }));
     await see(page.getByRole("menuitem", { name: "New tab with agent…", exact: true }));
@@ -13780,20 +13890,33 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const goneItem of [/^New tab with agent…$/, /^New tab here$/, /^Changed files/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
   } },
 
-  "on a phone More shows New tab with agent and changed files first with its count, and keeps rows without a button": { async walk({ page, pc, open }) {
+  "on a phone Search opens the list with its field also before that list is made ready behind the chat": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // the list comes a second after the page, which here never passes
+    await page.addInitScript("{ const later = setTimeout; globalThis.setTimeout = (act, ms, ...rest) => ms === 1000 ? 0 : later(act, ms, ...rest); }");
+    await open("/next/pane/pay/chat");
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    equal(await page.locator(".list").count(), 0);
+    await tap(page.getByRole("dialog", { name: "More" }).getByRole("button", { name: "Search", exact: true }));
+    await until(() => page.evaluate("document.activeElement?.matches('input[type=search]')"));
+    equal(new URL(page.url()).pathname, "/next/");
+  } },
+
+  "on a phone More has the rows of today's Ovis first and then the new ones, and none that closes a workspace": { async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay"], tabs: ["pay-tab"] });
+    pc.change("count", { status: "blocked" });
     await open("/next/pane/pay");
     await see(page.getByRole("button", { name: "New tab", exact: true }));
     equal(await page.locator(".pane > header").getByRole("link", { name: /^Changed files/ }).count(), 0);
+    // what the chat adds stands above all others where the menu is open already
+    await see(page.locator("[role=log] .row").first());
     await page.getByRole("button", { name: "More", exact: true }).tap();
     const sheet = page.getByRole("dialog", { name: "More" });
     await see(sheet);
     await see(sheet.getByText("Changed files 3", { exact: true }));
-    // one Changed files row, first in the sheet, with its count
-    equal((await sheet.getByRole("button").first().textContent())?.trim(), "Changed files 3");
-    equal(await sheet.getByText(/^Changed files/).count(), 1);
-    for (const kept of ["Search conversation", "To my message above", "Files", "Web page", "New tab with agent…", "Copy link", "Close workspace"]) await see(sheet.getByText(kept, { exact: true }));
+    const rows = (await sheet.locator("button > span:first-of-type, a > span:first-of-type").allInnerTexts()).filter((name) => !/^(?:Back to the earlier|Open in the old)/.test(name));
+    deepEqual(rows, ["Open the next one that waits", "Search", "Search conversation", "Files", "Pull requests", "Copy link", "Alerts on this device", "Changed files 3", "To my message above", "Web page", "New tab with agent…"]);
     equal(await sheet.getByText("New tab here", { exact: true }).count(), 0);
     // tapping Changed files opens the changes screen, whose Back button returns to the pane
     await tap(sheet.getByRole("button", { name: "Changed files 3", exact: true }));
@@ -13805,6 +13928,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(sheet);
     await tap(sheet.getByRole("button", { name: "New tab with agent…", exact: true }));
     await see(page.getByRole("heading", { name: "New tab · checkout-api" }));
+    await page.goBack();
+    await see(page.getByRole("button", { name: "More", exact: true }));
+    // the search is that of the list, which is opened for it
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    await see(sheet);
+    await tap(sheet.getByRole("button", { name: "Search", exact: true }));
+    await gone(sheet);
+    await until(() => page.evaluate("document.activeElement?.matches('input[type=search]')"));
+    equal(new URL(page.url()).pathname, "/next/");
     await page.goBack();
     await see(page.getByRole("button", { name: "More", exact: true }));
     // nothing uncommitted: Changed files stays on a phone too, without a count

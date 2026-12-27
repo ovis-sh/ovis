@@ -9,7 +9,7 @@
  * actions run one at a time per page, in the order they came. What the person does waits for none of them, nor for a page
  * on its way: it is sent as it comes, after what was sent to the page last.
  *
- * Whoever has the page has the windows that it opened (headless-page.ts), and uses the one in front. What an agent's action
+ * Whoever has the page has the windows that it opened (controlled-page.ts), and uses the one in front. What an agent's action
  * began in one it does in that one to its end, though another has come in front of it: nothing meant for one goes to another.
  *
  * A page that has a dialog open stands still until whoever has it answers that (page-dialogs.ts), and waits for them however
@@ -49,8 +49,9 @@ import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/p
 import { AgentCdp, type CdpSocket } from "./agent-cdp.ts";
 import { AgentCdpServer, type CdpConnection } from "./agent-cdp-server.ts";
 import { BrowserPanelRefused, type BrowserPanels } from "./browser-panels.ts";
-import { clicked, type ControlledPage, type InputCall, IsFile, type OpenPage, type PageView, type PageWindow, pressed, typed, wheeled } from "./headless-page.ts";
+import { type ControlledPage, IsFile, type OpenPage, type PageView, type PageWindow } from "./controlled-page.ts";
 import { DialogOpen } from "./page-dialogs.ts";
+import { clicked, type InputCall, pressed, typed, wheeled } from "./page-input.ts";
 import { findElementScript, readPageScript } from "./page-scripts.ts";
 
 /** Characters typed at once, and pixels scrolled at once: the person's input is honoured between two of them. */
@@ -136,9 +137,10 @@ export interface PageBeside {
   /** null while it is being opened */
   readonly page: ControlledPage | null;
   readonly frame: ControlFrame | null;
-  /** the address of what `frame` shows, as it was drawn, and which target that is */
+  /** the address of what `frame` shows, as it was drawn, which target that is, and which document of it */
   readonly drawnAt?: string | undefined;
   readonly drawnIn?: string | undefined;
+  readonly drawnOf?: string | undefined;
   /** by a person, until they give it back; `held`: by one at all, today's short hold included */
   readonly taken: boolean;
   readonly held: boolean;
@@ -148,7 +150,7 @@ export interface PageBeside {
   readonly reason?: string | undefined;
 }
 
-interface Watched extends Pick<PageBeside, "drawnAt" | "drawnIn"> { seq: number; frame: ControlFrame | null; waiters: Set<() => void> }
+interface Watched extends Pick<PageBeside, "drawnAt" | "drawnIn" | "drawnOf"> { seq: number; frame: ControlFrame | null; waiters: Set<() => void> }
 
 const hash = (key: string): Buffer => createHash("sha256").update(key).digest();
 const sameAgent = (a: ControlAgent, b: ControlAgent): boolean =>
@@ -334,10 +336,10 @@ export class BrowserControls {
     let page: ControlledPage;
     try {
       page = await this.options.openPage({
-        onFrame: (frame, at) => {
+        onFrame: (frame, at, drawnOf) => {
           if (this.controls.get(panelId) !== control) return;
           const front = frame ? control.page?.front() : undefined;
-          Object.assign(this.watch(panelId), { frame, drawnAt: at ?? front?.url(), drawnIn: front?.targetId });
+          Object.assign(this.watch(panelId), { frame, drawnAt: at ?? front?.url(), drawnIn: front?.targetId, drawnOf });
           this.changed(panelId);
         },
         onChange: () => { if (this.controls.get(panelId) === control) this.changed(panelId); },
@@ -406,10 +408,10 @@ export class BrowserControls {
   }
 
   beside(paneId: string): PageBeside | undefined {
-    const control = this.at(paneId), { frame = null, drawnAt, drawnIn } = control && this.watched.get(control.panelId) || {};
+    const control = this.at(paneId), { frame = null, drawnAt, drawnIn, drawnOf } = control && this.watched.get(control.panelId) || {};
     return control && {
       // its first one may come before the page is known here
-      id: control.panelId, page: control.page, frame, drawnAt, drawnIn: drawnIn ?? (frame ? control.page?.targetId : undefined),
+      id: control.panelId, page: control.page, frame, drawnAt, drawnIn: drawnIn ?? (frame ? control.page?.targetId : undefined), drawnOf,
       taken: taken(control), held: this.heldByPerson(control.panelId), driven: control.keyHash !== null, reason: asked(control)?.reason,
     };
   }
@@ -827,7 +829,7 @@ export class BrowserControls {
       this.looks = undefined;
     }
     control.page?.close();
-    Object.assign(this.watch(control.panelId), { frame: null, drawnAt: undefined, drawnIn: undefined });
+    Object.assign(this.watch(control.panelId), { frame: null, drawnAt: undefined, drawnIn: undefined, drawnOf: undefined });
     this.changed(control.panelId);
     if (asked(control)) this.asks(control, false);
   }

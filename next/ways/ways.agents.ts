@@ -2,7 +2,9 @@ import { deepEqual, equal, match, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import { projectNextSettings } from "../protocol/preferences.ts";
 import type { Pane, Pc, Workspace } from "../protocol/v1.ts";
+import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
+import { talk } from "./shop.ts";
 import { come, entry, menuOf, rest, row } from "./ways.menus.ts";
 import { box, enters, gone, picks, ringsOf, see, tap, until, type Ways } from "./ways.ts";
 
@@ -82,7 +84,46 @@ const drawn = (within: Locator): Promise<string[]> => within.locator("i, svg[rol
 }));
 const draws = async (within: Locator, wanted: string[], why = ""): Promise<void> => { let now: string[] = []; await until(async () => { now = await drawn(within); return now.join("\n") === wanted.join("\n"); }).catch(() => deepEqual(now, wanted, why)); };
 
+async function omoEffort({ page, pc, open }: Way): Promise<void> {
+  pc.gone("question:q1");
+  pc.change("pay", { status: "idle", agent: { id: "omo", name: "OmO" } });
+  shares(pc, { showThinking: true });
+  pc.chats.set("pay", talk({ type: "user", text: "Compare them" }, { type: "thinking", text: "Weigh the apples." }, { type: "text", text: "The green one." }));
+  pc.models.set("pay", { models: ["stub", "other"].map((provider) => ({ id: `${provider}/stub-large`, name: "Stub Large", efforts: ["off", "medium", "high"], usual: null })) });
+  pc.runs.set("pay", { model: { id: "stub/stub-large", name: "stub-large" }, effort: "medium" });
+  await open();
+  const log = page.getByRole("log"), pill = page.locator(".composer [aria-haspopup=dialog]").filter({ hasText: "stub-large" }), sheet = page.getByRole("dialog", { name: "Model and reasoning" });
+  const check = async (level: string): Promise<void> => {
+    await see(pill.getByText(level, { exact: true }));
+    await pill.click();
+    await see(sheet.locator('[data-part=model] [aria-checked=true][title$="stub/stub-large"]'));
+    await see(sheet.locator("[data-part=effort] [aria-checked=true]").getByText(level, { exact: true }));
+  };
+  await log.locator(".work [aria-expanded=false]").first().click();
+  await log.locator("details summary").first().click();
+  await see(log.getByText("Weigh the apples."));
+  await check("medium");
+  await sheet.getByRole("radio", { name: "high" }).click();
+  await check("high");
+  await page.reload();
+  await check("high");
+  await sheet.getByRole("radio", { name: "high" }).click();
+  await gone(sheet);
+  // The other provider has the same name. Its record changes before the terminal draws its level.
+  const model = { id: "other/stub-large", name: "stub-large" };
+  pc.runs.set("pay", { model });
+  pc.change("pay", { chat: "switched" });
+  await see(pill.locator('[title="other/stub-large"]'));
+  await gone(pill.getByText("high", { exact: true }));
+  pc.runs.set("pay", { model, effort: "medium" });
+  pc.change("pay", { chat: "redrawn" });
+  await see(pill.getByText("medium", { exact: true }));
+  deepEqual(pc.typed, ["pay takes high"]);
+}
+
 export const AGENT_WAYS: Ways = {
+  "OmO shows its thoughts and keeps the chosen effort at the box and in the picker on a phone": { walk: omoEffort },
+  "OmO shows its thoughts and keeps the chosen effort at the box and in the picker on a PC": { ...DESK, walk: omoEffort },
   "the signs of the agents are drawn as somebody chose in the list, on the tabs and in the head, at once and after a reload, and are heard as the same words": { ...DESK, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("retry", { background: true });
@@ -889,7 +930,9 @@ export const AGENT_WAYS: Ways = {
     await tap(asked.getByRole("button", { name: "Cancel" }));
     await gone(asked);
     await tap(page.getByRole("button", { name: /^Sort agents/ }));
-    await see(page.getByRole("dialog", { name: /^Sort agents/ }));
+    const orders = page.getByRole("dialog", { name: /^Sort agents/ });
+    await see(orders);
+    deepEqual((await orders.locator("button > span:first-of-type").allInnerTexts()).slice(0, 5), ["Waiting first", "Grouped by workspace", "Activity", "Name", "Priority"]);
     await tap(page.getByRole("dialog", { name: /^Sort agents/ }).getByText("Name", { exact: true }));
     // a worktree with several goes by its own name
     await grows(page, "checkout-api +2", "- brave-valley #471", "- - 재고 보고서", "- - 재고 세기", "- - - 나사 세기 Done", "- 결제 중복 막기 Question", "- 내보내기 버튼 Done", "- 재시도 테스트 Working", "- 환불 단추 만들기 #482 Working", "cli-tools", "- --retry 옵션 Working", "landing", "- 첫 화면 문구");
@@ -905,7 +948,9 @@ export const AGENT_WAYS: Ways = {
     await tap(page.getByRole("button", { name: "1 needs you", exact: true }));
     const menu = page.getByRole("dialog", { name: /needs? you$/ }), rows = (): Promise<string[]> => menu.locator("a").evaluateAll((all) => all.map((one) => one.getAttribute("href")!.split("/").at(-1)!));
     await until(async () => (await rows()).join() === "pay");
-    const top = (): Promise<number> => menu.locator("a[href$='/pay']").evaluate((one) => Math.round(one.getBoundingClientRect().top)), before = await until(async () => { const one = await top(); await Bun.sleep(100); return one === await top(); }).then(top);
+    // on a busy machine it stands still for a moment on its way up, too
+    await until(() => menu.evaluate((one) => !one.hasAttribute("data-starting-style") && one.getAnimations().length === 0));
+    const top = (): Promise<number> => menu.locator("a[href$='/pay']").evaluate((one) => Math.round(one.getBoundingClientRect().top)), before = await top();
     // two have the name of the one that is there
     for (const [n, id] of ["export", "retry"].entries()) {
       pc.change(id, { status: "blocked", title: "결제 중복 막기" });
