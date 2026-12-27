@@ -9782,6 +9782,29 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await are("Show less");
   } },
 
+  "words that an agent said on its way stand where they were read when somebody comes back after it has ended": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    const says = (what: string): { type: "text"; text: string; update: true } => ({ type: "text", text: `${what} ${"More words of it. ".repeat(20)}`, update: true });
+    pc.chats.set("export", talk({ type: "text", text: "All of export." }));
+    pc.chats.set("pay", talk({ type: "user", text: "Look at it" }, ...Array.from({ length: 8 }, (_, i) => [says(`Way ${i + 1}.`), { type: "tool" as const, name: "Bash", summary: `bun test ${i}`, ok: true }]).flat(), says("Way 9.")));
+    await open();
+    const log = page.getByRole("log"), line = log.getByText(/^Way 5\./), tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), top = (): Promise<number> => line.evaluate((el) => Math.round(el.getBoundingClientRect().top));
+    await see(log.getByText(/^Way 9\./));
+    await line.evaluate((el) => { const box = el.closest(".scroller")!; box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 2; });
+    await Bun.sleep(500);
+    const before = await top();
+    await tab("export").tap();
+    await see(page.getByText("All of export."));
+    pc.say("pay", ...talk({ type: "text", text: `Done. ${"More words of it. ".repeat(60)}`, ends: true }).map((entry) => ({ ...entry, id: "over" })));
+    pc.change("pay", { status: "done" });
+    await tab("pay").tap();
+    await see(line);
+    await until(async () => await line.evaluate((el) => el.closest<HTMLElement>(".row")!.dataset["within"] !== undefined));
+    await Bun.sleep(300);
+    ok(Math.abs(await top() - before) <= 1, `${await top()} px and not ${before}`);
+  } },
+
   "a stretch of work opened after returning to the end of a chat stays open once the PC answers": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
