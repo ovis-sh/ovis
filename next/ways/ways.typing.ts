@@ -39,7 +39,9 @@ export const DEVICES: Record<string, { on: "chromium" | "webkit"; device: Device
     "한, Cmd and the arrows": [[...safari(...HAN), "Meta+ArrowLeft", ...safari(...GEUL), "Meta+ArrowRight", "a"], "한\x01글\x05a"],
     "한 and a full stop": [[...safari(...HAN), { key: ".", keyCode: 229, first: "edits", edits: [["insertText", ".", 0]] }, "Space"], "한. "],
     "Backspace past a syllable that is gone": [["a", "b", ...safari("ㅎ"), safariBack(""), "Backspace", "c"], "ac"],
-    "Backspace by its own number, before its edit and after it": [[...safari(...HAN), { key: "Backspace", keyCode: 8, first: "edits", edits: [["insertReplacementText", "하", 1]] }, "Space", ...safari(...GEUL), { key: "Backspace", keyCode: 8, edits: [["insertReplacementText", "그", 1]] }, "Space"], "하 그 "],
+    "Backspace by its own number, before its edit and after it": [[...safari(...HAN), { key: "Backspace", keyCode: 8, first: "edits", edits: [["insertReplacementText", "하", 1]] }, "Space", ...safari(...GEUL), { key: "Backspace", keyCode: 8, edits: [["insertReplacementText", "그", 1]] }, "Space",
+      // and of a letter that was all there is: nothing before it goes
+      ...safari("ㅎ"), { key: "Backspace", keyCode: 8, first: "edits", edits: [["deleteContentBackward", "", 1]] }, "a"], "하 그 a"],
   } },
   "iPad Safari": { on: "webkit", device: { platform: "MacIntel", touch: 5, userAgent: mac("27.2") }, size: { width: 1000, height: 700 }, types: {
     "abc한글, space": [["a", "b", "c", ...jamo("ㅎㅏㄴ", HAN, false), ...jamo("ㄱㅡㄹ", GEUL, false), "Space"], "abc한글 "],
