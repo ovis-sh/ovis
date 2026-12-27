@@ -2829,6 +2829,26 @@ export const MENU_WAYS: Ways = {
     await see(menu(page));
   } },
 
+  "a press on the button of a tab that is called off leaves it to the whole menu, as soon as that is here": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const small = pc.hold(/\/menu-(?!words-)/), whole = pc.hold(/\/pane-menu-/);
+    await open("/pane/pay/chat");
+    const tab = page.locator("[data-tab='export-tab']"), dots = tab.getByRole("button", { name: /^Actions for/ });
+    await tab.hover();
+    await page.mouse.move(...await middle(dots));
+    await page.mouse.down();
+    whole();
+    await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/pane-menu-') && responseEnd > 0)"));
+    await page.waitForTimeout(300);
+    equal(await tab.locator("[data-asks]").count(), 0);
+    // it is let go of elsewhere: nothing else is drawn anew here
+    await page.mouse.move(700, 500);
+    await page.mouse.up();
+    await until(async () => await tab.locator("[data-asks]").count() === 1);
+    equal(await menu(page).count(), 0);
+    small();
+  } },
+
   "the middle button on the first small menu of a tab closes nothing": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     // the whole menu does not come: held at the PC, as the worker asks past a route of the browser
