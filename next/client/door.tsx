@@ -60,6 +60,8 @@ export async function enter(key: Key): Promise<boolean> {
 /** In place of all else while the PC does not let this device in. `wake` asks the PC anew. Once it is `open` this goes by `enters`, at once where somebody `asked` for it in this window. */
 export function Door({ open, asked, wake, enters }: { open: boolean; asked: RefObject<boolean>; wake: () => void; enters: () => void }) {
   const [now, setNow] = useState<Access | null>(null), [busy, setBusy] = useState<"code" | "token" | null>(null), [failed, setFailed] = useState(before);
+  /** A token that the address brought was refused: its field, which stands folded, says so. */
+  const [byAddress] = useState(failed?.of === "token");
   const [code, setCode] = useState(""), codeField = useRef<HTMLInputElement>(null), tokenField = useRef<HTMLInputElement>(null);
   useEffect(() => { if (open && asked.current) enters(); }, [open]);
   useEffect(() => { before = null; void access().then(setNow); }, []);
@@ -103,6 +105,8 @@ export function Door({ open, asked, wake, enters }: { open: boolean; asked: RefO
   if (now?.reason === "locked") return frame(<p role="status">{door.locked}</p>);
   // something before the PC may not let it in, or lets this question through alone
   const barred = isIn(now) && failed === null;
+  // under its own field: the keyboard of a phone covers what stands further down
+  const why = (of: Failed["of"]): ReactNode => failed?.of === of && <p id="door-failed" role="alert" className="text-blocked wrap-anywhere">{failed.why}</p>;
   return frame(<>
     <h1 id="door" className="text-lg font-semibold text-strong">{asksToken ? door.unlock : door.pair}</h1>
     {barred && <><p role="status">{door.locked}</p><button type="button" className={BTN} onClick={() => { asked.current = true; wake(); }}>{t.tryAgain}</button></>}
@@ -113,16 +117,17 @@ export function Door({ open, asked, wake, enters }: { open: boolean; asked: RefO
       <label className="flex flex-col gap-1 font-medium">{door.code}
         <input ref={codeField} className={`${FIELD} text-center font-mono text-xl tracking-[.2em]`} inputMode="numeric" autoComplete="one-time-code" placeholder="000 000" autoFocus aria-describedby={failed?.of === "code" ? "door-failed" : undefined} value={code} onChange={({ target }) => { setCode(digitsOf(target.value)); }} />
       </label>
+      {why("code")}
       <button type="submit" className={BTN_PRIMARY} disabled={busy !== null}>{busy === "code" ? door.pairing : door.pair}</button>
     </form>
-    <details className="text-dim">
+    <details className="text-dim" open={byAddress}>
       <summary className="min-h-7 cursor-pointer touch:min-h-11">{door.other}</summary>
       <form className="mt-2 flex flex-col gap-3" onSubmit={byToken}>
         <label className="flex flex-col gap-1 font-medium">{door.token}<input ref={tokenField} className={`${FIELD} text-field`} type="password" name="token" autoComplete="current-password" aria-describedby={failed?.of === "token" ? "door-failed" : undefined} /></label>
+        {why("token")}
         <button type="submit" className={BTN_PRIMARY} disabled={busy !== null}>{busy === "token" ? door.unlocking : door.unlock}</button>
       </form>
     </details>
-    {failed !== null && <p id="door-failed" role="alert" className="text-blocked wrap-anywhere">{failed.why}</p>}
   </>);
 }
 

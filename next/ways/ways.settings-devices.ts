@@ -60,7 +60,10 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await type(page, "12 3");
     await see(page.getByText("Enter all 6 digits of the pairing code."));
     await type(page, "111 111");
-    await see(page.getByText("That code is wrong, used up or expired."));
+    const why = page.getByText("That code is wrong, used up or expired.");
+    await see(why);
+    // the keyboard of a phone covers what stands under the button
+    ok((await why.boundingBox())!.y < (await page.getByRole("button", { name: "Pair this device" }).boundingBox())!.y);
     shows(pc, "123456");
     await type(page, "123 456");
     await gone(door(page));
