@@ -96,6 +96,15 @@ export const FILE_WAYS: Ways = {
   } },
   "a file with many headings has a list of them, and a press goes there": { size: { width: 360, height: 780 }, walk: contents },
   "a file with many headings has a list of them, and a press goes there, also on a PC": { ...PC, walk: contents },
+  "a link to a file in a tab of its own leads to the old client where the PC has an Ovis from before these screens": { async walk({ page, pcs, open }) {
+    pcs.get("hatch")!.old = true;
+    await open("/?read=%2Fsrv%2Fa%20b.md%23L3&machine=hatch");
+    const link = page.getByRole("main").getByRole("link", { name: "Open in the old Ovis" });
+    await see(link);
+    const { searchParams } = new URL((await link.getAttribute("href"))!, page.url());
+    deepEqual(["machine", "read", "today"].map((name) => searchParams.get(name)), ["hatch", "/srv/a b.md#L3", "1"]);
+  } },
+
   "a long Markdown file is drawn part by part, all of it and in its order": { async walk({ page, pc, open }) {
     // with tags at both of its ends, as a README has them
     pc.files.set(`${SHOP}/long.md`, `<p align="center"><b>Logo</b></p>\n\n<p align="center">\n\n**In the middle**\n\n</p>\n\n<div>\n\nIt grew.[^1]\n\n${parts(200)}See [the source][here].\n\n[^1]: From the office\n\n<details><summary>More</summary>\n\nWithin\n\n</details>\n\nLast words.\n\n[here]: https://example.com/\n`);

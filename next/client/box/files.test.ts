@@ -126,6 +126,6 @@ it("a path of Windows is the same with either slash, and on Linux a backslash is
 
 it("knows the folder that a file is in, however Windows or a person writes the way there", () => {
   const within = ([folder, path]: readonly [string, string]): boolean => isIn(folder, path);
-  expect(([["/srv/shop", "/srv/shop/a.md"], ["/srv/shop/", "/srv/shop"], ["/", "/a.md"], ["C:\\Repo", "c:/repo/docs\\a.md"], ["/home/me/shop", "~/shop/a.md"], ["C:\\Users\\Me\\Shop", "~/shop/a.md"], ["/root", "~/a.md"], ["C:\\Users\\me\\repo", "~\\repo\\a.md"], ["\\\\wsl$\\Ubuntu\\srv", "//WSL$/ubuntu/srv/a.md"]] as const).map(within)).toEqual(Array(9).fill(true));
-  expect(([["/srv/shop", "/srv/shopping/a.md"], ["", "/a.md"], ["/srv/Shop", "/srv/shop/a.md"], ["/home/me/shop", "~/other/a.md"], ["C:\\repo", "D:\\repo\\a.md"]] as const).map(within)).toEqual(Array(5).fill(false));
+  expect(([["/srv/shop", "/srv/shop/a.md"], ["/srv/shop/", "/srv/shop"], ["/", "/a.md"], ["C:\\Repo", "c:/repo/docs\\a.md"], ["/home/me/shop", "~/shop/a.md"], ["C:\\Users\\Me\\Shop", "~/shop/a.md"], ["/root", "~/a.md"], ["C:\\Users\\me\\repo", "~\\repo\\a.md"], ["\\\\wsl$\\Ubuntu\\srv", "//WSL$/ubuntu/srv/a.md"], ["/srv/shop", "/srv/shop/docs/../src/./a.ts"], ["/srv", "/srv/shop/../../srv/a.md"], ["C:\\Repo", "C:\\repo\\docs\\..\\a.md"], ["/", "/../a.md"]] as const).map(within)).toEqual(Array(13).fill(true));
+  expect(([["/srv/shop", "/srv/shopping/a.md"], ["", "/a.md"], ["/srv/Shop", "/srv/shop/a.md"], ["/home/me/shop", "~/other/a.md"], ["C:\\repo", "D:\\repo\\a.md"], ["/srv/shop/docs", "/srv/shop/docs/../src/a.ts"], ["C:\\repo\\docs", "C:\\repo\\docs\\..\\a.md"], ["/home/me/shop", "~/../shop/a.md"]] as const).map(within)).toEqual(Array(8).fill(false));
 });

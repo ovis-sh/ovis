@@ -8,7 +8,7 @@ import type { ScreenProps } from "../main.tsx";
 import { TOOL } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { goneOf, lastLooked, linkTo, paneOf, panesOf, workspacesOf } from "../pcs.ts";
-import { HOME } from "../way.ts";
+import { HOME, today } from "../way.ts";
 import { None } from "../why.tsx";
 import { t } from "../words.ts";
 import { useBoxes } from "./pane.tsx";
@@ -36,7 +36,7 @@ function Page({ pcs, at, path: own, covered }: ScreenProps) {
   const pane = pc?.connection === "live" || held.current !== undefined ? pc && (held.current !== undefined && paneOf(pc, held.current) || homeOf(pc, path)) : undefined;
   held.current = pane?.id || undefined;
   const address = at["pc"]!, linkFor = useCallback((at: string): string => `${HOME}${address}/${at}`, [address]);
-  if (!pc || !pane || !boxes) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{pane ? <Awaited part={useBoxes} /> : <span><None pcs={pcs} pc={pc} /></span>}</main>;
+  if (!pc || !pane || !boxes) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{pane ? <Awaited part={useBoxes} /> : <span><None pcs={pcs} pc={pc} />{/* its Ovis is from before these screens, and shows the file in its own */ pc?.connection === "update" && <> <a className="text-accent" href={`${today(pc.address)}&${new URLSearchParams({ read: fileIn(file) })}`}>{t.openInOld}</a></>}</span>}</main>;
   return <main className="h-full min-w-0 bg-panel wide:pt-safe"><boxes.Box pc={pc} pane={pane} at={file} covered={covered} ends={{
     before: <a className={`back ${TOOL}`} href={cameFrom() ?? (pane.id ? linkTo(pc, pane.id) : `${HOME}/`)} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>,
     linkFor, show: (at) => { if (!covered) go(linkFor(at), true); },
