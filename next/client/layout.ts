@@ -18,8 +18,15 @@ const asked: string[] = [], made = new Set<string>();
 /** Whether `pane` of that PC may be in front in herdr's own window because of what was asked for here, whose answer leads there itself (follow-focus.ts). */
 export const isOurs = (address: string, pane: string): boolean => asked.includes(address) || made.has(`${address}|${pane}`);
 
+/** Why a change is not even asked for, or null. */
+let refuses = (_address: string, _wanted: Change): string | null => null;
+export const guardWith = (by: typeof refuses): void => { refuses = by; };
+
 /** Asks a PC for a change to its workspaces. It is never sent again by itself: the list tells what was done. */
 export async function change(address: string, wanted: Change): Promise<Outcome> {
+  // whichever way it was asked for
+  const why = refuses(address, wanted);
+  if (why !== null) return { failed: why };
   asked.push(address);
   const outcome = await request(address, wanted), ends = (): void => void asked.splice(asked.indexOf(address), 1);
   // the PC may do it yet
