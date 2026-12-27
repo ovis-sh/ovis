@@ -1,6 +1,9 @@
 import { language } from "../words.ts";
 import { t as all } from "./words.ts";
 
+/** What a page did, on which PC. */
+interface Did { name: string; folder: string; most: number; pc: string }
+
 /** The words of a web page in the browser of a PC, fetched with it. */
 const en = {
   address: "Address", addressSuch: "example.com or localhost:5173", pageBack: "Previous page", pageForward: "Next page", anAgent: "An agent",
@@ -15,6 +18,11 @@ const en = {
   chooseFile: "Choose a file", chooseFiles: "Choose files", chooseFolder: "Choose a folder", noFolder: "The page wants a whole folder, which Ovis cannot give it.",
   fromDevice: "From this device…", onPc: (pc: string) => `Or one on ${pc}, by name or path`,
   uploading: "Uploading…", notUploaded: "Not uploaded. Try again.", tooLarge: (files: string) => `Too large: ${files}. A file may have 32 MB.`, onlySoMany: (n: number) => `A page can be given ${n} files at a time.`,
+  did: {
+    saving: ({ name }: Did) => `Saving ${name}…`, saved: ({ name, folder, pc }: Did) => `${name} is saved in ${folder} on ${pc}`, unsaved: ({ name, pc }: Did) => `${name} could not be saved on ${pc}`,
+    large: ({ name, most }: Did) => `${name} is larger than ${most / 2 ** 30} GB and was not saved`, many: ({ most }: Did) => `A page may save ${most} files at a time. For more, press there again`,
+    windows: ({ most }: Did) => `A page may have ${most} windows open. Close one before it opens another`,
+  },
   terminalClosed: "The terminal it was opened from is closed",
   noPage: "No page is open here yet", opensOn: (pc: string) => `Type an address above, and it opens in the browser of ${pc}.`, showsToo: (agent: string) => `A page that ${agent} opens shows here, too.`,
   pageClosed: "This page is closed.", onlyWatches: "This device may only watch, and is not shown the page.",
@@ -44,6 +52,11 @@ const ko: Words = {
   chooseFile: "파일 고르기", chooseFiles: "파일 고르기(여러 개도 돼요)", chooseFolder: "폴더 고르기", noFolder: "페이지가 폴더를 통째로 달라고 해요. Ovis는 폴더를 줄 수 없어요.",
   fromDevice: "이 기기에서…", onPc: (pc) => `또는 ${pc}에 있는 파일의 이름이나 경로`,
   uploading: "올리는 중…", notUploaded: "올리지 못했어요. 다시 해 보세요.", tooLarge: (files) => `너무 커요: ${files}. 파일 하나는 32MB까지예요.`, onlySoMany: (n) => `페이지에 한 번에 ${n}개까지 줄 수 있어요.`,
+  did: {
+    saving: ({ name }) => `${name} 파일을 저장하는 중…`, saved: ({ name, folder, pc }) => `${name} 파일을 ${pc}의 ${folder}에 저장했어요`, unsaved: ({ name, pc }) => `${name} 파일을 ${pc}에 저장하지 못했어요`,
+    large: ({ name, most }) => `${name} 파일은 ${most / 2 ** 30}GB보다 커서 저장하지 않았어요`, many: ({ most }) => `페이지는 파일을 한 번에 ${most}개까지 저장할 수 있어요. 더 받으려면 페이지에서 다시 눌러 주세요`,
+    windows: ({ most }) => `페이지는 창을 ${most}개까지 열 수 있어요. 더 열려면 먼저 하나를 닫아 주세요`,
+  },
   terminalClosed: "이 페이지를 연 터미널은 닫혔어요",
   noPage: "아직 열린 페이지가 없어요", opensOn: (pc) => `위에 주소를 적으면 ${pc}의 브라우저에서 열려요.`, showsToo: (agent) => `${does(agent)} 여는 페이지도 여기에 보여요.`,
   pageClosed: "닫힌 페이지예요.", onlyWatches: "이 기기는 보기만 할 수 있어서 페이지를 보여 주지 않아요.",

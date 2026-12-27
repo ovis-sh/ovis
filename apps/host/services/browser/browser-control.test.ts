@@ -8,7 +8,7 @@ import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/p
 import { CLOSE_ENDED, fromElsewhere } from "./agent-cdp-server.ts";
 import { ActionFailed, BrowserControls } from "./browser-control.ts";
 import { BrowserPanels, type PanelRefusal } from "./browser-panels.ts";
-import type { ControlledPage, InputCall, OpenPage, PageView, PageWindow } from "./headless-page.ts";
+import { type ControlledPage, type InputCall, IsFile, type OpenPage, type PageView, type PageWindow } from "./headless-page.ts";
 import { DialogOpen } from "./page-dialogs.ts";
 import { fakePage, fakeWire, inputLines } from "./page-wire.test-helpers.ts";
 import { pane, roster } from "./roster.test-helpers.ts";
@@ -1216,6 +1216,12 @@ describe("review round 2", () => {
     for (const url of ["https://example.com/", "http://192.168.1.20:3000/", "http://127.0.0.1:4000/x"]) {
       expect(await controls.act(panelId, key, { kind: "navigate", url })).toMatchObject({ kind: "done", url });
     }
+  }));
+
+  it("says of an address that leads to a file that it is one, and not that the page failed", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages(), { controls, panelId } = await setup(dir, fake.open), { key } = await controls.start(panelId, "w1:p1");
+    fake.opened[0]!.navigate = async () => { throw new IsFile(); };
+    await refused(controls.act(panelId, key, { kind: "navigate", url: "https://example.com/report.zip" }), "browser_leads_to_file");
   }));
 
   it("drives a panel of a site", () => withTempDir("ovis-control-", async (dir) => {

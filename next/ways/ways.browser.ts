@@ -101,6 +101,7 @@ function news(browser: ScriptedBrowser): (...all: string[]) => Promise<void> {
     if (word.type === "answer") return `answer ${word.dialog} ${word.accept}${word.text === undefined ? "" : ` ${word.text}`}`;
     if (word.type === "pick") return `pick ${word.pick}${word.value === undefined ? "" : ` ${word.value}`}`;
     if (word.type === "files") return ["files", word.file, ...word.files].join(" ");
+    if (word.type === "read") return `read ${word.note}`;
     return word.type === "close_window" ? `${word.type} ${word.window}` : word.type;
   };
   return async (...all) => {
@@ -698,6 +699,49 @@ export const BROWSER_WAYS: Ways = {
     await page.keyboard.type("go on");
     equal(await box(page).inputValue(), "go on");
     await did();
+  } },
+
+  "a web page beside a chat: where a file went that the page saved, or why it saved none, is said over the end of it until somebody has read that": { ...PC, async walk({ page, pc, open }) {
+    const browser = await atWork(page, pc), did = news(browser), read = page.locator(".box").getByRole("button", { name: "Dismiss" });
+    let last = 0;
+    const says = async (note: Omit<NonNullable<NonNullable<ScriptedBrowser["page"]>["note"]>, "id">, words: string): Promise<void> => {
+      browser.put({ note: { id: `${++last}`, ...note } });
+      await see(page.getByText(words, { exact: true }));
+    };
+    await open(PLACE);
+    await fills(page, browser);
+    equal(await read.count(), 0);
+    // its agent has the page, and goes on with it
+    await says({ kind: "saving", name: "report.pdf" }, "Saving report.pdf…");
+    await says({ kind: "saved", name: "report.pdf", folder: "~/Downloads" }, "report.pdf is saved in ~/Downloads on 쓰래드리퍼");
+    await read.click();
+    await gone(read);
+    await did("read 2");
+    await see(button(page, "Take over"));
+
+    // whoever writes there goes on writing, and the last row of the page is under it only until then
+    browser.put({ taken: true });
+    const at = await within(page);
+    await page.mouse.click(...at(0.5, 0.5));
+    await typesThere(page);
+    await did("move 0.50,0.50 0 of 0 x0", "down 0.50,0.50 0 of 1 x1", "up 0.50,0.50 0 of 0 x1");
+    const long = `${"a very long name ".repeat(12)}(final).tar.gz`;
+    await says({ kind: "saved", name: long, folder: "~/Downloads" }, `${long} is saved in ~/Downloads on 쓰래드리퍼`);
+    equal(await read.locator("..").evaluate(({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth), true);
+    await read.click();
+    await gone(read);
+    await did("read 3");
+    await typesThere(page);
+    await page.mouse.click(...at(0.5, 0.99));
+    await did("move 0.50,0.99 0 of 0 x0", "down 0.50,0.99 0 of 1 x1", "up 0.50,0.99 0 of 0 x1");
+    await says({ kind: "unsaved", name: "report.pdf" }, "report.pdf could not be saved on 쓰래드리퍼");
+    await says({ kind: "large", name: "film.iso", most: 2 * 1024 ** 3 }, "film.iso is larger than 2 GB and was not saved");
+    await says({ kind: "many", name: "11.txt", most: 10 }, "A page may save 10 files at a time. For more, press there again");
+    await says({ kind: "windows", most: 5 }, "A page may have 5 windows open. Close one before it opens another");
+    // what only a newer PC has words for
+    browser.put({ note: { id: "8", kind: "moved" as "saved", name: "report.pdf" } });
+    await gone(read);
+    equal(await page.getByText("report.pdf").count(), 0);
   } },
 
   "a web page beside a chat: what somebody does there is meant for the window whose picture is before them, also where the connection is lost, and a word for the one that they began it in": { ...PC, async walk({ page, pc, open }) {

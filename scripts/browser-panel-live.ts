@@ -3,8 +3,8 @@
 // it over, writes Korean in it with an input method, copies and pastes, and gives it back. It hands the page to them with
 // a reason and waits, wherever they are and also once its turn is over, until they have done it: they also sign in there with
 // another site (sign-in-sites.ts), in the window that this opens, end a word where they began it as another one comes, paste a
-// password over one that has closed as their connection was lost, and answer what a form asks and give it their files
-// (form-site.ts). They open a site themselves, and find a page again that they had when its terminal was closed.
+// password over one that has closed as their connection was lost, answer what a form asks, give it their files and save one of
+// its own (form-site.ts). They open a site themselves, and find a page again that they had when its terminal was closed.
 // browser-page-live.ts has the line between the two.
 // Then it times what they feel: from a key to the picture that shows it.
 //
@@ -581,6 +581,37 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await button(page, "다 했어요").click();
     await button(page, "넘겨받기").waitFor();
     assert.match((await driver.read({ selector: "#says" })).text, /beside 이력서\.pdf/);
+    await driver.navigate(at("/"));
+    await until("nothing waits there any more", async () => await page.locator(".agents h3", { hasText: /^응답 필요/ }).count() === 0);
+  });
+  await check("a file that the page saves lands in the PC's folder for downloads, under its own name and beside those that are there, and the person is told so in one line", async () => {
+    const folder = join(hub.home, "Downloads"), address = page.getByRole("textbox", { name: "주소", exact: true }), read = page.locator(".box").getByRole("button", { name: "닫기", exact: true }).last();
+    const saved = async (name: string): Promise<void> => {
+      await page.getByText(new RegExp(`^${RegExp.escape(name)} 파일을 .+의 ~/Downloads에 저장했어요$`)).waitFor();
+      assert.equal(await Bun.file(join(folder, name)).text(), "30,000원");
+    };
+    await driver.navigate(form.url);
+    // the agent hears where to look, and the person what came of it
+    await assert.rejects(driver.navigate(`${form.url}receipt`), { code: "browser_leads_to_file" });
+    await saved("영수증 12_27.pdf");
+    assert.ok((await driver.read()).url.startsWith(form.url));
+    await button(page, "넘겨받기").click();
+    await page.getByText("내가 쓰고 있어요").waitFor();
+    await until("a picture of its size", () => sharp(page));
+    // the window that this opens is gone again by itself
+    await page.mouse.click(...await on(page, 60, 625));
+    await saved("영수증 12_27 (1).pdf");
+    await saveEvidence(page, evidence, "live-saved.png");
+    assert.equal(await windows(), 0);
+    await read.click();
+    await page.getByText(/저장했어요$/).waitFor({ state: "detached" });
+    await address.fill(`${form.url}receipt`);
+    await page.keyboard.press("Enter");
+    await saved("영수증 12_27 (2).pdf");
+    await until("the page is where it was", async () => await address.inputValue() === form.url.replace(/^http:\/\/|\/$/g, ""));
+    assert.deepEqual(readdirSync(folder).sort(), ["영수증 12_27 (1).pdf", "영수증 12_27 (2).pdf", "영수증 12_27.pdf"]);
+    await button(page, "돌려주기").click();
+    await button(page, "넘겨받기").waitFor();
     await driver.navigate(at("/"));
   });
   await check("the person opens a site themselves, goes back and on, and it ends with its box", async () => {

@@ -82,7 +82,7 @@ async function inTime<T>(given: Promise<T>, ms: number): Promise<T> {
 /** What opens the list of a field, or its picker, by the time the page has it: a press, and these keys, one as it goes down and another as it comes up. */
 const opens = (deed: Deed): boolean => deed.type === "pointer" ? deed.do === "up" : deed.type === "key" && !deed.again && /^(?:Enter|F4|Arrow(?:Up|Down)| )$/.test(deed.key);
 /** What closes it: whatever else somebody does in the page. */
-const passes = (deed: Deed): boolean => deed.type === "pointer" || deed.type === "key" ? deed.do === "down" : !/^(?:copy|pick)$/.test(deed.type);
+const passes = (deed: Deed): boolean => deed.type === "pointer" || deed.type === "key" ? deed.do === "down" : !/^(?:copy|pick|read)$/.test(deed.type);
 /** What the last press or key may have opened, in that document of the page: with another one it is gone. */
 interface Field { readonly id: string; readonly document: string; open?: OpenField }
 
@@ -171,13 +171,18 @@ export function nextPages(controls: BrowserControls): Pages {
   async function done(pane: string, deed: Deed, within?: string): Promise<Answer | undefined> {
     const id = controls.beside(pane)?.id ?? "", whole = controls.takenBy(id);
     const page = within === undefined || !whole ? whole?.front() : [whole, ...whole.windows()].find(({ targetId }) => targetId === within);
-    if (page && passes(deed)) closes(page);
+    if (page && passes(deed)) {
+      closes(page);
+      whole!.reads();
+    }
     if (deed.type === "open") { await controls.openBeside(pane, deed.url); return; }
     switch (deed.type) {
       case "take": controls.take(id); return;
       case "give": leaves(id); controls.handBack(id); return;
       case "close": leaves(id); controls.close(id); return;
       case "answer": await whole?.answer(deed.dialog, deed.accept, deed.text); return;
+      // also of a page that its agent has
+      case "read": controls.beside(pane)?.page?.reads(deed.note); return;
       case "close_window": whole?.windows().find(({ targetId }) => targetId === deed.window)?.close(); return;
       case "pick": {
         const field = openIn(page);
@@ -210,7 +215,7 @@ export function nextPages(controls: BrowserControls): Pages {
       const field = taken ? openIn(front) : undefined, pick = field && { id: field.id, ...field.open.pick }, file = taken ? front?.file() : undefined;
       // one that is being opened is on its way
       const way = front?.way() ?? { loading: true, back: false, forward: false }, window = page && front !== page ? true : undefined;
-      return { id, held, page: { url, title, pictured, ...way, taken, driven, reason, shape, front: front?.targetId, window, dialog: page?.dialog(), pick, file, blank: frame ? undefined : true }, picture: frame && bytes(frame), drawnIn };
+      return { id, held, page: { url, title, pictured, ...way, taken, driven, reason, shape, front: front?.targetId, window, dialog: page?.dialog(), pick, file, note: page?.note(), blank: frame ? undefined : true }, picture: frame && bytes(frame), drawnIn };
     },
     left: () => controls.left().map(({ id, pane, page }) => ({ id, pane, ...nameOf(page) })),
     listen(hear) {

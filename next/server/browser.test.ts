@@ -348,7 +348,8 @@ it("lets a device that only watches hear of the page, with no picture of it, and
     says({ type: "size", ...room(100) });
     says({ type: "open", url: "https://example.com/" });
     says({ type: "files", file: "9", files: ["a.pdf"] });
-    await is({ held: true, page: { ...PAGE, taken: true, shape: "pointer", dialog: { id: "7", kind: "alert", from: "example.com", says: "Your balance is 30" }, pick: { id: "8", kind: "list", x: 0, y: 0, width: 0.1, height: 0.1, value: "0", options: [{ label: "Main account" }] }, file: { id: "9", from: "example.com", takes: ".pdf" } }, picture: picture() });
+    says({ type: "read", note: "4" });
+    await is({ held: true, page: { ...PAGE, taken: true, shape: "pointer", dialog: { id: "7", kind: "alert", from: "example.com", says: "Your balance is 30" }, pick: { id: "8", kind: "list", x: 0, y: 0, width: 0.1, height: 0.1, value: "0", options: [{ label: "Main account" }] }, file: { id: "9", from: "example.com", takes: ".pdf" }, note: { id: "4", kind: "saved", name: "statement.pdf", folder: "~/Downloads" } }, picture: picture() });
     // the last picture is still of where the person was
     await is({ held: false, page: { ...PAGE, pictured: "https://example.com/of-the-person" } });
     const { url: _, title: __, ...rest } = PAGE;
@@ -408,14 +409,15 @@ it("has a move wait only so long for one that the page's browser does not take",
   expect(performance.now() - from).toBeGreaterThanOrEqual(498);
 });
 
-it("has the answer to a dialog wait for nothing, as the page stands still until it comes", async () => {
-  const { browsers, deeds, stops } = host({ picture: picture() }), one = open(browsers, "a"), answer = { type: "answer", dialog: "7", accept: true, text: "" } as const;
+it("has the answer to a dialog wait for nothing, as the page stands still until it comes, nor that somebody has read a note", async () => {
+  const { browsers, deeds, stops } = host({ picture: picture() }), one = open(browsers, "a"), answer = { type: "answer", dialog: "7", accept: true, text: "" } as const, read = { type: "read", note: "4" } as const;
   one.says({ type: "seen", frames: 1 });
   stops();
   for (let n = 0; n < 2_001; n++) one.says(writes("a"));
   one.says(answer);
+  one.says(read);
   await answered();
-  expect([one.words.at(-1), deeds.length, deeds.at(-1)]).toEqual([{ type: "failed", why: "stuck" }, 2_001, ["p", answer]]);
+  expect([one.words.at(-1), deeds.length, deeds.slice(-2)]).toEqual([{ type: "failed", why: "stuck" }, 2_002, [["p", answer], ["p", read]]]);
 });
 
 it("takes no more than so many words for a page whose browser takes none, from all who use it together, says so, and goes on once half of them are done", async () => {

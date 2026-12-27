@@ -3,7 +3,7 @@
  * (`#names`, a `prompt`), again and again (`#greets`, an `alert` after each other), and, once something is written in its
  * note, whether it may be left. It has a list (`#where`), a date (`#day`), a colour (`#tint`) and files (`#cv`), and another
  * list and another file in a frame of another site, which it shows larger than that is. What came of it stands in `#says`, and
- * is told to `said`: of a file its name and what it says, by which it was read.
+ * is told to `said`: of a file its name and what it says, by which it was read. It has one to save as well (`#receipt`).
  */
 const LOOK = String.raw`<!doctype html><meta charset="utf-8"><style>
   body { margin: 0; font: 16px "Noto Sans KR", sans-serif; color: #1c2430; background: #f4f6fb; } body > * { position: absolute; left: 20px; box-sizing: border-box; margin: 0; }
@@ -13,10 +13,10 @@ const FORM = (beside: string): string => String.raw`${LOOK}<title>Order</title><
   h1 { top: 24px; font-size: 22px; } #says { top: 66px; color: #4b5565; }
   #pays { top: 110px; background: #1d4fd7; border: 0; color: #fff; } #names { top: 160px; } #greets { top: 210px; } #note { top: 260px; }
   #where { top: 310px; } #day { top: 360px; } #tint { top: 410px; padding: 4px; } iframe { top: 460px; width: 256px; height: 72px; border: 0; padding: 0; transform: scale(1.25); transform-origin: 0 0; }
-  #cv { top: 560px; padding: 6px; }
+  #cv { top: 560px; padding: 6px; } #receipt { top: 614px; }
 </style><h1>Order</h1><p id="says" role="status">Nothing yet</p><button id="pays">결제하기</button><button id="names">받는 분</button><button id="greets">Hello</button><input id="note" placeholder="Note" autocomplete="off">
 <select id="where"><option value="" selected disabled>받을 곳<optgroup label="수도권"><option>서울<option>인천<option>수원</optgroup><optgroup label="그 밖에"><option>대전<option>부산<option disabled>제주</optgroup></select>
-<input id="day" type="date" value="2026-12-27" min="2026-12-01"><input id="tint" type="color" value="#1d4fd7"><iframe src="${beside}"></iframe><input id="cv" type="file" accept=".pdf" multiple>
+<input id="day" type="date" value="2026-12-27" min="2026-12-01"><input id="tint" type="color" value="#1d4fd7"><iframe src="${beside}"></iframe><input id="cv" type="file" accept=".pdf" multiple><a id="receipt" href="/receipt" target="_blank">영수증 받기</a>
 <script>
   const say = (what) => { says.textContent = what; fetch("/said", { method: "POST", body: what }); };
   pays.onclick = () => say(confirm("30,000원을 결제할까요?\n결제한 뒤에는 되돌릴 수 없어요.") ? "Paid" : "Not paid");
@@ -48,6 +48,7 @@ export function formSite(): FormSite {
     async fetch(request, server): Promise<Response> {
       const { pathname } = new URL(request.url);
       if (pathname === "/said") { said.push(await request.text()); return new Response(); }
+      if (pathname === "/receipt") return new Response("30,000원", { headers: { "content-type": "application/pdf", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent("영수증 12/27.pdf")}` } });
       return new Response(pathname === "/beside" ? BESIDE : FORM(`http://localhost:${server.port}/beside`), { headers: { "content-type": "text/html; charset=utf-8" } });
     },
   });

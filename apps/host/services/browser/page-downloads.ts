@@ -7,22 +7,10 @@
 import { readFileSync } from "node:fs";
 import { open, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, parse, sep } from "node:path";
+import { join, parse, sep } from "node:path";
 import { nameFor } from "../../../../next/server/upload.ts";
 import type { Chrome } from "./page-frames.ts";
-
-/** What a page has done that no picture shows, for one line to say. */
-export interface PageNote {
-  /** another one for each thing */
-  readonly id: string;
-  /** It is `saving` a file, has `saved` it or has not (`unsaved`), as that is too `large` or its files were too `many` at once; or it opened too many `windows`. */
-  readonly kind: "saving" | "saved" | "unsaved" | "large" | "many" | "windows";
-  readonly name?: string;
-  /** where a file is by now, as somebody at that PC writes it */
-  readonly path?: string;
-  /** what it was too much for: so many bytes, files or windows */
-  readonly most?: number;
-}
+import type { PageNote } from "./page-notes.ts";
 
 /** A page that saves files, for as long as it is open. */
 export interface Saves {
@@ -38,17 +26,17 @@ const MOST_BYTES = 2 * 1024 ** 3, MOST_FILES = 10;
 const STILL_MS = 2 * 60_000;
 
 /** The PC's own folder for downloads: a desktop on Linux may have another name for it, in the language of whoever has the PC. */
-export function downloadsFolder(): string {
-  const home = homedir();
+export function downloadsFolder(home = homedir()): string {
   let said = "";
   try { said = readFileSync(join(process.env["XDG_CONFIG_HOME"] || join(home, ".config"), "user-dirs.dirs"), "utf8"); } catch { /* it has the usual one */ }
   const [, its, path = "Downloads"] = /^XDG_DOWNLOAD_DIR="(\$HOME)?(\/[^"]*)"/m.exec(said) ?? [undefined, "$HOME"];
   return its ? join(home, path) : path;
 }
 
-const shown = (path: string): string => process.platform !== "win32" && path.startsWith(homedir() + sep) ? `~${path.slice(homedir().length)}` : path;
+/** A folder as somebody at the PC writes it. */
+export const written = (path: string, home = homedir()): string => process.platform !== "win32" && path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path;
 
-interface Coming { readonly name: string; readonly page: Saves | undefined; readonly over: () => void; still?: ReturnType<typeof setTimeout>; stopped?: Pick<PageNote, "kind" | "most"> }
+interface Coming { readonly name: string; readonly page: Saves | undefined; readonly over: () => void; still?: ReturnType<typeof setTimeout>; stopped?: true }
 
 export class Downloads {
   private readonly coming = new Map<string, Coming>();
@@ -74,8 +62,10 @@ export class Downloads {
     if (this.coming.has(id)) return;
     const one: Coming = { name: nameFor(suggestedFilename as string), page, over: this.holds() };
     this.coming.set(id, one);
-    if (page && page.begins() > MOST_FILES) return this.stops(id, one, { kind: "many", most: MOST_FILES });
-    page?.notes({ kind: "saving", name: one.name });
+    // nobody would be told of it
+    if (!page) return this.stops(id, one, { kind: "unsaved" });
+    if (page.begins() > MOST_FILES) return this.stops(id, one, { kind: "many", most: MOST_FILES });
+    page.notes({ kind: "saving", name: one.name });
     this.waits(id, one);
   }
 
@@ -87,23 +77,28 @@ export class Downloads {
     one.still = setTimeout(() => this.stops(id, one, { kind: "unsaved" }), STILL_MS).unref();
   }
 
-  private stops(guid: string, one: Coming, why: NonNullable<Coming["stopped"]>): void {
-    if (one.stopped) return;
-    one.stopped = why;
-    clearTimeout(one.still);
-    // that it is over by this is told as any other end
-    void this.chrome.call("Browser.cancelDownload", { guid, ...(one.page?.context !== undefined && { browserContextId: one.page.context }) }).catch(() => undefined);
+  private stops(guid: string, one: Coming, why: Pick<PageNote, "kind" | "most">): void {
+    const { name, page, still, stopped } = one;
+    if (stopped) return;
+    one.stopped = true;
+    clearTimeout(still);
+    page?.notes({ ...why, name });
+    // Chrome tells of its end before it answers, and of none that is gone with its profile
+    void this.chrome.call("Browser.cancelDownload", { guid, ...(page?.context !== undefined && { browserContextId: page.context }) }).catch(() => undefined).then(() => this.ends(guid, one, false));
   }
 
-  private async ends(id: string, one: Coming, whole: boolean): Promise<void> {
-    const { name, page, over, still, stopped = { kind: "unsaved" } } = one, own = join(this.folder, id);
-    this.coming.delete(id);
+  private async ends(id: string, { name, page, over, still, stopped }: Coming, whole: boolean): Promise<void> {
+    if (!this.coming.delete(id)) return;
     clearTimeout(still);
-    // on a full disk Chrome leaves what it has of it
-    if (!whole) await rm(`${own}.crdownload`, { force: true }).catch(() => undefined);
-    // where it cannot have its name it keeps the one it has
-    const path = whole ? await this.names(own, name).catch(() => own) : undefined;
-    page?.notes(path === undefined ? { ...stopped, name } : { kind: "saved", name: basename(path), path: shown(path) });
+    const own = join(this.folder, id);
+    if (whole && !stopped) {
+      // where it cannot have its name it keeps the one it has
+      page?.notes({ kind: "saved", name: await this.names(own, name).catch(() => id), folder: written(this.folder) });
+    } else {
+      // a small one may be there before it is stopped, and on a full disk Chrome leaves what it has of one
+      for (const left of [own, `${own}.crdownload`]) await rm(left, { force: true }).catch(() => undefined);
+      if (!stopped) page?.notes({ kind: "unsaved", name });
+    }
     over();
   }
 
@@ -111,11 +106,11 @@ export class Downloads {
   private async names(own: string, name: string): Promise<string> {
     const { name: before, ext } = parse(name);
     for (let n = 0; ; n++) {
-      const path = join(this.folder, `${before}${n ? ` (${n})` : ""}${ext}`);
+      const its = `${before}${n ? ` (${n})` : ""}${ext}`, path = join(this.folder, its);
       // an empty file holds the name until it has it
       try { await (await open(path, "wx")).close(); } catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") continue; throw error; }
       try { await rename(own, path); } catch (error) { await rm(path, { force: true }); throw error; }
-      return path;
+      return its;
     }
   }
 }

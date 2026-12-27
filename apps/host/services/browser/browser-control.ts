@@ -47,7 +47,7 @@ import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/p
 import { AgentCdp, type CdpSocket } from "./agent-cdp.ts";
 import { AgentCdpServer, type CdpConnection } from "./agent-cdp-server.ts";
 import { BrowserPanelRefused, type BrowserPanels } from "./browser-panels.ts";
-import { clicked, type ControlledPage, type InputCall, type OpenPage, type PageView, type PageWindow, pressed, typed, wheeled } from "./headless-page.ts";
+import { clicked, type ControlledPage, type InputCall, IsFile, type OpenPage, type PageView, type PageWindow, pressed, typed, wheeled } from "./headless-page.ts";
 import { DialogOpen } from "./page-dialogs.ts";
 import { findElementScript, readPageScript } from "./page-scripts.ts";
 
@@ -618,7 +618,7 @@ export class BrowserControls {
           this.agentTurn(control, admitted);
           // the page asks something as it comes, or the one before as it is to go
           if (error instanceof DialogOpen) return;
-          throw new ActionFailed(`The page at ${action.url} did not load.`);
+          throw error instanceof IsFile ? new BrowserPanelRefused("browser_leads_to_file") : new ActionFailed(`The page at ${action.url} did not load.`);
         });
         this.did(control, "navigate", { target: action.url });
         return done();

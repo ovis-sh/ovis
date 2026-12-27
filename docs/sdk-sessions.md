@@ -291,6 +291,12 @@ An agent gives a page no file, nor does a tool through `cdp`: it hands the page 
 picks one on their own device or on this PC. The page does not stand still meanwhile, and whoever goes on with something else
 there leaves the field without one. Once the agent has the page again it can read what the person put into it, a file too.
 
+A file that a page saves goes into this PC's folder for downloads: `~/Downloads`, or on Linux the one that its desktop has
+for them. It has its own name there, or one beside it where that is taken, whoever has the page and also with `fresh`. The new
+Ovis screens say so to the person in one line, and nothing opens or runs it. A file may have 2 GB, and ten may come between
+two things that somebody does in the page. An address that leads to a file fails with `browser_leads_to_file` in
+`browser.navigate`: the file is saved, and the page stays where it was.
+
 `browser.hand_over` gives the page to the person for what is theirs to do there, with a `reason`: one line of plain text of
 up to 160 characters, without an address. The page is theirs as if they had taken it, until they give it back or close it.
 Meanwhile the agent's pane waits for them as with a question: in the list, in its count and in their devices' alerts, which

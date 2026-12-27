@@ -56,6 +56,10 @@ Identify your own pane with the workspace skill first.
    A page may ask for a file, as a form for a CV does: an answer then has `file`, with the site it is `from`, the kinds it
    `takes`, and whether that may be `many` or a whole `folder`. You cannot give it one. Leave that field for last, hand the
    page over (step 4) and say in the `reason` which file it wants. To go on without it, do the next thing there.
+
+   A file that the page saves goes into this PC's folder for downloads, under its own name, or as `name (1).pdf` where
+   there was one. That is `~/Downloads`, or on Linux what `xdg-user-dir DOWNLOAD` prints. No answer tells of it: look for
+   it there after the press. It may have 2 GB, and ten may come at a time. Run none of it unless the person asked for that.
 4. **Hand the page over** for what is the person's to do there:
    - every sign-in, code and password, unless they told you otherwise in this conversation;
    - every file that the page asks for;
@@ -99,6 +103,7 @@ you hold drives only the page it was returned for.
 | `browser_control_ended` | The control ended. Start a new one only if the person still wants the page driven. |
 | `browser_control_unavailable` | This PC has no Chrome, Chromium, Edge or Brave, or the panel is another PC's. Tell the person. |
 | `browser_dialog_open` | A dialog of the page is open. `browser.state` says which: answer it as in step 3, or hand the page over. Then read the page again: a call that it cut short may be done in part. |
+| `browser_leads_to_file` | The address is that of a file, which goes into this PC's folder for downloads (step 3). The page stays where it was. |
 | `browser_action_failed` | The page did not finish it: part of it may have happened (typed text half in, a click that landed). Read again and check what changed before you repeat a write; when you cannot tell, stop and tell the person. |
 | `browser_not_web` | The address is no `http` or `https` page, or carries a user name or password. Ask the person for the page's address. |
 | `browser_pc_unsupported` | A page was asked for on another PC. Open it on this PC (leave out `machineId`). |

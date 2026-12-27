@@ -530,6 +530,8 @@ it("shows the page beside a pane on a line of its own to a person's window alone
     // they saw another one as they wrote this
     mine.says({ type: "text", text: "secret", front: "target-0" });
     mine.says({ type: "text", text: "hunter2" });
+    // this does nothing in the page
+    mine.says({ type: "read", note: "1" });
     // it asks for nothing of its own there: what it says is not done, and goes into the log as that
     watches.says({ type: "text", text: "not mine" });
     watches.says({ type: "take" });

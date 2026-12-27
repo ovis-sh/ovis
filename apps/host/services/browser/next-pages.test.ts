@@ -206,6 +206,22 @@ it("tells of the dialog that a page has open, and answers it for whoever has the
   expect([await why(pages, answer), answers, pages.of("w1:p1")!.page.dialog]).toEqual([undefined, [["7", true, "Lee"]], undefined]);
 }));
 
+it("tells what the page did also while its agent has it, until a person has read that, whoever has the page, or goes on in it", () => withTempDir("ovis-pages-", async (dir) => {
+  const read: (string | undefined)[] = [], note = { id: "4", kind: "saved", name: "report.pdf", folder: "~/Downloads" } as const;
+  const { controls, panels, pages } = await pcOf(dir, async () => fakePage(SITE, () => undefined, { note: () => note, reads: (id) => { read.push(id); } }));
+  const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: SITE }), { key } = await controls.start(id, "w1:p1");
+  await controls.act(id, key, { kind: "press", key: "Enter" });
+  expect([pages.of("w1:p1")!.page.note, read]).toEqual([note, []]);
+  // the agent is told of it neither here nor there
+  expect(JSON.stringify(await controls.state(id, undefined, undefined, true))).not.toContain("report");
+  const down = { ...pointer, do: "down", buttons: 1, clicks: 1 } as const, up = { ...pointer, do: "up" } as const;
+  for (const deed of [{ type: "read", note: "4" }, down, { type: "take" }] as const) await why(pages, deed);
+  expect(read.splice(0)).toEqual(["4"]);
+  // what goes on or ends there, and a copy, begin nothing
+  for (const deed of [{ type: "read", note: "4" }, down, up, { ...pointer, do: "move" }, { type: "copy", n: 1 }, { type: "text", text: "a" }] as const) await pages.does("w1:p1", deed);
+  expect(read).toEqual(["4", undefined, undefined]);
+}));
+
 it("tells only a person who has the page of the file that a field there asks for, and gives it none of anybody else", () => withTempDir("ovis-pages-", async (dir) => {
   const file = { id: "3", from: "jobs.example", takes: ".pdf", many: true as const }, given: unknown[][] = [], gone = (): void => {};
   const page = (name: string, front?: () => PageWindow): ControlledPage => fakePage(SITE, () => undefined, { targetId: name, file: () => name === "window" ? file : undefined, gives: async (...what) => { given.push([name, ...what]); return what[0] === file.id; }, ...front && { front } });

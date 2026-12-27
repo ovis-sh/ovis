@@ -1,11 +1,11 @@
-import { expect, it, jest } from "bun:test";
+import { expect, it, jest, spyOn } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import type { ControlFrame } from "../../../../packages/protocol/browser-control.ts";
 import { withEnv, withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { AgentCdp } from "./agent-cdp.ts";
-import { AgentBrowser, type InputCall, wheeled, type PageWindow } from "./headless-page.ts";
+import { AgentBrowser, clicked, type ControlledPage, type InputCall, IsFile, wheeled, type PageWindow } from "./headless-page.ts";
 import { DialogOpen } from "./page-dialogs.ts";
 
 it("refuses at once a browser that cannot be started, rather than waiting on it, and tries again for the next page", () => withTempDir("ovis-headless-", async (dir) => {
@@ -55,6 +55,8 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * `leaves ads` takes it away. `open` and a list as JSON says what the scripts of another world find open, one after the other,
  * and which frame each finds that is none: they are asked in one named by its frame. `asks ads` and what a field says of itself,
  * as JSON, has one in that frame ask for a file, or one of the page itself as `asks here`; with `null` a script asks that has none.
+ * `saves ads a.zip` begins to save that file for the frame, or `saves here a.zip` for the page, into the folder that it was told, and is
+ * done with it by `saved a.zip`. An address that says `file` leads to one, and the page stays where it is.
  * As Chrome does, too: a page whose address says `slow` stays on its way until it is stopped, and does not say meanwhile where
  * it is scrolled to. A wheel of 404 pixels and a size as wide get no answer, as some that is under way as another page
  * comes, nor does one that is sent to the address `404`, as by a server that says nothing. A picture
@@ -97,6 +99,7 @@ process.on("SIGTERM", () => { note("SIGTERM"); if (how !== "hangs") process.exit
 const answers = {
   "Browser.getVersion": { protocolVersion: "1.3", product: (how === "shell" ? "Headless" : "") + "Chrome/159.0.8154.6", revision: "@1", userAgent: "HeadlessChrome/159.0.0.0", jsVersion: "15.9" },
   "Runtime.evaluate": { result: { type: "undefined" } },
+  "Target.createBrowserContext": { browserContextId: "context-1" },
   "Page.getLayoutMetrics": { cssVisualViewport: { pageX: 0, pageY: 300 } },
 };
 let sessions = 0;
@@ -151,7 +154,7 @@ const ends = (page) => {
 /** by frame, the session on it and the one that told of it */
 const frames = new Map();
 let finds = [], wants = null, nodes = 0;
-let made = 0, documents = 0;
+let made = 0, documents = 0, folderOf = "";
 let buffer = "";
 /** the dialogs that are open, by page, and all that waits for one of them */
 const dialogs = new Map(), late = [];
@@ -180,7 +183,8 @@ input.on("data", (chunk) => {
     if (open && !["Page.handleJavaScriptDialog", "Page.getNavigationHistory", "Page.navigate", "Page.navigateToHistoryEntry"].includes(method)) { note("held " + method); late.push(text); continue; }
     // a call on a session names it, and a detach the session it ends
     note(method + (sessionId ? " @" + sessionId : "") + (method === "Target.detachFromTarget" ? " " + params.sessionId : ""));
-    if (sessionId || /^(Emulation|Target)/.test(method)) appendFileSync(join(dirname(profile), "asked.log"), JSON.stringify([Date.now(), sessionId ?? "browser", method, params]) + "\n");
+    if (method === "Browser.setDownloadBehavior") folderOf = params.downloadPath;
+    if (sessionId || /^(Emulation|Target|Browser.setD)/.test(method)) appendFileSync(join(dirname(profile), "asked.log"), JSON.stringify([Date.now(), sessionId ?? "browser", method, params]) + "\n");
     if (method === how && !method.endsWith("Screen")) process.kill(process.pid, "SIGKILL");
     if (method === how || (how === "Emulation.addScreen" && method === "Emulation.updateScreen")) { send({ id, error: { code: -32601, message: "'" + method + "' wasn't found" } }); continue; }
     if (method === "Emulation.addScreen") { send({ id, result: { screenInfo: { id: "screen at " + params.left } } }); continue; }
@@ -231,6 +235,7 @@ input.on("data", (chunk) => {
       asks(page, type, message, (accept, text) => send({ id, result: { result: { type: "string", value: accept + " " + text } } }));
       continue;
     }
+    if (method === "Page.navigate" && params.url.includes("file")) { send({ id, result: { frameId: page.targetId, errorText: "net::ERR_ABORTED", isDownload: true } }); continue; }
     if (/^Page\.navigate/.test(method)) {
       if (dialogs.has(page)) closes(page, false);
       if (url.includes("unsaved") && page.leaves !== id) {
@@ -265,6 +270,16 @@ input.on("data", (chunk) => {
     if (method === "Runtime.evaluate" && params.expression.startsWith("leaves")) {
       const { sessionId, under } = frames.get(params.expression.split(" ")[1]);
       send({ method: "Target.detachedFromTarget", params: { sessionId }, sessionId: under });
+    }
+    if (method === "Runtime.evaluate" && params.expression.startsWith("saves")) {
+      const [, frame, name] = params.expression.split(" "), begun = { frameId: frame === "here" ? page.targetId : frame, guid: "guid of " + name, url: "https://example.com/" + name, suggestedFilename: name };
+      send({ method: "Page.downloadWillBegin", params: begun, sessionId: frames.get(frame)?.sessionId ?? sessionId });
+      send({ method: "Browser.downloadWillBegin", params: begun });
+    }
+    if (method === "Runtime.evaluate" && params.expression.startsWith("saved")) {
+      const guid = "guid of " + params.expression.split(" ")[1];
+      writeFileSync(join(folderOf, guid), guid);
+      send({ method: "Browser.downloadProgress", params: { guid, state: "completed", receivedBytes: 1, totalBytes: 1 } });
     }
     if (method === "Runtime.evaluate" && params.expression.startsWith("window")) {
       const kind = params.expression.split(" ")[1];
@@ -308,6 +323,8 @@ interface Leftovers { profile: string[]; temp: string[] }
 
 interface FakeBrowser {
   browser: AgentBrowser;
+  /** the folder that its pages save into */
+  saves: string;
   /** what the profile and the temp folder hold of a browser now */
   left: () => Leftovers;
   /** what each browser found of an earlier one as it started, the first one first */
@@ -331,12 +348,13 @@ function withFakeBrowser(how: string, run: (fake: FakeBrowser) => Promise<void>)
     writeFileSync(chrome, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
     chmodSync(chrome, 0o755);
     mkdirSync(temp);
-    const log = join(dir, "heard.log"), lock = join(profile, "SingletonLock");
-    const browser = new AgentBrowser(profile, how === "mac");
+    const log = join(dir, "heard.log"), lock = join(profile, "SingletonLock"), saves = join(dir, "Downloads");
+    mkdirSync(saves);
+    const browser = new AgentBrowser(profile, how === "mac", saves);
     const lines = (path: string): string[] => existsSync(path) ? readFileSync(path, "utf8").split("\n").filter((line) => line !== "") : [];
     const heard = (): string[] => lines(log);
     return withEnv({ OVIS_CHROME_PATH: chrome, OVIS_FAKE_BROWSER: how, TMPDIR: temp }, () => run({
-      browser, heard,
+      browser, saves, heard,
       asked: (kind, on = "session-1") => lines(join(dir, "asked.log")).map((line) => JSON.parse(line) as [number, string, string, Record<string, unknown>])
         .filter(([, session, method]) => session === on && method.startsWith(kind)).map(([at, , method, params]) => ({ at, method, params })),
       left: () => ({ profile: readdirSync(profile).filter((name) => LINKS.includes(name)).sort(), temp: readdirSync(temp) }),
@@ -788,6 +806,82 @@ it.skipIf(process.platform === "win32")("gives a window that names no page to th
   first.close();
   await until(() => asked("Target.closeTarget", "browser").length === 8);
   second.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("has what a page saves in the folder of the PC, whatever profile it is on, and tells of it until somebody has read that or goes on there", () => withFakeBrowser("", async ({ browser, saves, asked, gone }) => {
+  const told: (string | undefined)[] = [], says = (): string | undefined => { const { kind, name } = page.note() ?? {}; return kind && [kind, name].filter(Boolean).join(" "); };
+  const page: ControlledPage = await browser.openPage({ ...EVENTS, onChange: () => { const now = says(); if (now !== told.at(-1)) told.push(now); } }, { fresh: true });
+  expect(asked("Browser.setDownloadBehavior", "browser").map(({ params }) => params)).toEqual([undefined, "context-1"].map((browserContextId) => ({ behavior: "allowAndName", downloadPath: saves, eventsEnabled: true, ...(browserContextId && { browserContextId }) })));
+  await page.evaluate("frame ads session-1");
+  // once for all that Chrome tells of it, though that names a frame of another site
+  await page.evaluate("saves ads a.zip");
+  await page.evaluate("saved a.zip");
+  await until(() => says() === "saved a.zip");
+  await page.evaluate("window");
+  await until(() => page.front() !== page);
+  await page.front().evaluate("saves here b.zip");
+  expect(says()).toBe("saving b.zip");
+  await page.evaluate("saved b.zip");
+  await until(() => says() === "saved b.zip");
+  expect([told.splice(0), readdirSync(saves).sort()]).toEqual([["saving a.zip", "saved a.zip", "saving b.zip", "saved b.zip"], ["a.zip", "b.zip"]]);
+  const { id } = page.note()!;
+  expect(page.note()).toEqual({ id, kind: "saved", name: "b.zip", folder: saves });
+  page.reads("another");
+  // whoever goes on at once may not have read it yet
+  page.reads();
+  expect(told).toEqual([]);
+  page.reads(id);
+  expect([told, page.note()]).toEqual([[undefined], undefined]);
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("tells that a file or a window was refused though others go well after it, until somebody does something there, and lets ten more files come then", () => withFakeBrowser("", async ({ browser, saves, gone }) => {
+  const page = await browser.openPage(EVENTS), says = (): string | undefined => page.note()?.kind;
+  let n = 0;
+  /** what is told of it once it has begun to save so many more */
+  const more = async (files: number): Promise<string | undefined> => { for (; files > 0; files--) await page.evaluate(`saves here ${++n}.txt`); return says(); };
+  expect([await more(10), await more(1)]).toEqual(["saving", "many"]);
+  expect(page.note()).toMatchObject({ name: "11.txt", most: 10 });
+  await page.evaluate("saved 1.txt");
+  await until(() => readdirSync(saves).includes("1.txt"));
+  await page.evaluate("1");
+  expect(says()).toBe("many");
+  // the mouse on its way there is nothing that somebody does
+  await page.input([["Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 }]]);
+  expect(await more(1)).toBe("many");
+  const tool = (method: string, params: Record<string, unknown>) => new Promise((resolve) => { page.wire.forward(method, params, "session-1", resolve); });
+  for (const does of [() => page.input(clicked(1, 1)), () => page.go("reload"), () => page.navigate("https://example.com/"), () => tool("Input.dispatchKeyEvent", { type: "keyDown" }), () => tool("Page.navigate", { url: "https://example.com/" })]) {
+    await does();
+    expect([await more(10), await more(1)]).toEqual(["saving", "many"]);
+  }
+  for (let more = 0; more < 6; more++) await page.evaluate("window");
+  await until(() => says() === "windows");
+  expect(page.note()).toMatchObject({ kind: "windows", most: 5 });
+  // read by whoever goes on some time after that
+  const now = Date.now(), clock = spyOn(Date, "now").mockImplementation(() => now + 11_000);
+  try { page.reads(); } finally { clock.mockRestore(); }
+  expect(page.note()).toBeUndefined();
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("stays for a file that is still coming as its last page closes, and says of an address that it leads to one", () => withFakeBrowser("", async ({ browser, saves, heard, gone }) => {
+  const page = await browser.openPage(EVENTS), other = await browser.openPage(EVENTS), isClosed = (): boolean => heard().includes("Browser.close");
+  expect(await page.navigate("https://example.com/file").then(() => null, (error: unknown) => error)).toBeInstanceOf(IsFile);
+  expect(await page.navigate("https://example.com/dialog").then(() => page.url())).toBe("https://example.com/dialog");
+  await page.evaluate("saves here a.zip");
+  page.close();
+  const session = (await browser["current"])!;
+  await other.evaluate("1");
+  other.close();
+  expect([isClosed(), browser["current"] === null]).toEqual([false, false]);
+  // no page is left to ask for it
+  writeFileSync(join(saves, "guid of a.zip"), "all");
+  session.pipe["receive"]({ method: "Browser.downloadProgress", params: { guid: "guid of a.zip", state: "completed", receivedBytes: 3, totalBytes: 3 } });
+  await until(isClosed);
+  expect([isClosed(), readdirSync(saves)]).toEqual([true, ["a.zip"]]);
   await gone();
 }));
 
