@@ -1,8 +1,13 @@
 import { Copy, ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
-import { type Asked, AskedMenu } from "./asked.tsx";
+import { type Asked, AskedMenu, type Subject } from "./asked.tsx";
 import { copyTold } from "./copy.ts";
 import { words } from "./screens/menu-words.ts";
+
+/** What a menu asked for over a link does: with that link, and with nothing around it. */
+export const ofLink = (link: HTMLAnchorElement): Subject => ({ title: link.textContent.trim() || link.href, choices: [
+  { icon: ExternalLink, label: words.openLink, act: () => link.click() }, { icon: Copy, label: words.copyLink, act: () => void copyTold(link.href, "link") },
+] });
 
 /** What a finger that rests on a link in what was written has in an app whose WebView has no menu for that, also for a device that may only watch. */
 export function LinkMenu() {
@@ -22,7 +27,5 @@ export function LinkMenu() {
     return () => over.abort();
   }, []);
   const link = asked?.on as HTMLAnchorElement | undefined;
-  return asked?.open && link && <AskedMenu asked={asked} onClose={() => ask(null)} subject={{ title: link.textContent?.trim() || link.href, choices: [
-    { icon: Copy, label: words.copyLink, act: () => void copyTold(link.href, "link") }, { icon: ExternalLink, label: words.openLink, act: () => link.click() },
-  ] }} />;
+  return asked?.open && link && <AskedMenu asked={asked} onClose={() => ask(null)} subject={ofLink(link)} />;
 }
