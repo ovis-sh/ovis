@@ -56,7 +56,7 @@ const JOB_ID = /^[0-9]{1,20}$/;
 const HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[0-9]{1,5})?$/;
 const MERGEABLE_STATES = new Set(["clean", "unstable", "has_hooks"]);
 const MERGE_QUEUE_QUERY = "query($owner:String!,$name:String!,$base:String!){repository(owner:$owner,name:$name){mergeQueue(branch:$base){id}}}";
-const PR_FIELDS = "number,title,url,state,isDraft,headRefName,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup";
+const PR_FIELDS = "number,title,url,state,isDraft,headRefName,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup,author";
 /** resolved threads are only skipped here: GitHub filters none, so pages are read until enough open ones are found */
 const THREAD_PAGES = 10;
 const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$base:String!,$after:String){repository(owner:$owner,name:$name){viewerDefaultMergeMethod mergeQueue(branch:$base){id} pullRequest(number:$number){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved isOutdated path line comments(first:1){totalCount nodes{author{login} body url}}}}}}}`;
@@ -337,6 +337,7 @@ async function fetchPullRequestView(cwd: string, options: PullRequestOptions): P
   return {
     number,
     title: text(pr["title"]) ?? "",
+    author: text(record(pr["author"])["login"]),
     url,
     state: state === "merged" ? "merged" : state === "closed" ? "closed" : "open",
     draft,

@@ -122,6 +122,9 @@ export class ScriptedPc {
   /** The addresses that an alert was sent to try them, and what came of it where that is not 204. */
   readonly alertsTried: string[] = [];
   alertTryFails: { status: number; code: string } | null = null;
+  /** What the routes of today's screens answer about its pull requests, by route and number, and by the job of a log; and what was asked. */
+  readonly pulls = new Map<string, unknown>();
+  readonly pullsAsked: string[] = [];
   integrations: IntegrationsResponse = { integrations: [] };
   integrationsFail = false;
   skills: AgentSkillsResponse = { app_version: "0.5.19", removed: false, outdated: false, skills: [] };
@@ -796,6 +799,12 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         own.alertsTried.push((await request.json() as { endpoint: string }).endpoint);
         await own.part("push/test");
         return fails ? Response.json({ error: { code: fails.code, message: fails.code } }, { status: fails.status }) : new Response(null, { status: 204 });
+      }
+      const [, pullPc = "local", pullSub] = /^\/api\/(?:machines\/([^/]+)\/)?workspace\/(prs?|pr\/log)$/.exec(pathname) ?? [], ofPulls = pullSub && pcs().get(pullPc === "local" ? "" : pullPc);
+      if (ofPulls) {
+        ofPulls.pullsAsked.push(pullSub + search);
+        const told = ofPulls.pulls.get([pullSub, searchParams.get("pr_number") ?? searchParams.get("job_id")].filter(Boolean).join(" "));
+        return told ? Response.json(told) : Response.json({ error: { code: "gh_signed_out", message: "gh on this PC is not signed in to GitHub" } }, { status: 409 });
       }
       const [, machId, machSub] = /^\/api\/machines\/([^/]+)\/(agent-catalog|integrations)$/.exec(pathname) ?? [];
       if (machId && machSub) {

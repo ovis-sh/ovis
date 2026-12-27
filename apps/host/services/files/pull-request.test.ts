@@ -72,7 +72,7 @@ function repository(remote?: string): string {
 
 const HEAD = "f91f1ecc94f500a3be476b918d6f1fd6c1d8b276";
 const prJson = (overrides: Record<string, unknown> = {}) => JSON.stringify({
-  number: 12, title: "Fix the thing", url: "https://github.com/acme/widgets/pull/12", state: "OPEN", isDraft: false,
+  number: 12, title: "Fix the thing", url: "https://github.com/acme/widgets/pull/12", state: "OPEN", isDraft: false, author: { login: "mina" },
   headRefName: "fix/thing", baseRefName: "main", headRefOid: HEAD, mergeStateStatus: "BLOCKED",
   statusCheckRollup: [
     { __typename: "CheckRun", name: "lint", workflowName: "CI", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://github.com/acme/widgets/actions/runs/1/job/101" },
@@ -91,7 +91,7 @@ describe("reading a branch's pull request through gh", () => {
   it("lists failing checks first with their Actions job, the open threads, and the default merge method", async () => {
     const fake = fakeGh({ "pr view": { stdout: prJson() }, graphql: { stdout: graphqlJson() } });
     const view = await pullRequestView(scratch, { gh: fake.gh });
-    expect(view).toMatchObject({ number: 12, state: "open", draft: false, head_ref: "fix/thing", base_ref: "main", head_oid: HEAD, merge_state: "blocked", mergeable: false, merge_method: "squash", threads_truncated: false });
+    expect(view).toMatchObject({ number: 12, author: "mina", state: "open", draft: false, head_ref: "fix/thing", base_ref: "main", head_oid: HEAD, merge_state: "blocked", mergeable: false, merge_method: "squash", threads_truncated: false });
     expect(view.checks.map((check) => [check.name, check.state, check.job_id])).toEqual([["test", "fail", "103"], ["ci/external", "fail", null], ["build", "pending", "102"], ["lint", "pass", "101"]]);
     expect(view.threads).toEqual([{ path: "apps/web/src/a.ts", line: 7, outdated: false, author: "rev", body: "Rename this.", comments: 2, url: "https://github.com/acme/widgets/pull/12#discussion_r1" }]);
     const graphql = fake.calls().find((args) => args[1] === "graphql")!;
