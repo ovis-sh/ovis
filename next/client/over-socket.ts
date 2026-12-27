@@ -27,32 +27,45 @@ export async function overSocket(open: () => WebSocket, isThere: () => Promise<u
   return answer;
 }
 
-/** What the windows of this browser say to each other of the requests that stand in the place of a WebSocket: who has one, that one has, and that it is to end. */
-type Said = { asks: true } | { stands: string; since: number } | { ends: string };
+/** What a window of this browser has on its way: the requests that stand in the place of a WebSocket, each with when it began, and how many others. */
+interface Has { from: string; stands: readonly (readonly [name: string, since: number])[]; others: number }
+/** What the windows say to each other: one wants to know that of each, each tells it, and one of those requests is to end. */
+type Said = { asks: true } | Has | { ends: string };
+const nameless = (): string => `${Date.now()} ${Math.random()}`, ME = nameless();
 const standing = new Map<string, { since: number; end: () => void }>(), windows = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("ovis-next-room");
+let others = 0;
+const mine = (): Has => ({ from: ME, stands: [...standing].map(([name, { since }]) => [name, since]), others });
 windows?.addEventListener("message", ({ data }: MessageEvent<Said>) => {
   if ("ends" in data) standing.get(data.ends)?.end();
-  if ("asks" in data) for (const [stands, { since }] of standing) windows.postMessage({ stands, since } satisfies Said);
+  if ("asks" in data) windows.postMessage(mine() satisfies Said);
 });
-/** So many connections has a browser for one address without https. So long an answer may take before somebody looks whether they are all gone, so long the other windows have to say so, and so often it is looked for one request. */
-const CONNECTIONS = 6, ROOM_MS = 300, HEAR_MS = 50, LOOKS = 10;
-/** Where such requests have all of the connections, the one that has stood longest ends, and its window tries its WebSocket anew. */
-function makeRoom(): void {
-  const all = [...standing].map(([stands, { since }]) => ({ stands, since })), hear = ({ data }: MessageEvent<Said>): void => { if ("stands" in data) all.push(data); };
+/** So many connections has a browser for one address without https. */
+const CONNECTIONS = 6;
+/** So long an answer may take before somebody looks whether they are all gone, and half as long again before each further look, up to the last of these; and so long the other windows have to say what they have. */
+const ROOM_MS = 300, MOST_ROOM_MS = 3_000, HEAR_MS = 50;
+/** Where all of the connections are gone to other requests than the one that waits, the one that has stood longest in the place of a WebSocket ends, and its window tries that anew. */
+function makeRoom(isDue: (full: boolean) => boolean): void {
+  const all = new Map<string, Has>(), hear = ({ data }: MessageEvent<Said>): void => { if ("from" in data) all.set(data.from, data); };
   windows?.addEventListener("message", hear);
   windows?.postMessage({ asks: true } satisfies Said);
   setTimeout(() => {
     windows?.removeEventListener("message", hear);
-    if (all.length < CONNECTIONS) return;
-    const { stands: ends } = all.reduce((one, other) => other.since < one.since ? other : one);
+    // counted only now: a busy page looks before it has taken the answers that are there already
+    all.set(ME, mine());
+    const stands = [...all.values()].flatMap((one) => one.stands), [first] = stands.sort(([, one], [, other]) => one - other);
+    if (!isDue(stands.length + [...all.values()].reduce((sum, one) => sum + one.others, 0) - 1 >= CONNECTIONS) || !first) return;
+    const [ends] = first;
     if (standing.has(ends)) standing.get(ends)!.end(); else windows?.postMessage({ ends } satisfies Said);
   }, HEAR_MS);
 }
-/** Asks something that somebody waits for, as a message that goes out, and makes room for it among all windows. */
+/** Asks something that somebody waits for, as a message that goes out, and makes room for it among all windows until it is answered. Two looks in a row have to find no connection free: as a page begins it asks for many things at once, which are soon done. */
 export async function withRoom<T>(ask: () => Promise<T>): Promise<T> {
-  let looks = 0;
-  const waits = setInterval(() => { if (++looks >= LOOKS) clearInterval(waits); makeRoom(); }, ROOM_MS);
-  try { return await ask(); } finally { clearInterval(waits); }
+  let looks: ReturnType<typeof setTimeout>, waits = true, was = false;
+  const isDue = (full: boolean): boolean => { const due = waits && was && full; was = full; return due; };
+  const look = (after: number): void => { looks = setTimeout(() => { makeRoom(isDue); look(Math.min(1.5 * after, MOST_ROOM_MS)); }, after); };
+  look(ROOM_MS);
+  others += 1;
+  try { return await ask(); } finally { waits = false; others -= 1; clearTimeout(looks!); }
 }
 
 /**
@@ -60,7 +73,7 @@ export async function withRoom<T>(ask: () => Promise<T>): Promise<T> {
  * and with six windows on such requests nothing else goes out of any of them. The PC or the network may only have been away.
  */
 export function inItsPlace(left: AbortSignal): AbortSignal {
-  const over = new AbortController(), name = crypto.randomUUID?.() ?? `${Math.random()}`, end = (): void => { standing.delete(name); over.abort(); };
+  const over = new AbortController(), name = nameless(), end = (): void => { standing.delete(name); over.abort(); };
   standing.set(name, { since: Date.now(), end });
   if (left.aborted) end();
   left.addEventListener("abort", end);
