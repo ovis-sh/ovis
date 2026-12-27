@@ -258,7 +258,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
         removed.add(confirm.pc.address); setConfirm(null);
       } else if (confirm.kind === "revokeAll") {
         const r = await fetch(`${own.address}/api/devices/revoke-all`, { method: "POST", headers: MUTATE_HEADERS, body: "{}" });
-        if (!r.ok) return fail((await readError(r, dw.devices.revokeAllFailed)).message);
+        if (!r.ok) return fail(dw.devices.revokeAllFailed);
         setConfirm(null); setRevokedAllNote(true); setPairedNote(null); knownIds.current = new Set(); setDevices([]);
         // nothing that was asked for before tells who is let in now
         asked.current.shown = ++asked.current.begun;
