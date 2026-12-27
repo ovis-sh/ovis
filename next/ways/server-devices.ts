@@ -293,7 +293,7 @@ export async function handleDevicesApi(request: Request, pathname: string, query
       const b = await request.json().catch(() => null) as { code?: unknown; label?: unknown } | null;
       if (!b || typeof b.code !== "string") return fail(400, "missing_code", "code is required");
       if (!d.pendingCode || d.pendingCode.code !== b.code || d.pendingCode.expiresAt <= Date.now()) return fail(401, "invalid_code", "the code is wrong, spent or expired; start a new pairing on the PC");
-      if (d.pairInVain) return new Response(null, { status: 204 });
+      if (d.pairInVain) { d.pendingCode = null; return new Response(null, { status: 204 }); }
       if (d.pairRefused) return fail(503, "device_store_unavailable", "Device store unavailable");
       d.pendingCode = null; d.authVia = "device"; d.gateClosed = true; d.signedOut = false;
       const id = String(d.devices.length + 1).padStart(16, "a");
