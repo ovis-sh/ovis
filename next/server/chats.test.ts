@@ -95,6 +95,41 @@ it("stays with a pane's own conversation while words that begin like what was sa
   } finally { setSystemTime(); rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
+it("takes the new OmO model's effort from its footer on a switch, until the record gives a choice", async () => {
+  const home = mkdtempSync(join(tmpdir(), "switch-")), record = join(home, "session.jsonl");
+  const of = spyOn(agentOf("omo")!.records!, "of").mockResolvedValue([record]);
+  const none = (): never => { throw new Error("Only looks"); };
+  const prompt = "Weigh the green apples", current = readFileSync(new URL("../agents/omo/recordings/5.1.195-effort-69.txt", import.meta.url), "utf8");
+  let footer = current.replace("stub-large:medium", "small:low");
+  const chats = new Chats({
+    kind: "herdr", read: none, type: none, open: none, change: none, watched: none, seen: none, screen: none,
+    state: async () => ({ agent: "omo", status: "idle", mark: "1", since: 1 }), history: async () => `${prompt}\n${footer}`,
+    running: async () => ({ folder: home, processes: [], session: null }),
+  });
+  const add = (row: object) => appendFileSync(record, JSON.stringify(row) + "\n");
+  try {
+    add({ type: "message", message: { role: "user", content: prompt } });
+    add({ type: "thinking_level_change", provider: "stub", modelId: "small", thinkingLevel: "low" });
+    const first = await chats.read("p");
+    expect(first.runs?.effort).toBe("low");
+    const from = { conversation: first.conversation!, after: first.after! };
+    add({ type: "model_change", provider: "stub", modelId: "stub-large" });
+    // The change is written before the footer catches up, and the client advances its cursor.
+    const switched = await chats.read("p", from);
+    expect(switched.runs?.model?.id).toBe("stub/stub-large");
+    expect(switched.runs?.effort).toBeUndefined();
+    from.after = switched.after!;
+    footer = current;
+    expect(await chats.read("p", from)).toMatchObject({ fresh: false, entries: [], runs: { effort: "medium" } });
+    add({ type: "thinking_level_change", provider: "stub", modelId: "stub-large", thinkingLevel: "high" });
+    expect((await chats.read("p", from)).runs?.effort).toBe("high");
+    expect((await chats.read("p")).runs?.effort).toBe("high");
+    add({ type: "model_change", provider: "stub", modelId: "plain" });
+    footer = current.replace("stub-large:medium", "plain");
+    expect((await chats.read("p", from)).runs?.effort).toBeNull();
+  } finally { of.mockRestore(); rmSync(home, { recursive: true }); }
+});
+
 it("says that messages wait in the agent's queue, and not that some did further up", async () => {
   let terminal = "";
   const none = (): never => { throw new Error("Only looks"); };
@@ -912,11 +947,12 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")("finds 
     expect((await chats.find("a")).chat?.record).toBe(fresh.path);
     // /clear acquires an unwritten lock -> empty chat even without start banner
     await p1.hold(unwritten.lock);
-    expect(await chats.read("a")).toMatchObject({ from: "record", conversation: null, entries: [] });
-    // first message creates transcript -> immediately visible
+    const begun = await chats.read("a");
+    expect(begun).toMatchObject({ from: "record", conversation: expect.any(String), entries: [] });
+    // first message creates transcript -> immediately visible, in the same conversation
     mkdirSync(dirname(unwritten.path), { recursive: true });
     writeFileSync(unwritten.path, `${JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", content: "<USER_REQUEST>\nHello after clear\n</USER_REQUEST>" })}\n`);
-    expect(await chats.read("a")).toMatchObject({ from: "record", entries: [{ type: "user", text: "Hello after clear" }] });
+    expect(await chats.read("a")).toMatchObject({ from: "record", conversation: begun.conversation, entries: [{ type: "user", text: "Hello after clear" }] });
 
     // 5. Two panes in one folder saying the same words (even when twinB has more matching lines)
     await p1.hold(twinA.lock);
