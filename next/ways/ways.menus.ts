@@ -92,6 +92,8 @@ function places(pc: ScriptedPc): void {
   };
 }
 
+/** What was drawn stands in its place, and the others in theirs. */
+const settled = (page: Page): Promise<void> => until(() => page.locator(".list").first().evaluate((list) => !list.ownerDocument.querySelector("[data-lifted], [data-drawn], [data-line]") && list.getAnimations({ subtree: true }).every((one) => one.effect?.getTiming().iterations === Infinity || one.playState === "finished")));
 /** The list of a PC with two workspaces more, and what moves a row of it. */
 async function toOrder({ page, pc, open }: Parameters<Ways[string]["walk"]>[0]) {
   for (const id of ["blog", "tools"]) pc.put({ kind: "workspace", id, name: id, panes: [`${id}-p`], tabs: [`${id}-tab`], folder: `/home/me/${id}` }, { ...pc.entities.get("pane:log") as Pane, id: `${id}-p`, title: id }, { kind: "tab", id: `${id}-tab`, name: null, shape: { pane: `${id}-p` }, alone: null });
@@ -109,12 +111,40 @@ async function toOrder({ page, pc, open }: Parameters<Ways[string]["walk"]>[0]) 
   await until(() => listens(line("tools")));
   /** The mouse goes with it to `part` of the height of another row, and holds it there. */
   const draw = async (from: string, onto: string, part: number): Promise<void> => {
+    await settled(page);
     const box = (await line(onto).boundingBox())!;
     await page.mouse.move(...await middle(line(from)));
     await page.mouse.down();
     await page.mouse.move(box.x + 60, box.y + box.height * part, { steps: 5 });
   };
   return { now, line, shows, orders, draw, told };
+}
+
+/** A phone's list that is longer than what is seen, and a finger on it. */
+async function byFinger({ page, pc, open }: Parameters<Ways[string]["walk"]>[0]) {
+  const more = ["blog", "tools", "docs", "infra", "mobile", "relay", ...Array.from({ length: 12 }, (_, i) => `more-${i}`)], chromium = page.context().browser()!.browserType().name() === "chromium";
+  for (const id of more) pc.put({ kind: "workspace", id, name: id, panes: [`${id}-p`], tabs: [`${id}-tab`], folder: `/home/me/${id}` }, { ...pc.entities.get("pane:log") as Pane, id: `${id}-p`, title: id }, { kind: "tab", id: `${id}-tab`, name: null, shape: { pane: `${id}-p` }, alone: null });
+  const now = (): Pc => pc.entities.get("pc") as Pc, all = [...now().workspaces, ...more];
+  pc.put({ ...now(), workspaces: all, pins: [] });
+  pc.onChange = (change) => { if (change.do === "order_workspaces") pc.put({ ...now(), workspaces: change.workspaces }); return null; };
+  await open("/next/");
+  await come(page);
+  const line = (id: string): Locator => row(page, "workspace", `|${id}`), scrolled = (): Promise<number> => line("blog").evaluate((one) => one.closest(".scrolls")!.scrollTop), sheet = page.getByRole("dialog", { name: "blog", exact: true });
+  await until(() => listens(line("blog")));
+  await line("blog").scrollIntoViewIfNeeded();
+  /** A finger comes down on one, rests there for so long, goes on to `y` and is lifted. */
+  const goes = async (id: string, ms: number, y: number, stays = 0): Promise<void> => {
+    await settled(page);
+    const [x, from] = await middle(line(id)), steps = Array.from({ length: 12 }, (_, i): [number, number] => [x, from + (y - from) * (i + 1) / 12]);
+    if (!chromium) return fingers(page, [...Array.from({ length: Math.ceil(ms / 30) + 1 }, () => ({ 1: [x, from] as [number, number] })), ...steps.map((at) => ({ 1: at })), ...Array.from({ length: Math.ceil(stays / 30) }, () => ({ 1: [x, y] as [number, number] }))], 30);
+    const own = await page.context().newCDPSession(page), tell = (type: "touchStart" | "touchMove" | "touchEnd", at?: [number, number]) => own.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] });
+    await tell("touchStart", [x, from]);
+    await Bun.sleep(ms);
+    for (const at of steps) { await tell("touchMove", at); await Bun.sleep(16); }
+    await Bun.sleep(stays);
+    await tell("touchEnd");
+  };
+  return { now, all, chromium, line, scrolled, sheet, goes };
 }
 
 export const MENU_WAYS: Ways = {
@@ -1112,6 +1142,149 @@ export const MENU_WAYS: Ways = {
     deepEqual(orders(), ["tools checkout stock refund blog", "tools blog checkout stock refund", "tools blog checkout refund stock"]);
   } },
 
+  "what is drawn in the list goes with the pointer as one small row, shows where it would come, and goes back where it cannot stay": { ...PC, async walk(walk) {
+    const { page, pc } = walk, { line, shows, orders, draw } = await toOrder(walk), lifted = page.locator("[data-lifted]"), at = async (): Promise<{ x: number; y: number }> => (await lifted.boundingBox())!;
+    await draw("checkout", "tools", .9);
+    // with how many stand under it, which stay where they are
+    equal((await lifted.textContent())!.trim(), "checkout-api+2");
+    ok(await line("stock").isVisible() && await line("refund").isVisible());
+    await see(page.locator("li[data-line=after]").filter({ has: line("tools") }));
+    await until(async () => await lifted.evaluate((one) => one.getAnimations().length) === 0);
+    const [x, y] = await middle(line("blog"));
+    await page.mouse.move(x, y);
+    const first = await at();
+    await page.mouse.move(x + 20, y + 5);
+    const then = await at();
+    deepEqual([Math.round(then.x - first.x), Math.round(then.y - first.y)], [20, 5]);
+    // what the others do meanwhile takes nothing from under it
+    pc.change("refund", { agent: null });
+    pc.change("retry", { agent: null });
+    await Bun.sleep(300);
+    deepEqual(await at(), then);
+    await page.keyboard.press("Escape");
+    await settled(page);
+    await page.mouse.up();
+    // a worktree goes nowhere but among its own
+    await draw("stock", "tools", .9);
+    await until(async () => await lifted.evaluate((one) => getComputedStyle(one).opacity) === "0.55");
+    equal(await page.locator("[data-line]").count(), 0);
+    await page.mouse.up();
+    await settled(page);
+    deepEqual(pc.layouts, []);
+    // the PC takes its time, and then refuses: until then it stands there, and goes back by itself
+    pc.delayMs = 700;
+    pc.refuses = "herdr is gone";
+    await draw("tools", "checkout", .1);
+    await page.mouse.up();
+    await shows("tools checkout stock refund blog");
+    await see(page.getByRole("alert").getByText(/herdr is gone/));
+    await shows("checkout stock refund blog tools");
+    await settled(page);
+    pc.delayMs = 0;
+    pc.refuses = null;
+    // who wants less to move sees it stand there at once
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await draw("tools", "checkout", .1);
+    await page.mouse.up();
+    await shows("tools checkout stock refund blog");
+    await gone(lifted);
+    await until(() => orders().at(-1) === "tools checkout stock refund blog");
+    // none of it opened a row, and a click still does
+    equal(new URL(page.url()).pathname, "/next/pane/pay");
+    await line("blog").click();
+    await until(() => page.url().includes("blog"));
+  } },
+
+  "a window that loses the focus while a row is drawn, and never hears of the release, opens the next one that is clicked": { ...PC, async walk(walk) {
+    const { page, pc } = walk, { line, draw } = await toOrder(walk);
+    await page.evaluate("window.addEventListener('pointerup', (event) => event.stopImmediatePropagation(), { capture: true, once: true })");
+    await draw("tools", "checkout", .1);
+    await see(page.locator("li[data-line=before]").filter({ has: line("checkout") }));
+    await page.evaluate("window.dispatchEvent(new Event('blur'))");
+    await settled(page);
+    await page.mouse.up();
+    equal(new URL(page.url()).pathname, "/next/pane/pay");
+    await line("blog").click();
+    await until(() => page.url().includes("blog"));
+    deepEqual(pc.layouts, []);
+  } },
+
+  "a finger that has rested on a row draws it to another place, and one that goes at once scrolls the list": { async walk(walk) {
+    const { page, pc } = walk, { now, all, chromium, line, scrolled, sheet, goes } = await byFinger(walk);
+    const { y, height } = (await line("tools").boundingBox())!, was = await scrolled();
+    await goes("blog", 650, y + height * .9);
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "order_workspaces", workspaces: all.map((id) => id === "blog" ? "tools" : id === "tools" ? "blog" : id) }]);
+    await settled(page);
+    // with that nothing was scrolled, opened or asked for
+    equal(await scrolled(), was);
+    equal(await sheet.count(), 0);
+    equal(new URL(page.url()).pathname, "/next/");
+    // at the lower end of what is seen the list goes along, to the last of them and no further
+    const low = await line("blog").evaluate((one) => { const scrolls = one.closest(".scrolls")!; scrolls.scrollTop = 0; return scrolls.getBoundingClientRect().bottom; });
+    await Bun.sleep(100);
+    await goes("checkout", 650, low - 12, 2500);
+    await until(() => pc.layouts.length === 2);
+    equal(now().workspaces.filter((id) => !["stock", "refund"].includes(id)).at(-1), "checkout");
+    ok(await scrolled() > 0);
+    await settled(page);
+    await line("blog").scrollIntoViewIfNeeded();
+    await Bun.sleep(100);
+    const seen = await scrolled();
+    // one that goes at once scrolls, which only Chromium does for a script
+    const [, from] = await middle(line("blog"));
+    await goes("blog", 0, from + (seen > 0 ? 150 : -150));
+    await Bun.sleep(300);
+    equal(pc.layouts.length, 2);
+    equal(await page.locator("[data-lifted], [data-drawn]").count(), 0);
+    if (chromium) ok(await scrolled() !== seen);
+    // and one that only rests has the menu, as ever
+    await line("blog").scrollIntoViewIfNeeded();
+    await Bun.sleep(100);
+    await rest(page, line("blog"), 700);
+    await see(sheet.getByRole("button", { name: "Rename workspace" }));
+    await gone(page.locator("[data-lifted]"));
+    equal(new URL(page.url()).pathname, "/next/");
+    await sheet.getByRole("button", { name: "Cancel" }).click();
+    await gone(sheet);
+    await tap(line("blog"));
+    await until(() => page.url().includes("blog"));
+  } },
+
+  "a row that a finger draws goes back where the page may not hear of the finger any more, and the next tap opens a row": { async walk(walk) {
+    const { page, pc } = walk, { now, all, line, goes } = await byFinger(walk);
+    const { height } = (await line("tools").boundingBox())!;
+    // Escape puts it back, and so does what may keep the page from hearing of the finger; to lift it later does nothing more
+    const asides: Record<string, () => Promise<void>> = {
+      escape: () => page.keyboard.press("Escape"),
+      blur: () => page.evaluate("window.dispatchEvent(new Event('blur'))"),
+      pagehide: () => page.evaluate("window.dispatchEvent(new Event('pagehide'))"),
+      hidden: () => page.evaluate("Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.visibilityState"),
+      second: () => page.evaluate("document.body.dispatchEvent(Object.assign(new Event('touchstart', { bubbles: true }), { touches: [{}, {}] }))"),
+    };
+    for (const aside of Object.values(asides)) {
+      const lifts = goes("docs", 650, (await line("blog").boundingBox())!.y + height * .9, 1500);
+      await see(page.locator("li[data-line=before]").filter({ has: line("tools") }));
+      await aside();
+      await lifts;
+      await Bun.sleep(200);
+      await settled(page);
+      deepEqual(pc.layouts, []);
+      equal(await page.getByRole("button", { name: "Rename workspace" }).count(), 0);
+      equal(new URL(page.url()).pathname, "/next/");
+    }
+    // and it is over where the row itself is taken away
+    const lifts = goes("docs", 650, (await line("blog").boundingBox())!.y + height * .9, 1500);
+    await see(page.locator("li[data-line=before]").filter({ has: line("tools") }));
+    pc.put({ ...now(), workspaces: all.filter((id) => id !== "docs") });
+    await gone(line("docs"));
+    await lifts;
+    await settled(page);
+    deepEqual(pc.layouts, []);
+    await tap(line("blog"));
+    await until(() => page.url().includes("blog"));
+  } },
+
   "a workspace goes to another place by the keys and by its menu, and says why where it was not done": { ...PC, async walk(walk) {
     const { page, pc } = walk, { now, line, shows, orders, told } = await toOrder(walk);
     pc.put({ ...now(), workspaces: ["tools", "blog", "checkout", "refund", "stock"] });
@@ -1252,8 +1425,7 @@ export const MENU_WAYS: Ways = {
     equal(await marks(), usual);
   } },
 
-  "a pointer that rests on the mark of the pull requests sees each of them, and a press on it does what it did": { ...PC, async walk({ page, open }) {
-    await page.context().route("https://github.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>GitHub</title>" }));
+  "a pointer that rests on the mark of the pull requests sees each of them, and a press on it lists them": { ...PC, async walk({ page, open }) {
     await open("/next/pane/refund");
     const mark = row(page, "workspace", "|checkout").locator("small"), foot = page.locator("main footer"), link = (name: string): Locator => page.getByRole("link", { name, exact: true });
     const running = link("#484 Same key, same answer Checks are running"), merged = link("#479 A retry waits longer each time Merged"), fails = link("#482 A page for refunds Checks fail");
@@ -1268,18 +1440,23 @@ export const MENU_WAYS: Ways = {
     ok(at.x > x + width);
     await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 10 });
     await Bun.sleep(400);
-    const opens = page.waitForEvent("popup");
+    // a press shows one here, and nothing is left over that
     await merged.click();
-    equal((await opens).url(), "https://github.com/me/shop/pull/479");
-    await (await opens).close();
-    await leaves();
-    // the mark itself still goes to its workspace, and nothing is left over that
+    await see(page.getByRole("dialog", { name: "Pull request #479" }));
+    equal(await merged.count(), 0);
+    await out(page);
+    // the mark itself lists those of its workspace, which stays where it was
     await mark.hover();
     await see(merged);
     await mark.click();
+    const all = page.getByRole("dialog", { name: "Pull requests · checkout-api" });
+    await see(all.getByRole("button", { name: /A retry waits longer each time/ }));
+    await until(async () => await merged.count() === 0);
+    ok(page.url().endsWith("/pane/refund"));
+    // from there one is a step to its worktree
+    await all.getByRole("link", { name: "Open worktree" }).first().click();
     await until(() => page.url().includes("/pane/pay"));
-    await Bun.sleep(400);
-    equal(await merged.count(), 0);
+    await gone(all);
     // at the foot it is a button: a press lists them where the card was, also long after that has come, and they stay until the next one
     const several = foot.getByRole("button", { name: "2 pull requests, first: Checks are running" });
     await several.hover();
@@ -1398,16 +1575,90 @@ export const MENU_WAYS: Ways = {
     equal(await page.locator(`button[data-asks][data-menu="workspace:|tools"]`).count(), 0);
   } },
 
-  "a finger on the mark of the pull requests opens the workspace, and finds them in the menu there": { async walk({ page, open }) {
+  "a finger on the mark of a pull request opens it: how it stands, what failed first with the end of its log, and its worktree": { async walk({ page, pc, open }) {
+    pc.pulls.set("pr 482", { title: "A page for <b>refunds</b>", author: "mina", state: "open", draft: false, head_ref: "feat/refund-page", base_ref: "main", checks: [{ name: "unit", workflow: "CI", state: "fail", url: "https://github.com/me/shop/actions/runs/1/job/7", job_id: "7" }, { name: "lint", workflow: "CI", state: "pass", url: null, job_id: null }] });
+    pc.pulls.set("pr/log 7", { job_id: "7", text: "expected 3\n<img src=x onerror=alert(1)>\n1 fail", truncated: true });
     await open("/next/");
     await come(page);
-    const checkout = row(page, "workspace", "|checkout");
-    await tap(checkout.locator("small"));
-    await stands(page, "/next/pane/pay");
-    await Bun.sleep(400);
-    equal(await page.getByRole("link", { name: /^#479/ }).count(), 0);
+    await tap(row(page, "workspace", "|refund").locator("small"));
+    const one = page.getByRole("dialog", { name: "Pull request #482" });
+    // what GitHub has is a text, and no page
+    await see(one.getByText("A page for <b>refunds</b>"));
+    await see(one.getByText("feat/refund-page → main"));
+    await see(one.getByText("by @mina"));
+    await until(async () => await one.getByLabel("End of the log of unit").textContent() === "expected 3\n<img src=x onerror=alert(1)>\n1 fail");
+    deepEqual(await one.getByRole("img").evaluateAll((signs) => signs.map((sign) => sign.getAttribute("aria-label"))), ["Failed", "Passed"]);
+    equal(await one.getByRole("link", { name: "Open on GitHub", exact: true }).getAttribute("href"), "https://github.com/me/shop/pull/482");
+    ok(pc.pullsAsked[0]!.includes("pane_id=refund") && pc.pullsAsked[0]!.includes("pr_repo=me%2Fshop"));
+    // read again is anew, of what the PC kept too, and with the log
+    const logs = (): number => pc.pullsAsked.filter((asked) => asked.startsWith("pr/log")).length, before = logs();
+    pc.pulls.set("pr/log 7", { job_id: "7", text: "expected 4", truncated: false });
+    await tap(one.getByRole("button", { name: "Read again" }));
+    await see(one.getByText("expected 4"));
+    deepEqual([logs(), pc.pullsAsked.filter((asked) => asked.startsWith("pr?") && asked.includes("refresh=1")).length], [before + 1, 1]);
+    // a phone's back closes it, and leaves the list
+    await page.goBack();
+    await gone(one);
+    await see(row(page, "workspace", "|refund"));
+    await tap(row(page, "workspace", "|refund").locator("small"));
+    await tap(one.getByRole("link", { name: "Open worktree" }));
+    await stands(page, "/next/pane/refund");
+    await gone(one);
+    // there it is in the menu of the screen
     await tap(page.locator("main > header").getByRole("button", { name: "More", exact: true }));
-    await see(page.getByRole("dialog", { name: "More" }).getByRole("button", { name: /^#479 A retry waits longer each time/ }));
+    await tap(page.getByRole("dialog", { name: "More" }).getByRole("button", { name: /^#482 A page for refunds/ }));
+    await see(one);
+    await page.goBack();
+    await gone(one);
+    // among several each is one step in, and back leads out of it first
+    await tap(page.getByRole("link", { name: /^Back/ }));
+    await tap(row(page, "workspace", "|checkout").locator("small"));
+    const all = page.getByRole("dialog", { name: "Pull requests · checkout-api" });
+    await tap(all.getByRole("button", { name: /A retry waits longer each time/ }));
+    // the PC of a way has gh signed out for whatever it was not told
+    await see(page.getByRole("alert").filter({ hasText: "gh on this PC is not signed in to GitHub." }));
+    await see(page.getByRole("link", { name: "GitHub in the settings" }));
+    await page.goBack();
+    await see(all);
+    await page.goBack();
+    await gone(all);
+  } },
+
+  "the pull requests of a workspace can still be read once the last pane of its PC has closed": { ...PC, async walk({ page, pc, open }) {
+    pc.pulls.set("pr 484", { title: "Same key, same answer", author: "mina", state: "open", draft: false, head_ref: "same-key", base_ref: "main", checks: [] });
+    await open("/next/");
+    await row(page, "workspace", "|checkout").locator("small").click();
+    const all = page.getByRole("dialog", { name: "Pull requests · checkout-api" });
+    await see(all.getByRole("button", { name: /Same key, same answer/ }));
+    const none = { ...pc.entities.get("pc") as Pc, workspaces: [] };
+    pc.gone(...[...pc.entities.keys()].filter((key) => /^(?:pane|tab|workspace|question):/.test(key)));
+    pc.put(none);
+    await gone(row(page, "workspace", "|checkout"));
+    await all.getByRole("button", { name: /Same key, same answer/ }).click();
+    await see(page.getByText("same-key → main"));
+    equal(await page.getByRole("link", { name: "Open worktree" }).count(), 0);
+    ok(!pc.pullsAsked.at(-1)!.includes("pane_id=") && pc.pullsAsked.at(-1)!.includes("directory="));
+  } },
+
+  "all open pull requests of a PC are found in the menu, by what needs somebody": { ...PC, async walk({ page, pc, open }) {
+    const item = { repo: "me/shop", repo_name: "shop", host: "github", head_ref: "a", base_ref: "main", state: "open", draft: false, author: "mina", checks_state: "none", checks_label: "", review_decision: null, pane_id: null, workspace_id: null, repo_workspace_id: null };
+    const items = [{ ...item, number: 1, title: "Ready one" }, { ...item, number: 2, title: "Draft one", draft: true }, { ...item, number: 3, title: "Failing one", checks_state: "fail", checks_label: "2 failing", pane_id: "refund" }, { ...item, number: 4, title: "Running one", checks_state: "pending", checks_label: "1 running" }, { ...item, number: 5, title: "Merged one", state: "merged" }];
+    pc.pulls.set("prs", { items: items.map((one) => ({ ...one, url: `https://github.com/me/shop/pull/${one.number}` })), repos_checked: 1, cli_warning: null });
+    await open("/next/pane/pay");
+    const all = page.getByRole("dialog", { name: /^Pull requests/ }), opens = async (): Promise<void> => { await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: "Pull requests" }).click(); };
+    await opens();
+    await see(all.getByText("Failing one"));
+    deepEqual(await all.getByRole("region").evaluateAll((parts) => parts.map((part) => `${part.getAttribute("aria-label")}: ${part.querySelectorAll("li").length}`)), ["Needs attention: 1", "Ready: 1", "Checks running: 1", "Draft: 1"]);
+    await see(all.getByText("shop · 2 failing"));
+    await all.getByRole("button", { name: "Read again" }).click();
+    await until(() => pc.pullsAsked.some((asked) => asked === "prs?refresh=1"));
+    await all.getByRole("link", { name: "Open worktree" }).click();
+    await until(() => page.url().includes("/pane/refund"));
+    await gone(all);
+    // nothing to show is said
+    pc.pulls.set("prs", { items: [], repos_checked: 1, cli_warning: null });
+    await opens();
+    await see(all.getByText("No open pull requests in your open repositories."));
   } },
 
   "a device that may only watch has no menu that changes something": { ...PC, async walk({ page, pc, open }) {
@@ -1416,6 +1667,11 @@ export const MENU_WAYS: Ways = {
     await see(page.getByRole("link", { name: /checkout-api/ }));
     await Bun.sleep(4_000);
     equal(await page.locator("[data-menu]:not([data-menu^='pc:'])").count(), 0);
+    // it would be refused what is in a pull request
+    await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
+    await see(page.getByRole("menuitem", { name: "Copy link" }));
+    equal(await page.getByRole("menuitem", { name: "Pull requests" }).count(), 0);
+    await out(page);
     // which PCs this device lists is its own affair
     deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["Hide on this device"]);
     equal(await row(page, "pc", "|").count(), 0);
