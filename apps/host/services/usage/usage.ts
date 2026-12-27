@@ -191,8 +191,8 @@ export class UsageService {
     try { found = await provider.signIns(this.ctx); } catch { return true; }
     const now = found.find((signIn) => `${provider.id}|${signIn.source}` === source);
     if (now && ("locked" in now || holderOf(now) === entry.holder)) return true;
-    // a token that was only renewed
-    if (now?.account && legacyKeyOf(provider.id, now) === entry.legacyKey) return true;
+    // a token that was only renewed: a workspace alone does not say it, as others sign in to the same one
+    if (now?.account && now.account.label === entry.usage?.account && legacyKeyOf(provider.id, now) === entry.legacyKey) return true;
     this.searches.delete(provider.id);
     this.entries.delete(source);
     return false;

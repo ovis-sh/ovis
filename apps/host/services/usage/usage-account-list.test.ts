@@ -458,7 +458,8 @@ it("removes only the account that was confirmed, also where another one signed i
   expect(first).toEqual({ key: expect.stringMatching(/^codex@[0-9a-f]{12}$/), account: "first@example.test" });
   const account = first!.key;
 
-  signIn("second@example.test", "ws-2");
+  // somebody else of the same workspace
+  signIn("second@example.test", "ws-1");
   expect(await remove({ account, shown: "first@example.test" })).toEqual([409, "account_changed"]);
   expect(list.removed()).toEqual([]);
   // and the list says at once who is there
