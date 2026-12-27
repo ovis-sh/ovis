@@ -10,7 +10,7 @@ import { within } from "./outbox.ts";
 import { Mark, matching, settingsLink } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { pcOf } from "./pcs.ts";
-import { pending, saved, set, settings } from "./settings.ts";
+import { pending, set, settings } from "./settings.ts";
 import { BTN, BTN_GHOST, Card, Choice, Fold, Found, INPUT, pcApi, Row, says, Segmented, Sought, SwitchRow, Toggle } from "./settings-parts.tsx";
 import { GroupNames } from "./settings-groups.tsx";
 import { isHeard, sharedValue } from "./settings-sync.ts";
