@@ -1,0 +1,173 @@
+import { deepEqual, equal, ok } from "node:assert/strict";
+import type { Locator, Page } from "playwright-core";
+import { gone, see, until, type Ways } from "./ways.ts";
+
+const DESKTOP = { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
+const card = (page: Page): Locator => page.getByRole("group", { name: "Waiting for your answer" });
+const button = (page: Page, name: string): Locator => card(page).getByRole("button", { name, exact: true });
+/** So long a key has to wait for it. */
+const read = async (): Promise<void> => { await Bun.sleep(1_200); };
+const did = (page: Page): Promise<string[]> => page.evaluate("window.did");
+/** The account's PCs that wait, as `window.waiting` names them: what is answered is in `window.did`, and comes to what `window.says` has. */
+const account = async (page: Page, ...names: string[]): Promise<void> => { await page.addInitScript(`{
+  Object.assign(window, { did: [], says: "done", minutes: 9, waiting: JSON.parse(sessionStorage.getItem("waiting") ?? ${JSON.stringify(JSON.stringify(names))}) });
+  const answer = (name, what) => async () => { window.did.push(what + " " + name); await window.holds; if (window.says === "done") window.waiting = window.waiting.filter((one) => one !== name); return window.says; };
+  globalThis.ovisWay = (near) => ({ ...near, joins: async () => window.waiting.filter((name) => localStorage.getItem("ovis:unconfirmed-pc:" + name) === null).map((name) => ({ id: "ovis:unconfirmed-pc:" + name, name, os: "Linux", country: "KR", city: "Seoul", at: Date.now() - 60000, until: Date.now() + window.minutes * 60000, add: answer(name, "add"), refuse: answer(name, "refuse") })) });
+}`); };
+
+export const ASK_WAYS: Ways = {
+  "a PC that waits to be added says who asks, over the settings too, and is added by a press that was meant for it": { async walk({ page, open }) {
+    await account(page, "attic", "cellar");
+    await open("/next/settings/devices");
+    const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+    await see(settings);
+    for (const words of ["Add this PC to your account?", "It calls itself “attic”.", "Asked from: Linux · Seoul, South Korea", "9 minutes left", "1 more"]) await see(card(page).getByText(words, { exact: true }));
+    await see(card(page).getByText("Add it only if you started this yourself on that PC."));
+    deepEqual(await did(page), []);
+    await read();
+    await button(page, "Add").tap();
+    await see(card(page).getByText("It calls itself “cellar”."));
+    deepEqual(await did(page), ["add attic"]);
+    // nor does a press beside the settings close them
+    ok(await settings.isVisible());
+    await read();
+    await button(page, "No").tap();
+    await gone(card(page));
+    deepEqual(await did(page), ["add attic", "refuse cellar"]);
+  } },
+
+  "a press that came before the card could be read, a double one and a held key let nobody in": { ...DESKTOP, async walk({ page, open }) {
+    await account(page, "attic", "cellar");
+    await open("/next");
+    await see(button(page, "Add"));
+    await button(page, "Add").dispatchEvent("click", { detail: 1 });
+    deepEqual(await did(page), []);
+    await read();
+    await button(page, "Add").dispatchEvent("click", { detail: 2 });
+    await Bun.sleep(100);
+    deepEqual(await did(page), []);
+    await read();
+    await button(page, "Add").click();
+    // the next one stands where that stood
+    await see(card(page).getByText("It calls itself “cellar”."));
+    await button(page, "Add").focus();
+    await page.keyboard.down("Enter");
+    for (let i = 0; i < 20; i++) { await page.keyboard.down("Enter"); await Bun.sleep(80); }
+    await page.keyboard.up("Enter");
+    deepEqual(await did(page), ["add attic"]);
+    await read();
+    await page.keyboard.press("Enter");
+    await gone(card(page));
+    deepEqual(await did(page), ["add attic", "add cellar"]);
+  } },
+
+  "while an answer is on its way another press does nothing": { ...DESKTOP, async walk({ page, open }) {
+    await account(page, "attic");
+    await open("/next");
+    await see(card(page));
+    await page.evaluate("window.holds = new Promise((done) => { window.go = done; }); 0");
+    await read();
+    await button(page, "Add").click();
+    await see(button(page, "One moment…"));
+    for (const name of ["One moment…", "No", "Close"]) ok(await button(page, name).isDisabled());
+    await page.evaluate("window.go()");
+    await gone(card(page));
+    deepEqual(await did(page), ["add attic"]);
+  } },
+
+  "the card takes the keyboard from nobody who writes, and never puts it on the yes": { ...DESKTOP, async walk({ page, open }) {
+    await account(page, "attic");
+    await open();
+    const line = page.locator(".composer textarea");
+    await line.click();
+    await see(card(page));
+    ok(await line.evaluate((field) => field === document.activeElement));
+    await page.keyboard.type("go on");
+    equal(await line.inputValue(), "go on");
+    await page.goto(new URL("/next/settings/devices", page.url()).href);
+    await see(card(page));
+    ok(await card(page).evaluate((all) => document.activeElement?.tagName !== "BUTTON" || !all.contains(document.activeElement)));
+    deepEqual(await did(page), []);
+  } },
+
+  "a request whose time runs out can only be refused, and one that was replaced goes without an answer": { ...DESKTOP, async walk({ page, open }) {
+    await account(page, "attic");
+    await open("/next");
+    await see(card(page));
+    await page.evaluate("window.says = 'expired'");
+    await read();
+    await button(page, "Add").click();
+    await see(card(page).getByText("Its time ran out. To add this PC, start again there."));
+    equal(await button(page, "Add").count(), 0);
+    await page.evaluate("window.says = 'changed'; window.waiting = []");
+    await read();
+    await button(page, "No").click();
+    await gone(card(page));
+  } },
+
+  "why a PC was not added stands on its card, which waits for another press": { ...DESKTOP, async walk({ page, open }) {
+    await account(page, "attic");
+    await open("/next");
+    await see(card(page));
+    for (const [says, words] of [["old_sign_in", "Your sign-in is more than ten minutes old."], ["too_many", "This account has added as many PCs as it can today."], ["failed", "That did not work. Try again."]] as const) {
+      await page.evaluate((says) => { Object.assign(window, { says }); }, says);
+      await read();
+      await button(page, "Add").click();
+      await see(card(page).getByRole("alert").getByText(words));
+      equal(await card(page).getByRole("link", { name: "Sign in again" }).count(), says === "old_sign_in" ? 1 : 0);
+    }
+    deepEqual(await did(page), ["add attic", "add attic", "add attic"]);
+  } },
+
+  "a card that was closed stays closed on this device, and answers nothing": { async walk({ page, open }) {
+    await account(page, "attic");
+    await open("/next");
+    await see(card(page));
+    await read();
+    await button(page, "Close").tap();
+    await gone(card(page));
+    await page.reload();
+    await Bun.sleep(2_600);
+    equal(await card(page).count(), 0);
+    deepEqual(await did(page), []);
+  } },
+
+  "a removed device that asks to come back over Tailscale is let in or kept out on the PC itself": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.dev.returning = { id: "nABC123CNTRL", hostname: "old-pixel", login: "me@example.com", asked_at: new Date().toISOString() };
+    await open("/next");
+    for (const words of ["Let this device in again?", "“old-pixel” was removed on this PC and asks to come back over Tailscale.", "Tailscale login: me@example.com", "Tailscale device: nABC123CNTRL"]) await see(card(page).getByText(words, { exact: true }));
+    await read();
+    await button(page, "Allow").click();
+    await gone(card(page));
+    deepEqual(pc.dev.returningAnswers, ["allow nABC123CNTRL"]);
+    // another one took its place before the answer came: that one is asked about, and nobody was let in
+    pc.dev.returning = { id: "nDEF456CNTRL", hostname: "old-ipad", login: null, asked_at: new Date().toISOString() };
+    await page.reload();
+    await see(card(page).getByText("old-ipad"));
+    pc.dev.returning = { id: "nGHI789CNTRL", hostname: "somebody", login: null, asked_at: new Date().toISOString() };
+    await read();
+    await button(page, "Allow").click();
+    await see(card(page).getByText("somebody"));
+    await read();
+    await button(page, "No").click();
+    await until(() => pc.dev.returningAnswers.length === 2);
+    deepEqual(pc.dev.returningAnswers, ["allow nABC123CNTRL", "decline nGHI789CNTRL"]);
+  } },
+
+  "a device that may only watch, and a page that is not the PC's own window, are asked nothing": { ...DESKTOP, async walk({ page, pc, open }) {
+    await account(page, "attic");
+    pc.watch = true;
+    pc.dev.returning = { id: "nABC123CNTRL", hostname: "old-pixel", login: null, asked_at: new Date().toISOString() };
+    await open("/next");
+    await see(page.locator(".list"));
+    await Bun.sleep(2_600);
+    equal(await card(page).count(), 0);
+    pc.watch = false;
+    pc.dev.ownWindow = false;
+    await page.evaluate("sessionStorage.setItem('waiting', '[]')");
+    await page.reload();
+    await see(page.locator(".list"));
+    await Bun.sleep(1_000);
+    equal(await card(page).count(), 0);
+  } },
+};

@@ -9,6 +9,14 @@ import { OUT, remember } from "./remember.ts";
  */
 export interface Reached { readonly address: string; readonly id: string | null; readonly name: string; readonly server?: string; readonly cause?: "pc" | "relay" | "places" | "other" | undefined; readonly again?: (() => void) | undefined; /** What it sends goes through a relay just now, which is slower. */ readonly relayed?: true }
 
+/** What came of an answer. `changed`: what it was given to waits no longer as it was shown, and nothing was done. `old_sign_in`, `other_sign_in`: whoever is signed in has to sign in anew, or on this device itself. */
+export type Answered = "done" | "changed" | "expired" | "old_sign_in" | "other_sign_in" | "too_many" | "two_step" | "failed";
+/**
+ * A PC that waits to be added to the account, which was signed in with a code that anybody may have typed. `id` is the name under which this device keeps that it was put away.
+ * `name` is only what it calls itself; the rest is what the account's service saw of it, where that is known. `until` then it can be added. An answer is for this one request alone.
+ */
+export interface Joining { readonly id: string; readonly name: string; readonly os: string | null; readonly country: string | null; readonly city: string | null; readonly at: number; readonly until: number; readonly add: () => Promise<Answered>; readonly refuse: () => Promise<Answered> }
+
 /**
  * The way from this client to its PCs, and the only one: whatever asks a PC for something goes through here. On a page
  * that a PC has served it is the browser's own. The phone apps and app.ovis.sh carry this client themselves and reach a
@@ -46,8 +54,8 @@ export interface Way {
   troubled?: () => Promise<"unmade" | "refused" | null | undefined>;
   /** Leads to the PCs that the app keeps, of which this page shows only its own and those it reaches: there somebody opens another one. */
   choosePc?: () => void;
-  /** The PCs that wait to be added to the account somebody is signed in to here, or were with a code that anybody may have typed: each by the name under which this device keeps that its notice was put away. Without it nobody asks. */
-  joins?: () => Promise<readonly { readonly id: string; readonly name: string }[]>;
+  /** The PCs that wait to be added to the account somebody is signed in to here. Without it nobody asks. */
+  joins?: () => Promise<readonly Joining[]>;
   /** The sign-in to an account that is over here though nobody signed out, or because the account `removed` this device: by the name under which this device keeps that its notice was put away. */
   ended?: () => Promise<{ readonly id: string; readonly removed: boolean } | null>;
   /** Shows a file in a tab of its own. Without it that is not offered. */

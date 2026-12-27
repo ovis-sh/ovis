@@ -79,7 +79,7 @@ const stay = async (): Promise<void> => {
 };
 const lookAfter = async (): Promise<void> => { if (settled && !document.hidden && (!stayed || await (await import("./alerts.ts")).isAmiss())) await stay(); };
 const warn = (error: unknown): void => { console.warn("Ovis: this device's alerts were not looked after", error); };
-void pcs.then(async () => { (await import("./alerts.ts")).answerRings((serverId) => { location.assign(todays(serverId, "", undefined, undefined, "today")); }); }).catch(warn);
+void pcs.then(async () => { (await import("./alerts.ts")).answerRings((serverId) => { location.assign(`${nextHome(serverId)}/`); }); }).catch(warn);
 // after what somebody came to see
 setTimeout(() => { settled = true; tidy().catch(warn); lookAfter().catch(warn); }, 5_000);
 setInterval(() => { if (!stayed) lookAfter().catch(warn); }, 30_000);
