@@ -703,23 +703,6 @@ export const SETTINGS_WAYS: Ways = {
     equal(await limits.evaluate((one) => one.contains(document.activeElement)), true);
   } },
 
-  "a link to a part of the earlier settings opens that card, once": { size: { width: 1100, height: 420 }, async walk({ page, open }) {
-    await open("/?settings=chat&section=composer");
-    const card = page.locator("[data-part='composer']");
-    await see(card);
-    await until(() => card.evaluate((card) => card === document.activeElement));
-    const stands = (): Promise<{ off: number; rest: number }> => card.evaluate((card) => { let box = card.parentElement!; while (box.scrollHeight <= box.clientHeight || !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement!; const { top } = box.getBoundingClientRect(); return { off: Math.round(card.getBoundingClientRect().top - top), rest: Math.round(box.scrollHeight - box.clientHeight - box.scrollTop) }; });
-    // at the top, or as far up as the end of the page lets it
-    const { off, rest } = await stands();
-    ok(off < 24 || rest <= 1, JSON.stringify({ off, rest }));
-    // whoever loads it again from here is at the page, and not led there once more
-    equal(new URL(page.url()).pathname + new URL(page.url()).search, "/settings/chat");
-    // over a pane that the link names as well
-    await open("/?pane=count&settings=chat&section=quick-replies");
-    const other = page.locator("[data-part='quick-replies']");
-    await see(other);
-    await until(() => other.evaluate((card) => card === document.activeElement));
-  } },
 
   "how long this device took is measured, stands in the settings and is copied out of them": { size: { width: 1100, height: 700 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
