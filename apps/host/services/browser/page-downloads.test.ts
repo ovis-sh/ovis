@@ -1,5 +1,6 @@
-import { afterEach, expect, it, jest } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { afterEach, expect, it, jest, spyOn } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import * as disk from "node:fs/promises";
 import { join } from "node:path";
 import { withEnv, withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { Downloads, downloadsFolder, written } from "./page-downloads.ts";
@@ -59,6 +60,30 @@ it("puts a file into the folder under its own name, or beside one that has that,
   expect(notes.filter(({ kind }) => kind === "saved")).toEqual(names.map((name) => ({ kind: "saved", name, folder })));
   expect([there(), kept()]).toEqual([[...names, "report.zip"].sort(), 0]);
   expect(["report.zip", "report (2).zip"].map((name) => readFileSync(join(folder, name), "utf8"))).toEqual(["of before", "b"]);
+}));
+
+it("has a file there whole under its name at once, so that nothing which somebody else puts there meanwhile is written over", () => withTempDir("ovis-down-", async (folder) => {
+  const { begins, done, there, kept } = pc(folder), path = join(folder, "report.zip");
+  begins("a", "report.zip");
+  done("a");
+  /** another program, which takes a file without anything in it for none */
+  let theirs = false;
+  while (kept() > 0) {
+    if (existsSync(path) && statSync(path).size === 0) { writeFileSync(path, "theirs"); theirs = true; }
+    await new Promise((turn) => setImmediate(turn));
+  }
+  expect([theirs, there(), readFileSync(path, "utf8")]).toEqual([false, ["report.zip"], "a"]);
+}));
+
+it("puts it there also on a disk without hard links, and beside what has its name", () => withTempDir("ovis-down-", async (folder) => {
+  using none = spyOn(disk, "link").mockImplementation(async () => { throw Object.assign(new Error("EPERM: operation not permitted, link"), { code: "EPERM" }); });
+  writeFileSync(join(folder, "report.zip"), "of before");
+  const { begins, done, notes, there, kept } = pc(folder);
+  begins("a", "report.zip");
+  done("a");
+  await until(() => kept() === 0);
+  expect(none).toHaveBeenCalled();
+  expect([notes.at(-1), there(), readFileSync(join(folder, "report.zip"), "utf8"), readFileSync(join(folder, "report (1).zip"), "utf8")]).toEqual([{ kind: "saved", name: "report (1).zip", folder }, ["report (1).zip", "report.zip"], "of before", "a"]);
 }));
 
 it("stops one that is too large, by what its server says of it or once so much has come, and leaves nothing of it", () => withTempDir("ovis-down-", async (folder) => {

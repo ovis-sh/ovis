@@ -974,13 +974,20 @@ it.skipIf(process.platform === "win32")("has what a page saves in the folder of 
   await until(() => says() === "saved a.zip");
   await page.evaluate("window");
   await until(() => page.front() !== page);
+  expect(page.isSaving()).toBe(false);
+  await page.front().evaluate("saves here c.zip");
   await page.front().evaluate("saves here b.zip");
   expect(says()).toBe("saving b.zip");
   await page.evaluate("saved b.zip");
   await until(() => says() === "saved b.zip");
-  expect([told.splice(0), readdirSync(saves).sort()]).toEqual([["saving a.zip", "saved a.zip", "saving b.zip", "saved b.zip"], ["a.zip", "b.zip"]]);
+  // the last that is told of is there, and another one still on its way
+  expect(page.isSaving()).toBe(true);
+  await page.evaluate("saved c.zip");
+  await until(() => says() === "saved c.zip");
+  expect(page.isSaving()).toBe(false);
+  expect([told.splice(0), readdirSync(saves).sort()]).toEqual([["saving a.zip", "saved a.zip", "saving c.zip", "saving b.zip", "saved b.zip", "saved c.zip"], ["a.zip", "b.zip", "c.zip"]]);
   const { id } = page.note()!;
-  expect(page.note()).toEqual({ id, kind: "saved", name: "b.zip", folder: saves });
+  expect(page.note()).toEqual({ id, kind: "saved", name: "c.zip", folder: saves });
   page.reads("another");
   // whoever goes on at once may not have read it yet
   page.reads();
@@ -1329,6 +1336,34 @@ it.skipIf(process.platform === "win32")("tells of the file that a field asks for
   expect(page.file()).toBeUndefined();
   await page.evaluate("asks here null");
   expect(await now()).toBeUndefined();
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("goes on asking for a file though a window comes in front or a dialog opens, and gives it to the window that asked, once there is no dialog", () => withFakeBrowser("", async ({ browser, asked, heard, gone }) => {
+  let told = 0;
+  const page = await browser.openPage({ ...EVENTS, onChange: () => { told += 1; } }), wants = { takes: "", many: false, folder: false }, had = () => ["session-1", "session-2", "session-3"].flatMap((on) => asked("DOM.setFileInputFiles", on).map(({ params }) => [on, params["files"]]));
+  const opens = async (): Promise<PageWindow> => { const before = page.front(); await page.evaluate("window"); await until(() => page.front() !== before); return page.front(); };
+  const asks = async (window: PageWindow, from: string): Promise<void> => { await window.evaluate(`asks here ${JSON.stringify({ ...wants, from })}`); await window.look(); };
+  const first = await opens();
+  await asks(first, "first.example");
+  const file = page.file()!, front = await opens();
+  // of several it is the first one still, whichever stands in front
+  await asks(page, "page.example");
+  expect([file.from, page.file()]).toEqual(["first.example", file]);
+  void came(front.evaluate("dialog alert Welcome"));
+  await until(() => page.dialog() !== undefined);
+  let over = false;
+  const given = page.gives(file.id, ["/a/cv.pdf"], () => undefined).finally(() => { over = true; });
+  await until(() => heard().includes("held DOM.setFileInputFiles"));
+  expect([over, page.file()?.from, had()]).toEqual([false, "page.example", []]);
+  await page.answer(page.dialog()!.id, true);
+  expect([await given, had(), page.file()?.from]).toEqual([true, [["session-2", ["/a/cv.pdf"]]], "page.example"]);
+  // of one that is behind it is told as well that it asks no more
+  const before = told;
+  await page.go({ url: "https://example.com/next" });
+  await until(() => told > before);
+  expect(page.file()).toBeUndefined();
   page.close();
   await gone();
 }));

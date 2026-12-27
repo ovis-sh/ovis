@@ -21,14 +21,18 @@ interface Wanted extends Of {
   /** Its terminal is closed: nobody says then what lies in the folder of that. */
   isLeft: boolean;
   takes: Takes;
+  /** The keyboard is the page's again. */
+  back: () => void;
   lost: boolean;
+  /** A dialog is open. What they have chosen goes on its way all the same. */
+  hidden: boolean;
 }
 
 /**
  * A field of the page asks for a file. Its own browser would have one picked on the screen of its PC, where nobody may sit: so it is
  * picked here, among those of this device or of that PC.
  */
-export function PageFile({ file: { from, takes: kinds, many, folder }, pc, pane, gives, failed, isLeft, takes, lost }: Wanted) {
+export function PageFile({ file: { from, takes: kinds, many, folder }, pc, pane, gives, failed, isLeft, takes, back, lost, hidden }: Wanted) {
   const [part, setPart] = useState<number | null>(null), [why, setWhy] = useState(""), picker = useRef<HTMLInputElement>(null), cancel = useRef<HTMLButtonElement>(null), /** The upload that somebody waits for. */ turn = useRef({});
   useEffect(() => () => { turn.current = {}; }, []);
   useEffect(() => { if (failed) setPart(null); }, [failed]);
@@ -47,7 +51,7 @@ export function PageFile({ file: { from, takes: kinds, many, folder }, pc, pane,
     setWhy(t.notUploaded);
   }
   const none = (): void => { turn.current = {}; setPart(null); gives([]); };
-  return <Asks role="dialog" site={from || t.thisPage} no={none} takes={takes}>
+  return <Asks role="dialog" site={from || t.thisPage} no={none} takes={takes} back={back} hidden={hidden}>
     <p className="font-semibold text-strong">{folder ? t.chooseFolder : many ? t.chooseFiles : t.chooseFile}</p>
     {folder ? <p>{t.noFolder}</p> : part !== null ? <p role="status">{t.uploading} {Math.floor(part * 100)} %</p> : <>
       <button data-first type="button" disabled={lost} className={FIRST} onClick={() => picker.current!.click()}>{t.fromDevice}</button>
@@ -55,7 +59,7 @@ export function PageFile({ file: { from, takes: kinds, many, folder }, pc, pane,
       {!isLeft && <OfPc pc={pc} pane={pane} gives={(path) => { if (!lost) gives([path]); }} />}
     </>}
     {why && <p role="alert" className="text-blocked">{why}</p>}
-    <button ref={cancel} data-first={folder ? "" : undefined} type="button" disabled={lost} className={`${PLAIN} self-end`} onClick={none}>{t.cancel}</button>
+    <button ref={cancel} data-first={folder || part !== null ? "" : undefined} type="button" disabled={lost} className={`${PLAIN} self-end`} onClick={none}>{t.cancel}</button>
   </Asks>;
 }
 

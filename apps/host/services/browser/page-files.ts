@@ -26,6 +26,8 @@ interface Asking {
   readonly said: ReturnType<typeof Promise.withResolvers<void>>;
   file?: PageFile;
   objectId?: string;
+  /** once files are on their way to it: it asks no more then, unless Chrome refuses these */
+  answered?: boolean;
 }
 
 /** Files that were given, and to which document. */
@@ -41,14 +43,14 @@ export class PageFiles {
     private readonly chrome: Chrome,
     /** its own frame */
     private readonly page: string,
-    /** has a field take files: over once it has, and also where what the page does with them at once leads elsewhere or opens a dialog */
+    /** has a field take files: over once it has, and also as another page comes or a dialog opens, until which is closed Chrome says nothing. The field has them by then at the latest */
     private readonly takes: (params: Record<string, unknown>, sessionId: string) => Promise<void>,
     /** told as one asks, or does no more */
     private readonly changed: () => void,
   ) {}
 
   /** What is asked for now. It is known a moment after Chrome has told of it: `known` is over then. */
-  asked(): PageFile | undefined { return this.asking?.file; }
+  asked(): PageFile | undefined { return this.asking?.answered ? undefined : this.asking?.file; }
   known(): Promise<void> | undefined { return this.asking?.said.promise; }
 
   /** Hears of the fields in what a session is on, until all that this returns are called: Chrome tells it to each session apart. */
@@ -86,14 +88,14 @@ export class PageFiles {
     const { asking } = this;
     this.asking = undefined;
     asking?.said.resolve();
-    if (asking?.file) this.changed();
+    if (asking?.file && !asking.answered) this.changed();
   }
 
   /** The field gets none. */
   private cancel(): void {
     const { asking } = this;
     this.drops();
-    if (asking?.objectId) void this.chrome.call("Runtime.callFunctionOn", { objectId: asking.objectId, functionDeclaration: noFileScript }, asking.sessionId).catch(() => undefined);
+    if (asking?.objectId && !asking.answered) void this.chrome.call("Runtime.callFunctionOn", { objectId: asking.objectId, functionDeclaration: noFileScript }, asking.sessionId).catch(() => undefined);
   }
 
   /** Input goes to the page. Whether that begins something there. */
@@ -104,20 +106,24 @@ export class PageFiles {
   }
 
   /**
-   * Gives those files to the field that asked with that `id`, or none, in the `document` that is there now, and says whether it has
+   * Gives those files to the field that asks with that `id`, or none, in the `document` that is there now, and says whether it has
    * them. The page reads them from the disk whenever it wants to: `gone` is told once it has no more use for them.
    */
   async gives(id: string, files: readonly string[], document: string, gone: () => void): Promise<boolean> {
-    const { asking } = this, given: Given = { document, gone };
-    if (asking?.file?.id !== id || (files.length > 1 && !asking.file.many)) return false;
+    const { asking } = this, file = this.asked(), given: Given = { document, gone };
+    if (!asking || file?.id !== id || (files.length > 1 && !file.many)) return false;
     if (files.length === 0) {
       this.cancel();
       return true;
     }
+    asking.answered = true;
+    this.changed();
     // before it has them: it may be gone with them by the time that Chrome says so
     this.given.add(given);
     try { await this.takes({ files, backendNodeId: asking.backendNodeId }, asking.sessionId); } catch {
+      asking.answered = false;
       this.given.delete(given);
+      if (this.asking === asking) this.changed();
       return false;
     }
     if (this.asking === asking) this.drops();

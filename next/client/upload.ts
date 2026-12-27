@@ -43,13 +43,13 @@ export async function uploadTo(at: string, files: readonly Attached[], id: strin
 /** So long after the last of it that arrived an upload is given up, and so long after a miss it is tried again. */
 const GIVEN_UP_MS = 60_000, AGAIN_MS = 1_500;
 
-/** The same for somebody who looks on, and whether the PC has them all then: a cut costs only what was on its way. */
+/** The same for somebody who looks on, and whether the PC has them all then: a cut costs only what was on its way. `far` hears nothing any more once nobody wants it. */
 export async function carry(at: string, files: readonly Attached[], wanted: () => boolean, far: (part: number) => void, as?: (file: File) => File): Promise<boolean> {
   const id = uuid();
   let done: boolean | null = null, most = 0;
   for (let last = Date.now(); done === null && wanted() && Date.now() - last < GIVEN_UP_MS;) {
     done = await uploadTo(at, files, id, wanted, (part) => {
-      if (part <= most) return;
+      if (part <= most || !wanted()) return;
       most = part;
       last = Date.now();
       far(part);

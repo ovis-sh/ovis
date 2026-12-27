@@ -34,7 +34,7 @@ export function fakePage(url: string, sent: (line: string) => void, given: Parti
     input: async (calls) => { for (const line of inputLines(calls)) sent(line); },
     go: async (to) => sent(typeof to === "string" ? to : `go ${to.url}`), navigate: async (to) => sent(`navigate ${to}`), look: async () => undefined,
     evaluate: async () => ({ url, title: "App", text: "", cut: false, elements: [] }), screenshot: async () => ({ data: "", ...size() }), opened: async () => null, file: () => undefined, gives: async () => false, close: () => sent("closed"),
-    windows: () => [], front: () => page, dialog: () => undefined, answer: async () => false, note: () => undefined, reads: () => undefined, waitsFor: () => false,
+    windows: () => [], front: () => page, dialog: () => undefined, answer: async () => false, isSaving: () => false, note: () => undefined, reads: () => undefined, waitsFor: () => false,
     ...given,
   };
   return page;

@@ -178,11 +178,15 @@ it("does what a person says there, and tells the one who asked why it could not"
 });
 
 it("gives the page all of the files that somebody picked for it, or none, and says so to them alone", async () => {
-  const { browsers, files } = host(), one = open(browsers, "a"), other = open(browsers, "b"), gives = async (...paths: string[]): Promise<void> => { one.says({ type: "files", file: "3", files: paths }); await answered(); };
+  const { browsers, files } = host(), one = open(browsers, "a"), other = open(browsers, "b"), gives = async (...paths: string[]): Promise<void> => { one.says({ type: "files", file, files: paths }); await answered(); };
+  let file = "2";
+  // pressed twice, before it has them or after: it is given them once, and nobody is told that it did not take them
+  await Promise.all([gives("a.pdf", "/b.pdf"), gives("a.pdf", "/b.pdf")]);
   await gives("a.pdf", "/b.pdf");
-  expect([files.given.splice(0), files.gone, one.words.length]).toEqual([[["p", "3", ["p:a.pdf", "p:/b.pdf"]]], [], 1]);
+  expect([files.given.splice(0), files.gone, one.words.length]).toEqual([[["p", "2", ["p:a.pdf", "p:/b.pdf"]]], [], 1]);
   files.over();
   expect(files.gone.splice(0)).toEqual(["a.pdf", "/b.pdf"]);
+  file = "3";
   // one of them cannot be had, and then the page does not take them
   await gives("a.pdf", "secret", "c.pdf");
   expect([files.given, files.gone.splice(0)]).toEqual([[], ["a.pdf"]]);

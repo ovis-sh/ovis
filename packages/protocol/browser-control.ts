@@ -149,7 +149,7 @@ export interface BrowserControl {
   window?: boolean;
   /** the dialog that is open; absent where none is, and to an agent while a person holds the page */
   dialog?: PageDialog;
-  /** the file that is asked for in what stands in front; absent as a dialog is */
+  /** the file that a field asks for, the first of several; absent as a dialog is */
   file?: PageFile;
   holder: ControlHolder;
   /**

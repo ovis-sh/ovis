@@ -224,16 +224,15 @@ it("tells what the page did also while its agent has it, until a person has read
 
 it("tells only a person who has the page of the file that a field there asks for, and gives it none of anybody else", () => withTempDir("ovis-pages-", async (dir) => {
   const file = { id: "3", from: "jobs.example", takes: ".pdf", many: true as const }, given: unknown[][] = [], gone = (): void => {};
-  const page = (name: string, front?: () => PageWindow): ControlledPage => fakePage(SITE, () => undefined, { targetId: name, file: () => name === "window" ? file : undefined, gives: async (...what) => { given.push([name, ...what]); return what[0] === file.id; }, ...front && { front } });
-  // it is one of the window that stands in front
-  const window = page("window"), { controls, panels, pages } = await pcOf(dir, async () => page("page", () => window));
+  // whichever window of it asks, another one may stand in front
+  const window = fakePage(SITE, () => undefined, { targetId: "window" }), { controls, panels, pages } = await pcOf(dir, async () => fakePage(SITE, () => undefined, { front: () => window, file: () => file, gives: async (...what) => { given.push(what); return what[0] === file.id; } }));
   const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: SITE }), gives = (asked: string, pane = "w1:p1") => pages.gives(pane, asked, ["/a.pdf"], gone);
   await controls.start(id, "w1:p1");
   expect([pages.of("w1:p1")!.page.file, await gives("3"), given]).toEqual([undefined, false, []]);
   await pages.does("w1:p1", { type: "take" });
   expect(pages.of("w1:p1")!.page.file).toEqual(file);
   expect([await gives("2"), await gives("3"), await gives("3", "w1:p2")]).toEqual([false, true, false]);
-  expect(given).toEqual([["window", "2", ["/a.pdf"], gone], ["window", "3", ["/a.pdf"], gone]]);
+  expect(given).toEqual([["2", ["/a.pdf"], gone], ["3", ["/a.pdf"], gone]]);
 }));
 
 it("tells whoever has the page what a press or a key there has open, until they do something else, and gives the field what they choose", () => withTempDir("ovis-pages-", async (dir) => {

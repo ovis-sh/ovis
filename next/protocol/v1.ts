@@ -487,9 +487,10 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           several can be chosen, so whoever has the page is to see it over them: at `x` and `y`, `width` by `height`, all as
  *           parts of the picture from its left and its top. `value` is what the field has now, and in a list the place of
  *           that option from 0 on, or "". It goes with whatever else somebody does in the page
- *           `file`: what a field asks for in a page that a person has, on the site it is `from`: of the kinds that it
- *           `takes`, as `accept` names them for an `input`, or of any; as `many` as there are, or one; or a whole
- *           `folder`. It goes with whatever else they do there, and the field gets none then
+ *           `file`: what a field asks for in a page that a person has, or in a window of it, whichever stands in front, on the
+ *           site it is `from`: of the kinds that it `takes`, as `accept` names them for an `input`, or of any; as `many` as
+ *           there are, or one; or a whole `folder`. It goes with whatever else they do where that field is, which gets none
+ *           then, and stays while a window comes in front of it or a dialog opens. Of several it is the first
  *           `note`: what it did last that no picture shows. It is `saving` the file of that `name`; has `saved` it in that `folder` of
  *           the PC, under a name beside its own where there was one; or has not: it was `unsaved`, or too `large`, or too `many`
  *           were begun at once. Or it was refused another of its `windows`. `most`: so many bytes, files or windows it may.

@@ -102,10 +102,6 @@ export interface PageWindow {
   screenshot(): Promise<{ readonly data: string; readonly width: number; readonly height: number }>;
   /** the field there whose list or picker has just opened, which no picture shows and which is closed again: whoever opened it chooses elsewhere */
   opened(): Promise<OpenField | null>;
-  /** the file that a field there asks for. Other input than to give it leaves the field without one */
-  file(): PageFile | undefined;
-  /** gives it these files of this PC, or none, and says whether it asked for them still and has them. `gone` is told once the page has no more use for them */
-  gives(file: string, paths: readonly string[], gone: () => void): Promise<boolean>;
   close(): void;
 }
 
@@ -119,6 +115,16 @@ export interface ControlledPage extends PageWindow {
   dialog(): PageDialog | undefined;
   /** Answers it, and says whether it was open still. It fails where Chrome says nothing for CALL_WAIT_MS: it may take the answer yet, and no other is given. */
   answer(dialog: string, accept: boolean, text?: string): Promise<boolean>;
+  /** the file that a field in one of them asks for, the first of several. Other input to that one than to give it leaves the field without */
+  file(): PageFile | undefined;
+  /**
+   * Gives the field that asked for it these files of this PC, or none, whatever stands in front by now, and says whether it asked for
+   * them still and has them. Over once it has, however long that takes: while a dialog is open Chrome gives it none. `gone` is told once
+   * the page has no more use for them.
+   */
+  gives(file: string, paths: readonly string[], gone: () => void): Promise<boolean>;
+  /** whether a file that one of them saves is on its way */
+  isSaving(): boolean;
   /** the last thing that one of them did and no picture shows, until somebody has read it */
   note(): PageNote | undefined;
   /** Somebody has read that `note`. Without its name: a person goes on there, who has read what has stood for a while. */
@@ -468,8 +474,8 @@ async function startBrowser(profile: string, saves: string, holds: () => () => v
 /** What the windows of a page have in common: the screen that they are on, how sharp it is now, whether it can be sharper than one dot to a pixel (from Chrome 147 on), and their dialogs. */
 interface Common { readonly screen: string | undefined; ratio: number; sharp: boolean; readonly dialogs: Dialogs }
 
-/** A window as its page has it. */
-interface Driven extends PageWindow {
+/** A window as its page has it, and what a field in it asks for. */
+interface Driven extends PageWindow, Pick<ControlledPage, "file" | "gives"> {
   /** has it run, once all is over that it waits for; over once it does */
   runs(): Promise<void>;
   view(view: PageView): Promise<void>;
@@ -500,7 +506,7 @@ export class IsFile extends Error {}
 /** Lets a page that came run, in front and in the size `first`, and does there what is asked. It tells what it looks like and where it is for as long as it stands in front. */
 function drive(pipe: Pipe, came: Came, common: Common, first: PageView, mac: boolean, { onFrame, onChange, onAsk, onDownload, onAct, onClose }: Hears): Driven {
   const { targetId, sessionId, apart } = came, { dialogs } = common;
-  const files = new PageFiles(pipe, targetId, (params, on) => does("DOM.setFileInputFiles", params, CALL_WAIT_MS, on), () => changed());
+  const files = new PageFiles(pipe, targetId, (params, on) => does("DOM.setFileInputFiles", params, Infinity, on), () => onChange?.());
   const frames = new Frames(pipe, targetId, sessionId, (on) => [...files.hears(on), pipe.on("Page.downloadWillBegin", onDownload, on)]);
   const offs: (() => void)[] = [() => frames.ends(), () => files.ends()];
   const gone = new AbortController();
@@ -907,7 +913,7 @@ function drive(pipe: Pipe, came: Came, common: Common, first: PageView, mac: boo
     screenshot: () => seen({ format: "png" }),
     opened: () => said(() => openField(frames, view)),
     file: () => files.asked(),
-    gives: async (id, paths, gone) => !dialogs.first() && files.gives(id, paths, document, gone),
+    gives: (id, paths, gone) => files.gives(id, paths, document, gone),
     close: onClose,
   };
 }
@@ -1018,6 +1024,10 @@ async function openTab(running: Running, { onFrame, onChange, onWindow, onExit }
       front: () => shown === main ? page : shown,
       dialog: () => dialogs.first(),
       answer: (...given) => inTime(dialogs.answer(...given), CALL_WAIT_MS),
+      // each has the next number for its name
+      file: () => [...pages.values()].flatMap((one) => one.file() ?? []).sort((one, other) => Number(one.id) - Number(other.id))[0],
+      gives: async (file, ...what) => await [...pages.values()].find((one) => one.file()?.id === file)?.gives(file, ...what) ?? false,
+      isSaving: () => running.downloads.saves(tab),
       note: () => notes.last(),
       reads: (note) => notes.reads(note),
       view(given) {

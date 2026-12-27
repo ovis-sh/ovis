@@ -318,7 +318,7 @@ export class BrowserControls {
   /** Whether the page is in use by now: a person has it, a window shows it, its agent's turn goes on, or a file is on its way. A roster that is not read says nothing of the agent. */
   private used(control: Control): boolean {
     const pane = this.local()?.state === "connected" ? this.paneOf(control) : undefined;
-    return !pane || hasOngoingWork(paneStatus(pane)) || control.window !== null || this.heldByPerson(control.panelId) || control.page?.note()?.kind === "saving";
+    return !pane || hasOngoingWork(paneStatus(pane)) || control.window !== null || this.heldByPerson(control.panelId) || control.page?.isSaving() === true;
   }
 
   private look(): void {
@@ -471,7 +471,7 @@ export class BrowserControls {
   /** The control as a window is shown it, or as its `agent` is told it: not where the page is, while a person holds it. */
   private shown(control: Control, agent = false): BrowserControl {
     this.lapse(control);
-    const hidden = agent && control.holder === "person", front = hidden ? undefined : control.page?.front(), dialog = hidden ? undefined : control.page?.dialog(), file = front?.file();
+    const hidden = agent && control.holder === "person", front = hidden ? undefined : control.page?.front(), dialog = hidden ? undefined : control.page?.dialog(), file = hidden ? undefined : control.page?.file();
     return {
       panel_id: control.panelId, machine_id: LOCAL_MACHINE, runs_in: "pc", profile: control.fresh ? "fresh" : "agent", agent: control.agent,
       target_id: (front ?? control.page)?.targetId ?? "", ...(hidden ? {} : { window: windowOf(control.page) !== undefined }), ...(dialog && { dialog }), ...(file && { file }), holder: control.holder,
@@ -603,7 +603,7 @@ export class BrowserControls {
       return sent;
     };
     const done = (): ActionResult => {
-      const front = whole.front(), dialog = whole.dialog(), file = front.file();
+      const front = whole.front(), dialog = whole.dialog(), file = whole.file();
       return { kind: "done", url: front.url(), title: front.title(), ...(windowOf(whole) && { window: true as const }), ...(dialog && { dialog }), ...(file && { file }) };
     };
     /** done, once the page itself has said where it is by now: what was sent may have led elsewhere, or to another window */
@@ -839,7 +839,9 @@ export class BrowserControls {
    */
   async state(panelId: string, after?: number, signal?: AbortSignal, agent = false): Promise<ControlState> {
     this.options.panels.get(panelId);
-    const watched = this.watch(panelId);
+    const watched = this.watch(panelId), asked = this.controls.get(panelId);
+    // whoever waits for the page uses it, too
+    if (asked) asked.unused = 0;
     /** the last change that whoever asks may hear of */
     const seq = (): number => agent && this.heldByPerson(panelId) ? this.controls.get(panelId)!.heldAt : watched.seq;
     if (after !== undefined && seq() <= after && signal?.aborted !== true) {
@@ -852,8 +854,7 @@ export class BrowserControls {
       });
     }
     const control = this.controls.get(panelId);
-    if (control !== undefined) control.unused = 0;
-    else if (watched.waiters.size === 0 && watched.frame === null) this.watched.delete(panelId);
+    if (control === undefined && watched.waiters.size === 0 && watched.frame === null) this.watched.delete(panelId);
     // shown first: a hold it finds lapsed is a change of its own, counted in the seq answered
     const shown = control === undefined ? null : this.shown(control, agent);
     const { frame, drawnIn = control?.page?.targetId ?? "" } = watched;

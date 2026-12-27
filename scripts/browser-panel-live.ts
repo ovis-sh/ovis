@@ -3,9 +3,9 @@
 // it over, writes Korean in it with an input method, copies and pastes, and gives it back. It hands the page to them with
 // a reason and waits, wherever they are and also once its turn is over, until they have done it: they also sign in there with
 // another site (sign-in-sites.ts), in the window that this opens, end a word where they began it as another one comes, paste a
-// password over one that has closed as their connection was lost, answer what a form asks, give it their files and save one of
-// its own (form-site.ts). They open a site themselves, and find a page again that they had when its terminal was closed.
-// browser-page-live.ts has the line between the two.
+// password over one that has closed as their connection was lost, answer what a form asks, give it their files, also where a
+// window comes in front of the field that wants them, and save one of its own (form-site.ts). They open a site themselves,
+// and find a page again that they had when its terminal was closed. browser-page-live.ts has the line between the two.
 // Then it times what they feel: from a key to the picture that shows it.
 //
 //   bun scripts/check.ts run --build bun scripts/browser-panel-live.ts
@@ -580,7 +580,7 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await button(page, "넘겨받기").waitFor();
     await driver.navigate(at("/"));
   });
-  const lent = (): string[] => { const folder = join(hub.stateDir, "next-page-files"); return existsSync(folder) ? readdirSync(folder) : []; };
+  const lent = (): string[] => { const folder = join(hub.stateDir, "next-page-files"); return existsSync(folder) ? readdirSync(folder).flatMap((server) => readdirSync(join(folder, server))) : []; };
   await check("a file that a form wants is picked by the person whom its agent asks for that, on their device or of the PC, and the page reads it", async () => {
     const card = (site: string): Locator => page.getByRole("dialog", { name: new URL(site).host }), wants = card(form.url), before = form.said.length, row = (card: Locator): Locator => card.getByRole("option", { name: /이력서\.pdf/ });
     const says = async (...all: string[]): Promise<void> => { await until(all.join(), () => form.said.length >= before + all.length).catch(() => undefined); assert.deepEqual(form.said.slice(before), all); };
@@ -623,6 +623,34 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     assert.match((await driver.read({ selector: "#says" })).text, /beside 이력서\.pdf/);
     await driver.navigate(at("/"));
     await until("nothing waits there any more", async () => await page.locator(".agents h3", { hasText: /^응답 필요/ }).count() === 0);
+  });
+  await check("a file on its way gets to the field that they chose it for, though a window comes in front meanwhile and asks something", async () => {
+    const card = page.getByRole("dialog", { name: new URL(form.url).host }), before = form.said.length, held = Promise.withResolvers<void>(), pieces = "**/browser/pieces?*";
+    await driver.navigate(`${form.url}#hurries`);
+    await button(page, "넘겨받기").click();
+    await page.getByText("내가 쓰고 있어요").waitFor();
+    await until("a picture of its size", () => sharp(page));
+    await page.route(pieces, async (route) => { await held.promise; await route.continue(); });
+    await page.mouse.click(...await on(page, 60, 580));
+    await card.locator("input[type=file]").setInputFiles({ name: "이력서.pdf", mimeType: "application/pdf", buffer: Buffer.from("on my laptop") });
+    await card.getByText("올리는 중").waitFor();
+    // one thing at a time: the question first
+    await asks.getByText("약관에 동의할까요?").waitFor();
+    assert.deepEqual([await windows(), await card.count()], [1, 0]);
+    const given = page.waitForRequest((request) => request.url().includes("/browser/pieces?") && request.url().includes("at="));
+    held.resolve();
+    await (await (await given).response())!.finished();
+    await button(page, "확인").click();
+    await until("the page has read it", () => form.said.length > before);
+    assert.deepEqual(form.said.slice(before), ["cv 이력서.pdf says on my laptop"]);
+    await card.waitFor({ state: "detached" });
+    await page.unroute(pieces);
+    await page.getByRole("heading", { name: "Terms" }).waitFor();
+    await button(page, "창 닫기").click();
+    await page.getByRole("heading", { name: "Order" }).waitFor();
+    await button(page, "돌려주기").click();
+    await button(page, "넘겨받기").waitFor();
+    await driver.navigate(at("/"));
   });
   await check("a file that the page saves lands in the PC's folder for downloads, under its own name and beside those that are there, and the person is told so in one line", async () => {
     const folder = join(hub.home, "Downloads"), address = page.getByRole("textbox", { name: "주소", exact: true }), read = page.locator(".box").getByRole("button", { name: "닫기", exact: true }).last();

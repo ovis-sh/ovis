@@ -5,7 +5,7 @@
  * there, and none may be larger than so much. Nothing opens a file, and nothing runs one.
  */
 import { readFileSync } from "node:fs";
-import { open, rename, rm } from "node:fs/promises";
+import { link, open, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, parse, sep } from "node:path";
 import { nameFor } from "../../../../next/server/upload.ts";
@@ -35,6 +35,16 @@ export function downloadsFolder(home = homedir()): string {
 
 /** A folder as somebody at the PC writes it. */
 export const written = (path: string, home = homedir()): string => process.platform !== "win32" && path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path;
+
+const isThere = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === "EEXIST";
+/** Has the file `own` under that name alone. It fails where there is a file of that name, and never takes its place. */
+async function named(own: string, path: string): Promise<void> {
+  // both names are its own for a moment
+  if (await link(own, path).then(() => true, (error: unknown) => { if (isThere(error)) throw error; return false; })) return rm(own, { force: true }).catch(() => undefined);
+  // a disk without that, as an exFAT one: an empty file holds the name until it has it
+  await (await open(path, "wx")).close();
+  try { await rename(own, path); } catch (error) { await rm(path, { force: true }); throw error; }
+}
 
 interface Coming { readonly name: string; readonly page: Saves | undefined; readonly over: () => void; still?: ReturnType<typeof setTimeout>; stopped?: true }
 
@@ -69,6 +79,9 @@ export class Downloads {
     this.waits(id, one);
   }
 
+  /** Whether one of that page's is on its way. */
+  saves(page: Saves): boolean { return [...this.coming.values()].some((one) => one.page === page); }
+
   /** The browser is gone, and with it what was on its way. */
   drops(): void { for (const [id, one] of [...this.coming]) void this.ends(id, one, false); }
 
@@ -102,15 +115,15 @@ export class Downloads {
     over();
   }
 
-  /** Gives it that name, or one with a number where there is such a file: nothing that is there is written over. */
+  /** Gives it that name, or one with a number where there is such a file. */
   private async names(own: string, name: string): Promise<string> {
     const { name: before, ext } = parse(name);
     for (let n = 0; ; n++) {
-      const its = `${before}${n ? ` (${n})` : ""}${ext}`, path = join(this.folder, its);
-      // an empty file holds the name until it has it
-      try { await (await open(path, "wx")).close(); } catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") continue; throw error; }
-      try { await rename(own, path); } catch (error) { await rm(path, { force: true }); throw error; }
-      return its;
+      const its = `${before}${n ? ` (${n})` : ""}${ext}`;
+      try {
+        await named(own, join(this.folder, its));
+        return its;
+      } catch (error) { if (!isThere(error)) throw error; }
     }
   }
 }

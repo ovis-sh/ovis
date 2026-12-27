@@ -748,7 +748,7 @@ describe("a page that nobody uses", () => {
     ["its agent asks something", async ({ roster }) => { roster(ofIts({ agent_status: "blocked" })); return () => { roster(TWO_TABS); }; }],
     ["its agent waits for what it has begun", async ({ roster }) => { roster(ofIts({ background_wait: true })); return () => { roster(TWO_TABS); }; }],
     ["nobody knows what its agent does", async ({ roster }) => { roster(null); return () => { roster(TWO_TABS); }; }],
-    ["it saves a file", async ({ fake }) => { const page = fake.opened[0]!; page.note = () => ({ id: "1", kind: "saving", name: "a.zip" }); return () => { page.note = () => undefined; }; }],
+    ["it saves a file, though it has saved another one since", async ({ fake }) => { const page = fake.opened[0]!; page.isSaving = () => true; page.note = () => ({ id: "2", kind: "saved", name: "b.zip" }); return () => { page.isSaving = () => false; }; }],
   ] satisfies [string, (test: Parameters<Parameters<typeof driven>[0]>[0]) => Promise<() => void>][]) it(`stays for as long as ${when}, and for three hours after`, () => driven(async (test) => {
     const ends = await begins(test);
     jest.advanceTimersByTime(24 * HOUR);
@@ -772,6 +772,14 @@ describe("a page that nobody uses", () => {
     }
     jest.advanceTimersByTime(MINUTE);
     expect(closed()).toBe(true);
+  }));
+
+  it("stays while its agent waits to hear of it, though that began to only just before the three hours were over", () => driven(async ({ controls, panelId, closed }) => {
+    const { seq } = await controls.state(panelId, undefined, undefined, true);
+    jest.advanceTimersByTime(3 * HOUR - 1);
+    const waits = controls.state(panelId, seq, undefined, true);
+    jest.advanceTimersByTime(25_000);
+    expect([closed(), (await waits).control?.holder]).toEqual([false, "agent"]);
   }));
 });
 
@@ -1417,11 +1425,13 @@ describe("a window that the page opens", () => {
       const tools = [await tool(cdp!.url, key), await tool(cdp!.url, key)];
       expect(page.opens(SIGN_IN).ready).toBeUndefined();
       for (const one of tools) await one.attached();
-      const { targetId, ready } = page.opens(SIGN_IN), before = (which: number) => Promise.race([ready!.then(() => "ready"), Promise.resolve(which)]);
-      for (const [nth, one] of tools.entries()) {
+      const { targetId, ready } = page.opens(SIGN_IN);
+      let isReady = false;
+      void ready!.then(() => { isReady = true; });
+      for (const one of tools) {
         const session = () => one.messages.findLast(({ method }) => method === "Target.attachedToTarget")!.params!;
         await soon(() => (session()["targetInfo"] as { targetId: string }).targetId === targetId);
-        expect([await before(nth), session()["waitingForDebugger"]]).toEqual([nth, true]);
+        expect([isReady, session()["waitingForDebugger"]]).toEqual([false, true]);
         await one.call("Runtime.runIfWaitingForDebugger", {}, session()["sessionId"] as string);
       }
       await ready;
@@ -1499,9 +1509,9 @@ it("tells the agent that a field asks for a file now, and nobody but the person 
   await controls.handOver(panelId, key, "Choose your CV");
   expect(["file" in await control(true), (await control(false)).file]).toEqual([false, file]);
   controls.handBack(panelId);
-  // what the page behind it asks for is nothing that anybody sees there
+  // as of a dialog, it hears of it whichever window stands in front
   page.opens("https://accounts.example/");
-  expect("file" in await control(true)).toBe(false);
+  expect(await control(true)).toMatchObject({ window: true, file });
 }));
 
 describe("a dialog that the page opens", () => {

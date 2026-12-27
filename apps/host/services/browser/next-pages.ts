@@ -207,7 +207,7 @@ export function nextPages(controls: BrowserControls): Pages {
       if (!beside) return null;
       const { id, page, frame, drawnAt, drawnIn, taken, held, driven, reason } = beside, { url, title } = nameOf(page), front = page?.front();
       const pictured = drawnAt === undefined || named(drawnAt) === named(url) ? undefined : named(drawnAt), shape = taken && front ? mice.get(front)?.shape : undefined;
-      const field = taken ? openIn(front) : undefined, pick = field && { id: field.id, ...field.open.pick }, file = taken ? front?.file() : undefined;
+      const field = taken ? openIn(front) : undefined, pick = field && { id: field.id, ...field.open.pick }, file = taken ? page?.file() : undefined;
       // one that is being opened is on its way
       const way = front?.way() ?? { loading: true, back: false, forward: false }, window = page && front !== page ? true : undefined;
       return { id, held, page: { url, title, pictured, ...way, taken, driven, reason, shape, front: front?.targetId, window, dialog: page?.dialog(), pick, file, note: page?.note(), blank: frame ? undefined : true }, picture: frame && bytes(frame), drawnIn };
@@ -224,7 +224,7 @@ export function nextPages(controls: BrowserControls): Pages {
       else if (front) closes(front);
       return controls.resize(page, room);
     },
-    gives: async (pane, ...what) => await controls.takenBy(controls.beside(pane)?.id ?? "")?.front().gives(...what) ?? false,
+    gives: async (pane, ...what) => await controls.takenBy(controls.beside(pane)?.id ?? "")?.gives(...what) ?? false,
     does: (pane, deed, within) => done(pane, deed, within).catch((error: unknown) => ({ type: "failed", why: error instanceof BrowserPanelRefused ? WHY[error.code] ?? "failed" : "failed" })),
   };
 }

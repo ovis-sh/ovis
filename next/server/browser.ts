@@ -130,6 +130,8 @@ interface Viewer {
   seen: number;
   /** What it has begun in the page and not ended, each by its name (`nameOf`), and in which window: the buttons and the keys that are down, and the word that an input method writes. */
   begun: Map<number | string, string | undefined>;
+  /** What it gave files for last: those are on their way, or there. */
+  gave?: string | undefined;
   leaving?: ReturnType<typeof setTimeout>;
 }
 
@@ -230,12 +232,16 @@ export class Browsers {
 
   /** All of the files, or none where one of them cannot be had. */
   async #gives(viewer: Viewer, { file, files }: Extract<z.output<typeof BrowserInput>, { type: "files" }>): Promise<void> {
+    // pressed twice
+    if (files.length > 0 && viewer.gave === file) return;
+    viewer.gave = file;
     const { pane } = viewer, had: Handed[] = [], gone = (): void => { for (const one of had) one.gone?.(); };
     try {
       for (const path of files) had.push(await this.hands(pane, path));
       if (await this.pages.gives(pane, file, had.map(({ path }) => path), gone)) return;
     } catch { /* it is told of below */ }
     gone();
+    viewer.gave = undefined;
     // that it gets none is so by then, whatever became of it
     if (files.length > 0) viewer.wire?.send(JSON.stringify({ type: "failed", why: "file" } satisfies BrowserWord));
   }

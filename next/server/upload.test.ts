@@ -103,25 +103,28 @@ it("keeps a file for a web page under the name that it had, where nobody else re
   try {
     const lent = new Lent(folder), keep = async (name: string): Promise<string> => (await lent.keep(name, body(bytes)))!, named = async (name: string): Promise<string> => basename(await keep(name));
     const [one, same] = [await keep("이력서 (최종).pdf"), await keep("이력서 (최종).pdf")];
-    expect([basename(one), dirname(one) === dirname(same), dirname(dirname(one)), readFileSync(one, "utf8")]).toEqual(["이력서 (최종).pdf", false, folder, "one"]);
+    const own = join(folder, `${process.pid}`);
+    expect([basename(one), dirname(one) === dirname(same), dirname(dirname(one)), readFileSync(one, "utf8")]).toEqual(["이력서 (최종).pdf", false, own, "one"]);
     if (process.platform !== "win32") expect([statSync(dirname(one)).mode & 0o777, statSync(one).mode & 0o777]).toEqual([0o700, 0o600]);
     // none leads elsewhere, means something else to Windows, or is too long for a disk; and the kind stays, by which a page takes it
     expect([await named("../../a.pdf"), await named("..\\b:c\u0000d.pdf"), await named("con.txt"), await named(".."), await named(""), await named(".env")]).toEqual([".._.._a.pdf", ".._b_c_d.pdf", "_con.txt", "file", "file", ".env"]);
     const long = await named(`${"가".repeat(200)}.tar.pdf`);
     expect([Buffer.byteLength(long) < 200, /^가+\.pdf$/.test(long)]).toEqual([true, true]);
     // too large: nothing of it stays
-    const before = readdirSync(folder).length;
+    const before = readdirSync(own).length;
     expect(await lent.keep("big", body(new Uint8Array(20 << 20), new Uint8Array(13 << 20)))).toBeNull();
-    await until(() => readdirSync(folder).length === before);
+    await until(() => readdirSync(own).length === before);
     // one page gets it, and says when it has no more use for it
     const handed = lent.takes(one)!;
     expect([handed.path, lent.takes(one), lent.takes(join(folder, "elsewhere"))]).toEqual([one, undefined, undefined]);
     handed.gone!();
     await until(() => !existsSync(dirname(one)));
     expect(existsSync(same)).toBe(true);
-    // what is left of the server before this one was for pages that went with it
+    // what is left of a server that has ended was for pages that went with it, also where this one has its number now; another one that runs keeps its own
+    const ended = Bun.spawnSync([process.execPath, "--version"]).pid, runs = process.ppid;
+    for (const pid of [ended, runs]) await Bun.write(join(folder, `${pid}`, "one", "cv.pdf"), "theirs");
     const next = new Lent(folder);
-    expect([basename((await next.keep("new.pdf", body(bytes)))!), readdirSync(folder).length]).toEqual(["new.pdf", 1]);
+    expect([basename((await next.keep("new.pdf", body(bytes)))!), readdirSync(folder).sort(), readdirSync(own).length]).toEqual(["new.pdf", [`${process.pid}`, `${runs}`].sort(), 1]);
   } finally { rmSync(dirname(folder), { recursive: true, force: true }); }
 });
 

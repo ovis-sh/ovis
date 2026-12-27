@@ -291,11 +291,12 @@ rest of a long text: `dialog` has its `id`, its `kind`, the site it is `from` an
 act on the page or read it fails with `browser_dialog_open`, and so does a new connection of a tool. A person who has the
 page is shown the dialog and answers it themselves.
 
-A field of the page may ask for a file, as one for a CV does. The call that it asked on answers with `file`, as
-`browser.state` does: the site it is `from`, the kinds that it `takes`, and whether that may be `many` or a whole `folder`.
-An agent gives a page no file, nor does a tool through `cdp`: it hands the page over, and in the new Ovis screens the person
-picks one on their own device or on this PC. The page does not stand still meanwhile, and whoever goes on with something else
-there leaves the field without one. Once the agent has the page again it can read what the person put into it, a file too.
+A field of the page, or of a window of it, may ask for a file, as one for a CV does. The call that it asked on answers with
+`file`, as `browser.state` does: the site it is `from`, the kinds that it `takes`, and whether that may be `many` or a whole
+`folder`. It asks on though a window comes in front of it or a dialog opens. An agent gives a page no file, nor does a tool
+through `cdp`: it hands the page over, and in the new Ovis screens the person picks one on their own device or on this PC.
+The page does not stand still meanwhile, and whoever goes on with something else there leaves the field without one. Once the
+agent has the page again it can read what the person put into it, a file too.
 
 A file that a page saves goes into this PC's folder for downloads: `~/Downloads`, or on Linux the one that its desktop has
 for them. It has its own name there, or one beside it where that is taken, whoever has the page and also with `fresh`. The new

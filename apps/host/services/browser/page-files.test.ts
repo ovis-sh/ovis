@@ -4,14 +4,17 @@ import { PageFiles } from "./page-files.ts";
 beforeEach(() => { jest.useFakeTimers(); });
 afterEach(() => { jest.useRealTimers(); });
 
-/** The fields of a page whose Chrome answers at once, but for what `takes` does with files that a field is given. */
-function fields(takes: () => Promise<void> = async () => undefined) {
+/** The fields of a page whose Chrome answers at once, but for what `takes` does with files that a field is given. `none` hears of one that is told that it gets none, and `changed` of each change. */
+function fields(takes: () => Promise<void> = async () => undefined, none?: (method: string) => void, changed: () => void = () => undefined) {
   const hears = new Map<string, (params: Record<string, unknown>) => void>(), wants = { from: "jobs.example", takes: "", many: true, folder: false };
   const chrome = {
-    call: async (method: string) => method === "DOM.resolveNode" ? { object: { objectId: "node" } } : method === "Runtime.callFunctionOn" ? { result: { value: wants } } : { executionContextId: 1 },
+    call: async (method: string, params: Record<string, unknown> = {}) => {
+      if (String(params["functionDeclaration"]).includes('"cancel"')) none?.(method);
+      return method === "DOM.resolveNode" ? { object: { objectId: "node" } } : method === "Runtime.callFunctionOn" ? { result: { value: wants } } : { executionContextId: 1 };
+    },
     on: (method: string, listener: (params: Record<string, unknown>) => void) => { hears.set(method, listener); return () => hears.delete(method); },
   };
-  const files = new PageFiles(chrome, "page", takes, () => undefined);
+  const files = new PageFiles(chrome, "page", takes, changed);
   files.hears("session");
   return {
     files,
@@ -59,6 +62,22 @@ it("keeps asking for a file that the field did not take, and nobody is told then
   expect(gone).toEqual([]);
   takes = true;
   expect(await files.gives(id, ["/a"], "one", () => gone.push("a"))).toBe(true);
+});
+
+it("gives a field one answer: it asks no more once files are on their way to it, unless Chrome refuses these", async () => {
+  const taken: PromiseWithResolvers<void>[] = [], cancels: string[] = [], told: (string | undefined)[] = [];
+  const { files, ask } = fields(() => { const one = Promise.withResolvers<void>(); taken.push(one); return one.promise; }, (method) => cancels.push(method), () => told.push(files.asked()?.id)), gone: string[] = [], id = await ask(1);
+  const gives = (name: string) => files.gives(id, [name], "one", () => gone.push(name)), first = gives("/a");
+  expect([await gives("/b"), await files.gives(id, [], "one", () => undefined), taken.length]).toEqual([false, false, 1]);
+  taken[0]!.reject(new Error("Could not find node with given id"));
+  expect(await first).toBe(false);
+  // it takes another one then, and is not told that it gets none once that is on its way
+  const next = gives("/c");
+  files.passes("Input.dispatchMouseEvent", { type: "mousePressed" });
+  taken[1]!.resolve();
+  expect([await next, taken.length, cancels, told]).toEqual([true, 2, [], [id, undefined, id, undefined]]);
+  files.ends();
+  expect(gone).toEqual(["/c"]);
 });
 
 it("asks for the newest one only, and for none that was given up before it was known", async () => {

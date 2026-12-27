@@ -60,6 +60,9 @@ export interface Handed { path: string; gone?: () => void }
 /** So long a file waits for the page that it was sent for. */
 const LENT_MS = 10 * 60_000;
 
+/** Whether a program with that number runs, also one of somebody else's. */
+const runs = (pid: number): boolean => { try { return process.kill(pid, 0); } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
+
 /**
  * Files that somebody gives a web page from their own device. The page reads each from the disk of this PC, under the name
  * that it had there: so each has a folder of its own, for as long as the page may read it.
@@ -67,15 +70,20 @@ const LENT_MS = 10 * 60_000;
 export class Lent {
   /** Those that no page has yet, by their paths. */
   readonly #waits = new Map<string, { gone: () => void; late: ReturnType<typeof setTimeout> }>();
+  /** Several servers may have the same `folder`: this one's own in it has the number of its process for a name. */
+  readonly #own: string;
   readonly #empty: Promise<unknown>;
 
-  /** `folder`: nobody else's, and what is in it was for pages that went with the server before this one. */
-  constructor(private readonly folder: string) { this.#empty = rm(folder, { recursive: true, force: true }).catch(() => { /* it stays */ }); }
+  /** What is left in `folder` of a server that runs no more was for pages that went with it. */
+  constructor(folder: string) {
+    this.#own = join(folder, `${process.pid}`);
+    this.#empty = readdir(folder).catch(() => []).then((names) => Promise.all(names.filter((name) => name === `${process.pid}` || !runs(Number(name))).map((name) => rm(join(folder, name), { recursive: true, force: true }).catch(() => { /* it stays */ }))));
+  }
 
   /** Answers its path; null for one that is too large. */
   async keep(name: string, body: ReadableStream<Uint8Array> | null): Promise<string | null> {
     await this.#empty;
-    const into = join(this.folder, crypto.randomUUID()), path = join(into, nameFor(name)), gone = (): void => { void rm(into, { recursive: true, force: true }).catch(() => { /* the next server tries again */ }); };
+    const into = join(this.#own, crypto.randomUUID()), path = join(into, nameFor(name)), gone = (): void => { void rm(into, { recursive: true, force: true }).catch(() => { /* the next server tries again */ }); };
     await mkdir(into, { recursive: true, mode: 0o700 });
     let kept = false;
     try { kept = await put(path, body); } finally { if (!kept) gone(); }

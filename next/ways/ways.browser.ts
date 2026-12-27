@@ -472,13 +472,36 @@ export const BROWSER_WAYS: Ways = {
     await did("answer 2 true lee");
     await typesThere(page);
     // a key that they hold down there since before it came answers nothing, and Escape says no
-    await page.keyboard.down("Enter");
-    browser.put({ dialog: { id: "3", kind: "confirm", from: "jobs.example.com", says: "Once more?" } });
+    for (const [id, key] of [["3", "Enter"], ["7", "Escape"]] as const) {
+      await page.keyboard.down(key);
+      browser.put({ dialog: { id, kind: "confirm", from: "jobs.example.com", says: "Once more?" } });
+      await has("OK");
+      await page.keyboard.down(key);
+      await page.keyboard.up(key);
+      await page.keyboard.press("Escape");
+      await did(`down ${key}`, `up ${key}`, `answer ${id} false`);
+      await typesThere(page);
+    }
+    // it may go without them, as where they have answered it on another device
+    browser.put({ dialog: { id: "8", kind: "confirm", from: "jobs.example.com", says: "Once more?" } });
     await has("OK");
-    await page.keyboard.down("Enter");
-    await page.keyboard.up("Enter");
-    await page.keyboard.press("Escape");
-    await did("down Enter", "up Enter", "answer 3 false");
+    browser.put({ dialog: undefined });
+    await gone(asked);
+    await typesThere(page);
+    // given back there too, and theirs again later, it takes the keyboard from nobody who writes elsewhere by then
+    browser.put({ dialog: { id: "9", kind: "confirm", from: "jobs.example.com", says: "Once more?" } });
+    await has("OK");
+    browser.put({ taken: false, dialog: undefined });
+    await gone(asked);
+    await box(page).click();
+    browser.put({ taken: true });
+    await see(button(page, "Give back"));
+    await page.keyboard.type("wait");
+    equal(await box(page).inputValue(), "wait");
+    await box(page).fill("");
+    await did();
+    await page.mouse.click(...(await within(page))(0.5, 0.5));
+    await did("move 0.50,0.50 0 of 0 x0", "down 0.50,0.50 0 of 1 x1", "up 0.50,0.50 0 of 0 x1");
     // the page's own words are not asked where it may be left
     browser.put({ dialog: { id: "4", kind: "leave", from: "jobs.example.com", says: "" } });
     await says("jobs.example.com", "Leave this page?\nWhat you wrote there may be lost.", "Stay", "Leave");
@@ -508,6 +531,16 @@ export const BROWSER_WAYS: Ways = {
     /** the options as they stand there, with the one that the keys are at */
     const says = async (...all: string[]): Promise<void> => { const now = (): Promise<string[]> => list.locator("li").evaluateAll((rows) => rows.map((row) => `${row.hasAttribute("data-at") ? "> " : ""}${row.textContent}`)); await until(async () => (await now()).join() === all.join()).catch(async () => deepEqual(await now(), all)); };
     const has = (what: Locator): Promise<void> => until(() => what.evaluate((one) => one === one.ownerDocument.activeElement));
+    /** What they do while there is no connection. */
+    const without = async (does: () => Promise<void>): Promise<void> => {
+      const lost = page.getByText("Connection lost. Coming back…");
+      pc.off = true;
+      pc.cut();
+      await see(lost);
+      await does();
+      pc.off = false;
+      await gone(lost);
+    };
     browser.put({ taken: true });
     await open();
     await page.getByRole("link", { name: "Show it" }).click();
@@ -543,6 +576,15 @@ export const BROWSER_WAYS: Ways = {
     await page.keyboard.press("Enter");
     await gone(list);
     await did("down Enter", "up Enter", "pick 2");
+    // what the page is not told of is not chosen
+    browser.put({ pick: { id: "9", ...where } });
+    await has(list);
+    await without(async () => { for (const key of ["ArrowDown", "Enter"]) await page.keyboard.press(key); });
+    await says("Where to", "Near", "Seoul", "> Suwon", "Far", "Busan", "Jeju", "Sokcho");
+    await page.keyboard.press("Enter");
+    await gone(list);
+    await typesThere(page);
+    await did("pick 9 2");
 
     // with the mouse: what cannot be had stays, and one press is a choice
     browser.put({ pick: { id: "3", ...where } });
@@ -581,7 +623,8 @@ export const BROWSER_WAYS: Ways = {
     deepEqual([await date.getAttribute("type"), await date.inputValue(), await date.getAttribute("min"), await shown.jsonValue()], ["date", "2026-12-27", "2026-12-01", ["date"]]);
     await date.fill("2026-12-31");
     await did("pick 7 2026-12-31");
-    await see(date);
+    await without(() => date.fill("2026-12-30"));
+    equal(await date.inputValue(), "2026-12-31");
     await page.keyboard.press("Enter");
     await gone(date);
     await typesThere(page);
@@ -666,6 +709,8 @@ export const BROWSER_WAYS: Ways = {
     await page.keyboard.press("Enter");
     await did("files 3 ~/Downloads/cv 2.pdf");
     browser.stands = false;
+    browser.put({ file: undefined });
+    await gone(card);
 
     // nobody waits for the rest of one once they want none
     asks("4");
@@ -685,16 +730,46 @@ export const BROWSER_WAYS: Ways = {
     await did("files 5");
     await typesThere(page);
 
-    // what a script says there comes first, and whoever writes to the agent goes on with that
+    // what a script says there comes first, and what they chose goes on its way behind that, as behind a window
     asks("6");
-    browser.put({ dialog: { id: "7", kind: "alert", from: "jobs.example.com", says: "Only PDF" } });
+    await see(card);
+    goesOn = holds();
+    await chooses(["a.txt", 1]);
+    await see(card.getByText("Uploading… 0 %"));
+    browser.put({ front: "window", window: true, dialog: { id: "7", kind: "alert", from: "jobs.example.com", says: "Only PDF" } });
     await see(page.getByRole("alertdialog"));
     equal(await card.count(), 0);
     await button(page, "OK").click();
     await did("answer 7 true");
-    await see(card);
-    await box(page).click();
+    await see(card.getByText("Uploading… 0 %"));
+    await has(button(page, "Cancel"));
+    // the two are numbered each by itself, and nothing of the one that goes first is left
+    browser.put({ dialog: { id: "6", kind: "alert", from: "jobs.example.com", says: "Really" } });
+    await see(page.getByRole("alertdialog"));
+    goesOn();
+    await did("files 6 /lent/a.txt");
+    await button(page, "OK").click();
+    await did("answer 6 true");
+    await typesThere(page);
+    equal(await page.locator(".box [role=dialog]").count(), 0);
+    // it may go without them, with the page that asked
     asks("8");
+    await search.fill("cover");
+    browser.put({ file: undefined });
+    await gone(card);
+    await typesThere(page);
+
+    // whoever presses one twice, as in a list of files, presses nothing in the page that it lay over
+    asks("9");
+    await search.fill("cover");
+    await card.getByRole("option", { name: /cover\.pdf/ }).click();
+    await did("files 9 /home/me/shop/docs/cover.pdf");
+    await gone(card);
+    await page.mouse.move(...(await within(page))(0.5, 0.5));
+    for (const clickCount of [2, 1]) { await page.mouse.down({ clickCount }); await page.mouse.up({ clickCount }); }
+    await did("move 0.50,0.50 0 of 0 x0", "down 0.50,0.50 0 of 1 x1", "up 0.50,0.50 0 of 0 x1");
+    await box(page).click();
+    asks("10");
     await see(card);
     await page.keyboard.type("go on");
     equal(await box(page).inputValue(), "go on");
