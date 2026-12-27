@@ -212,7 +212,7 @@ export const ACCESS_WAYS: Ways = {
     online(pc);
     let told = 0;
     page.on("requestfinished", (request) => { if (new URL(request.url()).pathname.endsWith("/relay/usage")) told += 1; });
-    await open("/next/settings/devices");
+    await open("/settings/devices");
     await more(page);
     await see(page.getByText("Ovis relay", { exact: true }));
     // this PC and the two behind it have said that nothing did
@@ -244,7 +244,7 @@ export const ACCESS_WAYS: Ways = {
     pc.gone("question:q1");
     pc.dev.relayStartError = "Could not start the relay.";
     const sent = askedOfRelay(page), relay = page.getByRole("switch", { name: "Let this PC be reached from anywhere" });
-    await open("/next/settings/devices");
+    await open("/settings/devices");
     await more(page);
     await see(page.getByText("Off. Nothing goes through the relay."));
     await relay.click();
@@ -263,7 +263,7 @@ export const ACCESS_WAYS: Ways = {
     pc.dev.devices = [device(1, "Old phone"), device(2, "Phone of the relay", { via_relay: true })];
     Object.assign(pc.dev, { accountId: "0123456789abcdef", accountProvider: "github" });
     const sent = askedOfRelay(page), sure = page.getByRole("alertdialog"), reset = row(page, "Reset relay identity").getByRole("button", { name: "Reset" });
-    await open("/next/settings/devices");
+    await open("/settings/devices");
     await more(page);
     await see(page.getByText("Online · Incoming connections to this PC (2)"));
     await reset.click();
@@ -293,7 +293,7 @@ export const ACCESS_WAYS: Ways = {
     const sure = page.getByRole("alertdialog");
     for (const lost of [false, true]) {
       Object.assign(pc.dev, { signedOut: false, devices: [device(1, "Old phone"), device(2, "This browser", { via_relay: true, current: true })] });
-      await open("/next/settings/devices");
+      await open("/settings/devices");
       await more(page);
       await row(page, "Reset relay identity").getByRole("button", { name: "Reset" }).click();
       // where the PC says nothing any more to one that it has let out
@@ -308,7 +308,7 @@ export const ACCESS_WAYS: Ways = {
   "a PC that is reached by Tailscale Serve alone offers no relay, and says why": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.dev.relayStatus = { phase: "off", blocked: "serve_only", error: null, sessions: 0 };
-    await open("/next/settings/devices");
+    await open("/settings/devices");
     await more(page);
     await see(page.getByText("Blocked: OVIS_TAILSCALE_SERVE_ONLY says tailscale serve is the only way in."));
     equal(await page.getByRole("switch", { name: "Let this PC be reached from anywhere" }).count() + await page.getByText("Reset relay identity").count(), 0);
@@ -318,7 +318,7 @@ export const ACCESS_WAYS: Ways = {
     online(pc);
     const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString(), one = (id: number, label: string, rest: Partial<MockPairedDevice>): MockPairedDevice => ({ id: String(id).padStart(16, "0"), label, role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: ago(0), current: false, via_relay: true, ...rest });
     pc.dev.devices = [one(1, "Phone here", { connection: { route: "relay", rtt_ms: 41.6, since: ago(3) } }), one(2, "Phone at home", { connection: { route: "lan", rtt_ms: null, since: ago(3) } }), one(3, "Phone that left", { last_seen_at: ago(200) }), one(4, "Browser of the house", { last_seen_at: ago(200), via_relay: undefined } as unknown as Partial<MockPairedDevice>)];
-    await open("/next/settings/devices");
+    await open("/settings/devices");
     await see(page.getByText("Phone here"));
     const says = async (label: string): Promise<string> => (await row(page, label).first().innerText()).replaceAll("\n", " ");
     ok((await says("Phone here")).includes("Connected to this PC now · Relay · 42 ms"), await says("Phone here"));
