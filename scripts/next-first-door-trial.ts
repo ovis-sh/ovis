@@ -3,8 +3,9 @@
  * this browser alone is given from a folder, two PCs, one relay between them, and a stand-in of the account's service.
  * Nothing here reaches the real ones.
  *
- *   OVIS_NEXT_SHELL=1 OVIS_NEXT_DOOR=1 bun run build:shell
  *   bun scripts/next-first-door-trial.ts
+ *
+ * It builds that shell for itself. FIRST_DOOR_SHELL=<dir> takes one that is built already.
  *
  * OLD_SHELL=<dir>, the unpacked dist-shell of a release: what that has kept opens here, and the other way round.
  * SHOTS=1 writes pictures into the output, as base64.
@@ -18,6 +19,7 @@ import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { startBunRelay } from "../apps/relay/bun.ts";
 import { FakeAccountService } from "../packages/mux/account-service-fake.ts";
 import { encodeOffer, decodeOffer, type RelayOffer } from "../packages/mux/relay-offer.ts";
+import { appContext } from "./app-context.ts";
 import { chromePath } from "./chrome-path.ts";
 import { servePagesSite } from "./pages-static.ts";
 import { relayBrowserSocket, relayServerTree } from "./relay-browser-bridge.ts";
@@ -59,15 +61,20 @@ async function startPc(name: string) {
   return { name, app, offer, marked, growsOld, devices: app.context.services.devices, off: () => post("/stop") };
 }
 const [desk, laptop] = [await startPc("Desk"), await startPc("Laptop")];
-const now = servePagesSite(join(repo, "dist-shell"), 0), old = process.env["OLD_SHELL"] ? servePagesSite(process.env["OLD_SHELL"], 0) : null;
-let site = now, carries = false, edits = false, changed = 0;
+let shell = process.env["FIRST_DOOR_SHELL"];
+if (!shell) {
+  shell = join(root, "shell");
+  const built = Bun.spawnSync([process.execPath, "--bun", join(repo, "node_modules/.bin/vite"), "build", "apps/web", "--mode", "shell", "--outDir", shell, "--emptyOutDir", "--bypass-lock", "--logLevel", "warn"], { cwd: repo, env: { ...process.env, OVIS_NEXT_SHELL: "1", OVIS_NEXT_DOOR: "1" }, stdout: "inherit", stderr: "inherit" });
+  if (built.exitCode !== 0) throw new Error(`the shell did not build (exit ${built.exitCode})`);
+}
+const now = servePagesSite(shell, 0), old = process.env["OLD_SHELL"] ? servePagesSite(process.env["OLD_SHELL"], 0) : null;
+let site = now, carries = false, edits = false, changed = 0, sockets = 0;
 // what a route below does not answer finds no address: a browser asks for where it was sent on to by itself
 const browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"] });
 const faults: string[] = [], sent: string[] = [], logged: string[] = [];
 
 async function device(more: Parameters<typeof browser.newContext>[0] = {}): Promise<{ context: BrowserContext; page: Page }> {
-  // no worker, which would keep the one shell while the other is asked for
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "en-US", serviceWorkers: "block", ...more });
+  const context = await appContext(browser, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, ...more });
   await context.route(`${APP}/**`, async (route) => {
     const { pathname, search } = new URL(route.request().url());
     sent.push(pathname + search);
@@ -86,6 +93,7 @@ async function device(more: Parameters<typeof browser.newContext>[0] = {}): Prom
     await route.fulfill({ status: answer.status, headers: { ...Object.fromEntries(answer.headers), "access-control-allow-origin": APP }, body: Buffer.from(await answer.arrayBuffer()) });
   });
   await context.routeWebSocket(/^wss:\/\/relay\.test\//, (ws) => {
+    sockets += 1;
     // as a relay does that writes into what the two agree on: the PC reads the same, and has got other bytes
     const edited = new Proxy(ws, { get: (from, key) => key !== "onMessage" ? Reflect.get(from, key, from).bind(from) : (hears: (message: string | Buffer) => void) => { from.onMessage((message) => {
       const text = message.toString();
@@ -106,7 +114,7 @@ const note = (line: string): void => { console.log(`ok   ${line}`); };
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const inNew = async (page: Page, id: string): Promise<void> => { await page.waitForURL((url) => url.href.startsWith(`${APP}/s/${id}/next/#/`)); await page.locator(".list, .pane").first().waitFor(); };
 /** Nobody presses faster than they can read (useMeant). */
-const read = (page: Page): Promise<void> => page.waitForTimeout(900);
+const read = async (page: Page): Promise<void> => { await button(page, "Connect").waitFor(); await page.waitForFunction((from) => performance.now() - from > 900, await page.evaluate(() => performance.now())); };
 const links = (offer: RelayOffer): string => encodeOffer(offer, APP);
 const enrolled = (pc: typeof desk): number => pc.devices.list(null).length;
 
@@ -123,7 +131,6 @@ try {
   assert.equal(new URL(page.url()).hash, "", "the code has left the address");
   assert.ok(await page.getByText(`PC ID: ${first.server_id.slice(0, 8)}`).isVisible());
   await shot(page, "asks");
-  await page.waitForTimeout(500);
   assert.equal(enrolled(desk), 0, "nothing is paired before somebody says so");
   await button(page, "Cancel").tap();
   await page.getByRole("heading", { name: "Connect your PC" }).waitFor();
@@ -161,12 +168,13 @@ try {
     await page.getByRole("alert").getByText(words).waitFor();
   }
   const forged = { ...second, server_public_key: first.server_public_key };
+  const opened = sockets;
   await page.getByLabel("Link or address of a PC").fill(links(forged));
   await button(page, "Open").tap();
   await read(page);
   await button(page, "Connect").tap();
   await page.getByRole("alert").getByText("The key in this link is not that PC's.").waitFor();
-  assert.equal(enrolled(laptop), 0);
+  assert.deepEqual([enrolled(laptop), sockets], [0, opened], "nothing is paired, nor is anybody asked");
   await button(page, "Cancel").tap();
   await page.getByLabel("Link or address of a PC").fill(links(second));
   await button(page, "Open").tap();
@@ -207,7 +215,17 @@ try {
   assert.ok(changed > 0);
   assert.equal(enrolled(desk), had, "nothing was opened");
   const tries = changed;
-  await page.waitForTimeout(3_000);
+  // somebody signs in and out on another device meanwhile
+  const other = await device();
+  await other.page.goto(`${APP}/`);
+  await button(other.page, "Sign in with GitHub").tap();
+  await other.page.getByText("Signed in with GitHub").waitFor();
+  assert.equal(new URL(other.page.url()).hash, "", "what the sign-in came back with has left the address");
+  await shot(other.page, "signed-in");
+  await other.page.reload();
+  await other.page.getByText("Signed in with GitHub").waitFor();
+  await button(other.page, "Sign out").tap();
+  await button(other.page, "Sign in with GitHub").waitFor();
   assert.equal(changed, tries, "it is tried again by nobody but a person");
   edits = false;
   await button(page, "Try again").tap();
@@ -224,27 +242,15 @@ try {
   await page.waitForURL((url) => url.pathname === `/s/${first.server_id}/`, { waitUntil: "commit" });
   const before = changed;
   await warns("Desk");
-  await page.waitForTimeout(3_000);
+  await other.page.goto(`${APP}/#code=${"a".repeat(32)}&state=${"b".repeat(22)}`);
+  await other.page.getByRole("alert").getByText("The sign-in did not finish.").waitFor();
+  assert.equal(await other.page.getByText("Signed in with GitHub").count(), 0, "a return that nobody began signs nobody in");
+  note("somebody signs in and out, and a return that was not begun here does nothing");
   assert.equal(changed, before, "nor by the page that tells it");
   edits = false;
   await button(page, "Try again").tap();
   await inNew(page, first.server_id);
   note("a changed security offer is told on a page of its own, opens nothing, and is tried again by a person alone");
-
-  const other = await device();
-  await other.page.goto(`${APP}/`);
-  await button(other.page, "Sign in with GitHub").tap();
-  await other.page.getByText("Signed in with GitHub").waitFor();
-  assert.equal(new URL(other.page.url()).hash, "", "what the sign-in came back with has left the address");
-  await shot(other.page, "signed-in");
-  await other.page.reload();
-  await other.page.getByText("Signed in with GitHub").waitFor();
-  await button(other.page, "Sign out").tap();
-  await button(other.page, "Sign in with GitHub").waitFor();
-  await other.page.goto(`${APP}/#code=${"a".repeat(32)}&state=${"b".repeat(22)}`);
-  await other.page.getByRole("alert").getByText("The sign-in did not finish.").waitFor();
-  assert.equal(await other.page.getByText("Signed in with GitHub").count(), 0, "a return that nobody began signs nobody in");
-  note("somebody signs in and out, and a return that was not begun here does nothing");
 
   // it had a pairing of its own with that PC before
   await other.page.goto(links(await desk.offer()));

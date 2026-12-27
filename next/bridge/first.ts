@@ -21,6 +21,7 @@ import { shellEntry, signInEntry } from "./lib/relay/shellState.ts";
 import { asOf } from "./joins.ts";
 import { PhonePcs } from "./pcs.ts";
 import { Shown, until } from "./shown.ts";
+import { sleep } from "./ready.ts";
 import { beforeAt, hasBefore } from "./way.ts";
 
 /** What the address brought: it is read once and taken off at once, before anything is asked for, as a code or a sign-in in it is nobody else's to see. */
@@ -115,7 +116,7 @@ async function pair(as: string | null, signal: AbortSignal): Promise<Refused | B
   if (Date.now() - at > CODE_MS) return "code";
   // whoever is signed in is another one than the card said, which says it where the account has a part in it
   if (to.admission === 1 && (session ? asOf(session) : null) !== as) return "changed";
-  const why = await pairHere(to, to.admission === 1 ? session : null, signal, () => { asked = null; });
+  const why = await pairHere(to, to.admission === 1 ? session : null, signal, () => { asked = null; }, sleep);
   if (why === "blocked-relay" || why === "blocked-network") return { blocked: why === "blocked-relay" ? "relay" : "network", name: nameOf(to) };
   if (why !== null) return FAILURES[why] ?? "failed";
   signal.throwIfAborted();

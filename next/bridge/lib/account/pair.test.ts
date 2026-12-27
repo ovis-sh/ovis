@@ -63,7 +63,7 @@ function pairs(to: RelayOffer, as: AccountSession | null, { links = [200], refus
     } };
   }) as unknown as typeof openRelayTransport;
   const service = new AccountService({ store: accounts, fetch: async (...asked) => { const request = new Request(...asked as [string, RequestInit]); did.push(`${request.method} ${new URL(request.url).pathname}`); return fake.fetch(request); }, lock: memoryLock() });
-  return pair(to, as, { service, accounts, devices, label: "Phone", open }, signal, () => { did.push("spent"); });
+  return pair(to, as, { service, accounts, devices, label: "Phone", pause: async () => {}, open }, signal, () => { did.push("spent"); });
 }
 
 it("pairs with a usual code by a key of this device alone, and asks no account, whoever is signed in", async () => {

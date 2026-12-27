@@ -19,7 +19,7 @@ import { AccountPcError, linkThisDevice, PairedAnewError } from "./link.ts";
 /** `sign_in`: it wants an account, or a newer sign-in; `account`: the account's service did not take it; `link`: the PC did not take this device into the account; `blocked`: something on that way changed what the two agree on for their security. */
 export type PairFailure = RelayFailure | `blocked-${"relay" | "network"}` | "forged" | "sign_in" | "account" | "link";
 interface With {
-  readonly service: AccountService; readonly accounts: AccountStore; readonly devices: ShellDeviceStore; readonly label: string;
+  readonly service: AccountService; readonly accounts: AccountStore; readonly devices: ShellDeviceStore; readonly label: string; readonly pause: (ms: number) => Promise<void>;
   readonly open: typeof openRelayTransport; readonly options?: Pick<NonNullable<Parameters<typeof openRelayTransport>[1]>, "directSocket" | "directTailnet">;
 }
 /** The PC asks the account's service itself, which may take a while, and gives the device thirty seconds. */
@@ -28,7 +28,7 @@ const LINKS = 3, LINK_MS = 3_000, LINK_MOST_MS = 10_000, SERVICE_MS = 15_000;
 const whyNot = (error: unknown, how: Parameters<typeof failureOf>[1]): PairFailure => error instanceof SecurityOfferChangedError ? `blocked-${error.path}` : failureOf(error, how);
 
 /** `as` is whoever was signed in as they said yes: under another sign-in nothing goes out. `spent` is told as soon as the PC took the code. Null once it is paired. */
-export async function pair(offer: RelayOffer, as: AccountSession | null, { service, accounts, devices, label, open, options }: With, signal: AbortSignal, spent: () => void = () => {}): Promise<PairFailure | null> {
+export async function pair(offer: RelayOffer, as: AccountSession | null, { service, accounts, devices, label, pause, open, options }: With, signal: AbortSignal, spent: () => void = () => {}): Promise<PairFailure | null> {
   if (forgedOffer(offer)) return "forged";
   const marked = offer.admission === 1, isStill = async (): Promise<boolean> => { const now = await accounts.get("session"); return now !== undefined && as !== null && sameSignIn(now, as); };
   if (marked) {
@@ -101,7 +101,7 @@ export async function pair(offer: RelayOffer, as: AccountSession | null, { servi
       try { await linkThisDevice({ fetch: (path, init) => proven.fetch(path, init), device, key: accountKey, account: as!.account, store: devices }); return null; }
       catch (error) {
         if (error instanceof AccountPcError && error.code === "account_unavailable" && sent < LINKS) {
-          await new Promise((next) => setTimeout(next, Math.min(error.retryAfterMs ?? LINK_MS, LINK_MOST_MS)));
+          await pause(Math.min(error.retryAfterMs ?? LINK_MS, LINK_MOST_MS));
           continue;
         }
         if (error instanceof PairedAnewError) return "link";
