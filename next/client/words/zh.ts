@@ -36,7 +36,7 @@ export const words: Words = {
   close: "关闭",
   webPage: "网页",
   quickReplies: ["继续", "是", "否", "提交并推送", "重试"],
-  tab: (n) => `标签页 ${n}`, newTab: "新建标签页", moreTabs: (n) => `另外 ${n} 个标签页`, renameTab: "重命名标签页", closeTab: "关闭标签页", closePane: "关闭窗格", markRead: "标为已读", renamePane: "重命名窗格", splitRight: "向右拆分", splitDown: "向下拆分", zoomPane: "放大窗格", unzoomPane: "取消放大", resizeSplit: "调整拆分大小",
+  tab: (n) => `标签页 ${n}`, newTab: "新建标签页", moreTabs: (n) => `另外 ${n} 个标签页`, renameTab: "重命名标签页", closeTab: "关闭标签页", closePane: "关闭窗格", renamePane: "重命名窗格", splitRight: "向右拆分", splitDown: "向下拆分", zoomPane: "放大窗格", unzoomPane: "取消放大", resizeSplit: "调整拆分大小",
   tabActions: (name) => `${name} 的操作`, paneActions: (name) => `${name} 的窗格菜单`, notDone: "未能完成。", maybeDone: "电脑没有响应。操作可能仍已完成。",
   picked: "已选中",
   isLocked: (name) => `${name} 已锁定。请先在它的菜单中解锁。`, losesUnsent: "其中有尚未发送的内容，关闭后会丢失。",

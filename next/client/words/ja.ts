@@ -36,7 +36,7 @@ export const words: Words = {
   close: "閉じる",
   webPage: "ウェブページ",
   quickReplies: ["続けて", "はい", "いいえ", "コミットしてプッシュ", "もう一度"],
-  tab: (n) => `タブ ${n}`, newTab: "新しいタブ", moreTabs: (n) => `ほか ${n} 個のタブ`, renameTab: "タブの名前を変更", closeTab: "タブを閉じる", closePane: "ペインを閉じる", markRead: "既読にする", renamePane: "ペインの名前を変更", splitRight: "右に分割", splitDown: "下に分割", zoomPane: "ペインをズーム", unzoomPane: "ズームを解除", resizeSplit: "分割の幅を変更",
+  tab: (n) => `タブ ${n}`, newTab: "新しいタブ", moreTabs: (n) => `ほか ${n} 個のタブ`, renameTab: "タブの名前を変更", closeTab: "タブを閉じる", closePane: "ペインを閉じる", renamePane: "ペインの名前を変更", splitRight: "右に分割", splitDown: "下に分割", zoomPane: "ペインをズーム", unzoomPane: "ズームを解除", resizeSplit: "分割の幅を変更",
   tabActions: (name) => `${name} の操作`, paneActions: (name) => `${name} のペインメニュー`, notDone: "できませんでした。", maybeDone: "PC から応答がありません。それでも実行された可能性があります。",
   picked: "選択中",
   isLocked: (name) => `${name} はロックされています。先にメニューでロックを解除してください。`, losesUnsent: "まだ送信していないものがあり、閉じると失われます。",

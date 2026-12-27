@@ -36,7 +36,7 @@ export const words: Words = {
   close: "닫기",
   webPage: "웹 페이지",
   quickReplies: ["계속", "yes", "no", "커밋하고 푸시", "다시"],
-  tab: (n) => `탭 ${n}`, newTab: "새 탭", moreTabs: (n) => `탭 ${n}개 더 보기`, renameTab: "탭 이름 바꾸기", closeTab: "탭 닫기", closePane: "패널 닫기", markRead: "읽음으로 표시", renamePane: "패널 이름 바꾸기", splitRight: "오른쪽으로 분할", splitDown: "아래로 분할", zoomPane: "패널 확대", unzoomPane: "패널 확대 해제", resizeSplit: "분할 경계 크기 조절",
+  tab: (n) => `탭 ${n}`, newTab: "새 탭", moreTabs: (n) => `탭 ${n}개 더 보기`, renameTab: "탭 이름 바꾸기", closeTab: "탭 닫기", closePane: "패널 닫기", renamePane: "패널 이름 바꾸기", splitRight: "오른쪽으로 분할", splitDown: "아래로 분할", zoomPane: "패널 확대", unzoomPane: "패널 확대 해제", resizeSplit: "분할 경계 크기 조절",
   tabActions: (name) => `${name} 메뉴`, paneActions: (name) => `${name} 패널 메뉴`, notDone: "하지 못했어요.", maybeDone: "PC가 답하지 않았어요. 그래도 됐을 수 있어요.",
   picked: "선택됨",
   isLocked: (name) => `${name} 에이전트는 잠겨 있어요. 메뉴에서 먼저 잠금을 해제하세요.`, losesUnsent: "아직 보내지 않은 글이나 파일이 있어요. 닫으면 사라져요.",

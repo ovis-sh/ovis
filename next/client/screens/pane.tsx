@@ -1,4 +1,4 @@
-import { Bot, CheckCheck, CircleHelp, Ellipsis, FolderOpen, GitBranch, GitCompare, GitPullRequest, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
+import { Bot, CircleHelp, Ellipsis, FolderOpen, GitBranch, GitCompare, GitPullRequest, Globe, Link, type LucideIcon, Menu, MessageCircle, Monitor, Search, SquareTerminal } from "lucide-react";
 import { type ComponentType, type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { panesIn } from "../../protocol/shape.ts";
 import { COLLIE, type Pane } from "../../protocol/v1-first.ts";
@@ -24,7 +24,7 @@ import { Mark, SMALL, TOOL, useNarrow, useRoomy, useUpdates } from "../parts.tsx
 import type { PcView } from "../pc.ts";
 import { beginsFor, faceOf, halts, isAway, isHeld, isOn, isShell, lastLooked, linkTo, linkToNew, ownOf, paneOf, seenWith, tabsOf, waitingAfter, wasShell, workspacesOf } from "../pcs.ts";
 import { type Asked, pullChoices, PullFoot, useOpens } from "../pull.tsx";
-import { isRead, standOf } from "../read.ts";
+import { standOf } from "../read.ts";
 import { Restarted } from "../restarted.tsx";
 import { settings, settingsVersion, subscribeSettings } from "../settings.ts";
 import { isAnother } from "../run.ts";
@@ -91,9 +91,7 @@ export function PaneScreen(props: ScreenProps) {
   useSyncExternalStore(subscribeSettings, settingsVersion);
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), updates = useUpdates(!narrow && pcs.some((one) => one.connection === "live" && !one.watch)), why = useAway(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone !== false);
-  const [byFace, offer] = useState<readonly Choice[]>([]);
-  // by hand also where its end is not in sight. From a device that may only watch no other one would hear of it
-  const offered = pane?.status === "done" && !pc?.watch && !isRead(seen, `${address}|${pane.id}`, pane) ? [{ id: "read", icon: CheckCheck, label: t.markRead, act: () => read.add(`${address}|${pane.id}`, pane) }, ...byFace] : byFace;
+  const [offered, offer] = useState<readonly Choice[]>([]);
   useAwake(settings.staysLit && pane !== undefined && !covered);
 
   // read is what somebody comes to, or touches the page at, once its end is in sight: one that merely stands open says nothing of a person, and the alert is still to come

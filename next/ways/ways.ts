@@ -8191,29 +8191,6 @@ export const WAYS: Ways = {
     equal(await page.getByRole("img", { name: "Done" }).count(), 0);
   } },
 
-  "what has finished is marked as read by hand where its chat cannot be read, and what is read has no such row": { async walk({ page, pc, open }) {
-    const status = (): string => (pc.entities.get("pane:export") as { status: string }).status, more = page.getByRole("button", { name: "More", exact: true }), mark = page.getByText("Mark as read", { exact: true }), fetch = pc.fetch.bind(pc);
-    pc.fetch = async (request, path, query, behind) => path.endsWith("/panes/export/chat") ? new Response(null, { status: 502 }) : fetch(request, path, query, behind);
-    await open("/pane/export");
-    await see(page.getByText("The conversation could not be read."));
-    await more.tap();
-    await mark.tap();
-    await until(() => status() === "idle");
-    equal(pc.looked, 1);
-    await gone(mark);
-    await more.tap();
-    await see(page.getByText("Copy link", { exact: true }));
-    equal(await mark.count(), 0);
-    // nor has a device that may only watch, which tells no other one of it
-    pc.watch = true;
-    pc.change("export", { status: "done", since: Date.now() });
-    await open("/pane/export");
-    await see(page.getByText("The conversation could not be read."));
-    await more.tap();
-    await see(page.getByText("Copy link", { exact: true }));
-    equal(await mark.count(), 0);
-  } },
-
   "what has finished counts as read once its chat could be read and the end of the answer was in sight, over the chat and the terminal": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     const status = (): string => (pc.entities.get("pane:export") as { status: string }).status, log = page.getByRole("log"), fetch = pc.fetch.bind(pc), row = rowOf(page.locator(".agents"), "내보내기 버튼");
     /** Somebody is there and does something, and it stays as it is. */
