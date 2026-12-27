@@ -64,6 +64,8 @@ export const Pc = z.object({
   looks: z.optional(z.literal(true)),
   /** What somebody chose there for all their devices, by the names today's settings have. What nobody chose is not among it. */
   settings: z.optional(z.looseObject({})),
+  /** The pane that herdr's own window has in front. */
+  front: z.optional(id),
   /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
   pins: z.optional(z.pipe(z.array(z.unknown()), z.transform((pins) => known(Pin, pins)))),
   /** The runtime's programs end with the last login of the account it runs under. `user`: that account, which has to be let linger for them to stay. */

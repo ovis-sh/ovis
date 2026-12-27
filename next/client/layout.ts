@@ -13,8 +13,26 @@ const PATIENCE_MS = 30_000;
 /** Git writes a large checkout, or deletes one, as long as a PC lets one request take. */
 const GIT_MS = 60_000;
 
+/** So many changes are on their way from this window, and the panes that they made not long ago. */
+let asked = 0;
+const made = new Set<string>();
+/** Whether `pane` may be in front in herdr's own window because of what was asked for here, whose answer leads there itself (follow-focus.ts). */
+export const isOurs = (pane: string): boolean => asked > 0 || made.has(pane);
+
 /** Asks a PC for a change to its workspaces. It is never sent again by itself: the list tells what was done. */
 export async function change(address: string, wanted: Change): Promise<Outcome> {
+  asked++;
+  const outcome = await request(address, wanted);
+  asked--;
+  if ("pane" in outcome && outcome.pane !== null) {
+    const { pane } = outcome;
+    made.add(pane);
+    setTimeout(() => made.delete(pane), 10_000);
+  }
+  return outcome;
+}
+
+async function request(address: string, wanted: Change): Promise<Outcome> {
   try {
     const answer = await fetch(`${address}/v1/layout`, { method: "POST", body: JSON.stringify(wanted), signal: within(wanted.do.endsWith("_worktree") || "base" in wanted ? GIT_MS : PATIENCE_MS) });
     // no PC has heard of it
