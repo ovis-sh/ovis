@@ -124,6 +124,11 @@ function canonicalRoots(roots: readonly string[]): string[] {
 }
 
 function candidate(path: string, roots: readonly string[], cwd: string): OmoCandidate | null {
+  const found = headerIn(path, roots);
+  return found?.cwd === cwd ? found.file : null;
+}
+/** A session's file as its header tells it, whichever folder it is of. */
+function headerIn(path: string, roots: readonly string[]): { cwd: unknown; file: OmoCandidate } | null {
   let fd: number | undefined;
   try {
     const canonical = realpathSync(path);
@@ -135,9 +140,9 @@ function candidate(path: string, roots: readonly string[], cwd: string): OmoCand
     const bytes = Buffer.alloc(4096);
     const length = readSync(fd, bytes, 0, bytes.length, 0);
     const header = JSON.parse(bytes.subarray(0, length).toString("utf8").split("\n")[0]!);
-    if (header?.type !== "session" || header.cwd !== cwd || typeof header.id !== "string") return null;
+    if (header?.type !== "session" || typeof header.id !== "string") return null;
     const timestamp = typeof header.timestamp === "string" ? Date.parse(header.timestamp) : NaN;
-    return { path: canonical, id: header.id, createdAt: Number.isFinite(timestamp) ? timestamp : null, store: root, identity: `${opened.dev}:${opened.ino}` };
+    return { cwd: header.cwd, file: { path: canonical, id: header.id, createdAt: Number.isFinite(timestamp) ? timestamp : null, store: root, identity: `${opened.dev}:${opened.ino}` } };
   } catch { return null; }
   finally { if (fd !== undefined) closeSync(fd); }
 }
@@ -735,15 +740,17 @@ export function omoHeldRecord(folder: string, processes: readonly { pid: number;
   return files.length === 0 && !named ? { begun: own } : undefined;
 }
 
-/** The session that the header of each file names: a file keeps that once it is written, and a folder may have thousands. */
-const headerIds = new Map<string, string>();
+/** The session and the folder that the header of each file names: a file keeps them once it is written, and a folder may have thousands, also of another project whose path makes the same name. */
+const headerIds = new Map<string, { id: string; cwd: unknown }>();
 function headerId(path: string, roots: readonly string[], cwd: string): string | undefined {
-  const known = headerIds.get(path);
-  if (known !== undefined) return known;
-  if (headerIds.size > 100_000) headerIds.clear();
-  const id = candidate(path, roots, cwd)?.id;
-  if (id !== undefined) headerIds.set(path, id);
-  return id;
+  let known = headerIds.get(path);
+  if (known === undefined) {
+    const found = headerIn(path, roots);
+    if (!found) return undefined;
+    if (headerIds.size > 100_000) headerIds.clear();
+    headerIds.set(path, known = { id: found.file.id, cwd: found.cwd });
+  }
+  return known.cwd === cwd ? known.id : undefined;
 }
 
 /** The live processes that have this session open. Where two do, both write into its file, and nobody can tell whose words are its last. */

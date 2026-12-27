@@ -117,6 +117,16 @@ describe.skipIf(process.platform !== "linux")("a Linux start from the stat line"
   const boot = { "/proc/stat": "cpu 1 2 3\nbtime 1790000000\n", "/proc/uptime": "100.00 50.00\n" };
   const readings = () => [processStartedAt, processStartIdentity, processStartUpperBound, processStartLowerBound].map((read) => read(PID));
 
+  it("asks when the host started once, and again only after the clock was set", () => {
+    const at = 1_790_500_000_000, files = (boot: string | { code: string }) => procFiles({ "/proc/stat": boot, [STAT]: statLine() });
+    using now = spyOn(Date, "now").mockReturnValue(at);
+    { using _files = files("btime 1790000000\n"); expect(processStartedAt(PID)).toBe(1_790_000_042_420); }
+    // it is not asked for, or this could not tell
+    { using _files = files({ code: "EIO" }); expect(processStartedAt(PID)).toBe(1_790_000_042_420); }
+    now.mockReturnValue(at + 3_600_000);
+    { using _files = files("btime 1790003600\n"); expect(processStartedAt(PID)).toBe(1_790_003_642_420); }
+  });
+
   it("is read after the last ') ' of a name that holds one", () => {
     using _now = spyOn(Date, "now").mockReturnValue(1_790_000_100_000);
     for (const name of ["codex", ODD_NAME]) {
