@@ -10,7 +10,7 @@ import { push, talk } from "./shop.ts";
 
 /** The ways people use the client. Each stands for a promise somebody relies on; the faults they once met are in the names. */
 /** `device`: what the page takes itself to be on, over a phone; `on`: the one browser that has it; `both`: something in it differs where the PC opens today's screens and not these `first`; `noise`: faults that are not Ovis's. */
-export type Ways = Record<string, { size?: { width: number; height: number }; on?: "chromium" | "webkit"; device?: Device; noise?: RegExp } & ({ both?: never; walk(way: Way): Promise<void> } | { both: true; walk(way: Way & { first: boolean }): Promise<void> })>;
+export type Ways = Record<string, { size?: { width: number; height: number }; on?: "chromium" | "webkit"; device?: Device; noise?: RegExp; /** It is about noon where the page is: a time some minutes from now is of the same day. */ noon?: true } & ({ both?: never; walk(way: Way): Promise<void> } | { both: true; walk(way: Way & { first: boolean }): Promise<void> })>;
 export interface Device { userAgent?: string; platform: string; touch: number }
 /** The last words of a chat, looked at after every frame: before it is drawn they may still be put back. */
 async function still({ page, pc, open }: Way): Promise<void> {
@@ -314,7 +314,7 @@ export const WAYS: Ways = {
     const list = page.getByRole("listbox", { name: "Commands" }), shut = page.getByRole("button", { name: "Close the list" });
     await see(list);
     const [first, close, field, menu] = await Promise.all([list.getByRole("option").first(), shut, form, list].map(async (one) => (await one.boundingBox())!)) as [DOMRect, DOMRect, DOMRect, DOMRect];
-    ok(close.y + close.height <= first.y + 1 && field.y - menu.y - menu.height < 16);
+    ok(close.y + close.height <= first.y + 1 && field.y - menu.y - menu.height < 16 && field.y - menu.y - menu.height >= -1);
   } },
 
   "the app opens on a phone in the chat one was in last, and the list one goes to stays, with that chat lit": { async walk({ page, open }) {
@@ -323,6 +323,15 @@ export const WAYS: Ways = {
     await open("/next/");
     await see(list);
     await Bun.sleep(300);
+    equal(at(), "/next/");
+    // the list that somebody has gone back to is there when it is loaded again
+    await tap(page.locator(".agents").getByRole("link", { name: "결제 중복 막기" }));
+    await until(() => at().startsWith("/next/pane/pay"));
+    await page.goBack();
+    await until(() => at() === "/next/");
+    await page.reload();
+    await see(list);
+    await Bun.sleep(500);
     equal(at(), "/next/");
     await open("/next/pane/export");
     await see(box(page));
@@ -350,6 +359,9 @@ export const WAYS: Ways = {
     await card(page).getByRole("button", { name: "Whole question" }).tap();
     await gone(card(page).getByText("Scope", { exact: true }));
     ok(await card(page).getByRole("heading", { name: "Which parts?" }).isVisible());
+    // where no card has it, as in what a helper did, the line does
+    pc.gone("question:q1");
+    await until(async () => (await page.locator(".work").textContent())!.includes("Which parts?"));
   } },
 
   "a pane without an agent is a terminal by any address, and stays one when somebody starts an agent in it": { async walk({ page, pc, open }) {
@@ -1664,7 +1676,7 @@ export const WAYS: Ways = {
     ok(inside);
   } },
 
-  "a usage limit is told in plain words with the time it opens, and an agent goes on after it once, where somebody asked for that": { async walk({ page, pc, open }) {
+  "a usage limit is told in plain words with the time it opens, and an agent goes on after it once, where somebody asked for that": { noon: true, async walk({ page, pc, open }) {
     const { card, button, says, reached } = limitOf(page, pc);
     reached(Date.now() + 170_000);
     await open();
@@ -1715,7 +1727,7 @@ export const WAYS: Ways = {
     deepEqual(pc.typed.slice(3), ["pay gets continue"]);
   } },
 
-  "of the card of a usage limit no press is taken for another one, and what did not come of one is told until it is known": { async walk({ page, pc, open }) {
+  "of the card of a usage limit no press is taken for another one, and what did not come of one is told until it is known": { noon: true, async walk({ page, pc, open }) {
     const { card, button, says, reached } = limitOf(page, pc), alert = card.getByRole("alert"), click = (name: string): Promise<void> => button(name).evaluate((element) => { (element as unknown as { click(): void }).click(); });
     pc.gone("question:q1");
     reached(Date.now() + 170_000);
@@ -1795,7 +1807,7 @@ export const WAYS: Ways = {
     equal(pc.typed.length, 3);
   } },
 
-  "a device that may only watch sees how a usage limit stands, and no button": { async walk({ page, pc, open }) {
+  "a device that may only watch sees how a usage limit stands, and no button": { noon: true, async walk({ page, pc, open }) {
     pc.watch = true;
     pc.gone("question:q1");
     const { card, reached } = limitOf(page, pc);
@@ -7524,16 +7536,21 @@ export const WAYS: Ways = {
     equal(await page.evaluate("document.documentElement.style.getPropertyValue('--own-bg')"), "");
   } },
 
-  "on a PC where nothing was begun yet, the guide for the first run comes once, from today's screens": { both: true, async walk({ page, pc, first, open }) {
+  "on a PC where nothing is open, what a first start needs stands in the list": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, both: true, async walk({ page, pc, open }) {
     pc.gone(...[...pc.entities.keys()].filter((key) => !key.startsWith("pc")));
-    const asked: string[] = [];
-    // right after somebody was let in there
-    await page.addInitScript("sessionStorage['ovis:next-unlock'] ??= Date.now()");
-    await page.route("**/?today=*", (route) => { asked.push(new URL(route.request().url()).search); return route.fulfill({ contentType: "text/html", body: "The guide" }); });
+    // a first start knows of no other PC yet
+    pc.put({ ...pc.entities.get("pc") as Pc, workspaces: [], others: [] });
+    const settings = page.getByRole("dialog", { name: "Settings", exact: true });
     await open("/next/");
-    if (first) { await see(page.getByText("The guide")); await open("/next/"); }
     await see(page.getByText("Nothing is open on this PC."));
-    deepEqual(asked, first ? ["?today=%2F"] : []);
+    for (const [step, heading] of [["Install an agent", "Agents"], ["Connect your phone", "PCs & devices"]] as const) {
+      await page.getByRole("link", { name: step }).click();
+      await see(settings.getByRole("heading", { name: heading, level: 1 }));
+      await page.keyboard.press("Escape");
+      await gone(settings);
+    }
+    await page.locator(".list").getByText("New work", { exact: true }).click();
+    await see(page.getByRole("heading", { name: "New workspace" }));
   } },
 
   "a PC that went back to an Ovis from before these screens opens its own, with what still waits here in the message box": { async walk({ page, pc, open }) {
@@ -8295,6 +8312,13 @@ export const WAYS: Ways = {
     await page.getByRole("link", { name: "Back", exact: true }).tap();
     await see(page.getByRole("link", { name: /idempotency/ }));
     equal(await find.inputValue(), "idemp");
+    // a finger empties it, and goes on writing
+    const clear = page.getByRole("button", { name: "Clear search" }), room = (await clear.boundingBox())!;
+    deepEqual([room.width, room.height], [44, 44]);
+    await clear.tap();
+    equal(await find.inputValue(), "");
+    equal(await find.evaluate((field) => field === field.ownerDocument.activeElement), true);
+    await gone(clear);
     // Enter means the words that stand there, not what was found for those before
     await find.fill("readme");
     await find.press("Enter");
@@ -8480,7 +8504,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await field.fill("mine");
     pc.put(known);
     // the box tells the folder of its file once that is another than the pane's
-    await see(page.locator("header").getByText("src", { exact: true }));
+    await see(page.locator("header").getByText(/^\d+ B · src$/));
     // what was not finished meanwhile is no reason to close it
     const sent = Promise.withResolvers<void>();
     pc.saving = sent.promise;
@@ -8612,11 +8636,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       };
     }`);
     pc.files.set("/home/me/shop/logo.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>');
+    const before = "data:text/html,before";
+    await page.goto(before);
     await open("/next/app/");
     await page.getByRole("link", { name: /^landing/ }).tap();
     await page.getByRole("link", { name: /^Back/ }).tap();
-    // the list the app began with is the one that leads back, and no second one
-    await until(() => page.evaluate<boolean>("history.state === null"));
+    await until(() => !page.url().includes("/pane/"));
+    // that is the list the app began with, and no second one: one step back from it is out of the app
+    await page.goBack();
+    equal(page.url(), before);
+    await page.goForward();
     await page.getByRole("link", { name: /^landing/ }).tap();
     await write(page, "이어서 해줘");
     // that folder is on another PC
@@ -8756,7 +8785,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => chat.getByRole("button", { name: "The page" }).locator("img").evaluate((picture) => (picture as unknown as { naturalWidth: number }).naturalWidth === 40));
     await tap(named("refund.ts"));
     await see(box.getByText("// this is src/orders/refund.ts"));
-    await see(box.getByText("src/orders", { exact: true }));
+    await see(box.getByText(/^\d+ B · src\/orders$/));
     ok(decodeURIComponent(page.url()).endsWith("/file//home/me/shop/src/orders/refund.ts#L2"));
     // back is the chat, and not the place where nothing was
     await tap(back);
@@ -8897,6 +8926,88 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await stand("README.md", `localhost:${served.port}`, "Changed files 3");
     await boxes.nth(2).getByRole("button", { name: "Close" }).click();
     await stand("README.md", `localhost:${served.port}`);
+  } },
+
+  "files on a PC: they share the room of their pane alone, a name can be typed at once, and what changed has a dot": { size: { width: 1440, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.6, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    await open("/next/pane/pay");
+    const wide = async (what: Locator): Promise<number> => (await what.boundingBox())!.width, pane = (name: string): Locator => page.locator(`section[data-menu='pane:${name}']`), box = page.locator("[data-box]");
+    await see(pane("export"));
+    const [own, other] = [await wide(pane("pay")), await wide(pane("export"))], files = page.getByRole("link", { name: "Files", exact: true });
+    await files.click();
+    const find = box.getByRole("searchbox", { name: "Find a file by its name" }), stands = async (): Promise<void> => {
+      ok(Math.abs(await wide(pane("export")) - other) < 1, "the other pane keeps its width");
+      ok(Math.abs(await wide(pane("pay")) - own / 2) < 1 && Math.abs(await wide(box) - own / 2) < 1, "and its own shares with it");
+    };
+    await until(() => find.evaluate((field) => field === document.activeElement));
+    await stands();
+    // nor does it go to the other one with who works there
+    await pane("export").getByRole("textbox").first().click();
+    await page.waitForURL(/\/pane\/export(\/|$)/);
+    await stands();
+    // what is new and what changed, in the folders and among what was found
+    await box.getByRole("button", { name: "src" }).click();
+    await box.getByRole("button", { name: "lib" }).click();
+    await see(box.getByRole("link", { name: "idempotency.ts" }).getByRole("img", { name: "New file" }));
+    equal(await box.getByRole("link", { name: "README.md" }).getByRole("img").count(), 0);
+    await find.fill("payments");
+    await see(box.getByRole("link", { name: /payments\.ts/ }).getByRole("img", { name: "Changed since the last commit" }));
+    await box.getByRole("button", { name: "Clear search" }).click();
+    equal(await find.inputValue(), "");
+    ok(await find.evaluate((field) => field === document.activeElement));
+    await box.getByRole("link", { name: "README.md" }).click();
+    await see(box.getByRole("heading", { name: /^README\.md ?\d+ B$/ }));
+    // one that stands there from before takes the keys from nobody
+    await box.getByRole("button", { name: "Back" }).click();
+    await page.reload();
+    await see(find);
+    equal(await find.evaluate((field) => field === document.activeElement), false);
+  } },
+
+  "a file that did not come while the PC is there is not said to have no connection": { async walk({ page, open }) {
+    // in the page itself: what its worker asks for in Safari no route of Playwright meets
+    await page.addInitScript(`{ const { fetch } = window; window.lost = true; window.fetch = (...of) => window.lost && /\\/v1\\/files/.test(of[0].url ?? of[0]) ? Promise.reject(new TypeError("Load failed")) : fetch(...of); }`);
+    await open("/next/pane/pay/file/README.md");
+    await see(page.getByText("This could not be read."));
+    equal(await page.getByText("No connection").count(), 0);
+    await page.evaluate("window.lost = false");
+    await page.getByRole("button", { name: "Try again" }).tap();
+    await see(page.getByRole("heading", { name: "checkout-api" }));
+  } },
+
+  "files: what is new in a folder that stands there has its dot, a file has the size it has on the PC, and a search that a cut ended says so": { async walk({ page, pc, open }) {
+    const shop = "/home/me/shop", text = `${shop}/ends.txt`;
+    pc.change("pay", { status: "idle" });
+    pc.files.set(text, "old\r\n");
+    pc.files.set(`${shop}/a\\b.txt`, "one");
+    pc.changes = { ...pc.changes!, files: [...pc.changes!.files, { path: "a/b.txt", was: null, what: "changed", added: 1, removed: 1 }] };
+    await page.addInitScript(`{ const { fetch } = window; window.fetch = (...of) => window.lost && /[?&]named=/.test(of[0].url ?? of[0]) ? Promise.reject(new TypeError("Load failed")) : fetch(...of); }`);
+    await open(`/next/pane/pay/file/${encodeURIComponent(shop)}`);
+    await see(page.getByRole("link", { name: "a\\b.txt" }));
+    pc.files.set(`${shop}/built.txt`, "one");
+    pc.changes = { ...pc.changes, files: [...pc.changes.files, { path: "built.txt", was: null, what: "new", added: null, removed: null }] };
+    await see(page.getByRole("link", { name: "built.txt" }).getByRole("img", { name: "New file" }));
+    // another file by that name on Linux
+    equal(await page.getByRole("link", { name: "a\\b.txt" }).getByRole("img").count(), 0);
+    // somebody else has saved the same words meanwhile, with other ends of the lines
+    await page.getByRole("link", { name: "ends.txt" }).tap();
+    await page.getByRole("button", { name: "Edit" }).tap();
+    await page.getByRole("textbox", { name: "ends.txt" }).fill("new\n");
+    pc.files.set(text, "new\n");
+    await page.getByRole("button", { name: "Save" }).tap();
+    await see(page.getByRole("button", { name: "Edit" }));
+    await see(page.getByRole("heading", { name: /^ends\.txt ?4 B$/ }));
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
+    // the request fails before anybody knows that the connection is gone
+    await page.evaluate("window.lost = true");
+    await page.getByRole("searchbox", { name: "Find a file by its name" }).fill("read");
+    await see(page.getByText("This could not be read."));
+    pc.off = true;
+    pc.cut();
+    await gone(page.getByText("This could not be read."));
+    await see(page.getByText("No connection").first());
   } },
 
   "who followed links in the box of a web page gets out of it at once, and everything still leads somewhere": { async walk({ page, open }) {
@@ -10516,8 +10627,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "a PC with nothing open says how to begin, also where a pane was open the last time": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
     await open("/next/pane/count/terminal");
-    // the guide of today's screens is for the first run alone
-    await page.evaluate(() => { localStorage.setItem("ovis:settings", "{}"); });
     await see(page.getByRole("link", { name: /landing/ }).first());
     await written(page);
     await page.goto("about:blank");
@@ -10525,6 +10634,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/");
     const begins = page.getByRole("main").getByRole("link", { name: "New work" });
     await see(begins);
+    await see(page.getByRole("main").getByText("Nothing is open on this PC."));
     // a connection that is gone only just now has closed nothing
     pc.off = true;
     pc.cut();
@@ -12180,7 +12290,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   // a file that a part needs, and the part itself: Safari and older Chromes remember of a module that it did not come
   ...Object.fromEntries((["the part itself", "a file that it needs"] as const).map((which): [string, Ways[string]] => [`a part that did not come once is there at the next press, without the page being loaded anew: ${which}`, { async walk({ page, pc, open }) {
     const from = join(import.meta.dirname, "../../dist/next"), [part] = [...new Bun.Glob("settings-dialog-*.js").scanSync(join(from, "assets"))];
-    const needs = [...(await Bun.file(join(from, "assets", part!)).text()).matchAll(/from\s*["'`]\.\/([\w.-]+)/g)].map(([, name]) => name!).find((name) => name.startsWith("settings-parts-"));
+    const needs = [...(await Bun.file(join(from, "assets", part!)).text()).matchAll(/from\s*["'`]\.\/([\w.-]+)/g)].map(([, name]) => name!).find((name) => name.startsWith("settings-sync-"));
     const file = which === "the part itself" ? part! : needs!;
     pc.gone("question:q1");
     // before the worker keeps it
@@ -13399,13 +13509,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("combobox", { name: "Interface font" }).click();
     await page.getByRole("option", { name: "Noto Sans" }).click();
 
-    // Point 14: Japanese shows its own name and can be chosen again
-    await page.getByRole("combobox", { name: "Language" }).click();
-    await page.getByRole("option", { name: "日本語" }).click();
-    await see(page.getByRole("combobox", { name: "Language" }).getByText("日本語"));
-    await page.getByRole("combobox", { name: "Language" }).click();
-    await page.getByRole("option", { name: "System" }).click();
-
     await page.getByRole("link", { name: "Chat", exact: true }).click();
     await page.getByRole("radiogroup", { name: "Chat width" }).getByRole("radio", { name: "Wide" }).click();
     await see(page.locator('html[data-chat="wide"]'));
@@ -13562,7 +13665,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("switch", { name: "Show pictures in the terminal" }));
     equal(await page.getByRole("radiogroup", { name: "Bar style" }).count(), 0);
     const herdr = page.getByRole("radiogroup", { name: "herdr window" });
-    equal(await herdr.getByRole("radio", { name: "Follow its focus" }).getAttribute("aria-checked"), "true");
+    // what today's follows besides is not offered here
+    equal(await herdr.getByRole("radio", { name: "Use alongside" }).getAttribute("aria-checked"), "true");
     await herdr.getByRole("radio", { name: "Separate" }).click();
     equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").followHerdrFocus), false);
 
@@ -13874,9 +13978,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await box(page).evaluate((field) => (field as unknown as { taken?: boolean }).taken), undefined, "the box took the keyboard");
   } },
 
-  "settings let the keyboard reach the themes also with one that only the old Ovis draws, and say which languages are only for that one": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "settings let the keyboard reach the themes also with one that only the old Ovis draws, and keep a language that only that one has": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "gruvbox", lightTheme: "codex" })); });
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "gruvbox", lightTheme: "codex", language: "ja" })); });
     await open("/next/settings/appearance");
     const strip = page.getByRole("radiogroup", { name: "Dark theme" });
     await see(strip);
@@ -13888,10 +13992,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.locator('html[data-palette="charcoal"]'));
     const language = page.getByRole("combobox", { name: "Language" });
     await language.click();
-    for (const name of ["日本語", "简体中文"]) await see(page.getByRole("option", { name: `${name} (old Ovis only)` }));
-    for (const name of ["English", "한국어"]) await see(page.getByRole("option", { name, exact: true }));
-    await page.getByRole("option", { name: "日本語" }).click();
-    await see(language.getByText("日本語 (old Ovis only)"));
+    await see(page.getByRole("option", { name: "한국어" }));
+    deepEqual(await page.getByRole("option").allTextContents(), ["System", "English", "한국어"]);
+    // Japanese, as today's screens have it, is not offered; this page is in English, and what was chosen there stays, also once another setting was saved
+    await see(language.getByText("English"));
+    equal(await page.evaluate("JSON.parse(localStorage.getItem('ovis:settings')).language"), "ja");
   } },
 
   "settings are found by a word of their name or of what they are for, on every page, and the way leads to where they stand": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -13997,10 +14102,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       await page.getByRole("link", { name: group }).tap();
       await see(page.getByRole("heading", { name: group, level: 1 }));
       equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
-      // a phone cannot choose "Fit to screen" here, and keeps the other two
+      // a phone has no "Fit to screen", and keeps the other two
       if (group === "Terminal") {
         const display = page.getByRole("radiogroup", { name: "Terminal display mode" });
-        equal(await display.getByRole("radio", { name: "Fit to screen" }).isDisabled(), true);
+        equal(await display.getByRole("radio").count(), 2);
         await display.getByRole("radio", { name: "Original width" }).tap();
         equal(await display.getByRole("radio", { name: "Original width" }).getAttribute("aria-checked"), "true");
       }
@@ -14157,7 +14262,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
     // Skip confirmations for every agent requires confirmation with exact warning and preserves extra unknown keys
     await page.getByRole("button", { name: /Skip confirmations for every agent/ }).click();
-    const dialog = page.getByRole("dialog");
+    const dialog = page.getByRole("alertdialog");
     await see(dialog.getByText("Every agent started from Ovis will run commands without asking. Each row's reset puts it back."));
     await dialog.getByRole("button", { name: "Apply" }).click();
     await until(() => pc.preferences["claudeLaunchMode"] === "bypassPermissions" && pc.preferences["piApprovals"] === false);
@@ -14286,7 +14391,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.gone("question:q1");
     pc.runtimeHealth = runsOn("herdr-core");
     await open("/next/settings/runtime");
-    const sure = page.getByRole("dialog").getByRole("button", { name: "Switch and restart" });
+    const sure = page.getByRole("alertdialog").getByRole("button", { name: "Switch and restart" });
     await see(page.getByRole("button", { name: "Use this" }));
     await loseOnce(page, "/api/runtime");
     await page.getByRole("button", { name: "Use this" }).click();
@@ -14301,7 +14406,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.runtimeHealth = runsOn("herdr-core");
     await open("/next/settings/runtime");
     await page.getByRole("button", { name: "Use this" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Switch and restart" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Switch and restart" }).click();
     const restarts = page.getByText("Restarting Ovis on herdr TUI…");
     await see(restarts);
     pc.off = true; pc.cut();
@@ -14387,11 +14492,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => pc.preferences["restoreLostScreen"] === true);
     pc.runtimeSwitchRefusal = { status: 409, code: "runtime_locked", message: "this server cannot switch its runtime" };
     await page.getByRole("button", { name: "Use this" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Switch and restart" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Switch and restart" }).click();
     await see(page.getByRole("alert").filter({ hasText: "this server cannot switch its runtime" }));
     pc.runtimeSwitchRefusal = null;
     await page.getByRole("button", { name: "Use this" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Switch and restart" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Switch and restart" }).click();
     await see(page.getByText("Restarting Ovis on herdr TUI…"));
     deepEqual(pc.runtimeSwitches, ["herdr"]);
 
@@ -14410,7 +14515,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => (await lockSwitch.getAttribute("aria-checked")) === "true");
     await gone(page.getByRole("alert"));
 
-    // Watch-only: hides Use this / Setup guide / skills actions and disables Experimental toggles
+    // Watch-only: hides Use this / skills actions and disables Experimental toggles
     pc.watch = true;
     await open("/next/settings/runtime");
     await see(page.getByText("This device can only watch."));

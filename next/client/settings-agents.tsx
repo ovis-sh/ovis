@@ -1,5 +1,4 @@
-import { Dialog } from "@base-ui/react/dialog";
-import { ArrowUpDown, BookOpen, Bot, Box, CalendarClock, Check, ChevronDown, Compass, Gauge, Hand, History, Lock, type LucideIcon, MessageSquare, MessagesSquare, Monitor, MousePointer2, Plus, RotateCw, ShieldOff, SignalHigh, SquareTerminal, Tags, Users, X } from "lucide-react";
+import { ArrowUpDown, BookOpen, Bot, Box, CalendarClock, Check, ChevronDown, Gauge, Hand, History, Lock, type LucideIcon, MessageSquare, Monitor, MousePointer2, Plus, RotateCw, ShieldOff, SignalHigh, SquareTerminal, Tags, Users } from "lucide-react";
 import { type ComponentProps, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { UPDATE_HEADER } from "../protocol/preferences.ts";
 import { AGENT_PERMISSIONS, agentDisplayName, ALL_USAGE_MACHINES, CLAUDE_LAUNCH_MODES, CODEX_LAUNCH_MODES, MIN_HC_VERSION, MODEL_ALIASES, MODEL_NAME, modelCapability, PERMISSION_ON, skipPermission, SUPPORTED_AGENT_KINDS, supportedHcVersion, type AgentCatalogResponse, type AgentCatalogRow, type AgentIntegration, type AgentModelsResponse, type AgentSkillsChange, type AgentSkillsResponse, type RuntimeHealth, type RuntimeName, type StatuslineState } from "../protocol/settings-agents.ts";
@@ -8,13 +7,14 @@ import { copy } from "./copy.ts";
 import { agentRuns, InstallButton, InstallTile, NotInstalled, useInstalls } from "./install.tsx";
 import { later } from "./later.ts";
 import { within } from "./outbox.ts";
-import { Mark, matching, settingsLink, TOOL } from "./parts.tsx";
+import { Mark, matching, settingsLink } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { pcOf } from "./pcs.ts";
-import { pending, saved, set, settings } from "./settings.ts";
-import { BTN, BTN_GHOST, BTN_PRIMARY, Card, Choice, Fold, Found, INPUT, pcApi, Row, says, Segmented, Sought, SwitchRow, Toggle, StillRow } from "./settings-parts.tsx";
+import { pending, set, settings } from "./settings.ts";
+import { BTN, BTN_GHOST, Card, Choice, Fold, Found, INPUT, pcApi, Row, says, Segmented, Sought, SwitchRow, Toggle } from "./settings-parts.tsx";
 import { GroupNames } from "./settings-groups.tsx";
 import { isHeard, sharedValue } from "./settings-sync.ts";
+import { Sure } from "./sure.tsx";
 import { terminalSettings } from "./terminal/settings.ts";
 import { fetch } from "./way.ts";
 import { language, t } from "./words.ts";
@@ -33,24 +33,6 @@ const REQ_MS = 15_000, AGAIN_MS = 5_000, PROBE_MS = 20_000, LIST_MS = 600_000, N
 const probed = (key: string): Probe | undefined => { const kept = modelCache.get(key); return kept && Date.now() < kept.until ? kept.res : undefined; };
 
 const AgentRow = ({ id, name, label = name, ...row }: Omit<ComponentProps<typeof Row>, "label" | "icon" | "mark"> & { id: string; name: string; label?: string }) => <Row {...row} mark={<Mark agent={{ id, name }} size={16} />} label={label} />;
-
-function Confirm({ title, body, confirmLabel, cancelLabel, onConfirm, onClose }: { title: string; body: string; confirmLabel: string; cancelLabel: string; onConfirm: () => Promise<void> | void; onClose: () => void }) {
-  const [busy, setBusy] = useState(false);
-  return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-      <Dialog.Portal><Dialog.Backdrop className="fixed inset-0 z-20 bg-scrim" /><Dialog.Viewport className="fixed inset-0 z-20 flex items-center justify-center p-3">
-        <Dialog.Popup className="flex max-h-full w-110 max-w-full min-w-0 flex-col overflow-hidden rounded-lg border border-hair-strong bg-panel text-sm text-text shadow-menu outline-none">
-          <header className="flex flex-none items-center justify-between border-b border-hair py-2 pr-2 pl-4"><Dialog.Title className="font-semibold text-strong">{title}</Dialog.Title><Dialog.Close className={`${TOOL} text-dim`} disabled={busy} aria-label={cancelLabel}><X size={18} aria-hidden="true" /></Dialog.Close></header>
-          <div className="p-4"><p className="text-sm text-text">{body}</p></div>
-          <footer className="flex flex-none items-center justify-end gap-2 border-t border-hair p-3">
-            <button type="button" className={BTN} disabled={busy} onClick={onClose}>{cancelLabel}</button>
-            <button type="button" className={BTN_PRIMARY} disabled={busy} onClick={() => { setBusy(true); void Promise.resolve(onConfirm()).finally(() => setBusy(false)); }}>{confirmLabel}</button>
-          </footer>
-        </Dialog.Popup>
-      </Dialog.Viewport></Dialog.Portal>
-    </Dialog.Root>
-  );
-}
 
 function CopyCmd({ command, label, w }: { command: string; label: string; w: AgentsSettingsWords }) {
   const [copied, setCopied] = useState(false), timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -112,7 +94,7 @@ function SkillsCard({ own, watchOnly, w }: { own: PcView; watchOnly: boolean; w:
 }
 
 const useSplit = matching("(min-width: 900px)"), SUMMARY = "flex min-h-11 min-w-0 flex-1 items-center gap-3 px-4 py-2 text-left", FACT = "border-t border-hair [&>[data-row]]:min-h-11 [&>[data-row]]:px-0 [&>[data-row]]:pt-1 [&>[data-row]]:pb-0";
-function AgentsPage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; own: PcView; watchOnly: boolean; on: boolean; w: AgentsSettingsWords }) {
+function AgentsPage({ pcs, own, watchOnly, w }: { pcs: readonly PcView[]; own: PcView; watchOnly: boolean; w: AgentsSettingsWords }) {
   const [pcAddr, setPcAddr] = useState(own.address), target = pcs.find((p) => p.address === pcAddr) ?? own, isLocal = target.address === own.address;
   const { catalog, failed, checking, recheck, take } = useCatalog(target, watchOnly), checks = useRef<HTMLButtonElement>(null);
   const installs = useInstalls(target, (found, id) => {
@@ -156,7 +138,6 @@ function AgentsPage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; ow
     </div>}
     {target.connection !== "live" && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.pcOffline(target.name || w.runtime.thisPc)}</p>}
     <div className="-mb-3 flex flex-wrap items-center justify-end gap-3">
-      {!watchOnly && isLocal && <a className={BTN_GHOST} {...settingsLink(on, "agents", "guide")}><Compass size={14} aria-hidden="true" />{w.agents.setupGuide}</a>}
       <button ref={checks} type="button" className={`${BTN_GHOST} min-w-30`} aria-disabled={checking || target.connection !== "live" || undefined} aria-busy={checking || undefined} onClick={() => { if (!checking && target.connection === "live") recheck(); }}><RotateCw size={14} aria-hidden="true" />{checking ? w.agents.checking : w.agents.checkAgain}</button>
     </div>
     {catalog?.path_problem && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.agents.pathProblem}<br /><code className="font-mono wrap-anywhere">{catalog.path_problem}</code></p>}
@@ -236,7 +217,7 @@ function PermissionsPage({ own, watchOnly, w }: { own: PcView; watchOnly: boolea
       {failed && <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-blocked" role="alert"><span>{w.agents.catalogFailed}</span><button type="button" className={BTN} onClick={recheck}>{w.tryAgain}</button></div>}
     </Card>
     {pcOf(own)?.browses && <Card title={w.permissions.pages}><SwitchRow icon={Hand} label={w.permissions.pressLast} note={w.permissions.pressLastNote} help={w.permissions.pressLastDesc} usual checked={sharedValue("pressLastMyself") !== false} disabled={disabled} onChange={(v) => set("pressLastMyself", v, own)} /></Card>}
-    {confirming && <Confirm title={w.permissions.skipAll} body={w.permissions.skipAllBody} confirmLabel={w.apply} cancelLabel={w.cancel} onConfirm={() => { skipAll(); setConfirming(false); }} onClose={() => setConfirming(false)} />}
+    {confirming && <Sure title={w.permissions.skipAll} text={w.permissions.skipAllBody} yes={w.apply} act={() => { skipAll(); setConfirming(false); }} onClose={() => setConfirming(false)} />}
   </>;
 }
 
@@ -336,6 +317,8 @@ function UsagePage({ pcs, own, watchOnly, on, said, w }: { pcs: readonly PcView[
   const matched = remotes.find((p) => barePc(p.id!) === barePc(source) || (p.server && barePc(p.server) === barePc(source)));
   const selectedSource = source === ALL_USAGE_MACHINES ? (remotes.length > 0 ? ALL_USAGE_MACHINES : "") : source === "" ? "" : matched?.id ?? source;
   const unknownSource = selectedSource !== "" && selectedSource !== ALL_USAGE_MACHINES && !remotes.some((p) => p.id === selectedSource);
+  /** Of these the usage is what they last told, if anything. */
+  const away = selectedSource === ALL_USAGE_MACHINES ? pcs.filter((p) => !p.twin && p.connection !== "live" && !p.brief).map((p) => p.name || t.host) : [];
   const sourceOpts = [...(remotes.length > 0 ? [{ value: ALL_USAGE_MACHINES, label: w.usage.allPcs }] : []), { value: "", label: `${w.usage.thisPc} (${pcName})` }, ...remotes.map((p) => ({ value: p.id!, label: p.connection === "live" ? (p.name || p.id!) : `${p.name || p.id!} · ${w.offline}` })), ...(unknownSource ? [{ value: selectedSource, label: `${selectedSource} · ${w.offline}` }] : [])];
   return <>
     <Card>
@@ -348,6 +331,7 @@ function UsagePage({ pcs, own, watchOnly, on, said, w }: { pcs: readonly PcView[
         {slErr && <p className="px-4 py-2.5 text-xs text-blocked" role="alert">{slErr}</p>}
       </>}
     </Card>
+    {usageOn && away.length > 0 && <p className="px-4 text-xs text-dim">{w.usage.notRead(away.join(", "))}</p>}
     {usageOn && <p className="px-4 text-xs text-dim">{w.usage.metersNote}</p>}
     <Card><Row icon={Users} label={w.usage.otherAccounts} help={w.usage.otherAccountsDesc}><a className={BTN_GHOST} {...settingsLink(on, "usage", "other-accounts")}><Plus size={16} aria-hidden="true" />{said.old.addAccount}</a></Row></Card>
   </>;
@@ -355,7 +339,7 @@ function UsagePage({ pcs, own, watchOnly, on, said, w }: { pcs: readonly PcView[
 
 function RuntimePage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; own: PcView; watchOnly: boolean; on: boolean; w: AgentsSettingsWords }) {
   const pc = pcOf(own), pcName = own.name || w.runtime.thisPc, disabled = watchOnly || own.connection !== "live";
-  const [health, setHealth] = useState<RuntimeHealth | null>(null), [confirming, setConfirming] = useState<RuntimeName | null>(null), [restarting, setRestarting] = useState<RuntimeName | null>(null), [switchErr, setSwitchErr] = useState<string | null>(null);
+  const [health, setHealth] = useState<RuntimeHealth | null>(null), [confirming, setConfirming] = useState<RuntimeName | null>(null), [restarting, setRestarting] = useState<RuntimeName | null>(null), [switching, setSwitching] = useState(false), [switchErr, setSwitchErr] = useState<string | null>(null);
   useEffect(() => {
     if (own.connection !== "live") return;
     const abort = new AbortController();
@@ -384,12 +368,12 @@ function RuntimePage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; o
     return () => abort.abort();
   }, [own.address, own.connection, asksMove]);
   const doSwitch = async (to: RuntimeName): Promise<void> => {
-    setSwitchErr(null);
+    setSwitchErr(null); setSwitching(true);
     try {
       const r = await fetch(pcApi(own, "runtime"), { method: "POST", headers: { "content-type": "application/json", [UPDATE_HEADER]: "1" }, signal: within(REQ_MS), body: JSON.stringify({ runtime: to }) });
       if (r.ok) setRestarting(to); else { const e = await r.json().catch(() => null) as { error?: { message?: string } } | null; setSwitchErr(e?.error?.message ?? `HTTP ${r.status}`); }
     } catch { setSwitchErr(t.maybeDone); }
-    setConfirming(null);
+    setSwitching(false); setConfirming(null);
   };
   const others = pcs.filter((p) => p.address !== own.address && !p.twin);
   return <>
@@ -410,24 +394,10 @@ function RuntimePage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; o
       </>}
     </Card>
     {others.length > 0 && <Card title={w.runtime.otherPcs}>{others.map((p) => { const info = pcOf(p); return <Row key={p.address} icon={Monitor} label={p.name || p.address}><span className="text-sm text-dim tabular-nums">{p.connection !== "live" ? w.offline : [info?.runtime, info?.version].filter(Boolean).join(" ") || "—"}</span></Row>; })}</Card>}
-    {confirming && <Confirm title={confirming === "herdr-core" ? w.runtime.switchToCoreTitle : w.runtime.switchToTuiTitle} body={`${confirming === "herdr-core" ? w.runtime.switchToCoreBody : w.runtime.switchToTuiBody}${confirming === "herdr" && facts?.tui.running === false ? ` ${w.runtime.switchTuiOff}` : ""}`} confirmLabel={w.runtime.switchAndRestart} cancelLabel={w.cancel} onConfirm={() => doSwitch(confirming)} onClose={() => setConfirming(null)} />}
+    {confirming && <Sure title={confirming === "herdr-core" ? w.runtime.switchToCoreTitle : w.runtime.switchToTuiTitle} text={`${confirming === "herdr-core" ? w.runtime.switchToCoreBody : w.runtime.switchToTuiBody}${confirming === "herdr" && facts?.tui.running === false ? ` ${w.runtime.switchTuiOff}` : ""}`} yes={w.runtime.switchAndRestart} busy={switching} act={() => void doSwitch(confirming)} onClose={() => setConfirming(null)} />}
   </>;
 }
 
-/** The Collie's face, in its own colours in every theme, as an agent's logo is. */
-const Collie = () => <svg className="size-4" viewBox="0 0 64 64">
-  <path fill="#FBE8CB" d="M32 62.500c-3.600 0-6.600-1.400-8.400-3.800-4.200 1.300-8.700-.2-11-3.700-4.400-.4-7.900-3.700-8.300-8-.2-2.600.7-5 2.400-6.700-1.700-4.300-.3-9.200 3.500-11.800 1-5 4-8 8-9h27.600c4 1 7 4 8 9 3.800 2.600 5.200 7.500 3.500 11.800 1.700 1.700 2.600 4.100 2.400 6.700-.4 4.300-3.900 7.600-8.300 8-2.300 3.500-6.800 5-11 3.700-1.800 2.400-4.800 3.800-8.400 3.800Z"/>
-  <path fill="#A9622F" d="M15 24C12.500 17.500 12.300 10.500 14.600 5.200c.7-1.500 2.400-2 3.700-1C22.300 7.300 26 11.500 28 16.500Z"/>
-  <path fill="#A9622F" d="M49 24c2.500-6.500 2.700-13.500.4-18.800-.7-1.500-2.400-2-3.700-1C41.700 7.300 38 11.500 36 16.500Z"/>
-  <path fill="#7A4320" d="M14.600 5.200c.7-1.500 2.400-2 3.700-1 2.300 1.800 4.500 4 6.200 6.400-1.500 3.400-4.400 6.600-7.600 7.900-1 .4-2-.2-2.200-1.300-.8-4.200-1.100-8.700-.1-12Z"/>
-  <path fill="#7A4320" d="M49.400 5.200c-.7-1.500-2.400-2-3.700-1-2.300 1.800-4.500 4-6.200 6.400 1.500 3.400 4.400 6.600 7.600 7.900 1 .4 2-.2 2.200-1.300.8-4.200 1.100-8.700.1-12Z"/>
-  <path fill="#D5843F" d="M32 12c9.500 0 17.300 5.500 17.300 14.500 0 6-3.300 9.800-6.800 13-2 5-2.500 9.500-4.300 13-1.300 2.600-3.500 4-6.200 4s-4.900-1.400-6.200-4c-1.800-3.500-2.300-8-4.300-13-3.500-3.200-6.800-7-6.800-13C14.700 17.500 22.500 12 32 12Z"/>
-  <path fill="#FFF9EF" d="M32 12c.9 0 1.800.1 2.600.2-.7 6.300-.5 12.300.7 17.300 1.100 4.400 5 7 5 12.500 0 3.800-1.100 7.700-2.400 10.500-1.200 2.600-3.300 4-5.900 4s-4.700-1.400-5.900-4c-1.300-2.800-2.400-6.700-2.400-10.500 0-5.500 3.900-8.100 5-12.500 1.200-5 1.400-11 .7-17.300.8-.1 1.700-.2 2.600-.2Z"/>
-  <ellipse cx="22.800" cy="27.800" rx="2.500" ry="3" fill="#2E3A59"/><ellipse cx="41.200" cy="27.800" rx="2.500" ry="3" fill="#2E3A59"/>
-  <circle cx="23.700" cy="26.700" r=".9" fill="#fff"/><circle cx="42.100" cy="26.700" r=".9" fill="#fff"/>
-  <path fill="#2E3A59" d="M32 41c2.800 0 4.700 1.100 4.700 2.900 0 2-2.600 4-4.700 4s-4.700-2-4.700-4c0-1.800 1.900-2.900 4.700-2.900Z"/>
-  <path fill="none" stroke="#2E3A59" strokeWidth="1.600" strokeLinecap="round" strokeLinejoin="round" d="M32 47.500v2.300m0 0c-1.100 1.700-3.500 1.700-4.600.2m4.600-.2c1.100 1.700 3.500 1.700 4.600.2"/>
-</svg>;
 function ExperimentalPage({ own, watchOnly, said, w }: { own: PcView; watchOnly: boolean; said: SettingsWords; w: AgentsSettingsWords }) {
   const pcName = own.name || w.runtime.thisPc, disabled = watchOnly || own.connection !== "live", e = w.experimental;
   const shared = (icon: LucideIcon, label: string, desc: string, key: string) => <SwitchRow icon={icon} label={label} help={<>{desc} {w.scopeAllDevices(pcName)}</>} usual={false} checked={sharedValue(key) === true} disabled={disabled} onChange={(v) => set(key, v, own)} />;
@@ -437,11 +407,9 @@ function ExperimentalPage({ own, watchOnly, said, w }: { own: PcView; watchOnly:
       {shared(Tags, said.rows.namedGroups.label, said.rows.namedGroups.help, "agentNamedGroups")}
       {sharedValue("agentNamedGroups") === true && <Found text={[said.rows.namedGroups.label, said.rows.namedGroups.help]}><GroupNames own={own} disabled={disabled} w={e} /></Found>}
       {shared(Lock, e.agentLocks, e.agentLocksDesc, "agentLocks")}
-      <StillRow of="collie" mark={<Collie />} value={saved("ovis:collie") === true} />
       <SwitchRow icon={MousePointer2} label={said.terminal.codexDrag} help={said.help.codexDrag} usual={false} checked={terminalSettings.codexDrag} onChange={(v) => set("codexDrag", v, own)} />
     </Card>
     <Card title={said.groups.agents}>
-      <StillRow of="sideTalks" icon={MessagesSquare} value={saved("ovis:composer-btw") === true} />
       {shared(Bot, e.opencodeParentEnds, e.opencodeParentEndsDesc, "opencodeParentEnds")}
       {shared(MessageSquare, e.ompHeldFiles, e.ompHeldFilesDesc, "ompHeldFiles")}
     </Card>
@@ -451,7 +419,7 @@ function ExperimentalPage({ own, watchOnly, said, w }: { own: PcView; watchOnly:
 export function AgentSettingsPages({ page, pcs, own, watchOnly, on, said }: { page: AgentSettingsPageId; pcs: readonly PcView[]; own: PcView; watchOnly: boolean; on: boolean; said: SettingsWords }) {
   const w = useWords();
   if (!w) return <p className="px-4 py-3 text-xs text-dim" role="status">…</p>;
-  if (page === "agents") return <AgentsPage pcs={pcs} own={own} watchOnly={watchOnly} on={on} w={w} />;
+  if (page === "agents") return <AgentsPage pcs={pcs} own={own} watchOnly={watchOnly} w={w} />;
   if (page === "permissions") return <PermissionsPage own={own} watchOnly={watchOnly} w={w} />;
   if (page === "models") return <ModelsPage own={own} watchOnly={watchOnly} w={w} />;
   if (page === "usage") return <UsagePage pcs={pcs} own={own} watchOnly={watchOnly} on={on} said={said} w={w} />;

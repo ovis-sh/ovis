@@ -8,7 +8,7 @@ export const agentsWords: AgentsSettingsWords = {
   scopeNewSessions: (pc) => `${pc}에 저장되어 모든 기기에 적용됩니다. Ovis에서 새로 시작하는 세션부터 적용되며 이미 실행 중인 에이전트는 바뀌지 않습니다.`,
   scopeAllDevices: (pc) => `${pc}에 저장되어 모든 기기에 적용됩니다.`,
   agents: {
-    onThisPc: "이 PC", pcPicker: "PC", setupGuide: "에이전트 설치·연결", checkAgain: "다시 확인", checking: "확인 중…",
+    onThisPc: "이 PC", pcPicker: "PC", checkAgain: "다시 확인", checking: "확인 중…",
     executable: "실행 파일", sessionResume: "세션 재개", installed: "설치됨", notInstalled: "설치되지 않음",
     outdatedIntegration: "설치되어 있지만 이 herdr보다 오래되었습니다. 이 명령으로 업데이트하세요",
     integrationDesc: "이 에이전트의 세션 재개를 위한 herdr의 통합 기능입니다. 설치하면 에이전트의 설정이 바뀌므로 Ovis가 대신 설치하지 않고, 실행할 명령만 보여 줍니다.",
@@ -52,7 +52,7 @@ export const agentsWords: AgentsSettingsWords = {
     weekly: "주간", session: "세션", sortAccounts: "계정 정렬", sortAccountsDesc: "구독 제공업체별로 계정을 묶고, 각 그룹 안의 계정을 기본 순서·여유 순·사용량 순으로 정렬합니다.",
     savedOrder: "기본 순서", mostLeft: "여유 순", mostUsed: "사용량 순", statusline: "Claude 상태 줄에서 한도 읽기",
     statuslineDesc: "Claude 사용량 서비스가 막힌 네트워크를 위한 설정으로, 이 PC의 Claude Code 상태 줄을 감싸서 거기에 표시되는 한도를 읽습니다. 쓰던 상태 줄은 그대로 보이며, 끄면 Claude 설정을 원래대로 돌려놓습니다.",
-    metersNote: "각 계정의 실시간 사용량 미터는 사이드바 하단의 요금제 사용량 표시에서 바로 열 수 있습니다.",
+    metersNote: "각 계정의 실시간 사용량 미터는 워크스페이스 목록 맨 아래의 요금제 사용량 표시에서 바로 열 수 있습니다.", notRead: (pcs) => `오프라인 또는 사용 불가: ${pcs}`,
     otherAccounts: "다른 계정", otherAccountsDesc: "허브 연결, 계정 추가·제거, 계정 순서 및 숨김 관리는 다른 설정에서 열 수 있습니다.",
   },
   runtime: {
