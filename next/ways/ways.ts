@@ -12784,7 +12784,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "a note stands between the bar of a phone and its keyboard, and is pressed there; where they leave no room it waits": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    await open("/next/pane/pay");
+    await open("/pane/pay");
     let n = 0;
     for (const [width, height, top, keyboard, fits] of [[390, 844, 59, 336, true], [844, 390, 24, 200, false]] as const) for (const covers of [0, keyboard]) {
       await page.setViewportSize({ width, height });
@@ -12816,10 +12816,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       }, height - (fits ? covers : 0));
       ok(stands.bar > top && stands.top >= stands.bar && stands.bottom <= stands.seen && stands.isOnTop, JSON.stringify([width, height, stands]));
       await tap(view);
-      await until(() => new URL(page.url()).pathname === "/next/pane/refund");
+      await until(() => new URL(page.url()).pathname === "/pane/refund");
       pc.gone(`question:note ${n}`);
       pc.change("refund", { status: "working" });
-      await page.goto(new URL("/next/pane/pay", page.url()).href);
+      await page.goto(new URL("/pane/pay", page.url()).href);
     }
   } },
 
@@ -13110,7 +13110,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       globalThis.setTimeout = ((done: () => void, ms?: number) => wait(done, ms === 6_000 ? 60_000 : ms)) as typeof setTimeout;
       globalThis.WebSocket = class extends WebSocket { constructor(url: string) { super(url.replace("/v1/", "/none/")); } } as typeof WebSocket;
     });
-    await open("/next/settings/appearance");
+    await open("/settings/appearance");
     const dark = page.getByRole("radiogroup", { name: "Theme", exact: true }).getByRole("radio", { name: "Dark" });
     await see(dark);
     await until(() => news === 1);
@@ -13206,7 +13206,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
     await page.context().addInitScript(played);
-    await open("/next/");
+    await open("/");
     await see(page.getByText("landing"));
     asks(pcs.get("mini")!, "flag");
     await until(async () => (await page.title()).startsWith("(1)"));
@@ -13227,7 +13227,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const mini = pcs.get("mini")!, name = "Same name";
     pc.gone("question:q1");
     await page.context().addInitScript(played);
-    await open("/next/");
+    await open("/");
     await see(page.getByText("landing"));
     pc.change("export", { title: name, quiet: true, status: "working" });
     mini.change("flag", { title: name, status: "working" });
