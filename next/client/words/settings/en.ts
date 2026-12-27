@@ -13,7 +13,7 @@ export const words = {
     theme: "Theme", dark: "Dark", light: "Light", system: "System", darkTheme: "Dark theme", lightTheme: "Light theme", before: "Earlier themes", after: "Later themes", showDark: "Show dark themes", showLight: "Show light themes",
     uiFontSize: "Interface font size", uiFont: "Interface font", uiFontCustom: "Custom interface font", custom: "Custom", terminalFont: "Terminal font",
     terminalLineHeight: "Terminal line height", terminalFontSize: "Terminal font size", chatFont: "Chat font", chatFontSize: "Chat font size", fileFontSize: "File text size", density: "Density", comfortable: "Comfortable", compact: "Compact",
-    language: "Language", oldOnly: (language: string) => `${language} (old Ovis only)`, pcLoad: "PC load in the status bar", showUsage: "Plan limits", dec: (label: string) => `Decrease ${label}`, inc: (label: string) => `Increase ${label}`,
+    language: "Language", pcLoad: "PC load in the status bar", showUsage: "Plan limits", dec: (label: string) => `Decrease ${label}`, inc: (label: string) => `Increase ${label}`,
   },
   chat: {
     defaultView: "Panes open in", auto: "Auto", chat: "Chat", terminal: "Terminal", thinking: "Show thinking", hidden: "Hidden", folded: "Folded", expanded: "Expanded",
@@ -147,8 +147,6 @@ export const words = {
     herdrWindow: { label: "herdr window",
       help: "For when you also use herdr's own window on this PC. Separate keeps a pane attached to Ovis, at its size here, when you leave Ovis; Use alongside gives a pane you are not using back to herdr after a short delay.",
       options: { separate: "Separate", alongside: "Use alongside" } },
-    ghostty: { label: "Ghostty config",
-      help: "Takes what Ovis also has a setting for from the Ghostty config on this PC, with its config-file includes and its theme: the terminal font, scrollback, and the colors as an imported theme named Ghostty. Leave the path empty to read it where Ghostty looks. Every other key is listed as skipped." },
     testAlert: { label: "Test notification",
       help: "Sends one alert to this device now, so you can check that push alerts arrive here. If it cannot be sent, the line under the name says so." },
     namedGroups: { label: "Named agent groups",
@@ -156,7 +154,7 @@ export const words = {
     speed: { label: "This device's speed" },
   },
   old: {
-    sidebar: "Sidebar", fileFormat: "File format", import: "Import", browse: "Browse", record: "Record", resetShortcuts: "Reset shortcuts", editKeyBar: "Edit key bar", sendTest: "Send test", copy: "Copy", addAccount: "Add account", install: "Install",
+    sidebar: "Sidebar", fileFormat: "File format", import: "Import", record: "Record", resetShortcuts: "Reset shortcuts", editKeyBar: "Edit key bar", sendTest: "Send test", copy: "Copy", addAccount: "Add account", install: "Install",
     offHere: "Off on this device", alertsOff: "Alerts off", sent: "Test notification sent. Check this device for the alert.", sendFailed: "Could not send the test notification. Try again.", missing: "This device's push subscription is missing. Turn alerts on again.",
     gone: "The push service retired this device's subscription. Turn alerts on again to make a new one.", onAgain: "Turn alerts on again", onlyWatches: "This device can only watch.", sending: "Sending…",
     fileSizeHelp: "The text size of a file you open, in its preview and its source. It follows the chat font size until you set one here.",

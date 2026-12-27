@@ -28,7 +28,7 @@ export const words: SettingsWords = {
     theme: "테마", dark: "어둡게", light: "밝게", system: "시스템", darkTheme: "어두운 화면 색상", lightTheme: "밝은 화면 색상", before: "이전 테마", after: "다음 테마", showDark: "다크 테마 보기", showLight: "라이트 테마 보기",
     uiFontSize: "인터페이스 글자 크기", uiFont: "인터페이스 글꼴", uiFontCustom: "직접 입력한 인터페이스 글꼴", custom: "직접 입력", terminalFont: "터미널 글꼴",
     terminalLineHeight: "터미널 줄 간격", terminalFontSize: "터미널 글자 크기", chatFont: "채팅 글꼴", chatFontSize: "채팅 글자 크기", fileFontSize: "파일 글자 크기", density: "밀도", comfortable: "여유", compact: "촘촘",
-    language: "언어", oldOnly: (language) => `${language} (이전 Ovis만)`, pcLoad: "상태 표시줄에 PC 부하 표시", showUsage: "요금제 사용량 표시", dec: (label) => `${label} 줄이기`, inc: (label) => `${label} 키우기`,
+    language: "언어", pcLoad: "상태 표시줄에 PC 부하 표시", showUsage: "요금제 사용량 표시", dec: (label) => `${label} 줄이기`, inc: (label) => `${label} 키우기`,
   },
   chat: {
     defaultView: "패널을 열 때 보기", auto: "자동", chat: "채팅", terminal: "터미널", thinking: "생각 표시", hidden: "숨김", folded: "접어서", expanded: "펼쳐서",
@@ -160,8 +160,6 @@ export const words: SettingsWords = {
     herdrWindow: { label: "herdr 창",
       help: "이 PC에서 herdr 자체 창도 함께 쓸 때를 위한 설정입니다. 따로는 Ovis를 벗어나도 패널을 Ovis에 연결한 채 이곳 크기로 두고, 같이 쓰기는 쓰지 않는 패널을 잠시 뒤 herdr에 돌려줍니다.",
       options: { separate: "따로", alongside: "같이 쓰기" } },
-    ghostty: { label: "Ghostty 설정",
-      help: "이 PC의 Ghostty 설정에서 Ovis에도 있는 설정만 가져옵니다. config-file로 불러오는 파일과 테마도 함께 읽습니다. 터미널 글꼴, 스크롤백, 그리고 색은 Ghostty라는 이름의 가져온 테마가 됩니다. 경로를 비워 두면 Ghostty가 찾는 위치에서 읽습니다. 나머지 키는 건너뛴 항목으로 보여 줍니다." },
     testAlert: { label: "테스트 알림",
       help: "지금 이 기기로 알림을 하나 보내 푸시 알림이 여기에 도착하는지 확인합니다. 보낼 수 없으면 이름 아래 줄에서 알려 줍니다." },
     namedGroups: { label: "에이전트 그룹 직접 만들기",
@@ -169,7 +167,7 @@ export const words: SettingsWords = {
     speed: { label: "이 기기의 응답 속도" },
   },
   old: {
-    sidebar: "사이드바", fileFormat: "파일 형식", import: "가져오기", browse: "찾아보기", record: "키 입력", resetShortcuts: "단축키 초기화", editKeyBar: "키 바 편집", sendTest: "테스트 보내기", copy: "복사", addAccount: "계정 추가", install: "설치",
+    sidebar: "사이드바", fileFormat: "파일 형식", import: "가져오기", record: "키 입력", resetShortcuts: "단축키 초기화", editKeyBar: "키 바 편집", sendTest: "테스트 보내기", copy: "복사", addAccount: "계정 추가", install: "설치",
     offHere: "이 기기에서 꺼짐", alertsOff: "알림 꺼짐", sent: "테스트 알림을 보냈습니다. 이 기기에 알림이 도착했는지 확인하세요.", sendFailed: "테스트 알림을 보내지 못했습니다. 다시 시도하세요.", missing: "이 기기의 푸시 구독이 없습니다. 알림을 다시 켜세요.",
     gone: "이 기기의 알림 연결이 만료됐습니다.", onAgain: "알림 다시 켜기", onlyWatches: "이 기기는 보기만 할 수 있습니다.", sending: "보내는 중…",
     fileSizeHelp: "열어 본 파일의 글자 크기입니다(미리보기와 소스 모두). 여기서 정하기 전까지는 채팅 글자 크기를 따릅니다.",
