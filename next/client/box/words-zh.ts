@@ -22,7 +22,7 @@ export const zh: Words = {
   widthOfBoxes: "区域宽度。拖动可调整，双击恢复", reload: "重新加载", whichPage: "此电脑上的地址", onlyLocalPages: "这里只能打开此电脑提供的页面，例如 localhost:5173。",
   notFramed: "此页面使用 http，而 Ovis 通过 https 打开，浏览器不会在其中显示它。", onOtherPc: (name) => `只有 ${name} 自己能访问此页面。`, inBrowserOf: (name) => `在 ${name} 的浏览器中打开`, showsNoPage: (name) => `${name} 上的 Ovis 版本太旧，无法在这里显示网页。请先更新它。`, save: "保存", saving: "正在保存…",
   notSaved: "未能保存。", dropEdit: "放弃你的更改？", changedMeanwhile: "期间电脑上的此文件已被更改。要保留哪一份？", yours: "你的更改", onThePc: "电脑上的内容",
-  fromLine: (n) => `从第 ${n} 行起`, putMine: "用我的覆盖", takeTheirs: "使用电脑上的，放弃我的", goOnEditing: "继续编辑", helper: "助手",
+  fromLine: (n) => `从第 ${n} 行起`, putMine: "用我的版本覆盖", takeTheirs: "使用电脑上的版本，放弃我的修改", goOnEditing: "继续编辑", helper: "助手",
   folderAbove: "上级文件夹", andMore: "还有更多。",
   noFile: {
     connection: "没有连接。", failed: "无法读取。", not_found: "没有这个文件。", secret: "Ovis 不会打开密钥、密码及其自身的记录。", too_large: "文本太长，无法在这里显示。",

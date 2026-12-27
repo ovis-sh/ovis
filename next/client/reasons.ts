@@ -8,7 +8,7 @@ const SENTENCES: readonly (readonly [RegExp, string, string, string])[] = [
   [/^The new terminal is open, but nothing was started in it: (.+)$/s, "새 터미널은 열었지만 안에서 아무것도 시작하지 못했어요. …",
     "新しいターミナルは開きましたが、中では何も開始されていません。…", "新终端已打开，但其中没有启动任何内容。…"],
   [/^its shell went to (.+)$/s, "셸이 다른 폴더로 갔어요: $1",
-    "シェルが別のフォルダーに移動しています: $1", "Shell 转到了其他文件夹：$1"],
+    "シェルが別のフォルダーに移動しました: $1", "Shell 转到了其他文件夹：$1"],
   [/^its shell shows no prompt yet$/, "셸이 아직 준비되지 않았어요.",
     "シェルの準備がまだできていません。", "Shell 尚未就绪。"],
   [/^this device has no access any more$/, "이 기기는 이제 접근할 수 없어요.",

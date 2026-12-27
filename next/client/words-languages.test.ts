@@ -6,7 +6,7 @@ import { parseSync } from "vite";
 /**
  * Every word that is written in Korean beside its English is written in Japanese and in Chinese too, and says as much. The
  * words are found in the sources, so a part that comes later is read here without being named: files of one language each
- * (`words/ko.ts`), `{ en, ko }`, `const ko`, and `language === "ko" ? … : …`.
+ * (`words/ko.ts`), `{ en, ko }`, `const ko`, `language === "ko" ? … : …`, and the rows of a table (`reasons.ts`).
  */
 const NEXT = join(import.meta.dirname, ".."), LANGUAGES = ["en", "ko", "ja", "zh"] as const, NEW = ["ja", "zh"] as const;
 type Language = typeof LANGUAGES[number];
@@ -14,7 +14,7 @@ interface Node { type: string; start: number; end: number; [key: string]: unknow
 interface Source { text: string; tops: Map<string, Node>; imported: Map<string, [file: string, name: string]>; body: Node[]; evaluated: Map<string, unknown> }
 /** Where the words of one part in one language stand: some file, and a piece of its text. */
 type Place = [Source, Node];
-interface Part { name: string; at: Partial<Record<Language, Place>> }
+interface Part { name: string; at: Partial<Record<Language, Place>>; row?: true }
 
 /** Names, keys of a keyboard and commands, which are written alike on purpose: by the end of the key. */
 const NAMES = [
@@ -28,7 +28,7 @@ const STAYS: Readonly<Record<typeof NEW[number], readonly string[]>> = {
   zh: [...NAMES, "names.Escape", "names.BackTab", "new.tsx:agent", "new.tsx:onlyTerminal", "models.agent"],
 };
 /** Terms that were given up for another: one thing has one name. */
-const GIVEN_UP = { ja: /端末|ログイン(?!環境|が終わる)|ブラウザ(?!ー)|キャンセルされ/, zh: /代理|智能体|特工|您|帐户|签出|(?<!方向键)面板/ };
+const GIVEN_UP = { ja: /端末|デフォルト|ログイン(?!環境|が終わる)|ブラウザ(?!ー)|キャンセルされ/, zh: /代理|智能体|特工|您|帐户|签出|(?<!方向键)面板/ };
 
 const isNode = (one: unknown): one is Node => typeof one === "object" && one !== null && "type" in one;
 const inside = (node: Node): Node[] => Object.values(node).flat().filter(isNode);
@@ -94,6 +94,11 @@ for (const [file, source] of sources) {
       const at = Object.fromEntries((node["properties"] as Node[]).flatMap((one): [string, Place][] => { const key = String(literal(one["key"])); return one.type === "Property" && !one["shorthand"] && (LANGUAGES as readonly string[]).includes(key) && isNode(one["value"]) && !source.text.slice(one["value"].start, one["value"].end).includes("import(") ? [[key, [source, one["value"]]]] : []; })) as Part["at"];
       if (at.ko && typeof valueOf(at.ko) !== "number") parts.push({ name: `${name}:${source.text.slice(0, node.start).split("\n").length}`, at });
     }
+    // a row of a table: what a PC says in English, and that in Korean, Japanese and Chinese
+    if (node.type === "ArrayExpression") {
+      const [english, ...columns] = node["elements"] as Node[];
+      if (english && "regex" in english && /[가-힣]/.test(String(literal(columns[0])))) parts.push({ name: `${name}:${source.text.slice(0, node.start).split("\n").length}`, row: true, at: Object.fromEntries((["ko", ...NEW] as const).flatMap((language, column) => columns[column] ? [[language, [source, columns[column]]]] : [])) });
+    }
     // `language === "ko" ? … : language === "ja" ? … : …`, of the page's own language
     if (node.type === "ConditionalExpression" && source.imported.has("language")) {
       const at: Partial<Record<string, Node>> = {};
@@ -147,8 +152,11 @@ function said([source, node]: Place, english: Map<string, unknown[][]> | null, c
   return all;
 }
 
+/** What a row takes from the sentence that it stands for. */
+const taken = (words: string): string => [...new Set(words.match(/\$\d|…/g))].sort().join(" ");
+
 /** Every word with what is wrong of it. */
-function wrong({ name, at }: Part): string[] {
+function wrong({ name, at, row }: Part): string[] {
   if (!at.ko) return [`${name}: nothing in ko`];
   const calls = new Map<string, unknown[][]>(), english = said(at.en ?? at.ko, null, calls), korean = said(at.ko, calls, calls);
   return NEW.flatMap((language) => {
@@ -161,6 +169,7 @@ function wrong({ name, at }: Part): string[] {
       const plain = now.replace(MARK, "");
       return [
         ...[...new Set(en.match(MARK) ?? [])].filter((one) => ko.includes(one) && !now.includes(one)).map((one) => `${its}: lost ${one}: ${now}`),
+        ...row && taken(now) !== taken(ko) ? [`${its}: takes ${taken(now)} for ${taken(ko)}: ${now}`] : [],
         ...now === en && /[a-z]/i.test(plain) || /(?:\b[A-Za-z][a-z]+ ){3}/.test(plain) ? [`${its}: is English: ${now}`] : [],
         ...GIVEN_UP[language].test(now) || /[가-힣]/.test(now) || language === "zh" && /[ぁ-んァ-ヴ]/.test(now) ? [`${its}: a word of elsewhere: ${now}`] : [],
         ...language === "ja" && /[ぁ-んァ-ヶ一-龠]\.(?: |$)/.test(now) || language === "zh" && /[一-龠](?:[.,!?;]|:)(?: |$)/.test(now) ? [`${its}: a mark of English: ${now}`] : [],
@@ -172,6 +181,7 @@ function wrong({ name, at }: Part): string[] {
 it("finds the words of every part", () => {
   expect(parts.length).toBeGreaterThan(40);
   for (const name of ["client/words/en.ts", "client/words/settings/en.ts", "client/words/settings/agents-en.ts", "client/chat/words.ts", "client/box/words.ts", "client/away.tsx", "client/pull-window.tsx", "client/git-address.tsx"]) expect(parts.map((one) => one.name)).toContain(name);
+  expect(parts.filter(({ name, row }) => row && name.startsWith("client/reasons.ts:")).length).toBe([...sources.get(join(NEXT, "client/reasons.ts"))!.text.matchAll(/^ {2}\[\//gm)].length);
 });
 
 it("says in Japanese and Chinese all that the English says, with what it is given, and none of it in English", () => {

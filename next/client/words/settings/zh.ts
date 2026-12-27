@@ -38,7 +38,7 @@ export const words: SettingsWords = {
   },
   terminal: {
     inputMode: "终端输入模式", direct: "直接输入", line: "输入框", displayMode: "终端显示模式", fit: "适应屏幕", wrap: "按屏幕宽度换行", original: "按原始宽度显示",
-    secretField: "密码输入框", wheelSpeed: "滚轮滚动速度", scrollback: "回滚记录", mb: (n) => `${n} MB`, renderer: "终端渲染方式", auto: "自动",
+    secretField: "密码输入框", wheelSpeed: "滚轮滚动速度", scrollback: "滚动缓冲区", mb: (n) => `${n} MB`, renderer: "终端渲染方式", auto: "自动",
     webgl2: "GPU（WebGL2）", dom: "页面文字（DOM）", barStyle: "按键栏样式", lean: "精简", basic: "基本",
     keyboardOnRequest: "点击终端时不打开键盘", foldBar: "使用输入框时隐藏按键栏", doubleTapPaste: "双击终端以粘贴",
     haptics: "按键时振动", attachButton: "附加文件按钮", clipboard: "从窗格写入剪贴板", images: "在终端显示图片", codexDrag: "Codex 窗格：由 Codex 选择和滚动",

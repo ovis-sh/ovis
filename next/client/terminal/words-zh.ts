@@ -8,7 +8,7 @@ export const zh: Words = {
   cannotPaste: "未粘贴：浏览器不允许", nothingCopied: "没有可粘贴的内容：剪贴板为空", noKey: "Ctrl、Alt 组合键请切换到英文键盘，或使用按键栏的 ^C。", uploading: "正在上传…", unread: (files) => `无法读取，已略去：${files}`, tooLarge: (files) => `文件太大，无法附加：${files}。单个文件最大 32 MB。`, unchanged: (names) => `此浏览器无法将 HEIC 转换为 JPEG，将原样发送：${names}。其中可能仍包含拍摄地点。`, notUploaded: "未能上传文件",
   viewOf: (command) => `为 ${command} 打开`, backToChat: "返回聊天",
   fitHere: "使终端适应此窗口大小", ownSize: "恢复终端自己的大小", forAll: "电脑上也会改变", wraps: "按屏幕宽度换行", ownWidth: "按原始宽度显示", markStart: "选择起点",
-  markEnd: "选择终点", selectText: "选择文本", quote: "引用到消息", isQuoted: "已添加到消息草稿", noQuote: "未引用：草稿是一条命令", tooLong: "太长，无法引用：请缩短消息或所选内容", selectHere: "像浏览器一样长按选择文本", findInTerminal: "在终端中查找", emptySearch: "清除搜索", previousPlace: "上一个匹配", nextPlace: "下一个匹配", notFoundNow: "暂时找不到",
+  markEnd: "选择终点", selectText: "选择文本", quote: "引用到消息", isQuoted: "已添加到消息草稿", noQuote: "未引用：草稿是一条命令", tooLong: "太长，无法引用：请缩短消息或所选内容", selectHere: "像浏览器一样长按选择文本", findInTerminal: "在终端中查找", emptySearch: "清除搜索", previousPlace: "上一个匹配", nextPlace: "下一个匹配", notFoundNow: "暂时无法查找",
   inputLine: "输入框", typeLine: "输入一行…", password: "密码或 PIN", neverKept: "不会保存", terminalKeys: "终端按键", showKeyboard: "显示键盘", hideKeyboard: "隐藏键盘",
   arrowPad: "方向键盘", replies: "快捷回复", noReplies: "还没有快捷回复。", sentBefore: "发送过的内容", nothingSent: "还没有从这里向此电脑的终端发送过内容。", clearSent: "清除", paste: "粘贴",
   enterKey: "Enter", clearLine: "清除此行", pressKey: (key) => `按下 ${key}`, keyLocked: (key) => `${key}，已锁定`, sendText: (text) => `发送 ${text}`,

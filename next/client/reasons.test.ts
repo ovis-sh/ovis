@@ -35,6 +35,6 @@ it("names what the sentence names, and gives the reason behind it in Korean too"
 
 it("names the same in Japanese and in Chinese", () => {
   const said = ["The checkout is at /srv/x, but no terminal opened in it: its shell went to /srv", "herdr-core 1.2.0 of mac is too old: 1.4.0 or later is needed there"];
-  expect(said.map((one) => translated(one, "ja"))).toEqual(["チェックアウトは /srv/x にありますが、ターミナルを開けませんでした。シェルが別のフォルダーに移動しています: /srv", "そのコンピューターの herdr-core は古いバージョンです（mac、1.2.0）。1.4.0 以降が必要です。"]);
+  expect(said.map((one) => translated(one, "ja"))).toEqual(["チェックアウトは /srv/x にありますが、ターミナルを開けませんでした。シェルが別のフォルダーに移動しました: /srv", "そのコンピューターの herdr-core は古いバージョンです（mac、1.2.0）。1.4.0 以降が必要です。"]);
   expect(said.map((one) => translated(one, "zh"))).toEqual(["检出位于 /srv/x，但未能在其中打开终端。Shell 转到了其他文件夹：/srv", "那台电脑的 herdr-core 版本过旧（mac，1.2.0）。需要 1.4.0 或更高版本。"]);
 });
