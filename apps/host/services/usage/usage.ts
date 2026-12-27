@@ -177,16 +177,17 @@ export class UsageService {
   /**
    * Whether the place an account is listed by (accountKey) still holds the sign-in it was read from, as its files say: no
    * provider is asked. One that holds another, or none, by now is forgotten, so that the next report says how it is. True
-   * for an account listed by its own id, which names the same one wherever it is signed in.
+   * for an account listed by its own id, which names the same one wherever it is signed in. `justRead`: a report was made
+   * since it was last asked.
    */
-  async stands(key: string): Promise<boolean> {
+  async stands(key: string, justRead = false): Promise<boolean> {
     // a report that began before may still write down what it found then
     while (this.pending) await this.pending.catch(() => undefined);
     const [source, entry] = [...this.entries].find(([, held]) => held.usage?.key === key && key.startsWith(`${held.usage.id}@`)) ?? [];
     const provider = this.providers.find(({ id }) => id === entry?.usage?.id);
     if (source === undefined || !entry || !provider) return true;
     // its CLI alone knows whose sign-in it holds (usage-antigravity.ts): the next report asks it again
-    if (provider.forget) { this.invalidate(provider.id); return true; }
+    if (provider.forget) { if (!justRead) this.invalidate(provider.id); return true; }
     let found: Found[];
     try { found = await provider.signIns(this.ctx); } catch { return true; }
     const now = found.find((signIn) => `${provider.id}|${signIn.source}` === source);
@@ -199,6 +200,12 @@ export class UsageService {
     this.searches.delete(provider.id);
     this.entries.delete(source);
     return false;
+  }
+
+  /** Whose sign-in was read last at the place of `key` (stands): the same for as long as it is the same account, also with a renewed token. Undefined for an account listed by its own id. */
+  whose(key: string): string | undefined {
+    const entry = [...this.entries.values()].find((held) => held.usage?.key === key && key.startsWith(`${held.usage.id}@`));
+    return entry && JSON.stringify([entry.usage?.account ?? entry.holder, entry.legacyKey]);
   }
 
   /** Maps discovered place-keyed local-only keys (`grok@<hash>`, `codex@<hash>`, `opencode@<hash>`) to their legacy pre-upgrade keys. */

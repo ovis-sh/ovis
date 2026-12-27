@@ -25,7 +25,7 @@ export class UsageAccountList {
   private readonly shownPath: string;
   private excludedLately: { readonly at: number; readonly hidden: string; readonly keys: ReadonlySet<string> | null } | null = null;
 
-  constructor(stateDir: string, private readonly usage: Pick<UsageService, "report"> & Partial<Pick<UsageService, "cachedReport" | "legacyAliases" | "stands">>, private readonly changed: () => void = () => {}) {
+  constructor(stateDir: string, private readonly usage: Pick<UsageService, "report"> & Partial<Pick<UsageService, "cachedReport" | "legacyAliases" | "stands" | "whose">>, private readonly changed: () => void = () => {}) {
     this.dir = stateDir;
     this.path = join(stateDir, "usage-removed.json");
     this.shownPath = join(stateDir, "usage-legacy-shown.json");
@@ -255,7 +255,10 @@ export class UsageAccountList {
     const shown = body["shown"], stands = shown === undefined || await this.usage.stands?.(key) !== false;
     const listed = (await this.usage.report()).providers.find((account) => account.key === key);
     if (!listed) return jsonResponse({ error: { code: "account_not_found", message: "This PC no longer lists that account" } }, 404);
-    if (!stands || (shown !== undefined && listed.account !== shown)) return jsonResponse({ error: { code: "account_changed", message: "Another account is signed in there now, and was not removed" } }, 409);
+    // the report may have taken its time, and another one may have been made since: looked at once more, with nothing to wait for after it
+    const whose = this.usage.whose?.(key);
+    const changed = !stands || (shown !== undefined && (listed.account !== shown || await this.usage.stands?.(key, true) === false || this.usage.whose?.(key) !== whose));
+    if (changed) return jsonResponse({ error: { code: "account_changed", message: "Another account is signed in there now, and was not removed" } }, 409);
     this.change(({ keys, restored }) => ({
       keys: keys.includes(key) ? keys : [...keys, key],
       restored: restored.filter((account) => account !== key),

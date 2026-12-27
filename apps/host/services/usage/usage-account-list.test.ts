@@ -444,8 +444,14 @@ it("removes only the account that was confirmed, also where another one signed i
     access_token: `h.${Buffer.from(JSON.stringify({ exp: 9_999_999_999 + renewed, "https://api.openai.com/auth": { chatgpt_plan_type: "plus" }, "https://api.openai.com/profile": { email } })).toString("base64url")}.s`, account_id: workspace,
   } }));
   signIn("first@example.test", "ws-1");
-  const usage = new UsageService({
-    home: root, env: {}, platform: "linux", now: () => 1_000, fetch: async () => Response.json({ rate_limit: { primary_window: { used_percent: 20, limit_window_seconds: 18_000 } } }),
+  let now = 1_000, meanwhile: (() => void) | null = null;
+  const usage: UsageService = new UsageService({
+    home: root, env: {}, platform: "linux", now: () => now, fetch: async () => {
+      const does = meanwhile;
+      meanwhile = null;
+      does?.();
+      return Response.json({ rate_limit: { primary_window: { used_percent: 20, limit_window_seconds: 18_000 } } });
+    },
     keychain: async () => ({ status: "missing" }), run: async () => null, has: () => false,
   }, USAGE_PROVIDERS.filter((provider) => provider.id === "codex"));
   const state = join(root, "state");
@@ -478,8 +484,20 @@ it("removes only the account that was confirmed, also where another one signed i
   expect(await remove({ account, shown: "second@example.test" })).toBe(204);
   expect(list.removed()).toEqual([account]);
 
-  // a page from before names none
+  // somebody else signs in while the numbers of the one that was confirmed are read, and is there by the end; also where
+  // another report has found them by then
   list.restore(account);
+  for (const [email, then] of [["third@example.test", () => {}], ["fourth@example.test", () => { void usage.report(true); }]] as const) {
+    const shown = (await accounts())[0]!.account;
+    now += 60 * 60_000;
+    meanwhile = () => { signIn(email, "ws-3"); then(); };
+    expect(await remove({ account, shown })).toEqual([409, "account_changed"]);
+    expect(meanwhile).toBeNull();
+    expect(list.removed()).toEqual([]);
+    expect(await accounts()).toEqual([{ key: account, account: email }]);
+  }
+
+  // a page from before names none
   expect(await remove({ account })).toBe(204);
   expect(list.removed()).toEqual([account]);
 });
