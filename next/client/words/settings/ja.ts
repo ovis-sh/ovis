@@ -5,7 +5,7 @@ export const words = {
   saving: "変更をサーバーに送信しています…", retry: "再試行", discard: "破棄", reload: "アプリを再読み込み",
   reloadLanguage: "ページの言語を切り替えるには再読み込みしてください。", reloadUsage: "プラン制限がまだ表示されていない場合は、リロードしてプラン制限の読み取りを開始します。",
   nextTerminal: "変更後に開いた端末がそれを取得します。", default: "デフォルト", reset: "リセット", off: "オフ",
-  search: "すべての設定を検索", found: "検索結果", noneFound: "一致する設定はありません。", openPage: (page: string) => `Open ${page}`, restore: "デフォルトに戻す", more: "その他の設定", changed: (n: number) => `${n} changed`,
+  search: "すべての設定を検索", found: "検索結果", noneFound: "一致する設定はありません。", openPage: (page: string) => `Open ${page}`, restore: "デフォルトに戻す", more: "その他の設定", changed: (n: number) => `${n} が変更されました`,
   groups: { appearance: "外観", chat: "チャット", terminal: "ターミナル", alerts: "通知", shortcuts: "ショートカット", agents: "エージェント", permissions: "権限", models: "モデル", usage: "使用量", runtime: "ランタイム", devices: "PCとデバイス", github: "GitHub", experimental: "試験的な機能", about: "情報" },
   sections: { typography: "タイポグラフィ", conversation: "会話", composer: "入力欄", quickReplies: "クイック返信", files: "ファイル", alertsFrom: "通知を受け取る PC", agents: "エージェント", connections: "接続", thisDevice: "このデバイス" },
   themes: { amber: "アンバー", charcoal: "チャコール", codex: "Codex", catppuccin: "Catppuccin", "catppuccin-latte": "キャットプッチンラテ", "tokyo-night": "東京の夜", "tokyo-night-day": "東京の夜の日" },
@@ -13,13 +13,13 @@ export const words = {
     theme: "テーマ", dark: "ダーク", light: "ライト", system: "システム", darkTheme: "ダークテーマ", lightTheme: "ライトテーマ", before: "前のテーマ", after: "次のテーマ", showDark: "ダークテーマを表示", showLight: "ライトテーマを表示",
     uiFontSize: "インターフェースの文字サイズ", uiFont: "インターフェースのフォント", uiFontCustom: "カスタムのインターフェースフォント", custom: "カスタム", terminalFont: "ターミナルのフォント",
     terminalLineHeight: "ターミナルの行の高さ", terminalFontSize: "ターミナルのフォントサイズ", chatFont: "チャットのフォント", chatFontSize: "チャットのフォントサイズ", fileFontSize: "ファイルの文字サイズ", density: "表示密度", comfortable: "ゆったり", compact: "コンパクト",
-    language: "言語", pcLoad: "ステータスバーに PC の負荷を表示", showUsage: "プランの使用量を表示", dec: (label: string) => `Decrease ${label}`, inc: (label: string) => `Increase ${label}`,
+    language: "言語", pcLoad: "ステータスバーに PC の負荷を表示", showUsage: "プランの使用量を表示", dec: (label: string) => `${label} を減らす`, inc: (label: string) => `${label}を増やす`,
   },
   chat: {
     defaultView: "ペインを開く表示", auto: "自動", chat: "チャット", terminal: "ターミナル", thinking: "思考を表示", hidden: "非表示", folded: "折りたたみ", expanded: "展開",
     width: "チャットの幅", narrow: "狭い", wide: "広い", full: "全幅", keepScreenOn: "画面をオンのままにする", enterSends: "Enter で送信", returnNewLine: "Return で改行",
     composerButtons: "入力欄のボタン", artifacts: "アーティファクト (Claude Code)", suggestion: "提案", longPaste: "長い貼り付けをファイルにする", showReplies: "入力欄の上に表示",
-    addReply: "返信を追加", restoreReplies: "デフォルトに戻す", reply: (n: number) => `Quick reply ${n}`, removeReply: (n: number) => `Remove quick reply ${n}`, wrapCode: "長い行を折り返す",
+    addReply: "返信を追加", restoreReplies: "デフォルトに戻す", reply: (n: number) => `クイック返信 ${n}`, removeReply: (n: number) => `クイック返信 ${n} を削除します`, wrapCode: "長い行を折り返す",
   },
   terminal: {
     inputMode: "端末入力モード", direct: "直接入力", line: "入力欄", displayMode: "端末の表示モード", fit: "画面に合わせる", wrap: "画面の幅で折り返す", original: "元の幅で表示",
@@ -31,12 +31,12 @@ export const words = {
   alerts: {
     device: "このデバイスの通知", turnOn: "通知をオンにする", turnOff: "オフにする", httpsOnly: "プッシュ通知には HTTPS または localhost が必要です。iPhone ではホーム画面に追加したアプリを使ってください。",
     denied: "ブラウザーの設定で通知を許可してから、もう一度お試しください。", when: "通知するとき", question: "応答待ち", permission: "許可が必要",
-    longDone: "長いターンの完了", anyDone: "毎ターンの完了", workers: "ほかのエージェントのタスク完了", error: "エラーで停止", sound: "通知音を鳴らす", fromPc: (name: string) => `Alerts from ${name}`,
+    longDone: "長いターンの完了", anyDone: "毎ターンの完了", workers: "ほかのエージェントのタスク完了", error: "エラーで停止", sound: "通知音を鳴らす", fromPc: (name: string) => `${name} からのアラート`,
   },
   shortcuts: {
-    pressing: "キーを押してください…", press: "新しいショートカットを押すか、Escapeでキャンセルします。", recordFor: (name: string) => `Record shortcut for ${name}`, taken: "割り当て済み", saveAnyway: "このまま保存",
+    pressing: "キーを押してください…", press: "新しいショートカットを押すか、Escapeでキャンセルします。", recordFor: (name: string) => `${name} のショートカットを録音する`, taken: "割り当て済み", saveAnyway: "このまま保存",
     chord: "CtrlまたはAltを（Shiftの有無にかかわらず）押したままキーを押してください。", chordMac: "⌘、Ctrl、または⌥を（Shiftの有無にかかわらず）押したままキーを押してください。", key: "このキーはショートカットにできません。", reserved: "このショートカットはブラウザまたはOSが使用します。",
-    terminal: (keys: string) => `${keys} is a terminal key: shells, editors and agents use it. Once saved, it no longer reaches the pane.`, browser: (keys: string) => `Your browser or operating system may intercept ${keys}.`,
+    terminal: (keys: string) => `${keys} is a terminal key: shells, editors and agents use it. Once saved, it no longer reaches the pane.`, browser: (keys: string) => `ブラウザまたはオペレーティング システムが ${keys} を傍受する可能性があります。`,
     names: {
       waiting: "次の待機ペインを開く", search: "ペインとコマンドを検索", face: "チャット / ターミナルを切り替え", quote: "メッセージに引用", find: "ターミナル内を検索", mine: "私のメッセージにジャンプ",
       write: "ペインの入力欄にフォーカス", up: "ペインを上にスクロール", down: "ペインを下にスクロール", list: "サイドバーの切り替え", begin: "新しいワークスペース", settings: "設定", tabBefore: "前のタブ", tabAfter: "次のタブ",
@@ -45,9 +45,9 @@ export const words = {
     },
   },
   about: {
-    version: "Ovis", running: (v: string) => `Running ${v}`, versionHelp: "この PC で動いている Ovis のバージョンです。「更新して再起動」は、表示されているリリースをインストールしてから Ovis を再起動します。", latest: "最新の状態です。", newer: (v: string) => `Version ${v} is available.`, check: "更新を確認", updateHerdr: "herdr を更新", updatingHerdr: "herdr を更新しています…", herdrFailed: "herdr を更新できませんでした。理由は出力されませんでした。",
+    version: "Ovis", running: (v: string) => `${v} を実行中`, versionHelp: "この PC で動いている Ovis のバージョンです。「更新して再起動」は、表示されているリリースをインストールしてから Ovis を再起動します。", latest: "最新の状態です。", newer: (v: string) => `バージョン ${v} が利用可能です。`, check: "更新を確認", updateHerdr: "herdr を更新", updatingHerdr: "herdr を更新しています…", herdrFailed: "herdr を更新できませんでした。理由は出力されませんでした。",
     herdrHelp: "このアプリが動いている PC に最新の herdr をインストールし、実行中のペインを新しいバージョンに移します。ペインとエージェントは動き続け、開いているターミナルは再接続します。",
-    herdrStale: (installed: string, running: string) => `herdr ${installed} is installed, but the running server is ${running}. Updating moves your panes onto the installed version.`,
+    herdrStale: (installed: string, running: string) => `herdr ${installed} はインストールされていますが、実行中のサーバーは ${running} です。更新すると、ペインがインストールされているバージョンに移動します。`,
     /** Why this Ovis does not update itself, as its PC says it. */
     blocked: (reason: string) => reason,
     update: "更新して再起動", ready: "準備ができたらインストールしてください。ブリッジは一時的に再接続しますが、herdr のセッションは実行されたままです。", changelog: "すべての変更履歴",
@@ -102,15 +102,15 @@ export const words = {
   },
   /** The editor of the key bar, with the words that today's has. */
   themeFile: {
-    list: "読み込んだテーマ", remove: (name: string) => `Remove theme ${name}`, imported: (name: string) => `Imported ${name}.`, unread: "そのファイルを読み取れませんでした。もう一度やり直してください。",
+    list: "読み込んだテーマ", remove: (name: string) => `テーマ ${name} を削除します`, imported: (name: string) => `${name} をインポートしました。`, unread: "そのファイルを読み取れませんでした。もう一度やり直してください。",
     refused: {
-      "bad-color": (key: string) => `${key} in that file is not a color. Colors are written #rrggbb.`,
+      "bad-color": (key: string) => `そのファイル内の ${key} は色ではありません。色は #rrggbb と書かれています。`,
       "too-large": () => "テーマファイルにしては大きすぎます。",
       "not-a-theme": () => "ファイルにテーマが見つかりません。Base16 の色(base00〜base0F)が必要です。",
       "not-json": () => "有効な JSON ファイルではありません。末尾のカンマやコメントがないか確認してください。",
       "two-sides": () => "このファイルには複数の面が入っています。YAML のスキームは片面だけです。ダークとライトの両方は 1 つの JSON ファイルに書いてください。",
       "no-colors": () => "このテーマには背景色(base00)と文字色(base05)がありません。",
-      full: (count: string) => `${count} themes are imported already. Remove one first.`,
+      full: (count: string) => `${count} 個のテーマはすでにインポートされています。まず 1 つを削除します。`,
     },
   },
   keyBar: {
@@ -119,7 +119,7 @@ export const words = {
     again: "最初からやり直す", then: "次のキーを続ける", name: "キーの名前（任意）", already: "追加済み", addText: "テキストキーを追加", addCombination: "組み合わせを追加",
     fullMine: "マイキーがいっぱいです。先に 1 つ削除してください。", fullMineNew: "マイキーがいっぱいです。新しく作るにはキーを 1 つ削除してください。", fullBar: "キーバーがいっぱいです。",
     pinned: "キーボードキーは左端に固定されています。", hint: "キーをバーにドラッグするか、タップします。", walk: "矢印キーでキーを選び、Shift と矢印で移動し、Delete でキーバーから外します。",
-    left: (name: string) => `Move ${name} left`, right: (name: string) => `Move ${name} right`, remove: (name: string) => `Remove ${name}`, forget: (name: string) => `Delete the key ${name}`,
+    left: (name: string) => `${name} を左に移動`, right: (name: string) => `${name} を右に移動`, remove: (name: string) => `${name} を削除します`, forget: (name: string) => `キー ${name} を削除します`,
     undo: "元に戻す", restore: "デフォルトに戻す", preview: "キーバーのプレビュー", drop: "ここにドロップするとキーバーから外れます",
     names: { arrows: "方向パッド", replies: "クイック返信", history: "履歴", direct: "入力欄", paste: "貼り付け", attach: "ファイルを添付", send: "送信", keyboard: "Keyboard",
       ArrowUp: "上", ArrowDown: "下", ArrowLeft: "左", ArrowRight: "右", Escape: "エスケープ", BackTab: "シフトタブ", Backspace: "バックスペース", Delete: "削除", Insert: "インサート", PageUp: "ページアップ", PageDown: "ページダウン",

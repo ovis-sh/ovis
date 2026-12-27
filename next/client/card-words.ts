@@ -13,8 +13,8 @@ const en = {
 
 
 const ja = {
-  recommended: "おすすめ", planReady: "コーディングを始めますか？", mendPlan: "変更内容を入力", grants: { once: "今回のみ", always: "常に許可", deny: "拒否" }, orOwnWords: "または回答を入力", inPlaceOf: (words: string) => `In place of “${words}”`,
-  wholeQuestion: "質問全体", answerInTerminal: "Ovis はこのダイアログを読み取ることができません。ターミナルで答えてください。", unreadable: "Ovis はこのダイアログを読み取ることができません。", ownWords: "自分の言葉で言いましょう", submit: "回答を送信", sendsAll: "これらの回答を送信しますか?", endsAt: (time: string) => `Without an answer it is denied at ${time}.`, notBack: "先ほどの質問は来ませんでした。ターミナルを見てください。",
+  recommended: "おすすめ", planReady: "コーディングを始めますか？", mendPlan: "変更内容を入力", grants: { once: "今回のみ", always: "常に許可", deny: "拒否" }, orOwnWords: "または回答を入力", inPlaceOf: (words: string) => `「${words}」の代わりに`,
+  wholeQuestion: "質問全体", answerInTerminal: "Ovis はこのダイアログを読み取ることができません。ターミナルで答えてください。", unreadable: "Ovis はこのダイアログを読み取ることができません。", ownWords: "自分の言葉で言いましょう", submit: "回答を送信", sendsAll: "これらの回答を送信しますか?", endsAt: (time: string) => `応答がない場合、${time} で拒否されます。`, notBack: "先ほどの質問は来ませんでした。ターミナルを見てください。",
   waitsForConnection: "接続がありません。 15分以内になくなり次第終了します。", answerUnclear: "入力されましたが、それが取得されたことを示すものは何もありません。ターミナルを見てください。",
   answerExpired: "15 分間接続がなかったため、この回答は削除されました。質問がまだある場合は、もう一度答えてください。", answerRefused: "答えられませんでした。何も入力されていませんでした。",
   messageWaits: "接続がありません。あるとすぐに出ます。", messageWaitsBriefly: "接続がありません。あるとすぐに出ます。 10 分後に試行を停止します。", messageExpired: "10 分間接続がなかったため、このメッセージは送信されませんでした。", messageHeld: "未送信 — 完了する前のメッセージ。", messageExpiredUnsure: "10分経っても返事なし。もう届いているかもしれません。ターミナルを見てください。", messageUnsure: "PCから応答がありません。もう届いているかもしれません。もう一度尋ねます。", messageUnclear: "入力されましたが、それが取得されたことを示すものは何もありません。ターミナルを見てください。", messageMissing: "会話に記録されていません。エージェントがエラーを出した場合はターミナルにあります。",
@@ -23,8 +23,8 @@ const ja = {
 };
 
 const zh = {
-  recommended: "推荐", planReady: "准备开始编程？", mendPlan: "说明要修改的内容", grants: { once: "仅此一次", always: "始终允许", deny: "拒绝" }, orOwnWords: "或输入自定义回答", inPlaceOf: (words: string) => `In place of “${words}”`,
-  wholeQuestion: "完整问题", answerInTerminal: "Ovis 无法读取此对话框。在终端中回答。", unreadable: "Ovis 无法读取此对话框。", ownWords: "用你自己的话来说", submit: "发送回答", sendsAll: "发送这些答案？", endsAt: (time: string) => `Without an answer it is denied at ${time}.`, notBack: "之前的问题没有来。查看终端。",
+  recommended: "推荐", planReady: "准备开始编程？", mendPlan: "说明要修改的内容", grants: { once: "仅此一次", always: "始终允许", deny: "拒绝" }, orOwnWords: "或输入自定义回答", inPlaceOf: (words: string) => `代替“${words}”`,
+  wholeQuestion: "完整问题", answerInTerminal: "Ovis 无法读取此对话框。在终端中回答。", unreadable: "Ovis 无法读取此对话框。", ownWords: "用你自己的话来说", submit: "发送回答", sendsAll: "发送这些答案？", endsAt: (time: string) => `如果没有答案，则会在 ${time} 被拒绝。`, notBack: "之前的问题没有来。查看终端。",
   waitsForConnection: "没有连接。一有就出去，15分钟之内。", answerUnclear: "已输入，但没有任何迹象表明它已被占用。查看终端。",
   answerExpired: "15分钟没有连接，所以这个答案被放弃了。如果问题仍然存在，请再次回答。", answerRefused: "没有回答。没有输入任何内容。",
   messageWaits: "没有连接。一有就出去。", messageWaitsBriefly: "没有连接。一有就出去。 10 分钟后停止尝试。", messageExpired: "10 分钟没有连接，因此该消息未发送。", messageHeld: "未发送 — 之前的消息未完成。", messageExpiredUnsure: "10分钟内无人应答。它可能已经到了。查看终端。", messageUnsure: "PC 端没有应答。它可能已经到了。又问。", messageUnclear: "已输入，但没有任何迹象表明它已被占用。查看终端。", messageMissing: "未记录在对话中。如果智能体显示了错误，它在终端里。",

@@ -5,15 +5,15 @@ import { t as all } from "./words.ts";
 
 const ja = {
   address: "アドレス", addressSuch: "example.com または localhost:5173", pageBack: "前のページ", pageForward: "次のページ", anAgent: "エージェント",
-  uses: (agent: string) => `${agent} is using it`, used: (agent: string) => `${agent} was using it`, takeOver: "引き継ぐ",
-  youHave: "このページをお持ちです", cannotSee: (agent: string) => `${agent} cannot see it meanwhile`, giveBack: "恩返しする", handDone: "完了",
-  youOpened: "このページを開いたあなたは", handTo: (agent: string) => `Hand it to ${agent}`,
-  nobodyUses: "今は誰も使ってないよ", goesOn: (agent: string) => `Ask in the chat, and ${agent} goes on with it`, useIt: "使う", closePage: "ページを閉じる",
+  uses: (agent: string) => `${agent} が使用しています`, used: (agent: string) => `${agent} が使用していました`, takeOver: "引き継ぐ",
+  youHave: "このページをお持ちです", cannotSee: (agent: string) => `その間、${agent} はそれを見ることができません`, giveBack: "恩返しする", handDone: "完了",
+  youOpened: "このページを開いたあなたは", handTo: (agent: string) => `${agent} に渡してください`,
+  nobodyUses: "今は誰も使ってないよ", goesOn: (agent: string) => `チャットで質問すると、${agent} がそれを続けます`, useIt: "使う", closePage: "ページを閉じる",
   closeWindow: "ウィンドウを閉じる", backToPage: "ページがこのウィンドウを開きました。閉じるとそこに戻ります",
   terminalClosed: "開いたターミナルが閉じられています",
-  noPage: "ここにはまだページが開いていません", opensOn: (pc: string) => `Type an address above, and it opens in the browser of ${pc}.`, showsToo: (agent: string) => `A page that ${agent} opens shows here, too.`,
+  noPage: "ここにはまだページが開いていません", opensOn: (pc: string) => `上にアドレスを入力すると、${pc} のブラウザで開きます。`, showsToo: (agent: string) => `${agent} が開くページもここに表示されます。`,
   pageClosed: "このページは閉じられています。", onlyWatches: "このデバイスは視聴のみ可能であり、ページは表示されません。",
-  keysGoThere: (key: string) => `The page. What you type goes there, and ${key} leads to its address`,
+  keysGoThere: (key: string) => `ページ。入力した内容がそこに入力され、${key} がそのアドレスにつながります。`,
   lost: "接続が切れました。再接続しています…",
   failed: {
     browser: "そこではブラウザが起動しませんでした。その PC に Chrome、Edge、または Brave がインストールされていることを確認します。", full: "その PC ではできる限り多くのページが開かれています。まず 1 つを閉じます。", address: "これは Web ページのアドレスではありません。 1 つは example.com です。",

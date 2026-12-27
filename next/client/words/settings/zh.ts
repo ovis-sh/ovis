@@ -5,7 +5,7 @@ export const words = {
   saving: "正在将更改发送到服务器…", retry: "重试", discard: "丢弃", reload: "重新加载应用",
   reloadLanguage: "重新加载以切换页面语言。", reloadUsage: "如果尚未显示，请重新加载以开始阅读计划限制。",
   nextTerminal: "更改后打开的终端会接收它。", default: "默认", reset: "重置", off: "关闭",
-  search: "搜索所有设置", found: "搜索结果", noneFound: "没有匹配的设置。", openPage: (page: string) => `Open ${page}`, restore: "恢复默认值", more: "更多设置", changed: (n: number) => `${n} changed`,
+  search: "搜索所有设置", found: "搜索结果", noneFound: "没有匹配的设置。", openPage: (page: string) => `Open ${page}`, restore: "恢复默认值", more: "更多设置", changed: (n: number) => `${n} 已更改`,
   groups: { appearance: "外观", chat: "聊天", terminal: "终端", alerts: "提醒", shortcuts: "快捷键", agents: "Agent", permissions: "权限", models: "模型", usage: "用量", runtime: "运行时", devices: "电脑和设备", github: "GitHub", experimental: "实验功能", about: "关于" },
   sections: { typography: "字体排印", conversation: "对话", composer: "输入框", quickReplies: "快捷回复", files: "文件", alertsFrom: "接收提醒的电脑", agents: "Agent", connections: "连接", thisDevice: "此设备" },
   themes: { amber: "琥珀", charcoal: "炭灰", codex: "Codex", catppuccin: "Catppuccin", "catppuccin-latte": "卡布奇拿铁", "tokyo-night": "东京之夜", "tokyo-night-day": "东京夜日" },
@@ -13,13 +13,13 @@ export const words = {
     theme: "主题", dark: "深色", light: "浅色", system: "跟随系统", darkTheme: "深色主题", lightTheme: "浅色主题", before: "上一组主题", after: "下一组主题", showDark: "显示深色主题", showLight: "显示浅色主题",
     uiFontSize: "界面字号", uiFont: "界面字体", uiFontCustom: "自定义界面字体", custom: "自定义", terminalFont: "终端字体",
     terminalLineHeight: "终端行高", terminalFontSize: "终端字号", chatFont: "聊天字体", chatFontSize: "聊天字号", fileFontSize: "文件字号", density: "密度", comfortable: "宽松", compact: "紧凑",
-    language: "语言", pcLoad: "在状态栏显示 PC 负载", showUsage: "显示套餐用量", dec: (label: string) => `Decrease ${label}`, inc: (label: string) => `Increase ${label}`,
+    language: "语言", pcLoad: "在状态栏显示 PC 负载", showUsage: "显示套餐用量", dec: (label: string) => `减少 ${label}`, inc: (label: string) => `增加 ${label}`,
   },
   chat: {
     defaultView: "窗格默认视图", auto: "自动", chat: "聊天", terminal: "终端", thinking: "显示思考过程", hidden: "隐藏", folded: "折叠", expanded: "展开",
     width: "聊天宽度", narrow: "窄", wide: "宽", full: "全宽", keepScreenOn: "保持屏幕常亮", enterSends: "按 Enter 发送", returnNewLine: "按 Return 换行",
     composerButtons: "输入框按钮", artifacts: "工件 (Claude Code)", suggestion: "建议", longPaste: "将长文本粘贴为附件", showReplies: "显示在输入框上方",
-    addReply: "添加回复", restoreReplies: "恢复默认值", reply: (n: number) => `Quick reply ${n}`, removeReply: (n: number) => `Remove quick reply ${n}`, wrapCode: "长行自动换行",
+    addReply: "添加回复", restoreReplies: "恢复默认值", reply: (n: number) => `快速回复${n}`, removeReply: (n: number) => `删除快速回复 ${n}`, wrapCode: "长行自动换行",
   },
   terminal: {
     inputMode: "终端输入模式", direct: "直接输入", line: "输入框", displayMode: "终端显示模式", fit: "适应屏幕", wrap: "按屏幕宽度换行", original: "按原始宽度显示",
@@ -31,12 +31,12 @@ export const words = {
   alerts: {
     device: "此设备上的提醒", turnOn: "开启提醒", turnOff: "关闭", httpsOnly: "推送通知需要 HTTPS 或 localhost。在 iPhone 上请使用添加到主屏幕的应用。",
     denied: "请在浏览器设置中允许通知，然后重试。", when: "提醒我", question: "需回应", permission: "需要权限",
-    longDone: "长回合完成", anyDone: "每回合完成", workers: "其他代理委托的任务完成", error: "因错误停止", sound: "播放提示音", fromPc: (name: string) => `Alerts from ${name}`,
+    longDone: "长回合完成", anyDone: "每回合完成", workers: "其他代理委托的任务完成", error: "因错误停止", sound: "播放提示音", fromPc: (name: string) => `来自 ${name} 的提醒`,
   },
   shortcuts: {
-    pressing: "请按键…", press: "请按下新的快捷键，或按 Escape 取消。", recordFor: (name: string) => `Record shortcut for ${name}`, taken: "已分配", saveAnyway: "仍然保存",
+    pressing: "请按键…", press: "请按下新的快捷键，或按 Escape 取消。", recordFor: (name: string) => `记录 ${name} 的快捷方式`, taken: "已分配", saveAnyway: "仍然保存",
     chord: "按住 Ctrl 或 Alt（可同时按 Shift），再按一个键。", chordMac: "按住 ⌘、Ctrl 或 ⌥（可同时按 Shift），再按一个键。", key: "该键不能用作快捷键。", reserved: "该快捷键由浏览器或操作系统占用。",
-    terminal: (keys: string) => `${keys} is a terminal key: shells, editors and agents use it. Once saved, it no longer reaches the pane.`, browser: (keys: string) => `Your browser or operating system may intercept ${keys}.`,
+    terminal: (keys: string) => `${keys} is a terminal key: shells, editors and agents use it. Once saved, it no longer reaches the pane.`, browser: (keys: string) => `您的浏览器或操作系统可能会拦截${keys}。`,
     names: {
       waiting: "打开下一个等待窗格", search: "搜索窗格和命令", face: "切换聊天 / 终端", quote: "引用到消息中", find: "在终端中查找", mine: "跳转到我的消息",
       write: "聚焦面板输入框", up: "向上滚动面板", down: "向下滚动面板", list: "切换侧边栏", begin: "新建工作区", settings: "设置", tabBefore: "上一个标签页", tabAfter: "下一个标签页",
@@ -45,9 +45,9 @@ export const words = {
     },
   },
   about: {
-    version: "Ovis", running: (v: string) => `Running ${v}`, versionHelp: "此 PC 上正在运行的 Ovis 版本。“更新并重启”会安装所显示的版本，然后重启 Ovis。", latest: "已是最新版本。", newer: (v: string) => `Version ${v} is available.`, check: "检查更新", updateHerdr: "更新 herdr", updatingHerdr: "正在更新 herdr…", herdrFailed: "未能更新 herdr，且没有输出原因。",
+    version: "Ovis", running: (v: string) => `运行${v}`, versionHelp: "此 PC 上正在运行的 Ovis 版本。“更新并重启”会安装所显示的版本，然后重启 Ovis。", latest: "已是最新版本。", newer: (v: string) => `版本 ${v} 可用。`, check: "检查更新", updateHerdr: "更新 herdr", updatingHerdr: "正在更新 herdr…", herdrFailed: "未能更新 herdr，且没有输出原因。",
     herdrHelp: "在运行此应用的 PC 上安装最新的 herdr，并把正在运行的窗格迁移到新版本。窗格和 Agent 会继续运行，已打开的终端会重新连接。",
-    herdrStale: (installed: string, running: string) => `herdr ${installed} is installed, but the running server is ${running}. Updating moves your panes onto the installed version.`,
+    herdrStale: (installed: string, running: string) => `herdr ${installed} 已安装，但正在运行的服务器是 ${running}。更新会将您的窗格移至已安装的版本。`,
     /** Why this Ovis does not update itself, as its PC says it. */
     blocked: (reason: string) => reason,
     update: "更新并重启", ready: "准备好后即可安装。bridge 会短暂重连，herdr 会话会继续运行。", changelog: "完整更新日志",
@@ -102,15 +102,15 @@ export const words = {
   },
   /** The editor of the key bar, with the words that today's has. */
   themeFile: {
-    list: "已导入的主题", remove: (name: string) => `Remove theme ${name}`, imported: (name: string) => `Imported ${name}.`, unread: "无法读取该文件。再试一次。",
+    list: "已导入的主题", remove: (name: string) => `删除主题 ${name}`, imported: (name: string) => `导入${name}。`, unread: "无法读取该文件。再试一次。",
     refused: {
-      "bad-color": (key: string) => `${key} in that file is not a color. Colors are written #rrggbb.`,
+      "bad-color": (key: string) => `该文件中的 ${key} 不是颜色。颜色写为#rrggbb。`,
       "too-large": () => "这个文件太大，不像主题文件。",
       "not-a-theme": () => "文件里没有找到主题。需要 Base16 颜色（base00 到 base0F）。",
       "not-json": () => "这不是有效的 JSON 文件。请检查是否有多余的逗号或注释。",
       "two-sides": () => "这个文件包含不止一面。YAML 配色只能有一面：深色和浅色两面请写在同一个 JSON 文件里。",
       "no-colors": () => "这个主题没有背景色（base00）和文字色（base05）。",
-      full: (count: string) => `${count} themes are imported already. Remove one first.`,
+      full: (count: string) => `已导入 ${count} 个主题。先去掉一个。`,
     },
   },
   keyBar: {
@@ -119,7 +119,7 @@ export const words = {
     again: "重新开始连续按键", then: "再接一个键", name: "按键名称（可选）", already: "已添加", addText: "添加文本键", addCombination: "添加组合键",
     fullMine: "我的按键已满。请先删除一个。", fullMineNew: "我的按键已满。请先删除一个按键再新建。", fullBar: "按键栏已满。",
     pinned: "键盘键固定在左端。", hint: "将按键拖到按键栏上，或点按它。", walk: "用方向键选择按键，按住 Shift 加方向键移动，按 Delete 将其从按键栏移除。",
-    left: (name: string) => `Move ${name} left`, right: (name: string) => `Move ${name} right`, remove: (name: string) => `Remove ${name}`, forget: (name: string) => `Delete the key ${name}`,
+    left: (name: string) => `向左移动 ${name}`, right: (name: string) => `向右移动 ${name}`, remove: (name: string) => `删除${name}`, forget: (name: string) => `删除键 ${name}`,
     undo: "撤销", restore: "恢复默认值", preview: "按键栏预览", drop: "拖到这里可从按键栏移除",
     names: { arrows: "方向键面板", replies: "快捷回复", history: "历史", direct: "输入框", paste: "粘贴", attach: "附加文件", send: "发送", keyboard: "Keyboard",
       ArrowUp: "上", ArrowDown: "下", ArrowLeft: "左", ArrowRight: "右", Escape: "退出键", BackTab: "切换选项卡", Backspace: "退格键", Delete: "删除", Insert: "插入键", PageUp: "向上翻页", PageDown: "向下翻页",

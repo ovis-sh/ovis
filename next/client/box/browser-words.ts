@@ -28,15 +28,15 @@ const does = (name: string): string => name + (closes(name) ? "이" : "가"), is
 
 const ja = {
   address: "アドレス", addressSuch: "example.com または localhost:5173", pageBack: "前のページ", pageForward: "次のページ", anAgent: "エージェント",
-  uses: (agent: string) => `${agent} is using it`, used: (agent: string) => `${agent} was using it`, takeOver: "引き継ぐ",
-  youHave: "このページをお持ちです", cannotSee: (agent: string) => `${agent} cannot see it meanwhile`, giveBack: "恩返しする", handDone: "完了",
-  youOpened: "このページを開いたあなたは", handTo: (agent: string) => `Hand it to ${agent}`,
-  nobodyUses: "今は誰も使ってないよ", goesOn: (agent: string) => `Ask in the chat, and ${agent} goes on with it`, useIt: "使う", closePage: "ページを閉じる",
+  uses: (agent: string) => `${agent} が使用しています`, used: (agent: string) => `${agent} が使用していました`, takeOver: "引き継ぐ",
+  youHave: "このページをお持ちです", cannotSee: (agent: string) => `その間、${agent} はそれを見ることができません`, giveBack: "恩返しする", handDone: "完了",
+  youOpened: "このページを開いたあなたは", handTo: (agent: string) => `${agent} に渡してください`,
+  nobodyUses: "今は誰も使ってないよ", goesOn: (agent: string) => `チャットで質問すると、${agent} がそれを続けます`, useIt: "使う", closePage: "ページを閉じる",
   closeWindow: "ウィンドウを閉じる", backToPage: "ページがこのウィンドウを開きました。閉じるとそこに戻ります",
   terminalClosed: "開いたターミナルが閉じられています",
-  noPage: "ここにはまだページが開いていません", opensOn: (pc: string) => `Type an address above, and it opens in the browser of ${pc}.`, showsToo: (agent: string) => `A page that ${agent} opens shows here, too.`,
+  noPage: "ここにはまだページが開いていません", opensOn: (pc: string) => `上にアドレスを入力すると、${pc} のブラウザで開きます。`, showsToo: (agent: string) => `${agent} が開くページもここに表示されます。`,
   pageClosed: "このページは閉じられています。", onlyWatches: "このデバイスは視聴のみ可能であり、ページは表示されません。",
-  keysGoThere: (key: string) => `The page. What you type goes there, and ${key} leads to its address`,
+  keysGoThere: (key: string) => `ページ。入力した内容がそこに入力され、${key} がそのアドレスにつながります。`,
   lost: "接続が切れました。再接続しています…",
   failed: {
     browser: "そこではブラウザが起動しませんでした。その PC に Chrome、Edge、または Brave がインストールされていることを確認します。", full: "その PC ではできる限り多くのページが開かれています。まず 1 つを閉じます。", address: "これは Web ページのアドレスではありません。 1 つは example.com です。",
@@ -46,15 +46,15 @@ const ja = {
 
 const zh = {
   address: "地址", addressSuch: "example.com 或 localhost:5173", pageBack: "上一页", pageForward: "下一页", anAgent: "代理",
-  uses: (agent: string) => `${agent} is using it`, used: (agent: string) => `${agent} was using it`, takeOver: "接管",
-  youHave: "你有这个页面", cannotSee: (agent: string) => `${agent} cannot see it meanwhile`, giveBack: "回馈", handDone: "完成",
-  youOpened: "您打开了这个页面", handTo: (agent: string) => `Hand it to ${agent}`,
-  nobodyUses: "现在没人用了", goesOn: (agent: string) => `Ask in the chat, and ${agent} goes on with it`, useIt: "使用", closePage: "关闭页面",
+  uses: (agent: string) => `${agent} 正在使用它`, used: (agent: string) => `${agent} 正在使用它`, takeOver: "接管",
+  youHave: "你有这个页面", cannotSee: (agent: string) => `${agent} 同时看不到它`, giveBack: "回馈", handDone: "完成",
+  youOpened: "您打开了这个页面", handTo: (agent: string) => `交给${agent}`,
+  nobodyUses: "现在没人用了", goesOn: (agent: string) => `在聊天中提问，${agent} 继续进行`, useIt: "使用", closePage: "关闭页面",
   closeWindow: "关闭窗口", backToPage: "页面打开了这个窗口。关闭它会回到那里",
   terminalClosed: "打开它的终端已关闭",
-  noPage: "此处尚未打开网页", opensOn: (pc: string) => `Type an address above, and it opens in the browser of ${pc}.`, showsToo: (agent: string) => `A page that ${agent} opens shows here, too.`,
+  noPage: "此处尚未打开网页", opensOn: (pc: string) => `在上面输入一个地址，它将在 ${pc} 的浏览器中打开。`, showsToo: (agent: string) => `${agent} 打开的页面也显示在这里。`,
   pageClosed: "该页面已关闭。", onlyWatches: "该设备只能观看，不显示页面。",
-  keysGoThere: (key: string) => `The page. What you type goes there, and ${key} leads to its address`,
+  keysGoThere: (key: string) => `页面。你输入的内容就会到达那里，${key} 会指向它的地址`,
   lost: "连接已断开，正在重新连接…",
   failed: {
     browser: "那里没有启动浏览器。检查该电脑上是否安装了 Chrome、Edge 或 Brave。", full: "该电脑打开了尽可能多的页面。先关闭一个。", address: "这不是网页地址。其中之一是 example.com。",

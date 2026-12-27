@@ -12,7 +12,7 @@ export const words: Words = {
   justNow: "刚刚", ago: (time: string) => `${time}前`,
   minutes: (n: number) => `${n}分钟`, hours: (n: number) => `${n}小时`, days: (n: number) => `${n}天`,
   working: "工作中", background: "后台", pinned: "已固定", groups: { blocked: "需回应", done: "完成", working: "工作中", unknown: "状态未知", idle: "就绪" }, noGroup: "无分组", helpersOf: (name: string) => `${name} 的 Helper`,
-  pcs: "PC", pcsNow: (name: string) => `脑`, addPc: "添加 PC", managePcs: "管理 PC", otherPcs: "应用中的其他 PC", sortAgents: "排序 Agent",
+  pcs: "PC", pcsNow: (name: string) => `PC：${name}`, addPc: "添加 PC", managePcs: "管理 PC", otherPcs: "应用中的其他 PC", sortAgents: "排序 Agent",
   muted: "提醒已静音", planOf: (done: number, total: number) => `计划：完成 ${done}/${total}`, detached: "游离 HEAD",
   orders: { state: "优先级", workspace: "按工作区分组", waiting: "等待的优先", activity: "按活动", name: "名称" },
   gone: "此终端已关闭。", pick: "请在左侧选择 Agent。", noneOpen: "这台电脑上没有打开任何内容。", toLast: "打开上次的内容",
