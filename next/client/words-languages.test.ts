@@ -150,7 +150,8 @@ function said([source, node]: Place, english: Map<string, unknown[][]> | null, c
 
 /** Every word with what is wrong of it. */
 function wrong({ name, at }: Part): string[] {
-  const calls = new Map<string, unknown[][]>(), first = at.en ?? at.ko!, english = said(first, null, calls), korean = said(at.ko!, calls, calls);
+  if (!at.ko) return [`${name}: nothing in ko`];
+  const calls = new Map<string, unknown[][]>(), english = said(at.en ?? at.ko, null, calls), korean = said(at.ko, calls, calls);
   return NEW.flatMap((language) => {
     if (!at[language]) return [`${name}: nothing in ${language}`];
     const words = said(at[language], calls, calls);

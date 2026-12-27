@@ -47,7 +47,7 @@ export const ja: Words = {
       added: "その PC はすでに追加されています。", self: "そのアドレスはこの PC 自身の Ovis です。", no_way: "この PC ではこのようなコードを使えません。もう一方の PC を https アドレスで追加してください。",
       no_answer: "その PC から応答がありません。コードは 10 分間、一度だけ使えます。その PC で新しいコードを作り、両方の PC がオンラインか確認してください。", fallback: "その PC を追加できませんでした。もう一度お試しください。",
     },
-    moreSettings: "その他の設定", showInSidebar: "サイドバーに表示", showPcInSidebar: (name) => `サイドバーに ${name} を表示`,
+    moreSettings: "設定をさらに表示", showInSidebar: "サイドバーに表示", showPcInSidebar: (name) => `サイドバーに ${name} を表示`,
     showInSidebarNote: "このデバイスだけの設定です。非表示の PC も接続は続き、リンクや通知からはその PC のペインを開けます。PC は常に 1 台以上表示されます。",
     devicesAndAccess: "デバイスとアクセス", directConnection: "直接接続", directOff: "リレー接続はリレーのままです。",
     directOn: "同じ Wi-Fi や Tailscale でこの PC に届くスマートフォンの Ovis アプリは、直接接続に切り替わります。",
