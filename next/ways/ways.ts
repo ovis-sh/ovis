@@ -8170,19 +8170,16 @@ export const WAYS: Ways = {
     deepEqual(["settings", "section"].map((name) => searchParams.get(name)), ["environments", "account"]);
     // and a code in such an address is left for that one, which takes it: nothing begins here meanwhile
     const asks: string[] = [], earlier = /[?&]today=1/;
-    let come = (): void => {};
-    const held = new Promise<void>((done) => { come = done; });
-    page.on("request", (request) => { if (/\/(?:v1|api)\//.test(request.url())) asks.push(request.url()); });
     await page.goto("about:blank");
-    asks.length = 0;
-    await page.route(earlier, async (route) => { await held; await route.abort(); });
-    const leaves = page.waitForRequest((request) => request.isNavigationRequest() && earlier.test(request.url())), opens = open("/?settings=environments&section=account&pair=123456").catch(() => {});
-    equal(new URL((await leaves).url()).searchParams.get("pair"), "123456");
+    page.on("request", (request) => { if (/\/(?:v1|api)\//.test(request.url())) asks.push(request.url()); });
+    // one that does not come leaves the page that was to go
+    await page.route(earlier, (route) => route.abort());
+    const fails = page.waitForEvent("requestfailed", (request) => earlier.test(request.url()));
+    await open("/?settings=environments&section=account&pair=123456").catch(() => {});
+    equal(new URL((await fails).url()).searchParams.get("pair"), "123456");
     await until(() => page.evaluate<boolean>("document.readyState === 'complete' && new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"));
     equal(await page.locator("#root > *").count(), 0);
     deepEqual(asks, []);
-    come();
-    await opens;
   } },
 
   "a rollback to the earlier client leaves no request to stay there on the next update": { async walk({ page, pc, open }) {

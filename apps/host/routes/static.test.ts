@@ -302,10 +302,10 @@ it("gives a worker of 0.5.19 a page it does not keep in the place of its own", (
   mkdirSync(join(dir, "next"));
   for (const [file, name] of [["index.html", "earlier"], ["next/index.html", "new"]] as const) writeFileSync(join(dir, file), `<head></head><body>${name}</body>`);
   // it looks for the files of a page this way, and keeps none of which one is not to be had (v0.5.19:apps/web/public/sw.js shellFiles, keepShell)
-  const files = async (path: string): Promise<string[]> => [...(await (await site(path)).text()).matchAll(/<(?:script|link)\b[^>]*?\s(?:src|href)="(\/assets\/[^"?#]+\.(?:js|css))"/g)].map(([, file]) => file!);
+  const files = async (path: string, search = ""): Promise<string[]> => [...(await (await site(path, null, undefined, search)).text()).matchAll(/<(?:script|link)\b[^>]*?\s(?:src|href)="(\/assets\/[^"?#]+\.(?:js|css))"/g)].map(([, file]) => file!);
   const [named] = await files("/pane/p");
   expect((await site(named!)).status).toBe(404);
-  expect(await files("/?today=1")).toEqual([]);
+  expect(await files("/", "?today=1")).toEqual([]);
 }));
 
 it("opens the new screens at the root and wherever they stand, and the earlier page for what only that has", () => withTempDir("new-first-", async (dir) => {
