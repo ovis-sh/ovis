@@ -1,6 +1,7 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import { gone, see, until, type Ways } from "./ways.ts";
+import { read } from "./ways.asks.ts";
 
 const DESKTOP = { size: { width: 1300, height: 1000 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
 const settings = (page: Page): Locator => page.getByRole("dialog", { name: "Settings", exact: true });
@@ -13,10 +14,10 @@ const account = async (page: Page, signedIn: boolean, ways = ["github", "google"
     devices: async () => window.devices.map(({ fixed, ...one }) => ({ ...one, ...one.current || fixed ? {} : { remove: async () => { window.did.push("device " + one.name + " of " + account); if (window.says === null) window.devices = window.devices.filter(({ id }) => id !== one.id); return window.says; } } })),
     pcs: async () => window.pcs.map((one) => ({ ...one, remove: async () => { window.did.push("pc " + one.name); if (window.says === null) window.pcs = window.pcs.filter(({ id }) => id !== one.id); return window.says; } })),
     signOut: async () => { window.did.push("out of " + account); if (window.now === account) window.now = null; tell(); },
-    addThisPc: async () => { window.did.push("add"); return window.adds; }, takeAdded: async () => window.taken });
+    addThisPc: async () => { window.did.push("add"); return window.adds === "waits" ? { taken: async () => window.taken } : window.adds; } });
   Object.assign(window, { did: [], says: null, adds: "done", taken: "waits", now: ${signedIn} ? "acct_one_of_mine" : null, tell,
     devices: [{ id: "k1", name: "Laptop", no: 1, os: "Linux", lastUse: "2026-12-27", current: true }, { id: "k2", name: "Pixel", no: 2, os: "Android", lastUse: null, current: false }, { id: "k3", name: "", no: 3, os: null, lastUse: "2026-12-01", current: false, fixed: true }],
-    pcs: [{ id: "p1", name: "attic", seen: Date.now() - 3600000 }] });
+    pcs: [{ id: "p1", name: "attic", seen: Date.now() - 3600000, waits: false }] });
   globalThis.ovisWay = (near) => ({ ...near, account: async () => ({ ways: ${JSON.stringify(ways)}, who: async () => window.now === null ? null : who(window.now), follow: (one) => { heard.add(one); return () => heard.delete(one); },
     signIn: async (way, signal, shows) => { window.did.push("in by " + way); if (window.step) shows(window.step); const end = await new Promise((done) => { window.go = done; signal.addEventListener("abort", () => done("cancelled")); }); if (signal.aborted) window.did.push("called off"); if (end === "done") window.now = "acct_one_of_mine"; return end; } }) });
 }`); };
@@ -43,11 +44,11 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
 
   "a sign-in with a code shows it, can be called off, and says why it did not come to an end": { async walk({ page, open }) {
     await account(page, false, ["ovis"]);
-    await page.addInitScript("window.step = { page: 'https://account.ovis.sh/link?code=ABCD-1234', code: 'ABCD-1234' }");
+    await page.addInitScript("window.step = { page: 'https://account.ovis.sh/link', code: 'ABCD-1234' }");
     await open("/next/settings/account");
     await button(page, "Sign in").tap();
     await see(settings(page).getByText("ABCD-1234", { exact: true }));
-    equal(await settings(page).getByRole("link", { name: "Open the sign-in page" }).getAttribute("href"), "https://account.ovis.sh/link?code=ABCD-1234");
+    equal(await settings(page).getByRole("link", { name: "Open the sign-in page" }).getAttribute("href"), "https://account.ovis.sh/link");
     await button(page, "Cancel").tap();
     await until(async () => (await did(page)).includes("called off"));
     await button(page, "Sign in").tap();
@@ -92,8 +93,16 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
     await button(page, "Sign in with GitHub").click();
     await page.evaluate("window.go('done')");
     await gone(settings(page).getByRole("alert"));
+    // nor does one for another account take the place of this one
+    await page.evaluate("window.says = 'old_sign_in'");
+    await button(page, "Remove attic").click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
+    await button(page, "Sign in with GitHub").click();
+    await page.evaluate("window.go('other')");
+    await see(settings(page).getByText("That is another account than the one you were signed in to. Nothing was changed."));
+    await see(settings(page).getByText("Signed in with GitHub", { exact: true }));
     // the new sign-in removes nothing by itself
-    deepEqual(await did(page), ["pc attic", "in by github"]);
+    deepEqual(await did(page), ["pc attic", "in by github", "pc attic", "in by github"]);
   } },
 
   "a sign-in that ended on another page is gone from this one": { ...DESKTOP, async walk({ page, open }) {
@@ -116,6 +125,11 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
     await button(page, "Add this PC").click();
     await see(settings(page).getByText("Say yes on another device of your account to add this PC."));
     ok(await button(page, "Add this PC").isDisabled());
+    await page.evaluate("window.taken = 'declined'");
+    await see(settings(page).getByRole("alert").getByText("Another device of your account said no."));
+    await page.evaluate("window.taken = 'waits'");
+    await button(page, "Add this PC").click();
+    await see(settings(page).getByText("Say yes on another device of your account to add this PC."));
     pc.dev.accountId = "acct_one_of_mine";
     await page.evaluate("window.taken = 'done'");
     await see(settings(page).getByText("This PC is in your account."));
@@ -136,5 +150,22 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
     await page.addInitScript("{ const before = globalThis.ovisWay; globalThis.ovisWay = (near) => ({ ...before(near), account: async () => null }); }");
     await page.reload();
     await see(settings(page).getByText("This page cannot sign in."));
+  } },
+
+  "an answer that wants a newer sign-in leads to one, though somebody is signed in": { ...DESKTOP, async walk({ page, open }) {
+    await account(page, true);
+    await page.addInitScript(`{ const before = globalThis.ovisWay, no = async () => "old_sign_in"; globalThis.ovisWay = (near) => ({ ...before(near), signedInAs: async () => "a 1",
+      joins: async () => [{ id: "ovis:unconfirmed-pc:attic", as: "a 1", name: "attic", os: "Linux", country: null, city: null, at: Date.now() - 60000, until: Date.now() + 540000, add: no, refuse: no }] }); }`);
+    await open("/next");
+    const card = page.getByRole("group", { name: "Waiting for your answer" });
+    await see(card);
+    await read(page);
+    await card.getByRole("button", { name: "No", exact: true }).click();
+    await card.getByRole("link", { name: "Sign in again" }).click();
+    await button(page, "Sign in with GitHub").click();
+    await page.evaluate("window.go('done')");
+    await gone(button(page, "Sign in with GitHub"));
+    await see(settings(page).getByText("Signed in with GitHub", { exact: true }));
+    deepEqual(await did(page), ["in by github"]);
   } },
 };

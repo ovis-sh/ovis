@@ -19,19 +19,19 @@ export interface Joining { readonly id: string; /** Whose account it waits for: 
 
 /** Why something of the account was not done. `new_way_in`: the way somebody signed in by was only just added to it. */
 export type AccountRefusal = "signed_out" | "unreachable" | "old_sign_in" | "other_sign_in" | "new_way_in" | "too_many" | "failed";
-export type SignInEnd = "done" | "leaves" | "cancelled" | "denied" | "expired" | "unreachable" | "failed";
+export type SignInEnd = "done" | "leaves" | "cancelled" | "denied" | "expired" | "unreachable" | "other" | "failed";
 type Removes = { readonly remove?: () => Promise<AccountRefusal | null> };
 /** One without `remove` cannot be removed from here. */
 export interface AccountDevice extends Removes { readonly id: string; readonly name: string; readonly no: number; readonly os: string | null; readonly lastUse: string | null; readonly current: boolean }
-export interface AccountPc extends Removes { readonly id: string; readonly name: string; readonly seen: number | null }
+export interface AccountPc extends Removes { readonly id: string; readonly name: string; readonly seen: number | null; /** It was signed in with a code, and nobody has added it. */ readonly waits: boolean }
 /** Whoever is signed in: what is asked and done by it is so for this sign-in alone. */
 export interface SignedIn {
   readonly provider: string; readonly account: string;
   /** null: the service does not tell. */
   readonly devices: () => Promise<readonly AccountDevice[] | null>; readonly pcs: () => Promise<readonly AccountPc[]>;
   readonly signOut: () => Promise<void>;
-  /** Brings the PC of this page into the account; `waits` for another device to say yes, and `takeAdded` asks whether one has. Not where no PC has served the page. */
-  readonly addThisPc?: () => Promise<"done" | "waits" | "relay_off" | "refused" | AccountRefusal>; readonly takeAdded?: () => Promise<"done" | "waits" | "refused">;
+  /** Brings the PC of this page into the account. Where another device has to say yes, `taken` asks whether one has, for this very request. Not where no PC has served the page. */
+  readonly addThisPc?: () => Promise<"done" | "relay_off" | "refused" | AccountRefusal | { readonly taken: () => Promise<"done" | "waits" | "expired" | "declined" | "stopped" | "refused"> }>;
 }
 export interface Account {
   /** By whom one signs in here; `ovis` is a page of the service's own that asks. */ readonly ways: readonly string[];

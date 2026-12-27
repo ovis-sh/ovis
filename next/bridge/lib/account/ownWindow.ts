@@ -67,12 +67,13 @@ type OwnWindowOptions = {
   readonly store: AccountStore;
   readonly signal: AbortSignal;
   readonly blocked: (url: string) => void;
+  /** reserved in the press before, where something is waited for first */
+  readonly tab?: Window | null;
   /** why a sign-in again is asked for (signin.ts SignInPurpose) */
   readonly purpose?: SignInPurpose | undefined;
 };
 
-export async function ownWindowSignIn(provider: AccountProvider, { service, redirect, store, signal, blocked, purpose }: OwnWindowOptions): Promise<AccountSession> {
-  const tab = reserveTab();
+export async function ownWindowSignIn(provider: AccountProvider, { service, redirect, store, signal, blocked, purpose, tab = reserveTab() }: OwnWindowOptions): Promise<AccountSession> {
   const generation = await AccountService.signInGeneration(store);
   const url = await beginSignIn(provider, { store, service, redirectUri: async () => redirect, generation, purpose });
   await AccountService.checkGeneration(store, generation);

@@ -100,7 +100,7 @@ function One({ ask, others, busy, holds, done }: { ask: Ask; others: number; /**
           {why && <p role="alert" className="mt-1 text-xs/normal text-blocked">{w.why[why]}</p>}
         </div>
         <footer className="flex flex-none flex-wrap items-center justify-end gap-2 border-t border-hair px-4 py-3">
-          {(why === "old_sign_in" || why === "other_sign_in") && <a className={`${BTN} mr-auto`} href={ACCOUNT}>{w.signIn}</a>}
+          {(why === "old_sign_in" || why === "other_sign_in") && <a className={`${BTN} mr-auto`} href={ACCOUNT} onClick={() => wantSignIn(true)}>{w.signIn}</a>}
           <button type="button" className={BTN} disabled={busy} onClick={(event) => press(event, () => void answer(false))}>{w.no}</button>
           {!over && <button type="button" className={BTN_PRIMARY} disabled={busy} onClick={(event) => press(event, () => void answer(true))}>{busy ? w.busy : ask.yes}</button>}
         </footer>

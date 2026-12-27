@@ -4,7 +4,8 @@ import { exportPublicKey, generateKeyPair } from "../../../../packages/mux/relay
 import { deriveServerId } from "../../../../packages/crypto/relay-server-proof.ts";
 import { AccountService } from "../../../../packages/account/service.ts";
 import { type AccountSession, type AccountStore, memoryAccountStore, memoryLock, newKey, type SignInKey } from "../../../../packages/account/store.ts";
-import { addPc, blockAccountDevice, signsHere } from "./manage.ts";
+import { signInFor } from "./heldSignIn.ts";
+import { addPc, blockAccountDevice, signsHere, takeAdded, type Waiting } from "./manage.ts";
 
 const ACCOUNT = "acct_owner", ORIGIN = "https://account.ovis.sh", MINUTE = 60_000;
 const { publicKey } = generateKeyPair(), PC = deriveServerId(publicKey);
@@ -21,19 +22,19 @@ async function signIn(device = false): Promise<SignInKey & { no: number }> {
 beforeEach(async () => {
   now = Date.now();
   fake = new FakeAccountService(() => now);
-  Object.assign(fake, { opensAll: true, deviceRemoval: true, olderDeviceRemoval: true });
+  Object.assign(fake, { opensAll: true, completions: true, pcAddProofs: true, deviceRemoval: true, olderDeviceRemoval: true });
   store = memoryAccountStore();
   service = new AccountService({ store, fetch: fake.fetch, lock: memoryLock(), now: () => now });
 });
 
 /** The PC of this page: what it was asked, and what its relay says. */
-function pc(relay: object = {}, press = 200) {
+function pc(relay: object = {}, press = 200, code?: string) {
   const asked: string[] = [];
   return { asked, ask: async (path: string, body?: object): Promise<Response> => {
     asked.push(body && Object.keys(body).length > 0 ? `${path} ${JSON.stringify(body)}` : path);
     if (path === "/api/relay") return Response.json({ phase: "online", server_id: PC, public_key: exportPublicKey(publicKey), relay: "wss://relay.ovis.sh", name: "attic", ...relay });
     if (path === "/api/account/pc-proof") return Response.json({}, { status: 404 });
-    return Response.json({}, { status: path === "/api/account/one-press" ? press : 200 });
+    return Response.json(code === undefined ? {} : { error: { code } }, { status: path === "/api/account/one-press" ? press : 200 });
   } };
 }
 const mine = (): AccountService => service.forSignIn(session);
@@ -49,7 +50,7 @@ it("brings the PC into the account of whoever is signed in, and has it told whic
 it("waits for another device where the sign-in was made with a code, and presses nothing itself", async () => {
   await signIn(true);
   const { ask, asked } = pc();
-  expect(await addPc(mine(), session, "linux", ask)).toBe("waits");
+  expect(await addPc(mine(), session, "linux", ask)).toMatchObject({ id: PC, listing: fake.pcs(ACCOUNT)[0]!.listing_id });
   expect(asked.some((one) => one.startsWith("/api/account/one-press"))).toBe(false);
   expect((await mine().listUnconfirmedPcs()).map(({ server_id }) => server_id)).toEqual([PC]);
 });
@@ -91,4 +92,71 @@ it("signs only with a confirmed key of this very sign-in that the account's list
   expect(signsHere(key, { ...session, sign_in_id: "c".repeat(32) }, rows)).toBe(false);
   expect(signsHere(key, { ...session, account: "acct_other" }, rows)).toBe(false);
   expect(signsHere(key, session, rows.map((row) => ({ ...row, current: false })))).toBe(false);
+});
+
+/** This PC asks to be added by a sign-in with a code. */
+async function asks(): Promise<Waiting> {
+  await signIn(true);
+  const waiting = await addPc(mine(), session, "linux", pc().ask);
+  if (typeof waiting === "string") throw new Error(waiting);
+  return waiting;
+}
+const taken = (waiting: Waiting, { ask } = pc()) => takeAdded(mine(), store, session, waiting, ask);
+
+it("takes a yes for the request that was made here, and waits as long as nobody has said one", async () => {
+  const waiting = await asks();
+  expect(await taken(waiting, pc({}, 404, "no_admission"))).toBe("waits");
+  expect(await taken(waiting)).toBe("done");
+});
+
+it("ends the wait where another device said no, or another request took its place", async () => {
+  const waiting = await asks(), other = pc();
+  expect(await taken({ ...waiting, listing: "f".repeat(32) }, other)).toBe("declined");
+  await mine().deletePc(PC, waiting.listing);
+  expect(await taken(waiting, other)).toBe("declined");
+  expect(other.asked.some((one) => one.startsWith("/api/account/one-press"))).toBe(false);
+});
+
+it("ends the wait where its time is over and takes the request back, so that the next press makes a new one", async () => {
+  const waiting = await asks(), late = pc();
+  expect(await taken({ ...waiting, until: now - 1 }, late)).toBe("expired");
+  expect(fake.pcs(ACCOUNT)).toEqual([]);
+  expect(late.asked.some((one) => one.startsWith("/api/account/one-press"))).toBe(false);
+  expect((await asks()).listing).not.toBe(waiting.listing);
+});
+
+it("ends the wait where another signs in, or another PC answers, and presses nothing for them", async () => {
+  const waiting = await asks(), elsewhere = pc({ server_id: "e".repeat(32) }), here = pc();
+  expect(await taken(waiting, elsewhere)).toBe("stopped");
+  await store.set("session", { ...session, account: "acct_other", sign_in_id: "c".repeat(32) });
+  expect(await taken(waiting, here)).toBe("stopped");
+  for (const { asked } of [elsewhere, here]) expect(asked.some((one) => one.startsWith("/api/account/one-press"))).toBe(false);
+});
+
+/** What a sign-in comes to that was begun under what this device has now. */
+async function made(account: string): Promise<AccountSession> {
+  return { service: ORIGIN, account, provider: "github", access_token: fake.issueToken(account, { provider: "github" }), refresh_token: "made", expires_at: now + 60 * MINUTE, sign_in_id: "d".repeat(32), signed_in_at: now, sign_in_generation: (await store.get("generation"))! };
+}
+const isLive = async (one: AccountSession): Promise<boolean> => (await fake.fetch(new URL("/v1/pcs", ORIGIN), { headers: { authorization: `Bearer ${one.access_token}` } })).ok;
+
+it("keeps no sign-in that was called off as it came, and ends that one at the service", async () => {
+  await store.set("generation", "g1");
+  const under = new AbortController(), came = await made(ACCOUNT);
+  expect(await signInFor(store, undefined, async (held) => { await AccountService.storeSignIn(held, came); under.abort(); return came; }, under.signal, fake.fetch)).toBeNull();
+  expect([await store.get("session"), await isLive(came)]).toEqual([undefined, false]);
+});
+
+it("renews a sign-in for the same account alone, and only while that one is still there", async () => {
+  await signIn();
+  await store.set("generation", "g1");
+  const from = session, { signal } = new AbortController(), strange = await made("acct_other"), late = await made(ACCOUNT), good = await made(ACCOUNT);
+  expect(await signInFor(store, from, async () => strange, signal, fake.fetch)).toBe("other");
+  expect([await store.get("session"), await isLive(strange)]).toEqual([from, false]);
+  expect(await signInFor(store, from, async () => good, signal, fake.fetch)).toEqual(good);
+  expect(await store.get("session")).toEqual(good);
+  // somebody signed in or out in another tab meanwhile
+  expect(await signInFor(store, from, async () => late, signal, fake.fetch)).toBeNull();
+  await store.set("session", undefined);
+  expect(await signInFor(store, from, async () => late, signal, fake.fetch)).toBeNull();
+  expect(await store.get("session")).toBeUndefined();
 });

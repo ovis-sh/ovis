@@ -1,18 +1,21 @@
-import { indexedAccountService } from "../../packages/account/service.ts";
-import { AccountServiceError, accountProvidersOf, AccountServiceUnreachableError, offeredProviders, pcAccountServiceOf, shellAccountServiceOf, SignedOutError } from "../../packages/account/service-wire.ts";
+import { accountNow, indexedAccountService } from "../../packages/account/service.ts";
+import { AccountServiceError, accountProvidersOf, AccountServiceUnreachableError, listingChanged, offeredProviders, pcAccountServiceOf, shellAccountServiceOf, SignedOutError } from "../../packages/account/service-wire.ts";
 import { startDeviceSignIn, startLinkPageSignIn } from "../../packages/account/deviceSignIn.ts";
-import { ACCOUNT_SESSION_EVENT, ACCOUNT_PROVIDERS, type AccountProvider, type AccountSession, indexedAccountStore, watchAccountWrites } from "../../packages/account/store.ts";
+import { ACCOUNT_SESSION_EVENT, ACCOUNT_PROVIDERS, type AccountProvider, type AccountSession, type AccountStore, indexedAccountStore, watchAccountWrites } from "../../packages/account/store.ts";
 import { beginSignIn, SignInError } from "../../packages/account/signin.ts";
 import { ACCOUNT_OS_NAMES, accountLabel } from "../../packages/protocol/account-asker.ts";
+import { drivenHere, LOCAL_MACHINE, type Machine, machinePath } from "../../packages/protocol/machines.ts";
 import type { Account, AccountRefusal, SignedIn, SignInEnd } from "../client/way.ts";
-import { addPc, blockAccountDevice, signsHere } from "./lib/account/manage.ts";
-import { ACCOUNT_PCS_CHANGED_EVENT } from "./lib/account/myPcs.ts";
+import { signInFor } from "./lib/account/heldSignIn.ts";
+import { addPc, blockAccountDevice, signsHere, takeAdded } from "./lib/account/manage.ts";
+import { ACCOUNT_PCS_CHANGED_EVENT, accountSilentSince } from "./lib/account/myPcs.ts";
 import { nativeSignIn, nativeSignInAvailable } from "./lib/account/native.ts";
 import { ownWindowRedirect, ownWindowSignIn } from "./lib/account/ownWindow.ts";
 import { trySignInKey } from "./lib/account/signInKey.ts";
+import { reserveTab } from "./lib/externalLink.ts";
 import { inNativeApp } from "./lib/nativeApp.ts";
 import { deviceOs, thisDeviceLabel } from "./lib/phone.ts";
-import { indexedDeviceStore } from "./lib/relay/device.ts";
+import { nameTails, tailedName } from "./lib/pcNames.ts";
 import { serverIdOfPath, shellMode } from "./lib/shellMode.ts";
 
 const store = indexedAccountStore, patience = (): AbortSignal => AbortSignal.timeout(15_000);
@@ -40,40 +43,54 @@ const changed = (): void => { window.dispatchEvent(new Event(ACCOUNT_PCS_CHANGED
 /** A request to the PC that has served this page, from its own window. */
 const ask = (path: string, body?: object): Promise<Response> => fetch(path, body ? { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify(body) } : { cache: "no-store" });
 
-/** All that is done from here is done for `session`, whoever signs in after it. */
-async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: boolean): Promise<SignedIn> {
+/** Every PC that is reached reads the account now, so that a device which was removed is out at once; the others do so within five minutes. */
+const READS = "account/status?fresh=1&reason=disconnect", READS_MS = 8_000;
+async function pcsRead(): Promise<void> {
+  const signal = AbortSignal.timeout(READS_MS), read = (id: string): Promise<Response> => fetch(machinePath(id, READS), { signal, cache: "no-store" });
+  await Promise.allSettled([read(LOCAL_MACHINE), fetch("/api/machines", { signal, cache: "no-store" }).then((answer) => answer.json() as Promise<{ machines?: Machine[] }>)
+    .then(({ machines = [] }) => Promise.allSettled(machines.filter((pc) => pc.id !== LOCAL_MACHINE && pc.state === "connected" && drivenHere(pc)).map((pc) => read(pc.id))))]);
+}
+
+/** All that is done from here is done for `session`, whoever signs in after it. `tellAll` reaches the PCs that this device reaches by itself. */
+async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: boolean, tellAll: TellAll): Promise<SignedIn> {
   const service = indexedAccountService.forSignIn(session), own = service.ownSignIn(patience()).catch(() => false);
+  /** Whether this sign-in may remove something: not one made with a code, nor one by a way that was only just added to the account. */
+  const removes = async (): Promise<boolean> => { const [isOwn, ways] = await Promise.all([own, service.identities().catch(() => null)]); return isOwn && !ways?.identities.some(({ provider, deniable_until: until }) => provider === session.provider && until !== undefined && Date.parse(until) > Date.now()); };
   return {
     provider: session.provider, account: session.account,
     devices: async () => {
-      const [listed, key, isOwn] = await Promise.all([service.registeredDevices(), store.get("signin_key"), own]);
+      const [listed, key, may] = await Promise.all([service.registeredDevices(), store.get("signin_key"), removes()]);
       if (listed === null) return null;
-      const signs = isOwn && signsHere(key, session, listed.rows) ? key : null;
+      const signs = may && signsHere(key, session, listed.rows) ? key : null;
       return listed.rows.map((row) => ({
         id: row.key, name: row.label, no: row.no, os: row.os && ACCOUNT_OS_NAMES[row.os], lastUse: row.lastUse, current: row.current,
-        ...signs && !row.current ? { remove: () => tried("the device was not removed", () => blockAccountDevice(service, session.account, row, signs)) } : {},
-      }));
-    },
-    pcs: async () => {
-      const [pcs, isOwn] = await Promise.all([service.listPcs(patience()), own]);
-      return pcs.map(({ server_id: id, label, last_seen_at: seen }) => ({
-        id, name: accountLabel(label) || id.slice(0, 8), seen: seen === null ? null : Date.parse(seen),
-        ...isOwn ? { remove: () => tried("the PC was not removed", async () => {
-          await service.deletePc(id);
-          // the pairing this device has with it would bring it back into the list
-          const saved = hosted ? await indexedDeviceStore.get(id) : undefined;
-          if (saved) await indexedDeviceStore.removeRow(id, saved.device_id, saved.public_spki);
-          changed();
+        ...signs && !row.current ? { remove: () => tried("the device was not removed", async () => {
+          await blockAccountDevice(service, session.account, row, signs);
+          for (const told of [...hosted ? [] : [pcsRead()], tellAll(`/api/${READS}`, READS_MS)]) told.catch((error: unknown) => { warn("a PC was not told of it", error); });
         }) } : {},
       }));
     },
+    pcs: async () => {
+      const [pcs, isOwn, may] = await Promise.all([service.listAllPcs(patience()), own, removes()]), now = accountNow();
+      const tails = nameTails(pcs.map(({ server_id: id, label }) => ({ key: id, name: accountLabel(label), serverId: id })));
+      return pcs.map((pc) => {
+        const { server_id: id, label, last_seen_at: seen, listing_id: listing } = pc, waits = pc.unconfirmed === true;
+        // one that is on leaves the account on itself. One that nobody has added goes by its request alone, as another may have come since
+        const mayGo = waits ? isOwn && typeof listing === "string" : may && accountSilentSince(seen ?? pc.added_at, now);
+        return { id, name: tailedName(accountLabel(label) || id.slice(0, 8), tails.get(id)), seen: seen === null ? null : Date.parse(seen), waits,
+          ...mayGo ? { remove: () => tried("the PC was not removed", async () => {
+            try { await service.deletePc(id, waits ? listing! : undefined); } catch (error) { if (!listingChanged(error)) throw error; }
+            changed();
+          }) } : {} };
+      });
+    },
     signOut: () => service.signOut(),
     ...!isOwnWindow ? {} : { addThisPc: async () => {
-      try { const added = await addPc(service, session, os(), ask); changed(); return added; }
-      catch (error) { warn("this PC was not added", error); return refusal(error); }
-    }, takeAdded: async () => {
-      const answer = await ask("/api/account/one-press", { account: session.account }), code = answer.ok ? null : (await answer.json().catch(() => null) as { error?: { code?: string } } | null)?.error?.code;
-      return answer.ok || code === "in_account" ? "done" : code === "no_admission" || answer.status === 503 ? "waits" : "refused";
+      try {
+        const added = await addPc(service, session, os(), ask);
+        changed();
+        return typeof added === "string" ? added : { taken: () => takeAdded(service, store, session, added, ask) };
+      } catch (error) { warn("this PC was not added", error); return refusal(error); }
     } },
   };
 }
@@ -85,8 +102,9 @@ function ended(error: unknown, signal: AbortSignal): SignInEnd {
   return error instanceof TypeError || (error instanceof AccountServiceError && error.status >= 500) ? "unreachable" : "failed";
 }
 
+type TellAll = (target: string, ms: number) => Promise<void>;
 /** The account as this page may use it: null where it cannot sign in, as a page that a PC hands out without https. */
-export async function account(): Promise<Account | null> {
+export async function account(tellAll: TellAll = async () => {}): Promise<Account | null> {
   const hosted = shellMode() === "relay", app = hosted && inNativeApp() && nativeSignInAvailable();
   const service = hosted ? shellAccountServiceOf(document, location.origin, inNativeApp()) : inNativeApp() ? null : pcAccountServiceOf(document, isSecureContext);
   if (service === null) return null;
@@ -95,7 +113,7 @@ export async function account(): Promise<Account | null> {
   const offered = await offeredProviders(service, accountProvidersOf(document)), byCode = !hosted && redirect === null;
   return {
     ways: !byCode ? offered.providers : offered.page.length > 0 ? ["ovis"] : offered.device,
-    who: async () => { const session = await indexedAccountService.session(); return session ? signedIn(session, hosted, "own_window" in health) : null; },
+    who: async () => { const session = await indexedAccountService.session(); return session ? signedIn(session, hosted, "own_window" in health, tellAll) : null; },
     follow: (heard) => {
       const stop = watchAccountWrites();
       addEventListener(ACCOUNT_SESSION_EVENT, heard);
@@ -103,14 +121,22 @@ export async function account(): Promise<Account | null> {
     },
     signIn: async (way, signal, shows) => {
       const provider = ACCOUNT_PROVIDERS.find((one) => one === way) as AccountProvider | undefined;
+      // in the press itself: a browser opens no tab later
+      const tab = hosted || byCode || provider === undefined ? null : reserveTab();
       try {
+        // whoever is signed in is renewed, and nobody else takes their place
+        const from = await store.get("session");
+        const keeps = async (run: (held: AccountStore) => Promise<AccountSession>): Promise<AccountSession | SignInEnd> => { const made = await signInFor(store, from, run, signal); return made === "other" ? "other" : made ?? (signal.aborted ? "cancelled" : "failed"); };
         if (byCode) {
-          const options = { service, store, requester: { label: thisDeviceLabel(), os: os() }, emailLink: offered.emailLink === true };
-          const begun = provider === undefined ? await startLinkPageSignIn(options, "github") : await startDeviceSignIn({ ...options, provider: provider === "google" ? "google" : "github" });
-          signal.throwIfAborted();
-          shows({ page: begun.verificationUriComplete ?? begun.verificationUri, code: begun.userCode });
-          await begun.finish(signal);
-          return "done";
+          const made = await keeps(async (held) => {
+            const options = { service, store: held, requester: { label: thisDeviceLabel(), os: os() }, emailLink: offered.emailLink === true };
+            const begun = provider === undefined ? await startLinkPageSignIn(options, "github") : await startDeviceSignIn({ ...options, provider: provider === "google" ? "google" : "github" });
+            signal.throwIfAborted();
+            // the code is typed there, and stands in no address
+            shows({ page: begun.verificationUri, code: begun.userCode });
+            return begun.finish(signal);
+          });
+          return typeof made === "string" ? made : "done";
         }
         if (provider === undefined) return "failed";
         if (hosted && !app) {
@@ -120,9 +146,10 @@ export async function account(): Promise<Account | null> {
           location.assign(url);
           return "leaves";
         }
-        const session = app ? await nativeSignIn(provider, { store, service, wanted: () => !signal.aborted })
-          : await ownWindowSignIn(provider, { service, store, redirect: redirect!, signal, blocked: (page) => shows({ page, code: null }) });
-        await trySignInKey(store, indexedAccountService, session, thisDeviceLabel());
+        const made = await keeps((held) => app ? nativeSignIn(provider, { store: held, service, wanted: () => !signal.aborted })
+          : ownWindowSignIn(provider, { service, store: held, redirect: redirect!, signal, tab, blocked: (page) => shows({ page, code: null }) }));
+        if (typeof made === "string") return made;
+        await trySignInKey(store, indexedAccountService, made, thisDeviceLabel());
         return "done";
       } catch (error) { return ended(error, signal); }
     },

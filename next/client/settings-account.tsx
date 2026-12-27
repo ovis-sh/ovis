@@ -1,5 +1,6 @@
 import { Laptop, Smartphone, UserRound } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useAsks, wantSignIn } from "./asks.ts";
 import { PROVIDERS, w } from "./settings-account-words.ts";
 import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Row } from "./settings-parts.tsx";
 import { Sure } from "./sure.tsx";
@@ -9,6 +10,8 @@ import { language, since, t } from "./words.ts";
 /** Whoever waits for a yes on another device is asked about so often. */
 const TAKES_MS = 5_000;
 type Lists = { devices: readonly AccountDevice[] | null; pcs: readonly AccountPc[] };
+type Why = keyof typeof w.why | "relay_off";
+type Waits = Exclude<Awaited<ReturnType<NonNullable<SignedIn["addThisPc"]>>>, string>;
 type Asks = { title: string; text: string; yes: string; act: () => Promise<AccountRefusal | null> };
 
 /** The buttons that sign in, and what is to be done meanwhile. `again`: somebody is signed in already, and only for too long. */
@@ -43,7 +46,7 @@ export function SignInWays({ of, done, again = false }: { of: Account; done: () 
 /** The account somebody is signed in to on this device: in and out, its devices and PCs, and the PC of this page. `inAccount`: which account that PC is in, null for none, undefined where nobody knows or may change it. */
 export function AccountCard({ inAccount, changed, children }: { inAccount: string | null | undefined; changed: () => void; children: ReactNode }) {
   const [of, setOf] = useState<Account | null>(), [who, setWho] = useState<SignedIn | null>(), [lists, setLists] = useState<Lists | "failed" | null>(null);
-  const [why, setWhy] = useState<AccountRefusal | "refused" | "relay_off" | null>(null), [asks, setAsks] = useState<Asks | null>(null), [busy, setBusy] = useState(false), [adds, setAdds] = useState<"busy" | "waits" | null>(null), looks = useRef(0), shown = useRef<string>(undefined);
+  const [why, setWhy] = useState<Why | null>(null), [asks, setAsks] = useState<Asks | null>(null), [busy, setBusy] = useState(false), [adds, setAdds] = useState<"busy" | Waits | null>(null), wanted = useAsks().again, looks = useRef(0), shown = useRef<string>(undefined);
 
   const look = useCallback(async (): Promise<void> => {
     const mine = looks.current += 1, isOld = (): boolean => mine !== looks.current;
@@ -66,20 +69,32 @@ export function AccountCard({ inAccount, changed, children }: { inAccount: strin
   }, []);
   useEffect(() => { void look(); const stop = looks; return () => { stop.current += 1; }; }, [look]);
   useEffect(() => of?.follow(() => void look()), [of, look]);
+  // whoever leaves without signing in anew did not want it after all
+  useEffect(() => { if (wanted) return () => wantSignIn(false); }, [wanted]);
 
   const add = async (): Promise<void> => {
     if (!who?.addThisPc || adds) return;
     setAdds("busy"); setWhy(null);
     const added = await who.addThisPc();
-    if (added === "waits") return setAdds("waits");
+    if (typeof added !== "string") return setAdds(added);
     setAdds(null);
     if (added === "done") { changed(); void look(); } else setWhy(added);
   };
   useEffect(() => {
-    if (adds !== "waits" || !who?.takeAdded) return;
-    const { takeAdded } = who, timer = setInterval(() => void takeAdded().then((now) => { if (now === "waits") return; setAdds(null); if (now === "refused") setWhy(now); changed(); void look(); }, () => {}), TAKES_MS);
-    return () => clearInterval(timer);
-  }, [adds, who, changed, look]);
+    if (adds === null || adds === "busy") return;
+    let timer: ReturnType<typeof setTimeout>, over = false;
+    // one after the other: a slow answer is not overtaken
+    const ask = async (): Promise<void> => {
+      const now = await adds.taken().catch(() => "waits" as const);
+      if (over) return;
+      if (now === "waits") { timer = setTimeout(() => void ask(), TAKES_MS); return; }
+      setAdds(null);
+      if (now !== "done" && now !== "stopped") setWhy(now);
+      changed(); void look();
+    };
+    timer = setTimeout(() => void ask(), TAKES_MS);
+    return () => { over = true; clearTimeout(timer); };
+  }, [adds, changed, look]);
 
   const run = async (): Promise<void> => {
     if (!asks || busy) return;
@@ -89,7 +104,7 @@ export function AccountCard({ inAccount, changed, children }: { inAccount: strin
     void look();
   };
   const taken = ({ id, name, remove }: { id: string; name: string; remove?: () => Promise<AccountRefusal | null> }, text: string): ReactNode => remove && <button key={id} type="button" className={BTN_DANGER} aria-label={w.removeOne(name)} onClick={() => setAsks({ title: w.removeTitle(name), text, yes: w.remove, act: remove })}>{w.remove}</button>;
-  const again = why === "old_sign_in" || why === "other_sign_in" || why === "signed_out";
+  const again = why === "old_sign_in" || why === "other_sign_in" || why === "signed_out" || why === "expired" || wanted;
   if (of === undefined) return <Card title={w.title}><Row icon={UserRound} label={w.title} note={w.loading} /></Card>;
   if (of === null) return <Card title={w.title}>{children}{inAccount && <Row label={w.isIn(inAccount.slice(0, 12))} />}<Row icon={UserRound} label={w.title} note={w.none} /></Card>;
   return <>
@@ -98,9 +113,9 @@ export function AccountCard({ inAccount, changed, children }: { inAccount: strin
       {who ? <Row icon={UserRound} label={w.signedIn(PROVIDERS[who.provider] ?? who.provider)} note={w.id(who.account.slice(0, 12))}><button type="button" className={BTN} onClick={() => setAsks({ title: w.signOutTitle, text: w.signOutText, yes: w.signOut, act: async () => { await who.signOut(); return null; } })}>{w.signOut}</button></Row>
         : <Row icon={UserRound} label={w.title} note={w.out} />}
       {inAccount && <Row label={!who ? w.isIn(inAccount.slice(0, 12)) : inAccount === who.account ? w.mine : w.other} />}
-      {who?.addThisPc && inAccount === null && <Row label={w.addThis} note={adds === "waits" ? w.waits : undefined}><button type="button" className={BTN_PRIMARY} disabled={adds !== null} onClick={() => void add()}>{adds === "busy" ? w.adding : w.add}</button></Row>}
+      {who?.addThisPc && inAccount === null && <Row label={w.addThis} note={adds !== null && adds !== "busy" ? w.waits : undefined}><button type="button" className={BTN_PRIMARY} disabled={adds !== null} onClick={() => void add()}>{adds === "busy" ? w.adding : w.add}</button></Row>}
       {why && <p role="alert" className="px-4 py-2 text-xs text-blocked">{why === "relay_off" ? w.relayOff : w.why[why]}</p>}
-      {(!who || again) && <SignInWays of={of} again={again} done={() => { setWhy(null); void look(); }} />}
+      {(!who || again) && <SignInWays of={of} again={again} done={() => { setWhy(null); wantSignIn(false); void look(); }} />}
     </Card>
     {who && (lists === "failed" ? <Card><AlertBox message={w.failed} retryLabel={w.again} onRetry={() => void look()} /></Card> : <>
       {lists?.devices !== null && <Card title={w.devices}>
@@ -108,7 +123,7 @@ export function AccountCard({ inAccount, changed, children }: { inAccount: strin
           label={<>{name}{device.current && <> <Badge tone="accent">{w.here}</Badge></>}</>} note={[device.os, device.lastUse ? w.used(new Date(device.lastUse).toLocaleDateString(language, { timeZone: "UTC" })) : device.current ? null : w.neverUsed].filter(Boolean).join(" · ")}>{taken({ ...device, name }, w.deviceText)}</Row>; })}
       </Card>}
       <Card title={w.pcs}>
-        {lists === null ? <Row label={w.loading} /> : lists.pcs.length === 0 ? <Row label={w.noPcs} /> : lists.pcs.map((pc) => <Row key={pc.id} icon={Laptop} label={pc.name} note={pc.seen === null ? w.neverSeen : w.seen(since(pc.seen, Date.now()))}>{taken(pc, w.pcText)}</Row>)}
+        {lists === null ? <Row label={w.loading} /> : lists.pcs.length === 0 ? <Row label={w.noPcs} /> : lists.pcs.map((pc) => <Row key={pc.id} icon={Laptop} label={pc.name} note={pc.waits ? w.notAdded : pc.seen === null ? w.neverSeen : w.seen(since(pc.seen, Date.now()))}>{taken(pc, w.pcText)}</Row>)}
       </Card>
     </>)}
     {asks && <Sure title={asks.title} text={asks.text} yes={asks.yes} busy={busy} act={() => void run()} onClose={() => setAsks(null)} />}

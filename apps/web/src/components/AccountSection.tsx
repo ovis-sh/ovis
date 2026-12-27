@@ -10,7 +10,7 @@ import { SIGNED_OUT, type AccountRead } from "../lib/account/accountList.ts";
 import { accountLists, useAccountList, useListedAccount } from "../lib/account/accountLists.ts";
 import { ANSWER_MS, SIGNED_IN_RETRY_MS, warned, type SignedInHere } from "../lib/account/addPcWait.ts";
 import { keepAddPcWaiting, pageHidden, thisPcInNoAccount } from "../lib/account/addThisPc.ts";
-import { holdingSessionStore, installSignInAgain } from "../lib/account/deleteAccount.ts";
+import { holdingSessionStore, installSignInAgain } from "../../../../next/bridge/lib/account/heldSignIn.ts";
 import { settlingUntil, useSettlingDeadline } from "../lib/account/methodSettling.ts";
 import { fetchBridgeHealth, fetchRelay } from "../lib/api.ts";
 import { startDeviceSignIn, startLinkPageSignIn, type DeviceSignInProvider } from "../../../../packages/account/deviceSignIn.ts";
@@ -363,7 +363,7 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
    * link page, where the person picks GitHub or Google; a sign-in again for this same account passes
    * false, so it stays with the provider the account signed in with.
    */
-  /** `store`: where the sign-in is kept; a sign-in again holds it back (deleteAccount.ts, holdingSessionStore) */
+  /** `store`: where the sign-in is kept; a sign-in again holds it back (heldSignIn.ts, holdingSessionStore) */
   const runSignIn = (provider: AccountProvider, options: { readonly viaLinkPage?: boolean; readonly store?: AccountStore } = {}): Promise<AccountSession> | null => {
     const { viaLinkPage = linkPage, store = indexedAccountStore } = options;
     if (pcService === null) return null;
