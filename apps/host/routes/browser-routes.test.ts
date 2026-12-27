@@ -400,7 +400,8 @@ const agents: readonly (readonly [string, Who])[] = [
 const windows: readonly (readonly [string, Who])[] = [
   // a read carries no Origin, and Safari before 16.4 does not say which site it is from: the app's client numbers it
   ["a window", { headers: { "x-request-id": "0d5e3a52-7c1f-4f0b-9a53-2f1f6f0c9f11" } }],
-  ["a window through the relay", relay],
+  ["a window through the relay", { ...relay, headers: { "x-request-id": "0d5e3a52-7c1f-4f0b-9a53-2f1f6f0c9f12" } }],
+  // which passes no number on
   ["a window of another Ovis", { address: "100.64.0.7" }],
 ];
 
@@ -416,16 +417,16 @@ it("tells an agent of a page the person holds nothing but that they hold it, and
     };
     const page = { url: PAGE, title: "App", framed: true, says: "Your balance is 30" };
     const nothing = { url: "", title: "", framed: false }, watcher = context.services.devices.pair(context.services.devices.startPairing().code, "Viewer", "watch")!;
-    /** who only watches: here, or in another Ovis, which says so of them */
-    const watching: readonly (readonly [string, Who, string])[] = [["a device", { auth: `Device ${watcher.token}` }, at], ["a device of another Ovis", { address: "100.64.0.7" }, `${at}?frame=0&watches=1`],
+    /** who only watches: here, or in another Ovis, which says so of them. One of before asks no more than without the picture */
+    const watching: readonly (readonly [string, Who, string])[] = [["a device", { auth: `Device ${watcher.token}` }, at], ["a device of another Ovis", { address: "100.64.0.7" }, `${at}?frame=0&watches=1`], ["a device of an older Ovis", { address: "100.64.0.7" }, `${at}?frame=0`],
       ["one that says there that it is an agent", { address: "100.64.0.7", headers: { "x-ovis-client": "sdk" } }, `${at}?frame=0&watches=1`]];
 
     for (const [name, who] of [...agents, ...windows]) expect([name, await told(who)]).toEqual([name, { holder: "agent", ...page }]);
     expect(code(await call(`${at}/input`, { window: true }, click))).toBe("200 ok");
     for (const [name, who] of agents) expect([name, await told(who)]).toEqual([name, { holder: "person", ...nothing }]);
     for (const [name, who] of windows) expect([name, await told(who)]).toEqual([name, { holder: "person", ...page }]);
-    // it is who asks that counts, and not whether they ask for the picture
-    for (const [name, who] of windows) expect([name, await told(who, `${at}?frame=0`)]).toEqual([name, { holder: "person", ...page, framed: false }]);
+    // it is who asks that counts, and not whether they ask for the picture: no window of another Ovis asks without it
+    for (const [name, who] of windows.filter(([, { headers }]) => headers)) expect([name, await told(who, `${at}?frame=0`)]).toEqual([name, { holder: "person", ...page, framed: false }]);
     for (const [name, who] of agents) expect([name, await told(who, `${at}?frame=0`)]).toEqual([name, { holder: "person", ...nothing }]);
     for (const [name, who, path] of watching) expect([name, await told(who, path)]).toEqual([name, { holder: "person", ...nothing }]);
     expect(code(await call(`${at}/hand-back`, { window: true }, { method: "POST" }))).toBe("200 ok");
