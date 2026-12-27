@@ -8177,8 +8177,9 @@ export const WAYS: Ways = {
     const fails = page.waitForEvent("requestfailed", (request) => earlier.test(request.url()));
     await open("/?settings=environments&section=account&pair=123456").catch(() => {});
     equal(new URL((await fails).url()).searchParams.get("pair"), "123456");
-    await until(() => page.evaluate<boolean>("document.readyState === 'complete' && new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"));
-    equal(await page.locator("#root > *").count(), 0);
+    // the first that these screens do is to take the code off the address
+    await until(() => page.evaluate<boolean>("document.readyState === 'complete'"));
+    equal(new URL(page.url()).searchParams.get("pair"), "123456");
     deepEqual(asks, []);
   } },
 
