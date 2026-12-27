@@ -44,6 +44,17 @@ const listens = (on: Locator): Promise<boolean> => on.evaluate((on) => {
   probe.remove();
   return heard;
 });
+/** `checkout` is closed and nothing under it: `press` presses that entry of its menu. */
+async function closesAlone(page: Page, pc: ScriptedPc, press: (name: string) => Promise<void>): Promise<void> {
+  await press("Close workspace");
+  await see(asks(page).getByText("The workspaces of its 2 worktrees stay open."));
+  await asks(page).getByRole("button", { name: "Close workspace", exact: true }).click();
+  await gone(asks(page));
+  deepEqual(pc.layouts, [{ do: "close_workspace", workspace: "checkout" }]);
+  await gone(row(page, "workspace", "|checkout"));
+  await see(row(page, "workspace", "|stock"));
+  await see(row(page, "workspace", "|refund"));
+}
 /** Out of what lies over the screen. */
 const out = async (page: Page): Promise<void> => { await page.keyboard.press("Escape"); await gone(page.getByRole("dialog")); };
 /** What is in the menu of `on`. */
@@ -355,6 +366,26 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.layouts, ["stock", "refund", "checkout"].map((workspace) => ({ do: "close_workspace", workspace })));
     // nobody stays at a pane that is gone
     await until(() => new URL(page.url()).pathname === "/next/");
+  } },
+
+  "on herdr-core a workspace is closed alone and its worktrees stay, or all of them as a group": { ...PC, async walk({ page, pc, open }) {
+    await open("/next/pane/count");
+    await come(page);
+    const checkout = row(page, "workspace", "|checkout");
+    // herdr itself closes none whose worktrees are open
+    equal((await menuOf(page, checkout)).includes("Close workspace"), false);
+    await page.keyboard.press("Escape");
+    await gone(menu(page));
+    pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr-core" });
+    await until(async () => { const has = (await menuOf(page, checkout)).join(); await page.keyboard.press("Escape"); await gone(menu(page)); return has === "Rename workspace,Close group,Close workspace,Collapse"; });
+    await closesAlone(page, pc, async (name) => { await menuOf(page, checkout); await entry(page, name).click(); });
+    equal(new URL(page.url()).pathname.startsWith("/next/pane/count"), true);
+  } },
+
+  "on a phone too a workspace is closed alone on herdr-core, from the list, and its worktrees stay": { async walk({ page, pc, open }) {
+    pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr-core" });
+    await openList(page, open);
+    await closesAlone(page, pc, async (name) => { await tap(page.locator(".list").getByRole("button", { name: "Actions for checkout-api" }).first()); await tap(page.getByRole("dialog", { name: "checkout-api" }).getByRole("button", { name, exact: true })); });
   } },
 
   "a worktree is made and opened from the menu of its workspace, and what was written waits for whoever looks something up": { ...PC, async walk({ page, pc, open }) {
