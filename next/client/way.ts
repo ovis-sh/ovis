@@ -70,7 +70,7 @@ const stay = FIRST_HERE ? { [TODAY]: "1" } : {};
  * together. The news of a PC keeps one for as long as its window is open, and with six windows nothing else went out of
  * any of them. WebSockets are counted apart. Over https the news stays on the one connection that carries everything.
  */
-const areFew = (): boolean => location.protocol === "http:" || (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.nextHopProtocol === "http/1.1";
+const areFew = (): boolean => globalThis.location?.protocol === "http:" || (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.nextHopProtocol === "http/1.1";
 
 const browsers: Way = {
   home: "/next",
