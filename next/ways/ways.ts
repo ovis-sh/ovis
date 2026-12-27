@@ -13835,6 +13835,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.locator('html[data-palette="charcoal"]'));
     const language = page.getByRole("combobox", { name: "Language" });
     await language.click();
+    await see(page.getByRole("option", { name: "한국어" }));
     deepEqual(await page.getByRole("option").allTextContents(), ["System", "English", "한국어"]);
     // Japanese, as today's screens have it, is not offered; this page is in English, and what was chosen there stays, also once another setting was saved
     await see(language.getByText("English"));
