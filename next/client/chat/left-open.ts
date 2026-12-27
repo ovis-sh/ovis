@@ -24,6 +24,11 @@ export function hashOf(text: string): string {
   b = Math.imul(b ^ (b >>> 16), 2_246_822_507) ^ Math.imul(a ^ (a >>> 13), 3_266_489_909);
   return `${text.length}:${(b & 0x1fffff) * 2 ** 32 + (a >>> 0)}`;
 }
+/** The request of a message made of a draft with this `mark`, a UUID: the same in each window that sends the same, and another where a letter, a comment or a file of it is another. */
+export function requestFor(mark: string, text: string, files: readonly File[]): string {
+  const sign = hashOf(JSON.stringify([text, ...files.map(({ name, size, lastModified }) => [name, size, lastModified])]));
+  return mark.slice(0, -12) + (Number(sign.split(":")[1]) % 2 ** 48).toString(16).padStart(12, "0");
+}
 
 /** What somebody opened or folded, also over a reload of this window: a phone drops a page that is out of sight. */
 const KEPT = "ovis:next-opened";
