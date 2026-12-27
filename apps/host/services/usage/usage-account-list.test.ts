@@ -448,7 +448,9 @@ it("removes only the account that was confirmed, also where another one signed i
     home: root, env: {}, platform: "linux", now: () => 1_000, fetch: async () => Response.json({ rate_limit: { primary_window: { used_percent: 20, limit_window_seconds: 18_000 } } }),
     keychain: async () => ({ status: "missing" }), run: async () => null, has: () => false,
   }, USAGE_PROVIDERS.filter((provider) => provider.id === "codex"));
-  const list = new UsageAccountList(join(root, "state"), usage);
+  const state = join(root, "state");
+  mkdirSync(state);
+  const list = new UsageAccountList(state, usage);
   const accounts = async () => (await list.report()).providers.map(({ key, account }) => ({ key, account }));
   const remove = async (body: unknown) => {
     const response = await list.handle(new Request("http://127.0.0.1/api/usage/accounts", { method: "DELETE", body: JSON.stringify(body) }));
