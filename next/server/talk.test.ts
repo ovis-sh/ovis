@@ -597,6 +597,8 @@ it("knows a line again that another width only wraps otherwise, and takes no oth
     at(100, "Rename myfile.txt to /shop/reports/2026/december.txt\n  and tell me"), at(100, "Rename my  file.txt to /shop/reports/2026/december.txt\n  and tell me"), at(100, "Rename my file.txt to /shop/reports/2026/december.txt and tell me"),
     // also where its width is another one: no row was full there
     at(24, "Rename myfile.txt to\n  /shop/reports/2026/dec\n  ember.txt\n  and tell me"), at(90, "Rename my file.txt to /shop/reports/2026/december.txt and tell me"), at(90, "Rename my file.txt to /shop/reports/2026/december.txt\n\n  and tell me"), at(90, "Rename my file.txt to /shop/reports/2026/december.txt\n  and tell us"),
+    // a line that somebody began further in, or not any more
+    at(90, "Rename my file.txt to /shop/reports/2026/december.txt\nand tell me"), at(90, "Rename my file.txt to /shop/reports/2026/december.txt\n    and tell me"),
   ]) expect([other.text, sameLine(wide, other), sameLine(other, wide)]).toEqual([other.text, false, false]);
   // a blank that was taken out just where the line was wrapped
   const narrow = at(24, "Rename the old my\n  file.txt now");
@@ -626,5 +628,32 @@ it("asks before it clears what a stop put back where somebody changed only blank
     expect([line, columns, over, receipt.result, "draft" in receipt ? receipt.draft : undefined]).toEqual([line, columns, over, result, asked]);
     // what is asked about stands there still
     expect(typed.length > 3).toBe(result === "delivered");
+  }
+}, 20_000);
+
+it("clears a line for whoever said yes to it as it stood when they were asked, and asks again where a blank was typed since", async () => {
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), long = "/shop/reports/2026/december.txt", cut = "Look at\n  /shop/reports/2026/dec\n  ember.txt";
+  const box = (line: string, columns = 120): string => draft.replace("leftover 글", line).replace(/─{8,}/g, "─".repeat(columns));
+  for (const [first, then, asked] of [
+    [box("alpha beta"), box("alpha beta"), ["alpha beta"]], [box("alpha beta"), box("alpha  beta"), ["alpha beta", "alpha beta"]], [box("alpha beta"), box("alpha\n  beta"), ["alpha beta", "alpha beta"]],
+    // another width wraps it otherwise: nobody is asked twice for that
+    [box(`Look at ${long}`), box(cut, 24), [`Look at ${long}`]], [box(cut, 24), box(`Look at ${long}`), ["Look at /shop/reports/2026/dec ember.txt"]],
+  ] as const) {
+    let left: string = first;
+    const { talk, typed } = pane("claude", () => {
+      const last = typed.at(-1);
+      return !last ? left : "text" in last ? box(last.text) : "key" in last && last.key === "enter" ? `❯ And this\n${box("")}` : box("");
+    }, () => ({ mark: typed.some((input) => "key" in input && input.key === "enter") ? "2" : "1" }));
+    const drafts: (string | undefined)[] = [];
+    let over: string | undefined;
+    for (let tries = 0; tries < 4; tries++) {
+      const receipt = await talk.message("p", { request: crypto.randomUUID(), text: "And this", files: [], conversation: null, over });
+      if (receipt.result !== "refused") { expect(receipt.result).toBe("delivered"); break; }
+      expect(typed).toEqual([]);
+      drafts.push(over = "draft" in receipt ? receipt.draft : undefined);
+      left = then;
+    }
+    expect([then, drafts]).toEqual([then, [...asked]]);
+    expect(typed.at(-1)).toEqual({ key: "enter" });
   }
 }, 20_000);

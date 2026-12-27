@@ -62,9 +62,9 @@ function heldIn({ agent, screen }: Look): Held {
 /** Its letters, and what stands before each: blanks, or so many breaks. For one break what the program may have made it of: a blank, as the next word had no room, or nothing, in a word that is longer than a row. */
 const lettersIn = ({ text, columns }: Held) => Array.from(text.matchAll(/(\s*)(\S)/gu), ({ 1: blanks = "", 2: letter, index }) => {
   const breaks = blanks.split("\n").length - 1;
-  if (breaks !== 1) return { letter, breaks, blanks: breaks ? "" : blanks };
+  if (breaks !== 1) return { letter, breaks, blanks };
   const room = columns - EDGE, row = text.slice(text.lastIndexOf("\n", index - 1) + 1, index), next = Bun.stringWidth(/\S+/.exec(text.slice(index))![0]);
-  return { letter, breaks, blanks: "", ofBlank: Bun.stringWidth(row) + next > room, ofWord: Bun.stringWidth(row) > room && Bun.stringWidth(/\S*$/.exec(row)![0]) + next > room };
+  return { letter, breaks, blanks, ofBlank: Bun.stringWidth(row) + next > room, ofWord: Bun.stringWidth(row) > room && Bun.stringWidth(/\S*$/.exec(row)![0]) + next > room };
 });
 /** Whether both are the same words with the same blanks. Another width may wrap them otherwise. */
 export function sameLine(one: Held, other: Held): boolean {
@@ -119,6 +119,8 @@ export class Talk {
   #said = new Map<string, { before: string | null; at: number; items: readonly Said[] }>();
   /** By pane, what it put back there, at which stop. */
   #put = new Map<string, { stop: string; line: Held }>();
+  /** By pane, what stood there as somebody was last asked whether it may go: they were shown it as `draft`, where a run of blanks is one. */
+  #asked = new Map<string, { draft: string; line: Held }>();
 
   /** `writes` is told of each pane that somebody writes into or stops, in the moment they do. An answer is none: with it the agent goes on with the work it has. */
   constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts, private readonly turns: Turns, private readonly writes: (pane: string) => void = () => {}) {}
@@ -301,7 +303,11 @@ export class Talk {
       }
       if (before.question || before.early) return { result: "refused", why: "question" };
       const { state, agent } = before, held = line(before);
-      if (held === "draft") return { result: "refused", why: "draft", draft: draftIn(before) };
+      if (held === "draft") {
+        const draft = draftIn(before);
+        if (draft !== undefined) this.#asked.set(pane, { draft, line: heldIn(before) });
+        return { result: "refused", why: "draft", draft };
+      }
       if (held === null || !said) return { result: "refused", why: held === null ? "no_input" : "failed" };
 
       access?.throwIfAborted();
@@ -374,8 +380,11 @@ export class Talk {
 
   /** Takes out of its line what `stop` put back there, or `over`, and gives the look after that. Any other words stay, or the same with other blanks: nobody may have them. */
   async #free(pane: string, look: Look, { stop, over }: Pick<Message, "stop" | "over">, access?: AbortSignal): Promise<Look | null> {
-    const draft = look.question ? undefined : draftIn(look), put = this.#put.get(pane);
-    if (draft === undefined || !(over?.normalize("NFC") === draft.normalize("NFC") || (put && put.stop === stop && sameLine(put.line, heldIn(look))))) return look;
+    const draft = look.question ? undefined : draftIn(look), put = this.#put.get(pane), asked = this.#asked.get(pane);
+    if (draft === undefined) return look;
+    // a server that has begun anew since it asked knows only the words that they were shown
+    const now = heldIn(look), agreed = over !== undefined && (asked?.draft === over ? sameLine(asked.line, now) : over.normalize("NFC") === draft.normalize("NFC"));
+    if (!agreed && !(put && put.stop === stop && sameLine(put.line, now))) return look;
     // only this once: the same words later are somebody's
     this.#put.delete(pane);
     const rows = look.agent!.written!(look.screen)!.split("\n").length;
