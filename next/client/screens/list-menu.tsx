@@ -122,7 +122,7 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree, write 
       ...its !== undefined && groups.names.includes(its) ? [{ icon: FolderOutput, label: words.leaveGroup(its), act: () => regroup(null) }] : [],
     ];
     // a PC calls for those behind it too, and knows each pane as today's Ovis does
-    const itself = isReached(pc.address), lockable = pins.find((one) => one.pc === undefined && one.kind === "pane" && one.id === todays(pane)), own = pane.agent ? [...pinned("pane", todays(pane), words.pinAgent, words.unpinAgent),
+    const itself = isReached(pc.address), lockable = pins.find((one) => (one.pc === undefined || one.locked) && one.kind === "pane" && one.id === todays(pane)), own = pane.agent ? [...pinned("pane", todays(pane), words.pinAgent, words.unpinAgent),
       ...lockable && layout.lock && (lockable.locked || all["agentLocks"] === true) ? [{ id: "lock", icon: lockable.locked ? LockOpen : Lock, label: lockable.locked ? words.unlockAgent : words.lockAgent, act: () => layout.lock!(lockable, !lockable.locked) }] : [], ...moves, { id: "quiet", icon: pane.quiet ? Bell : BellOff, label: pane.quiet ? words.unmute : words.mute, act: () => void tell(`${itself ? pc.address : ""}/v1/mute`, "POST", { pane: todays(pane), on: !pane.quiet, ...!itself && { pc: pc.id! } } satisfies Mute) }] : [];
     const ofTab: Choice[] = tab ? [
       ...pane.agent ? picked.beside(`${pc.address}|${pane.id}`) : [],
