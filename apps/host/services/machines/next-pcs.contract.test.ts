@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entity, Pc, Pin } from "../../../../next/protocol/v1.ts";
+import { LOCKED } from "../../../../next/server/closing.ts";
 import { until } from "../../../../next/server/live.fixture.ts";
 import { type Machine, paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { closeTestWorkspaces } from "../../../../scripts/test-herdr.ts";
@@ -83,6 +84,16 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   // each of the two hears of it by itself
   await until(kept, ({ pins }) => !pins.some((key) => key.endsWith(`:${pane}`)));
   expect((await kept()).pins).toEqual([`${id}:${move_result.pane.pane_id}`, `local:${move_result.pane.pane_id}`]);
+
+  // it has the id here that it had before it was moved, and is locked at that PC, by whoever may do more than watch: it holds for who opens that PC by itself as well
+  const at = pane, lock = async (base: string, headers: Record<string, string>, on = true) => (await fetch(`${base}/v1/lock`, { method: "POST", headers, body: JSON.stringify({ pane: at, on }) })).status;
+  const itself = { authorization: "Bearer fictional-b-token" }, ends = async (base: string, headers: Record<string, string>) => { const answer = await fetch(`${base}/v1/layout`, { method: "POST", headers, body: JSON.stringify({ do: "close", pane: at }) }); return [answer.status, (await answer.json() as { error?: { message: string } }).error?.message]; };
+  expect([await lock(`${a.base}/pc/${id}`, watcher), await lock(`${a.base}/pc/${id}`, signedIn)]).toEqual([403, 204]);
+  expect([await ends(`${a.base}/pc/${id}`, signedIn), await ends(b.base, itself)]).toEqual([[409, LOCKED], [409, LOCKED]]);
+  const locked = async (answer: Response) => (await firstOf(answer)).flatMap((entity) => entity.kind === "pane" && entity.locked ? [entity.id] : []);
+  expect([await locked(await ask("/v1/events")), await locked(await fetch(`${b.base}/v1/events`, { headers: itself }))]).toEqual([[at], [at]]);
+  expect(await lock(b.base, itself, false)).toBe(204);
+  expect(await locked(await ask("/v1/events"))).toEqual([]);
 
   // what a phone does there stands in the log here, which knows the phone, and in the one there, which knows this PC
   const phone = { authorization: `Device ${a.devices.pair(a.devices.startPairing().code, "Phone", "drive")!.token}` };

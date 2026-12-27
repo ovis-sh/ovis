@@ -1,24 +1,203 @@
 import { expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { LOCKED } from "./closing.ts";
+import { join } from "node:path";
+import type { Pane } from "../protocol/v1.ts";
+import { LOCKED, UNREAD } from "./closing.ts";
 import { createNext, type Host } from "./index.ts";
+import { Locks } from "./locks.ts";
 import type { Reading, Runtime } from "./runtime.ts";
 
-const pane = (id: string) => ({ kind: "pane", id, agent: null, status: "idle", folder: "/shop", given: null, titled: null, terminal: "" });
-const reading = {
-  version: "1", marks: new Map(), tabs: [{ kind: "tab", id: "t1", name: null, shape: { pane: "p1" }, alone: null }, { kind: "tab", id: "t2", name: null, shape: { pane: "p2" }, alone: null }],
-  workspaces: [{ kind: "workspace", id: "w1", name: "shop", tabs: ["t1"], panes: ["p1"], folder: "/shop" }, { kind: "workspace", id: "w2", name: "tools", tabs: ["t2"], panes: ["p2"], folder: "/tools" }],
-  panes: [pane("p1"), pane("p2")],
-} as unknown as Reading;
+const pane = (id: string, term: string, more: object = {}) => ({ kind: "pane", id, term, agent: null, status: "idle", folder: "/shop", given: null, titled: null, terminal: term, ...more });
+const read = (...panes: ReturnType<typeof pane>[]) => ({
+  version: "1", marks: new Map(), panes, tabs: panes.map(({ id }) => ({ kind: "tab", id: `${id}-tab`, name: null, shape: { pane: id }, alone: null })),
+  workspaces: panes.map(({ id }) => ({ kind: "workspace", id: `${id}-space`, name: id, tabs: [`${id}-tab`], panes: [id], folder: "/shop" })),
+}) as unknown as Reading;
 
-it("ends no agent that is locked, whatever asks for it", async () => {
-  const done: object[] = [], next = createNext({ kind: "herdr", read: async () => reading, change: async (wanted: object) => { done.push(wanted); return null; } } as unknown as Runtime, null, {
-    usage: () => false, hidden: () => null, order: () => [], kept: [], run: () => undefined, access: () => "all", finish: () => undefined, muted: () => false, server: () => undefined, others: () => [], typed() {}, seen() {}, pins: { all: () => [{ kind: "pane", id: "p1", locked: true }], pin() {} },
+/** A PC with these terminals, which can be started anew on the same folder. */
+function pc(before?: () => string[]) {
+  const folder = mkdtempSync(join(tmpdir(), "locked-")), done: object[] = [], now = { shows: read(pane("p1", "a"), pane("p2", "b")) };
+  const start = () => createNext({ kind: "herdr", read: async () => now.shows, change: async (wanted: object) => { done.push(wanted); return null; } } as unknown as Runtime, folder, {
+    usage: () => false, hidden: () => null, order: () => [], kept: [], run: () => undefined, access: () => "all", finish: () => undefined, muted: () => false, server: () => undefined, others: () => [], typed() {}, seen() {}, ...before && { locked: before },
   } as unknown as Host);
-  const change = async (body: object): Promise<string | undefined> => (await (await next.fetch(new Request("http://pc/v1/layout", { method: "POST", body: JSON.stringify(body) })))!.json() as { error?: { message: string } }).error?.message;
-  for (const wanted of [{ do: "close", pane: "p1" }, { do: "close_tab", tab: "t1" }, { do: "close_workspace", workspace: "w1" }, { do: "delete_worktree", workspace: "w1", folder: tmpdir() }]) expect([wanted.do, await change(wanted)]).toEqual([wanted.do, LOCKED]);
-  expect(done).toEqual([]);
-  expect(await change({ do: "close", pane: "p2" })).toBeUndefined();
-  expect(done).toEqual([{ do: "close", pane: "p2" }]);
-  await next.stop();
+  let next = start();
+  const post = async (path: string, body: object) => (await next.fetch(new Request(`http://pc/v1/${path}`, { method: "POST", body: JSON.stringify(body) })))!;
+  return {
+    folder, done, now, lock: async (id: string, on = true) => (await post("lock", { pane: id, on })).status,
+    change: async (body: object) => (await (await post("layout", body)).json() as { error?: { message: string } }).error?.message,
+    /** Those that the list tells to be locked. */
+    async told(): Promise<string[]> {
+      const reader = (await next.fetch(new Request("http://pc/v1/events")))!.body!.getReader();
+      let text = "";
+      while (!text.includes("\n\n")) text += new TextDecoder().decode((await reader.read()).value);
+      await reader.cancel();
+      return (JSON.parse(text.slice("data: ".length)) as { entities: Pane[] }).entities.filter(({ kind, locked }) => kind === "pane" && locked).map(({ id }) => id);
+    },
+    async again() { await next.stop(); next = start(); },
+    async [Symbol.asyncDispose]() { await next.stop(); rmSync(folder, { recursive: true, force: true }); },
+  };
+}
+
+it("ends no agent that is locked, whatever asks for it, until somebody lets go of it", async () => {
+  await using here = pc();
+  expect([await here.lock("p1"), await here.lock("nobody"), await here.told()]).toEqual([204, 404, ["p1"]]);
+  for (const wanted of [{ do: "close", pane: "p1" }, { do: "close_tab", tab: "p1-tab" }, { do: "close_workspace", workspace: "p1-space" }, { do: "delete_worktree", workspace: "p1-space", folder: tmpdir() }]) expect([wanted.do, await here.change(wanted)]).toEqual([wanted.do, LOCKED]);
+  expect(here.done).toEqual([]);
+  expect(await here.change({ do: "close", pane: "p2" })).toBeUndefined();
+  expect([await here.lock("p1", false), await here.told(), await here.change({ do: "close", pane: "p1" })]).toEqual([204, [], undefined]);
+  expect(here.done).toEqual([{ do: "close", pane: "p2" }, { do: "close", pane: "p1" }]);
+});
+
+it("keeps a lock over a restart and wherever the terminal goes, and ends it with that", async () => {
+  await using here = pc();
+  await here.lock("p1");
+  await here.again();
+  expect(await here.told()).toEqual(["p1"]);
+  // herdr gives it another id in another workspace, and its own one to a new terminal
+  here.now.shows = read(pane("p1", "new"), pane("w2:p1", "a"));
+  await here.again();
+  expect([await here.told(), await here.change({ do: "close", pane: "w2:p1" }), await here.change({ do: "close", pane: "p1" })]).toEqual([["w2:p1"], LOCKED, undefined]);
+});
+
+it("loses no lock by a reading that names no terminal, or not all, and ends nothing that it does not know", async () => {
+  await using here = pc();
+  await here.lock("p1");
+  const all = here.now.shows;
+  // once it was started anew it does not know that pane by its name, and ends it neither
+  for (const [some, why] of [[read(), LOCKED], [read(pane("p2", "b")), UNREAD]] as const) {
+    here.now.shows = some;
+    expect(await here.change({ do: "close", pane: "p1" })).toBe(why);
+    await here.again();
+    expect([await here.told(), await here.change({ do: "close_tab", tab: "p1-tab" })]).toEqual([[], UNREAD]);
+  }
+  here.now.shows = all;
+  expect([await here.change({ do: "close", pane: "p1" }), await here.told(), here.done]).toEqual([LOCKED, ["p1"], []]);
+});
+
+it("keeps what another server on the same folder locks", async () => {
+  await using here = pc();
+  const other = new Locks(join(here.folder, "next-locks"));
+  await here.told();
+  other.reads([{ id: "p2", term: "b" }]);
+  other.set({ id: "p2" }, true);
+  expect([await here.lock("p1"), await here.told()]).toEqual([204, ["p1", "p2"]]);
+  other.reads([{ id: "p1", term: "a" }]);
+  expect(other.has({ id: "p1" })).toBe(true);
+  other.set({ id: "p2" }, false);
+  expect(await here.change({ do: "close", pane: "p2" })).toBeUndefined();
+});
+
+it("does not lock another terminal that got the number of one before it, as herdr-core counts them anew", async () => {
+  await using here = pc();
+  here.now.shows = read(pane("t1", "t1", { made: 1 }), pane("t2", "t2", { made: 2 }));
+  await here.lock("t1");
+  await here.again();
+  expect(await here.told()).toEqual(["t1"]);
+  here.now.shows = read(pane("t1", "t1", { made: 9 }));
+  await here.again();
+  expect([await here.told(), await here.change({ do: "close", pane: "t1" })]).toEqual([[], undefined]);
+});
+
+it("takes over once what today's Ovis had locked, by the ids that has", async () => {
+  const before = ["w1:p1", "gone"];
+  await using here = pc(() => before);
+  here.now.shows = read(pane("p1", "a", { own: "w1:p1" }), pane("p2", "b"));
+  expect(await here.told()).toEqual(["p1"]);
+  await here.lock("p1", false);
+  await here.again();
+  expect(await here.told()).toEqual([]);
+});
+
+it("ends nothing while nobody knows which agents are locked", async () => {
+  await using here = pc(() => ["p1"]);
+  const folder = join(here.folder, "next-locks");
+  // no folder stands there, but something that cannot be read as one
+  writeFileSync(folder, "");
+  await here.again();
+  expect([await here.told(), await here.lock("p2")]).toEqual([[], 500]);
+  expect([await here.change({ do: "close", pane: "p2" }), here.done]).toEqual([expect.stringContaining(folder), []]);
+  rmSync(folder);
+  await here.again();
+  expect([await here.told(), await here.change({ do: "close", pane: "p2" })]).toEqual([["p1"], undefined]);
+});
+
+it("ends none that today's Ovis had locked before a first reading has told its terminal", async () => {
+  await using here = pc(() => ["p1"]);
+  const all = here.now.shows;
+  here.now.shows = read();
+  await here.again();
+  expect(await here.change({ do: "close", pane: "p1" })).toBe(LOCKED);
+  expect(await here.change({ do: "close_tab", tab: "p1-tab" })).toBe(UNREAD);
+  here.now.shows = all;
+  expect([await here.change({ do: "close_tab", tab: "p1-tab" }), await here.told(), here.done]).toEqual([LOCKED, ["p1"], []]);
+});
+
+it("ends no tab and no workspace out of which a locked agent is missing just now, and both once it is gone", async () => {
+  await using here = pc();
+  const both = (...panes: ReturnType<typeof pane>[]) => ({ ...read(...panes), tabs: [{ kind: "tab", id: "t", name: null, shape: panes.length > 1 ? { split: "right", share: 0.5, first: { pane: "p1" }, second: { pane: "p2" } } : { pane: "p2" }, alone: null }], workspaces: [{ kind: "workspace", id: "w", name: "w", tabs: ["t"], panes: panes.map(({ id }) => id), folder: tmpdir() }] }) as unknown as Reading;
+  here.now.shows = both(pane("p1", "a"), pane("p2", "b"));
+  await here.told();
+  await here.lock("p1");
+  here.now.shows = both(pane("p2", "b"));
+  for (const wanted of [{ do: "close_tab", tab: "t" }, { do: "close_workspace", workspace: "w" }, { do: "delete_worktree", workspace: "w", folder: tmpdir() }]) expect([wanted.do, await here.change(wanted)]).toEqual([wanted.do, UNREAD]);
+  const { now } = Date;
+  Date.now = () => now() + 61_000;
+  try { expect([await here.change({ do: "close_tab", tab: "t" }), here.done]).toEqual([undefined, [{ do: "close_tab", tab: "t" }]]); } finally { Date.now = now; }
+});
+
+it("ends nothing either where the locks cannot be read any more", async () => {
+  await using here = pc();
+  const folder = join(here.folder, "next-locks");
+  await here.lock("p1");
+  rmSync(folder, { recursive: true });
+  writeFileSync(folder, "");
+  expect([await here.change({ do: "close", pane: "p2" }), await here.told(), here.done]).toEqual([expect.stringContaining(folder), ["p1"], []]);
+});
+
+it("does not lock whoever gets the id of one that today's Ovis had locked and that is gone", async () => {
+  await using here = pc(() => ["p9"]);
+  await here.told();
+  const { now } = Date;
+  Date.now = () => now() + 61_000;
+  try {
+    await here.change({ do: "name", pane: "p1", name: "x" });
+    here.now.shows = read(pane("p9", "new"));
+    expect([await here.change({ do: "close", pane: "p9" })]).toEqual([undefined]);
+  } finally { Date.now = now; }
+});
+
+it("locks the terminal that stands in a pane now, and not the one that the list still had there", async () => {
+  await using here = pc();
+  await here.told();
+  // the runtime was started anew since
+  here.now.shows = read(pane("p1", "new"), pane("p2", "b"));
+  expect([await here.lock("p1"), await here.told(), await here.change({ do: "close", pane: "p1" })]).toEqual([204, ["p1"], LOCKED]);
+});
+
+it("ends none that another server on the same folder locked a moment ago", async () => {
+  await using here = pc();
+  await here.told();
+  const other = new Locks(join(here.folder, "next-locks"));
+  other.reads([{ id: "p1", term: "a" }]);
+  other.set({ id: "p1" }, true);
+  expect([await here.change({ do: "close", pane: "p1", resting: true }), await here.change({ do: "close_tab", tab: "p1-tab" }), here.done]).toEqual([LOCKED, LOCKED, []]);
+});
+
+it("ends no tab and no workspace while one that today's Ovis had locked has not shown up yet", async () => {
+  await using here = pc(() => ["p1"]);
+  const all = here.now.shows;
+  here.now.shows = read(pane("p2", "b"));
+  await here.again();
+  expect([await here.change({ do: "close_workspace", workspace: "p2-space" }), await here.change({ do: "close", pane: "p2" }), here.done]).toEqual([UNREAD, undefined, [{ do: "close", pane: "p2" }]]);
+  here.now.shows = all;
+  expect([await here.change({ do: "close_workspace", workspace: "p1-space" }), await here.told(), await here.change({ do: "close_workspace", workspace: "p2-space" })]).toEqual([LOCKED, ["p1"], undefined]);
+});
+
+it("keeps all that many servers lock in the same moment", async () => {
+  await using here = pc();
+  const folder = join(here.folder, "next-locks"), many = Array.from({ length: 6 }, (_, at) => `p${at}`), run = (id: string) => Bun.spawn([process.execPath, "-e", `const { Locks } = await import(${JSON.stringify(join(import.meta.dirname, "locks.ts"))}); const locks = new Locks(${JSON.stringify(folder)}); locks.reads([{ id: "${id}", term: "${id}" }]); for (let n = 0; n < 40; n++) { locks.set({ id: "${id}" }, n % 2 > 0); }`]);
+  expect(await Promise.all(many.map((id) => run(id).exited))).toEqual(many.map(() => 0));
+  const locks = new Locks(folder);
+  locks.reads(many.map((id) => ({ id, term: id })));
+  expect(many.filter((id) => locks.has({ id }))).toEqual(many);
 });

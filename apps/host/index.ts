@@ -88,7 +88,7 @@ import { openPcAccountSocket } from "./account/recovery-server.ts";
 import { JoinNotices } from "./services/access/join-notices.ts";
 import { nextCounts } from "./services/next-counts.ts";
 import { nextSettings } from "./services/next-settings.ts";
-import { carryPin, nextPins } from "./services/next-pins.ts";
+import { carryPin, lockedBefore, nextPins } from "./services/next-pins.ts";
 import { nextStopped } from "./services/next-stopped.ts";
 import { Telemetry } from "./services/telemetry.ts";
 import { UsageService } from "./services/usage/usage.ts";
@@ -776,6 +776,7 @@ export function createServer(
         return rows.filter((row) => row !== null);
       },
       pins: nextPins(preferences),
+      locked: () => lockedBefore(preferences),
       ...nextHost(machines),
       alerts: {
         subscribed(device, owner) { const known = push.parse({ endpoint: device.endpoint, keys: device.keys }); if (known) push.subscribe(known, choicesOf(device), deviceOf(owner)); },

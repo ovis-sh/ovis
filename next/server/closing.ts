@@ -1,8 +1,9 @@
 import { agentOf } from "../agents/index.ts";
-import type { Change, Cuts, Pane, Pin } from "../protocol/v1.ts";
+import type { Change, Cuts, Pane } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
 import type { Chats } from "./chats.ts";
 import type { List } from "./list.ts";
+import type { Locks } from "./locks.ts";
 import type { Runtime } from "./runtime.ts";
 import type { Turns } from "./turns.ts";
 import { isFoundAgain } from "./work.ts";
@@ -31,16 +32,18 @@ export async function mayClose(wanted: Change, runtime: Pick<Runtime, "elsewhere
   if (worst) throw new Refusal(`${WHY[worst]}.`, `cuts ${worst}`);
 }
 
-/** Refuses what would end an agent of this PC that somebody locked: a device that asks for it may not have heard of that yet. herdr itself or a script still can. */
-export async function mayEnd(wanted: Change, list: Pick<List, "news" | "pane" | "panesOf" | "all" | "isStale">, pins: { all(): readonly Pin[] } | undefined): Promise<void> {
-  if (!pins?.all().some(({ locked }) => locked) || !/^(?:close|delete_worktree)/.test(wanted.do)) return;
+/** Refuses what would end an agent that somebody locked: a device that asks for it may not have heard of that yet. herdr itself or a script still can. */
+export async function mayEnd(wanted: Change, list: Pick<List, "news" | "pane" | "panesOf" | "all" | "isStale"> & { locks: Pick<Locks, "none" | "guards" | "misses"> }): Promise<void> {
+  if (list.locks.none || !/^(?:close|delete_worktree)/.test(wanted.do)) return;
   // another may have been moved there a moment ago. For one that is closed only at rest `mayClose` has just looked
   if (!("resting" in wanted && wanted.resting)) await list.news();
   if (list.isStale) throw new Refusal(UNREAD);
-  const locked = new Set(pins.all().flatMap(({ pc, kind, id, locked }) => pc === undefined && kind === "pane" && locked ? [id] : []));
   const spaces = (id: string): readonly string[] => list.all().entities.flatMap((one) => one.kind === "workspace" && one.id === id ? one.panes : []);
   const ends = wanted.do === "close" ? [wanted.pane] : wanted.do === "close_tab" ? list.panesOf(wanted.tab).map(({ id }) => id) : wanted.do === "close_workspace" || wanted.do === "delete_worktree" ? spaces(wanted.workspace) : [];
-  if (ends.some((id) => locked.has(list.pane(id)?.own ?? id))) throw new Refusal(LOCKED);
+  if (ends.some((id) => list.locks.guards(list.pane(id) ?? { id }))) throw new Refusal(LOCKED);
+  // a runtime that has just been started may name some of its terminals only later
+  const place = wanted.do === "close_tab" ? wanted.tab : "workspace" in wanted ? wanted.workspace : "";
+  if (ends.length === 0 || ends.some((id) => !list.pane(id)) || list.locks.misses(place)) throw new Refusal(UNREAD);
 }
 /** What ends cannot be told, and one of them may be locked. */
 export const UNREAD = "The terminals of this PC could not be read just now, and an agent there may be locked. Try again.";

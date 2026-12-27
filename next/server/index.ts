@@ -5,10 +5,10 @@ import { isAbsolute, join } from "node:path";
 import type { Context } from "../protocol/context.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type HeldPages, Late, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../protocol/v1.ts";
+import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type HeldPages, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch, type Compared } from "./changes.ts";
-import { cutsOf, mayClose, mayEnd } from "./closing.ts";
+import { cutsOf, mayClose, mayEnd, UNREAD } from "./closing.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
 import { Asides } from "./aside.ts";
@@ -22,6 +22,7 @@ import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
 import { Later } from "./later.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
+import { Locks } from "./locks.ts";
 import { Named } from "./named.ts";
 import { load } from "./load.ts";
 import { intoOf } from "./pulls.ts";
@@ -77,6 +78,8 @@ export interface Host {
   muted(pane: string, pc?: string): boolean;
   /** Keeps whether that is so, by the id today's Ovis has for the pane. When it cannot, the error says why. */
   mute(pane: string, on: boolean, pc?: string): void;
+  /** The panes of this PC that today's Ovis had locked, by its ids. */
+  locked?(): readonly string[];
   /** What today's list has pinned, and a change to that, with which those go that are `gone`. When it cannot be made, the error says why. */
   pins?: { all(): Pin[]; pin(pin: Pin, on: boolean, gone: (pin: Pin) => boolean, before?: Pin | null): void };
   /** Somebody uses Ovis on a device, `until` then at least: the host's own alerts wait as well. */
@@ -157,7 +160,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|allows|stop|now|later|fi
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`. `collie`: whose `runtime`, `chats` and `questions` those given are, where there is one.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), context: host.context?.(pane), plan: host.plan?.(pane), page: host.page?.(pane), handed: host.handed?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), pins: host.pins?.all(), ...host.pages && { browses: true, pages: held(host.pages) } }) : undefined, () => host?.pulls?.() ?? true), collie: Collie | null = null): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), context: host.context?.(pane), plan: host.plan?.(pane), page: host.page?.(pane), handed: host.handed?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), pins: host.pins?.all(), ...host.pages && { browses: true, pages: held(host.pages) } }) : undefined, () => host?.pulls?.() ?? true, new Locks(folder && join(folder, "next-locks"), () => host?.locked?.() ?? [])), collie: Collie | null = null): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
   const lent = host?.pages && folder ? new Lent(join(folder, "next-page-files")) : null;
   const browsers = host?.pages && new Browsers(host.pages, async (pane, path) => {
@@ -295,8 +298,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const inOrder: Runtime = { ...runtime, change(wanted, access) {
     if ((wanted.do === "new_worktree" || wanted.do === "new_tab") && wanted.base) return fromBase(wanted, wanted.base, access);
     if (wanted.do === "new_worktree") return runtime.change(wanted, access);
-    if (wanted.do === "delete_worktree") return mayEnd(wanted, list, host?.pins).then(() => runtime.change(wanted, access));
-    const done = changing.then(async () => { if (access?.aborted) throw revoked(); await mayClose(wanted, runtime, list, chats, turns); await mayEnd(wanted, list, host?.pins); return runtime.change(wanted, access); });
+    if (wanted.do === "delete_worktree") return mayEnd(wanted, list).then(() => runtime.change(wanted, access));
+    const done = changing.then(async () => { if (access?.aborted) throw revoked(); await mayClose(wanted, runtime, list, chats, turns); await mayEnd(wanted, list); return runtime.change(wanted, access); });
     changing = done.catch(() => {});
     return done;
   } };
@@ -401,6 +404,20 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       void list.news();
       for (const one of lists.values()) one.heed();
     }
+    return new Response(null, { status: 204 });
+  }
+
+  /** Locks an agent, or lets go of it, which everybody is told at once. */
+  async function lock(request: Request): Promise<Response> {
+    const given = LockChange.safeParse(await request.json().catch(() => null));
+    if (!given.success) return failure(400, "invalid", "This locks no pane");
+    const { pane: id, on } = given.data;
+    // it may have been opened a moment ago, or another terminal may stand there by now
+    await list.news();
+    if (list.isStale) return failure(500, "failed", UNREAD);
+    const pane = list.pane(id);
+    if (!pane) return failure(404, "not_found", "There is no such pane any more");
+    try { list.locks.set(pane, on); } catch (error) { return failure(500, "failed", error instanceof Error ? error.message : String(error)); } finally { void list.news(); }
     return new Response(null, { status: 204 });
   }
 
@@ -515,6 +532,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? news(searchParams, until, owner, types);
       if (pathname === "/v1/mute") return use("POST") ?? mute(request);
+      if (pathname === "/v1/lock") return use("POST") ?? lock(request);
       if (pathname === "/v1/pin") return use("POST") ?? pin(request);
       if (pathname === "/v1/look") return use("POST") ?? look(request, owner);
       if (pathname === "/v1/pages") return use("POST") ?? Response.json({ pages: host?.pages?.left().map(({ id, url, title }) => ({ id, url, title })) ?? [] } satisfies HeldPages, { headers: { "cache-control": "no-store" } });
