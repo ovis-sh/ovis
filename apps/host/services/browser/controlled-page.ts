@@ -213,6 +213,8 @@ export interface Browser {
   /** what is told as it ends on its own */
   readonly exits: Set<() => void>;
   readonly downloads: Pick<Downloads, "begins" | "saves">;
+  /** what each page on its profile tells until somebody has read it */
+  news?: { readonly note: Omit<PageNote, "id">; read(): void } | undefined;
   /** makes an empty page, in a profile of its own where it is to be `fresh` */
   makes(fresh: boolean): Promise<Made>;
 }
@@ -787,6 +789,7 @@ export async function openTab(browser: Browser, { onFrame, onChange, onWindow, o
     browser.tabs.add(tab);
     offs.push(() => browser.tabs.delete(tab));
     await main.runs();
+    if (browser.news && !fresh) notes.tells(browser.news.note);
     browser.exits.add(exit);
     const page: ControlledPage = {
       ...main,
@@ -799,7 +802,11 @@ export async function openTab(browser: Browser, { onFrame, onChange, onWindow, o
       gives: async (file, ...what) => await [...pages.values()].find((one) => one.file()?.id === file)?.gives(file, ...what) ?? false,
       isSaving: () => browser.downloads.saves(tab),
       note: () => notes.last(),
-      reads: (note) => notes.reads(note),
+      reads(note) {
+        const { kind } = notes.last() ?? {};
+        notes.reads(note);
+        if (kind === "anew" && !notes.last()) browser.news?.read();
+      },
       view(given) {
         view = given === null ? OWN_VIEW : { ...given, sharpness: Math.min(given.sharpness, Math.sqrt(MOST_DOTS / (given.width * given.height))) };
         return shown.view(view);

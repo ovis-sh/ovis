@@ -1,9 +1,12 @@
-/** What a page has done that no picture shows, for one line to say: the last of it, until somebody has read that. */
+/** What a page has done that no picture shows, or its browser, for one line to say: the last of it, until somebody has read that. */
 export interface PageNote {
   /** another one for each thing */
   readonly id: string;
-  /** It is `saving` a file, has `saved` it or has not (`unsaved`), as that is too `large` or its files were too `many` at once; or it opened too many `windows`. */
-  readonly kind: "saving" | "saved" | "unsaved" | "large" | "many" | "windows";
+  /**
+   * It is `saving` a file, has `saved` it or has not (`unsaved`), as that is too `large` or its files were too `many` at once; or it
+   * opened too many `windows`. `anew`: the browser has a new profile, in which nobody is signed in to any site.
+   */
+  readonly kind: "saving" | "saved" | "unsaved" | "large" | "many" | "windows" | "anew";
   readonly name?: string;
   /** where that is by now, as somebody at the PC writes it */
   readonly folder?: string;
