@@ -64,9 +64,11 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * comes, nor does one that is sent to the address `404`, as by a server that says nothing, nor the text `404` in a prompt. A picture
  * of a page whose address says `long` is taken until the next script, ends with the page in the size it began in, and is
  * never answered where another page comes first.
+ * The script `cookie` and a list as JSON has a site give those. Several come in together or not at all, and none that is `odd`.
  * OVIS_FAKE_BROWSER: `no-sandbox` and `leaves` end it as it starts, whatever lock is there; `hangs` keeps it running when
- * it is asked to close or sent a SIGTERM; `plain` draws no page sharper than one dot to a pixel, as an older one; a call's
- * name ends it at that call, as a crash would.
+ * it is asked to close or sent a SIGTERM; `plain` draws no page sharper than one dot to a pixel, as an older one; `brings
+ * back` has pages open in it as it starts that were open in it last, beside its own empty one; a call's name ends it at that
+ * call, as a crash would.
  */
 const FAKE_BROWSER = String.raw`
 const { appendFileSync, createReadStream, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync, writeSync } = require("node:fs");
@@ -156,7 +158,7 @@ const ends = (page) => {
 /** by frame, the session on it and the one that told of it */
 const frames = new Map();
 let finds = [], wants = null, nodes = 0;
-let made = 0, documents = 0, folderOf = "";
+let made = 0, documents = 0, folderOf = "", cookies = [];
 let buffer = "";
 /** the dialogs that are open, by page, and all that waits for one of them */
 const dialogs = new Map(), late = [];
@@ -186,13 +188,16 @@ input.on("data", (chunk) => {
     // a call on a session names it, and a detach the session it ends
     note(method + (sessionId ? " @" + sessionId : "") + (method === "Target.detachFromTarget" ? " " + params.sessionId : ""));
     if (method === "Browser.setDownloadBehavior") folderOf = params.downloadPath;
-    if (sessionId || /^(Emulation|Target|Browser.setD)/.test(method)) appendFileSync(join(dirname(profile), "asked.log"), JSON.stringify([Date.now(), sessionId ?? "browser", method, params]) + "\n");
+    if (sessionId || /^(Emulation|Target|Storage|Browser.setD)/.test(method)) appendFileSync(join(dirname(profile), "asked.log"), JSON.stringify([Date.now(), sessionId ?? "browser", method, params]) + "\n");
     if (method === how && !method.endsWith("Screen")) process.kill(process.pid, "SIGKILL");
     if (method === how || (how === "Emulation.addScreen" && method === "Emulation.updateScreen")) { send({ id, error: { code: -32601, message: "'" + method + "' wasn't found" } }); continue; }
     if (method === "Emulation.addScreen") { send({ id, result: { screenInfo: { id: "screen at " + params.left } } }); continue; }
     if (method === "Emulation.updateScreen" && how !== "blurred") ratio = params.devicePixelRatio;
     const page = on.get(sessionId);
     if (sessionId && !page) { send({ id, error: { code: -32001, message: "Session with given id not found." } }); continue; }
+    if (method === "Storage.setCookies") { const taken = params.cookies.every(({ name }) => name !== "odd"); if (taken) cookies.push(...params.cookies); send({ id, ...(taken ? { result: {} } : { error: { code: -32602, message: "Invalid cookie fields" } }) }); continue; }
+    if (method === "Storage.getCookies") { send({ id, result: { cookies } }); continue; }
+    if (method === "Target.setAutoAttach" && !sessionId) for (const [targetId, url] of how === "brings back" ? [["old-1", "https://example.com/"], ["old-2", "about:blank"], ["old-3", "about:blank"]] : [["old-1", "about:blank"]]) send({ method: "Target.attachedToTarget", params: { sessionId: "session of " + targetId, waitingForDebugger: false, targetInfo: { targetId, type: "page", url, title: "", attached: true } } });
     if (method === "Target.createTarget") { const { targetId } = make("page-" + ++made, "about:blank"); comes(pages.get(targetId)); send({ id, result: { targetId } }); continue; }
     if (method === "Target.closeTarget") { send({ id, result: { success: true } }); if (pages.has(params.targetId)) ends(pages.get(params.targetId)); continue; }
     const brief = pages.get(params?.targetId);
@@ -257,6 +262,7 @@ input.on("data", (chunk) => {
       continue;
     }
     if (method === "Runtime.evaluate" && params.expression.startsWith("open")) finds = JSON.parse(params.expression.slice("open".length));
+    if (method === "Runtime.evaluate" && params.expression.startsWith("cookie")) cookies = JSON.parse(params.expression.slice("cookie".length));
     if (method === "DOM.resolveNode") { send({ id, result: { object: { objectId: "node " + params.backendNodeId + " in " + params.executionContextId } } }); continue; }
     if (method === "Runtime.callFunctionOn") { send({ id, result: { result: params.returnByValue ? { value: wants } : {} } }); continue; }
     if (method === "Runtime.evaluate" && params.expression.startsWith("asks")) {
@@ -381,6 +387,32 @@ it.skipIf(process.platform === "win32")("closes the browser over its pipe, with 
   await gone();
   expect(heard().filter((line) => line === "Browser.close" || line === "SIGTERM")).toEqual(["Browser.close", "Browser.close"]);
   expect(left()).toEqual({ profile: [], temp: [] });
+}));
+
+it.skipIf(process.platform === "win32")("gives the next browser the cookies that the one before had until it closes, though it does not take each, and none of them once more after a crash", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+  const given = (): unknown[] => asked("Storage.setCookies", "browser").map(({ params }) => params["cookies"]), cookie = (name: string, session = true) => ({ name, session });
+  const first = await browser.openPage(EVENTS);
+  await first.evaluate(`cookie ${JSON.stringify([cookie("sign-in"), cookie("until June", false), cookie("odd"), cookie("basket")])}`);
+  first.close();
+  const next = await browser.openPage(EVENTS);
+  expect(given()).toEqual([[cookie("sign-in")], [cookie("odd")], [cookie("basket")]]);
+  // another page of the browser that runs is no start
+  (await browser.openPage(EVENTS)).close();
+  next.close();
+  const third = withEnv({ OVIS_FAKE_BROWSER: "Page.captureScreenshot" }, () => browser.openPage(EVENTS));
+  await (await third).screenshot().catch(() => undefined);
+  expect(given().slice(3)).toEqual([[cookie("sign-in")], [cookie("basket")]]);
+  await gone();
+  (await withEnv({ OVIS_FAKE_BROWSER: "" }, () => browser.openPage(EVENTS))).close();
+  expect(given()).toHaveLength(5);
+}));
+
+it.skipIf(process.platform === "win32")("closes the pages of before that a browser brings back as it starts, but for an empty one", () => withFakeBrowser("brings back", async ({ browser, asked, gone }) => {
+  const page = await browser.openPage(EVENTS), closed = (): unknown[] => asked("Target.closeTarget", "browser").map(({ params }) => params["targetId"]);
+  expect(closed()).toEqual(["old-3", "old-1"]);
+  page.close();
+  await gone();
+  expect(closed().slice(2)).toEqual([page.targetId]);
 }));
 
 it.skipIf(process.platform !== "linux")("has the browser take files whatever their names, also where Ovis runs in a locale without UTF-8", () => withFakeBrowser("", async ({ browser, heard }) => {

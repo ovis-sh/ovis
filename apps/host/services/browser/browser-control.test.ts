@@ -712,6 +712,69 @@ describe("the control ends", () => {
   }));
 });
 
+describe("a page that nobody uses", () => {
+  const MINUTE = 60_000, HOUR = 60 * MINUTE;
+  /** one that an agent drives, and the time in the test's hands */
+  const driven = (run: (test: Awaited<ReturnType<typeof setup>> & { key: string; fake: ReturnType<typeof pages>; closed: () => boolean }) => Promise<void>) => withTempDir("ovis-control-", async (dir) => {
+    jest.useFakeTimers();
+    try {
+      const fake = pages(), test = await setup(dir, fake.open), { key } = await test.controls.start(test.panelId, "w1:p1");
+      await run({ ...test, key, fake, closed: () => fake.opened[0]!.closed });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+  const ofIts = (more: Partial<HerdrPane>): HerdrPane[] => [{ ...TWO_TABS[0]!, ...more }, ...TWO_TABS.slice(1)];
+
+  it("is closed after three hours. Its panel stays, where its agent starts anew once it has heard that", () => driven(async ({ controls, panels, panelId, key, fake, closed }) => {
+    jest.advanceTimersByTime(3 * HOUR - 1);
+    expect(closed()).toBe(false);
+    jest.advanceTimersByTime(1);
+    expect([closed(), jest.getTimerCount()]).toEqual([true, 0]);
+    await refused(controls.act(panelId, key, { kind: "read" }), "browser_control_ended");
+    expect(panels.get(panelId).url).toBe("http://localhost:5173/");
+    await controls.start(panelId, "w1:p1");
+    expect([fake.opened[1]!.closed, fake.opened[1]!.url()]).toEqual([false, "http://localhost:5173/"]);
+    // the hours of the one before are not its own
+    jest.advanceTimersByTime(3 * HOUR - 1);
+    expect(fake.opened[1]!.closed).toBe(false);
+  }));
+
+  for (const [when, begins] of [
+    ["a person has it", async ({ controls, panelId }) => { controls.take(panelId); return () => { controls.handBack(panelId); }; }],
+    ["it waits for a person", async ({ controls, panelId, key }) => { await controls.handOver(panelId, key, "Sign in"); return () => { controls.handBack(panelId); }; }],
+    ["a window shows it", async ({ controls, panelId }) => { await controls.resize(panelId, { width: 700, height: 500, sharpness: 1 }); return () => { void controls.resize(panelId, null); }; }],
+    ["its agent works", async ({ roster }) => { roster(ofIts({ agent_status: "working" })); return () => { roster(TWO_TABS); }; }],
+    ["its agent asks something", async ({ roster }) => { roster(ofIts({ agent_status: "blocked" })); return () => { roster(TWO_TABS); }; }],
+    ["its agent waits for what it has begun", async ({ roster }) => { roster(ofIts({ background_wait: true })); return () => { roster(TWO_TABS); }; }],
+    ["nobody knows what its agent does", async ({ roster }) => { roster(null); return () => { roster(TWO_TABS); }; }],
+    ["it saves a file", async ({ fake }) => { const page = fake.opened[0]!; page.note = () => ({ id: "1", kind: "saving", name: "a.zip" }); return () => { page.note = () => undefined; }; }],
+  ] satisfies [string, (test: Parameters<Parameters<typeof driven>[0]>[0]) => Promise<() => void>][]) it(`stays for as long as ${when}, and for three hours after`, () => driven(async (test) => {
+    const ends = await begins(test);
+    jest.advanceTimersByTime(24 * HOUR);
+    ends();
+    jest.advanceTimersByTime(3 * HOUR - 1);
+    expect(test.closed()).toBe(false);
+    jest.advanceTimersByTime(1);
+    expect(test.closed()).toBe(true);
+  }));
+
+  it("stays for three hours after what an agent or a tool did there last, or a window that showed it for a moment", () => driven(async ({ controls, panelId, key, closed }) => {
+    const tool = controls.connectCdp(panelId, key, { send: () => undefined, close: () => undefined });
+    const uses: (() => unknown)[] = [
+      () => controls.act(panelId, key, { kind: "read" }), () => tool.handle(JSON.stringify({ id: 1, method: "Browser.getVersion" })), () => controls.state(panelId),
+      async () => { await controls.resize(panelId, { width: 700, height: 500, sharpness: 1 }); await controls.resize(panelId, null); },
+    ];
+    for (const use of [...uses, () => undefined]) {
+      jest.advanceTimersByTime(3 * HOUR - MINUTE);
+      expect(closed()).toBe(false);
+      await use();
+    }
+    jest.advanceTimersByTime(MINUTE);
+    expect(closed()).toBe(true);
+  }));
+});
+
 describe("the page's size", () => {
   const WINDOW: PageView = { width: 900, height: 600, sharpness: 2 };
 

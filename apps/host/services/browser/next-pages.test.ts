@@ -437,11 +437,12 @@ it("asks what the mouse looks like no more once nobody shows the page, or has it
     }
     // nor does it count what the page says of it only then
     await why(pages, { type: "open", url: SITE });
+    const timers = jest.getTimerCount();
     await why(pages, { ...pointer, do: "move" });
     await pages.size(pages.of("w1:p1")!.id, null);
     says("text");
     await turns();
-    expect([shape(), jest.getTimerCount()]).toEqual([undefined, 0]);
+    expect([shape(), jest.getTimerCount() - timers]).toEqual([undefined, 0]);
   } finally { jest.useRealTimers(); }
 }));
 

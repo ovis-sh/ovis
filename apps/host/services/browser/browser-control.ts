@@ -34,9 +34,11 @@
  * refusals while a person holds the page, and closes as the page goes back to the agent, and with that key.
  *
  * A control ends with its agent's pane, with the panel and with this server. A page that a person holds outlives the first
- * two, until they give it back or close it.
+ * two, until they give it back or close it. A page that nobody uses for hours is closed (`used`). Its panel stays, at whose
+ * address its agent starts anew, and the browser keeps the sign-ins.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { hasOngoingWork, paneStatus } from "../../../../packages/protocol/agent-status.ts";
 import {
   CONTROL_VIEWPORT, CONTROL_WAIT_MS, KEY_HEADER, MAX_READ_ELEMENTS, MAX_READ_TEXT, PERSON_HOLD_MS, controlUrl,
   type ActionResult, type AgentAction, type BrowserControl, type ControlAction, type ControlAgent, type ControlFrame,
@@ -57,6 +59,8 @@ const SCROLL_STEP = 120;
 const MAX_SCROLL_STEPS = 100;
 /** How long the page has to take what an agent sent it, or today's screen. */
 const TAKES_MS = 30_000;
+/** Each page is looked at so often, and closed once so many looks in a row have found nobody who uses it: three hours, without those in which this PC slept. */
+const LOOK_MS = 60_000, MOST_UNUSED = 180;
 
 export interface BrowserControlsOptions {
   panels: BrowserPanels;
@@ -102,6 +106,8 @@ interface Control {
   /** the change with which it became theirs: the last one its agent hears of until it has the page back */
   heldAt: number;
   lastAction: ControlAction | null;
+  /** so many looks in a row have found nobody who uses the page, nor has anybody asked for it or done something there since */
+  unused: number;
   /** whether the person was called for a page that is handed over: not yet, where the kept roster does not show its agent (`askedBy`) */
   called: boolean;
   /** the page's actions in turn: each one starts once the one before it has ended */
@@ -173,6 +179,8 @@ export class BrowserControls {
   private readonly newKey: () => string;
   private readonly cdp: AgentCdpServer | null;
   private readonly unsubscribe: () => void;
+  /** runs while there is a control */
+  private looks: ReturnType<typeof setInterval> | undefined;
 
   constructor(private readonly options: BrowserControlsOptions) {
     this.now = options.now ?? Date.now;
@@ -272,7 +280,7 @@ export class BrowserControls {
       if (held.opened !== null && !left && !fresh && held.page !== null) {
         // the page a person opened and gave back: the agent goes on in it as they left it
         this.unkey(held);
-        Object.assign(held, { agent, kind, keyHash: hash(key), startedAt: this.now(), seen: CONTROL_VIEWPORT } satisfies Partial<Control>);
+        Object.assign(held, { agent, kind, keyHash: hash(key), startedAt: this.now(), seen: CONTROL_VIEWPORT, unused: 0 } satisfies Partial<Control>);
         this.controls.delete(panelId);
         this.controls.set(panelId, held);
         this.changed(panelId);
@@ -299,11 +307,25 @@ export class BrowserControls {
   private keep(panelId: string, pane: Pick<Control, "agent" | "kind">, given: Partial<Control>): Control {
     const control: Control = {
       panelId, ...pane, fresh: false, keyHash: null, opened: null, listed: true, startedAt: this.now(), page: null, window: null, seen: CONTROL_VIEWPORT, holder: "agent", personUntil: 0, heldAt: this.changes + 1,
-      lastAction: null, called: false, lane: Promise.resolve(), sent: Promise.resolve(), turn: 0, inflight: null, ended: false, release: undefined, cdp: new Map(), ...given,
+      lastAction: null, unused: 0, called: false, lane: Promise.resolve(), sent: Promise.resolve(), turn: 0, inflight: null, ended: false, release: undefined, cdp: new Map(), ...given,
     };
     this.controls.set(panelId, control);
+    this.looks ??= setInterval(() => this.look(), LOOK_MS).unref();
     this.changed(panelId);
     return control;
+  }
+
+  /** Whether the page is in use by now: a person has it, a window shows it, its agent's turn goes on, or a file is on its way. A roster that is not read says nothing of the agent. */
+  private used(control: Control): boolean {
+    const pane = this.local()?.state === "connected" ? this.paneOf(control) : undefined;
+    return !pane || hasOngoingWork(paneStatus(pane)) || control.window !== null || this.heldByPerson(control.panelId) || control.page?.note()?.kind === "saving";
+  }
+
+  private look(): void {
+    for (const control of [...this.controls.values()]) {
+      control.unused = this.used(control) ? 0 : control.unused + 1;
+      if (control.unused >= MOST_UNUSED) this.end(control);
+    }
   }
 
   /** Opens the page of a control in the agent's browser; a control that gets none ends. */
@@ -399,7 +421,7 @@ export class BrowserControls {
   async resize(panelId: string, window: PageView | null): Promise<void> {
     const control = this.controls.get(panelId);
     if (control === undefined) return;
-    control.window = window;
+    Object.assign(control, { window, unused: 0 } satisfies Partial<Control>);
     if (window !== null || !taken(control)) await control.page?.view(window);
   }
 
@@ -546,6 +568,7 @@ export class BrowserControls {
     // any web page, as a panel's page is; never a file, a browser page or a script
     if (action.kind === "navigate" && controlUrl(action.url) === null) throw new BrowserPanelRefused("browser_not_web");
     this.agentTurn(control);
+    control.unused = 0;
     const { turn, keyHash } = control, admitted = { turn, keyHash };
     const result = await this.turn(control, async () => {
       const stop = new AbortController();
@@ -782,7 +805,10 @@ export class BrowserControls {
     control.cdp.set(socket, session);
     this.options.toolConnected?.();
     return {
-      handle: (text) => session.handle(text),
+      handle: (text) => {
+        control.unused = 0;
+        session.handle(text);
+      },
       closed: () => {
         control.cdp.delete(socket);
         session.close();
@@ -797,8 +823,12 @@ export class BrowserControls {
     if (this.controls.get(control.panelId) === control) this.controls.delete(control.panelId);
     if (!control.listed) this.options.panels.release(control.panelId);
     this.unkey(control);
-    // no control is left to name its address: the next start listens again
-    if (this.controls.size === 0) this.cdp?.idle();
+    if (this.controls.size === 0) {
+      // no control is left to name its address: the next start listens again
+      this.cdp?.idle();
+      clearInterval(this.looks);
+      this.looks = undefined;
+    }
     control.page?.close();
     Object.assign(this.watch(control.panelId), { frame: null, drawnAt: undefined, drawnIn: undefined });
     this.changed(control.panelId);
@@ -825,7 +855,8 @@ export class BrowserControls {
       });
     }
     const control = this.controls.get(panelId);
-    if (control === undefined && watched.waiters.size === 0 && watched.frame === null) this.watched.delete(panelId);
+    if (control !== undefined) control.unused = 0;
+    else if (watched.waiters.size === 0 && watched.frame === null) this.watched.delete(panelId);
     // shown first: a hold it finds lapsed is a change of its own, counted in the seq answered
     const shown = control === undefined ? null : this.shown(control, agent);
     const { frame, drawnIn = control?.page?.targetId ?? "" } = watched;

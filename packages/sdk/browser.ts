@@ -63,8 +63,8 @@ export interface BrowserCdp {
  * `handOver`, `state` and `end` is refused with `browser_dialog_open`. Where a field of the page asks for a file, the call that
  * it asked on answers with `file`: the person alone gives one, once they have the page.
  * While the person holds the page every call but `state` is refused with `browser_control_paused`, `read`, `screenshot`
- * and one that was under way included. Once the control has ended (its pane or the panel is gone) every call is refused
- * with `browser_control_ended`.
+ * and one that was under way included. Once the control has ended (its pane or the panel is gone, or nobody used the page
+ * for three hours) every call is refused with `browser_control_ended`.
  */
 export interface BrowserDriver {
   readonly panelId: string;

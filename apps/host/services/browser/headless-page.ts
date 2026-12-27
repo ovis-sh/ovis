@@ -9,8 +9,10 @@
  * for a fresh profile instead: its page then opens in a browser context of its own (`Target.createBrowserContext`),
  * empty, kept in memory and gone with the control. The browser runs while a control has a page in it, and is asked to
  * close over that pipe (`Browser.close`, so it writes its profile out and takes its lock off it) once the last one
- * ends. An agent's own DevTools Protocol connection (agent-cdp.ts) gets sessions of its own on its page (PageWire),
- * beside the one the server draws the panel's frames on.
+ * ends. The next one is given again what sites had given that one until it closes, as many do with a sign-in: Chrome
+ * forgets it then, and nobody but this server closed that browser. It is kept in this server's memory alone. An agent's
+ * own DevTools Protocol connection (agent-cdp.ts) gets sessions of its own on its page (PageWire), beside the one the
+ * server draws the panel's frames on.
  *
  * A page may open windows, as one does for a sign-in. Each stays in this browser and is the page's: the newest that is open
  * stands in front, which is the one that is shown and driven, and then the one before it. They know each other as in any
@@ -286,9 +288,12 @@ interface Running {
   readonly downloads: Downloads;
   /** makes a page */
   make(params: Record<string, unknown>): Promise<Came>;
+  /** the cookies that it forgets as it closes */
+  passing(): Promise<Cookie[]>;
   /** asks it to close, and kills it if it has not within CLOSE_WAIT_MS */
   close(): void;
 }
+interface Cookie { readonly session: boolean }
 
 /** Where a link in the profile points, or null where there is none by that name. */
 function linkIn(profile: string, name: string): string | null {
@@ -333,8 +338,8 @@ function surroundings(): NodeJS.ProcessEnv {
   return process.platform !== "linux" || /utf-?8/i.test(LC_ALL || LC_CTYPE || LANG || "") ? process.env : { ...process.env, LC_ALL: "", LC_CTYPE: "C.UTF-8" };
 }
 
-/** The browser on that profile. Its pages save into the folder `saves`, and `holds` keeps it for as long as one is under way there. */
-async function startBrowser(profile: string, saves: string, holds: () => () => void): Promise<Running> {
+/** The browser on that profile, with those `cookies` in it. Its pages save into the folder `saves`, and `holds` keeps it for as long as one is under way there. */
+async function startBrowser(profile: string, saves: string, holds: () => () => void, cookies: readonly Cookie[]): Promise<Running> {
   const chrome = findChrome();
   if (chrome === null) throw new Error("no Chrome, Chromium, Edge or Brave found (set OVIS_CHROME_PATH)");
   // the profile holds the agent's sign-ins: this user's alone, a folder made by an earlier release or by hand included
@@ -428,16 +433,23 @@ async function startBrowser(profile: string, saves: string, holds: () => () => v
       const theirs = code === PROFILE_IN_USE ? linkIn(profile, PROFILE_LOCK) : null;
       throw new Error(theirs === null ? "the browser ended as it started" : `another browser has the agent profile (its lock ${join(profile, PROFILE_LOCK)} reads ${theirs})`);
     }
+    // each by itself: one that it does not take keeps out no other
+    await Promise.all(cookies.map((cookie) => pipe.call("Storage.setCookies", { cookies: [cookie] }).catch(() => undefined)));
     await pipe.call("Target.setDiscoverTargets", { discover: true });
+    /** the pages that were there before */
+    const old: { targetId: string; url: string }[] = [];
     // each page waits as it comes until it has a session here: one whose first script asks something (`alert`) would never answer to it
     pipe.on("Target.attachedToTarget", ({ sessionId, targetInfo, waitingForDebugger }) => {
-      if (waitingForDebugger !== true) return;
-      const { targetId, openerId, canAccessOpener } = targetInfo as { targetId: string; openerId?: string; canAccessOpener?: boolean }, page = { targetId, sessionId: sessionId as string, openerId, apart: !canAccessOpener };
+      const { targetId, url, openerId, canAccessOpener } = targetInfo as { targetId: string; url: string; openerId?: string; canAccessOpener?: boolean }, page = { targetId, sessionId: sessionId as string, openerId, apart: !canAccessOpener };
+      if (waitingForDebugger !== true) return void old.push({ targetId, url });
       came.set(targetId, page);
       if (openerId !== undefined || making.size === 0) comes(page);
       else void Promise.allSettled([...making]).then(() => comes(page));
     });
     await pipe.call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "page" }] });
+    // some browsers (Brave) bring back what was open in them last, more with each start, and nobody asked for that: one empty page stays
+    const [, ...back] = old.sort((a, b) => Number(b.url === "about:blank") - Number(a.url === "about:blank"));
+    for (const { targetId } of back) void pipe.call("Target.closeTarget", { targetId }).catch(() => undefined);
     pipe.on("Browser.downloadWillBegin", (params) => downloads.begins(params, [...tabs].find(({ known }) => known.has(params["frameId"] as string))));
     await downloads.takes().catch(() => undefined);
     // a headless shell leaves an agent's picture of a page unanswered that is on another screen than its first
@@ -447,7 +459,8 @@ async function startBrowser(profile: string, saves: string, holds: () => () => v
     await gone;
     throw error;
   }
-  return { pipe, gone, exits, spots, tabs, downloads, make, close };
+  const passing = (): Promise<Cookie[]> => pipe.call("Storage.getCookies", {}, undefined, CLOSE_WAIT_MS).then(({ cookies: all }) => (all as Cookie[]).filter(({ session }) => session)).catch(() => []);
+  return { pipe, gone, exits, spots, tabs, downloads, make, passing, close };
 }
 
 /** What the windows of a page have in common: the screen that they are on, how sharp it is now, whether it can be sharper than one dot to a pixel (from Chrome 147 on), and their dialogs. */
@@ -1013,6 +1026,8 @@ export class AgentBrowser {
   private previous: Promise<void> = Promise.resolve();
   /** the pages open or being opened, in whichever browser */
   private pages = 0;
+  /** what the one before forgot as it closed, for the next one */
+  private forgotten: Cookie[] = [];
 
   constructor(
     private readonly profile: string,
@@ -1024,8 +1039,10 @@ export class AgentBrowser {
 
   private running(): Promise<Running> {
     if (this.current === null) {
-      const starting = this.previous.then(() => startBrowser(this.profile, this.saves, () => { this.pages += 1; return () => this.release(); }));
+      const starting = this.previous.then(() => startBrowser(this.profile, this.saves, () => { this.pages += 1; return () => this.release(); }, this.forgotten));
       this.current = starting;
+      // from here on it knows better: a sign-in that ended there does not come back, though it crashes
+      void starting.then(() => { this.forgotten = []; }, () => undefined);
       // a browser that ended on its own, or never started, is not asked again
       void starting.then((running) => running.gone, () => undefined).then(() => { if (this.current === starting) this.current = null; });
     }
@@ -1037,7 +1054,11 @@ export class AgentBrowser {
     if (this.pages > 0 || this.current === null) return;
     const closing = this.current;
     this.current = null;
-    this.previous = closing.then((running) => { running.close(); return running.gone; }, () => undefined);
+    this.previous = closing.then(async (running) => {
+      this.forgotten = await running.passing();
+      running.close();
+      await running.gone;
+    }, () => undefined);
   }
 
   readonly openPage: OpenPage = async (events, options) => {
