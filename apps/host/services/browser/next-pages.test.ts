@@ -100,14 +100,14 @@ it("shows the page beside a pane as it is, its picture once for all, and one tha
   expect(pages.of("w1:p1")).toBeNull();
   expect(await why(pages, { type: "open", url: SITE })).toBeUndefined();
   const { id } = pages.of("w1:p1")!;
-  expect(pages.of("w1:p1")).toEqual({ id, held: true, page: { url: SITE, title: "App", loading: false, back: true, forward: false, taken: true, driven: false, shape: undefined, blank: true }, picture: null, front: "target-1" });
+  expect(pages.of("w1:p1")).toEqual({ id, held: true, page: { url: SITE, title: "App", loading: false, back: true, forward: false, taken: true, driven: false, shape: undefined, front: "target-1", blank: true }, picture: null });
   expect(pages.of("w1:p2")).toBeNull();
   const before = changes;
   draws("one");
   expect(changes).toBeGreaterThan(before);
   const { picture } = pages.of("w1:p1")!;
   expect(Buffer.from(picture!).toString()).toBe("one");
-  expect(pages.of("w1:p1")).toMatchObject({ page: { blank: undefined }, front: "target-1", drawnIn: "target-1" });
+  expect(pages.of("w1:p1")).toMatchObject({ page: { front: "target-1", blank: undefined }, drawnIn: "target-1" });
   expect(pages.of("w1:p1")!.picture).toBe(picture);
   draws("two");
   expect(Buffer.from(pages.of("w1:p1")!.picture!).toString()).toBe("two");
@@ -149,6 +149,7 @@ it("shows the window that a page opened, and has it do what a person does there,
     windows.push(window);
   };
   await why(pages, { type: "open", url: SITE });
+  const front = (): [string | undefined, true | undefined] => { const { front, window } = pages.of("w1:p1")!.page; return [front, window]; };
   const press = { ...pointer, do: "down", buttons: 1, clicks: 1 } as const, lifts = { ...pointer, do: "up", buttons: 0, clicks: 1 } as const;
   // there is none, and it is not the page that closes
   await why(pages, { type: "close_window", window: "page" });
@@ -156,23 +157,23 @@ it("shows the window that a page opened, and has it do what a person does there,
   did.length = 0;
   opens("window", "about:blank");
   // it has the name that it has, though it is empty yet
-  expect(pages.of("w1:p1")).toMatchObject({ front: "window", page: { url: "about:blank", title: "about:blank", window: "window", loading: true, back: false, taken: true } });
+  expect(pages.of("w1:p1")!.page).toMatchObject({ url: "about:blank", title: "about:blank", front: "window", window: true, loading: true, back: false, taken: true });
   // the button went down before
   for (const deed of [{ ...pointer, do: "move", buttons: 1 }, lifts] as const) expect(await why(pages, deed, "w1:p1", "page")).toBeUndefined();
   for (const deed of [{ ...pointer, do: "move" }, press, lifts, { type: "text", text: "Kim" }, { type: "reload" }, { type: "open", url: SITE }] as const) expect(await why(pages, deed)).toBeUndefined();
   expect(did.splice(0)).toEqual(["page mouseMoved", "page mouseReleased", "window mouseMoved", "window mousePressed", "window mouseReleased", "window Input.insertText Kim", "window goes reload", `window goes ${SITE}`]);
   opens("another", "https://accounts.example/");
-  expect(pages.of("w1:p1")).toMatchObject({ front: "another", page: { url: "https://accounts.example/", window: "another" } });
+  expect(pages.of("w1:p1")!.page).toMatchObject({ url: "https://accounts.example/", front: "another", window: true });
   // whoever saw the one before means that one, and nobody closes it twice
   await why(pages, { type: "close_window", window: "window" });
   await why(pages, { type: "close_window", window: "window" });
-  expect([did.splice(0), pages.of("w1:p1")!.front]).toEqual([["window closed"], "another"]);
+  expect([did.splice(0), front()]).toEqual([["window closed"], ["another", true]]);
   opens("third", "https://accounts.example/");
   for (const within of ["another", "third", "page", "window"]) await why(pages, lifts, "w1:p1", within);
   // the last of them is closed by now
   expect(did.splice(0)).toEqual(["another mouseReleased", "third mouseReleased", "page mouseReleased"]);
   for (const window of ["third", "another"]) await why(pages, { type: "close_window", window });
-  expect([did.splice(0), pages.of("w1:p1")!.page.window, pages.of("w1:p1")!.front]).toEqual([["third closed", "another closed"], undefined, "page"]);
+  expect([did.splice(0), front()]).toEqual([["third closed", "another closed"], ["page", undefined]]);
   // nor does anybody close one who does not have the page
   opens("window", "about:blank");
   await why(pages, { type: "give" });

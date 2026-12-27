@@ -209,8 +209,8 @@ export function nextPages(controls: BrowserControls): Pages {
       const pictured = drawnAt === undefined || named(drawnAt) === named(url) ? undefined : named(drawnAt), shape = taken && front ? mice.get(front)?.shape : undefined;
       const field = taken ? openIn(front) : undefined, pick = field && { id: field.id, ...field.open.pick }, file = taken ? front?.file() : undefined;
       // one that is being opened is on its way
-      const way = front?.way() ?? { loading: true, back: false, forward: false }, window = front === page ? undefined : front?.targetId;
-      return { id, held, page: { url, title, pictured, ...way, taken, driven, reason, shape, window, dialog: page?.dialog(), pick, file, blank: frame ? undefined : true }, picture: frame && bytes(frame), front: front?.targetId, drawnIn };
+      const way = front?.way() ?? { loading: true, back: false, forward: false }, window = page && front !== page ? true : undefined;
+      return { id, held, page: { url, title, pictured, ...way, taken, driven, reason, shape, front: front?.targetId, window, dialog: page?.dialog(), pick, file, blank: frame ? undefined : true }, picture: frame && bytes(frame), drawnIn };
     },
     left: () => controls.left().map(({ id, pane, page }) => ({ id, pane, ...nameOf(page) })),
     listen(hear) {

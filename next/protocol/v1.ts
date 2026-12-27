@@ -454,8 +454,9 @@ const side = z.coerce.number().check(z.int(), z.gte(1), z.lte(4_000)), sharpness
  * of Ovis, and refuses an agent; a program on the PC that forges a window's request is not told apart from one.
  *
  * A page may open windows, as one does for a sign-in. The newest of them stands in front of it until it closes: what is said
- * below of the page is then of that one, and what is done here is done there. What somebody presses, turns or writes goes to
- * none that has come in front since the last picture they were shown, and what they have begun in one ends in that.
+ * below of the page is then of that one, and what is done here is done there. What somebody presses, turns or writes is meant
+ * for the one that they saw as they began it, and says which that was (`front`). It is done there, and nowhere once another one
+ * stands in front; what they have begun in one goes on and ends in that.
  *
  *   viewer    as with a terminal: one whose connection was lost keeps its place for a while
  *   width, height, sharpness  the room it has. The page gets that of the window which was opened last, or used last. Any
@@ -473,11 +474,11 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           agent can do anything there or see it. `driven`: an agent has it otherwise; without that nobody does.
  *           `reason`: what that agent asks the person to do there, in words of its own, as it handed the page over.
  *           `pictured`: the address that the pictures after this word are still of, where the page has another one by now.
- *           `window`: it is one that the page opened, by a name of its own. `blank`: it has drawn nothing yet, as it takes
- *           long to come, and what the last picture showed is not in front any more. `dialog`: that it or a window of it has
- *           open, and stands still in until whoever has the page answers: what a script `says` with `alert`, or asks with
- *           `confirm` or `prompt`, whose field has that `value` at first; or, as `leave`, whether it may be left though
- *           something written there may be lost. `from`: the site it is of, "" where that has none
+ *           `front`: the name of what stands in front, the page itself or a `window` that it opened. `blank`: that has drawn
+ *           nothing yet, as it takes long to come, and what the last picture showed is not in front any more. `dialog`: that
+ *           it or a window of it has open, and stands still in until whoever has the page answers: what a script `says` with
+ *           `alert`, or asks with `confirm` or `prompt`, whose field has that `value` at first; or, as `leave`, whether it may
+ *           be left though something written there may be lost. `from`: the site it is of, "" where that has none
  *           `pick`: what the field that a person has pressed there, or a key, would open: of a `list` its `options`, each
  *           under the name of its `group` if it has one and not to be had if it is `off`, and how many `more` it has than
  *           those; else what an `input` of that type has, with its bounds. No picture shows it, so whoever has the page is
@@ -505,20 +506,23 @@ const PagePick = z.object({
 });
 const PageFile = z.object({ id, from: z.string(), takes: z.optional(z.string()), many: z.optional(z.literal(true)), folder: z.optional(z.literal(true)) });
 export const BrowserWord = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()), window: z.optional(z.string()), dialog: z.optional(PageDialog), pick: z.optional(PagePick), file: z.optional(PageFile), blank: z.optional(z.literal(true)) })) }),
+  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()), front: z.optional(z.string()), window: z.optional(z.literal(true)), dialog: z.optional(PageDialog), pick: z.optional(PagePick), file: z.optional(PageFile), blank: z.optional(z.literal(true)) })) }),
   z.object({ type: z.literal("failed"), why: word(["browser", "full", "address", "gone", "stuck", "file", "failed"], "failed") }),
   z.object({ type: z.literal("copied"), n: z.int(), text: z.nullable(z.string()) }),
 ]);
 export type BrowserWord = z.infer<typeof BrowserWord>;
 
 /**
- * What a viewer says there. In a page that no person has, only `take` and `close` do something.
+ * What a viewer says there. In a page that no person has, only `take` and `close` do something. `front`, where a word has it:
+ * what they had before them as they did that, by its name in `page`: that whose picture was drawn by then, and not only
+ * received. For a word that an input method writes it is what they had before them as they began that. It is done there, and
+ * nowhere where another one stands in front by now. Without it, as an older client says it, whatever stands there is meant.
  *
  *   open      goes to that address, in a page of its own where the pane has none: that one a person has from its beginning
  *   take      a person has the page from now on. What its agent does just then ends there
  *   give      its agent has it back. One that a person opened is offered to the agents of the PC, and goes on as it is
  *   close     the page ends, whoever has it
- *   close_window  that `window` of the page closes, and no other that has come in front of it since
+ *   close_window  that `window` of the page closes, by its name, and no other that has come in front of it since
  *   answer    what they say to the `dialog` of that `id`, if it is the one that is open still: `accept` is its OK, or that the
  *             page may be left. `text` for a prompt
  *   pick      what they choose in the `pick` of that `id`, as a `value` is told there. A list is closed with it. A date can be
@@ -538,11 +542,11 @@ export type BrowserWord = z.infer<typeof BrowserWord>;
  *             read before it is cut
  *   size      the room there is now
  *   seen      how many pictures of this connection it is done with. Two at most are on their way at a time, and the next one
- *             is the newest there is by then. `missed`: the last of them was not shown, and whoever looks sees one before it
+ *             is the newest there is by then
  *   there     asks a PC that has been quiet for long whether it is there: `page` is the answer
  */
 const part = z.number().check(z.gte(0), z.lte(1)), far = z.number().check(z.gte(-10_000), z.lte(10_000)), held = z.optional(z.array(z.enum(["alt", "ctrl", "shift", "command"])).check(z.maxLength(4)));
-const named = z.string().check(z.minLength(1), z.maxLength(32)), its = z.string().check(z.maxLength(100));
+const named = z.string().check(z.minLength(1), z.maxLength(32)), its = z.string().check(z.maxLength(100)), front = z.optional(its);
 export const BrowserInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("open"), url: z.string().check(z.minLength(1), z.maxLength(2_048)) }),
   z.object({ type: z.enum(["take", "give", "close", "back", "forward", "reload"]) }),
@@ -550,13 +554,13 @@ export const BrowserInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("answer"), dialog: its, accept: z.boolean(), text: z.optional(z.string().check(z.maxLength(100_000))) }),
   z.object({ type: z.literal("pick"), pick: its, value: z.optional(its) }),
   z.object({ type: z.literal("files"), file: its, files: z.array(z.string().check(z.minLength(1), z.maxLength(4_096))).check(z.maxLength(MOST_GIVEN)) }),
-  z.object({ type: z.literal("copy"), n: z.int() }),
-  z.object({ type: z.literal("pointer"), do: z.enum(["move", "down", "up"]), x: part, y: part, button: z._default(z.int().check(z.gte(0), z.lte(4)), 0), buttons: z.int().check(z.gte(0), z.lte(31)), clicks: z._default(z.int().check(z.gte(0), z.lte(1_000)), 0), held }),
-  z.object({ type: z.literal("wheel"), x: part, y: part, across: far, down: far, held }),
-  z.object({ type: z.literal("key"), do: z.enum(["down", "up"]), key: named, code: z.string().check(z.maxLength(32)), number: z.int().check(z.gte(0), z.lte(255)), held, mac: z.optional(z.literal(true)), again: z.optional(z.literal(true)) }),
-  z.object({ type: z.enum(["text", "composing"]), text: z.string().check(z.maxLength(100_000)) }),
+  z.object({ type: z.literal("copy"), n: z.int(), front }),
+  z.object({ type: z.literal("pointer"), do: z.enum(["move", "down", "up"]), x: part, y: part, button: z._default(z.int().check(z.gte(0), z.lte(4)), 0), buttons: z.int().check(z.gte(0), z.lte(31)), clicks: z._default(z.int().check(z.gte(0), z.lte(1_000)), 0), held, front }),
+  z.object({ type: z.literal("wheel"), x: part, y: part, across: far, down: far, held, front }),
+  z.object({ type: z.literal("key"), do: z.enum(["down", "up"]), key: named, code: z.string().check(z.maxLength(32)), number: z.int().check(z.gte(0), z.lte(255)), held, mac: z.optional(z.literal(true)), again: z.optional(z.literal(true)), front }),
+  z.object({ type: z.enum(["text", "composing"]), text: z.string().check(z.maxLength(100_000)), front }),
   z.object({ type: z.literal("size"), width: side, height: side, sharpness }),
-  z.object({ type: z.literal("seen"), frames: z.int(), missed: z.optional(z.literal(true)) }),
+  z.object({ type: z.literal("seen"), frames: z.int() }),
   z.object({ type: z.literal("there") }),
 ]);
 export type BrowserInput = z.input<typeof BrowserInput>;

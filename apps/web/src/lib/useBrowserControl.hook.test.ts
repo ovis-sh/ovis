@@ -43,7 +43,7 @@ async function mount(requests: ReturnType<typeof server>["requests"], pauseHidde
   await page.render(createElement(Probe));
   return {
     get state() { return view?.state ?? null; },
-    input(given: PersonInput) { view!.input(given); },
+    input(given: PersonInput, seen: string | undefined) { view!.input(given, seen); },
     async show(panelId: string | null) { await act(async () => { show(panelId); }); },
     async hide(now: boolean) { hidden = now; await act(async () => { page!.window.document.dispatchEvent(new page!.window.Event("visibilitychange")); }); },
   };
@@ -90,35 +90,31 @@ it("keeps reading while the window is hidden where not asked to pause", async ()
   expect(reads[1]!.signal?.aborted).toBe(false);
 });
 
-it("says with each input which page or window it is for, and does nothing in a window that shows nothing yet but close it", async () => {
-  const { reads, requests } = server(), seen: [string, string | undefined][] = [], window = { target_id: "window", window: true };
-  requests.input = async (_id, given, meant) => { seen.push([given.kind, meant]); return driven(1).control!; };
+it("says with each input what somebody saw as they did it, whatever stands in front by then, but to an Ovis that says nothing of windows", async () => {
+  const { reads, requests } = server(), asked: [string, string | undefined][] = [];
+  requests.input = async (_id, given, meant) => { asked.push([given.kind, meant]); return driven(1).control!; };
   const mounted = await mount(requests);
-  mounted.input({ kind: "press", key: "a" });
-  // an Ovis that says nothing of windows is asked for none
+  mounted.input({ kind: "press", key: "a" }, "page");
   await act(async () => { reads[0]!.answer.resolve(driven(1, { target_id: "page" })); });
-  mounted.input({ kind: "press", key: "a" });
-  await act(async () => { reads[1]!.answer.resolve(driven(2, { target_id: "page", window: false })); });
-  mounted.input({ kind: "click", x: 1, y: 2 });
-  await act(async () => { reads[2]!.answer.resolve(driven(3, window, null)); });
-  for (const input of [{ kind: "click", x: 1, y: 2 }, { kind: "text", text: "secret" }, { kind: "scroll", dx: 0, dy: 1 }, { kind: "close-window" }, { kind: "answer-dialog", dialog: "7", accept: true }] as const) mounted.input(input);
-  await act(async () => { reads[3]!.answer.resolve(driven(4, window)); });
-  mounted.input({ kind: "press", key: "b" });
-  // an answer names its dialog: that may be the window's, of which there is no picture yet
-  expect(seen).toEqual([["press", undefined], ["click", "page"], ["close-window", "window"], ["answer-dialog", undefined], ["press", "window"]]);
+  mounted.input({ kind: "press", key: "a" }, "page");
+  await act(async () => { reads[1]!.answer.resolve(driven(2, { target_id: "window", window: true })); });
+  for (const input of [{ kind: "click", x: 1, y: 2 }, { kind: "text", text: "secret" }, { kind: "scroll", dx: 0, dy: 1 }] as const) mounted.input(input, "page");
+  mounted.input({ kind: "close-window" }, "window");
+  mounted.input({ kind: "answer-dialog", dialog: "7", accept: true }, undefined);
+  expect(asked).toEqual([["press", undefined], ["click", "page"], ["text", "page"], ["scroll", "page"], ["close-window", "window"], ["answer-dialog", undefined]]);
 });
 
 it("turns the wheel in the page or the window that it was turned over, and in no other", async () => {
   const { reads, requests } = server(), seen: [unknown, string | undefined][] = [], waiting: (() => void)[] = [];
   requests.input = async (_id, given, meant) => { seen.push([given.kind === "scroll" && given.dy, meant]); await new Promise<void>((done) => { waiting.push(done); }); return driven(1).control!; };
-  const mounted = await mount(requests), turns = (dy: number): void => mounted.input({ kind: "scroll", dx: 0, dy }), taken = async (): Promise<void> => { await act(async () => { waiting.shift()!(); }); };
+  const mounted = await mount(requests), turns = (dy: number, over: string): void => mounted.input({ kind: "scroll", dx: 0, dy }, over), taken = async (): Promise<void> => { await act(async () => { waiting.shift()!(); }); };
   await act(async () => { reads[0]!.answer.resolve(driven(1, { target_id: "page", window: false })); });
-  for (const far of [1, 2, 3]) turns(far);
+  for (const far of [1, 2, 3]) turns(far, "page");
   await taken();
-  turns(4);
+  turns(4, "page");
   await act(async () => { reads[1]!.answer.resolve(driven(2, { target_id: "window", window: true })); });
-  turns(10);
-  turns(20);
+  turns(10, "window");
+  turns(20, "window");
   await taken();
   await taken();
   expect(seen).toEqual([[1, "page"], [5, "page"], [30, "window"]]);

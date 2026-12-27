@@ -4,6 +4,8 @@ import { openSocket } from "../way.ts";
 
 type Said<T extends BrowserWord["type"]> = Extract<BrowserWord, { type: T }>;
 export type Page = NonNullable<Said<"page">["page"]>;
+/** What somebody has before them, as each word says that begins something there; null where nothing is drawn. */
+export type Seen = Pick<Page, "front"> | null;
 /** The room there is for a page: its sides as the page counts them, and how many dots of the screen go into one. */
 export type Room = Omit<Extract<BrowserInput, { type: "size" }>, "type">;
 /** What a person does with the page as a whole. */
@@ -112,6 +114,7 @@ export class BrowserLine {
     this.#socket.send(JSON.stringify(word));
     return true;
   };
+  readonly seen = (): Seen => { const { drawn } = this.#shown; return drawn && { front: drawn.front }; };
   /** Says so itself of what it was not asked for, or null that this is read. */
   readonly fails = (failed: Shown["failed"]): void => this.#show({ failed });
   /** As `say`. An address goes out all the same, once there is a connection. */
@@ -126,8 +129,8 @@ export class BrowserLine {
   };
   /** The text that is marked in the page: "" where none is, null where it could not be read. */
   readonly copied = (): Promise<string | null> => new Promise((give) => {
-    const n = this.#asked += 1;
-    if (!this.say({ type: "copy", n })) return give(null);
+    const n = this.#asked += 1, seen = this.seen();
+    if (!seen || !this.say({ type: "copy", n, ...seen })) return give(null);
     const late = setTimeout(() => this.#copies.get(n)?.(null), COPIED_MS);
     this.#copies.set(n, (text) => { clearTimeout(late); this.#copies.delete(n); give(text); });
   });
@@ -195,7 +198,7 @@ export class BrowserLine {
     if (blank) {
       this.#round += 1;
       // nobody is shown it any more, and the PC waits to hear of it
-      if (this.#next) this.say({ type: "seen", frames: this.#came, missed: true });
+      if (this.#next) this.say({ type: "seen", frames: this.#came });
       this.#next = null;
     }
     this.#show({ page: word.page, uses: word.uses, lost: false, ...blank && { drawn: null }, ...word.page && this.#hasLeft(word.page) && { sent: null } });
@@ -219,14 +222,14 @@ export class BrowserLine {
     for (let next = this.#next; next && !document.hidden; next = this.#next) {
       const socket = this.#socket, frames = this.#came, round = this.#round;
       this.#next = null;
-      const picture = await createImageBitmap(new Blob([next.bytes], { type: "image/jpeg" })).catch(() => null), shown = picture !== null && round === this.#round;
-      if (shown) {
+      const picture = await createImageBitmap(new Blob([next.bytes], { type: "image/jpeg" })).catch(() => null);
+      if (picture && round === this.#round) {
         this.#draw(picture);
         // it answers again
         this.#show({ drawn: next.of, ...this.#shown.failed === "stuck" && { failed: null } });
       }
       picture?.close();
-      if (socket === this.#socket) this.say({ type: "seen", frames, ...!shown && { missed: true } });
+      if (socket === this.#socket) this.say({ type: "seen", frames });
     }
     this.#painting = false;
   }

@@ -71,9 +71,11 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
       const after = url.searchParams.get("after");
       const seq = after === null ? undefined : Number(after);
       if (seq !== undefined && !Number.isSafeInteger(seq)) return fail("invalid_query", "after is a whole number", 400);
-      // a device that only watches sees who holds the page and what was done, never the page, nor where it is while a person
-      // holds it. For one of its own another Ovis asks with no frame (machine-proxy.ts), as no window of a person does
-      const agent = agentCaller(route), bare = url.searchParams.get("frame") === "0", watches = permissions.readOnly || (bare && !agent);
+      // a device that only watches, here or in another Ovis, which says so of it (machine-proxy.ts), sees who holds the page and
+      // what was done, never the page, nor where it is while a person holds it. An Ovis of before that word only leaves the
+      // picture out for one; a window that does so numbers its request
+      const agent = agentCaller(route), bare = url.searchParams.get("frame") === "0";
+      const watches = permissions.readOnly || url.searchParams.has("watches") || (bare && !agent && !request.headers.has("x-request-id"));
       const state = await controls.state(id, seq, request.signal, agent || watches);
       if (watches || bare) state.frame = null;
       if (watches) for (const its of ["dialog", "file"] as const) delete state.control?.[its];

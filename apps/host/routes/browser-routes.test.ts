@@ -401,7 +401,8 @@ const agents: readonly (readonly [string, Who])[] = [
 const windows: readonly (readonly [string, Who])[] = [
   // a read carries no Origin, and Safari before 16.4 does not say which site it is from: the app's client numbers it
   ["a window", { headers: { "x-request-id": "0d5e3a52-7c1f-4f0b-9a53-2f1f6f0c9f11" } }],
-  ["a window through the relay", relay],
+  ["a window through the relay", { ...relay, headers: { "x-request-id": "0d5e3a52-7c1f-4f0b-9a53-2f1f6f0c9f12" } }],
+  // which passes no number on
   ["a window of another Ovis", { address: "100.64.0.7" }],
 ];
 
@@ -417,13 +418,17 @@ it("tells an agent of a page the person holds nothing but that they hold it, and
     };
     const page = { url: PAGE, title: "App", framed: true, says: "Your balance is 30", wants: ".pdf" };
     const nothing = { url: "", title: "", framed: false }, watcher = context.services.devices.pair(context.services.devices.startPairing().code, "Viewer", "watch")!;
-    /** who only watches: here, or in another Ovis, which asks for them */
-    const watching: readonly (readonly [string, Who, string])[] = [["a device", { auth: `Device ${watcher.token}` }, at], ["a device of another Ovis", { address: "100.64.0.7" }, `${at}?frame=0`]];
+    /** who only watches: here, or in another Ovis, which says so of them. One of before asks no more than without the picture */
+    const watching: readonly (readonly [string, Who, string])[] = [["a device", { auth: `Device ${watcher.token}` }, at], ["a device of another Ovis", { address: "100.64.0.7" }, `${at}?frame=0&watches=1`], ["a device of an older Ovis", { address: "100.64.0.7" }, `${at}?frame=0`],
+      ["one that says there that it is an agent", { address: "100.64.0.7", headers: { "x-ovis-client": "sdk" } }, `${at}?frame=0&watches=1`]];
 
     for (const [name, who] of [...agents, ...windows]) expect([name, await told(who)]).toEqual([name, { holder: "agent", ...page }]);
     expect(code(await call(`${at}/input`, { window: true }, click))).toBe("200 ok");
     for (const [name, who] of agents) expect([name, await told(who)]).toEqual([name, { holder: "person", ...nothing }]);
     for (const [name, who] of windows) expect([name, await told(who)]).toEqual([name, { holder: "person", ...page }]);
+    // it is who asks that counts, and not whether they ask for the picture: no window of another Ovis asks without it
+    for (const [name, who] of windows.filter(([, { headers }]) => headers)) expect([name, await told(who, `${at}?frame=0`)]).toEqual([name, { holder: "person", ...page, framed: false }]);
+    for (const [name, who] of agents) expect([name, await told(who, `${at}?frame=0`)]).toEqual([name, { holder: "person", ...nothing }]);
     for (const [name, who, path] of watching) expect([name, await told(who, path)]).toEqual([name, { holder: "person", ...nothing }]);
     expect(code(await call(`${at}/hand-back`, { window: true }, { method: "POST" }))).toBe("200 ok");
     for (const [name, who] of agents) expect([name, await told(who)]).toEqual([name, { holder: "agent", ...page }]);
@@ -514,27 +519,27 @@ it("shows the page beside a pane on a line of its own to a person's window alone
     await mine.heard(() => mine.words.length === 1 && watches.words.length === 1);
     expect([mine.words, watches.words]).toEqual([[{ type: "page", uses: true, page: null }], [{ type: "page", uses: false, page: null }]]);
     mine.says({ type: "open", url: PAGE });
-    const page = { loading: false, back: false, forward: false, taken: true, driven: false };
+    const page = { loading: false, back: false, forward: false, taken: true, driven: false }, front = "target-1";
     await mine.heard(() => frame !== null && mine.words.length > 2);
-    expect(mine.words.at(-1)).toEqual({ type: "page", uses: true, page: { ...page, url: PAGE, title: "App", blank: true } });
+    expect(mine.words.at(-1)).toEqual({ type: "page", uses: true, page: { ...page, url: PAGE, title: "App", front, blank: true } });
     frame!({ data: `data:image/jpeg;base64,${Buffer.from("a picture").toString("base64")}`, width: 700, height: 500 });
     await mine.heard(() => mine.pictures.length === 1);
     expect(mine.pictures).toEqual([9]);
-    // nobody writes there before they have seen it
-    mine.says({ type: "seen", frames: 1 });
     mine.says({ type: "pointer", do: "move", x: 0.5, y: 0.5, buttons: 0 });
-    mine.says({ type: "wheel", x: 0.5, y: 0.5, across: 0, down: 120 });
+    mine.says({ type: "wheel", x: 0.5, y: 0.5, across: 0, down: 120, front });
+    // they saw another one as they wrote this
+    mine.says({ type: "text", text: "secret", front: "target-0" });
     mine.says({ type: "text", text: "hunter2" });
     // it asks for nothing of its own there: what it says is not done, and goes into the log as that
     watches.says({ type: "text", text: "not mine" });
     watches.says({ type: "take" });
     mine.says({ type: "give" });
-    await mine.heard(() => logged.length === 5);
+    await mine.heard(() => logged.length === 6);
     expect(sent.filter((line) => !line.startsWith("view "))).toEqual([`go ${PAGE}`, "scroll 0,120", "type hunter2"]);
     expect(new Set(sent.filter((line) => line.startsWith("view ")))).toEqual(new Set(["view 700x500@2"]));
     const told = watches.words.filter((word) => word.type === "page" && word.page?.taken === true);
     expect([told.at(-1), JSON.stringify(told).includes("localhost"), watches.pictures]).toEqual([{ type: "page", uses: false, page }, false, []]);
-    expect(logged.filter(([, , , watching]) => watching !== true)).toEqual([["browser-open", "t1", false, false], ["browser-input", "t1", false, false], ["browser-give", "t1", false, false]]);
+    expect(logged.filter(([, , , watching]) => watching !== true)).toEqual([["browser-open", "t1", false, false], ["browser-input", "t1", false, false], ["browser-input", "t1", false, false], ["browser-give", "t1", false, false]]);
     expect(logged.filter(([, , , watching]) => watching === true)).toEqual([["browser-input", "t1", false, true], ["browser-take", "t1", false, true]]);
     recorder.mockRestore();
     mine.close();
