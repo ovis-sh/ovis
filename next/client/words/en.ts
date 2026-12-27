@@ -5,7 +5,7 @@ export const words = {
   host: "Host", ways: { address: "Address" } as Readonly<Record<string, string>>, updateOvis: "Update Ovis", updatesOvis: "Updating Ovis there…",
   signIn: "Sign in to this PC first.", openOvis: "Open Ovis",
   workspaces: "Workspaces", worktreesOf: (name: string) => `Worktrees of ${name}`, agentsOf: (name: string) => `Agents of ${name}`, agents: "Agents", hideList: "Hide workspace list", showList: "Show workspace list", listWidth: "Width of the list. Drag it, or double-click to put it back", agentsHeight: "Height of the agents. Drag it, or double-click to put it back", nothingOpen: "Nothing is open on this PC.",
-  nothingFound: "Nothing found.", search: "Search", searchOvis: "Search Ovis", settings: "Settings", back: "Back", backWaiting: (n: number) => `Back, ${n} waiting elsewhere`,
+  nothingFound: "Nothing found.", search: "Search", searchOvis: "Search Ovis", clearSearch: "Clear search", settings: "Settings", back: "Back", backWaiting: (n: number) => `Back, ${n} waiting elsewhere`,
   question: "Question", done: "Done", stopped: "Stopped on an error", terminal: "Terminal", chat: "Chat", notHandedOver: "Not delivered", unsent: "Not sent yet",
   onlyWatches: "This device can only watch.", collie: "Collie",
   justNow: "just now", ago: (time: string) => `${time} ago`,
@@ -36,7 +36,7 @@ export const words = {
   copyAll: "Copy all of it",
   changedFiles: (n: number) => `Changed files ${n}`,
   // new work
-  newWork: "New work", newAgentTab: "New tab with agent…", startedAndGone: "It started, but its terminal is not there. It may have ended at once.",
+  newWork: "New work", installAgent: "Install an agent", connectPhone: "Connect your phone", newAgentTab: "New tab with agent…", startedAndGone: "It started, but its terminal is not there. It may have ended at once.",
   closeWorkspace: "Close workspace", closeWhat: (name: string) => `Close ${name}?`,
   close: "Close",
   webPage: "Web page",
