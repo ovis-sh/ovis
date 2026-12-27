@@ -35,6 +35,7 @@ it("looks at every agent in a tab as it is now, and names what weighs most", asy
   expect(await close([pane("a", "idle"), pane("b", "blocked"), pane("c", "working")])).toBe("works");
   expect(await close([pane("a", "unknown"), pane("b", "blocked")])).toBe("asks");
   expect(await close([pane("a", "working", { background: true })])).toBe("goes_on");
+  expect(await close([pane("a", "done", { backgroundCount: 1 })])).toBe("goes_on");
   // it waits for a page that a person has, with its turn over
   expect(await close([pane("a", "done", { handed: { at: 1, reason: "Sign in" } })])).toBe("asks");
   expect(await close([pane("a", "idle")], true)).toBe("unknown");
@@ -45,6 +46,12 @@ it("looks at every agent in a tab as it is now, and names what weighs most", asy
   }
   // somebody was asked
   expect(await why(mayClose({ do: "close_tab", tab: "t" }, {}, listOf([pane("c", "working")]), quiet, new Turns()))).toBeUndefined();
+});
+
+it("asks about an agent at rest beside a watch, and ends it for no yes while it is locked", async () => {
+  const panes = [pane("a", "done", { backgroundCount: 1 })], list = { ...listOf(panes), all: () => ({ type: "all" as const, entities: panes }), locks: { none: false, misses: () => false, guards: () => true } };
+  const end = async (wanted: { do: "close"; pane: string; resting?: true }): Promise<void> => { await mayClose(wanted, {}, list, quiet, new Turns()); await mayEnd(wanted, list); };
+  expect([await why(end({ do: "close", pane: "a", resting: true })), await why(end({ do: "close", pane: "a" }))]).toEqual(["goes_on", LOCKED]);
 });
 
 it("does not close a pane that a message goes into, though its agent still seems to rest", async () => {
