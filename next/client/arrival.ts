@@ -1,5 +1,5 @@
-import { arrival, isEarlier } from "../protocol/arrival.ts";
 import { TODAY } from "../protocol/first.ts";
+import { arrival, isEarlier } from "./earlier-link.ts";
 import { recall } from "./remember.ts";
 import { FORMER, SERVED } from "./way.ts";
 

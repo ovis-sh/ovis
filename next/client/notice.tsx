@@ -98,7 +98,7 @@ const WORDS = {
 
 /** What asks this PC's own window to let it in gives up after two minutes. */
 const HERE = SERVED && /^(?:localhost|127\.|\[::1\])/.test(location.hostname);
-const ASK_MS = HERE ? 15_000 : 60_000, SEEN_MS = 2_000, LOST_MS = 24 * 3_600_000;
+const ASK_MS = HERE ? 15_000 : 60_000, LOST_MS = 24 * 3_600_000;
 /** What was put away on this device, by the names of its lines: each for as long as it is so, and told again when it comes back. */
 const AWAY = `ovis:next-put-away${PAGE === null ? "" : `:${PAGE}`}`;
 const putAway = (): string[] => { const kept = saved(AWAY); return Array.isArray(kept) ? kept : []; };
@@ -240,16 +240,9 @@ export function Notice({ pc, pcs }: { pc: PcView; pcs: readonly PcView[] }) {
   }
 
   const [kind] = useState(phone);
-  // that these screens are new waits until it is known that nothing weightier is there. This PC says nothing while it is away, and others may
+  // this PC says nothing while it is away, and others may
   const all: Line[] = found ? [...linesOf(found), ...kind ? [{ name: INSTALL, text: WORDS.install[kind] }] : []] : live ? [] : linesOf({ devices: [], alerts: null });
   const open = all.find(({ stays }) => stays), line = all.find(({ name, stays }) => !stays && !away.includes(name)), { isMeant } = useMeant(line?.name);
-  // once it has stood there for a moment it does not come again
-  const isNew = line?.name === NEW;
-  useEffect(() => {
-    if (!isNew) return;
-    const timer = setInterval(() => { if (!document.hidden) { remember(TOLD, "1"); clearInterval(timer); } }, SEEN_MS);
-    return () => clearInterval(timer);
-  }, [isNew]);
   // a press meant for the line before it does not put this one away unread; the button is at the foot, where it stays though the next line is shorter
   return <>{open && <p role="status" className="flex-none border-t border-hair px-3 py-2 text-xs/normal text-dim wrap-anywhere">{open.text} {open.does}</p>}{line && <p role="status" className="flex flex-none items-end gap-2 border-t border-hair px-3 py-1 text-xs/normal text-dim" onClickCapture={(event) => { if (!isMeant()) { event.preventDefault(); event.stopPropagation(); } }}>
     <span className="min-w-0 flex-1 self-center py-1 wrap-anywhere">{line.text}{line.does && <> {line.does}</>}</span>

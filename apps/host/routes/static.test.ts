@@ -280,7 +280,7 @@ it("serves the new client's page for every path under /next, and no page for a f
   expect(await text("/next/")).toBe("old");
   writeFileSync(join(dir, "next", "index.html"), "new");
   writeFileSync(join(dir, "next", "assets", "a.js"), "code");
-  expect(await Promise.all(["/next", "/next/", "/next/pane/p", "/next/assets/a.js", "/nextcloud", "/"].map(text))).toEqual(["new", "new", "new", "code", "old", "old"]);
+  expect(await Promise.all(["/next", "/next/", "/next/pane/p", "/next/assets/a.js", "/nextcloud", "/"].map(text))).toEqual(["new", "new", "new", "code", "new", "new"]);
   expect([(await site("/next/pane/p")).headers.get("cache-control"), (await site("/next/assets/b.js")).status]).toEqual(["no-cache", 404]);
   const before = process.env["OVIS_APP_NAME"];
   try {

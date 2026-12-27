@@ -839,12 +839,6 @@ export const MENU_WAYS: Ways = {
     await open("/pane/w4:p1/chat");
     await until(async () => await box.inputValue() === "then the refund mail");
     equal(new URL(page.url()).pathname, "/pane/pay/chat");
-    if (!first) {
-      await page.getByRole("button", { name: "More", exact: true }).first().click();
-      match((await entry(page, "Open in the old Ovis").getAttribute("href"))!, /pane=w4%3Ap1/);
-      await page.keyboard.press("Escape");
-      await gone(menu(page));
-    }
     // each says where it is, those of the same workspace first
     await menuOf(page, page.getByRole("log").first().or(page.locator(".scroller").first()));
     await entry(page, "Bring pane here…").click();

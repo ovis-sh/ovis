@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import { endVisit, goOn, guided, leadTo, toGuide, visiting } from "./newScreens.ts";
+import { begin, endVisit, guided, leadTo, toGuide, visiting } from "./newScreens.ts";
 import { countBack, goOnToNext, nextAddress, nextPane, nextShows, setReady } from "../../../../next/bridge/lib/nextShell.ts";
 
 const PC = "a".repeat(32), OTHER = "b".repeat(32), at = `https://app.test/s/${PC}/`;
@@ -106,7 +106,7 @@ it("leads back from the settings to the new page they were opened from, also fro
   for (const to of ["", "//elsewhere.test/"]) for (const mark of ["#", "?"]) {
     todays(`${mark}${new URLSearchParams({ today: to }).toString()}`);
     (await load()).openNext();
-    goOn();
+    begin();
     expect(visiting()).toBe(false);
   }
 });

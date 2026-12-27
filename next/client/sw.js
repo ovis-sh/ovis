@@ -7,8 +7,9 @@
 const PAGE = "/";
 /** The page is kept under a name that no address has: the worker of an earlier Ovis, which somebody may go back to, looks for its own at `/`. */
 const KEPT = "/~screens";
+const SCREEN = /^\/(?:next(?:\/.*)?|index\.html|(?:pc\/[^/]+\/)*(?:(?:pane|settings|new)(?:\/.*)?)?)$/;
 /** The earlier page opens for a moment for what only that has, and says so in its address. */
-const ours = ({ pathname, searchParams }) => SCREEN.test(pathname) && !searchParams.has("today");
+const isScreen = ({ pathname, searchParams }) => SCREEN.test(pathname) && !searchParams.has("today");
 /** So long the PC may take before the kept page is shown instead. Longer where that is not all here yet: what it lacks may be gone from a PC that is only slow. */
 const PATIENCE_MS = 1_500, HALF_MS = 10_000;
 /** So long a kept page may take to say that it stands. */
@@ -33,7 +34,7 @@ self.addEventListener("fetch", (event) => {
   const { request } = event, url = new URL(request.url), { origin, pathname } = url;
   if (request.method !== "GET" || origin !== location.origin) return;
   // a file that is opened alone or drawn in a frame is a page of its own, and so is the way back from a sign-in
-  if (request.mode === "navigate") { if (ours(url)) event.respondWith(page(event)); }
+  if (request.mode === "navigate") { if (isScreen(url)) event.respondWith(page(event)); }
   else if (pathname.startsWith("/next/assets/")) event.respondWith(file(event));
 });
 
@@ -172,7 +173,7 @@ function newId() {
   return [...bytes].map((byte, i) => (i === 4 || i === 6 || i === 8 || i === 10 ? "-" : "") + byte.toString(16).padStart(2, "0")).join("");
 }
 
-const windows = async () => (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter(({ url }) => ours(new URL(url)));
+const windows = async () => (await self.clients.matchAll({ type: "window", includeUncontrolled: true })).filter(({ url }) => isScreen(new URL(url)));
 const watched = async () => (await windows()).some(({ visibilityState }) => visibilityState === "visible");
 
 async function call(alert) {
