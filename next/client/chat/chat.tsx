@@ -60,8 +60,8 @@ const isWritten = (row: AnyRow): boolean => isMine(row) && row.kind !== "unread"
 const isUnread = (row: AnyRow): boolean => row.kind === "queued" || row.kind === "unread" || (row.kind === "sent" && row.unread === true);
 /** What nobody of this chat said: after it the agent's name stands anew. */
 const isOutside = (row: AnyRow | undefined): boolean => row?.kind === "entry" && row.begins === true;
-/** Whether a person sent it, and it did not come back: what still waits for the agent has nothing below it to read. */
-const isSent = (row: AnyRow): boolean => isWritten(row) && !isUnread(row) && !isWrong(row);
+/** Whether a person sent it and the agent has it: below what is on its way, or still waits, there is nothing to read. */
+const isSent = (row: AnyRow): boolean => isWritten(row) && !isUnread(row) && (row.kind !== "sent" || row.sent.state === "delivered");
 /** The line across the chat where it was made shorter, which nobody said. */
 const isAcross = (row: AnyRow): boolean => row.kind === "entry" && row.entry.type === "note" && row.entry.of === "summary";
 /** Whether the agent has it and will say something to it: not to a command, which is carried out, nor to what never got there. */
@@ -290,12 +290,14 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
   useKey("up", front ? turnPage(-1) : undefined);
   useKey("down", front ? turnPage(1) : undefined);
   const bring = (row: string): void => { if (!toRow(row)) { drawTo(row); toRow(row); } };
-  /** To the last that a person sent, wherever they read. Where it is not here, what comes before the rest is read, and they stay where they are. */
+  /** To the last that a person sent, wherever they read. A later one may be in what is left out: that is read first, as where none is here, and they stay where they are meanwhile. Where it cannot be read it is the last one here. */
   const lastMine = (): { above?: string; more: Promise<void> } | null => {
     settle();
-    const row = stand.findLast((row) => row.kind === "gap" || isSent(row));
-    if (row && row.kind !== "gap") bring(row.id);
-    if ((row && row.kind !== "gap") || view?.before == null || !connected || failed) return null;
+    const at = stand.findLastIndex(isSent), isLast = at > stand.findLastIndex(({ kind }) => kind === "gap");
+    if (isLast || view?.before == null || !connected || failed) {
+      if (at >= 0) bring(stand[at]!.id);
+      return null;
+    }
     const more = reader.fill();
     goOn(() => read(apart ? "between" : "older", more));
     return { more };
