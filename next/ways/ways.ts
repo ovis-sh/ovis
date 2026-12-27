@@ -14368,8 +14368,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/settings/agents");
     await see(failed);
     pc.integrationsFail = 404;
+    const answered = page.waitForResponse((answer) => answer.url().endsWith("/integrations") && answer.status() === 404);
     await page.reload();
-    await until(() => pc.came.filter((path) => path === "/api/integrations").length >= 2);
+    await (await answered).finished();
+    // what the page makes of the answer comes after it
+    await Bun.sleep(200);
     await see(page.getByText("Claude Code"));
     equal(await failed.count(), 0);
   } },
