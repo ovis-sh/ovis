@@ -9,6 +9,22 @@ const WORDS = {
     gonePcMixed: "Messages to a PC that is no longer in the list stopped trying; one may already have arrived. Their text is kept in the earlier screens: “Recover unsent text” in the menu of a pane.",
     gonePcFiles: " Attached files are kept only by name.", close: "Dismiss",
   },
+  ja: {
+    left: (n: number) => n === 1 ? "A message from the earlier screens may not have arrived. " : `${n} messages from the earlier screens may not have arrived. `, look: "Look there",
+    gone: "What you had not sent before the terminals were restarted is kept in the earlier screens: “Recover unsent text” in the menu of a pane.",
+    gonePc: "A message to a PC that is no longer in the list was not sent. It is kept in the earlier screens: “Recover unsent text” in the menu of a pane.",
+    gonePcUnsure: "A message to a PC that is no longer in the list may already have arrived. A copy of its text is kept in the earlier screens: “Recover unsent text” in the menu of a pane.",
+    gonePcMixed: "Messages to a PC that is no longer in the list stopped trying; one may already have arrived. Their text is kept in the earlier screens: “Recover unsent text” in the menu of a pane.",
+    gonePcFiles: " Attached files are kept only by name.", close: "閉じる",
+  },
+  zh: {
+    left: (n: number) => n === 1 ? "A message from the earlier screens may not have arrived. " : `${n} messages from the earlier screens may not have arrived. `, look: "Look there",
+    gone: "What you had not sent before the terminals were restarted is kept in the earlier screens: “Recover unsent text” in the menu of a pane.",
+    gonePc: "A message to a PC that is no longer in the list was not sent. It is kept in the earlier screens: “Recover unsent text” in the menu of a pane.",
+    gonePcUnsure: "A message to a PC that is no longer in the list may already have arrived. A copy of its text is kept in the earlier screens: “Recover unsent text” in the menu of a pane.",
+    gonePcMixed: "Messages to a PC that is no longer in the list stopped trying; one may already have arrived. Their text is kept in the earlier screens: “Recover unsent text” in the menu of a pane.",
+    gonePcFiles: " Attached files are kept only by name.", close: "关闭",
+  },
   ko: {
     left: (n: number) => `이전 화면에서 보낸 메시지 ${n}개가 도착했는지 알 수 없어요. `, look: "거기서 보기",
     gone: "터미널이 다시 시작되기 전에 보내지 않은 글은 이전 화면에 있어요. 패널 메뉴의 ‘보내지 않은 글 복구’에서 되찾을 수 있어요.",

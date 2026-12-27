@@ -11,6 +11,27 @@ const en = {
   news: "News from other panes", yes: "Yes", no: "No", view: "View", others: (n: number) => `${n} more`,
 };
 
+
+const ja = {
+  recommended: "おすすめ", planReady: "コーディングを始めますか？", mendPlan: "変更内容を入力", grants: { once: "今回のみ", always: "常に許可", deny: "拒否" }, orOwnWords: "または回答を入力", inPlaceOf: (words: string) => `In place of “${words}”`,
+  wholeQuestion: "質問全体", answerInTerminal: "Ovis cannot read this dialog. Answer it in the terminal.", unreadable: "Ovis cannot read this dialog.", ownWords: "Say it in your own words", submit: "回答を送信", sendsAll: "Send these answers?", endsAt: (time: string) => `Without an answer it is denied at ${time}.`, notBack: "The question before did not come. Look at the terminal.",
+  waitsForConnection: "No connection. Goes out as soon as there is one, within 15 minutes.", answerUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.",
+  answerExpired: "No connection for 15 minutes, so this answer was dropped. If the question is still there, answer it again.", answerRefused: "Not answered. Nothing was typed.",
+  messageWaits: "No connection. Goes out as soon as there is one.", messageWaitsBriefly: "No connection. Goes out as soon as there is one. Stops trying after 10 minutes.", messageExpired: "No connection for 10 minutes, so this message was not sent.", messageHeld: "Not sent — the message before it did not finish.", messageExpiredUnsure: "No answer for 10 minutes. It may have arrived already. Look at the terminal.", messageUnsure: "No answer from the PC. It may have arrived already. Asking again.", messageUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.", messageMissing: "会話に記録されていません。エージェントがエラーを出した場合はターミナルにあります。",
+  mayI: { Bash: "Run this command?", Read: "Read this file?", Edit: "Change this file?", Write: "Write this file?", NotebookEdit: "Change this notebook?", WebFetch: "Read this web page?", WebSearch: "Search the web for this?" } as Readonly<Record<string, string>>, mayUse: (tool: string) => `Use ${tool}?`, unheard: "Nobody knows yet whether Collie heard it.", unwritten: "Not in the conversation: Collie may have ended before that.",
+  news: "News from other panes", yes: "はい", no: "いいえ", view: "表示", others: (n: number) => `${n} more`,
+};
+
+const zh = {
+  recommended: "推荐", planReady: "准备开始编程？", mendPlan: "说明要修改的内容", grants: { once: "仅此一次", always: "始终允许", deny: "拒绝" }, orOwnWords: "或输入自定义回答", inPlaceOf: (words: string) => `In place of “${words}”`,
+  wholeQuestion: "完整问题", answerInTerminal: "Ovis cannot read this dialog. Answer it in the terminal.", unreadable: "Ovis cannot read this dialog.", ownWords: "Say it in your own words", submit: "发送回答", sendsAll: "Send these answers?", endsAt: (time: string) => `Without an answer it is denied at ${time}.`, notBack: "The question before did not come. Look at the terminal.",
+  waitsForConnection: "No connection. Goes out as soon as there is one, within 15 minutes.", answerUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.",
+  answerExpired: "No connection for 15 minutes, so this answer was dropped. If the question is still there, answer it again.", answerRefused: "Not answered. Nothing was typed.",
+  messageWaits: "No connection. Goes out as soon as there is one.", messageWaitsBriefly: "No connection. Goes out as soon as there is one. Stops trying after 10 minutes.", messageExpired: "No connection for 10 minutes, so this message was not sent.", messageHeld: "Not sent — the message before it did not finish.", messageExpiredUnsure: "No answer for 10 minutes. It may have arrived already. Look at the terminal.", messageUnsure: "No answer from the PC. It may have arrived already. Asking again.", messageUnclear: "Typed, but nothing shows that it was taken. Look at the terminal.", messageMissing: "未记录在对话中。如果智能体显示了错误，它在终端里。",
+  mayI: { Bash: "Run this command?", Read: "Read this file?", Edit: "Change this file?", Write: "Write this file?", NotebookEdit: "Change this notebook?", WebFetch: "Read this web page?", WebSearch: "Search the web for this?" } as Readonly<Record<string, string>>, mayUse: (tool: string) => `Use ${tool}?`, unheard: "Nobody knows yet whether Collie heard it.", unwritten: "Not in the conversation: Collie may have ended before that.",
+  news: "News from other panes", yes: "是", no: "否", view: "查看", others: (n: number) => `${n} more`,
+};
+
 const ko: typeof en = {
   recommended: "추천", planReady: "코딩을 시작할까요?", mendPlan: "고칠 점을 적어 주세요", grants: { once: "이번만", always: "계속 허용", deny: "거부" }, orOwnWords: "또는 직접 답변 입력", inPlaceOf: (words) => `지금 답 “${words}” 대신`,
   wholeQuestion: "질문 전체", answerInTerminal: "Ovis가 읽지 못하는 질문이에요. 터미널에서 답하세요.", unreadable: "Ovis가 읽지 못하는 질문이에요.", ownWords: "직접 써서 답하기", submit: "답 보내기", sendsAll: "이 답들을 보낼까요?", endsAt: (time) => `답하지 않으면 ${time}에 저절로 거절돼요.`, notBack: "앞 질문으로 돌아가지 못했어요. 터미널을 보세요.",
@@ -21,4 +42,4 @@ const ko: typeof en = {
   news: "다른 패널의 소식", yes: "예", no: "아니요", view: "보기", others: (n) => `외 ${n}개`,
 };
 
-export const t = { ...all, ...language === "ko" ? ko : en };
+export const t = { ...all, ...language === "ko" ? ko : language === "ja" ? ja : language === "zh" ? zh : en };

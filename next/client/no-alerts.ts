@@ -12,6 +12,22 @@ const WHY = {
     push: "its push subscription could not be made. Check that push messaging is allowed in its settings, then try again.",
     brave: "Brave would not make a push subscription. Turn on Use Google services for push messaging in Brave's privacy settings, then try again.",
   },
+  ja: {
+    https: "Alerts need an address with https, and this one has none. Settings > PCs & devices has one through Tailscale.",
+    home: "On an iPhone or iPad alerts come only to the app on the Home Screen: Share > Add to Home Screen, and turn them on there.",
+    browser: "This browser cannot get alerts.",
+    page: "Alerts come only while this page is open: ", none: "This device gets no alerts: ",
+    push: "its push subscription could not be made. Check that push messaging is allowed in its settings, then try again.",
+    brave: "Brave がプッシュ通知の登録を作成しませんでした。Brave のプライバシー設定で「Use Google services for push messaging」をオンにしてから、もう一度お試しください。",
+  },
+  zh: {
+    https: "Alerts need an address with https, and this one has none. Settings > PCs & devices has one through Tailscale.",
+    home: "On an iPhone or iPad alerts come only to the app on the Home Screen: Share > Add to Home Screen, and turn them on there.",
+    browser: "This browser cannot get alerts.",
+    page: "Alerts come only while this page is open: ", none: "This device gets no alerts: ",
+    push: "its push subscription could not be made. Check that push messaging is allowed in its settings, then try again.",
+    brave: "Brave 未创建推送订阅。请在 Brave 的隐私设置中开启“Use Google services for push messaging”，然后重试。",
+  },
   ko: {
     https: "알림은 https 주소에서만 켤 수 있는데, 이 주소에는 https가 없어요. 설정 > PC와 기기에서 Tailscale로 https 주소를 받을 수 있어요.",
     home: "iPhone과 iPad에서는 홈 화면에 추가한 앱에만 알림이 와요. 공유 > 홈 화면에 추가를 누르고, 거기서 켜세요.",

@@ -9,6 +9,8 @@ import { language, until } from "./words.ts";
 
 const WORDS = {
   en: { memory: "Memory", disk: "Disk", load: "Load", loadOf: (name: string) => `What ${name} has to do`, loadAverage: "On average over 1, 5 and 15 minutes", cores: (n: number) => n === 1 ? "1 core" : `${n} cores`, upFor: (time: string) => `up for ${time}` },
+  ja: { memory: "メモリ", disk: "ディスク", load: "負荷", loadOf: (name: string) => `What ${name} has to do`, loadAverage: "On average over 1, 5 and 15 minutes", cores: (n: number) => n === 1 ? "1 core" : `${n} cores`, upFor: (time: string) => `up for ${time}` },
+  zh: { memory: "内存", disk: "磁盘", load: "负载", loadOf: (name: string) => `What ${name} has to do`, loadAverage: "On average over 1, 5 and 15 minutes", cores: (n: number) => n === 1 ? "1 core" : `${n} cores`, upFor: (time: string) => `up for ${time}` },
   ko: { memory: "메모리", disk: "디스크", load: "부하", loadOf: (name: string) => `${name}의 상태`, loadAverage: "1분, 5분, 15분 평균", cores: (n: number) => `코어 ${n}개`, upFor: (time: string) => `켜진 지 ${time}` },
 }[language];
 

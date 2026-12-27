@@ -18,6 +18,16 @@ const WORDS = {
     in: (agent: string, folder: string) => `${agent} in ${folder}`, about: (when: string) => `last seen ${when} · Starts new`, here: (agent: string, when: string) => `${agent} ran here until the restart (last seen ${when}). Restore starts it new.`,
     left: (n: number, why: string) => `Not restored: ${n}. ${why}`, unsure: "Its start did not answer. Look at the terminal before trying again.",
   },
+  ja: {
+    stopped: (n: number) => `再起動によりエージェントセッション ${n} 件が停止しました。`, all: "すべて復元", choose: "選択して復元…", later: "後で", restore: "復元", restoring: "復元中…", list: "停止したエージェントセッション", earlier: "以前のセッション…",
+    in: (agent: string, folder: string) => `${folder} の ${agent}`, about: (when: string) => `最終確認 ${when} · 新しく開始`, here: (agent: string, when: string) => `${agent} は再起動までここで動作していました（最終確認 ${when}）。復元すると新しく開始します。`,
+    left: (n: number, why: string) => `復元できませんでした: ${n} 件。${why}`, unsure: "開始の応答がありません。もう一度試す前にターミナルを確認してください。",
+  },
+  zh: {
+    stopped: (n: number) => `重启停止了 ${n} 个 Agent 会话。`, all: "全部恢复", choose: "选择恢复…", later: "暂时不要", restore: "恢复", restoring: "正在恢复…", list: "已停止的 Agent 会话", earlier: "之前的会话…",
+    in: (agent: string, folder: string) => `${folder} 中的 ${agent}`, about: (when: string) => `上次查看 ${when} · 新建`, here: (agent: string, when: string) => `${agent} 在重启前一直运行在这里（上次查看 ${when}）。恢复会重新启动它。`,
+    left: (n: number, why: string) => `无法恢复: ${n} 个。${why}`, unsure: "启动没有响应。再次尝试前请查看终端。",
+  },
   ko: {
     stopped: (n: number) => `재시작으로 에이전트 세션 ${n}개가 멈췄어요.`, all: "모두 복원", choose: "골라서 복원…", later: "나중에", restore: "복원", restoring: "복원하는 중…", list: "멈춘 에이전트 세션", earlier: "이전 세션…",
     in: (agent: string, folder: string) => `${folder}의 ${agent}`, about: (when: string) => `마지막 확인 ${when} · 새로 시작`, here: (agent: string, when: string) => `${agent}: 재시작 전까지 여기서 실행 중이었어요(마지막 확인 ${when}). 복원하면 새로 시작해요.`,

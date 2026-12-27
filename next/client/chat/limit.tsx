@@ -13,6 +13,14 @@ const WORDS = {
     opens: (at: string) => `Resets ${at}`, left: (left: string) => ` · in ${left}`, over: (at: string) => `Reset ${at}`, itself: (at: string) => `Goes on by itself once it resets ${at}`, kept: (at: string) => `Goes on ${at}, once it has reset`, at: (time: string) => `at ${time}`,
     goOnThen: "Go on when it resets", goOn: "Go on", otherModel: "Another model", cancel: "Cancel", stays: "Don't go on by itself",
   },
+  ja: {
+    opens: (at: string) => `Resets ${at}`, left: (left: string) => ` · in ${left}`, over: (at: string) => `Reset ${at}`, itself: (at: string) => `Goes on by itself once it resets ${at}`, kept: (at: string) => `Goes on ${at}, once it has reset`, at: (time: string) => `at ${time}`,
+    goOnThen: "Go on when it resets", goOn: "Go on", otherModel: "Another model", cancel: "キャンセル", stays: "Don't go on by itself",
+  },
+  zh: {
+    opens: (at: string) => `Resets ${at}`, left: (left: string) => ` · in ${left}`, over: (at: string) => `Reset ${at}`, itself: (at: string) => `Goes on by itself once it resets ${at}`, kept: (at: string) => `Goes on ${at}, once it has reset`, at: (time: string) => `at ${time}`,
+    goOnThen: "Go on when it resets", goOn: "Go on", otherModel: "Another model", cancel: "取消", stays: "Don't go on by itself",
+  },
   ko: {
     opens: (at: string) => `${at}에 풀려요`, left: (left: string) => ` · ${left} 뒤`, over: (at: string) => `${at}에 풀렸어요`, itself: (at: string) => `${at}에 풀리면 저절로 이어서 해요`, kept: (at: string) => `한도가 풀리면 ${at}에 이어서 해요`, at: (time: string) => time,
     goOnThen: "풀리면 이어 하기", goOn: "이어 하기", otherModel: "다른 모델로", cancel: "취소", stays: "저절로 이어 하지 않기",

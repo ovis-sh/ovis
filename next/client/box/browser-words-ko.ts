@@ -1,0 +1,30 @@
+import type { Words } from "./browser-words-en.ts";
+import { t as all } from "./words.ts";
+
+/** The words of a web page in the browser of a PC, fetched with it. */
+;
+/** Whether a name ends in a consonant as Korean says it, which the word behind it goes by: of the agents' English names hardly one does. */
+const closes = (name: string): boolean => { const last = name.charCodeAt(name.length - 1) - 0xac00; return last >= 0 && last < 11_172 ? last % 28 > 0 : /(?:cline|copilot)$/i.test(name); };
+const does = (name: string): string => name + (closes(name) ? "이" : "가"), is = (name: string): string => name + (closes(name) ? "은" : "는");
+
+
+const ko: Words = {
+  address: "주소", addressSuch: "example.com 또는 localhost:5173", pageBack: "이전 페이지", pageForward: "다음 페이지", anAgent: "에이전트",
+  uses: (agent) => `${does(agent)} 쓰는 중`, used: (agent) => `${does(agent)} 쓰던 페이지예요`, takeOver: "넘겨받기",
+  youHave: "내가 쓰고 있어요", cannotSee: (agent) => `그동안 ${is(agent)} 이 화면을 보지 못해요`, giveBack: "돌려주기", handDone: "다 했어요",
+  youOpened: "내가 연 페이지예요", handTo: (agent) => `${agent}에게 맡기기`,
+  nobodyUses: "지금은 아무도 안 써요", goesOn: (agent) => `대화에서 시키면 ${does(agent)} 이어서 써요`, useIt: "직접 쓰기", closePage: "페이지 닫기",
+  closeWindow: "창 닫기", backToPage: "페이지가 연 창이에요. 닫으면 원래 페이지로 돌아가요",
+  terminalClosed: "이 페이지를 연 터미널은 닫혔어요",
+  noPage: "아직 열린 페이지가 없어요", opensOn: (pc) => `위에 주소를 적으면 ${pc}의 브라우저에서 열려요.`, showsToo: (agent) => `${does(agent)} 여는 페이지도 여기에 보여요.`,
+  pageClosed: "닫힌 페이지예요.", onlyWatches: "이 기기는 보기만 할 수 있어서 페이지를 보여 주지 않아요.",
+  keysGoThere: (key) => `페이지. 누르는 키는 페이지로 가고, ${key}은 주소로 가요`,
+  lost: "연결이 끊겼어요. 다시 잇는 중…",
+  failed: {
+    browser: "그 PC에서 브라우저를 시작하지 못했어요. Chrome, Edge, Brave 중 하나가 설치되어 있는지 확인해 주세요.", full: "그 PC에서 열 수 있는 페이지를 다 썼어요. 먼저 다른 페이지를 닫아 주세요.", address: "웹 페이지의 주소가 아니에요. 예: example.com",
+    gone: "페이지가 닫혔어요.", stuck: "페이지가 대답하지 않아서 지금은 더 보내지 않아요.", failed: "하지 못했어요. 다시 해 보세요.",
+  },
+}
+;
+
+export const t = { ...all, ...ko };

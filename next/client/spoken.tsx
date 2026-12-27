@@ -4,6 +4,8 @@ import { language } from "./words.ts";
 
 const WORDS = {
   en: { asks: (who: string, where: string) => `${who} needs an answer in ${where}.`, done: (who: string, where: string) => `${who} finished in ${where}.`, failed: (who: string, where: string) => `${who} stopped on an error in ${where}.` },
+  ja: { asks: (who: string, where: string) => `${who} needs an answer in ${where}.`, done: (who: string, where: string) => `${who} finished in ${where}.`, failed: (who: string, where: string) => `${who} stopped on an error in ${where}.` },
+  zh: { asks: (who: string, where: string) => `${who} needs an answer in ${where}.`, done: (who: string, where: string) => `${who} finished in ${where}.`, failed: (who: string, where: string) => `${who} stopped on an error in ${where}.` },
   ko: { asks: (who: string, where: string) => `${where}의 ${who}: 답을 기다려요.`, done: (who: string, where: string) => `${where}의 ${who}: 다 끝났어요.`, failed: (who: string, where: string) => `${where}의 ${who}: 오류로 멈췄어요.` },
 }[language];
 /** More than this is for reading, not for hearing by itself. */

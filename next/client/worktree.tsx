@@ -26,7 +26,23 @@ const ko: typeof en = {
   reading: "워크트리 읽는 중…", none: "이 저장소에 다른 워크트리가 없습니다.", detached: "분리된 HEAD", isOpen: "이미 열림", gone: "체크아웃 없음", notNow: "지금은 여기서 워크트리를 만들거나 열 수 없습니다.",
   whyNot: { no_commits: "이 저장소에는 아직 커밋이 없습니다. 첫 커밋을 만든 뒤 워크트리를 만드세요.", bad_branch: "Git에서 쓸 수 없는 브랜치 이름입니다. 공백 없이 문자, 숫자, -, /로 지으세요." },
 };
-export const treeWords = language === "ko" ? ko : en;
+const ja: typeof en = {
+  worktree: "ワークツリー", make: "新しいワークツリー", open: "ワークツリーを開く…", makeIn: (name) => `新しいワークツリー · ${name}`, openIn: (name) => `ワークツリーを開く · ${name}`,
+  about: "このリポジトリの Git ワークツリーを herdr のワークツリーフォルダーにチェックアウトし、隣のワークスペースとして開きます。",
+  branch: "ブランチ", branchHint: "新しいブランチ、またはチェックアウトする既存のブランチ", base: "開始点", baseHint: "ブランチ、タグ、コミット。空欄なら HEAD。既存のブランチには使いません。",
+  name: "名前", nameHint: "ワークスペースの名前。変更するまでブランチに従います。", create: "ワークツリーを作成", creating: "チェックアウトを作成中…", opening: "開いています…",
+  reading: "ワークツリーを読み込んでいます…", none: "このリポジトリにほかのワークツリーはありません。", detached: "分離した HEAD", isOpen: "開いています", gone: "チェックアウトなし", notNow: "今はここでワークツリーを作成または開けません。",
+  whyNot: { no_commits: "このリポジトリにはまだコミットがありません。最初のコミットを作成してからワークツリーを作ってください。", bad_branch: "Git で使えないブランチ名です。空白を使わず、文字、数字、-、/ で指定してください。" },
+};
+const zh: typeof en = {
+  worktree: "工作树", make: "新建工作树", open: "打开工作树…", makeIn: (name) => `新建工作树 · ${name}`, openIn: (name) => `打开工作树 · ${name}`,
+  about: "这是此仓库的 Git 工作树，签出到 herdr 的工作树文件夹，并作为相邻工作区打开。",
+  branch: "分支", branchHint: "要创建的新分支，或要签出的现有分支", base: "起点", baseHint: "分支、标签或提交。留空使用 HEAD。分支已存在时忽略。",
+  name: "名称", nameHint: "工作区标签。更改前会跟随分支。", create: "创建工作树", creating: "正在创建签出…", opening: "正在打开…",
+  reading: "正在读取工作树…", none: "此仓库没有其他工作树。", detached: "分离的 HEAD", isOpen: "已打开", gone: "没有签出", notNow: "现在无法在此创建或打开工作树。",
+  whyNot: { no_commits: "此仓库还没有提交。请先创建第一个提交，再创建工作树。", bad_branch: "Git 无法使用此分支名称。请使用不含空格的字母、数字、- 和 /。" },
+};
+export const treeWords = language === "ko" ? ko : language === "ja" ? ja : language === "zh" ? zh : en;
 
 /** What a new worktree is made of. `name` is null while it follows the branch. */
 export interface Tree { branch: string; base: string; name: string | null; /** Who is to work there, where somebody chose that. */ agent?: string | undefined }

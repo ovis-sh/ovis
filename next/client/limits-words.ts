@@ -23,6 +23,47 @@ const en = {
 };
 type Words = typeof en;
 
+
+const ja = {
+  usage: "サブスクリプション使用量", counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, spans: { session: "セッション", day: "日次", week: "週次", month: "月次", other: "Other limit" },
+  counts: { left: "残量", used: "使用量" }, readAgain: "更新", sortAccounts: "アカウントの並び順", sorts: { manual: "保存順", remaining: "残量が多い順", used: "使用量が多い順" }, readFrom: "使用量の取得元 PC",
+  allPcs: "すべての PC", noAccounts: "まだアカウントがありません。", resetsIn: (time: string) => `Resets in ${time}`, resetSince: "前回の読み取り後にリセット済み", modelLimits: "モデル別上限", noLimits: "上限の報告なし",
+  extraUse: "使用クレジット", credits: "クレジット", creditsLeft: (n: string) => `${n} credits`, available: "利用可能", unlimited: "無制限", spent: (sum: string) => `${sum} spent`,
+  readOn: (pc: string, when: string) => `Read on ${pc}, ${when}`, hubAccount: "Hub account", againIn: (time: string) => `Again in ${time}`, slowDownIn: (time: string) => `Asked too often; reading again in ${time}.`,
+  usageProblem: { signed_out: (name: string) => `Sign-in expired. Open ${name} to renew it.`, locked: () => "このサインイン情報を保存したキーチェーンをサーバーが開けません。", failed: (name: string) => `Could not read ${name}'s usage.`,
+    slow_down: () => "Asked too often; reading again soon.", down: (name: string) => `${name} is busy or down. Try again later.`, timeout: (name: string) => `${name} took too long to answer.`,
+    offline: (name: string) => `This PC could not connect to ${name}.`, unreadable: (name: string) => `${name} sent an answer Ovis cannot read.`,
+    resting: () => "Resting: its limit is used up", hub_signed_out: () => "Sign in again in the hub.", hub_refused: () => "The hub refused the key.", hub_down: () => "Could not reach the hub.", hub: () => "ハブがこのアカウントを読み取れませんでした。" },
+  parts: {} as Readonly<Record<string, string>>, spare: "制限リセット", spareLeft: (n: number) => `${n} left`, endsIn: (time: string) => `Expires in ${time}`, signInOver: "サインインの有効期限が切れました。", signInAgain: "もう一度サインイン",
+  signInAgainTo: (name: string) => `Sign in again to ${name}`, signInTo: (name: string) => `Sign in to ${name}`, signInStarts: "この PC でログインを開始しています…",
+  signInPage: (name: string) => `Waiting for ${name} to show its sign-in page…`, openAndSignIn: "ログインページを開いてログインします。", openSignInPage: "ログインページを開く", enterCode: "Enter this one-time code there:",
+  copyCode: "コードをコピー", waitsForPage: "ページでの承認を待っています…", pasteCode: "ページに表示されたコードを貼り付けてください", sendCode: "コードを送信", codeFailed: "コードを送信できませんでした",
+  codeAgain: "ログインがコードを再度求めました。もう一度貼り付けてください。", signInEnds: "ログインを完了しています…", signedIn: (account: string | null) => account ? `Signed in as ${account}.` : "ログインしました。",
+  notSignedIn: "ログインせずに終了しました。もう一度試すか、ターミナルからログインしてください。", signInFailed: "アカウントのログインを開始できませんでした",
+  signInLost: "ログインの進行を追えません。「ターミナルを開く」を選んでそこで試してください。", signInSlow: "ログインに時間がかかっています。「ターミナルを開く」を選んでそこで試してください。",
+  onlyInTerminal: "このバージョンはターミナルでのみログインします。ターミナルを開いて完了してください。", inTerminal: "ターミナルを開く", finish: "完了",
+};
+
+const zh = {
+  usage: "订阅用量", counted: (percent: string, count: "left" | "used") => count === "left" ? `${percent} left` : percent, spans: { session: "会话", day: "每日", week: "每周", month: "每月", other: "Other limit" },
+  counts: { left: "剩余", used: "已用" }, readAgain: "刷新", sortAccounts: "账号排序", sorts: { manual: "默认顺序", remaining: "剩余最多", used: "用量最高" }, readFrom: "用量来源 PC",
+  allPcs: "所有 PC", noAccounts: "尚无账号。", resetsIn: (time: string) => `Resets in ${time}`, resetSince: "上次读取后已重置", modelLimits: "模型限额", noLimits: "未报告限额",
+  extraUse: "额外用量", credits: "额度", creditsLeft: (n: string) => `${n} credits`, available: "可用", unlimited: "无限制", spent: (sum: string) => `${sum} spent`,
+  readOn: (pc: string, when: string) => `Read on ${pc}, ${when}`, hubAccount: "Hub account", againIn: (time: string) => `Again in ${time}`, slowDownIn: (time: string) => `Asked too often; reading again in ${time}.`,
+  usageProblem: { signed_out: (name: string) => `Sign-in expired. Open ${name} to renew it.`, locked: () => "服务器无法打开保存此登录信息的钥匙串。", failed: (name: string) => `Could not read ${name}'s usage.`,
+    slow_down: () => "Asked too often; reading again soon.", down: (name: string) => `${name} is busy or down. Try again later.`, timeout: (name: string) => `${name} took too long to answer.`,
+    offline: (name: string) => `This PC could not connect to ${name}.`, unreadable: (name: string) => `${name} sent an answer Ovis cannot read.`,
+    resting: () => "Resting: its limit is used up", hub_signed_out: () => "Sign in again in the hub.", hub_refused: () => "The hub refused the key.", hub_down: () => "Could not reach the hub.", hub: () => "中心无法读取此账户。" },
+  parts: {} as Readonly<Record<string, string>>, spare: "限额重置", spareLeft: (n: number) => `${n} left`, endsIn: (time: string) => `Expires in ${time}`, signInOver: "登录已过期。", signInAgain: "重新登录",
+  signInAgainTo: (name: string) => `Sign in again to ${name}`, signInTo: (name: string) => `Sign in to ${name}`, signInStarts: "正在这台电脑上开始登录…",
+  signInPage: (name: string) => `Waiting for ${name} to show its sign-in page…`, openAndSignIn: "打开登录页面并登录。", openSignInPage: "打开登录页面", enterCode: "Enter this one-time code there:",
+  copyCode: "复制代码", waitsForPage: "正在等待页面批准…", pasteCode: "粘贴页面显示的代码", sendCode: "发送代码", codeFailed: "无法发送代码",
+  codeAgain: "登录再次要求输入代码。请再粘贴一次。", signInEnds: "正在完成登录…", signedIn: (account: string | null) => account ? `Signed in as ${account}.` : "已登录。",
+  notSignedIn: "登录结束但未登录成功。请重试，或在终端中登录。", signInFailed: "无法开始账号登录",
+  signInLost: "无法跟进登录。请选择“打开终端”，在终端中重试。", signInSlow: "登录耗时过长。请选择“打开终端”，在终端中重试。",
+  onlyInTerminal: "此版本只能在终端中登录。请打开终端完成登录。", inTerminal: "打开终端", finish: "完成",
+};
+
 const ko: Words = {
   usage: "구독 사용량", counted: (percent, count) => count === "left" ? `${percent} 남음` : percent, spans: { session: "세션", day: "일간", week: "주간", month: "월간", other: "다른 한도" },
   counts: { left: "남은 양", used: "사용량" }, readAgain: "새로 고침", sortAccounts: "계정 정렬", sorts: { manual: "기본 순서", remaining: "여유 순", used: "사용량 순" }, readFrom: "사용량 출처 PC", allPcs: "모든 PC", noAccounts: "아직 계정이 없어요.",
@@ -41,7 +82,7 @@ const ko: Words = {
 };
 
 /** Every word this part says: its own, and those all of Ovis has. */
-export const t = { ...all, ...language === "ko" ? ko : en };
+export const t = { ...all, ...language === "ko" ? ko : language === "ja" ? ja : language === "zh" ? zh : en };
 
 const STALE_AGE_MS = 10 * 60_000;
 

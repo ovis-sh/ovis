@@ -17,6 +17,22 @@ const en = {
   why: "See why", check: "Check again", checking: "Checking…",
   unrestored: "herdr could not restore this terminal", folderGone: (folder: string) => `Its folder is not there: ${folder}. Close this terminal, or bring the folder back and restart herdr, which ends everything that runs in it.`,
 };
+const ja = {
+  runtime: { herdr: "herdr is not running. Start it on the PC.", "herdr-core": "herdr-core is not running. Open the Herdr app on the PC." },
+  pc: "No answer. Is the PC awake and Ovis on?", network: "This device seems to have no network.", relay: "Relay not reached. Check your network.", places: "ウィンドウを開きすぎています.", other: "It cannot be opened from here just now.",
+  refused: "相手の PC がこの PC のアクセスを取り消しました。新しいペアリングリンクで追加し直してください。", shut: "This device is not let in there.",
+  silent: (what: string) => `${what} does not answer. Trying again.`, cut: "切断済み", notUpdated: "Ovis there could not be updated.", lastSeen: (when: string) => `Last seen ${when}`,
+  why: "See why", check: "もう一度確認", checking: "確認中…",
+  unrestored: "herdr could not restore this terminal", folderGone: (folder: string) => `Its folder is not there: ${folder}. Close this terminal, or bring the folder back and restart herdr, which ends everything that runs in it.`,
+}
+const zh = {
+  runtime: { herdr: "herdr is not running. Start it on the PC.", "herdr-core": "herdr-core is not running. Open the Herdr app on the PC." },
+  pc: "No answer. Is the PC awake and Ovis on?", network: "This device seems to have no network.", relay: "Relay not reached. Check your network.", places: "打开的窗口过多.", other: "It cannot be opened from here just now.",
+  refused: "对方电脑已撤销此电脑的访问权限。请使用新的配对链接重新添加。", shut: "This device is not let in there.",
+  silent: (what: string) => `${what} does not answer. Trying again.`, cut: "已断开", notUpdated: "Ovis there could not be updated.", lastSeen: (when: string) => `Last seen ${when}`,
+  why: "See why", check: "再次检查", checking: "正在检查…",
+  unrestored: "herdr could not restore this terminal", folderGone: (folder: string) => `Its folder is not there: ${folder}. Close this terminal, or bring the folder back and restart herdr, which ends everything that runs in it.`,
+}
 const ko: typeof en = {
   runtime: { herdr: "herdr가 꺼져 있어요. PC에서 herdr를 시작하세요.", "herdr-core": "herdr-core가 꺼져 있어요. PC에서 Herdr 앱을 여세요." },
   pc: "대답이 없어요. PC가 깨어 있고 Ovis가 켜져 있나요?", network: "이 기기에 네트워크가 없는 것 같아요.", relay: "릴레이에 닿지 못했어요. 네트워크를 확인하세요.", places: "창을 너무 많이 열었어요.", other: "지금은 여기서 열 수 없어요.",
@@ -25,7 +41,7 @@ const ko: typeof en = {
   why: "까닭 보기", check: "다시 확인", checking: "확인 중…",
   unrestored: "herdr가 이 터미널을 되살리지 못했어요", folderGone: (folder) => `쓰던 폴더가 없어요: ${folder}. 이 터미널을 닫거나, 폴더를 되돌리고 herdr를 다시 시작하세요. 다시 시작하면 herdr에서 돌던 것이 모두 끝나요.`,
 };
-export const words = { en, ko }[language];
+export const words = { en, ko, ja, zh }[language];
 
 /** Why what is shown of `pc` may be old, or nothing of it is, and what to do; empty while it tells all. */
 export function troubleOf(pc: PcView): string {
