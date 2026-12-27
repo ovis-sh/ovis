@@ -6,6 +6,8 @@ interface Told { readonly value: unknown; readonly failed: boolean }
 const NONE: Told = { value: null, failed: false };
 /** By address, for as long as something on the page shows it. */
 const held = new Map<string, { told: Told; turn: number; readonly readers: Set<() => void> }>();
+/** How many changes went out, by address. */
+const changes = new Map<string, number>();
 
 function settle(url: string, how: (before: Told) => Told): void {
   const one = held.get(url);
@@ -21,8 +23,8 @@ async function read(url: string): Promise<void> {
   if (held.get(url) === one && one.turn === mine) settle(url, (before) => value === null ? { ...before, failed: true } : { value, failed: false });
 }
 
-/** What a PC says at `url`, the same wherever it is shown: the search of the settings shows a card beside its page. `failed`: it was not read the last time. `put`: what the PC answered to a change. `reached`: without it nobody asks, and what was told stays. */
-export function useTold<T>(url: string | null, reached = true): { readonly told: T | null; readonly failed: boolean; readonly read: () => Promise<void>; readonly put: (value: T) => void } {
+/** What a PC says at `url`, the same wherever it is shown: the search of the settings shows a card beside its page. `failed`: it was not read the last time. `change`: begins one, and gives what tells the PC's answer to it; the answer of an earlier one, that comes later, is not told. `reached`: without it nobody asks, and what was told stays. */
+export function useTold<T>(url: string | null, reached = true): { readonly told: T | null; readonly failed: boolean; readonly read: () => Promise<void>; readonly change: () => (value: T) => void } {
   const subscribe = useCallback((changed: () => void) => {
     if (url === null) return () => {};
     const one = held.get(url) ?? { told: NONE, turn: 0, readers: new Set() };
@@ -31,5 +33,10 @@ export function useTold<T>(url: string | null, reached = true): { readonly told:
   }, [url]);
   const { value, failed } = useSyncExternalStore(subscribe, () => url === null ? NONE : held.get(url)?.told ?? NONE), again = useCallback(async () => { if (url !== null) await read(url); }, [url]);
   useEffect(() => { if (reached) void again(); }, [again, reached]);
-  return { told: value as T | null, failed, read: again, put: useCallback((now: T) => { if (url !== null) settle(url, () => ({ value: now, failed: false })); }, [url]) };
+  return { told: value as T | null, failed, read: again, change: useCallback(() => {
+    if (url === null) return () => {};
+    const mine = (changes.get(url) ?? 0) + 1;
+    changes.set(url, mine);
+    return (now: T) => { if (changes.get(url) === mine) settle(url, () => ({ value: now, failed: false })); };
+  }, [url]) };
 }

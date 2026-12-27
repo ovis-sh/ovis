@@ -43,10 +43,10 @@ const saysOf = (error: unknown): string => error instanceof Refused ? error.mess
 type Doing = { at: "add" } | { at: "sign"; agent: string; whose: Whose } | { at: "remove"; one: UsageAccount } | { at: "hub" } | { at: "unhub"; url: string };
 /** The subscriptions of this PC: one more, one again, one off the list, and the hub that lends it others. `lists`: the limits of the plans are shown; else nobody asks the vendors for them. */
 export function Accounts({ own: { address, connection }, watchOnly, lists }: { own: PcView; watchOnly: boolean; lists: boolean }) {
-  const off = connection !== "live", { told: report, failed: unlisted, read } = useTold<UsageReport>(lists ? `${address}/api/usage` : null, !off), { told: hub, failed: unread, read: readHub, put: setHub } = useTold<Hub>(`${address}/api/cliproxy`, !off);
+  const off = connection !== "live", { told: report, failed: unlisted, read } = useTold<UsageReport>(lists ? `${address}/api/usage` : null, !off), { told: hub, failed: unread, read: readHub, change: changeHub } = useTold<Hub>(`${address}/api/cliproxy`, !off);
   const [doing, setDoing] = useState<Doing | null>(null), [busy, setBusy] = useState(false), [failed, setFailed] = useState<string | null>(null);
   /** A key went out, and no answer came. The PC is not asked for it: what is told there is for the search and the page alone. */
-  const { told, put: setUnsure } = useTold<boolean>(`${address}/api/cliproxy#unsure`, false), unsure = told === true;
+  const { told, change } = useTold<boolean>(`${address}/api/cliproxy#unsure`, false), unsure = told === true, setUnsure = (is: boolean): void => change()(is);
   const run = async (does?: () => Promise<unknown>): Promise<void> => {
     setBusy(true); setFailed(null);
     try { await does?.(); } catch (error) { setFailed(saysOf(error)); }
@@ -80,8 +80,8 @@ export function Accounts({ own: { address, connection }, watchOnly, lists }: { o
     {doing?.at === "add" && <Add begin={(agent, name) => setDoing({ at: "sign", agent, whose: { name } })} close={close} />}
     {doing?.at === "sign" && <SignIn agent={doing.agent} whose={doing.whose} done={() => void read()} close={close} />}
     {doing?.at === "remove" && <Sure title={cw.removeTitle(nameOf(doing.one))} text={cw.removeBody} yes={cw.remove} busy={busy} act={() => void list(doing.one, "DELETE")} onClose={close} />}
-    {doing?.at === "hub" && hub && <Connect address={address} hub={hub} unsure={unsure} setUnsure={setUnsure} keep={(now) => { if (now) setHub(now); else void readHub(); void read(); }} close={close} />}
-    {doing?.at === "unhub" && <Sure title={cw.hubRemoveTitle} text={cw.hubRemoveBody(doing.url)} yes={cw.remove} busy={busy} act={() => void run(async () => { setHub((await ask<Hub>(`${address}/api/cliproxy`, "DELETE", { url: doing.url }))!); setUnsure(false); })} onClose={close} />}
+    {doing?.at === "hub" && hub && <Connect address={address} hub={hub} unsure={unsure} setUnsure={setUnsure} change={changeHub} readHub={readHub} read={read} close={close} />}
+    {doing?.at === "unhub" && <Sure title={cw.hubRemoveTitle} text={cw.hubRemoveBody(doing.url)} yes={cw.remove} busy={busy} act={() => void run(async () => { const tell = changeHub(); tell((await ask<Hub>(`${address}/api/cliproxy`, "DELETE", { url: doing.url }))!); setUnsure(false); })} onClose={close} />}
   </>;
 }
 
@@ -97,22 +97,23 @@ function Add({ begin, close }: { begin: (agent: string, name: string) => void; c
   </Window>;
 }
 
-/** Where the hub is and its key, which goes from its field to the PC and is kept nowhere here. `keep`: what the PC says of it now; without it the PC is to be asked. */
-function Connect({ address, hub, unsure, setUnsure, keep, close }: { address: string; hub: Hub; unsure: boolean; setUnsure: (unsure: boolean) => void; keep: (hub?: Hub) => void; close: () => void }) {
+/** Where the hub is and its key, which goes from its field to the PC and is kept nowhere here. `change` and `readHub`: as useTold's; `read`: that of the accounts. */
+function Connect({ address, hub, unsure, setUnsure, change, readHub, read, close }: { address: string; hub: Hub; unsure: boolean; setUnsure: (unsure: boolean) => void; change: () => (hub: Hub) => void; readHub: () => Promise<void>; read: () => Promise<void>; close: () => void }) {
   const [busy, setBusy] = useState(false), [failed, setFailed] = useState<string | null>(null);
   const connect = async (url: string, field: HTMLInputElement): Promise<void> => {
     const key = field.value.trim();
     field.value = "";
     setBusy(true); setFailed(null);
+    const tell = change();
     try {
       const now = (await ask<Hub>(`${address}/api/cliproxy`, "PUT", { url, ...key && { management_key: key } }))!;
-      setUnsure(false); keep(now);
+      setUnsure(false); tell(now); void read();
       if (now.ok) return close();
       setFailed(now.problem ?? cw.check);
     } catch (error) {
       // that the hub answers is no proof: the key from before may open it as well
       if (key && !(error instanceof Refused)) setUnsure(true); else setFailed(saysOf(error));
-      keep();
+      void readHub(); void read();
     }
     setBusy(false);
   };
