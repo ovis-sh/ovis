@@ -5,8 +5,8 @@ import { ACCOUNT_SESSION_EVENT, indexedAccountStore, watchAccountWrites } from "
 import { type AccountListing, signedInAccount } from "./lib/account/accountListing.ts";
 import { browserCandidates, browserPcOpen } from "./lib/account/browserPcOpen.ts";
 import { indexedDeviceStore, SAVED_PCS_CHANGED_EVENT, watchSavedDeviceWrites } from "./lib/relay/device.ts";
-import { LISTED } from "../../apps/web/src/lib/nextKept.ts";
-import { stillReady } from "../../apps/web/src/lib/nextShell.ts";
+import { LISTED } from "./lib/nextKept.ts";
+import { stillReady } from "./lib/nextShell.ts";
 import { nativeDirectSocket, nativeDirectTailnet } from "./lib/relay/directSocket.ts";
 import type { OpenOtherPc, OtherPcCandidate, OtherPcTransport } from "./lib/relay/otherPc.ts";
 import { PC_RECHECK_MS } from "./lib/relay/pcHub.ts";
@@ -232,6 +232,9 @@ export class PhonePc {
   }
 }
 
+/** Of what the account says only what the next start opens its PCs with: whom to sign in again comes with that sign-in's tokens, which have no place beside the page's settings. */
+const toKeep = ({ account, pcs, browserSignInId = null }: AccountListing): AccountListing => ({ account, pcs, browserSignInId });
+
 /** Where this device keeps its pairings and its sign-in, and whom it asks for the account's PCs. */
 const RECORDS = { devices: indexedDeviceStore, accounts: indexedAccountStore, account: signedInAccount };
 
@@ -287,7 +290,7 @@ export class PhonePcs {
     try {
       const listing = await this.#account.list("directory", "remote");
       // there is none for a sign-in that is over: another one may have its own by now
-      if (listing || this.#signIn === null) remember(LISTED, listing);
+      if (listing || this.#signIn === null) remember(LISTED, listing && toKeep(listing));
       // just after a sign-in the account does not know this device yet: it is asked again as soon as somebody looks
       if (listing && !listing.browserSignInId) this.#read = -Infinity;
     } catch (error) {
