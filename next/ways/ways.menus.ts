@@ -899,6 +899,15 @@ export const MENU_WAYS: Ways = {
     await menuOf(page, tab("retry"));
     await entry(page, "Close tab").click();
     await see(asks(page).getByText(`Close ${name}?`));
+    await asks(page).getByRole("button", { name: "Cancel" }).click();
+    await gone(asks(page));
+    // of two agents the row has the name of the one that is open
+    pc.put({ kind: "tab", id: "retry-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "export" }, second: { pane: "pay" } }, alone: null }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["export", "pay"], tabs: ["retry-tab"] });
+    await open("/next/pane/pay/chat");
+    await see(tab("retry").getByText("결제 중복 막기"));
+    await menuOf(page, tab("retry"));
+    await entry(page, "Close tab").click();
+    await see(asks(page).getByText("Close 결제 중복 막기?"));
   } },
 
   "the last pane of a workspace is asked about by the word that was pressed, and what ends something is red with its sign": { ...PC, async walk({ page, pc, open }) {
@@ -908,7 +917,8 @@ export const MENU_WAYS: Ways = {
     for (const [kind, id, what, name] of [["pane", "pay", "pane", "결제 중복 막기"], ["tab", "pay-tab", "tab", "Payments"]] as const) {
       await menuOf(page, row(page, kind, id));
       const ends = entry(page, `Close ${what}`), ink = (one: Locator): Promise<string> => one.first().evaluate((one) => getComputedStyle(one).color);
-      equal(await ink(ends.locator("svg")), await ink(ends.locator("span")));
+      const red = await page.evaluate<string>("(() => { const one = document.body.appendChild(document.createElement('i')); one.style.color = 'var(--blocked)'; const { color } = getComputedStyle(one); one.remove(); return color; })()");
+      deepEqual([await ink(ends.locator("svg")), await ink(ends.locator("span"))], [red, red]);
       await ends.click();
       await see(asks(page).getByText(`Close ${name}?`));
       await see(asks(page).getByRole("button", { name: `Close ${what}`, exact: true }));
@@ -923,6 +933,7 @@ export const MENU_WAYS: Ways = {
     await come(page);
     await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
     await has(menu(page));
+    await see(entry(page, "Changed files 3"));
     const rows = (await menu(page).getByRole("menuitem").locator("span:first-of-type").allInnerTexts()).filter((name) => name && !/^(?:Back to the earlier|Open in the old)/.test(name));
     deepEqual(rows, ["Open the next one that waits", "Search conversation", "Changed files 3", "Pull requests", "Copy link", "To my message above", "Web page", "New tab with agent…"]);
     await page.keyboard.press("Escape");

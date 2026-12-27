@@ -1,6 +1,6 @@
 ### Changed
 - **More** in the new screens begins with the next agent that waits again and has its other entries in
-  the order of the earlier screens, with the new ones after them. **Close workspace** is no longer in it:
+  the order of the earlier screens, with the new ones after them. On a phone it has **Search** again. **Close workspace** is no longer in it:
   it is in the menu of the workspace in the list. In the order of the agents **Waiting first** stands
   first again, and in the menu of a tab the two splits stand behind its name and its pin.
 

@@ -894,6 +894,7 @@ export const THUMB_WAYS: Ways = {
     pc.another("pay", [{ id: "e1", at: Date.now(), type: "text", text: "See [the docs](https://docs.test/guide) for it." }]);
     await page.addInitScript(() => {
       Object.defineProperty(navigator, "standalone", { value: true });
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: (text: string) => { (globalThis as { copied?: string }).copied = text; return Promise.resolve(); } } });
       Object.defineProperty(navigator, "share", { value: (what: ShareData) => { (globalThis as { shared?: unknown }).shared = what.url; return Promise.reject(new DOMException("closed", "AbortError")); } });
     });
     await open("/next/pane/pay/chat");
@@ -916,6 +917,10 @@ export const THUMB_WAYS: Ways = {
     await Bun.sleep(600);
     equal(await sheet.isVisible(), false);
     equal(await link.evaluate((one) => one.style.webkitUserSelect), "");
+    await until(async () => { await fingers(page, [{ 1: at }, { 1: at }], 300); return await sheet.isVisible(); });
+    await tap(sheet.getByRole("button", { name: "Copy link" }));
+    await until(() => page.evaluate("globalThis.copied === 'https://docs.test/guide'"));
+    await gone(sheet);
     await until(async () => { await fingers(page, [{ 1: at }, { 1: at }], 300); return await sheet.isVisible(); });
     await page.context().route("https://docs.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<h1>Guide</h1>" }));
     const [opened] = await Promise.all([page.waitForEvent("popup"), tap(sheet.getByRole("button", { name: "Open link" }))]);

@@ -13794,7 +13794,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(sheet);
     await see(sheet.getByText("Changed files 3", { exact: true }));
     const rows = (await sheet.locator("button > span:first-of-type, a > span:first-of-type").allInnerTexts()).filter((name) => !/^(?:Back to the earlier|Open in the old)/.test(name));
-    deepEqual(rows, ["Open the next one that waits", "Search conversation", "Files", "Pull requests", "Copy link", "Alerts on this device", "Changed files 3", "To my message above", "Web page", "New tab with agent…"]);
+    deepEqual(rows, ["Open the next one that waits", "Search", "Search conversation", "Files", "Pull requests", "Copy link", "Alerts on this device", "Changed files 3", "To my message above", "Web page", "New tab with agent…"]);
     equal(await sheet.getByText("New tab here", { exact: true }).count(), 0);
     // tapping Changed files opens the changes screen, whose Back button returns to the pane
     await tap(sheet.getByRole("button", { name: "Changed files 3", exact: true }));
@@ -13806,6 +13806,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(sheet);
     await tap(sheet.getByRole("button", { name: "New tab with agent…", exact: true }));
     await see(page.getByRole("heading", { name: "New tab · checkout-api" }));
+    await page.goBack();
+    await see(page.getByRole("button", { name: "More", exact: true }));
+    // the search is that of the list, which is opened for it
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    await see(sheet);
+    await tap(sheet.getByRole("button", { name: "Search", exact: true }));
+    await gone(sheet);
+    await until(() => page.evaluate("document.activeElement?.matches('input[type=search]')"));
+    equal(new URL(page.url()).pathname, "/next/");
     await page.goBack();
     await see(page.getByRole("button", { name: "More", exact: true }));
     // nothing uncommitted: Changed files stays on a phone too, without a count

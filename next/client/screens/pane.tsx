@@ -181,8 +181,8 @@ export function PaneScreen(props: ScreenProps) {
   const more = pc && pane && <More label={t.more} head={collie ? undefined : pane.folder} trigger={<><Ellipsis size={18} />{count > 0 && <b className="absolute top-0.5 right-0.5 min-w-4 rounded-full bg-blocked px-1 text-center text-xs/4 font-semibold text-bg">{count}</b>}</>}
     choices={[
       ...elsewhere[0] ? [{ icon: CircleHelp, label: t.nextWaiting, hint: String(elsewhere.length), keys: written("waiting"), href: elsewhere[0] }] : [],
-      // the list's search field is gone while folded
-      ...!narrow && folded ? [{ icon: Search, label: t.search, keys: written("search"), act: () => press("search") }] : [],
+      // the list's search field is out of sight
+      ...narrow || folded ? [{ icon: Search, label: t.search, keys: written("search"), act: () => press("search") }] : [],
       ...offered.filter(({ id }) => id === "find"),
       ...narrow && files ? [files] : [],
       ...narrow ? [] : changesOf,

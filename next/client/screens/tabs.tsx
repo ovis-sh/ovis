@@ -116,8 +116,10 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
     // what somebody pinned is closed by no stray press
     const pinned = whole && isPinned(pc, tab) && t.closesPinned(pane !== undefined);
     const beside = whole ? tabs[at + 1] ?? tabs[at - 1] : tab;
+    // the one whose name the tab has in the row
+    const ids = panesIn(tab.shape), front = paneOf(pc, shown && ids.includes(shown.id) ? shown.id : lastOf(pc.address, ids)!);
     return {
-      tab, last, told: asks !== null, ending, title: t.closeWhat(pane === undefined ? nameOfTab(pc, tab, tabsOf(pc, workspace).indexOf(tab)) : paneOf(pc, pane)?.title ?? "", pane === undefined ? "tab" : "pane"), text: [pinned, last && t.closesWorkspace(workspace.name), asks, unsent(ending)].filter(Boolean).join(" ") || null,
+      tab, last, told: asks !== null, ending, title: t.closeWhat(pane === undefined ? nameOfTab(pc, tab, tabsOf(pc, workspace).indexOf(tab), front?.agent ? front : undefined) : paneOf(pc, pane)?.title ?? "", pane === undefined ? "tab" : "pane"), text: [pinned, last && t.closesWorkspace(workspace.name), asks, unsent(ending)].filter(Boolean).join(" ") || null,
       next: beside && lastOf(pc.address, panesIn(beside.shape).filter((id) => !ending.includes(id) && !isGoing(id))), // one beside it that is on its way out may stay after all, if the PC sees that something goes on there
       what: (pane === undefined || panesIn(tab.shape).length === 1 ? { do: "close_tab", tab: id } : { do: "close", pane }) satisfies Change,
     };
