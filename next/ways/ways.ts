@@ -8463,7 +8463,7 @@ export const WAYS: Ways = {
   "an address of before these screens stood at the root of a PC leads to the same place, and so does Back": { async walk({ page, open }) {
     for (const [from, to] of [
       ["/next", "/"], ["/next/", "/"], ["/index.html", "/"], ["/next/pane/count/terminal", "/pane/count/terminal"], ["/next/pc/hatch/pane/copy", "/pc/hatch/pane/copy"], ["/next/settings/chat", "/settings/chat"],
-      ["/?machine=local&ws=stock&pane=count&view=chat", "/pane/count"], ["/?machine=hatch&pane=copy", "/pc/hatch/pane/copy"], ["/?settings=environments", "/settings/devices"], ["/?new=workspace", "/new"],
+      ["/?machine=local&ws=stock&pane=count&view=chat", "/pane/count"], ["/?machine=hatch&pane=copy", "/pc/hatch/pane/copy"], ["/?settings=environments", "/settings/devices"], ["/?settings=environments&section=account", "/settings/account"], ["/?new=workspace", "/new"],
     ] as const) {
       await open(from);
       await until(() => { const { pathname, search } = new URL(page.url()); return pathname + search === to; }).catch(() => equal(page.url(), to, from));
@@ -8478,9 +8478,9 @@ export const WAYS: Ways = {
     await see(page.locator(".pane"));
     // what only the earlier page has is asked of the PC as that
     const asked = page.waitForRequest((request) => request.isNavigationRequest() && request.url().includes("today=1"));
-    await open("/?settings=environments&section=account").catch(() => {});
+    await open("/?settings=about&section=about").catch(() => {});
     const { searchParams } = new URL((await asked).url());
-    deepEqual(["settings", "section"].map((name) => searchParams.get(name)), ["environments", "account"]);
+    deepEqual(["settings", "section"].map((name) => searchParams.get(name)), ["about", "about"]);
     // and a code in such an address is left for that one, which takes it: nothing begins here meanwhile
     const asks: string[] = [], earlier = /[?&]today=1/;
     await page.goto("about:blank");
@@ -8489,7 +8489,7 @@ export const WAYS: Ways = {
     await page.route(earlier, (route) => route.fulfill({ status: 204 }));
     const leaves = page.waitForRequest((request) => earlier.test(request.url()));
     // which the driver would wait for
-    open("/?settings=environments&section=account&pair=123456").catch(() => {});
+    open("/?settings=about&section=about&pair=123456").catch(() => {});
     equal(new URL((await leaves).url()).searchParams.get("pair"), "123456");
     // the first that these screens do is to take the code off the address
     await until(() => page.evaluate<boolean>("document.readyState === 'complete'"));

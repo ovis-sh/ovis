@@ -29,12 +29,14 @@ export function arrival(search: string, { listed, drafted, inApp }: Known): stri
     if (create !== "workspace" || settings || pane || ws || file || ["cwd", "name", "agent"].some((field) => want.has(field)) || drafted(named)) return null;
     return `${pc}/new`;
   }
-  const page = settings === "environments" ? "devices" : settings === "integrations" ? "agents" : settings;
+  // the account has a page of its own
+  const ofAccount = settings === "environments" && want.get("section") === "account";
+  const page = ofAccount ? "account" : settings === "environments" ? "devices" : settings === "integrations" ? "agents" : settings;
   if (page) {
     if (page === "alerts" && inApp) return null;
-    // Updates are at the top of About. Other sections, including account sign-in, have their own landing in the earlier ones.
-    if (want.get("section") && !(page === "about" && want.get("section") === "updates")) return null;
-    if (page !== "menu" && !PAGES.includes(page)) return null;
+    // Updates are at the top of About. Other sections have their own landing in the earlier ones.
+    if (want.get("section") && !ofAccount && !(page === "about" && want.get("section") === "updates")) return null;
+    if (page !== "menu" && !ofAccount && !PAGES.includes(page)) return null;
     if (!pane && !ws && !file) return page === "menu" ? "/settings" : `/settings/${page}`;
   }
   if (!pane && file) return null;
