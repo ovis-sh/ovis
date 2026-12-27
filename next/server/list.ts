@@ -145,15 +145,14 @@ export class List {
   async #read(): Promise<void> {
     try {
       const { version, workspaces, tabs, panes: found, marks, logout, lost } = await this.runtime.read();
-      const places = this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces);
-      const chats = await this.chats.marks(found.map(({ id }) => id));
+      // The conversations that the last reading found: to look for them first would hold up the list, and a page that was just opened waits for it to name the agent
       const named = this.#names.of(found, tabs), bare = new Map<string, string>(), turns = new Map(marks);
       for (const { id, status } of named) {
         const selection = this.chats.selection(id), terminal = this.#names.bare.get(id);
         if (selection) turns.set(id, `${marks.get(id) ?? status} ${selection}`);
         if (!this.runtime.elsewhere && terminal !== undefined) bare.set(id, `${terminal} ${selection}`);
       }
-      const [placed, rested] = await Promise.all([places, this.#ask(this.#called.of(named, bare, turns), marks).then((panes) => this.rests.of(panes, turns))]), first = this.#pc.version === null;
+      const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.#ask(this.#called.of(named, bare, turns), marks).then((panes) => this.rests.of(panes, turns)), this.chats.marks(found.map(({ id }) => id))]), first = this.#pc.version === null;
       this.#pc = { ...this.#pc, version, problem: null, off: undefined, workspaces: workspaces.map(({ id }) => id), logout, lost, ...this.told() };
       const here = new Set(found.map(({ id }) => id));
       // herdr tells of a closed tab, not of its panes: the host may still name one that ended with it
