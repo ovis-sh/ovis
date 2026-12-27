@@ -5,9 +5,9 @@
 // browser_control_paused, reads too, and so does a new connection, and a page it was still waiting for does not come;
 // once the page is handed back the connection closes, and the agent connects anew and drives again. A wrong key is
 // refused, no cookie is read, no other page opens and the view keeps its size; a window that the page opens to sign in
-// (sign-in-sites.ts) comes to it as a popup; it answers what a form asks (form-site.ts), and one that is open as the person
-// takes the page over is theirs to answer; a PDF of the page prints; closing the browser in Playwright leaves the control,
-// and ending the control closes the connection.
+// (sign-in-sites.ts) comes to it as a popup; it answers what a form asks (form-site.ts), and what a window of that asks as it
+// begins, and one that is open as the person takes the page over is theirs to answer; a PDF of the page prints; closing the
+// browser in Playwright leaves the control, and ending the control closes the connection.
 //
 //   bun scripts/check.ts run --build bun scripts/browser-cdp-live.ts
 //
@@ -272,7 +272,21 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     await pressed;
     ({ agent, site } = await connect());
     assert.equal(await site.locator("#says").innerText(), "Paid");
-    await site.goto(SITE, { waitUntil: "load" });
+  });
+
+  await check("it hears what a window asks before anything else, whether a link or a script opened that", async () => {
+    assert.ok(site !== null);
+    const its = site;
+    for (const opens of [() => its.click("#terms"), () => its.click("#terms", { modifiers: ["ControlOrMeta"] }), () => its.evaluate(() => { void open("/terms"); })]) {
+      const came = its.context().waitForEvent("page"), asked = its.context().waitForEvent("dialog"), opened = failure(opens()), dialog = await asked;
+      assert.equal(`${dialog.type()} ${dialog.message()}`, "confirm 약관에 동의할까요?");
+      await dialog.accept();
+      const terms = await came;
+      await terms.getByText("Agreed", { exact: true }).waitFor();
+      await terms.close();
+      assert.equal(await opened, "ok");
+    }
+    await its.goto(SITE, { waitUntil: "load" });
   });
 
   await check("it prints the page to a PDF, through the stream its own printToPDF was given", async () => {

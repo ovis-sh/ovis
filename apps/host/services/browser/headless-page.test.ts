@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { ControlFrame } from "../../../../packages/protocol/browser-control.ts";
 import { withEnv, withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { AgentCdp } from "./agent-cdp.ts";
-import { AgentBrowser, wheeled, type PageWindow } from "./headless-page.ts";
+import { AgentBrowser, wheeled, type CdpReply, type PageWindow } from "./headless-page.ts";
 import { DialogOpen } from "./page-dialogs.ts";
 
 it("refuses at once a browser that cannot be started, rather than waiting on it, and tries again for the next page", () => withTempDir("ovis-headless-", async (dir) => {
@@ -46,7 +46,8 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * It writes each call on a session to `asked.log` too, as JSON: when, the session, the method and what it named.
  * As Chrome does: a page or a window of one comes with a session on it, and waits for the word to run. The script `window`
  * opens one, `window slow` one whose page takes long to come and that shows nothing before, and `window left` one that names
- * nobody as its opener, as a click with Ctrl does; `end` closes the one it runs in. Each has pictures and an address of its own.
+ * nobody as its opener, as a click with Ctrl does, and `window link` one that cannot reach it, as a link does. The page of `window late` never
+ * comes: Chrome does not even answer the word to run. `end` closes the one it runs in. Each has pictures and an address of its own.
  * `window Target.attachToTarget` opens one that closes with the answer to that call, both in one go.
  * As Chrome does, `dialog confirm Really?` is not answered before that dialog is closed, nor is anything else that was asked
  * meanwhile of its page or of a window of that, but where it has been. Another address closes it. A page whose address says
@@ -56,7 +57,7 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * and which frame each finds that is none: they are asked in one named by its frame.
  * As Chrome does, too: a page whose address says `slow` stays on its way until it is stopped, and does not say meanwhile where
  * it is scrolled to. A wheel of 404 pixels and a size as wide get no answer, as some that is under way as another page
- * comes, nor does one that is sent to the address `404`, as by a server that says nothing. A picture
+ * comes, nor does one that is sent to the address `404`, as by a server that says nothing, nor the text `404` in a prompt. A picture
  * of a page whose address says `long` is taken until the next script, ends with the page in the size it began in, and is
  * never answered where another page comes first.
  * OVIS_FAKE_BROWSER: `no-sandbox` and `leaves` end it as it starts, whatever lock is there; `hangs` keeps it running when
@@ -115,7 +116,7 @@ const make = (targetId, url, openerId) => {
 };
 const attach = (page) => { const sessionId = "session-" + ++sessions; on.set(sessionId, page); return sessionId; };
 const dots = (page) => page.room.map((pixels) => Math.ceil(pixels * ratio)).join("x");
-const info = (page, as = page.title) => ({ targetInfo: { targetId: page.targetId, type: "page", url: page.past.entries[page.past.currentIndex].url, title: as, attached: true, browserContextId: "context-1", ...(page.openerId && { openerId: page.openerId }) } });
+const info = (page, as = page.title, { url } = page.past.entries[page.past.currentIndex]) => ({ targetInfo: { targetId: page.targetId, type: "page", url, title: as, attached: true, browserContextId: "context-1", ...(page.openerId && { openerId: page.openerId, canAccessOpener: url !== "link" && url !== "late" }) } });
 /** as Chrome does with Target.setAutoAttach, which has it wait */
 const comes = (page) => {
   send({ method: "Target.targetCreated", params: info(page) });
@@ -202,8 +203,8 @@ input.on("data", (chunk) => {
     if (method === "Page.enable") page.hear.add(sessionId);
     const { past, casts, taking } = page ?? {}, url = past?.entries[past.currentIndex].url ?? "";
     if (method === "Page.getNavigationHistory") { send({ id, result: past }); continue; }
-    if (params?.deltaY === 404 || params?.width === 404 || params?.url === "https://example.com/404" || (method === "Browser.close" && how === "hangs")) continue;
-    if (method === "Page.getLayoutMetrics" && url.includes("slow")) continue;
+    if (params?.deltaY === 404 || params?.width === 404 || params?.promptText === "404" || params?.url === "https://example.com/404" || (method === "Browser.close" && how === "hangs")) continue;
+    if ((method === "Page.getLayoutMetrics" && url.includes("slow")) || (method === "Runtime.runIfWaitingForDebugger" && url === "late")) continue;
     // each session's events come with its ID: a frame for a screencast, a context for Runtime.enable before its answer
     if (method === "Runtime.enable" && sessionId) send({ method: "Runtime.executionContextCreated", params: { context: { id: 1 } }, sessionId });
     // a call Chrome leaves unanswered, as a promise that never settles leaves Runtime.awaitPromise
@@ -639,7 +640,7 @@ it.skipIf(process.platform === "win32")("takes a picture for an agent in a windo
 
 it.skipIf(process.platform === "win32")("shows a window that the page opens in front of it, in the page's size from before it runs, until it closes: then the page is shown as it is by then", () => withFakeBrowser("", async ({ browser, asked, heard, gone }) => {
   const frames: ControlFrame[] = [], opened: PageWindow[] = [];
-  const page = await browser.openPage({ ...EVENTS, onFrame: (frame) => frames.push(frame!), onWindow: (window) => opened.push(window) });
+  const page = await browser.openPage({ ...EVENTS, onFrame: (frame) => frames.push(frame!), onWindow: (window) => { opened.push(window); return undefined; } });
   void page.view({ width: 700, height: 500, sharpness: 2 });
   await page.evaluate("1");
   await until(() => drawn(frames.at(-1)!) === "session-1 change 1");
@@ -668,6 +669,35 @@ it.skipIf(process.platform === "win32")("shows a window that the page opens in f
   expect([page.front(), page.windows()]).toEqual([page, []]);
   await until(() => drawn(frames.at(-1)!) === "session-1 change 10" && frames.at(-1)!.width === 800);
   expect([drawn(frames.at(-1)!), page.size()]).toEqual(["session-1 change 10", { width: 800, height: 600 }]);
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("has a window run once whoever is to see it begin is ready, or after 5 s", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+  const ready: PromiseWithResolvers<void>[] = [], page = await browser.openPage({ ...EVENTS, onWindow: () => { const one = Promise.withResolvers<void>(); ready.push(one); return one.promise; } });
+  /** which words of that kind each window had, once Chrome has heard all that it was told by now */
+  const words = async (): Promise<string[]> => {
+    for (let times = 0; times < 2; times++) await page.evaluate("0");
+    return ready.map((_, nth) => asked("", `session-${nth + 2}`).flatMap(({ method }) => /(run|wait)\w*Debugger/.exec(method)?.[1] ?? []).join());
+  };
+  jest.useFakeTimers();
+  for (const kind of ["window", "window", "window link", "window link", "window late"]) await page.evaluate(kind);
+  // one of a link says nothing before its page has come: it goes there, and stands still there
+  expect([page.windows().length, await words()]).toEqual([5, ["", "", "run,wait", "run,wait", "run,wait"]]);
+  for (const nth of [0, 2]) ready[nth]!.resolve();
+  expect(await words()).toEqual(["run", "", "run,wait,run", "run,wait", "run,wait"]);
+  jest.advanceTimersByTime(4_999);
+  expect(await words()).toEqual(["run", "", "run,wait,run", "run,wait", "run,wait"]);
+  jest.advanceTimersByTime(1);
+  expect(await words()).toEqual(["run", "run", "run,wait,run", "run,wait,run", "run,wait"]);
+  // its time begins as its page has come, or is given up
+  jest.advanceTimersByTime(29_999 - 5_000);
+  expect((await words()).at(-1)).toBe("run,wait");
+  jest.advanceTimersByTime(1);
+  expect((await words()).at(-1)).toBe("run,wait");
+  jest.advanceTimersByTime(5_000);
+  expect((await words()).at(-1)).toBe("run,wait,run");
+  jest.useRealTimers();
   page.close();
   await gone();
 }));
@@ -797,6 +827,63 @@ it.skipIf(process.platform === "win32")("stands still while the page has a dialo
   await page.evaluate("1");
   await until(() => frames.at(-1) === "session-1 change 1");
   expect([frames.at(-1), told]).toEqual(["session-1 change 1", ["Empty the cart?", undefined]]);
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("gives a dialog one answer, a person's or a tool's, and none of the others to the one that comes after it", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+  const page = await browser.openPage(EVENTS), tool = await page.wire.attach((id) => id), answers = () => ["session-1", tool].flatMap((session) => asked("Page.handleJavaScriptDialog", session)).length;
+  /** a tool's own answer */
+  const its = () => new Promise<CdpReply>((resolve) => { page.wire.forward("Page.handleJavaScriptDialog", { accept: true }, tool, resolve); });
+  const none = { error: { code: -32602, message: "No dialog is showing" } };
+  expect(await its()).toEqual(none);
+  const open = async (says: string): Promise<string> => { await until(() => page.dialog()?.says === says); return page.dialog()!.id; };
+  const asks = (says: string) => page.wire.forward("Runtime.evaluate", { expression: `dialog confirm ${says}` }, tool, () => undefined);
+  asks("Empty the cart?");
+  const first = await open("Empty the cart?");
+  // the script goes on with that one once this is answered
+  asks("Delete the account?");
+  expect(await Promise.all([page.answer(first, true), page.answer(first, true), its()])).toEqual([true, false, none]);
+  const second = await open("Delete the account?");
+  expect(answers()).toBe(1);
+  asks("Really?");
+  expect(await Promise.all([its(), its(), page.answer(second, true)])).toEqual([{ result: {} }, none, false]);
+  await open("Really?");
+  expect(answers()).toBe(2);
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("takes another answer to a dialog once the one before has failed", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
+  const page = await browser.openPage(EVENTS);
+  void came(page.evaluate("dialog prompt Your name?"));
+  await until(() => page.dialog() !== undefined);
+  const { id } = page.dialog()!;
+  jest.useFakeTimers();
+  const lost = page.answer(id, true, "404");
+  expect(await page.answer(id, true, "Kim")).toBe(false);
+  jest.advanceTimersByTime(30_000);
+  jest.useRealTimers();
+  expect([await lost, page.dialog()?.id, await page.answer(id, true, "Lee"), page.dialog()]).toEqual([false, id, true, undefined]);
+  expect(asked("Page.handleJavaScriptDialog").map(({ params }) => params["promptText"])).toEqual(["404", "Lee"]);
+  page.close();
+  await gone();
+}));
+
+it.skipIf(process.platform === "win32")("gives a tool the picture that it asked for while a dialog was open once that is closed, as Chrome does, whether a window shows the page or not", () => withFakeBrowser("", async ({ browser, gone }) => {
+  const page = await browser.openPage(EVENTS), tool = await page.wire.attach((id) => id);
+  for (const view of [null, { width: 700, height: 500, sharpness: 2 }]) {
+    void page.view(view);
+    void came(page.evaluate("dialog confirm Really?"));
+    await until(() => page.dialog() !== undefined);
+    const pictures: CdpReply[] = [];
+    page.wire.forward("Page.captureScreenshot", { format: "png" }, tool, (reply) => { pictures.push(reply); });
+    expect(await came(page.screenshot())).toBe("a dialog is open");
+    expect(pictures).toEqual([]);
+    await page.answer(page.dialog()!.id, true);
+    await until(() => pictures.length > 0);
+    expect(pictures).toEqual([{ result: { data: expect.any(String) } }]);
+  }
   page.close();
   await gone();
 }));

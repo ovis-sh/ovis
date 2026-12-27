@@ -16,7 +16,7 @@ import { pane, roster } from "./roster.test-helpers.ts";
 /** A page that records, in one list for every page, each input it was sent; `hold` keeps its next call of a kind pending. A window it `opens` is one more, named as `1.1`. While what it `asks` is open it does nothing. */
 function pages() {
   const sent: string[] = [];
-  const opened: (ControlledPage & { closed: boolean; fresh: boolean; views: (PageView | null)[]; inputs: string[][]; frame(frame: ControlFrame | null, at?: string): void; leads(to: string): void; opens(url: string): PageWindow; asks(...dialogs: PageDialog[]): void; crash(): void })[] = [];
+  const opened: (ControlledPage & { closed: boolean; fresh: boolean; views: (PageView | null)[]; inputs: string[][]; frame(frame: ControlFrame | null, at?: string): void; leads(to: string): void; opens(url: string): PageWindow & { readonly ready: Promise<unknown> | undefined }; asks(...dialogs: PageDialog[]): void; crash(): void })[] = [];
   /** each page's DevTools Protocol, as an agent's own connection meets it */
   const wires: ReturnType<typeof fakeWire>[] = [];
   const held = new Map<string, { gate: PromiseWithResolvers<void>; began: PromiseWithResolvers<void> }>();
@@ -57,15 +57,15 @@ function pages() {
     });
     const windows: PageWindow[] = [];
     let made = 0;
-    const opens = (to: string): PageWindow => {
+    const opens = (to: string) => {
       const name = `${n}.${++made}`, window: PageWindow = fakePage(to, (line) => sent.push(`${name} ${line}`), {
         targetId: `target-${name}`, title: () => "Sign in", ...does(name, () => to, "Sign in"),
         close: () => { windows.splice(windows.indexOf(window), 1); onChange?.(); },
       });
       windows.push(window);
-      onWindow?.(window);
+      const ready = onWindow?.(window);
       onChange?.();
-      return window;
+      return Object.assign(window, { ready });
     };
     const page = {
       ...plain, targetId: `target-${n}`, wire: wired.wire, closed: false, fresh: options?.fresh === true,
@@ -1338,6 +1338,27 @@ describe("a window that the page opens", () => {
     await controls.act(panelId, key, { kind: "screenshot" });
     await controls.act(panelId, key, { kind: "click", x: 5, y: 6 });
     expect(fake.sent).toEqual(["1.1 click 5,6", "1 click 5,6"]);
+  }));
+
+  it("waits for each of the agent's tools that wants to see it begin", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId } = await setup(dir, fake.open, undefined, true);
+    try {
+      const { cdp, key } = await controls.start(panelId, "w1:p1"), page = fake.opened[0]!;
+      const tools = [await tool(cdp!.url, key), await tool(cdp!.url, key)];
+      expect(page.opens(SIGN_IN).ready).toBeUndefined();
+      for (const one of tools) await one.attached();
+      const { targetId, ready } = page.opens(SIGN_IN), before = (which: number) => Promise.race([ready!.then(() => "ready"), Promise.resolve(which)]);
+      for (const [nth, one] of tools.entries()) {
+        const session = () => one.messages.findLast(({ method }) => method === "Target.attachedToTarget")!.params!;
+        await soon(() => (session()["targetInfo"] as { targetId: string }).targetId === targetId);
+        expect([await before(nth), session()["waitingForDebugger"]]).toEqual([nth, true]);
+        await one.call("Runtime.runIfWaitingForDebugger", {}, session()["sessionId"] as string);
+      }
+      await ready;
+    } finally {
+      controls.stop();
+    }
   }));
 
   it("belongs to the person who has the page, who closes it too, and the agent hears nothing of it meanwhile", () => withTempDir("ovis-control-", async (dir) => {

@@ -2,7 +2,8 @@
  * An agent's own Chrome DevTools Protocol connection to the one page its control drives (browser-control.ts), for the
  * tools that drive a browser by it: Playwright's `chromium.connectOverCDP`, chrome-devtools-mcp's `--wsEndpoint`. The
  * connection sees one browser that holds one page, the control's, and the windows that this opens, each as Chrome tells of
- * one but that it runs already. `Browser.getVersion` and the `Target` domain are
+ * one: where the tool asks that, it waits for the tool before it runs (came), so that this hears also what its first script
+ * asks. `Browser.getVersion` and the `Target` domain are
  * answered here; the page's own commands go to sessions of the agent's own on it (headless-page.ts PageWire), apart
  * from the session the server draws the panel's frames on, so neither hears the other's events. A session the agent
  * opens under its own (a frame or a worker of the page, by `Target.setAutoAttach`) is the agent's too, and so is a
@@ -205,6 +206,9 @@ export class AgentCdp {
   private readonly told = new Set<string>();
   /** the sessions the tool's auto-attach brings, or is bringing, by target; null while it brings none */
   private autoAttached: Map<string, Promise<string>> | null = null;
+  /** whether what it brings waits for the tool, and the windows that do, each by what ends that */
+  private holds = false;
+  private readonly waiting = new Map<PageWindow, () => void>();
   private closed = false;
   /** the person took the page */
   private paused = false;
@@ -213,12 +217,25 @@ export class AgentCdp {
     this.unlisten = page.wire.listen((event) => this.hear(event));
   }
 
-  /** The page opened a window: a tool that hears of targets, or is brought them, hears of this one. It may be closed again before that. */
-  came(window: PageWindow): void {
-    if (this.closed || this.paused) return;
+  /**
+   * The page opened a window: a tool that hears of targets, or is brought them, hears of this one. It may be closed again before
+   * that. What is returned is over once a tool that has it wait has set itself up there and has it run, or is there no more.
+   */
+  came(window: PageWindow): Promise<void> | undefined {
+    if (this.closed || this.paused) return undefined;
     const { discover, autoAttached } = this;
     if (discover) void this.tells(window, discover).catch(() => undefined);
-    if (autoAttached) void this.brings(this.page, autoAttached).then(() => this.brings(window, autoAttached)).catch(() => undefined);
+    if (!autoAttached) return undefined;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    if (this.holds) this.waiting.set(window, resolve);
+    void this.brings(this.page, autoAttached).then(() => this.brings(window, autoAttached)).catch(() => this.runs(window));
+    return this.holds ? promise : undefined;
+  }
+
+  /** It waits for this tool no more. */
+  private runs(window: PageWindow): void {
+    this.waiting.get(window)?.();
+    this.waiting.delete(window);
   }
 
   /** Everything the tool hears goes out here, and no event once the person took the page. */
@@ -323,6 +340,13 @@ export class AgentCdp {
         forwarded(answer);
       };
     }
+    if (method === "Runtime.runIfWaitingForDebugger") {
+      // answered, as all that the tool asked before it: this server's own word would overtake those
+      heard = (answer) => {
+        this.runs(on);
+        forwarded(answer);
+      };
+    }
     // a session opened without flatten would carry its answers wrapped in Target.receivedMessageFromTarget, past this list
     this.send(method, method === "Target.setAutoAttach" ? { ...params, flatten: true } : params, session, heard);
     return undefined;
@@ -373,6 +397,7 @@ export class AgentCdp {
       // turned off, it lets them go
       case "Target.setAutoAttach": {
         if (via !== undefined) return {};
+        this.holds = params["autoAttach"] === true && params["waitForDebuggerOnStart"] === true;
         if (params["autoAttach"] === true) {
           const all = this.autoAttached ??= new Map();
           // the page it was opened by first, as a tool knows a window by that
@@ -382,6 +407,7 @@ export class AgentCdp {
         }
         const attached = this.autoAttached;
         this.autoAttached = null;
+        for (const window of [...this.waiting.keys()]) this.runs(window);
         for (const attaching of attached?.values() ?? []) {
           const id = await attaching.catch(() => null);
           if (id !== null && this.sessions.has(id)) this.detach(id);
@@ -495,7 +521,7 @@ export class AgentCdp {
       }
       this.sessions.set(id, { on: one, under: null });
       if (via !== undefined) this.via.set(id, via);
-      this.emit({ method: "Target.attachedToTarget", params: { sessionId: id, targetInfo, waitingForDebugger: false }, ...(via === undefined ? {} : { sessionId: via }) });
+      this.emit({ method: "Target.attachedToTarget", params: { sessionId: id, targetInfo, waitingForDebugger: this.waiting.has(one) }, ...(via === undefined ? {} : { sessionId: via }) });
       return id;
     });
   }
@@ -514,6 +540,8 @@ export class AgentCdp {
 
   /** Drops a session and every one opened under it. */
   private forget(id: string): void {
+    const { on, under } = this.sessions.get(id) ?? {};
+    if (on && under === null) this.runs(on);
     this.sessions.delete(id);
     this.via.delete(id);
     for (const [request, { sessionId }] of this.coming) if (sessionId === id) this.coming.delete(request);
@@ -587,6 +615,7 @@ export class AgentCdp {
   /** Ends the connection's sessions on the page; the page, its other sessions and the control are untouched. */
   private letGo(): void {
     this.unlisten();
+    for (const window of [...this.waiting.keys()]) this.runs(window);
     // a call Chrome has not answered waits for nothing now
     for (const cancel of this.pending.keys()) cancel();
     this.pending.clear();
