@@ -221,6 +221,26 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(page.getByRole("button", { name: "Remove Tablet from this PC" }));
   } },
 
+  "a device that was removed does not come back by a check from before where the list could not be read since": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const seen = { role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: false } as const;
+    pc.dev.devices = [{ ...seen, id: "0000000000000001", label: "Chrome (Mac)", current: true, via_relay: true }, { ...seen, id: "0000000000000002", label: "Old phone" }];
+    const { promise: comes, resolve: arrives } = Promise.withResolvers<void>();
+    pc.dev.checkComes = comes;
+    await open("/next/settings/environments");
+    await see(page.getByText("Old phone"));
+    await page.getByRole("button", { name: "Check now" }).click();
+    await until(() => pc.dev.deviceChecks === 1);
+    pc.dev.devicesFail = true;
+    await page.getByRole("button", { name: "Remove Old phone from this PC" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+    await see(page.getByRole("alert"));
+    pc.dev.devicesFail = false;
+    arrives();
+    await gone(page.getByText("Old phone"));
+    await gone(page.getByRole("alert"));
+  } },
+
   "devices that were all revoked are not told as paired anew by a check from before": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.dev.authVia = "token";

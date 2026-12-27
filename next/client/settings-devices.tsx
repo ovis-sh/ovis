@@ -113,10 +113,17 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
   const loadDevices = useCallback(async (check = false): Promise<PairedDevice[] | null> => {
     if (!ownLive) return null;
     const which = ++asked.current.begun, isOld = (): boolean => which < asked.current.shown;
+    /** Tells it, and nothing from before it takes its place. A check was pressed for, and tells it in any case. */
+    const failed = (message: string): null => {
+      if (!check && isOld()) return null;
+      asked.current.shown = Math.max(asked.current.shown, which);
+      setDevError(message); setDevices((c) => c ?? []);
+      return null;
+    };
     if (check) setChecking(true);
     try {
       const r = await fetch(`${own.address}/api/devices${check ? "?check=1" : ""}`, { cache: "no-store" });
-      if (!r.ok) { if (r.status === 401) void loadHealth(); const { message } = await readError(r, dw.devices.loadFailed); if (check || !isOld()) { setDevError(message); setDevices((c) => c ?? []); } return null; }
+      if (!r.ok) { if (r.status === 401) void loadHealth(); return failed((await readError(r, dw.devices.loadFailed)).message); }
       const body = await r.json() as { devices?: PairedDevice[]; revoke_all?: string }, list = Array.isArray(body.devices) ? body.devices : [];
       // the PC reads its list only once a check is over, and it may still be older than what came since: nobody can tell, so it is asked again
       if (isOld()) return check ? await loadDevices() : list;
@@ -124,7 +131,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
       if (knownIds.current !== null) { const fresh = list.find((d) => !d.through_account && !knownIds.current!.has(d.id)); if (fresh) { setPairedNote(dw.devices.pairedNotice(fresh.label)); setRevokedAllNote(false); } }
       knownIds.current = new Set(list.map((d) => d.id));
       setDevices(list); setRevokeAllLocal(body.revoke_all === "local_only"); setDevError(null); return list;
-    } catch { if (check || !isOld()) { setDevError(dw.devices.loadFailed); setDevices((c) => c ?? []); } return null; }
+    } catch { return failed(dw.devices.loadFailed); }
     finally { if (check) setChecking(false); }
   }, [own.address, ownLive, loadHealth]);
   /** After what may have ended this browser's own way in. `ends`: it has, where the PC does not say otherwise. */
