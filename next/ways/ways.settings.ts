@@ -105,6 +105,14 @@ export const SETTINGS_WAYS: Ways = {
     await see(results(page).getByRole("radio", { name: "Tokyo Night", exact: true }));
     await search.fill("");
     await gone(results(page));
+    // a syllable that an input method still makes goes on as well; only Chromium lets a test make one
+    if (page.context().browser()!.browserType().name() !== "chromium") return;
+    const keys = await page.context().newCDPSession(page);
+    for (const [steps, whole] of [[["ㅎ", "하", "한"], "한"], [["ㄱ", "그", "글"], "글"]] as const) {
+      for (const text of steps) await keys.send("Input.imeSetComposition", { text, selectionStart: 1, selectionEnd: 1 });
+      await keys.send("Input.insertText", { text: whole });
+    }
+    equal(await search.inputValue(), "한글");
   } },
 
   "the search of the settings finds what is folded away of an agent": { ...DESKTOP, async walk({ page, pc, open }) {
