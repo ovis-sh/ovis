@@ -40,7 +40,12 @@ it("keeps the app's native alert switch available on a PC's page", () => {
 });
 
 it("leaves to today's screens what only those have", () => {
-  for (const address of ["/?settings=environments&section=account", "/?settings=remote", "/?settings=about&section=about", "/?settings=unknown", "/?pane=w1%3Ap2&settings=usage&section=plan-limits", "/?new=workspace&cwd=%2Fsrv", "/?new=workspace&agent=shell", "/?new=tab&ws=w1", "/?read=%2Fa.md&machine=local", "/?file=%2Fa.md", "/?machine=shell-pc-0123456789abcdef0123456789abcdef&pane=w1%3Ap2"])
+  for (const address of ["/?settings=environments&section=account", "/?settings=remote", "/?settings=unknown", "/?new=workspace&cwd=%2Fsrv", "/?new=workspace&agent=shell", "/?new=tab&ws=w1", "/?read=%2Fa.md&machine=local", "/?file=%2Fa.md", "/?machine=shell-pc-0123456789abcdef0123456789abcdef&pane=w1%3Ap2"])
     expect([address, shows(address)]).toEqual([address, null]);
 });
 
+it("opens the card that a link to a part of the earlier settings names, and the top of the page where there is none", () => {
+  expect(["chat&section=quick-replies", "chat&section=file-viewer-more", "environments&section=relay", "about&section=plan-limits", "about&section=about", "chat&section=unheard-of"].map((page) => shows(`/?settings=${page}`)))
+    .toEqual(["/settings/chat?part=quick-replies", "/settings/chat?part=files", "/settings/devices?part=relay", "/settings/usage", "/settings/about", "/settings/chat"]);
+  expect(shows("/?pane=w1%3Ap2&settings=usage&section=plan-limits")).toBe("/pane/w1%3Ap2?ws=&settings=usage");
+});

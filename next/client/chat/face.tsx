@@ -28,6 +28,7 @@ import { ChatReader } from "./reader.ts";
 import { useShown } from "./task.tsx";
 import { hasEnded, isUnwritten, rowsOf } from "./rows.ts";
 import { isLeft } from "./scroll.ts";
+import { sends } from "../timings.ts";
 
 const useOpened = later(() => import("./opened.tsx"));
 /** So long after they sent a command nobody expects any more to be led anywhere for it. */
@@ -70,7 +71,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
   const unsaid = useSyncExternalStore(reader.subscribe, () => reader.view()?.entries.length === 0);
   const chat = useRef<Shown>(null);
   /** Whoever says something wants to see it there, and what comes of it, also from further up. */
-  const send = useCallback((what: Sent["what"], request?: string): Promise<void> => { if (what.kind === "message") chat.current?.toEnd(); return outbox.send(address, pane.id, what, request); }, [outbox, address, pane.id]);
+  const send = useCallback((what: Sent["what"], request?: string): Promise<void> => { if (what.kind === "message") { chat.current?.toEnd(); sends(); } return outbox.send(address, pane.id, what, request); }, [outbox, address, pane.id]);
   const run = runOf(pc), kept = useSyncExternalStore(subscribeHeld, held);
   /** What is held for it, as the chat shows what did not go. */
   const waiting = useMemo(() => [...kept.values()].filter((one) => one.address === address && one.pane === pane.id).sort((a, b) => a.made - b.made)

@@ -702,4 +702,41 @@ export const SETTINGS_WAYS: Ways = {
     equal(await limits.isVisible(), true);
     equal(await limits.evaluate((one) => one.contains(document.activeElement)), true);
   } },
+
+  "a link to a part of the earlier settings opens that card, once": { size: { width: 1100, height: 420 }, async walk({ page, open }) {
+    await open("/?settings=chat&section=composer");
+    const card = page.locator("[data-part='composer']");
+    await see(card);
+    await until(() => card.evaluate((card) => card === document.activeElement));
+    const stands = (): Promise<{ off: number; rest: number }> => card.evaluate((card) => { let box = card.parentElement!; while (box.scrollHeight <= box.clientHeight || !/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement!; const { top } = box.getBoundingClientRect(); return { off: Math.round(card.getBoundingClientRect().top - top), rest: Math.round(box.scrollHeight - box.clientHeight - box.scrollTop) }; });
+    // at the top, or as far up as the end of the page lets it
+    const { off, rest } = await stands();
+    ok(off < 24 || rest <= 1, JSON.stringify({ off, rest }));
+    // whoever loads it again from here is at the page, and not led there once more
+    equal(new URL(page.url()).pathname + new URL(page.url()).search, "/settings/chat");
+  } },
+
+  "how long this device took is measured, stands in the settings and is copied out of them": { size: { width: 1100, height: 700 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/pane/pay/chat");
+    const box = page.getByRole("combobox"), kept = (): Promise<{ samples: Record<string, number[]> }[]> => page.evaluate("JSON.parse(localStorage.getItem('ovis:device-timings') ?? '[]')"), has = (kind: string, n: number): Promise<void> => until(async () => (await kept())[0]?.samples[kind]?.length === n);
+    await see(box);
+    await has("first screen", 1);
+    await page.locator("[data-tab='export-tab']").getByRole("link").click();
+    await has("pane open", 2);
+    // of a terminal too, once its first screen stands there
+    await page.evaluate("history.pushState(null, '', '/pane/retry/terminal'); dispatchEvent(new PopStateEvent('popstate'))");
+    await has("pane open", 3);
+    await page.locator("[data-tab='pay-tab']").getByRole("link").click();
+    await has("pane open", 4);
+    await box.fill("How long?");
+    await box.press("Enter");
+    await has("send", 1);
+    await page.evaluate("navigator.clipboard.writeText = async (text) => { globalThis.copied = text; }");
+    await page.evaluate("history.pushState(null, '', '/settings/about'); dispatchEvent(new PopStateEvent('popstate'))");
+    await see(page.getByText(/^First screen: usually \d+ ms$/));
+    await page.getByRole("button", { name: "Copy: This device's speed" }).click();
+    await until(() => page.evaluate("globalThis.copied !== undefined"));
+    match(await page.evaluate<string>("globalThis.copied"), /^Build [\w-]+: first screen median \d+ ms \(p90 \d+, n=1\)\nBuild [\w-]+: pane open median \d+ ms \(p90 \d+, n=\d+\)\nBuild [\w-]+: send median \d+ ms \(p90 \d+, n=1\)$/);
+  } },
 };

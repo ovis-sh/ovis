@@ -60,6 +60,7 @@ export const words: SettingsWords = {
     },
   },
   about: {
+    noTimings: "아직 잰 것이 없어요", timed: (n) => `잰 횟수 ${n}회`, firstScreen: (ms) => `첫 화면까지 보통 ${ms}ms`,
     version: "Ovis", running: (v) => `${v} 실행 중`, versionHelp: "이 PC에서 실행 중인 Ovis 버전입니다. '업데이트하고 다시 시작'은 표시된 버전을 설치한 뒤 Ovis를 다시 시작합니다.", latest: "최신 상태입니다.", newer: (v) => `${v} 버전이 나왔습니다.`, check: "업데이트 확인", updateHerdr: "herdr 업데이트", updatingHerdr: "herdr 업데이트 중…", herdrFailed: "herdr를 업데이트하지 못했어요. 이유가 출력되지 않았어요.",
     herdrHelp: "이 앱이 실행되는 PC에 최신 herdr를 설치하고, 실행 중인 패널을 새 버전으로 옮깁니다. 패널과 에이전트는 계속 실행되고, 열려 있는 터미널은 다시 연결됩니다.",
     herdrStale: (installed, running) => `herdr ${installed}이 설치되어 있지만 실행 중인 서버는 ${running}입니다. 업데이트하면 패널이 설치된 버전으로 옮겨집니다.`,

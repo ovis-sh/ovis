@@ -45,6 +45,7 @@ export const words = {
     },
   },
   about: {
+    noTimings: "Nothing measured yet", timed: (n: number) => `Measured: ${n}`, firstScreen: (ms: number) => `First screen: usually ${ms} ms`,
     version: "Ovis", running: (v: string) => `Running ${v}`, versionHelp: "The version of Ovis running on this PC. Update and restart installs the release shown and then restarts Ovis.", latest: "Up to date.", newer: (v: string) => `Version ${v} is available.`, check: "Check for updates", updateHerdr: "Update herdr", updatingHerdr: "Updating herdr…", herdrFailed: "herdr could not be updated, and it printed nothing to say why.",
     herdrHelp: "Installs the newest herdr on the PC this app runs on and moves its running panes onto it. Panes and agents keep running, and open terminals reconnect.",
     herdrStale: (installed: string, running: string) => `herdr ${installed} is installed, but the running server is ${running}. Updating moves your panes onto the installed version.`,

@@ -1,7 +1,14 @@
 /** What a link of the earlier client asks for by name. */
 const NAMES = ["machine", "ws", "pane", "view", "file", "sidebar", "settings", "section", "new", "read"];
-/** Whole pages of the earlier settings that have a counterpart in the new ones. A link to a particular row still needs its exact target. */
+/** Whole pages of the earlier settings that have a counterpart in the new ones. */
 const PAGES = ["appearance", "chat", "terminal", "alerts", "shortcuts", "agents", "permissions", "models", "usage", "runtime", "devices", "github", "experimental", "about"];
+/** Where the parts of the earlier settings stand now that are not at the top of the page they are asked for on: the page, and the card on it by its `part` (settings-parts.tsx). */
+const PARTS: Readonly<Record<string, readonly [page: string, part?: string]>> = {
+  sidebar: ["appearance", "sidebar"], "sidebar-more": ["appearance", "sidebar"], typography: ["appearance", "typography"], "typography-more": ["appearance", "typography"],
+  conversation: ["chat", "conversation"], composer: ["chat", "composer"], "composer-more": ["chat", "composer"], "quick-replies": ["chat", "quick-replies"], "file-viewer": ["chat", "files"], "file-viewer-more": ["chat", "files"],
+  "alert-pcs": ["alerts", "alerts-from"], connect: ["devices"], pcs: ["devices"], remote: ["devices"], "connect-others": ["devices"], "remote-more": ["devices"], devices: ["devices", "access"], "sidebar-pcs": ["devices", "sidebar"], relay: ["devices", "relay"], "relay-usage": ["devices", "relay-data"],
+  "plan-limits": ["usage"], "other-accounts": ["usage"], "usage-accounts": ["usage"], "usage-connection": ["usage"], "agent-claude": ["models"], "agent-codex": ["models"], "agent-models": ["models"], "agent-permissions": ["permissions"], runtime: ["runtime"],
+};
 const OWN = "shell-pc-";
 
 /** What this device knows of what a link names. */
@@ -29,13 +36,14 @@ export function arrival(search: string, { listed, drafted, inApp }: Known): stri
     if (create !== "workspace" || settings || pane || ws || file || ["cwd", "name", "agent"].some((field) => want.has(field)) || drafted(named)) return null;
     return `${pc}/new`;
   }
-  const page = settings === "environments" ? "devices" : settings === "integrations" ? "agents" : settings;
+  // the sign-in to the account is only in the earlier ones
+  if (settings && want.get("section") === "account") return null;
+  // a part that is not known, or that was the first of its page, is found at the top of that
+  const [to, part] = settings && PARTS[want.get("section") ?? ""] || [], page = to ?? (settings === "environments" ? "devices" : settings === "integrations" ? "agents" : settings);
   if (page) {
     if (page === "alerts" && inApp) return null;
-    // Updates are at the top of About. Other sections, including account sign-in, have their own landing in the earlier ones.
-    if (want.get("section") && !(page === "about" && want.get("section") === "updates")) return null;
     if (page !== "menu" && !PAGES.includes(page)) return null;
-    if (!pane && !ws && !file) return page === "menu" ? "/settings" : `/settings/${page}`;
+    if (!pane && !ws && !file) return page === "menu" ? "/settings" : `/settings/${page}${part ? `?part=${part}` : ""}`;
   }
   if (!pane && file) return null;
   if (!pane && !ws) return "/";

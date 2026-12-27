@@ -60,6 +60,7 @@ export const words: SettingsWords = {
     },
   },
   about: {
+    noTimings: "尚未测量", timed: (n) => `已测量 ${n} 次`, firstScreen: (ms) => `首屏通常 ${ms} 毫秒`,
     version: "Ovis", running: (v) => `正在运行 ${v}`, versionHelp: "此电脑上正在运行的 Ovis 版本。“更新并重启”会安装所显示的版本，然后重启 Ovis。", latest: "已是最新版本。", newer: (v) => `新版本 ${v} 可用。`, check: "检查更新", updateHerdr: "更新 herdr", updatingHerdr: "正在更新 herdr…", herdrFailed: "未能更新 herdr，且没有输出原因。",
     herdrHelp: "在运行此应用的电脑上安装最新的 herdr，并把正在运行的窗格迁移到新版本。窗格和 Agent 会继续运行，已打开的终端会重新连接。",
     herdrStale: (installed, running) => `已安装 herdr ${installed}，但正在运行的服务器是 ${running}。更新会把你的窗格移到已安装的版本上。`,

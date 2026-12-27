@@ -60,6 +60,7 @@ export const words: SettingsWords = {
     },
   },
   about: {
+    noTimings: "まだ計測していません", timed: (n) => `計測 ${n} 件`, firstScreen: (ms) => `最初の画面まで通常 ${ms} ms`,
     version: "Ovis", running: (v) => `${v} を実行中`, versionHelp: "この PC で動いている Ovis のバージョンです。「更新して再起動」は、表示されているリリースをインストールしてから Ovis を再起動します。", latest: "最新の状態です。", newer: (v) => `バージョン ${v} が公開されています。`, check: "更新を確認", updateHerdr: "herdr を更新", updatingHerdr: "herdr を更新しています…", herdrFailed: "herdr を更新できませんでした。理由は出力されませんでした。",
     herdrHelp: "このアプリが動いている PC に最新の herdr をインストールし、実行中のペインを新しいバージョンに移します。ペインとエージェントは動き続け、開いているターミナルは再接続します。",
     herdrStale: (installed, running) => `herdr ${installed} がインストールされていますが、動いているサーバーは ${running} です。更新すると、ペインがインストール済みのバージョンに移ります。`,

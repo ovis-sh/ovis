@@ -39,6 +39,7 @@ import { HiddenLine, InputLine, type Line as TypedLine } from "./lines.tsx";
 import { Marks, PlainText } from "./marks.tsx";
 import { quoted } from "./quote.ts";
 import { colorsNow, keepLine, terminalSettings as settings } from "./settings.ts";
+import { paneStands } from "../timings.ts";
 import "./terminal.css";
 
 export { fontsReady, forget } from "./box.ts";
@@ -83,7 +84,8 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
   watch.current = pc.watch;
   const [box, setBox] = useState<TerminalBox | null>(null), [finding, find] = useState(0), [round, anew] = useState(0);
   // herdr 1 finds it for all who look, and does nothing for who may only look
-  const [{ broken }, { types }] = useBox(box), finds = keeps || types;
+  const [{ broken, ready }, { types }] = useBox(box), finds = keeps || types;
+  useEffect(() => { if (ready) paneStands(`${address}|${id}`); }, [ready, address, id]);
   useKey("find", box && offer && finds ? () => find((asked) => asked + 1) : undefined);
   useKey("up", box && front ? () => box.turnPage(-1) : undefined);
   useKey("down", box && front ? () => box.turnPage(1) : undefined);
