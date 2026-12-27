@@ -9,7 +9,7 @@ import { all } from "./settings.ts";
 
 /** Somebody types here, or something lies open: to go elsewhere would take that from them. */
 const busy = (): boolean => document.hasFocus() && (overlays() > 0 || document.querySelector("[aria-modal=true], dialog[open]") !== null
-  || document.activeElement?.matches("textarea, input, select, [contenteditable]:not([contenteditable=false])") === true);
+  || document.activeElement?.matches("textarea, input, select, iframe, [contenteditable]:not([contenteditable=false])") === true);
 
 /**
  * Goes to the pane that somebody brings to the front in herdr's own window, on a device that asked for it, on the PC it looks at.
