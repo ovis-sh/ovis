@@ -108,6 +108,8 @@ export const ROOM_WAYS: Ways = Object.fromEntries(LANGUAGES.flatMap((language): 
   await until(atEnd);
 } }], ["that something was copied stands on a phone in the place of the title, and the title is there again after it", { async walk({ page, pc, open }) {
   pc.gone("question:q1");
+  // Safari has it since 17.4 only
+  await page.addInitScript("delete Element.prototype.checkVisibility");
   await open("/next/pane/pay");
   const title = page.getByRole("heading", { level: 1 }), said = page.getByRole("status").filter({ hasText: /^(?:Link copied|Not copied)/ });
   await see(title);
@@ -116,9 +118,16 @@ export const ROOM_WAYS: Ways = Object.fromEntries(LANGUAGES.flatMap((language): 
   await page.getByRole("button", { name: "Copy link", exact: true }).tap();
   await see(said);
   await gone(title);
-  const box = (await said.boundingBox())!, others = await page.locator("main.pane > header a:visible, main.pane > header button:visible").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect));
+  const box = (await said.boundingBox())!, others = await page.locator("main.pane > header a, main.pane > header button").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect));
   ok(Math.abs(box.x - x) < 8);
   equal(others.some((one) => one.left < box.x + box.width && one.right > box.x && one.top < box.y + box.height && one.bottom > box.y), false);
   await see(title);
   equal(await said.count(), 0);
+  // who unfolds the phone meanwhile sees it where a PC has it, and the title of what is open then
+  await page.getByRole("button", { name: "More" }).first().tap();
+  await page.getByRole("button", { name: "Copy link", exact: true }).tap();
+  await see(said);
+  await page.setViewportSize({ width: 1000, height: 844 });
+  await until(async () => { const now = await said.boundingBox(); return now !== null && Math.abs(now.x + now.width / 2 - 500) < 2; });
+  equal(await page.locator("[data-title]").evaluateAll((all) => all.some((one) => (one as HTMLElement).style.visibility === "hidden")), false);
 } }]]));
