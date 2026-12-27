@@ -1,11 +1,12 @@
 import { expect, it } from "bun:test";
 import { join } from "node:path";
-import { waysOf } from "./all.ts";
+import { partOf, waysOf } from "./all.ts";
 
 const workflow = Bun.YAML.parse(await Bun.file(join(import.meta.dirname, "../../.github/workflows/next-ways.yml")).text()) as { jobs: { ways: { strategy: { matrix: { include: { browser: string; part: string }[] } } } } };
 
-it.each(["chromium", "webkit"] as const)("the parts that CI walks on %s are all its ways, and none twice", (engine) => {
-  const all = waysOf(engine).map(({ name }) => name), parts = workflow.jobs.ways.strategy.matrix.include.filter(({ browser }) => browser === engine).map(({ part }) => waysOf(engine, [], part).map(({ name }) => name));
+it.each(["chromium", "webkit"] as const)("the parts that CI walks on %s are all its ways, and none twice, whatever order each machine has them in", (engine) => {
+  const ways = waysOf(engine), all = ways.map(({ name }) => name);
+  const parts = workflow.jobs.ways.strategy.matrix.include.filter(({ browser }) => browser === engine).map(({ part }, i) => partOf(i % 2 === 0 ? ways : ways.toReversed(), part).map(({ name }) => name));
   expect(all).not.toBeEmpty();
   expect(new Set(all).size).toBe(all.length);
   expect(parts.flat().sort()).toEqual(all.sort());
