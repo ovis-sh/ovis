@@ -31,7 +31,7 @@ export type Told =
    * conversation of its own, and not only one it wrote to. `edits`: what it says it changed, in place of
    * what was asked for; or only that this was a file that was not there before.
    */
-  | { type: "answer"; call: string; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; makes?: boolean; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined }
+  | { type: "answer"; call: string; /** There may be no such call. */ maybe?: true; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; makes?: boolean; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined }
   /** It started these too. `by`: only where this call is one of that name, as the same is told of others that start nothing. */
   | { type: "began"; at: number | null; tasks: { id: string; title: string }[]; by?: { call: string; name: string } }
   | { type: "edited"; edits: unknown[] }
@@ -161,7 +161,7 @@ export function closed(lines: readonly Line[], tell: (line: Json) => Told[]): nu
   let start = 0;
   for (;;) {
     const calls = new Set(told.slice(start).flat().flatMap((item) => item.type !== "answer" && "call" in item ? [item.call] : []));
-    const loose = told.findLastIndex((items, at) => at >= start && items.some((item) => item.type === "answer" && !calls.has(item.call)));
+    const loose = told.findLastIndex((items, at) => at >= start && items.some((item) => item.type === "answer" && !item.maybe && !calls.has(item.call)));
     if (loose < 0) return start;
     start = loose + 1;
   }

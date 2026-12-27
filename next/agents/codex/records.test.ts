@@ -49,6 +49,22 @@ it("says of a step that a command failed in it, though its script is over and sa
   expect(oks((await records.read(file, { after: after! }))!)).toEqual([false, false]);
 });
 
+it("reads a long record page by page from its end, no command or patch apart from its answer", async () => {
+  const file = join(folder, "long.jsonl"), patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n-one\n+two\n*** End Patch";
+  writeFileSync(file, Array.from({ length: 300 }, (_, i) => [
+    { type: "custom_tool_call", call_id: `${i}`, name: "exec", input: `${i % 3 ? "" : `await tools.apply_patch(${JSON.stringify(patch)});\n`}await tools.exec_command({ cmd: "npm test ${i}" });` },
+    { type: "custom_tool_call_output", call_id: `${i}`, output: `Script completed\nWall time 0.4 seconds\nOutput:\n${"x".repeat(9_000)}` },
+  ].map((payload) => `${JSON.stringify({ type: "response_item", payload })}\n`).join("")).join(""));
+  const pages: object[][] = [];
+  for (let before: string | null | undefined; before !== null;) {
+    const page: { entries: object[]; before: string | null } = (await records.read(file, before === undefined ? {} : { before }))!;
+    pages.unshift(page.entries);
+    before = page.before;
+  }
+  expect(pages.length).toBeGreaterThan(2);
+  expect(pages.flat()).toMatchObject(Array.from({ length: 300 }, (_, i) => [...i % 3 ? [] : [{ name: "apply_patch", ok: true }], { name: "exec", summary: `npm test ${i}`, ok: true }]).flat());
+});
+
 it("says of its last answer that the turn ends with it, and of no word on the way", async () => {
   const file = join(folder, "phases.jsonl");
   writeFileSync(file, ["commentary", "final_answer"].map((phase) => `${JSON.stringify({ type: "response_item", payload: { type: "message", role: "assistant", phase, content: [{ type: "output_text", text: phase }] } })}\n`).join(""));

@@ -189,7 +189,7 @@ function tell(line: Json): Told[] {
     case "function_call_output": case "custom_tool_call_output": {
       const answer = textOf(payload["output"]), call = payload["call_id"];
       // where the patch did not go in, what stands behind it never ran
-      return [{ type: "answer", call: `${call}${IN_SCRIPT}`, ok: !UNPATCHED.test(answer), text: "" }, { type: "answer", call, ok: !failed(answer), text: printed(answer), ...picturesOf(payload["output"]) }];
+      return [{ type: "answer", call: `${call}${IN_SCRIPT}`, maybe: true, ok: !UNPATCHED.test(answer), text: "" }, { type: "answer", call, ok: !failed(answer), text: printed(answer), ...picturesOf(payload["output"]) }];
     }
     default: return [];
   }
