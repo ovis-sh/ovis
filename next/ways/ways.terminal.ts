@@ -3227,6 +3227,35 @@ export const TERMINAL_WAYS: Ways = {
     equal(await taken(1), "harbour");
     equal(await taken(2), "harbour");
   } },
+  "a file's name that is pressed in the pane beside the one that is chosen opens with that pane, and not where the press is drawn off it": { size: { width: 1400, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    pc.files.set("/home/me/shop/src/pay/refund.ts", "export const window = 24;\n");
+    pc.terminal("pay").print("$ pay");
+    pc.terminal("export").print("src/pay/refund.ts changed\r\n$ export");
+    await open(TERMINAL);
+    const right = page.getByRole("region", { name: "내보내기 버튼", exact: true }), line = right.locator(".ghostty-row", { hasText: "refund.ts" }).first(), box = page.locator("[data-box]").getByText("export const window = 24;");
+    await see(line);
+    const { x, y } = (await line.boundingBox())!, at = [x + 60, y + 8] as const;
+    await page.mouse.move(...at);
+    await see(right.locator(".xterm-cursor-pointer"));
+    await page.mouse.down();
+    await page.mouse.move(at[0] + 20, at[1] + 160, { steps: 4 });
+    await page.mouse.up();
+    await until(() => page.url().includes("/pane/export"));
+    await Bun.sleep(300);
+    equal(await box.count(), 0);
+    await page.getByRole("region", { name: "결제 중복 막기", exact: true }).click();
+    await until(() => page.url().includes("/pane/pay"));
+    await page.mouse.move(...at);
+    await see(right.locator(".xterm-cursor-pointer"));
+    await page.mouse.click(...at);
+    await see(box);
+    ok(page.url().includes("/pane/export"), page.url());
+    deepEqual([pc.terminal("pay").typed, pc.terminal("export").typed], ["", ""]);
+  } },
+
   "a file's name and an address in the output are links, the address without the Korean right behind it": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     pc.files.set("/home/me/shop/src/pay/refund.ts", "\n".repeat(41) + "export const window = 24;\n");
