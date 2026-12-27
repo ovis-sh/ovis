@@ -89,6 +89,24 @@ export const SETTINGS_WAYS: Ways = {
     ok(await page.evaluate(() => document.activeElement!.closest("section")?.querySelector("h2")?.textContent === "Quick replies"));
   } },
 
+  "what somebody types stays in its field though the page is drawn anew in that very moment": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // as the answer to a request that had to wait: the settings are told of anew before the field's own page hears of the letter
+    await page.addInitScript(() => { document.addEventListener("input", () => { dispatchEvent(new StorageEvent("storage", { key: "ovis:settings" })); }, true); });
+    await open("/next/settings/alerts");
+    const search = sheet(page).getByRole("searchbox", { name: "Search settings" });
+    await search.click();
+    await page.keyboard.type("tkyo");
+    equal(await search.inputValue(), "tkyo");
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.type("o");
+    deepEqual(await search.evaluate((one: HTMLInputElement) => [one.value, one.selectionStart]), ["tokyo", 2]);
+    await see(results(page).getByRole("radio", { name: "Tokyo Night", exact: true }));
+    await search.fill("");
+    await gone(results(page));
+  } },
+
   "the search of the settings finds what is folded away of an agent": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const agent = (id: string, name: string) => ({ id, name, detect: { binaries: [id] }, sign_in: null, install: null, no_install: null, min_version: null, state: { installed: true, binary: `/usr/local/bin/${id}`, on_path: true, version: "1.0.0", version_error: null, meets_min_version: true } });
