@@ -47,7 +47,7 @@ export const ACCOUNT_WAYS: Ways = {
     await button("Remove Claude · work@example.com").click();
     pc.usage = { providers: [account("codex", "home", { problem: "expired" })], removed: [] };
     await sure.getByRole("button", { name: "Remove", exact: true }).click();
-    await see(list.getByRole("alert").getByText("This PC no longer lists that account."));
+    await see(list.getByRole("alert").getByText("It was changed meanwhile, so nothing was removed."));
     await button("Sign in again to Codex · home@example.com").click();
     await see(page.getByRole("dialog", { name: "Sign in to Codex" }));
     await until(() => pc.signIns.length === 1);
