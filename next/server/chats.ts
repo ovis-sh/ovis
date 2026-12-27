@@ -30,8 +30,6 @@ const SENT_MS = 5_000;
 const RECENT_MS = 24 * 3_600_000;
 /** Where nothing has changed in a pane for so long, neither its screen nor its program nor its record, its record is looked for only this often. */
 const STILL_MS = 10_000;
-/** What counts on in the line of an agent at work, and the star that turns before it. */
-const COUNTS = /[\d·✢✳✶✻✽*]+/g;
 /** Between two looks this close together hardly anybody ends a turn, goes to another conversation and has it at work. */
 const CLOSE_MS = 3_000;
 
@@ -88,7 +86,7 @@ export class Chats {
     // screen shows of it, so each second counts after a change, and before something is typed. A clock that was put back counts as one.
     // One that stays in its conversation while it works changes all the time: once it is in a turn, one look at each change is enough
     const isKept = known !== undefined && !said && !fresh && !beside, inTurn = busy && agent.staysAtWork === true;
-    const shows = isKept ? [await records.mark(known).catch(() => at), this.writes.get(known), inTurn ? terminal.replace(COUNTS, "") : terminal].join("\0") : "";
+    const shows = isKept ? [await records.mark(known).catch(() => at), this.writes.get(known), inTurn ? agent.steady?.(terminal) ?? terminal : terminal].join("\0") : "";
     const stands = isKept ? [known, state.agent, mark, status, background, JSON.stringify(running), inTurn || shows].join("\0") : undefined;
     const still = this.#still.get(pane), stood = still && still.stands === stands && still.at <= at ? still.from : at;
     if (last && still && still.shows === shows && at - stood >= STILL_MS && at - still.at < STILL_MS) {

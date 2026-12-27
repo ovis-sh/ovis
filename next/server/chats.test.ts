@@ -348,7 +348,9 @@ it("looks through all records once at each change of an agent at work, and not f
   pane.status = "working";
   // the record of what it was told may come late: each second counts at the beginning of a turn
   expect(await seconds(10)).toBe(10);
-  expect(await seconds(50)).toBeLessThanOrEqual(6);
+  const often = await seconds(50);
+  expect(often).toBeGreaterThanOrEqual(4);
+  expect(often).toBeLessThanOrEqual(6);
   for (const change of [() => { says.push("The login is in src/login.ts."); }, () => write("a", ...says), () => write("a", ...says, "and more"), () => { says.push("It works again."); }]) {
     change();
     expect(await seconds(1)).toBe(1);
@@ -377,6 +379,38 @@ it("looks through all records once at each change of an agent at work, and not f
     await seconds(20, "c");
     expect(await seconds(10, "c")).toBe(10);
   } finally { Object.assign(claude, { staysAtWork }); }
+}));
+
+it("sees a number in the words of an agent at work at once, and not only in what it says", () => still(async ({ panes, write, later, looks, of }) => {
+  const pane = panes["p"]!, ask = "Review what is open";
+  let second = 0, words = "Reading…";
+  const seconds = async (n: number, screen: string): Promise<(string | undefined)[]> => {
+    const found: (string | undefined)[] = [];
+    looks();
+    for (let i = 0; i < n; i++) { later(1_000); pane.screen = `${screen}\n${"·✢✳✶✻✽"[++second % 6]} ${words} (${second}s · ↓ ${second * 70} tokens)\n`; found.push((await of())[0]); }
+    return found;
+  };
+  write("b", ask, "Reviewing PR #8390");
+  write("a", ask, "Reviewing PR #8389");
+  pane.status = "working";
+  await seconds(5, shows(ask, "Reviewing PR #8389"));
+  expect(new Set(await seconds(30, shows(ask, "Reviewing PR #")))).toEqual(new Set(["a"]));
+  expect(looks()).toBeLessThan(10);
+  expect(await seconds(3, shows(ask, "Reviewing PR #8390"))).toEqual(["b", "b", "b"]);
+  // each row in which something else counts, and what it is at
+  for (const [now, then] of [["Reviewing PR #1…", "Reviewing PR #2…"], ["Reading (1) a.ts…", "Reading (2) a.ts…"]] as const) {
+    words = now;
+    await seconds(30, shows(ask, "Reviewing PR #8390"));
+    words = then;
+    await seconds(1, shows(ask, "Reviewing PR #8390"));
+    expect(looks()).toBe(1);
+  }
+  for (const row of ["● * 1 of 3… (4s)", "  ✻ 1 of 3… (4s)", "❯ ✻ 1 of 3… (4s)", "✻ Worked for 4s", "  ⎿  4 passed"]) {
+    const screen = shows(ask, "Reviewing PR #8390");
+    await seconds(30, `${screen}\n${row}\n`);
+    await seconds(1, `${screen}\n${row.replace("4", "5")}\n`);
+    expect([row, looks()]).toEqual([row, 1]);
+  }
 }));
 
 it("finds the conversation a pane went on to as soon as that can be told, however long it had stood still", () => still(async ({ panes, write, later, of }) => {
