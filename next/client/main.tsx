@@ -109,7 +109,8 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   const opened = useRef<string>(undefined), came = opened.current === HOME + path;
   // and the app that is opened on a phone begins there too, until somebody touches it: the list they go to later, or load again there, is what they want
   const [isFresh, setFresh] = useState(() => path === "/" && set === undefined && history.state === null);
-  const seeks = narrow ? isFresh : !shown || (came && (missing || isAway(views, pc!)));
+  // An earlier bookmark can name just a workspace. Wait for its front pane before restoring another one.
+  const seeks = (narrow ? isFresh : !shown || (came && (missing || isAway(views, pc!)))) && !new URLSearchParams(location.search).has("ws");
   const [waited, setWaited] = useState(false);
   const last = seeks ? lastLooked(views, narrow || !waited, !narrow) : undefined;
   const waits = seeks && !narrow && last === undefined && !waited && lastLooked(views, false) !== undefined;
@@ -393,9 +394,16 @@ async function start(): Promise<void> {
   tellHere();
   const warn = (error: unknown): void => { console.warn(error); };
 
+  // Install the workspace check before a shell can switch to its terminal and replace the address. The pane
+  // number may have been reused. A notification that arrived during startup takes precedence over the bookmark.
   const ws = new URLSearchParams(location.search).get("ws");
+  if (ws !== null) named ??= [begun, ws];
+  if (named) {
+    const { follow } = await withOld();
+    if (leaving) return;
+    follow(all, ...named);
+  }
   lead = (opened, ws) => { void withOld().then(({ follow }) => { follow(all, opened, ws); }).catch(warn); };
-  if (named) lead(...named); else if (ws !== null) lead(begun, ws);
   // the first picture does not wait for what finds out the news, which hears then all that the PCs told since somebody looks
   let told: PcView[] = [];
   const hear = (): void => { if (!document.hidden) told.push(...all.views().filter((view) => view.connection === "live" && !told.includes(view))); }, forget = (): void => { told = []; };

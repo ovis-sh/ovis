@@ -7,7 +7,7 @@ import { isOpen, type Outbox, PASTED } from "./outbox.ts";
 import { linkTo, ownOf, paneOf, pcOf, type Pcs, toldBy, workspacesOf } from "./pcs.ts";
 import { soon } from "./soon.ts";
 import { say } from "./spoken.tsx";
-import { HOME, screenAt, today } from "./way.ts";
+import { HOME, screenAt, SERVED, today } from "./way.ts";
 import { language } from "./words.ts";
 
 const CLOSED = { en: "The terminal of this link is closed. This is another one of its workspace.", ko: "이 링크의 터미널은 닫혔어요. 같은 워크스페이스의 다른 터미널이에요." }[language];
@@ -37,25 +37,28 @@ function tellClosed(): void {
 
 /** Looks, once the PC's list is there, whether `opened`, the pane the page was opened at, is the one that its link meant, and goes to that one, in today's screens where these cannot show it. */
 export function follow(all: Pcs, opened: string, ws: string): void {
-  const [, address = "", pane] = /^((?:\/pc\/[^/]+)?)\/pane\/([^/]+)/.exec(opened.slice(HOME.length)) ?? [];
-  if (pane === undefined) return;
+  const link = /^((?:\/pc\/[^/]+)?)\/(?:pane\/([^/]+)|$)/.exec(opened.slice(HOME.length));
+  if (!link) return;
+  const [, address = "", pane] = link;
   const look = (): void => {
     // what lay over the screen goes first, and then it is opened
     if (screenAt(location.href) !== opened && isLeaving()) return addEventListener("popstate", look, { once: true });
     const pcs = all.views(), pc = pcs.find((one) => one.address === address);
     // an alert, say, of a PC with an older Ovis: only today's screens show its panes. Where that is the page's own, `leave` has more to do first
-    if (pc?.connection === "update") { end(); if (pc !== ownOf(pcs) && screenAt(location.href) === opened) toEarlier(); return; }
+    if (pc?.connection === "update") { end(); if (pc !== ownOf(pcs) && screenAt(location.href) === opened) toEarlier(ws); return; }
     // one whose runtime has not answered yet still tells what was there before
     if (pc?.connection !== "live" || pcOf(pc)?.problem) return;
     end();
     if (screenAt(location.href) !== opened) return;
-    const id = decodeURIComponent(pane), other = meant(workspacesOf(pc), id, ws);
+    const id = pane ? decodeURIComponent(pane) : "", other = meant(workspacesOf(pc), id, ws);
+    const page = new URLSearchParams(location.search).get("settings");
     // it may only have gone to another workspace: it keeps the id it was told by first, and herdr's own of it is another one then
-    const kept = paneOf(pc, id), moved = kept && (other === id || kept.own !== undefined) ? id : toldBy(pc, id);
-    if ((moved ?? other) === id) return history.replaceState(history.state, "", opened);
-    go(linkTo(pc, moved ?? other), true);
+    const kept = paneOf(pc, id), moved = !pane ? undefined : kept && (other === id || kept.own !== undefined) ? id : toldBy(pc, id);
+    if ((moved ?? other) === id) history.replaceState(history.state, "", opened);
+    else go(linkTo(pc, moved ?? other), true);
+    if (page && /^[a-z-]+$/.test(page)) go(page === "menu" ? `${HOME}/settings` : `${HOME}/settings/${page}`);
     // the way there may be the one back, which takes a moment
-    if (moved !== undefined) return;
+    if (!pane || other === id || moved !== undefined) return;
     if (isLeaving()) addEventListener("popstate", tellClosed, { once: true }); else tellClosed();
   };
   // whoever has begun to write is where they want to be, also after a reload
@@ -66,9 +69,17 @@ export function follow(all: Pcs, opened: string, ws: string): void {
 }
 
 /** The PC has only today's screens now: to the same one of them. */
-function toEarlier(): void {
-  const [, pc = "", pane, face] = /^((?:\/pc\/[^/]+)?)\/pane\/([^/]+)(?:\/([^/]+))?/.exec(screenAt(location.href).slice(HOME.length)) ?? [];
-  location.replace(pane === undefined ? today() : today(pc, decodeURIComponent(pane), face === "terminal" ? face : "chat"));
+function toEarlier(ws?: string): void {
+  const [, pc = "", pane, face, file] = /^((?:\/pc\/[^/]+)?)\/(?:pane\/([^/]+)(?:\/([^/]+)(?:\/([^/]+))?)?|$)/.exec(screenAt(location.href).slice(HOME.length)) ?? [];
+  const href = today(pc, pane && decodeURIComponent(pane), face === "terminal" ? face : "chat");
+  // A shell keeps these names in the fragment. Only a PC's own page uses a query string.
+  if (!SERVED) return location.replace(href);
+  const to = new URL(href, location.href), asked = new URLSearchParams(location.search);
+  const workspace = ws ?? asked.get("ws"), page = asked.get("settings");
+  if (workspace) to.searchParams.set("ws", workspace);
+  if (page) to.searchParams.set("settings", page);
+  if (face === "file" && file) to.searchParams.set("file", decodeURIComponent(file));
+  location.replace(to.href);
 }
 /** More than this its message box does not send. */
 const MOST = 20_000;
