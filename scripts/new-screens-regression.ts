@@ -249,16 +249,17 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await page.route("**/v1/events*", (route) => {
       if (rollback) process.env["OVIS_NEW_FIRST"] = "0";
       return route.fulfill({ contentType: "text/html", body: "<!doctype html>" });
-    });
+    }, { times: 1 });
     await page.addInitScript(() => { window.WebSocket = class extends WebSocket { constructor(url: string | URL, of?: string | string[]) { if (String(url).includes("/v1/events")) throw new Error("no such socket"); super(url, of); } }; });
     try {
       await page.goto(`${origin}/next/pane/${name}/terminal`);
+      // The new page has to hand off first. Check that navigation separately from the earlier client's connection.
+      await page.waitForURL((url) => url.pathname === "/" && url.searchParams.get("pane") === pane);
       await today(page, pane);
       assert.equal(new URL(page.url()).searchParams.get("view"), "terminal");
       assert.equal(await page.evaluate(() => sessionStorage.getItem("ovis:next-stay")), rollback ? null : "1");
     } finally { delete process.env["OVIS_NEW_FIRST"]; }
     if (rollback) {
-      await page.unroute("**/v1/events*");
       await page.reload();
       await at(page, `/next/pane/${name}/terminal`);
     }
