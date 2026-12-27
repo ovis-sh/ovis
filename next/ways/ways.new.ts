@@ -639,7 +639,7 @@ export const NEW_WAYS: Ways = {
     const { start, ...tree } = pc.layouts.at(-1) as { start: { agent: string; first: { text: string } } };
     deepEqual([tree, start.agent, start.first.text], [{ do: "new_worktree", workspace: "checkout", branch: "fix/cart", base: "refs/pull/42/head" }, "claude", "Finish it"]);
     // what was begun comes back with a page that is loaded before its message has gone
-    await until(async () => path(page).startsWith("/next/pane/") && !await page.evaluate<boolean>("/going:/.test(sessionStorage.getItem('ovis:next-new-work') ?? '')"));
+    await until(async () => path(page).startsWith("/next/pane/") && !await page.evaluate<boolean>("/\"goes\"/.test(sessionStorage.getItem('ovis:next-new-work') ?? '')"));
     // whose branch is open already gets a tab there: git makes no second checkout of it
     await open("/next/new");
     await field(page, "Directory").fill(url);
