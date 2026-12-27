@@ -190,9 +190,12 @@ export class UsageService {
     let found: Found[];
     try { found = await provider.signIns(this.ctx); } catch { return true; }
     const now = found.find((signIn) => `${provider.id}|${signIn.source}` === source);
-    if (now && ("locked" in now || holderOf(now) === entry.holder)) return true;
-    // a token that was only renewed: a workspace alone does not say it, as others sign in to the same one
-    if (now?.account && now.account.label === entry.usage?.account && legacyKeyOf(provider.id, now) === entry.legacyKey) return true;
+    if (now && "locked" in now) return true;
+    // the workspace stands beside the token in Codex's file, so that one token can be there for another one; and a token
+    // that was only renewed is told by the name too, as others sign in to the same workspace
+    const place = now ? legacyKeyOf(provider.id, now) : null;
+    if (now && holderOf(now) === entry.holder && (place === null || place === entry.legacyKey)) return true;
+    if (now?.account && now.account.label === entry.usage?.account && place === entry.legacyKey) return true;
     this.searches.delete(provider.id);
     this.entries.delete(source);
     return false;
