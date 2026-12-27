@@ -57,7 +57,7 @@ const withoutAddress = (one: Written): Written => ({ ...one, git: undefined, fol
 function write(form: string, now: Written | null): void {
   const all = now ? { ...written.get(form), ...now } : {};
   if (Object.values(all).some(Boolean)) written.set(form, all); else written.delete(form);
-  try { sessionStorage.setItem(WRITTEN, JSON.stringify([...written].map(([name, one]) => [name, withoutAddress(one)]))); } catch { /* until the page is closed */ }
+  try { sessionStorage.setItem(WRITTEN, JSON.stringify([...written].filter(([name]) => !name.startsWith("aside:")).map(([name, one]) => [name, withoutAddress(one)]))); } catch { /* until the page is closed */ }
   for (const tell of listeners) tell();
 }
 const listeners = new Set<() => void>(), hear = (tell: () => void): () => void => { listeners.add(tell); return () => { listeners.delete(tell); }; };
@@ -79,9 +79,11 @@ for (const [name, was] of [...written]) {
 }
 /** What a PC is being asked for now. */
 const asking = new Set<string>();
+/** What stands in a form is of one address. That of another one lies aside meanwhile, with the start that nobody answered for: `aside:<form> <address>`, only as long as this page. By the start: the address it is about, and where it lies. */
+const abouts = new Map<string, string>(), asides = new Map<string, string>();
 /** Also what is on its way with work that is being begun: it does not come back when the PC refuses that. */
 function throwAway(form: string): void {
-  for (const name of [...written.keys()]) if (name.startsWith("going:") && name.endsWith(` ${form}`)) write(name, null);
+  for (const name of [...written.keys()]) if (name.startsWith("going:") && name.endsWith(` ${form}`) && !asides.has(name.slice(6, name.indexOf(" ")))) write(name, null);
   write(form, { folder: undefined, git: undefined, name: "", first: "", may: undefined, how: undefined, group: undefined });
 }
 /** By what the address names, the PC and the kind of work that somebody chose in the form: they stay as long as what was written there. */
@@ -93,10 +95,19 @@ function keepChosen(place: string, now: { pc: string | null; tree: Making } | nu
 }
 /** Of no use where nothing waits on that PC. */
 const chosenOf = (place: string): { pc: string | null; tree: Making } | undefined => { const now = chosenAt.get(place), form = `${now?.pc ?? ""}||`; return now && (written.has(form) || draftOf(form)) ? now : undefined; };
-/** Has new work on that PC begin at an address the next time it is opened, as if somebody had written it there. What was begun there and may not have been was about another one. */
+/** Has new work on that PC begin at an address the next time it is opened, as if somebody had written it there. */
 export function beginNextAt(pc: PcView, git: string): void {
-  const form = `${pc.address}||`, was = written.get(form);
-  write(form, { git, ...was?.began && was.git !== git && { began: undefined, before: was.began } });
+  const form = `${pc.address}||`, was = written.get(form), of = was?.git ?? abouts.get(was?.began ?? "") ?? "", aside = (address: string): string => `aside:${form} ${address}`;
+  if (was && of !== git) {
+    write(aside(of), was);
+    if (was.began) asides.set(was.began, aside(of));
+    const back = written.get(aside(git)), before = was.began ?? was.before;
+    if (back?.began) asides.delete(back.began);
+    write(aside(git), null);
+    write(form, null);
+    write(form, { ...back ?? { ...was, began: undefined }, before: before === back?.began ? undefined : before });
+  }
+  write(form, { git });
   keepChosen(`${pc.address}|`, { pc: pc.address, tree: null });
 }
 /** The PCs that were asked for their agents since this page was loaded, or since somebody went to add one. */
@@ -263,14 +274,16 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
     write(begun, { began });
     if (going) write(going, saved);
     asking.add(began);
+    if (git) abouts.set(began, git);
     const outcome = await ask(pc.address, change);
     asking.delete(began);
     // the folder and the words of a message are not lost where nobody can say what became of it. A refusal says nothing of the one before, which may stand all the same
-    if (written.get(begun)?.before === began) { if (!("unsure" in outcome)) write(begun, { before: undefined }); }
-    else if ("unsure" in outcome) write(begun, { began });
-    else if (written.get(begun)?.began === began) write(begun, { began: "failed" in outcome || asking.has(wrote?.began ?? "") ? wrote?.began : undefined });
+    const lies = asides.get(began) ?? begun;
+    if (!("unsure" in outcome) && written.get(begun)?.before === began) write(begun, { before: undefined });
+    if ("unsure" in outcome) write(lies, { began });
+    else if (written.get(lies)?.began === began) write(lies, { began: "failed" in outcome || asking.has(wrote?.began ?? "") ? wrote?.began : undefined });
     // nor do words come back that somebody threw away meanwhile
-    if (!("pane" in outcome) && !(going && !written.has(going))) write(begun, joined(("failed" in outcome ? wrote && { ...wrote, began: undefined } : saved) ?? {}, written.get(begun)));
+    if (!("pane" in outcome) && !(going && !written.has(going))) write(lies, joined(("failed" in outcome ? wrote && { ...wrote, began: undefined } : saved) ?? {}, written.get(lies)));
     if ("pane" in outcome && (asks || git !== null) && "folder" in change && change.folder) rememberFolder(pc, change.folder);
     if ("pane" in outcome && outcome.pane && groups && change.do !== "open_worktree") {
       keepGroup(pc.address, "folder" in change && change.folder || inFolder, group);
@@ -280,7 +293,7 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
     // it was started with that: this is where one sees it, until it is in the record, and gets it back where that could not be
     const told = "start" in change ? change.start?.first : undefined;
     // words that nobody was told wait here, where another beginning took the place of theirs
-    if ("pane" in outcome && !told && wrote?.first?.trim()) write(begun, joined(wordsOf(wrote), written.get(begun)));
+    if ("pane" in outcome && !told && wrote?.first?.trim()) write(lies, joined(wordsOf(wrote), written.get(lies)));
     if ("pane" in outcome && !written.has(begun)) keepChosen(place, null);
     const sent = "pane" in outcome && outcome.pane && told ? outbox.send(pc.address, outcome.pane, { kind: "message", text: told.text, files: [], conversation: null, after: null, begun: true }, told.request) : null;
     if (going) { if (sent) void sent.finally(() => write(going, null)); else write(going, null); }

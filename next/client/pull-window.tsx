@@ -38,7 +38,7 @@ type State = Pulls[number]["state"];
 /** What the host of today's screens answers (packages/protocol/pull-request.ts), as much of it as is shown. */
 interface Check { name: string; workflow: string | null; state: "pass" | "fail" | "pending" | "skipped" | "neutral"; url: string | null; job_id: string | null }
 interface View { title: string; author?: string | null; state: "open" | "closed" | "merged"; draft: boolean; head_ref: string; base_ref: string; checks: Check[] }
-interface Item { repo_name: string; number: number; title: string; url: string; state?: View["state"]; draft: boolean; author: string | null; checks_state: "pass" | "fail" | "pending" | "none"; checks_label: string; review_decision: string | null; pane_id: string | null }
+interface Item { repo_name: string; number: number; title: string; url: string; state?: View["state"]; draft: boolean; author: string | null; checks_state: "pass" | "fail" | "pending" | "none"; checks_label: string; review_decision: string | null; pane_id: string | null; workspace_id: string | null }
 interface Overview { items: Item[]; repos_checked: number; cli_warning: { code: string; message: string } | null }
 interface Why { code: string | null; message: string }
 /** One to be shown, with what is known of it before it is read. `pane`: that of its worktree. */
@@ -65,8 +65,14 @@ const stateOf = ({ state, draft }: Pick<View, "state" | "draft">, checks: "fail"
 const Line = ({ children, alert = false }: { children: ReactNode; alert?: boolean }) => <p role={alert ? "alert" : "status"} className="py-6 text-center text-sm text-dim wrap-anywhere">{children}</p>;
 /** A link to another screen, which closes the window. */
 const Leads = ({ to, className, children }: { to: string; className: string; children: ReactNode }) => <Drawer.Close nativeButton={false} render={<a href={to} role="link" />} className={className}>{children}</Drawer.Close>;
-/** Leads to new work with its address filled in. The form of that is not here yet; where it cannot come, its screen says so. */
-const Starts = ({ pc, url, className }: { pc: PcView; url: string; className: string }) => <Drawer.Close className={className} onClick={() => void import("./new.tsx").then(({ beginNextAt }) => beginNextAt(pc, url), () => {}).then(() => go(`${HOME}${pc.address}/new`))}>{w.starts}</Drawer.Close>;
+/** Leads to new work with its address filled in. The form of that is not here yet; where it cannot come, its screen says so. Whoever goes elsewhere meanwhile stays there. */
+function Starts({ pc, url, className }: { pc: PcView; url: string; className: string }) {
+  const start = (): void => {
+    const here = location.href, then = (fill?: () => void): void => { if (location.href === here) { fill?.(); go(`${HOME}${pc.address}/new`); } };
+    import("./new.tsx").then(({ beginNextAt }) => then(() => beginNextAt(pc, url)), () => then());
+  };
+  return <Drawer.Close className={className} onClick={start}>{w.starts}</Drawer.Close>;
+}
 /** Why there is nothing to be seen, and where somebody can change that. */
 const Trouble = ({ why: { code, message } }: { why: Why }) => <Line alert>{w.why[code ?? ""] ?? (message ? `${w.failed} (${message})` : w.failed)}
   {SERVED && code !== null && /^gh_(?:missing|signed_out)$/.test(code) && <Leads to={`${HOME}/settings/github`} className="mt-2 grid min-h-11 place-items-center font-medium text-accent">{w.settings}</Leads>}</Line>;
@@ -108,10 +114,11 @@ function CheckRow({ pc, check: { name, workflow, state, url, job_id }, log, firs
 }
 
 /** One of them, read by the PC that has its worktree. `asks`: the pane and folder from which that is done. */
-function Detail({ pc, one, asks, times }: { pc: PcView; one: One; asks: Record<string, string>; times: number }) {
+function Detail({ pc, one, asks, times, onState }: { pc: PcView; one: One; asks: Record<string, string>; times: number; onState: (state: View["state"]) => void }) {
   const { hostname, host, pathname } = new URL(one.url), repo = `${hostname === "github.com" ? "" : `${host}/`}${pathname.split("/").slice(1, 3).join("/")}`;
   const query = (more: Record<string, string>): string => String(new URLSearchParams({ ...asks, pr_repo: repo, ...more }));
   const { read, why, busy } = useRead<View>(pc, `workspace/pr?${query({ pr_number: String(one.number), ...times > 0 && { refresh: "1" } })}`, times), many = (state: Check["state"]): number => read?.checks.filter((check) => check.state === state).length ?? 0;
+  useEffect(() => { if (read) onState(read.state); }, [read]);
   const state = read ? stateOf(read, many("fail") > 0 ? "fail" : many("pending") > 0 ? "pending" : "other") : one.state, author = read?.author ?? one.author;
   return <div aria-busy={busy}>
     <p className="text-base font-semibold text-strong wrap-anywhere">{read?.title ?? one.title}</p>
@@ -131,9 +138,9 @@ function All({ pc, times, begins, onShow }: { pc: PcView; times: number; begins:
   const items = read.items.filter(({ state = "open" }) => state === "open");
   if (items.length === 0) return <Line>{read.repos_checked === 0 ? w.noRepos : w.none}</Line>;
   const groupOf = ({ checks_state, review_decision, draft }: Item): keyof typeof w.groups => checks_state === "fail" || review_decision === "CHANGES_REQUESTED" ? "attention" : checks_state === "pending" ? "pending" : draft ? "draft" : "ready";
-  const one = ({ number, url, title, author, draft, checks_state, checks_label, review_decision, repo_name, pane_id }: Item): One => {
+  const one = ({ number, url, title, author, draft, checks_state, checks_label, review_decision, repo_name, pane_id, workspace_id }: Item): One => {
     const n = Number(/^\d+/.exec(checks_label)?.[0]), pane = pane_id === null ? undefined : paneOf(pc, pane_id)?.id ?? toldBy(pc, pane_id);
-    return { number, url, title, author, pane, starts: begins && pane_id === null, state: stateOf({ state: "open", draft }, checks_state === "fail" || checks_state === "pending" ? checks_state : "other", review_decision), more: [repo_name, n > 0 && (checks_state === "fail" ? w.failing(n) : checks_state === "pending" && w.running(n))].filter(Boolean).join(" · ") };
+    return { number, url, title, author, pane, starts: begins && pane_id === null && workspace_id === null, state: stateOf({ state: "open", draft }, checks_state === "fail" || checks_state === "pending" ? checks_state : "other", review_decision), more: [repo_name, n > 0 && (checks_state === "fail" ? w.failing(n) : checks_state === "pending" && w.running(n))].filter(Boolean).join(" · ") };
   };
   return <div className="-mt-4">{(["attention", "ready", "pending", "draft"] as const).map((group) => {
     const those = items.filter((item) => groupOf(item) === group);
@@ -152,17 +159,17 @@ export function PullWindow({ pcs, asked: { of, url }, onClose }: { pcs: readonly
   // it stays what it was opened for, though its workspace is closed or has others meanwhile
   const at = of.lastIndexOf("|"), pc = pcs.find(({ address }) => address === of.slice(0, at)), now = pc && workspacesOf(pc).find(({ id }) => id === of.slice(at + 1));
   const [was] = useState(now), workspace = now ?? was, pulls = was?.pulls ?? [], repo = reposOf(pulls), opens = now?.front ?? now?.panes[0], ones = pulls.map((pull): One => ({ ...pull, pane: opens, more: repo(pull.url) }));
-  const direct = ones.find((one) => one.url === url), [chosen, choose] = useState<One | null>(null), one = chosen ?? direct, [times, setTimes] = useState(0);
+  const direct = ones.find((one) => one.url === url), [chosen, choose] = useState<One | null>(null), one = chosen ?? direct, [times, setTimes] = useState(0), [stands, setStands] = useState<View["state"]>("open");
   const anyPane = pc && workspacesOf(pc).flatMap((each) => panesOf(pc, each))[0], /** Where they can still be read once the last pane there has closed. */ [before] = useState(anyPane?.folder);
   if (!pc) return null;
   const all = workspace ? ones : null, from = (one?.pane !== undefined && paneOf(pc, one.pane)) || anyPane, folder = from?.folder ?? before;
-  const show = (next: One | null): void => { setTimes(0); choose(next); };
+  const show = (next: One | null): void => { setTimes(0); setStands("open"); choose(next); };
   return <Window wide title={one ? w.one(one.number) : [t.pullRequests, workspace ? workspace.name : pcs.length > 1 && pc.name].filter(Boolean).join(" · ")} onClose={onClose}
     before={chosen && <Within onBack={() => show(null)} />}
     tools={(one || !all) && <button type="button" className={`${TOOL} text-dim`} aria-label={w.again} title={w.again} onClick={() => setTimes(times + 1)}><RefreshCw size={16} /></button>}
-    foot={one && <>{/^https?:\/\//.test(one.url) && <a className={BTN} href={one.url} target="_blank" rel="noreferrer">{w.onGitHub}<ExternalLink size={14} aria-hidden /></a>}{one.pane !== undefined && <Leads to={linkTo(pc, one.pane)} className={BTN_PRIMARY}>{w.worktree}</Leads>}{one.starts && <Starts pc={pc} url={one.url} className={BTN_PRIMARY} />}</>}>
+    foot={one && <>{/^https?:\/\//.test(one.url) && <a className={BTN} href={one.url} target="_blank" rel="noreferrer">{w.onGitHub}<ExternalLink size={14} aria-hidden /></a>}{one.pane !== undefined && <Leads to={linkTo(pc, one.pane)} className={BTN_PRIMARY}>{w.worktree}</Leads>}{one.starts && stands === "open" && canBegin(pcs, pc) && <Starts pc={pc} url={one.url} className={BTN_PRIMARY} />}</>}>
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-1 pb-5">
-      {one ? folder !== undefined ? <Detail key={one.url} {...{ pc, one, times }} asks={{ ...from && { pane_id: todays(from) }, directory: folder }} /> : <Trouble why={{ code: null, message: "" }} /> : all ? <Rows all={all} pc={pc} onShow={show} /> : <All {...{ pc, times }} begins={canBegin(pcs, pc)} onShow={show} />}
+      {one ? folder !== undefined ? <Detail key={one.url} {...{ pc, one, times }} onState={setStands} asks={{ ...from && { pane_id: todays(from) }, directory: folder }} /> : <Trouble why={{ code: null, message: "" }} /> : all ? <Rows all={all} pc={pc} onShow={show} /> : <All {...{ pc, times }} begins={canBegin(pcs, pc)} onShow={show} />}
     </div>
   </Window>;
 }
