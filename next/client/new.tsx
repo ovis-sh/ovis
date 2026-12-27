@@ -57,11 +57,13 @@ function write(form: string, now: Written | null): void {
   for (const tell of listeners) tell();
 }
 const listeners = new Set<() => void>(), hear = (tell: () => void): () => void => { listeners.add(tell); return () => { listeners.delete(tell); }; };
-/** A first message goes with what its agent may do. */
-const wordsOf = (was: Written): Written => was.first?.trim() ? { first: was.first, ...was.may && { may: was.may }, ...was.how && { how: was.how } } : {};
-/** Only the folder and a first message stay where nobody knows whether the start came through: a name would leak into the next work. */
+/** What an agent may do and what it runs at. */
+const runsOf = (was: Written): Written => ({ ...was.may && { may: was.may }, ...was.how && { how: was.how } });
+/** A first message goes with those of its agent. */
+const wordsOf = (was: Written): Written => was.first?.trim() ? { first: was.first, ...runsOf(was) } : {};
+/** Only the folder, a first message and what the agent may do stay where nobody knows whether the start came through: a name would leak into the next work. */
 const keptOf = (was: Written | undefined): Written | null => {
-  const kept: Written = { ...was?.folder && { folder: was.folder }, ...was && wordsOf(was) };
+  const kept: Written = { ...was?.folder && { folder: was.folder }, ...was && { ...wordsOf(was), ...runsOf(was) } };
   return Object.keys(kept).length > 0 ? kept : null;
 };
 /** What is being begun waits under a name of its own, `going:<id> <form>`, for the PC's answer: a phone may throw the page away before it comes. Then its folder and message stand before what was written there since. */

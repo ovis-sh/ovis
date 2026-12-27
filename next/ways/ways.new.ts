@@ -469,15 +469,24 @@ export const NEW_WAYS: Ways = {
     await see(agent(page));
     equal(await name.getAttribute("aria-pressed"), "false");
     await tap(name);
+    await picks(page, "Claude Code");
     await see(may);
     equal(await may.inputValue(), "");
+    // nor does it come back with more where nobody could say what became of it
+    await may.selectOption("plan");
+    other.loseNext = 1;
+    await tap(page.getByRole("button", { name: "Start", exact: true }));
+    await see(page.getByRole("button", { name: "Start all the same" }));
+    await page.reload();
+    await until(async () => await may.count() === 1 && await may.inputValue() === "plan");
+    await see(page.getByText(/It may have started all the same/));
     // and it begins as it was, after another page too
     await field(page, "First message (optional)").fill("Fix the login");
     await may.selectOption("plan");
     await effort.selectOption("low");
     await page.reload();
     await stands();
-    await tap(page.getByRole("button", { name: "Start", exact: true }));
+    await tap(page.getByRole("button", { name: /^Start/ }));
     await until(() => other.typed.some((one) => one.includes('"permission":"plan"') && one.includes('"effort":"low"') && one.includes("Fix the login")));
   } },
 
