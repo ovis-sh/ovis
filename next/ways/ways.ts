@@ -1451,6 +1451,8 @@ export const WAYS: Ways = {
     await see(says.getByText("It costs $5 or $10"));
     // what comes after the first picture is here
     await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name }) => name.includes('/pane-menu-'))"));
+    // nor a moment later, when the page has nothing else to do
+    await Bun.sleep(500);
     equal(asked.length, 0);
     pc.lacks = /\/maths-/;
     pc.another("pay", talk({ type: "text", text: "So $E = mc^2$ holds, and $a^2$ too." }));

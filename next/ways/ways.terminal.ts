@@ -1860,6 +1860,7 @@ export const TERMINAL_WAYS: Ways = {
         { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "beside" } }, alone: null });
     };
     const ends = (): void => {
+      pc.terminal("beside").end();
       pc.gone("pane:beside");
       pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"] }, { kind: "tab", id: "pay-tab", name: "Both", shape: { pane: "pay" }, alone: null });
     };
@@ -1871,6 +1872,7 @@ export const TERMINAL_WAYS: Ways = {
     await see(other.locator(".ghostty-row", { hasText: "beside" }));
     await other.locator(".pane-canvas").click();
     await until(() => page.url().includes("/pane/beside"));
+    await until(() => other.evaluate((pane) => pane.contains(document.activeElement)));
     await page.keyboard.type("exit");
     await page.keyboard.press("Enter");
     await until(() => pc.terminal("beside").typed === "exit\r");
@@ -1892,18 +1894,20 @@ export const TERMINAL_WAYS: Ways = {
     await see(other);
     await other.locator(".pane-canvas").click();
     await until(() => page.url().includes("/pane/beside"));
+    await until(() => other.evaluate((pane) => pane.contains(document.activeElement)));
     await page.keyboard.type("rm ");
     await until(() => pc.terminal("beside").typed === "rm ");
     ends();
     await until(() => page.url().includes("/pane/pay"));
     // as they type on: also once the other terminal stands and could have taken the keyboard
     for (const letter of "old words") { await page.keyboard.press(letter === " " ? "Space" : letter); await Bun.sleep(120); }
-    equal(kept.typed, typed);
+    deepEqual([kept.typed, pc.terminal("beside").typed], [typed, "rm "]);
     // who writes somewhere else meanwhile is not taken out of it
     both();
     await see(other);
     await other.locator(".pane-canvas").click();
     await until(() => page.url().includes("/pane/beside"));
+    await until(() => other.evaluate((pane) => pane.contains(document.activeElement)));
     const search = page.getByRole("searchbox").first();
     await search.click();
     await search.pressSequentially("ref");

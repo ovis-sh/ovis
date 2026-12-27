@@ -755,7 +755,7 @@ export const THUMB_WAYS: Ways = {
       } } });
       // as a browser does by itself, before the page hears of it
       document.addEventListener("visibilitychange", () => { if (document.hidden) for (const release of [...held]) release(); }, true);
-      localStorage.setItem("ovis:settings", JSON.stringify({ keepScreenOn: true }));
+      if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ keepScreenOn: true }));
     });
     const failed: string[] = [];
     page.on("pageerror", (error) => { failed.push(error.message); });
@@ -777,11 +777,13 @@ export const THUMB_WAYS: Ways = {
     await page.getByRole("button", { name: "Send", exact: true }).tap();
     await until(() => pc.typed.length === 1);
     deepEqual(failed, []);
-    equal(await page.evaluate("JSON.parse(localStorage.getItem('ovis:settings')).keepScreenOn"), true);
     // and asked for again the next time, when the device may have more in its battery
     await hide(true);
     await page.evaluate("lit.refused = false");
     await hide(false);
+    await until(async () => await lit() === 1);
+    // nor has the refusal taken the choice back
+    await page.reload();
     await until(async () => await lit() === 1);
   } },
 
