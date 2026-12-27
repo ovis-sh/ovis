@@ -8469,7 +8469,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await field.fill("mine");
     pc.put(known);
     // the box tells the folder of its file once that is another than the pane's
-    await see(page.locator("header").getByText("src", { exact: true }));
+    await see(page.locator("header").getByText(/^\d+ B · src$/));
     // what was not finished meanwhile is no reason to close it
     const sent = Promise.withResolvers<void>();
     pc.saving = sent.promise;
@@ -8745,7 +8745,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => chat.getByRole("button", { name: "The page" }).locator("img").evaluate((picture) => (picture as unknown as { naturalWidth: number }).naturalWidth === 40));
     await tap(named("refund.ts"));
     await see(box.getByText("// this is src/orders/refund.ts"));
-    await see(box.getByText("src/orders", { exact: true }));
+    await see(box.getByText(/^\d+ B · src\/orders$/));
     ok(decodeURIComponent(page.url()).endsWith("/file//home/me/shop/src/orders/refund.ts#L2"));
     // back is the chat, and not the place where nothing was
     await tap(back);
@@ -8886,6 +8886,88 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await stand("README.md", `localhost:${served.port}`, "Changed files 3");
     await boxes.nth(2).getByRole("button", { name: "Close" }).click();
     await stand("README.md", `localhost:${served.port}`);
+  } },
+
+  "files on a PC: they share the room of their pane alone, a name can be typed at once, and what changed has a dot": { size: { width: 1440, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.6, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    await open("/next/pane/pay");
+    const wide = async (what: Locator): Promise<number> => (await what.boundingBox())!.width, pane = (name: string): Locator => page.locator(`section[data-menu='pane:${name}']`), box = page.locator("[data-box]");
+    await see(pane("export"));
+    const [own, other] = [await wide(pane("pay")), await wide(pane("export"))], files = page.getByRole("link", { name: "Files", exact: true });
+    await files.click();
+    const find = box.getByRole("searchbox", { name: "Find a file by its name" }), stands = async (): Promise<void> => {
+      ok(Math.abs(await wide(pane("export")) - other) < 1, "the other pane keeps its width");
+      ok(Math.abs(await wide(pane("pay")) - own / 2) < 1 && Math.abs(await wide(box) - own / 2) < 1, "and its own shares with it");
+    };
+    await until(() => find.evaluate((field) => field === document.activeElement));
+    await stands();
+    // nor does it go to the other one with who works there
+    await pane("export").getByRole("textbox").first().click();
+    await page.waitForURL(/\/pane\/export(\/|$)/);
+    await stands();
+    // what is new and what changed, in the folders and among what was found
+    await box.getByRole("button", { name: "src" }).click();
+    await box.getByRole("button", { name: "lib" }).click();
+    await see(box.getByRole("link", { name: "idempotency.ts" }).getByRole("img", { name: "New file" }));
+    equal(await box.getByRole("link", { name: "README.md" }).getByRole("img").count(), 0);
+    await find.fill("payments");
+    await see(box.getByRole("link", { name: /payments\.ts/ }).getByRole("img", { name: "Changed since the last commit" }));
+    await box.getByRole("button", { name: "Clear search" }).click();
+    equal(await find.inputValue(), "");
+    ok(await find.evaluate((field) => field === document.activeElement));
+    await box.getByRole("link", { name: "README.md" }).click();
+    await see(box.getByRole("heading", { name: /^README\.md ?\d+ B$/ }));
+    // one that stands there from before takes the keys from nobody
+    await box.getByRole("button", { name: "Back" }).click();
+    await page.reload();
+    await see(find);
+    equal(await find.evaluate((field) => field === document.activeElement), false);
+  } },
+
+  "a file that did not come while the PC is there is not said to have no connection": { async walk({ page, open }) {
+    // in the page itself: what its worker asks for in Safari no route of Playwright meets
+    await page.addInitScript(`{ const { fetch } = window; window.lost = true; window.fetch = (...of) => window.lost && /\\/v1\\/files/.test(of[0].url ?? of[0]) ? Promise.reject(new TypeError("Load failed")) : fetch(...of); }`);
+    await open("/next/pane/pay/file/README.md");
+    await see(page.getByText("This could not be read."));
+    equal(await page.getByText("No connection").count(), 0);
+    await page.evaluate("window.lost = false");
+    await page.getByRole("button", { name: "Try again" }).tap();
+    await see(page.getByRole("heading", { name: "checkout-api" }));
+  } },
+
+  "files: what is new in a folder that stands there has its dot, a file has the size it has on the PC, and a search that a cut ended says so": { async walk({ page, pc, open }) {
+    const shop = "/home/me/shop", text = `${shop}/ends.txt`;
+    pc.change("pay", { status: "idle" });
+    pc.files.set(text, "old\r\n");
+    pc.files.set(`${shop}/a\\b.txt`, "one");
+    pc.changes = { ...pc.changes!, files: [...pc.changes!.files, { path: "a/b.txt", was: null, what: "changed", added: 1, removed: 1 }] };
+    await page.addInitScript(`{ const { fetch } = window; window.fetch = (...of) => window.lost && /[?&]named=/.test(of[0].url ?? of[0]) ? Promise.reject(new TypeError("Load failed")) : fetch(...of); }`);
+    await open(`/next/pane/pay/file/${encodeURIComponent(shop)}`);
+    await see(page.getByRole("link", { name: "a\\b.txt" }));
+    pc.files.set(`${shop}/built.txt`, "one");
+    pc.changes = { ...pc.changes, files: [...pc.changes.files, { path: "built.txt", was: null, what: "new", added: null, removed: null }] };
+    await see(page.getByRole("link", { name: "built.txt" }).getByRole("img", { name: "New file" }));
+    // another file by that name on Linux
+    equal(await page.getByRole("link", { name: "a\\b.txt" }).getByRole("img").count(), 0);
+    // somebody else has saved the same words meanwhile, with other ends of the lines
+    await page.getByRole("link", { name: "ends.txt" }).tap();
+    await page.getByRole("button", { name: "Edit" }).tap();
+    await page.getByRole("textbox", { name: "ends.txt" }).fill("new\n");
+    pc.files.set(text, "new\n");
+    await page.getByRole("button", { name: "Save" }).tap();
+    await see(page.getByRole("button", { name: "Edit" }));
+    await see(page.getByRole("heading", { name: /^ends\.txt ?4 B$/ }));
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
+    // the request fails before anybody knows that the connection is gone
+    await page.evaluate("window.lost = true");
+    await page.getByRole("searchbox", { name: "Find a file by its name" }).fill("read");
+    await see(page.getByText("This could not be read."));
+    pc.off = true;
+    pc.cut();
+    await gone(page.getByText("This could not be read."));
+    await see(page.getByText("No connection").first());
   } },
 
   "who followed links in the box of a web page gets out of it at once, and everything still leads somewhere": { async walk({ page, open }) {
@@ -10481,6 +10563,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/");
     const begins = page.getByRole("main").getByRole("link", { name: "New work" });
     await see(begins);
+    await see(page.getByRole("main").getByText("Nothing is open on this PC."));
     // a connection that is gone only just now has closed nothing
     pc.off = true;
     pc.cut();
@@ -13355,13 +13438,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("combobox", { name: "Interface font" }).click();
     await page.getByRole("option", { name: "Noto Sans" }).click();
 
-    // Point 14: Japanese shows its own name and can be chosen again
-    await page.getByRole("combobox", { name: "Language" }).click();
-    await page.getByRole("option", { name: "日本語" }).click();
-    await see(page.getByRole("combobox", { name: "Language" }).getByText("日本語"));
-    await page.getByRole("combobox", { name: "Language" }).click();
-    await page.getByRole("option", { name: "System" }).click();
-
     await page.getByRole("link", { name: "Chat", exact: true }).click();
     await page.getByRole("radiogroup", { name: "Chat width" }).getByRole("radio", { name: "Wide" }).click();
     await see(page.locator('html[data-chat="wide"]'));
@@ -13518,7 +13594,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("switch", { name: "Show pictures in the terminal" }));
     equal(await page.getByRole("radiogroup", { name: "Bar style" }).count(), 0);
     const herdr = page.getByRole("radiogroup", { name: "herdr window" });
-    equal(await herdr.getByRole("radio", { name: "Follow its focus" }).getAttribute("aria-checked"), "true");
+    // what today's follows besides is not offered here
+    equal(await herdr.getByRole("radio", { name: "Use alongside" }).getAttribute("aria-checked"), "true");
     await herdr.getByRole("radio", { name: "Separate" }).click();
     equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").followHerdrFocus), false);
 
@@ -13830,9 +13907,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await box(page).evaluate((field) => (field as unknown as { taken?: boolean }).taken), undefined, "the box took the keyboard");
   } },
 
-  "settings let the keyboard reach the themes also with one that only the old Ovis draws, and say which languages are only for that one": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "settings let the keyboard reach the themes also with one that only the old Ovis draws, and keep a language that only that one has": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "gruvbox", lightTheme: "codex" })); });
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ theme: "dark", darkTheme: "gruvbox", lightTheme: "codex", language: "ja" })); });
     await open("/next/settings/appearance");
     const strip = page.getByRole("radiogroup", { name: "Dark theme" });
     await see(strip);
@@ -13844,10 +13921,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.locator('html[data-palette="charcoal"]'));
     const language = page.getByRole("combobox", { name: "Language" });
     await language.click();
-    for (const name of ["日本語", "简体中文"]) await see(page.getByRole("option", { name: `${name} (old Ovis only)` }));
-    for (const name of ["English", "한국어"]) await see(page.getByRole("option", { name, exact: true }));
-    await page.getByRole("option", { name: "日本語" }).click();
-    await see(language.getByText("日本語 (old Ovis only)"));
+    await see(page.getByRole("option", { name: "한국어" }));
+    deepEqual(await page.getByRole("option").allTextContents(), ["System", "English", "한국어"]);
+    // Japanese, as today's screens have it, is not offered; this page is in English, and what was chosen there stays, also once another setting was saved
+    await see(language.getByText("English"));
+    equal(await page.evaluate("JSON.parse(localStorage.getItem('ovis:settings')).language"), "ja");
   } },
 
   "settings are found by a word of their name or of what they are for, on every page, and the way leads to where they stand": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -13953,10 +14031,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       await page.getByRole("link", { name: group }).tap();
       await see(page.getByRole("heading", { name: group, level: 1 }));
       equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
-      // a phone cannot choose "Fit to screen" here, and keeps the other two
+      // a phone has no "Fit to screen", and keeps the other two
       if (group === "Terminal") {
         const display = page.getByRole("radiogroup", { name: "Terminal display mode" });
-        equal(await display.getByRole("radio", { name: "Fit to screen" }).isDisabled(), true);
+        equal(await display.getByRole("radio").count(), 2);
         await display.getByRole("radio", { name: "Original width" }).tap();
         equal(await display.getByRole("radio", { name: "Original width" }).getAttribute("aria-checked"), "true");
       }
