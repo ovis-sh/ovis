@@ -44,6 +44,7 @@ async function look({ page, open }: Way, wide: number, language: keyof typeof LA
   add("new work", await page.getByRole("dialog").locator("input.font-mono").evaluate((field: HTMLInputElement) => field.scrollLeft >= field.scrollWidth - field.clientWidth - 2) ? [] : ["the end of the folder"]);
   await at("key bar", "/next/settings/key-bar");
   await at("agents", "/next/settings/agents");
+  await page.locator("[data-agent=opencode]").waitFor({ state: "attached" });
   await page.locator("details").evaluateAll((all) => { for (const one of all) (one as HTMLDetailsElement).open = true; });
   await see(page.locator("[data-agent=opencode]"));
   add("agents", await wrong(page, DIALOG));
