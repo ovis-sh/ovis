@@ -212,6 +212,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     shows(pc, "123456");
     await open("/pane/count?pair=123456");
     await see(page.getByText("Could not confirm this browser is paired."));
+    equal(pc.dev.pendingCode, null);
   } },
 
   "settings devices and account manage devices, pairing codes, PCs, relay, audit, and sign out": { ...DESKTOP, async walk({ page, pc, pcs, open }) {
@@ -1238,6 +1239,25 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     deepEqual(told, ["/v1/alerts", "/api/auth"]);
     equal(await wish(), before);
     await other.close();
+  } },
+
+  "a device that has its alerts off sends none to try them, and one that its browser has no address for says so": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await withAlerts(page);
+    await open("/settings/alerts");
+    const send = page.getByRole("button", { name: "Send test" }), again = page.getByRole("button", { name: "Turn alerts on again" });
+    await see(send);
+    await page.evaluate(async () => { await (await (await navigator.serviceWorker.getRegistration())!.pushManager.getSubscription())!.unsubscribe(); });
+    await send.click();
+    await see(page.getByText("This device's push subscription is missing. Turn alerts on again."));
+    deepEqual(pc.alertsTried, []);
+    await again.click();
+    await see(page.getByText("Alerts are on."));
+    await page.getByRole("button", { name: "Alerts on this device: Turn off" }).click();
+    await see(page.getByRole("button", { name: "Turn on alerts" }));
+    // to try them would have to turn them on
+    equal(await send.isDisabled(), true);
+    deepEqual(pc.alertsTried, []);
   } },
 
   "an alert to try them is sent to this device, and one that has lost its address turns them on again": { ...DESKTOP, async walk({ page, pc, open }) {

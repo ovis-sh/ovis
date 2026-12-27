@@ -343,6 +343,29 @@ export const TERMINAL_WAYS: Ways = {
     equal(await page.locator("[data-box]").count(), 1);
   } },
 
+  "a picture and a PDF that come beside a terminal take no key from it": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), files = { "chart.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"/>', "report.pdf": "%PDF-1.4\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Count 1/Kids[3 0 R]>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]>>\nendobj\ntrailer<</Root 1 0 R>>\n%%EOF" };
+    terminal.print("$ ");
+    let typed = "";
+    for (const [name, text] of Object.entries(files)) {
+      pc.files.set(`/home/me/shop/${name}`, text);
+      await page.addInitScript((name) => { localStorage.setItem("ovis:next-boxes", JSON.stringify([["|checkout", [{ id: 1, pane: "pay", at: `file/${name}`, was: [] }]]])); }, name);
+      const { promise, resolve: go } = Promise.withResolvers<void>();
+      pc.reading = promise;
+      await open(TERMINAL);
+      await shows(page, "$");
+      await canvas(page).click();
+      await page.keyboard.type("one ");
+      await until(() => terminal.typed === `${typed}one `);
+      go();
+      await see(page.locator("[data-box]").locator("img, iframe, canvas").first());
+      await Bun.sleep(300);
+      await page.keyboard.type("two ");
+      typed += "one two ";
+      await until(() => terminal.typed === typed);
+    }
+  } },
+
   "a terminal beside a box takes its final width from the start, without resizing twice": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     terminal.print("ready\r\n");
@@ -1156,6 +1179,25 @@ export const TERMINAL_WAYS: Ways = {
     equal(terminal.typed, "");
   } },
 
+  "what an emoji panel puts in right as a syllable ends is typed behind it, and once": { on: "chromium", async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), keys = await page.context().newCDPSession(page);
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await tap(canvas(page));
+    await until(() => typing(page));
+    // the browser itself puts it in, with no key, before the syllable has gone out
+    await page.evaluate(() => { document.activeElement!.addEventListener("compositionend", () => queueMicrotask(() => { document.execCommand("insertText", false, "😀"); }), { once: true }); });
+    await keys.send("Input.imeSetComposition", { text: "한", selectionStart: 1, selectionEnd: 1 });
+    await keys.send("Input.insertText", { text: "한" });
+    await until(() => terminal.typed.includes("한") && terminal.typed.includes("😀"));
+    await Bun.sleep(200);
+    equal(terminal.typed, "한😀");
+    await keys.send("Input.insertText", { text: "!" });
+    await until(() => terminal.typed === "한😀!");
+  } },
+
   "a syllable that is being composed is typed once, and as what it was begun": { on: "chromium", async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), keys = await page.context().newCDPSession(page), ctrl = page.getByRole("button", { name: /^Ctrl(, locked)?$/ });
     const compose = (text: string): Promise<unknown> => keys.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
@@ -1183,6 +1225,81 @@ export const TERMINAL_WAYS: Ways = {
     await tap(page.getByRole("button", { name: "Send" }));
     await until(() => terminal.typed === "한ㅊ\x03글\r");
     equal(await page.getByRole("textbox", { name: "Input line" }).inputValue(), "");
+  } },
+
+  "on a Mac Cmd and an arrow go to the ends of the line, right behind Hangul too, and with one key more they are the browser's": { on: "chromium", size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay");
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await canvas(page).click();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "\ud55c", selectionStart: 1, selectionEnd: 1 });
+    await cdp.send("Input.insertText", { text: "\ud55c" });
+    await page.evaluate("globalThis.kept = []; addEventListener('keydown', ({ key, defaultPrevented }) => { if (key.startsWith('Arrow')) kept.push(defaultPrevented); })");
+    for (const key of ["Meta+ArrowLeft", "Meta+ArrowRight", "Meta+Shift+ArrowLeft", "Meta+Alt+ArrowRight", "Control+ArrowLeft"]) await page.keyboard.press(key);
+    // the last one goes to the program everywhere: once it is there, all before it has gone where it goes
+    await until(() => terminal.typed.endsWith("\x1b[1;5D"));
+    equal(terminal.typed, "\ud55c\x01\x05\x1b[1;5D");
+    deepEqual(await page.evaluate("kept.slice(0, 4)"), [true, true, false, false]);
+  } },
+
+  "an arrow of the keys that is held goes on until it is let go of, with the Ctrl that was held for it, and a tap is one": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), bar = page.locator(".terminal"), pad = bar.getByRole("button", { name: "Arrow pad", exact: true }), arrow = (name: string): Locator => bar.locator(`[data-key="pad:${name}"]`);
+    const held = async (many: number, sequence: string): Promise<void> => {
+      terminal.typed = "";
+      await page.mouse.move(...await middle(arrow("ArrowLeft")));
+      await page.mouse.down();
+      await until(() => terminal.typed.length >= many * sequence.length);
+      await page.mouse.up();
+      // what comes after it says that nothing of it was still to come
+      await tap(arrow("ArrowRight"));
+      await until(() => terminal.typed.endsWith("\x1b[C"));
+      equal(terminal.typed.slice(0, -"\x1b[C".length).replaceAll(sequence, ""), "");
+    };
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await tap(pad);
+    await tap(arrow("ArrowLeft"));
+    await tap(arrow("ArrowRight"));
+    await until(() => terminal.typed.endsWith("\x1b[C"));
+    equal(terminal.typed, "\x1b[D\x1b[C");
+    await held(3, "\x1b[D");
+    // with the pad open a tap beside it closes that, and does nothing else
+    await page.touchscreen.tap(...await middle(pad));
+    await gone(arrow("ArrowLeft"));
+    await tap(bar.getByRole("button", { name: "Ctrl", exact: true }));
+    await tap(pad);
+    await held(3, "\x1b[1;5D");
+  } },
+
+  "a key of the bar leaves a phone's keyboard as it is, down or up, and no field of a terminal asks it to offer words": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { terminalInputMode: "line" } });
+    const terminal = pc.terminal("pay"), field = face(page).locator("textarea.xterm-helper-textarea"), line = page.getByRole("textbox", { name: "Input line" }), escape = page.locator(".terminal").getByRole("button", { name: "Esc", exact: true });
+    const has = (): Promise<boolean> => line.evaluate((line) => line === line.ownerDocument.activeElement);
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    for (const [one, capitals] of [[field, "off"], [line, "none"]] as const) deepEqual(await one.evaluate((one) => ["autocomplete", "autocorrect", "autocapitalize", "spellcheck"].map((name) => one.getAttribute(name))), ["off", "off", capitals, "false"]);
+    await tap(escape);
+    await until(() => terminal.typed === "\x1b");
+    equal(await page.evaluate("document.activeElement.tagName"), "BODY");
+    // Android's Back puts the keyboard away and leaves the field the focus: any tap would bring it again, but for a field that wants none as the click comes
+    await line.focus();
+    await page.evaluate("globalThis.wants = []; document.addEventListener('click', () => wants.push(document.activeElement.inputMode), true)");
+    await tap(escape);
+    await until(() => terminal.typed === "\x1b\x1b");
+    deepEqual(await page.evaluate("wants"), ["none"]);
+    ok(await has(), "the line lost the focus");
+    await until(async () => await line.evaluate((line) => (line as HTMLTextAreaElement).inputMode) === "");
+    // and while it is up nothing is changed at the field, which would put it away
+    await keyboard(page, true);
+    await page.evaluate("globalThis.changed = 0; new MutationObserver(() => { changed += 1; }).observe(document.activeElement, { attributes: true, attributeFilter: ['inputmode'] })");
+    await tap(escape);
+    await until(() => terminal.typed === "\x1b\x1b\x1b");
+    ok(await has(), "the line lost the focus");
+    deepEqual(await page.evaluate("[wants.at(-1), changed]"), ["", 0]);
   } },
 
   "a PC's window has the terminal at its own size, unless somebody chose another way": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -3042,6 +3159,137 @@ export const TERMINAL_WAYS: Ways = {
     // a phone's own back leads out from here
     await page.goBack();
     await until(() => page.url() === "about:blank");
+  } },
+
+  "what a program copies is taken as it does so, and not once more with a screen that comes again": { async walk({ page, pc, open }) {
+    await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { taken.push(text); } } })");
+    const terminal = pc.terminal("pay"), copies = (text: string): void => terminal.print(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`), taken = (): Promise<string[]> => page.evaluate<string[]>("taken");
+    copies("long ago");
+    terminal.print("$ one ");
+    await open(TERMINAL);
+    await shows(page, "one");
+    deepEqual(await taken(), []);
+    copies("just now");
+    await until(async () => (await taken()).length > 0);
+    const before = terminal.opened;
+    terminal.cut();
+    await until(() => terminal.opened > before);
+    terminal.redraw();
+    terminal.print("two ");
+    await shows(page, "two");
+    copies("한글 at last");
+    await until(async () => (await taken()).includes("한글 at last"));
+    deepEqual(await taken(), ["just now", "한글 at last"]);
+  } },
+
+  "keys arrive in the order they were pressed, a press reaches a program that reads the mouse and no other, and none that opens a link": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), typed = (): string => terminal.typed.replace(HOVERS, "");
+    terminal.print("$ here https://example.com/pull/7\r\n");
+    await open(TERMINAL);
+    await shows(page, "here");
+    await until(() => terminal.sizes.length > 0);
+    await page.evaluate(() => { Object.assign(window, { went: [], open: (url: string) => { (window as unknown as { went: string[] }).went.push(url); return window; } }); });
+    const went = (): Promise<string[]> => page.evaluate(() => (window as unknown as { went: string[] }).went), sizes = [...terminal.sizes];
+    await page.mouse.click(...await wordAt(page, "here"));
+    // none waits for the one before it
+    await Promise.all(["a", "ArrowLeft", "b", "ArrowUp", "Escape", "c"].map((key) => page.keyboard.press(key)));
+    await until(() => typed().endsWith("c"));
+    equal(typed(), "a\x1b[Db\x1b[A\x1bc");
+    // an editor asks for its arrows in another way, and for the mouse
+    terminal.typed = "";
+    terminal.print("\x1b[?1h\x1b[?1000h\x1b[?1006hready");
+    await shows(page, "ready");
+    await page.keyboard.press("ArrowLeft");
+    await until(() => typed() === "\x1bOD");
+    await page.mouse.click(...await wordAt(page, "here"));
+    await until(() => /^ESC OD ESC \[<0;\d+;\d+M ESC \[<0;\d+;\d+m$/u.test(typed().replaceAll("\x1b", " ESC ").trim()));
+    terminal.typed = "";
+    const link = await wordAt(page, "example.com");
+    await page.mouse.move(...link);
+    await see(page.locator(".xterm-cursor-pointer"));
+    await page.mouse.click(...link);
+    await until(async () => (await went()).length > 0);
+    await page.keyboard.press("d");
+    await until(() => typed().endsWith("d"));
+    equal(typed(), "d");
+    deepEqual(await went(), ["https://example.com/pull/7"]);
+    // what is looked for there takes room from nobody
+    await findIn(page, "here");
+    await page.keyboard.press("Escape");
+    deepEqual(terminal.sizes, sizes);
+  } },
+
+  "a password that is half typed is gone once nobody looks at the page, and was in no store of it": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), field = page.getByLabel("Password or PIN");
+    terminal.print("$ sudo ls\r\n[sudo] password for one: ");
+    await open(TERMINAL);
+    await field.fill("tulip-in-may");
+    const hides = (is: boolean): Promise<void> => page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${is} }); Object.defineProperty(document, "visibilityState", { configurable: true, value: "${is ? "hidden" : "visible"}" }); document.dispatchEvent(new Event("visibilitychange"))`);
+    await hides(true);
+    await hides(false);
+    equal(await field.inputValue(), "");
+    const kept = await page.evaluate<string>(`(async () => {
+      const all = [JSON.stringify(localStorage), JSON.stringify(sessionStorage), document.body.innerText];
+      for (const { name } of await indexedDB.databases()) {
+        const db = await new Promise((done, fail) => { const opened = indexedDB.open(name); opened.onsuccess = () => done(opened.result); opened.onerror = () => fail(opened.error); });
+        for (const store of db.objectStoreNames) all.push(JSON.stringify(await new Promise((done, fail) => { const read = db.transaction(store).objectStore(store).getAll(); read.onsuccess = () => done(read.result); read.onerror = () => fail(read.error); })));
+        db.close();
+      }
+      return all.join("\\n");
+    })()`);
+    ok(!kept.includes("tulip"), "the password was kept");
+    equal(terminal.typed, "");
+  } },
+
+  "a key that is held goes with the next one alone, and one that is locked with each until it is let go of": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { keyBarItems: [{ type: "modifier", modifier: "ctrl" }, { type: "key", key: "Escape" }, { type: "key", key: "ArrowLeft" }, { type: "key", key: "ArrowLeft", modifiers: { ctrl: false, alt: true, shift: false } }] } });
+    const terminal = pc.terminal("pay"), bar = page.locator(".terminal"), ctrl = bar.getByRole("button", { name: /^Ctrl(, locked)?$/ }), left = bar.locator("[data-key^='key:\"ArrowLeft\"']");
+    const types = async (what: () => Promise<unknown>, sequence: string): Promise<void> => { terminal.typed = ""; await what(); await until(() => terminal.typed.length >= sequence.length); equal(terminal.typed, sequence); }, pressed = (): Promise<string | null> => ctrl.getAttribute("aria-pressed");
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await tap(ctrl);
+    equal(await pressed(), "true");
+    await types(() => tap(left.first()), "\x1b[1;5D");
+    equal(await pressed(), "false");
+    await types(() => tap(left.first()), "\x1b[D");
+    // a letter of the keyboard takes it too, and the next one is a letter
+    await tap(canvas(page));
+    await tap(ctrl);
+    await types(() => page.keyboard.type("c"), "\x03");
+    await types(() => page.keyboard.type("c"), "c");
+    // tapped twice it is locked. A key somebody made has its own, whatever is held
+    await tap(ctrl);
+    await tap(ctrl);
+    await see(bar.getByRole("button", { name: "Ctrl, locked" }));
+    for (let i = 0; i < 2; i++) await types(() => tap(left.first()), "\x1b[1;5D");
+    await types(() => tap(left.last()), "\x1b[1;3D");
+    equal(await pressed(), "true");
+    await tap(ctrl);
+    equal(await pressed(), "false");
+    await types(() => tap(left.first()), "\x1b[D");
+  } },
+
+  "a terminal that another app has taken says so and takes no keys, until somebody opens it here again": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), taken = page.getByText("Another app has this terminal open.");
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await page.mouse.click(...await middle(canvas(page)));
+    await page.keyboard.type("a");
+    await until(() => terminal.typed === "a");
+    const { opened } = terminal;
+    terminal.lose();
+    await see(taken);
+    await page.keyboard.type("b");
+    equal(terminal.opened, opened);
+    await page.getByRole("button", { name: "Open here" }).click();
+    await until(() => terminal.opened === opened + 1);
+    await gone(taken);
+    await page.mouse.click(...await middle(canvas(page)));
+    await page.keyboard.type("c");
+    await until(() => terminal.typed.endsWith("c"));
+    equal(terminal.typed, "ac");
   } },
 
   "with Ctrl held a Korean letter is its key, and a whole syllable is none": { async walk({ page, pc, open }) {
