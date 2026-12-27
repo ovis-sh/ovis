@@ -89,21 +89,34 @@ export const SETTINGS_WAYS: Ways = {
     ok(await page.evaluate(() => document.activeElement!.closest("section")?.querySelector("h2")?.textContent === "Quick replies"));
   } },
 
-  "nothing that somebody does is told once the counts are off, also after the page was loaded again": { ...DESKTOP, async walk({ page, pc, open }) {
+  "nothing that somebody does is told once the counts are off, in the page that is open and after it was loaded again": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/settings/about");
+    const told = (from: number): string[] => pc.told.slice(from).flatMap(({ used, shown }) => [...used ?? [], ...shown ?? []]);
+    /** Goes through some pages, and has the page tell of it at once, as when somebody leaves it. */
+    const goesOn = async (): Promise<void> => {
+      for (const name of ["Appearance", "Chat", "About"]) await sheet(page).getByRole("link", { name, exact: true }).click();
+      const before = pc.told.length;
+      await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+      await until(() => pc.told.length > before);
+    };
     await until(() => pc.told.length > 0);
-    // as after the switch: the PC says from when on it counts, and that is never
+    await goesOn();
+    ok(told(0).length > 0, "nothing was counted at all");
+    // the PC counts no more, and the page hears so with the answer to what it tells next
     pc.counting = { untold: false, since: null };
-    await page.reload();
+    await goesOn();
+    await page.waitForLoadState("networkidle");
     const from = pc.told.length;
-    await until(() => pc.told.length > from);
-    await sheet(page).getByRole("link", { name: "Appearance" }).click();
-    await sheet(page).getByRole("link", { name: "Chat", exact: true }).click();
+    await goesOn();
+    await goesOn();
+    deepEqual(told(from), []);
     await page.reload();
-    await until(() => pc.told.length > from + 1);
-    // the first word of a page only asks whether anything is counted
-    deepEqual(pc.told.slice(from).flatMap(({ used, shown }) => [...used ?? [], ...shown ?? []]), []);
+    await see(sheet(page));
+    await goesOn();
+    await goesOn();
+    ok(pc.told.length > from + 3);
+    deepEqual(told(from), []);
   } },
 
   "the search of the settings finds what is folded away of an agent": { ...DESKTOP, async walk({ page, pc, open }) {
