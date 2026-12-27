@@ -9047,6 +9047,25 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(box.getByRole("heading", { name: /^Changed files 2/ }));
   } },
 
+  "what is looked for in the changed lines is in sight beside a phone's keyboard": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay/changes");
+    const button = (name: string): Locator => page.getByRole("button", { name, exact: true }), files = page.getByRole("list", { name: "Changed files" });
+    await button("src/routes/payments.ts").tap();
+    await button("Find in these lines").tap();
+    // what the keyboard of an iPhone leaves of the page
+    await page.setViewportSize({ width: 390, height: 411 });
+    await page.keyboard.type("cached");
+    await see(page.getByText(/^1 of \d$/));
+    const [lines, found] = [await page.locator(".lines").boundingBox(), await page.locator("[data-mark] mark").boundingBox()];
+    ok(lines!.height >= 100, `${lines!.height} px for the lines`);
+    ok(found!.y >= lines!.y && found!.y + found!.height <= lines!.y + lines!.height);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await button("Close the search").tap();
+    await see(files);
+    await see(page.getByText("Pick a line to add a note."));
+  } },
+
   "files: the documents alone, how large each is, the folder above and that of the person": { async walk({ page, pc, open }) {
     pc.files.set("/home/me/shop/docs/refunds.md", "# Refunds");
     pc.files.set("/home/me/todo.md", "later");
