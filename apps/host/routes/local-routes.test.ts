@@ -162,7 +162,8 @@ describe("GET /api/session passive roster projection (A3-1)", () => {
   }
 
   it("includes send targets only on the SDK's explicit passive request and leaves queued input alone", async () => {
-    const { core, dispatched, delivery } = await lettaQueued(() => "herdr-letta-targets");
+    const { h, lettaPane, core, dispatched, delivery, settled } = await lettaQueued(() => "herdr-letta-targets");
+    h.herdrSays({ ...lettaPane, terminal_title: "Tutor" });
     const read = async (path: string) => {
       const response = await localRoutes(makeSessionRoute(path, ownerAccess, core));
       if (!(response instanceof Response) || !response.ok) throw new Error(`Could not read ${path}`);
@@ -177,6 +178,7 @@ describe("GET /api/session passive roster projection (A3-1)", () => {
       expect(body).not.toHaveProperty("targets");
       expect(body).not.toHaveProperty("refusals");
     }
+    await settled();
     expect(dispatched).toEqual([]);
     expect(delivery.pending.waiting("w1:p1")).toBe(true);
   });
