@@ -22,7 +22,7 @@ const EARLIER_SCREENS = [
   "chat-hold-visible-row-regression", "chat-selection-turn-end-demo-regression",
   "chat-quote-selection-end-regression", "chat-history-browser-qa", "chat-virtual-part1-browser-qa",
   "chat-virtual-part2-browser-qa", "chat-virtual-part3-browser-qa", "chat-virtual-part4-browser-qa",
-  "grok-chat-browser-qa", "sent-waiting-phone-demo-regression", "chat-request-details-demo-regression",
+  "grok-chat-browser-qa", "chat-request-details-demo-regression",
   "chat-tool-paths-part1-demo-regression", "chat-tool-paths-part2-demo-regression",
   "chat-list-markers-demo-regression", "chat-math-demo-regression", "chat-mermaid-remount-demo-regression",
   "chat-mermaid-label-html-demo-regression", "chat-mermaid-contrast-regression", "math-browser-qa",
