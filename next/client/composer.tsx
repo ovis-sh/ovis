@@ -244,8 +244,9 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     // that list is Ovis's own: the program's opens in the terminal, and no message goes in until it is closed there
     if (earlier && many === 0 && /^\/resume$/i.test(field.value.trim())) {
       const text = field.value, keeps = holds ? holdsIn() : undefined;
+      if (keeps) keeping.current = true;
       // of a program or a PC that has no such list it goes on as any other
-      return void earlier().then((to) => {
+      return void earlier().finally(() => { if (keeps) keeping.current = false; }).then((to) => {
         const here = box.current;
         if (!here || here.value !== text) return;
         if (!to && keeps) return void hold(keeps, text, [], []);
@@ -300,10 +301,12 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   const hold = async (keeps: ReturnType<typeof holdsIn>, text: string, files: readonly File[], first: ReturnType<typeof waiting>): Promise<void> => {
     if (keeping.current) return;
     keeping.current = true;
-    const before = drafts.of(draftKey), kept = await keeps(withComments(first, text), files).catch(() => false);
+    const before = drafts.of(draftKey), writes = keeps(withComments(first, text), files).catch(() => false);
+    // what is said meanwhile takes none of them along
+    went(draftKey, first, writes);
+    const kept = await writes;
     keeping.current = false;
     if (!kept) return setRefused(t.notHeld);
-    went(draftKey, first, Promise.resolve());
     if (isSame(drafts.of(draftKey), before)) composed(() => drafts.put(draftKey, { text: "", files: [] }));
   };
 

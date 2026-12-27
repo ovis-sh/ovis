@@ -13,7 +13,7 @@ export const NO_PAGE = "-", BROWSER = `web/${NO_PAGE}`;
 /** Where the browser of a PC is to go as its box comes, by `address|pane`: somebody asked for it in the box before that. */
 export const wanted = new Map<string, string>();
 /** A box beside a pane, on a PC. `was`: what stood in it before, the last one last. `seen`: the higher, the later it was looked at. */
-export interface Open extends Place { id: number; pinned?: boolean; seen?: number; was: readonly Place[] }
+export interface Open extends Place { id: number; pinned?: boolean; seen?: number; was: readonly Place[]; /** Of an agent, as it is written down: how many of all boxes stood before it. */ nth?: number }
 
 const BOX = /^((?:\/pc\/[^/]+)*)\/pane\/([^/]+)\/(file\/[^/]+|changes|web\/[^/]+|helper\/[^/]+)$/;
 /** The box an address leads to, and the address of its PC. */
@@ -108,8 +108,10 @@ function written(key: string): Map<string, readonly Open[]> {
 }
 const now = written(KEPT);
 for (const [workspace, agents] of written(KEPT_AGENTS)) {
-  const boxes = now.get(workspace) ?? [], last = Math.max(0, ...boxes.map(({ id }) => id));
-  now.set(workspace, [...boxes, ...agents.map((box, i) => ({ ...box, id: last + 1 + i }))]);
+  const boxes = [...now.get(workspace) ?? []], last = Math.max(0, ...boxes.map(({ id }) => id));
+  // two windows may have written down more together than there can be
+  for (const [i, { nth = Infinity, ...box }] of agents.slice(-MOST_AGENTS).entries()) boxes.splice(nth, 0, { ...box, id: last + 1 + i });
+  now.set(workspace, boxes);
 }
 
 export function change(workspace: string, how: (all: readonly Open[]) => readonly Open[]): void {
@@ -120,9 +122,11 @@ export function change(workspace: string, how: (all: readonly Open[]) => readonl
     const those = (boxes: readonly Open[]): readonly Open[] => boxes.filter(({ at }) => (agentAt(at) !== undefined) === (key === KEPT_AGENTS)), had = those(before), own = those(after);
     // another tab may have written the others since, and those of other workspaces
     if (had.length === own.length && own.every((box, i) => box === had[i])) continue;
-    const all = written(key);
+    const all = written(key), isAmong = (some: readonly Open[], box: Open): boolean => some.some((one) => same(one, box));
+    // of the agents another window may have others beside the same pane
+    const theirs = key === KEPT ? [] : (all.get(workspace) ?? []).filter((box) => !isAmong(had, box) && !isAmong(own, box)), next = key === KEPT ? own : [...theirs, ...own.map((box) => ({ ...box, nth: after.indexOf(box) }))];
     all.delete(workspace);
-    if (own.length > 0) all.set(workspace, own);
+    if (next.length > 0) all.set(workspace, next);
     remember(key, JSON.stringify([...all].slice(-MOST)));
   }
   for (const tell of changed) tell();

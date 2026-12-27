@@ -800,6 +800,13 @@ export const MENU_WAYS: Ways = {
     equal(await page.locator("[data-line]").count(), 0);
     await page.mouse.up();
     equal(pc.layouts.length, had);
+    await page.mouse.move(...await middle(tab("retry")));
+    await page.mouse.down();
+    await page.mouse.move(...await middle(row(page, "workspace", "|stock")), { steps: 6 });
+    await see(page.locator("[data-onto]"));
+    await page.mouse.up();
+    await until(() => pc.layouts.length === had + 1);
+    deepEqual(pc.layouts.pop(), { do: "to_workspace", pane: "retry", workspace: "stock" });
     // it stands with the one it belongs to, so that behind all is behind it too
     await draw("export", "pay", .8);
     await see(page.locator("[data-tab='retry-tab'][data-line=after]"));
@@ -1723,7 +1730,7 @@ export const MENU_WAYS: Ways = {
     // with the pin of one that is locked in today's Ovis the lock would go
     pc.put({ ...pc.entities.get("pc") as Pc, pins: [{ kind: "pane", id: "retry", locked: true }] });
     await until(async () => await list.getByRole("img", { name: "Pinned" }).count() === 0);
-    equal((await menuOf(page, row(page, "agent", "|retry")))[0], "Mute alerts");
+    deepEqual((await menuOf(page, row(page, "agent", "|retry"))).slice(0, 2), ["Unlock agent", "Mute alerts"]);
   } },
 
   "a link in a chat opens and is copied from its own menu, beside that of the pane": { ...PC, async walk({ page, open }) {
@@ -2336,11 +2343,14 @@ export const MENU_WAYS: Ways = {
     await count.getByRole("combobox").press("Enter");
     await until(() => pc.typed.length === 1);
     deepEqual(pc.typed, ["count gets Count them again"]);
-    // the keys that close mean the pane, and nobody is at that now
+    // the keys that close mean the pane, or what is picked, and nobody is at those now
+    const other = agent("재시도 테스트").getByRole("link");
+    await other.click({ modifiers: ["Control"] });
     for (const at of [count.getByRole("combobox"), count.getByRole("button", { name: "Close", exact: true })]) for (const key of ["Control+Alt+k", "Control+Alt+w"]) { await at.focus(); await page.keyboard.press(key); }
     await Bun.sleep(200);
     deepEqual(pc.layouts, []);
     equal(await asks(page).count(), 0);
+    await other.click({ modifiers: ["Control"] });
     await see(count.getByText("Count them again").first());
     // a second one stands under it
     await drawTo("재시도 테스트", 1100, 500);
@@ -2545,9 +2555,10 @@ export const MENU_WAYS: Ways = {
   "a locked agent is closed from nowhere, each way says why, and its menu locks it and lets go of it": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const own = pc.entities.get("pc") as Pc, name = "내보내기 버튼", why = page.getByRole("alert").getByText(`${name} is locked. Unlock it in its menu first.`);
-    pc.put({ ...own, runtime: "herdr-core", looks: true, pins: [{ kind: "pane", id: "export" }] });
     pc.preferences = { agentLocks: true, lockedAgents: [] };
-    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ agentLocks: true, shortcutOverrides: { "close-pane": "ctrl+alt+k", "close-tab": "ctrl+alt+w" } }))`);
+    // that it is on this device hears from its PC alone
+    pc.put({ ...own, runtime: "herdr-core", looks: true, pins: [{ kind: "pane", id: "export" }], settings: projectNextSettings(pc.preferences) });
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "close-pane": "ctrl+alt+k", "close-tab": "ctrl+alt+w" } }))`);
     await open("/next/pane/pay/chat");
     await come(page);
     const agent = row(page, "agent", "|export"), tab = row(page, "tab", "export-tab"), checkout = row(page, "workspace", "|checkout");
@@ -2653,7 +2664,9 @@ export const MENU_WAYS: Ways = {
     await entry(page, "Close 2 agents").click();
     await asks(page).getByRole("button", { name: "Close 2 agents", exact: true }).click();
     await until(() => pc.layouts.length === 1);
-    await Bun.sleep(700);
+    await gone(asks(page));
+    // and whoever asked hears which one stayed
+    await see(page.getByRole("alert").getByText("Some were not closed. 재시도 테스트 is locked. Unlock it in its menu first."));
     deepEqual(pc.layouts, [{ do: "close", pane: "export" }]);
   } },
 };

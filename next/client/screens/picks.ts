@@ -24,5 +24,9 @@ export function pickTo(key: string, drawn: readonly string[], can: (key: string)
 }
 export const keep = (keys: readonly string[]): void => set(new Map([...picks].filter(([key]) => keys.includes(key))));
 
+export const isPicked = (key: string): boolean => picks.has(key);
+/** Somebody is at an agent in a box beside the pane: the keys that close mean neither the pane nor what is picked. */
+export const isBeside = (): boolean => document.activeElement?.closest("[data-box]")?.querySelector("[data-agent-box]") != null;
+
 /** Asks whether all that are picked are to be closed, for the key that closes a pane; false where none is. */
 export const asks: { now: (() => boolean) | undefined } = { now: undefined };

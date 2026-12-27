@@ -146,11 +146,11 @@ export class Outbox {
     try { sessionStorage.setItem(OWN, [...this.#own].slice(-MOST_OWN).join(" ")); } catch { /* until the page is loaded again */ }
     return { request, address, pane, made: Date.now(), what, state: "sending", noted: true, ...stop !== undefined && { stop } };
   }
-  /** Sends what was held in the store under `held`. It goes from there and is written down here in one moment, so that one window alone sends it and none loses it. */
-  async release(held: string, address: string, pane: string, what: Sent["what"]): Promise<void> {
+  /** Sends what was held in the store under `held`, if it still `isFree`. It goes from there and is written down here in one moment, so that one window alone sends it and none loses it. */
+  async release(held: string, isFree: (kept: unknown) => boolean, address: string, pane: string, what: Sent["what"]): Promise<void> {
     const sent = this.#begin(address, pane, what, uuid());
     let mine = false;
-    const done = await atOnce([held], (now) => { mine = now.size > 0; return new Map<string, unknown>(mine ? [[held, undefined], [`sent:${sent.request}`, sent]] : []); });
+    const done = await atOnce([held], (now) => { mine = isFree(now.get(held)); return new Map<string, unknown>(mine ? [[held, undefined], [`sent:${sent.request}`, sent]] : []); });
     if (!done || !mine) return;
     this.#items = [...this.#items, sent];
     this.#tell();

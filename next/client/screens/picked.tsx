@@ -18,7 +18,7 @@ import { t } from "../words.ts";
 import { lastOf } from "../workspaces.ts";
 import { draw } from "./draw.ts";
 import { words } from "./menu-words.ts";
-import { asks, drop, keep, pick, pickTo, usePicks } from "./picks.ts";
+import { asks, drop, isBeside, isPicked, keep, pick, pickTo, usePicks } from "./picks.ts";
 import { keyOf, type Place } from "./rows.tsx";
 import { Failed } from "./tabs.tsx";
 
@@ -34,7 +34,7 @@ function placeOf(pcs: readonly PcView[], key: string): Place | undefined {
  * the list let go of them. And one that a mouse draws over the pane opens beside it.
  */
 export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | null>, chosen: string | undefined, drafts: Drafts) {
-  const picks = usePicks(), [asked, setAsked] = useState(false), [busy, setBusy] = useState(false), [failed, setFailed] = useState<string | null>(null);
+  const picks = usePicks(), [asked, setAsked] = useState(false), [busy, setBusy] = useState(false);
   const pins = pinsIn(pcs).filter(({ kind }) => kind === "pane"), pinOf = ({ pc, pane }: Place) => pins.find(({ on, id }) => on === pc && id === todays(pane));
   const can = (key: string): Place | undefined => { const place = placeOf(pcs, key); return place && isOn(place.pc) && !place.pc.watch && !pinOf(place)?.locked ? place : undefined; };
   const all = [...picks].flatMap(([key, run]) => { const place = can(key); return place && !isAnother(place.pc, run) ? [place] : []; }), any = all.length > 0;
@@ -69,7 +69,6 @@ export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | 
       if (!now.current.can(key)) return;
       event.preventDefault();
       setSaid(null);
-      setFailed(null);
       if (!event.shiftKey) return pick(key, now.current.runAt(key));
       // only those of the same part of the list, each once; a pin keeps one out of a sweep
       const own = (event.target as Element).closest(".agents"), drawn = [...on.querySelectorAll<HTMLElement>("[data-row]")].filter((row) => row.closest(".agents") === own).map((row) => row.dataset["row"]!);
@@ -95,7 +94,11 @@ export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | 
           const under = document.elementsFromPoint(x, y) as HTMLElement[], all = under.find((one) => one.matches("[data-beside]"));
           return !all || all.dataset["panes"]!.split("\n").includes(key) ? undefined : under.find((one) => one.matches("[data-pane]")) ?? all.querySelector<HTMLElement>("[data-pane][data-in-use]") ?? undefined;
         },
-        put: (pane) => changeBoxes(pane.closest<HTMLElement>("[data-beside]")!.dataset["beside"]!, (boxes) => withAgent(boxes.filter(({ at, run }) => { const it = agentAt(at); return !it || !now.current.isGone(it, run); }), key, pane.dataset["pane"]!, now.current.runAt(key))),
+        put: (pane) => {
+          // the row of a worktree is drawn in the list as well, which ends there without a change
+          dispatchEvent(new PointerEvent("pointercancel"));
+          changeBoxes(pane.closest<HTMLElement>("[data-beside]")!.dataset["beside"]!, (boxes) => withAgent(boxes.filter(({ at, run }) => { const it = agentAt(at); return !it || !now.current.isGone(it, run); }), key, pane.dataset["pane"]!, now.current.runAt(key)));
+        },
       } });
       ends = () => { over.abort(); drawn(); };
       addEventListener("pointerup", () => setTimeout(() => over.abort()), { signal: over.signal, once: true });
@@ -114,7 +117,7 @@ export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | 
     return () => { if (asks.now === ask) asks.now = undefined; };
   });
   // also where no pane is open that has the key
-  useKey("closePane", any ? ask : undefined);
+  useKey("closePane", any ? () => { if (!isBeside()) ask(); } : undefined);
   useEffect(() => { if (asked && !any) setAsked(false); }, [asked, any]);
 
   const works = all.filter(({ pane }) => pane.status === "working" || halts(pane) || pane.background).length;
@@ -122,7 +125,6 @@ export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | 
   const close = async (): Promise<void> => {
     if (busy) return;
     setBusy(true);
-    setFailed(null);
     const before = now.current.chosen, here = all.find((place) => keyOf(place) === before), left: string[] = [], runs = new Map(picks);
     let why: string | null = null;
     // one that others hang on is kept by its PC until those are closed: so it is asked again for as long as that helps
@@ -134,7 +136,8 @@ export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | 
         const key = keyOf(place);
         // it ended meanwhile, and its pane may be another's by now; or somebody locked it
         if (now.current.isGone({ address: place.pc.address, pane: place.pane.id }, runs.get(key))) continue;
-        if (!now.current.can(key)) { const locked = now.current.lockedAt(key); left.push(key); why = locked ? t.isLocked(locked.title) : why ?? t.notDone; continue; }
+        // or it is not picked any more, as one is not whose agent ended: another may run there now
+        if (!isPicked(key) || !now.current.can(key)) { const locked = now.current.lockedAt(key); left.push(key); why = locked ? t.isLocked(locked.title) : why ?? t.notDone; continue; }
         const outcome = await change(place.pc.address, { do: "close", pane: place.pane.id });
         if ("pane" in outcome) tellClosed(place.pc.address, [place.pane.id], []);
         else if ("failed" in outcome) { again.push(place); why = outcome.failed; }
@@ -145,7 +148,8 @@ export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | 
     }
     setBusy(false);
     keep(left);
-    if (left.length === 0) { drop(); setAsked(false); } else setFailed([words.notAllClosed, why].filter(Boolean).join(" "));
+    setAsked(false);
+    if (left.length === 0) drop(); else setSaid([words.notAllClosed, why].filter(Boolean).join(" "));
     // whoever looked at one of them goes to what is left beside it
     if (!here || left.includes(keyOf(here)) || now.current.chosen !== before) return;
     const gone = new Set(all.map(keyOf)), stays = (workspace: Place["workspace"]): string | undefined => lastOf(here.pc.address, workspace.panes.filter((id) => paneOf(here.pc, id) && !gone.has(`${here.pc.address}|${id}`)));
@@ -157,7 +161,7 @@ export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | 
   return { choices, said: <>
     {said !== null && <Failed why={said} onClose={() => setSaid(null)} />}
     <p className="sr-only" role="status">{any && words.pickedNow(all.length)}</p>
-    {asked && any && <Sure title={words.closeAgentsNow(all.length)} text={[failed, words.closesAgents, works > 0 && words.workNow(works), spaces.size > 0 && words.closesSpaces(spaces.size), all.some((place) => drafts.holds(keyOf(place))) && t.losesUnsent].filter(Boolean).join(" ")}
-      yes={busy ? words.closing : words.closeAgents(all.length)} busy={busy} act={() => void close()} onClose={() => { setAsked(false); setFailed(null); }} />}
+    {asked && any && <Sure title={words.closeAgentsNow(all.length)} text={[words.closesAgents, works > 0 && words.workNow(works), spaces.size > 0 && words.closesSpaces(spaces.size), all.some((place) => drafts.holds(keyOf(place))) && t.losesUnsent].filter(Boolean).join(" ")}
+      yes={busy ? words.closing : words.closeAgents(all.length)} busy={busy} act={() => void close()} onClose={() => setAsked(false)} />}
   </> };
 }

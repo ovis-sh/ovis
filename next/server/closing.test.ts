@@ -14,13 +14,16 @@ const quiet = { closes: async () => ({ goesOn: false, record: undefined, unsaid:
 /** Why it is not closed without a question; undefined where it is. */
 const why = async (asked: Promise<void>): Promise<string | undefined> => asked.then(() => undefined, (error: Error & { kind?: string }) => cutsOf(error.kind) ?? error.message);
 
-it("ends no locked agent, by its pane, its tab, its workspace or its worktree, by the id that the locks have", () => {
+it("ends no locked agent, by its pane, its tab, its workspace or its worktree, by the id that the locks have", async () => {
   const panes = [pane("a", "idle"), pane("moved", "idle", { own: "before" })], pins = [{ kind: "pane" as const, id: "before", locked: true }, { kind: "pane" as const, id: "a" }];
   const list = { ...listOf(panes), all: () => ({ type: "all" as const, entities: [{ kind: "workspace" as const, id: "w", name: "w", panes: ["a", "moved"], tabs: ["t"] }, { kind: "workspace" as const, id: "free", name: "free", panes: ["a"], tabs: [] }] }) };
-  for (const wanted of [{ do: "close", pane: "moved" }, { do: "close_tab", tab: "t" }, { do: "close_workspace", workspace: "w" }, { do: "delete_worktree", workspace: "w", folder: "/w" }] as const) expect(() => { mayEnd(wanted, list, pins); }).toThrow(LOCKED);
-  for (const wanted of [{ do: "close", pane: "a" }, { do: "close_workspace", workspace: "free" }, { do: "name_tab", tab: "t", name: "x" }] as const) mayEnd(wanted, list, pins);
+  for (const wanted of [{ do: "close", pane: "moved" }, { do: "close_tab", tab: "t" }, { do: "close_workspace", workspace: "w" }, { do: "delete_worktree", workspace: "w", folder: "/w" }] as const) expect(await why(mayEnd(wanted, list, { all: () => pins }))).toBe(LOCKED);
+  for (const wanted of [{ do: "close", pane: "a" }, { do: "close_workspace", workspace: "free" }, { do: "name_tab", tab: "t", name: "x" }] as const) await mayEnd(wanted, list, { all: () => pins });
   // that of another PC with the same id is not it
-  mayEnd({ do: "close", pane: "moved" }, list, [{ ...pins[0]!, pc: "mini" }]);
+  await mayEnd({ do: "close", pane: "moved" }, list, { all: () => [{ ...pins[0]!, pc: "mini" }] });
+  // one that came into the tab since the list was read
+  const late = [pane("a", "idle")];
+  expect(await why(mayEnd({ do: "close_tab", tab: "t" }, { ...list, ...listOf(late), panesOf: () => [...late], news: async () => { late.push(panes[1]!); } }, { all: () => pins }))).toBe(LOCKED);
 });
 
 it("looks at every agent in a tab as it is now, and names what weighs most", async () => {

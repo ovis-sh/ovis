@@ -57,6 +57,7 @@ test("three agents stand beside a pane at most, each once, and beside the pane w
   // back leads to none that has another box by now
   const again = put(put(three, "d").filter((box) => agentAt(box.at)?.pane !== "b"), "c");
   expect(names(withBack(again, 3))).toEqual(["a", "d", "c"]);
+  expect(names(withBack(put(three, "d"), 3, () => false))).toEqual(["a", "b", "d"]);
   expect(agentAt(withAgent([], "/pc/mini|w1:p2", "p")[0]!.at)).toEqual({ address: "/pc/mini", pane: "w1:p2" });
 });
 

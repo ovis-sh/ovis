@@ -8,7 +8,7 @@ import { go, led } from "../go.ts";
 import { Held } from "../held.tsx";
 import { useModel } from "../model.tsx";
 import { brought, useViewEnds } from "../view.ts";
-import { discard, held, hold, KEPT, read as readHeld, subscribe as subscribeHeld } from "../holds.ts";
+import { discard, held, hold, isFree, KEPT, read as readHeld, subscribe as subscribeHeld, takeOut } from "../holds.ts";
 import { isAnother, runOf } from "../run.ts";
 import { act as ask, answerTo, isOpen, isTrouble, openedIn, type Sent, uuid } from "../outbox.ts";
 import { later } from "../later.ts";
@@ -90,7 +90,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
           // until its PC is there nobody can say whether that terminal is still the same
           if (!connected) return setLacks(t.connection.lost);
           chat.current?.toEnd();
-          return void outbox.release(KEPT + request, address, pane.id, to).then(readHeld);
+          return void outbox.release(KEPT + request, isFree, address, pane.id, to).then(readHeld);
         }
         outbox.forget(request);
         void send(to);
@@ -101,10 +101,10 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer }
       goes(what.kind === "message" ? { ...what, files: state === "expired" ? what.files.map(({ name, file }) => ({ name, file })) : what.files, begun: undefined, ...reader.view() && reader.end(), over: draft ?? what.over } : { kind: "message", text: `${[what.question.prose && what.question.about, what.question.text].filter(Boolean).join("\n").replace(/^/gm, "> ")}\n\n${answerOf(what)}`, files: [], ...reader.end() });
     },
     edit: ({ request, what, waits }) => {
-      const comes = (): void => { if (what.kind === "message") drafts.add(draftKey, { text: what.text, files: what.files.map(({ file }) => file) }); };
-      // in the box first: whatever happens between the two, the words are in one of them
-      comes();
-      if (waits) void discard(request); else outbox.forget(request);
+      const comes = (it: Sent["what"]): void => { if (it.kind === "message") drafts.add(draftKey, { text: it.text, files: it.files.map(({ file }) => file) }); };
+      if (waits) return void takeOut(request, async (it) => { comes(it); return await drafts.saved() !== false; });
+      outbox.forget(request);
+      comes(what);
     },
   }), [terminal, outbox, send, drafts, reader, address, pane.id, draftKey, pc.watch, connected]);
   // of a press and what comes of it nothing may be told twice

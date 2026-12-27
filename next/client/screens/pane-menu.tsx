@@ -47,7 +47,7 @@ export function PaneMenu({ pc, workspace, shown, layout, offered }: { pc: PcView
         ...layout.pin && (pinned || mayPin(pc, tab)) ? [{ id: "pin", icon: pinned ? PinOff : Pin, label: pinned ? words.unpinTab : words.pinTab, act: () => layout.pin!(tab, !pinned) }] : [],
         ...narrow || tab.fixed || !front ? [] : splits(front.id, layout),
         // also of an agent that has ended since, whose terminal stands there: a phone has no other menu for that
-        ...ids.flatMap((id) => { const one = paneOf(pc, id), pin = one && pinOf(pc, one); return pin?.locked && layout.lock ? [{ id: `unlock ${id}`, icon: LockOpen, label: words.unlockAgent, act: () => layout.lock!(pin, false) }] : []; }),
+        ...ids.flatMap((id) => { const one = paneOf(pc, id), pin = one && pinOf(pc, one); return pin?.locked && layout.lock ? [{ id: `unlock ${id}`, icon: LockOpen, label: words.unlockAgent, ...ids.length > 1 && { hint: one!.title }, act: () => layout.lock!(pin, false) }] : []; }),
         { icon: X, label: t.closeTab, ends: true, act: () => layout.close(tab) },
         ...several(words.closeOthers, CopyX, loose(row)), ...several(words.closeRight, ArrowRightToLine, loose(row.slice(row.indexOf(tab)))),
       ];
