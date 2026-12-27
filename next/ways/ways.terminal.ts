@@ -1770,9 +1770,10 @@ export const TERMINAL_WAYS: Ways = {
     await until(async () => (await text()).includes("one> l"));
     await press("s");
     ok((await text()).includes("one> ls"));
-    terminal.print("s");
-    // another device looks at it, and may type
+    // another device looks at it, and may type: what the PC has not said goes at once
     terminal.company(true);
+    await until(async () => !(await text()).includes("one> ls"));
+    terminal.print("s");
     prompt("two");
     await until(async () => (await text()).includes("two>"));
     await press("l");

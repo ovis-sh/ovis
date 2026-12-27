@@ -497,6 +497,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
       term.noteOutputReceived(frame, true);
       return inTurn(() => new Promise((done) => term.write(bytes, () => { term.noteOutputParsed(frame); done(); })));
     },
+    /** what was drawn before the program has answered is taken away */
+    unguess: (): void => term.dropPredictions(),
     /**
      * The screen it has now, without its old lines and its pictures, for another one to show. null with none, and where it ends with
      * the prompt of a password: another one could not know that it is answered.

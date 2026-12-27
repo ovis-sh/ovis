@@ -417,7 +417,10 @@ export class TerminalConnection {
       // in the middle of a whole screen all of it has come once that is there
       if (this.#missed === "answer") if (this.#whole) this.#missed = "screen"; else this.#catch();
     }
-    if (word?.type === "company") this.#company = word.is;
+    if (word?.type === "company") {
+      this.#company = word.is;
+      this.#turned();
+    }
     if (word?.type === "screen") {
       // it takes the place of one that was not whole yet, whose frames need not be shown any more
       if (this.#whole) this.#shown += this.#whole.parts.length + 1;
@@ -590,8 +593,10 @@ export class TerminalConnection {
     if (Object.entries(line).every(([name, value]) => this.#line[name as keyof Line] === value)) return;
     if (line.held !== undefined && this.#line.held === null) this.#seen = Date.now();
     this.#line = { ...this.#line, ...line };
-    for (const changed of this.#changed) changed();
+    this.#turned();
   }
+  /** Who follows the line looks at it anew. */
+  #turned(): void { for (const changed of this.#changed) changed(); }
 }
 
 /** An Enter, also with other keys held; within a paste that the program takes as one there is none. */
