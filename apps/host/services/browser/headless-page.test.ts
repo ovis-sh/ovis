@@ -1,5 +1,5 @@
 import { expect, it, jest, spyOn } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import type { ControlFrame } from "../../../../packages/protocol/browser-control.ts";
@@ -1549,24 +1549,51 @@ it.skipIf(process.platform === "win32")("gives Edge a folder of its own, and eac
     await until(() => told(another) === "saved");
     another.reads(another.note()!.id);
     first.reads("of before");
+    first.reads();
     expect([told(first), told(another)]).toEqual(["anew", undefined]);
+    // nor has who has read what the page did over it, and goes on there as soon as it is back
+    await first.evaluate("saves here b.zip");
+    await first.evaluate("saved b.zip");
+    await until(() => told(first) === "saved");
+    const now = Date.now(), clock = spyOn(Date, "now").mockImplementation(() => now + 11_000);
+    try { first.reads(first.note()!.id); first.reads(); } finally { clock.mockRestore(); }
+    expect(told(first)).toBe("anew");
     first.close();
     another.close();
-    const next = await browser.openPage(EVENTS);
-    expect(told(next)).toBe("anew");
+    let changes = 0;
+    const next = await browser.openPage(EVENTS), beside = await browser.openPage({ ...EVENTS, onChange: () => { changes += 1; } });
+    expect([told(next), told(beside)]).toEqual(["anew", "anew"]);
+    changes = 0;
     next.reads(next.note()!.id);
-    const beside = await browser.openPage(EVENTS);
-    expect([told(next), told(beside)]).toEqual([undefined, undefined]);
-    next.close();
-    beside.close();
+    // whoever has read it on one page has on each that is open, which says so
+    expect([told(next), told(beside), changes]).toEqual([undefined, undefined, 1]);
+    const after = await browser.openPage(EVENTS);
+    expect(told(after)).toBeUndefined();
+    for (const page of [next, beside, after]) page.close();
     const last = await browser.openPage(EVENTS);
     expect(told(last)).toBeUndefined();
     last.close();
     await gone();
-    expect([...new Set(started().flat().filter((arg) => arg.startsWith("--user-data-dir=")))]).toEqual([`--user-data-dir=${before}-${its}`]);
     expect(readdirSync(before).sort()).toEqual(["Cookies", "Local State"]);
+    // it keeps its own once somebody has deleted the one from before
+    rmSync(before, { recursive: true });
+    (await withEnv({ OVIS_FAKE_BROWSER: how }, () => browser.openPage(EVENTS))).close();
+    await gone();
+    expect([...new Set(started().flat().filter((arg) => arg.startsWith("--user-data-dir=")))]).toEqual([`--user-data-dir=${before}-${its}`]);
   });
 }, 20_000);
+
+it.skipIf(process.platform === "win32")("knows Edge by the name of a link and by that of the file it leads to", async () => {
+  for (const [link, file] of [["browser", "microsoft-edge"], ["microsoft-edge", "browser"]] as const) await withFakeBrowser("edge", async ({ browser, saves, started, gone }) => {
+    const [from, to] = [link, file].map((name) => join(dirname(saves), name)) as [string, string];
+    renameSync(process.env["OVIS_CHROME_PATH"]!, to);
+    symlinkSync(to, from);
+    process.env["OVIS_CHROME_PATH"] = from;
+    (await browser.openPage(EVENTS)).close();
+    await gone();
+    expect(started().flat()).toContain(`--user-data-dir=${join(dirname(saves), "agent-browser-edge")}`);
+  });
+});
 
 it.skipIf(process.platform === "win32")("says nothing of that to whoever had no browser of Ovis before, or has one that is not Edge and never was", async () => {
   for (const [how, state, its] of [["edge", undefined, "-edge"], ["", undefined, ""], ["", '{"browser":{}}', ""], ["", "damaged", ""]] as const) await withFakeBrowser(how, async ({ browser, saves, started, gone }) => {

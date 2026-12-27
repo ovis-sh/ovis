@@ -19,7 +19,7 @@
  * control is refused unless the person running Ovis set OVIS_BROWSER_NO_SANDBOX=1.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -72,14 +72,18 @@ const OFF = ["WebUIReloadButton", "WebUIOmniboxPopup", "msImplicitSignin", "msAu
 
 /**
  * The folder of its profile: the one that all of them share, but for Edge, and for each of them where Edge has had that. It may stand
- * signed in there with that account, from before this was off: so that one stays as it is, and nobody uses it any more.
+ * signed in there with that account, from before this was off: so that one stays as it is, and nobody uses it any more. Whoever has
+ * begun one of its own stays there, also once the other is deleted.
  */
 function folderOf(program: string, shared: string): string {
-  const file = basename(program).toLowerCase(), name = ["edge", "brave", "chromium"].find((one) => file.includes(one)) ?? "chrome";
-  let edges = name === "edge";
+  let file = program;
+  // the name of a link may say nothing of whom it leads to
+  try { file = realpathSync(program); } catch { /* as it is named */ }
+  const files = `${basename(program)} ${basename(file)}`.toLowerCase(), name = ["edge", "brave", "chromium"].find((one) => files.includes(one)) ?? "chrome", own = `${shared}-${name}`;
+  if (name === "edge" || existsSync(own)) return own;
   // in what a browser keeps of itself there, Edge has a part of that name
-  if (!edges) try { edges = "edge" in (JSON.parse(readFileSync(join(shared, "Local State"), "utf8")) as object); } catch { /* none has run there */ }
-  return edges ? `${shared}-${name}` : shared;
+  try { if ("edge" in (JSON.parse(readFileSync(join(shared, "Local State"), "utf8")) as object)) return own; } catch { /* none has run there */ }
+  return shared;
 }
 /** In such a folder, that somebody has read that they have to sign in to sites once more. */
 const READ = "ovis-read";
@@ -301,8 +305,13 @@ async function startBrowser(shared: string, mac: boolean, saves: string, holds: 
   const running: Running = { cdp, gone, exits, tabs, downloads, makes, passing, close };
   // somebody may have signed in to sites in the one before
   if (profile !== shared && existsSync(join(shared, "Local State")) && !existsSync(read)) running.news = {
-    note: { kind: "anew" },
-    read() { running.news = undefined; try { writeFileSync(read, ""); } catch { /* it is told once more */ } },
+    // each thing that a page did has a number
+    note: { id: "anew", kind: "anew" },
+    read() {
+      running.news = undefined;
+      try { writeFileSync(read, ""); } catch { /* it is told once more */ }
+      for (const tab of tabs) tab.hears();
+    },
   };
   return running;
 }
