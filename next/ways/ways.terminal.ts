@@ -1912,6 +1912,8 @@ export const TERMINAL_WAYS: Ways = {
     await more.click();
     // before the PC has told how many, the row stands there without a count, so that no other one moves
     await see(page.getByRole("menuitem", { name: "Changed files", exact: true }));
+    // it comes with the terminal, whose letters take their time
+    await see(page.getByRole("menuitem", { name: /^Find in terminal/ }));
     const rows = async (): Promise<string[]> => (await page.getByRole("menuitem").allTextContents()).map((row) => row.trim()), those = await rows();
     known();
     await see(page.getByRole("menuitem", { name: "Changed files 3", exact: true }));

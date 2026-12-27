@@ -47,6 +47,8 @@ export interface Layout {
   place(tab: string, before: string | null): void;
   /** Closes a tab, or one pane of it. Asked first where an agent ends with it, or the workspace. */
   close(tab: Tab, pane?: string): void;
+  /** Whether a tab is being closed from here, or somebody is asked about that. */
+  ends(tab: string): boolean;
   /** Pins a tab or takes its pin away, for every device; undefined where that cannot be done from here. */
   pin: ((tab: Tab, on: boolean) => void) | undefined;
   /** What is to be said before these panes are closed, where something for them is not sent. */
@@ -166,7 +168,7 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
     const why = await import("../tab-pins-edit.ts").then(({ pinTab }) => pinTab(own, pc!, tab, on), () => t.notDone);
     if (why !== null) setFailed(why); else if (isOwn(pc!.address)) used("tab_pin");
   };
-  return { may: pc?.watch === false, change, place: move, close, pin: pc && !own.watch ? (tab, on) => void pin(tab, on) : undefined, unsent, naming, name, said: <>
+  return { may: pc?.watch === false, change, place: move, close, ends: (tab) => asked?.tab.id === tab || going.includes(`${pc?.address}|${tab}`), pin: pc && !own.watch ? (tab, on) => void pin(tab, on) : undefined, unsent, naming, name, said: <>
     {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}
     {asked && sureOf && !stale && <Ask title={sureOf.title} text={/* one that came to rest meanwhile leaves the question to whoever reads it */ sureOf.told ? sureOf.text! : asked.text} yes={asked.pane === undefined ? t.closeTab : t.closePane} act={() => void end(asked.tab.id, asked.pane, !asked.told && !sureOf.told)} onClose={() => setAsked(null)} />}
   </> };
@@ -226,17 +228,13 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
   /** The tab that the middle button closes, which took the focus, and those beside it, the next one first: that has it once this one is gone. */
   const leaves = useRef<{ tab: string; to: readonly string[] } | null>(null);
   useLayoutEffect(() => {
-    if (!leaves.current || tabs.some(({ tab }) => tab.id === leaves.current!.tab)) return;
+    if (!leaves.current) return;
+    // it stays after all: whoever closes it later is somebody else
+    if (tabs.some(({ tab }) => tab.id === leaves.current!.tab)) { if (!layout.ends(leaves.current.tab)) leaves.current = null; return; }
     const next = leaves.current.to.find((id) => tabs.some(({ tab }) => tab.id === id));
     leaves.current = null;
     if (next !== undefined && document.activeElement === document.body) row.current!.querySelector<HTMLElement>(`[data-tab="${CSS.escape(next)}"] a`)?.focus();
   });
-  useEffect(() => {
-    // whoever does something else but to answer whether it is to be closed has done with it
-    const over = ({ target }: Event): void => { if (!(target as Element | null)?.closest?.("[role=alertdialog]")) leaves.current = null; }, stop = new AbortController();
-    for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, over, { signal: stop.signal, capture: true });
-    return () => stop.abort();
-  }, []);
   /** The tabs that are out of sight, or stand there only in part. */
   const [out, setOut] = useState(""), rest = narrow ? [] : tabs.filter(({ tab }) => out.split("\n").includes(tab.id));
   const measure = (): void => {

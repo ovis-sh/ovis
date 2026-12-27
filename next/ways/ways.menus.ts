@@ -372,10 +372,16 @@ export const MENU_WAYS: Ways = {
     await open("/next/pane/count");
     await come(page);
     const checkout = row(page, "workspace", "|checkout");
-    // herdr itself closes none whose worktrees are open
-    equal((await menuOf(page, checkout)).includes("Close workspace"), false);
-    await page.keyboard.press("Escape");
-    await gone(menu(page));
+    // herdr closes it alone only where another one stands in the same folder of the repository
+    const { repo } = pc.entities.get("workspace:checkout") as Workspace, has = async (): Promise<boolean> => { const has = (await menuOf(page, checkout)).includes("Close workspace"); await page.keyboard.press("Escape"); await gone(menu(page)); return has; };
+    equal(await has(), false);
+    const own = pc.entities.get("pc") as Pc;
+    pc.put({ kind: "workspace", id: "again", name: "again", panes: ["again"], tabs: ["again-tab"], repo: { ...repo!, linked: false } }, { kind: "tab", id: "again-tab", name: null, shape: { pane: "again" }, alone: null },
+      { kind: "pane", id: "again", agent: null, status: "idle", title: "sh", folder: "/home/me/shop" }, { ...own, workspaces: [...own.workspaces, "again"] });
+    await until(has);
+    pc.put(own);
+    pc.gone("workspace:again");
+    await until(async () => !await has());
     pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr-core" });
     await until(async () => { const has = (await menuOf(page, checkout)).join(); await page.keyboard.press("Escape"); await gone(menu(page)); return has === "Rename workspace,Close group,Close workspace,Collapse"; });
     await closesAlone(page, pc, async (name) => { await menuOf(page, checkout); await entry(page, name).click(); });
@@ -915,7 +921,6 @@ export const MENU_WAYS: Ways = {
     await see(asks(page));
     await asks(page).getByRole("button", { name: "Cancel" }).click();
     await gone(asks(page));
-    await page.mouse.click(600, 300);
     await page.evaluate("document.activeElement?.blur()");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "retry"], tabs: ["pay-tab", "retry-tab"] });
     pc.gone("tab:export-tab");
@@ -937,6 +942,7 @@ export const MENU_WAYS: Ways = {
     await open("/next/pane/pay/chat");
     await see(tab("retry").getByText("결제 중복 막기"));
     await menuOf(page, tab("retry"));
+    await see(menu(page).getByText("결제 중복 막기"));
     await entry(page, "Close tab").click();
     await see(asks(page).getByText("Close 결제 중복 막기?"));
   } },

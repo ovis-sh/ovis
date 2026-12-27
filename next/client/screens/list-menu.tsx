@@ -95,8 +95,8 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree, write 
       // nor is it named here where somebody else says which tab a terminal is in
       ...workspace.loose || tabsOf(pc, workspace).every(({ fixed }) => fixed) ? [] : [{ icon: Pencil, label: words.renameWorkspace, act: () => renames(workspace) }],
       ...workspace.loose ? [] : [{ id: "close", icon: X, label: under.length > 0 ? words.closeGroup : t.closeWorkspace, ends: true as const, act: () => setCloses({ key, group: true }) }],
-      // herdr closes none whose worktrees are open
-      ...!workspace.loose && under.length > 0 && pcOf(pc)?.runtime === "herdr-core" ? [{ id: "close alone", icon: X, label: t.closeWorkspace, ends: true as const, act: () => setCloses({ key, group: false }) }] : [],
+      // herdr keeps the last one of a repository's own folder while its worktrees are open
+      ...!workspace.loose && under.length > 0 && (pcOf(pc)?.runtime === "herdr-core" || workspacesOf(pc).some((one) => one !== workspace && one.repo && one.repo.id === workspace.repo?.id && !one.repo.linked)) ? [{ id: "close alone", icon: X, label: t.closeWorkspace, ends: true as const, act: () => setCloses({ key, group: false }) }] : [],
       ...workspace.worktrees === "starts" ? [{ icon: GitBranch, label: words.newWorktree, href: `${linkToNew(pc, workspace.id)}/worktree` }, { icon: FolderOpen, label: words.openWorktree, href: `${linkToNew(pc, workspace.id)}/worktrees` }] : [],
       ...workspace.worktrees === "deletes" ? [{ icon: Trash2, label: words.deleteWorktree, ends: true as const, act: () => setDeletes(key) }] : [],
       // a pinned one stands elsewhere

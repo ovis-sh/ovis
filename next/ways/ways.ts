@@ -13780,6 +13780,18 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const goneItem of [/^New tab with agent…$/, /^New tab here$/, /^Changed files/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
   } },
 
+  "on a phone Search opens the list with its field also before that list is made ready behind the chat": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // the list comes a second after the page, which here never passes
+    await page.addInitScript("{ const later = setTimeout; globalThis.setTimeout = (act, ms, ...rest) => ms === 1000 ? 0 : later(act, ms, ...rest); }");
+    await open("/next/pane/pay/chat");
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    equal(await page.locator(".list").count(), 0);
+    await tap(page.getByRole("dialog", { name: "More" }).getByRole("button", { name: "Search", exact: true }));
+    await until(() => page.evaluate("document.activeElement?.matches('input[type=search]')"));
+    equal(new URL(page.url()).pathname, "/next/");
+  } },
+
   "on a phone More has the rows of today's Ovis first and then the new ones, and none that closes a workspace": { async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay"], tabs: ["pay-tab"] });
