@@ -4,7 +4,7 @@ import { useAsks, wantSignIn } from "./asks.ts";
 import { PROVIDERS, w } from "./settings-account-words.ts";
 import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Row } from "./settings-parts.tsx";
 import { Sure } from "./sure.tsx";
-import { type Account, account, type AccountDevice, type AccountPc, type AccountRefusal, type SignedIn } from "./way.ts";
+import { type Account, type AccountDevice, accountPage, type AccountPc, type AccountRefusal, type SignedIn } from "./way.ts";
 import { language, since, t } from "./words.ts";
 
 /** Whoever waits for a yes on another device is asked about so often. */
@@ -56,7 +56,7 @@ export function AccountCard({ inAccount, changed: onChange, children }: { inAcco
   const look = useCallback(async (): Promise<void> => {
     const mine = looks.current += 1, isOld = (): boolean => mine !== looks.current;
     try {
-      const all = await account?.() ?? null, now = await all?.who() ?? null;
+      const all = await accountPage?.() ?? null, now = await all?.who() ?? null;
       if (isOld()) return;
       setOf(all);
       // what was shown of one account is not shown of the next
