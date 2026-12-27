@@ -52,6 +52,15 @@ it("asks how its agents are while it still looks for the chat that is open, and 
   expect(list.all()).toMatchObject({ entities: expect.arrayContaining([expect.objectContaining({ kind: "pane", id: "p", chat: "chat" })]) });
 });
 
+it("takes a chat that was opened for no change of what its agent does, where its record tells its turns", async () => {
+  const seen: (string | undefined)[] = [];
+  using _rests = spyOn(Rests.prototype, "of").mockImplementation(async (panes, marks) => { seen.push(marks.get("p")); return [...panes]; });
+  using _marks = spyOn(Chats.prototype, "marks").mockResolvedValue(new Map());
+  using _selection = spyOn(Chats.prototype, "selection").mockReturnValue("c1");
+  for (const id of ["omo", "claude"]) await new List(fake({ reading: { ...reading, panes: [{ ...reading.panes[0]!, agent: { id, name: id } }] } }), "desk").refresh();
+  expect(seen).toEqual(["1", "1 c1"]);
+});
+
 it("asks for no pull requests where somebody turned them off", async () => {
   using asked = spyOn(Pulls.prototype, "place").mockImplementation((workspaces) => [...workspaces]);
   let wanted = false;
