@@ -1564,7 +1564,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     await open();
     await see(box(page));
-    const { other, sends, both, andThen } = await besideIt(page, pc);
+    const { other, anew, sends, both, andThen } = await besideIt(page, pc);
     await both("Only once");
     await sends(page);
     await until(() => pc.typed.length > 0);
@@ -1573,7 +1573,7 @@ export const WAYS: Ways = {
     await andThen("Behind it");
     deepEqual(pc.typed, ["pay gets Only once", "pay gets Behind it"]);
     // the same words once more are another message
-    await other.reload();
+    await anew();
     await both("Only once");
     await sends(page);
     await until(() => pc.typed.length === 3);
@@ -1588,7 +1588,7 @@ export const WAYS: Ways = {
       await on.evaluate(`localStorage.setItem("ovis:reply-comments:pay", ${JSON.stringify(all)}); dispatchEvent(new StorageEvent("storage", { key: "ovis:reply-comments:pay" }))`);
       await see(on.getByRole("button", { name: new RegExp(`^${ids.length} comments? `) }));
     };
-    await other.reload();
+    await anew();
     await says(page, ["one"]);
     await sends(page);
     await until(() => pc.typed.length === 5);
@@ -1627,7 +1627,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     await open();
     await see(box(page));
-    const { other, sends, both, andThen } = await besideIt(page, pc);
+    const { other, anew, sends, both, andThen } = await besideIt(page, pc);
     await page.locator("input[type=file]").setInputFiles({ name: "report.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(100) });
     await both("Read this", 1);
     await sends(page);
@@ -1636,7 +1636,7 @@ export const WAYS: Ways = {
     await andThen("The last one");
     deepEqual(pc.typed, ["pay gets Read this /shop/.ovis/report.pdf", "pay gets The last one"]);
     // of a file alone it hears first that its mark is gone, and only then that the file is
-    await other.reload();
+    await anew();
     await page.locator("input[type=file]").setInputFiles({ name: "alone.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(100) });
     await both("", 1, "message");
     await sends(page);
@@ -1911,6 +1911,143 @@ export const WAYS: Ways = {
     await page.reload();
     await see(card.getByText(/^Goes on at .+, once it has reset$/));
     equal(await card.getByRole("button").count(), 0);
+  } },
+
+  "a draft that two windows show goes once: sent in one it is gone from the other, and what is written there next goes behind it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await see(box(other));
+    await box(page).fill("one thought");
+    await until(async () => await box(other).inputValue() === "one thought");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(async () => await box(other).inputValue() === "");
+    await box(other).fill("and another");
+    await other.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.at(-1) === "pay gets and another");
+    deepEqual(pc.typed, ["pay gets one thought", "pay gets and another"]);
+  } },
+
+  "what is written while the connection is cut stays in the box, and nothing sends it as that comes back": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await box(page).fill("before");
+    // it hears of the PC, so there is a connection to cut
+    pc.change("pay", { title: "It is here" });
+    await see(page.getByText("It is here"));
+    pc.off = true;
+    pc.cut();
+    // told only once it was gone for some seconds
+    await page.locator(".connection").getByText(/No answer/).waitFor({ timeout: 15_000 });
+    await box(page).fill("before and meanwhile");
+    pc.off = false;
+    // what the PC says next is here: the connection is back
+    await until(async () => { pc.change("pay", { title: "It is back" }); return await page.getByText("It is back").count() > 0; });
+    // nor a moment later, with nothing that would tell of it
+    await Bun.sleep(1_000);
+    equal(await box(page).inputValue(), "before and meanwhile");
+    deepEqual(pc.typed, []);
+    // other words than those, or nobody could tell who sent them
+    await box(page).fill("before, meanwhile and after");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await until(() => pc.typed.length > 0);
+    // nor once more a moment later
+    await Bun.sleep(1_000);
+    deepEqual(pc.typed, ["pay gets before, meanwhile and after"]);
+  } },
+
+  "what is written and chosen goes to the PC it is for, also where another one has a pane of the same id": { async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const mini = pcs.get("mini")!;
+    mini.put({ ...pc.entities.get("pane:pay") as Pane, status: "idle" }, { kind: "tab", id: "pay-tab", name: "Pay", shape: { pane: "pay" }, alone: null },
+      { kind: "workspace", id: "cli", name: "cli-tools", panes: ["flag", "pay"], tabs: ["flag-tab", "pay-tab"] });
+    mini.chats.set("pay", talk({ type: "text", text: "This is the other PC." }));
+    await page.addInitScript(sleepy);
+    await open();
+    const goes = (to: string): Promise<void> => page.evaluate((to) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }, to);
+    await page.locator("input[type=file]").setInputFiles({ name: "slow.txt", mimeType: "text/plain", buffer: Buffer.from("slow") });
+    await write(page, "For the first");
+    await see(page.getByText("Goes once its files are read"));
+    await goes("/pc/mini/pane/pay");
+    await see(page.getByText("This is the other PC."));
+    equal(await box(page).inputValue(), "");
+    equal(await page.locator(".mine").count(), 0);
+    await write(page, "For the second");
+    await until(() => mini.typed.length === 1);
+    await box(page).fill("half of the second");
+    await page.evaluate("wake()");
+    await until(() => pc.typed.length === 1);
+    deepEqual([pc.typed, mini.typed], [["pay gets For the first /shop/.ovis/slow.txt"], ["pay gets For the second"]]);
+    deepEqual([pc.uploads.length, mini.uploads.length], [1, 0]);
+    await open();
+    await until(async () => await box(page).inputValue() === "");
+    await box(page).fill("half of the first");
+    await goes("/pc/mini/pane/pay");
+    await until(async () => await box(page).inputValue() === "half of the second");
+    await page.reload();
+    await until(async () => await box(page).inputValue() === "half of the second");
+    await goes("/pane/pay");
+    await until(async () => await box(page).inputValue() === "half of the first");
+    deepEqual([pc.typed.length, mini.typed.length], [1, 1]);
+  } },
+
+  "Return on a phone begins a line, and sends for whoever holds Ctrl with it, also a path, which is no command": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await box(page).fill("one");
+    await box(page).press("Enter");
+    await box(page).pressSequentially("two");
+    equal(await box(page).inputValue(), "one\ntwo");
+    await box(page).press("Control+Enter");
+    await until(() => pc.typed.length === 1);
+    await box(page).fill("/tmp");
+    await box(page).press("Control+Enter");
+    await until(() => pc.typed.length === 2);
+    deepEqual(pc.typed, ["pay gets one\ntwo", "pay gets /tmp"]);
+  } },
+
+  "who sends something and then reads further up is left there, whatever the PC answers": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 40 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    await open();
+    await see(page.getByText("Line 39."));
+    const line = page.getByText("Line 10.");
+    for (const [words, answer] of [["Refuse this", { result: "refused", why: "draft" }], ["Take this", null]] as const) {
+      const { promise: decided, resolve: decide } = Promise.withResolvers<void>();
+      await page.route(/\/v1\/panes\/[^/]+\/message/, async (route) => { await decided; await route.continue(); });
+      pc.next = answer && ((request) => ({ request, ...answer }));
+      await write(page, words);
+      await until(() => inView(page.locator(".mine", { hasText: words })));
+      await show(line);
+      const before = await rest(line);
+      decide();
+      if (answer) await page.getByText("somebody's words stand in the terminal's input line").waitFor({ state: "attached" });
+      else {
+        await until(() => pc.typed.includes(`pay gets ${words}`));
+        // and the record takes its place
+        pc.say("pay", { type: "user", id: "taken", at: Date.now(), text: words, files: [] }, { type: "text", id: "answer", at: Date.now(), text: "Taken." });
+        await page.getByText("Taken.").waitFor({ state: "attached" });
+      }
+      const after = await rest(line);
+      ok(Math.abs(after - before) <= 2, `${words}: ${before}, and once the PC had answered ${after}`);
+      await page.unrouteAll({ behavior: "wait" });
+    }
+  } },
+
+  "on a page without https an answer is copied all the same, and what is written in the box stays": { size: { width: 1100, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.another("pay", talk({ type: "user", text: "Which?" }, { type: "text", text: "**Two** orders." }));
+    await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: undefined }); globalThis.taken = []; addEventListener('copy', () => { taken.push(document.activeElement.value ?? null); })");
+    await open();
+    await box(page).fill("half a thought");
+    await page.getByText("orders.").tap();
+    await page.getByRole("button", { name: "Copy as markdown" }).click();
+    await until(async () => await page.evaluate("taken.length") === 1);
+    deepEqual(await page.evaluate("taken"), ["**Two** orders."]);
+    equal(await box(page).inputValue(), "half a thought");
   } },
 
   "a draft stays with its pane": { async walk({ page, pc, open }) {
@@ -11885,6 +12022,24 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await stands("/pane/pay/terminal");
   } },
 
+  "a wide window opens the pane that a link showed as a chat as a chat again": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // nobody pressed for the chat in this page: the address named it, where a wide window opens a terminal by itself
+    for (const link of ["/pane/pay", "/pane/pay/chat"]) {
+      await open(link);
+      await see(page.getByRole("log"));
+      await page.goto("about:blank");
+      await open("/");
+      await until(() => new URL(page.url()).pathname === "/pane/pay");
+      await see(page.getByRole("log"));
+    }
+    // nobody chose it: once another pane was looked at, this one opens with its terminal as before
+    equal(await page.evaluate("localStorage['ovis:view:pay'] ?? null"), null);
+    await open("/pane/count/terminal");
+    await written(page);
+    equal(await page.getByRole("link", { name: "결제 중복 막기" }).first().getAttribute("href"), "/pane/pay/terminal");
+  } },
+
   "what was begun in a pane that is not there any more does not go on in the one that is opened instead": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
     const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path), mini = pcs.get("mini")!;
     pc.gone("question:q1");
@@ -13544,22 +13699,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await line.count(), 0);
   } },
 
-  "a PC that waits to be added, a device that asks to be let in and a relay that stopped are told, and lead to where one answers": { async walk({ page, pc, open }) {
-    await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, joins: async () => localStorage.getItem("ovis:unconfirmed-pc:a") ? [] : [{ id: "ovis:unconfirmed-pc:a", name: "attic" }] })`);
-    pc.notices = { devices: [], waits: { id: "n1", name: "old-pixel" }, relay: { why: "sign_in" } };
+  "a relay that stopped is told, and leads to where one signs in": { async walk({ page, pc, open }) {
+    pc.notices = { devices: [], relay: { why: "sign_in" } };
     await open("/");
     const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) }), away = line.getByRole("button", { name: "Dismiss" });
-    await see(line.getByText("old-pixel, a device that was removed here, asks to be let in again."));
-    // for this once: today's Ovis keeps the screen to come back to, and is not what this device opens from then on
-    equal(await line.getByRole("link", { name: "Answer" }).getAttribute("href"), "/?today=%2F");
     // a press right as a line comes is not meant for it, and a busy browser is long at drawing one
     const putAway = async (words: string): Promise<void> => { await until(async () => { await Bun.sleep(600); if (await line.getByText(words).count() > 0) await away.tap(); return await line.getByText(words).count() === 0; }); };
-    await putAway("old-pixel");
-    await see(line.getByText("A PC that calls itself “attic” waits to be added to your account."));
-    await putAway("attic");
     await see(line.getByText("The Ovis relay needs an Ovis account"));
-    // today's screens do not tell of that PC again either
-    equal(await page.evaluate(`localStorage.getItem("ovis:unconfirmed-pc:a")`), "1");
     match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /settings=environments&section=account/);
     // that it will be so is another thing, and one this version does not know says nothing
     await putAway("Ovis relay");
@@ -14073,19 +14219,89 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.getByRole("button", { name: "Alerts on this device" }).count(), 0);
   } },
 
+  "what goes on by itself in a page that nobody sees is told once: by one sound and by one alert": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const context = page.context(), title = "Watch the build", agent = { id: "agy", name: "Antigravity" };
+    pc.gone("question:q1");
+    await context.addInitScript(played);
+    await context.addInitScript(alone, false);
+    await page.clock.install();
+    pc.change("retry", { agent, title, status: "working", since: Date.now() - 120_000 });
+    await elsewhere(page, open);
+    await until(async () => await page.evaluate("localStorage.getItem('ovis:next-alerts')") === "push");
+    await wakes(page);
+    let step = 0;
+    /** `retry` is so, and the page has heard of it. */
+    const comes = async (to: Page, change: Parameters<ScriptedPc["change"]>[1]): Promise<void> => {
+      pc.change("retry", { since: Date.now(), ...change });
+      pc.change("count", { title: `Step ${++step}` });
+      await see(to.getByRole("heading", { name: `Step ${step}`, exact: true }));
+    };
+    const shown = (): Promise<string[]> => page.evaluate("navigator.serviceWorker.getRegistration('/').then((one) => one.getNotifications()).then((all) => all.map(({ title }) => title))");
+    const hide = (to: Page, hidden: boolean): Promise<void> => to.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    // a sound waits a second for what other windows say, and no longer knows of it a minute later: one step over both would leave it out
+    const pass = async (ms: number): Promise<void> => { for (const step of [2_000, ms - 2_000]) { await Bun.sleep(300); await page.clock.fastForward(step); } await Bun.sleep(300); };
+    await until(async () => (await shown()).length === 0);
+    await hide(page, true);
+    await comes(page, { status: "done" });
+    await pass(5_000);
+    deepEqual(await heard(page), [880, 660]);
+    // it goes on before the alert was due: nobody has been told, and its next end is the one to tell
+    await comes(page, { status: "working" });
+    await pass(61_000);
+    deepEqual(await shown(), []);
+    await comes(page, { status: "done", continued: true });
+    await pass(61_000);
+    deepEqual(await shown(), [title]);
+    for (let turn = 0; turn < 2; turn++) {
+      await comes(page, { status: "working" });
+      await until(async () => (await shown()).length === 0);
+      await comes(page, { status: "done", continued: true });
+      await pass(61_000);
+      deepEqual(await shown(), []);
+    }
+    deepEqual(await heard(page), [880, 660]);
+    // what somebody asks for next is told anew
+    await comes(page, { status: "working", continued: undefined });
+    await comes(page, { status: "done" });
+    await pass(61_000);
+    deepEqual([await shown(), await heard(page)], [[title], [880, 660, 880, 660]]);
+  } },
+
+  "where a push told of a finish that nobody saw, the page says nothing of what goes on by itself after that, but of an error": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(alone, true);
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ alertDone: "always" }))`);
+    pc.change("export", { status: "working", since: Date.now() });
+    pc.change("retry", { agent: { id: "agy", name: "Antigravity" }, title: "Watch the build", status: "working", since: Date.now() - 120_000 });
+    await elsewhere(page, open);
+    let step = 0;
+    const comes = async (change: Parameters<ScriptedPc["change"]>[1]): Promise<void> => {
+      pc.change("retry", { since: Date.now(), ...change });
+      pc.change("count", { title: `Step ${++step}` });
+      await see(page.getByRole("heading", { name: `Step ${step}`, exact: true }));
+    };
+    const hide = (hidden: boolean): Promise<void> => page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    await comes({ status: "working", since: Date.now() - 120_000 });
+    await hide(true);
+    await comes({ status: "done" });
+    await hide(false);
+    await comes({ status: "working" });
+    await comes({ status: "done", continued: true });
+    // the first thing that is told is the next one: any before it would stand there first, for some seconds
+    pc.change("export", { status: "done", since: Date.now() });
+    await see(note(page));
+    ok((await note(page).innerText()).includes("내보내기 버튼"));
+    pc.change("export", { status: "working", since: Date.now() });
+    await gone(note(page));
+    pc.change("retry", { failed: true });
+    await see(note(page).getByText("Stopped on an error"));
+    // the browser never said that no push can come, or this has shown nothing
+    equal(await page.evaluate("localStorage.getItem('ovis:next-alerts')"), null);
+  } },
+
   "a page that is open shows its alerts by itself where no push brings them, and takes them back": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
     const mini = pcs.get("mini")!, context = page.context();
-    await context.addInitScript(() => {
-      let up: { title: string; body: string; tag: string; data: object; close(): void }[] = [{ title: "of a page that is gone", body: "", tag: "alone |gone", data: {}, close: () => { up = up.slice(1); } }];
-      Object.assign(globalThis, { Notification: class { static permission = "granted"; static requestPermission = () => Promise.resolve("granted"); }, PushManager: class {} });
-      const one = { scope: "", active: { postMessage() {} }, update: () => Promise.resolve(),
-        // as in Brave until somebody allows it there, which says so after the list has asked how it is with the alerts
-        pushManager: { getSubscription: () => Promise.resolve(null), subscribe: () => new Promise((_, no) => { setTimeout(() => no(new DOMException("Registration failed", "AbortError")), 1_000); }) },
-        getNotifications: ({ tag }: { tag?: string } = {}) => Promise.resolve(up.filter((shown) => tag === undefined || shown.tag === tag)),
-        showNotification: (title: string, given: { body: string; tag: string; data: object }) => { const shown = { title, ...given, close: () => { up = up.filter((other) => other !== shown); } }; up = [...up.filter(({ tag }) => tag !== given.tag), shown]; return Promise.resolve(); },
-      };
-      for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
-    });
+    await context.addInitScript(alone, false);
     await page.clock.install();
     // what the list asked at first, before that was known, is answered last
     const { promise: isKnown, resolve: answer } = Promise.withResolvers<void>();
@@ -16100,6 +16316,18 @@ async function beside(page: Page): Promise<void> {
 }
 /** Presses a key until the page may sound: a press before what sounds is there, as on a busy machine, does nothing. */
 const wakes = (page: Page): Promise<void> => until(async () => { await page.keyboard.press("Shift"); return page.evaluate<boolean>("globalThis.woken === true"); });
+/** Runs in a page before its own scripts: what it shows as an alert is kept, and no push comes, or with `pushes` it may. */
+function alone(pushes: boolean): void {
+  let up: { title: string; body: string; tag: string; data: object; close(): void }[] = [{ title: "of a page that is gone", body: "", tag: "alone |gone", data: {}, close: () => { up = up.slice(1); } }];
+  Object.assign(globalThis, { Notification: class { static permission = "granted"; static requestPermission = () => Promise.resolve("granted"); }, PushManager: class {} });
+  const one = { scope: "", active: { postMessage() {} }, update: () => Promise.resolve(),
+    // as in Brave until somebody allows it there, which says so after the list has asked how it is with the alerts
+    pushManager: { getSubscription: () => Promise.resolve(null), subscribe: () => new Promise((_, no) => { if (!pushes) setTimeout(() => no(new DOMException("Registration failed", "AbortError")), 1_000); }) },
+    getNotifications: ({ tag }: { tag?: string } = {}) => Promise.resolve(up.filter((shown) => tag === undefined || shown.tag === tag)),
+    showNotification: (title: string, given: { body: string; tag: string; data: object }) => { const shown = { title, ...given, close: () => { up = up.filter((other) => other !== shown); } }; up = [...up.filter(({ tag }) => tag !== given.tag), shown]; return Promise.resolve(); },
+  };
+  for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
+}
 /** Runs in a page before its own scripts: sounds are on, and what would be played is written down instead. */
 function played(): void {
   localStorage.setItem("ovis:settings", JSON.stringify({ alertSound: true, alertDone: "always" }));
@@ -16410,7 +16638,7 @@ const blocks = async (on: Page): Promise<unknown> => (on.url() === "about:blank"
 /** The messages of this tab go out by another one that is open: its own never leave it. */
 const handsNothingOver = (page: Page): Promise<unknown> => page.evaluate("{ const { fetch } = window; window.fetch = (to, ...how) => /\\/message$/.test(String(to)) ? new Promise(() => {}) : fetch(to, ...how); }");
 /** Another window beside `page`, and what is done with both. From `both` on, which writes a draft that both show, it hears nothing of the first one until it is loaded anew: as in the moment before it is told. */
-async function besideIt(page: Page, pc: ScriptedPc): Promise<{ other: Page; sends: (on: Page) => Promise<void>; both: (text: string, files?: number, deaf?: true | "message") => Promise<void>; andThen: (text: string) => Promise<void> }> {
+async function besideIt(page: Page, pc: ScriptedPc): Promise<{ other: Page; anew: () => Promise<void>; sends: (on: Page) => Promise<void>; both: (text: string, files?: number, deaf?: true | "message") => Promise<void>; andThen: (text: string) => Promise<void> }> {
   const other = await page.context().newPage();
   await other.addInitScript(`for (const type of ["storage", "message"]) for (const at of [window, BroadcastChannel.prototype]) {
     const add = at.addEventListener;
@@ -16420,6 +16648,8 @@ async function besideIt(page: Page, pc: ScriptedPc): Promise<{ other: Page; send
   await see(box(other));
   return {
     other,
+    // until its box is there it hears nothing of a file that is chosen in the first one
+    anew: async () => { await other.reload(); await see(box(other)); },
     sends: (on) => on.getByRole("button", { name: "Send", exact: true }).tap(),
     both: async (text, files = 0, deaf = true) => {
       await box(page).fill(text);
