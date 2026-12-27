@@ -40,6 +40,7 @@ it("leaves quotes and lists that stand too deep in each other as they were writt
     expect([sign, depth(tokens), tokens.map(({ raw }) => raw).join(""), tokens.filter(({ type }) => type !== "space").map(({ type }) => type)]).toEqual([sign, 0, text, ["heading", "unread", "paragraph"]]);
     // the next text begins at the top again
     expect(depth(tokensOf(`${sign.repeat(20)}x`))).toBe(sign === "> - " ? 40 : 20);
-    expect(depth(tokensOf(`${sign.repeat(sign === "> - " ? 100 : 200)}x`))).toBe(200);
+    const most = sign.repeat(sign === "> - " ? 100 : 200);
+    expect([depth(tokensOf(`${most}x`)), depth(tokensOf(`${most}> x`)), depth(tokensOf(`${most}- x`))]).toEqual([200, 0, 0]);
   }
 });

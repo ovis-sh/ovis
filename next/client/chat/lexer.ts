@@ -9,8 +9,9 @@ let isNote = (_id: string): boolean => false;
 /** So deep quotes and lists stand in each other. One with deeper ones in it stands there as it was written, all of it: in the innermost there would be room for one letter in a line. The stack ends somewhere else on each device, and what goes past it takes the whole text with it. */
 const DEEPEST = 200;
 let deep = 0, isDeeper = false;
-function within<T extends Tokens.Blockquote | Tokens.List>(reads: () => T | undefined): T | undefined {
-  if (deep >= DEEPEST) { isDeeper = true; return undefined; }
+/** `begins`: whether one stands here, as the reader asks that of each line. */
+function within<T extends Tokens.Blockquote | Tokens.List>(begins: RegExp, src: string, reads: () => T | undefined): T | undefined {
+  if (deep >= DEEPEST) { isDeeper ||= begins.test(src); return undefined; }
   if (deep === 0) isDeeper = false;
   deep += 1;
   let token: T | undefined;
@@ -24,8 +25,8 @@ export const reader = new Marked(cjkFriendly(), { breaks: true, extensions: [...
   emStrong: (rest, all) => rest.startsWith("_") && isLined(all.slice(0, all.length - rest.length), rest) ? undefined : false,
   // and with Windows the sign before them, `src\__tests__\a.ts`
   escape: (rest) => /^\\__\w{1,40}?__\\/.test(rest) ? undefined : false,
-  blockquote(src) { return within(() => Tokenizer.prototype.blockquote.call(this as Tokenizer, src)); },
-  list(src) { return within(() => Tokenizer.prototype.list.call(this as Tokenizer, src)); },
+  blockquote(src) { return within(this.rules.block.blockquote, src, () => Tokenizer.prototype.blockquote.call(this as Tokenizer, src)); },
+  list(src) { return within(this.rules.block.list, src, () => Tokenizer.prototype.list.call(this as Tokenizer, src)); },
   // only two strike out: with one, Korean and Japanese write from where to where ("3~6개를 300~800줄")
   del: (from) => from.startsWith("~~") ? false : undefined,
   // a footnote right behind an address is none of it
