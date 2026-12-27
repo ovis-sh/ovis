@@ -122,6 +122,11 @@ export class ScriptedPc {
   /** The addresses that an alert was sent to try them, and what came of it where that is not 204. */
   readonly alertsTried: string[] = [];
   alertTryFails: { status: number; code: string } | null = null;
+  /** By what somebody writes as the address of a repository, an issue or a pull request, what is there; and what was cloned, once `cloning` is over, unless `noClone` says why not. */
+  readonly gits = new Map<string, Record<string, unknown>>();
+  readonly cloned: unknown[] = [];
+  cloning: Promise<void> = Promise.resolve();
+  noClone: string | null = null;
   integrations: IntegrationsResponse = { integrations: [] };
   integrationsFail = false;
   skills: AgentSkillsResponse = { app_version: "0.5.19", removed: false, outdated: false, skills: [] };
@@ -796,6 +801,14 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         own.alertsTried.push((await request.json() as { endpoint: string }).endpoint);
         await own.part("push/test");
         return fails ? Response.json({ error: { code: fails.code, message: fails.code } }, { status: fails.status }) : new Response(null, { status: 204 });
+      }
+      const [, gitPc = "local", gitSub] = /^\/api\/(?:machines\/([^/]+)\/)?workspace\/(git-resolve|clone)$/.exec(pathname) ?? [], ofGit = gitSub && pcs().get(gitPc === "local" ? "" : gitPc);
+      if (ofGit) {
+        const asked = await request.json() as { input: string; target_dir: string }, no = (code: string, status: number): Response => Response.json({ error: { code, message: code } }, { status });
+        if (gitSub === "git-resolve") { const found = ofGit.gits.get(asked.input); return found ? Response.json(found) : no("invalid_git_target", 400); }
+        ofGit.cloned.push(asked);
+        await ofGit.cloning;
+        return ofGit.noClone ? no(ofGit.noClone, 422) : Response.json({ path: asked.target_dir.replace("~", "/home/me"), cloned_via: "https" });
       }
       const [, machId, machSub] = /^\/api\/machines\/([^/]+)\/(agent-catalog|integrations)$/.exec(pathname) ?? [];
       if (machId && machSub) {

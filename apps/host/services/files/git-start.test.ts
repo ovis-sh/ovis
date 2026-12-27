@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testGitEnv } from "../../../../scripts/test-git.ts";
 import { asAnotherAccounts } from "./git-refusal.fixture.ts";
-import { listOpenPullRequests, normalizeRemoteKey, parseGitTarget, type OpenWorkspaceContext } from "./git-start.ts";
+import { cloneRefusal, listOpenPullRequests, normalizeRemoteKey, parseGitTarget, type OpenWorkspaceContext } from "./git-start.ts";
 
 describe("parseGitTarget", () => {
   it("parses GitHub shorthand owner/repo", () => {
@@ -66,6 +66,15 @@ describe("parseGitTarget", () => {
     expect(normalizeRemoteKey("git@github.com:Ovis-SH/Ovis.git")).toBe("github.com/ovis-sh/ovis");
     expect(normalizeRemoteKey("https://github.com/ovis-sh/ovis.git")).toBe("github.com/ovis-sh/ovis");
     expect(normalizeRemoteKey("ssh://git@github.com/ovis-sh/ovis")).toBe("github.com/ovis-sh/ovis");
+  });
+});
+
+describe("a clone that git refuses", () => {
+  it("tells why, and not that it began", () => {
+    const refusal = (...lines: string[]) => { const { code, message } = cloneRefusal(["Cloning into '/home/me/shop'...", ...lines, ""].join("\n")); return [code, message]; };
+    expect(refusal("fatal: could not read Username for 'https://github.com': terminal prompts disabled")).toEqual(["clone_denied", "There is no such repository, or git on this PC may not read it. (fatal: could not read Username for 'https://github.com': terminal prompts disabled)"]);
+    expect(refusal("remote: Repository not found.", "fatal: repository 'https://github.com/acme/none/' not found")[0]).toBe("clone_denied");
+    expect(refusal("error: 5 bytes of body are still expected", "fatal: early EOF")).toEqual(["clone_failed", "fatal: early EOF"]);
   });
 });
 

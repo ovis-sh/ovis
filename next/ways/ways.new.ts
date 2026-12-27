@@ -1,5 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
+import type { Workspace } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
 import { box, gone, leftBelow, picks, see, tap, until, type Ways } from "./ways.ts";
 import { entry, menuOf, row, withTrees } from "./ways.menus.ts";
@@ -562,5 +563,84 @@ export const NEW_WAYS: Ways = {
     equal(await one("inside").count(), 0);
     await tap(use);
     equal(await folder.inputValue(), "/home/me/shop");
+  } },
+
+  "new work begins at the address of a pull request, which is cloned first, and a clone that is refused keeps what was written": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const url = "https://github.com/acme/web/pull/42", dir = "~/work/web", said = "<img src=x onerror=alert(1)> cart";
+    const found = { kind: "pr", host: "github", host_name: "github.com", repo: "acme/web", repo_name: "web", clone_url: "https://github.com/acme/web.git", ssh_url: null, suggested_dir: dir, existing: null as object | null, number: 42, title: said, url, branch: "fix/cart", base_branch: "main", fetch_ref: "refs/pull/42/head", author: "mina", checks_state: "fail", cli_warning: null };
+    pc.gits.set(url, found);
+    pc.agents = pc.agents.map((one) => one.id === "claude" ? { ...one, first: true } : one);
+    await open("/next/new");
+    const popup = page.getByRole("dialog", { name: /^New workspace/ }), begin = popup.getByRole("button", { name: "Clone & start", exact: true }), address = field(page, "Repository, issue, or PR URL");
+    // an address in the field of the folder is taken for one
+    await field(page, "Directory").fill(url);
+    await see(address);
+    equal(await address.inputValue(), url);
+    // what others wrote is text
+    await see(popup.getByText(said, { exact: true }));
+    equal(await popup.locator("img[src=x]").count(), 0);
+    await see(popup.getByText("fix/cart → main"));
+    equal(await field(page, "Clone into").inputValue(), dir);
+    await picks(page, "Claude Code");
+    const words = field(page, "First message (optional)");
+    ok((await words.inputValue()).endsWith(url) && !(await words.inputValue()).includes(said));
+    await words.fill("Finish it");
+    let over = (): void => {};
+    pc.cloning = new Promise((done) => { over = done; });
+    pc.noClone = "clone_denied";
+    await begin.click();
+    await see(popup.getByText(/^Cloning acme\/web/));
+    deepEqual(pc.cloned, [{ clone_url: found.clone_url, ssh_url: null, target_dir: dir }]);
+    // it is looked up once more after a failure: some of it may be done
+    pc.gits.set(url, { ...found, existing: { workspace_id: "checkout", label: "checkout-api", cwd: "~/shop" } });
+    over();
+    await see(popup.getByText(/this PC's git sign-in may not read it/));
+    equal(await address.inputValue(), url);
+    equal(await words.inputValue(), "Finish it");
+    // now that it is there, the worktree is made from it
+    pc.noClone = null;
+    const at = pc.layouts.length;
+    await see(popup.getByText(/^Makes a worktree of fix\/cart from checkout-api/));
+    await popup.getByRole("button", { name: "Start", exact: true }).click();
+    await until(() => pc.layouts.length > at);
+    const { start, ...tree } = pc.layouts.at(-1) as { start: { agent: string; first: { text: string } } };
+    deepEqual([tree, start.agent, start.first.text], [{ do: "new_worktree", workspace: "checkout", branch: "fix/cart", base: "refs/pull/42/head" }, "claude", "Finish it"]);
+    await until(() => path(page).startsWith("/next/pane/"));
+    // whose branch is open already gets a tab there: git makes no second checkout of it
+    withTrees(pc);
+    pc.put({ ...pc.entities.get("workspace:refund") as Workspace, branch: "fix/cart" }, { ...pc.entities.get("workspace:checkout") as Workspace, repo: { id: "/home/me/shop/.git", linked: false } });
+    await open("/next/new");
+    await field(page, "Directory").fill(url);
+    await see(popup.getByText(/^fix\/cart is open here already/));
+    await popup.getByRole("button", { name: "Start", exact: true }).click();
+    await until(() => (pc.layouts.at(-1) as { workspace?: string }).workspace === "refund");
+    equal(pc.layouts.at(-1)!.do, "new_tab");
+  } },
+
+  "a finger begins new work at the address of a repository, and what gh may not read is told": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const repo = { kind: "repo", host: "github", host_name: "github.com", repo: "acme/web", repo_name: "web", clone_url: "https://github.com/acme/web.git", ssh_url: null, suggested_dir: "~/web", existing: null };
+    pc.gits.set("acme/web", repo);
+    pc.gits.set("acme/web#7", { ...repo, kind: "issue", number: 7, title: "Issue #7", url: "https://github.com/acme/web/issues/7", branch: "issue-7", cli_warning: { code: "gh_signed_out", message: "" } });
+    await open("/next/new");
+    await tap(page.getByRole("button", { name: "Git / Issue / PR", exact: true }));
+    const address = field(page, "Repository, issue, or PR URL"), begin = page.getByRole("button", { name: "Clone & start", exact: true });
+    ok((await address.boundingBox())!.height >= 44);
+    await address.fill("nonsense here");
+    await see(page.getByText("This is no address of a repository, an issue or a pull request."));
+    await address.fill("acme/web#7");
+    await see(page.getByText(/gh on this PC is not signed in.*only the repository is opened/));
+    // it stays for whoever goes to sign in
+    await page.reload();
+    equal(await address.inputValue(), "acme/web#7");
+    await address.fill("acme/web");
+    await see(begin);
+    await field(page, "Clone into").fill("~/work/web");
+    await tap(begin);
+    await until(() => pc.layouts.length > 0);
+    const { do: what, folder } = pc.layouts.at(-1) as { do: string; folder: string };
+    deepEqual([what, folder], ["new_workspace", "/home/me/work/web"]);
+    await until(() => path(page).startsWith("/next/pane/"));
   } },
 };

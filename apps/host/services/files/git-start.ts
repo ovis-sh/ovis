@@ -477,6 +477,14 @@ function isValidCloneUrl(url: string): boolean {
   }
 }
 
+/** Why git cloned nothing: its first line only says that it began. */
+export function cloneRefusal(stderr: string): GitStartError {
+  const said = stderr.split("\n").map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("Cloning into ")), why = said.find((line) => line.startsWith("fatal: ")) ?? said[0] ?? "git clone failed";
+  // a forge answers the same for a repository that is not there and for one that this sign-in may not read
+  const denied = /could not read Username|Authentication failed|repository .* not found|Permission denied|returned error: 40[134]/i.test(stderr);
+  return new GitStartError(denied ? "clone_denied" : "clone_failed", denied ? `There is no such repository, or git on this PC may not read it. (${why})` : why, 422);
+}
+
 export async function cloneRepository(req: WorkspaceCloneRequest): Promise<WorkspaceCloneResponse> {
   const httpsUrl = req.clone_url.trim();
   const sshUrl = typeof req.ssh_url === "string" && req.ssh_url.trim() ? req.ssh_url.trim() : null;
@@ -525,8 +533,7 @@ export async function cloneRepository(req: WorkspaceCloneRequest): Promise<Works
   }
   if (httpsRes.code !== 0) {
     try { if (existsSync(absTarget)) rmSync(absTarget, { recursive: true, force: true }); } catch {}
-    const firstLine = httpsRes.stderr.split("\n").find((l) => l.trim().length > 0) ?? "git clone failed";
-    throw new GitStartError("clone_failed", firstLine, 422);
+    throw cloneRefusal(httpsRes.stderr);
   }
   return { path: absTarget, cloned_via: "https" };
 }

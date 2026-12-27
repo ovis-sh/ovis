@@ -75,6 +75,19 @@ async function opens({ id, root }: Repository, folder: string, name: string): Pr
 const under = async (repository: Repository, { folder }: Workspace, made: Opens): Promise<Opens> =>
   folder && await real(folder) === repository.root ? { ...made, main: (await opens(repository, repository.root, made.name)).label } : made;
 
+/** How GitHub and GitLab call what somebody asks to be pulled. No clone has these by itself. */
+const PULLED = /^refs\/(?:pull|merge-requests)\/\d{1,10}\/head$/, FETCH_MS = 40_000;
+/** The commit a new branch is to begin at, fetched where `base` names a pull request; any other base is for git to know. */
+export async function baseOf(folder: string | undefined, branch: string, base: string | undefined): Promise<string | undefined> {
+  if (!folder || !base || !PULLED.test(base)) return base;
+  await git(folder, ["fetch", "--quiet", "--no-tags", "origin", base], FETCH_MS);
+  const commit = (await git(folder, ["rev-parse", "FETCH_HEAD"], LISTS_MS)).trim(), own = await git(folder, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], LISTS_MS).then((one) => one.trim(), () => null);
+  // a branch of that name is checked out as it is, and may be about something else
+  const within = (one: string, other: string): Promise<boolean> => git(folder, ["merge-base", "--is-ancestor", one, other], LISTS_MS).then(() => true, () => false);
+  if (own && !await within(own, commit) && !await within(commit, own)) throw new Refusal(`There is already another branch called ${branch} here`);
+  return commit;
+}
+
 /** Makes a checkout of a new branch, or of one that is there. */
 export async function add(workspace: Workspace, { branch, base, name }: Extract<Change, { do: "new_worktree" }>): Promise<Opens> {
   const repository = await repositoryOf(folderOf(workspace)), { root } = repository, path = join(process.env["HOME"] || homedir(), ".herdr", "worktrees", folderName(root), calledAfter(branch));

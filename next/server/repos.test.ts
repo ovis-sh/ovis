@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Workspace } from "../protocol/v1.ts";
 import { Repos } from "./repos.ts";
+import { baseOf } from "./worktrees.ts";
 
 function made(): { root: string; git: (folder: string, ...args: string[]) => void; [Symbol.dispose](): void } {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "repos-")));
@@ -62,4 +63,23 @@ it("takes the runtime's word where git's files say nothing", async () => {
   mkdirSync(join(root, "odd"));
   writeFileSync(join(root, "odd/.git"), "gitdir: //elsewhere/share\n");
   expect(told(await new Repos().place([workspace("gone", join(root, "gone"), { repo }), workspace("odd", join(root, "odd"))]))).toEqual([["gone", repo, undefined], ["odd", undefined, undefined]]);
+});
+
+it("begins a branch at the pull request its base names, and not at another branch of that name", async () => {
+  using here = made();
+  const { root, git } = here, commit = (folder: string, of: string): string => Bun.spawnSync(["git", "-C", join(root, folder), "rev-parse", of]).stdout.toString().trim();
+  mkdirSync(join(root, "forge"));
+  git("forge", "init", "-q", "-b", "main");
+  git("forge", "commit", "-q", "--allow-empty", "-m", "one");
+  git("forge", "clone", "-q", ".", "../shop");
+  git("forge", "commit", "-q", "--allow-empty", "-m", "theirs");
+  git("forge", "update-ref", "refs/pull/42/head", "HEAD");
+  const pulled = commit("forge", "HEAD"), shop = join(root, "shop"), of = (branch: string, base = "refs/pull/42/head") => baseOf(shop, branch, base).catch((error: Error) => error.message);
+  expect(await of("fix/cart")).toBe(pulled);
+  expect(await of("fix/cart", "v1.2")).toBe("v1.2");
+  expect(await of("fix/cart", "refs/pull/7/head")).toMatch(/couldn't find remote ref/);
+  // one that is only behind is that branch
+  expect(await of("main")).toBe(pulled);
+  git("shop", "commit", "-q", "--allow-empty", "-m", "mine");
+  expect(await of("main")).toBe("There is already another branch called main here");
 });
