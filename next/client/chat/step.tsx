@@ -36,12 +36,12 @@ function Folded({ name, many, size, end, children }: { /** All of it, for whoeve
   </div>;
 }
 /** A text by its lines. Of a long one the first are shown, and with `ends` a few of them and the last. */
-function Long({ text, ends = false, children }: { text: string; ends?: boolean; children?: ReactNode }) {
+function Long({ of, text, ends = false, children }: { /** What it is of its step: that may have answered what it was given. */ of: "given" | "rest" | "answer"; text: string; ends?: boolean; children?: ReactNode }) {
   const all = text.trimEnd(), lines = all.split("\n"), [head, signs] = ends ? [FIRST, 700] : [HEAD, 4_000], first = lines.slice(0, head).join("\n").slice(0, signs);
   // where its lines are long it begins with the next whole one, or word: a part of a number would be another number
   const end = ends ? lines.slice(-LAST).join("\n") : "", last = end.length > SIGNS ? end.slice(-SIGNS).replace(/^.*\n|^\S*\s/, "") : end;
   // whoever copies over both is told that something stands between them
-  return <Folded name={all} many={lines.length} size={all.length} end={last && <pre className={look(last)}><span className="sr-only whitespace-pre">{"…\n"}</span><Linked text={last} /></pre>}>{(open) => {
+  return <Folded name={`${of}\n${all}`} many={lines.length} size={all.length} end={last && <pre className={look(last)}><span className="sr-only whitespace-pre">{"…\n"}</span><Linked text={last} /></pre>}>{(open) => {
     const shown = open ? text : first;
     return <><CopyButton text={text} look="float-right mt-1 mr-1 ml-1" /><pre className={look(shown)}>{children}<Linked text={shown} cut={shown.length < text.length && !/\s/.test(text[shown.length]!)} /></pre></>;
   }}</Folded>;
@@ -111,7 +111,7 @@ function given(input: Given, summary: string, answer: string, ok: boolean | null
   const list = (value: unknown): Record<string, unknown>[] | null => Array.isArray(value) && value.length > 0 && value.every((item) => item !== null && typeof item === "object") ? value as Record<string, unknown>[] : null;
   const patch = [input["patch"], input["patchText"]].find((text): text is string => typeof text === "string" && text.includes("*** ")), around = input["script"];
   // what else the script did has an answer of its own
-  if (patch) return { shown: <><Patch text={patch} />{typeof around === "string" && <Long text={around} />}</>, whole: typeof around !== "string" && ok === true };
+  if (patch) return { shown: <><Patch text={patch} />{typeof around === "string" && <Long of="given" text={around} />}</>, whole: typeof around !== "string" && ok === true };
   const file = named(["file_path", "path", "filePath", "notebook_path", "target_file", "TargetFile", "AbsolutePath", "Path"]), head = file && <File path={file} />;
   const was = ["old_string", "oldText", "old_str", "oldString", "Target"], is = ["new_string", "newText", "new_str", "newString", "Replacement"];
   const edits = (list(input["edits"]) ?? [input]).filter((edit) => [...was, ...is].some((name) => typeof edit[name] === "string"));
@@ -123,15 +123,15 @@ function given(input: Given, summary: string, answer: string, ok: boolean | null
   // a script says more than the first command it runs
   const script = named(["script"]), command = named(["command", "cmd", "CommandLine"]), content = script === undefined && command === undefined ? named(["content", "file_text", "Content"]) : undefined;
   const others = Object.entries(input).filter(([name, value]) => !told.has(name) && !(name === "description" && value === summary));
-  const rest = others.length > 0 && <Long text={others.map(([name, value]) => `${name}: ${typeof value === "string" ? value : JSON.stringify(value, null, 1)}`).join("\n")} />;
-  if (script !== undefined) return { shown: <><Long text={script} />{rest}</> };
-  if (command !== undefined) return { shown: <><Long text={command}><span className="mr-2 text-accent select-none" aria-hidden>$</span></Long>{head}{rest}</> };
-  return { shown: content !== undefined ? <>{head}<Long text={content} />{rest}</> : head || rest ? <>{head}{rest}</> : null };
+  const rest = others.length > 0 && <Long of="rest" text={others.map(([name, value]) => `${name}: ${typeof value === "string" ? value : JSON.stringify(value, null, 1)}`).join("\n")} />;
+  if (script !== undefined) return { shown: <><Long of="given" text={script} />{rest}</> };
+  if (command !== undefined) return { shown: <><Long of="given" text={command}><span className="mr-2 text-accent select-none" aria-hidden>$</span></Long>{head}{rest}</> };
+  return { shown: content !== undefined ? <>{head}<Long of="given" text={content} />{rest}</> : head || rest ? <>{head}{rest}</> : null };
 }
 
 /** All of one step: what the tool was given, and what it answered. A change that went well says all there is. */
 export function Step({ detail: { given: input, answer }, ok, summary, command }: { detail: Detail; ok: boolean | null; summary: string; command: boolean }) {
   const { shown, whole } = given(input, summary, answer ?? "", ok), said = answer?.trim() && !whole ? answer : null;
   if (!shown && said === null) return <p className="px-3 pb-2 text-xs text-dim">{t.nothingMore}</p>;
-  return <div className="mb-2 overflow-hidden rounded-lg bg-code font-mono text-xs/normal forced-colors:border">{shown}{said !== null && <div className={shown ? APART : ""}><Long text={said} ends={command || ok === false} /></div>}</div>;
+  return <div className="mb-2 overflow-hidden rounded-lg bg-code font-mono text-xs/normal forced-colors:border">{shown}{said !== null && <div className={shown ? APART : ""}><Long of="answer" text={said} ends={command || ok === false} /></div>}</div>;
 }

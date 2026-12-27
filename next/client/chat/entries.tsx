@@ -264,7 +264,12 @@ function ToolRow({ tool, isNamed, shared, working, reader }: { tool: Tool; isNam
     if (!open) return;
     let over = false;
     const show = (more: Detail | string): void => { if (!over) { setMore(more); setAsked(false); } };
-    reader.detail(tool.id).then((all) => { const tells = all.answer?.trim() || Object.keys(all.given).length > 0; if (tells && own) keepLast(known, own, all, KNOWN); show(tells ? all : t.nothingMore); }, () => show(t.chatFailed));
+    reader.detail(tool.id).then((all) => {
+      const tells = all.answer?.trim() || Object.keys(all.given).length > 0;
+      // one that comes late says less than the one that was asked for after it
+      if (tells && own && !over) keepLast(known, own, all, KNOWN);
+      show(tells ? all : t.nothingMore);
+    }, () => show(t.chatFailed));
     return () => { over = true; };
   }, [open, own, reader, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);
