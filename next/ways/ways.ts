@@ -9402,21 +9402,33 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
   "of two files in one answer that begin with the same lines the one that was opened is open for whoever comes back, and the other is not": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    const file = (more: number): string => `\`\`\`js\n${Array.from({ length: 30 + more }, (_, i) => `const line_${i + 1} = ${i + 1};`).join("\n")}\n\`\`\``;
+    const file = (lines: number, change = ""): string => `\`\`\`js\n${Array.from({ length: lines }, (_, i) => `const line_${i + 1} = ${i + 1};${i === 24 ? change : ""}`).join("\n")}\n\`\`\``;
     pc.chats.set("export", talk({ type: "text", text: "All of export." }));
-    pc.chats.set("pay", talk({ type: "user", text: "What changes?" }, { type: "text", text: `Before:\n\n${file(4)}\n\nAfter:\n\n${file(9)}`, ends: true }));
+    pc.chats.set("pay", talk({ type: "user", text: "What changes?" }, { type: "text", text: `Before:\n\n${file(34)}\n\nAfter:\n\n${file(34, " // new")}`, ends: true }));
     await open();
     const folds = page.locator("figure > button"), are = (...all: string[]): Promise<void> => until(async () => JSON.stringify(await folds.allTextContents()) === JSON.stringify(all)).catch(async () => { throw new Error(`${(await folds.allTextContents()).join(", ")} and not ${all.join(", ")}`); });
     const tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), returns = async (): Promise<void> => { await tab("export").click(); await see(page.getByText("All of export.")); await tab("pay").click(); await see(page.getByText("After:")); };
-    await are("Show all 34 lines", "Show all 39 lines");
+    await are("Show all 34 lines", "Show all 34 lines");
     await folds.first().click();
-    await are("Show less", "Show all 39 lines");
+    await are("Show less", "Show all 34 lines");
     await returns();
-    await are("Show less", "Show all 39 lines");
+    await are("Show less", "Show all 34 lines");
     await folds.last().click();
     await folds.first().click();
     await returns();
     await are("Show all 34 lines", "Show less");
+    // while they are written both are open: the one that was folded stays so as the other grows
+    pc.change("pay", { status: "working" });
+    const writes = (lines: number): void => { pc.writes("pay", `First:\n\n${file(34)}\n\nThen:\n\n${file(lines)}`); };
+    writes(36);
+    await are("Show all 34 lines", "Show less", "Show less", "Show less");
+    await folds.nth(2).click();
+    await are("Show all 34 lines", "Show less", "Show all 34 lines", "Show less");
+    writes(39);
+    await see(page.getByText("const line_39"));
+    await returns();
+    await until(async () => await folds.count() === 4);
+    equal(await folds.nth(2).textContent(), "Show all 34 lines");
   } },
 
   "a stretch of work opened after returning to the end of a chat stays open once the PC answers": { async walk({ page, pc, open }) {

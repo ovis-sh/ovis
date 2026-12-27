@@ -240,7 +240,8 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
   useEffect(() => {
     if (!connected || failed || reading) return;
     const isSought = heard && seeks(view?.before != null && isShort), rest = reader.rests();
-    if (rest > 0) { const over = setTimeout(() => setPauses((times) => times + 1), rest); return () => clearTimeout(over); }
+    // a place that somebody left is looked for only for a moment, and does not wait
+    if (rest > 0 && !isSought) { const over = setTimeout(() => setPauses((times) => times + 1), rest); return () => clearTimeout(over); }
     // what the newest turn said is copied whole, and its time counts from its beginning. What was sent further up is there, or still waits.
     // So is the place where somebody left it. What is new comes first
     if ((lacks && heard) || isSought) return read(apart ? "between" : "older", reader.fill());
