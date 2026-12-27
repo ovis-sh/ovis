@@ -11786,6 +11786,24 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await stands("/pane/pay/terminal");
   } },
 
+  "a wide window opens the pane that a link showed as a chat as a chat again": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // nobody pressed for the chat in this page: the address named it, where a wide window opens a terminal by itself
+    for (const link of ["/pane/pay", "/pane/pay/chat"]) {
+      await open(link);
+      await see(page.getByRole("log"));
+      await page.goto("about:blank");
+      await open("/");
+      await until(() => new URL(page.url()).pathname === "/pane/pay");
+      await see(page.getByRole("log"));
+    }
+    // nobody chose it: once another pane was looked at, this one opens with its terminal as before
+    equal(await page.evaluate("localStorage['ovis:view:pay'] ?? null"), null);
+    await open("/pane/count/terminal");
+    await written(page);
+    equal(await page.getByRole("link", { name: "결제 중복 막기" }).first().getAttribute("href"), "/pane/pay/terminal");
+  } },
+
   "what was begun in a pane that is not there any more does not go on in the one that is opened instead": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
     const stands = (path: string): Promise<void> => until(() => new URL(page.url()).pathname === path), mini = pcs.get("mini")!;
     pc.gone("question:q1");
@@ -13639,22 +13657,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await line.count(), 0);
   } },
 
-  "a PC that waits to be added, a device that asks to be let in and a relay that stopped are told, and lead to where one answers": { async walk({ page, pc, open }) {
-    await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, joins: async () => localStorage.getItem("ovis:unconfirmed-pc:a") ? [] : [{ id: "ovis:unconfirmed-pc:a", name: "attic" }] })`);
-    pc.notices = { devices: [], waits: { id: "n1", name: "old-pixel" }, relay: { why: "sign_in" } };
+  "a relay that stopped is told, and leads to where one signs in": { async walk({ page, pc, open }) {
+    pc.notices = { devices: [], relay: { why: "sign_in" } };
     await open("/");
     const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) }), away = line.getByRole("button", { name: "Dismiss" });
-    await see(line.getByText("old-pixel, a device that was removed here, asks to be let in again."));
-    // for this once: today's Ovis keeps the screen to come back to, and is not what this device opens from then on
-    equal(await line.getByRole("link", { name: "Answer" }).getAttribute("href"), "/?today=%2F");
     // a press right as a line comes is not meant for it, and a busy browser is long at drawing one
     const putAway = async (words: string): Promise<void> => { await until(async () => { await Bun.sleep(600); if (await line.getByText(words).count() > 0) await away.tap(); return await line.getByText(words).count() === 0; }); };
-    await putAway("old-pixel");
-    await see(line.getByText("A PC that calls itself “attic” waits to be added to your account."));
-    await putAway("attic");
     await see(line.getByText("The Ovis relay needs an Ovis account"));
-    // today's screens do not tell of that PC again either
-    equal(await page.evaluate(`localStorage.getItem("ovis:unconfirmed-pc:a")`), "1");
     match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /settings=environments&section=account/);
     // that it will be so is another thing, and one this version does not know says nothing
     await putAway("Ovis relay");

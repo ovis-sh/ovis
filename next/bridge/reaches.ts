@@ -11,6 +11,10 @@ export async function ended(store: AccountStore = indexedAccountStore, isAway = 
   return isAway(id) ? null : { id, removed: removed !== undefined };
 }
 
+let hears = false;
+/** From now on this page hears of who signs in or out in another window, also where it knows no PC but its own. */
+export function hearOthers(): void { if (!hears) { hears = true; watchAccountWrites(); } }
+
 /** The account somebody is signed in to here, as `account` of a Way has it. */
 export function accountHere(store: Pick<AccountStore, "get"> = indexedAccountStore): () => string | null | undefined {
   let now: string | null | undefined, looks = 0;
@@ -22,7 +26,7 @@ export function accountHere(store: Pick<AccountStore, "get"> = indexedAccountSto
   };
   let reads = 0;
   const looked = (): void => { reads += 1; look().catch((error: unknown) => { console.warn(error); }).finally(() => { reads -= 1; }); };
-  watchAccountWrites();
+  hearOthers();
   window.addEventListener(ACCOUNT_SESSION_EVENT, looked);
   looked();
   // one that could not be read is read again for whoever asks
