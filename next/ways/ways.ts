@@ -6667,6 +6667,35 @@ export const WAYS: Ways = {
     }
   } },
 
+  "a chat that still rolls after a finger stands as the keyboard comes, and can be scrolled right after it; a finger that puts the keyboard away goes on": { async walk({ page, pc, open }) {
+    // no other lays a chat from its end. No browser here rolls after a finger, so this sees only that the box is stopped: that an iPhone stands then was seen in its simulator
+    if (page.context().browser()!.browserType().name() !== "webkit") return;
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk({ type: "user", text: "Explain everything" }, ...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Point ${i + 1}. ${"More words of it. ".repeat(12)}` }))));
+    await open();
+    const log = page.getByRole("log"), box = page.locator(".chat .scroller"), line = log.getByText(/^Point 40\./);
+    await see(log.getByText(/^Point 60\./));
+    await line.evaluate((el) => { const box = el.closest(".scroller")!; box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 40; });
+    await Bun.sleep(1_200);
+    const above = (): Promise<number> => line.evaluate((el) => Math.round(el.closest(".scroller")!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom)), before = await above();
+    /** What the box may do in each change of that as the page becomes so high. */
+    const gets = (height: number): Promise<string[]> => box.evaluate(async (box, height) => {
+      const seen: string[] = [], watch = new MutationObserver(() => seen.push(getComputedStyle(box).overflowY));
+      watch.observe(box, { attributes: true, attributeFilter: ["style"] });
+      document.getElementById("root")!.style.height = `${height}px`;
+      for (let i = 0; i < 8; i += 1) await new Promise(requestAnimationFrame);
+      watch.disconnect();
+      return seen;
+    }, height);
+    deepEqual(await gets(514), ["hidden", "auto"]);
+    ok(Math.abs(await above() - before) <= 2, `${await above()} px over the lower edge and not ${before}`);
+    await box.evaluate((box) => { box.scrollTop -= 200; });
+    await until(async () => Math.abs(await above() - before + 200) <= 2);
+    deepEqual(await gets(844), []);
+    // a line more in the message box is no keyboard
+    deepEqual(await gets(820), []);
+  } },
+
   "a phone turned while the code block being read still grows keeps its lines at the upper edge": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });

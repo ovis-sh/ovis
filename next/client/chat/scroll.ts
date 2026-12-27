@@ -19,6 +19,8 @@ const OFF = 24;
 const CLEAR = 40;
 /** So long after one of its sizes a phone that is turned may tell of the other one. */
 const TURNS_MS = 1_000;
+/** By less no keyboard changes it. */
+const KEYBOARD = 100;
 /** So long after the PC answered older rows are read for the place that was left: later somebody reads at the end already. */
 const LEFT_MS = 5_000;
 
@@ -90,6 +92,9 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
 
   /** Words are being marked: also at the end they stay under the finger. `follows`: how much was left below then, until somebody scrolls away from the end. `passed`: whoever has gone on to the end is done with those words. */
   const marking = useRef(false), follows = useRef<number | null>(null), passed = useRef(false);
+
+  /** The height that the box had last. */
+  const high = useRef(0);
 
   /** Where this script put the box last to hold what is read, which the browser tells as a scroll, too. */
   const byScript = useRef<number | null>(null);
@@ -191,6 +196,13 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const keep = useCallback((): boolean => {
     const box = scroller.current, now = held.current;
     if (!box) return true;
+    // what still rolls after a finger is stopped as a keyboard comes: an iPhone goes on with it where the box was before, by as much further up as that has become lower, and draws the rows there.
+    // Not as it goes, which a finger does that reads back: that one is not to be let go
+    if (HANGS && now && box.clientHeight < high.current - KEYBOARD && box.clientWidth === now.width && matchMedia("(pointer: coarse)").matches) {
+      box.style.overflowY = "hidden";
+      requestAnimationFrame(() => requestAnimationFrame(() => { box.style.overflowY = ""; }));
+    }
+    high.current = box.clientHeight;
     const page = pageSize(), size = sizeOf(box.clientWidth, page), { size: before, since } = sized.current, isOther = size !== before, was = isOther ? stood.current.get(size) : undefined;
     if (isOther) {
       sized.current = { size, since: was ? -Infinity : performance.now() };
