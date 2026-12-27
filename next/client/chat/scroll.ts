@@ -480,10 +480,10 @@ function readFrom(row: Element | undefined): Element | undefined;
 function readFrom(row: Element | undefined): Element | undefined { const next = row?.nextElementSibling; return next && turnOf(next) !== undefined && turnOf(next) === idOf(row!) ? next : row; }
 /** The room over its words, which it has within itself in a turn that is open and outside otherwise: the turn may have ended when somebody comes back. */
 const roomIn = (row: Element): number => turnOf(row) === undefined ? 0 : parseFloat(getComputedStyle(row).paddingTop) || 0;
-/** Of a row that stands so far below the edge; nothing where no row says where that is. */
+/** Of a row that stands so far below the edge; nothing where no row says where that is. A `block` may have been drawn anew since it was held. */
 function placeOf(row: Element, below: number, block?: Block): Place | undefined {
   const next = isWritten(row), named = next ? row.previousElementSibling : row, id = named && idOf(named);
-  return id ? { row: id, below: below + roomIn(row), ...(named as HTMLElement).dataset["out"] !== undefined && { out: true }, ...next && { next }, ...block && !next && block.element !== row && { at: spotOf(row, block) } } : undefined;
+  return id ? { row: id, below: below + roomIn(row), ...(named as HTMLElement).dataset["out"] !== undefined && { out: true }, ...next && { next }, ...block && !next && block.element !== row && row.contains(block.element) && { at: spotOf(row, block) } } : undefined;
 }
 
 /** What stands at the upper edge: a block, or `until` the one nested in it only its own words above that, as of a list item with a list in it. */
@@ -536,7 +536,7 @@ function spotOf(row: Element, { element, until, offset, part }: Block): Spot {
   // from the last one: the name of who speaks comes in over the others later
   const path: number[] = [], nth = (one: Element): number => { const all = one.parentElement!.children; return all.length - Array.from(all).indexOf(one); };
   for (let one = element; one !== row; one = one.parentElement!) path.unshift(nth(one));
-  return { path, ...until && { until: nth(until) }, words: markOf(element), offset, part };
+  return { path, ...until?.isConnected && { until: nth(until) }, words: markOf(element), offset, part };
 }
 /** Nothing where something else is written there by now. */
 function spotIn(row: Element, { path, until, words, offset, part }: Spot): Block | undefined {

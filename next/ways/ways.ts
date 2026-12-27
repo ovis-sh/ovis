@@ -6990,6 +6990,29 @@ export const WAYS: Ways = {
     await stays("file box opened beside chat");
   } },
 
+  "a phone turned while the paragraph that is read is drawn anew keeps the answer where it was": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk({ type: "user", text: "Explain everything." }, { type: "text", text: Array.from({ length: 60 }, (_, i) => `Line ${i + 1}: ${"words of an answer that is read on a phone ".repeat(3)}`).join("\n\n"), ends: true }));
+    await open("/pane/pay");
+    const line = page.locator(".chat").getByText(/^Line 30:/);
+    await see(page.locator(".chat").getByText(/^Line 60:/));
+    await line.evaluate((one) => { one.scrollIntoView({ block: "start" }); });
+    await rest(line);
+    // its height first, as a phone may tell of it, and what is read is another element before its width comes
+    await page.evaluate(async () => {
+      const { style } = document.getElementById("root")!, drawn = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+      style.height = "390px";
+      await drawn();
+      for (const one of document.querySelectorAll(".chat .row p")) one.replaceWith(one.cloneNode(true));
+      await drawn();
+      style.width = "300px";
+      await drawn();
+    });
+    // it stands by its row, and is kept so: a fault in what holds it would be told of by the page
+    await until(async () => (await page.evaluate<string>("sessionStorage.getItem('ovis:next-places') ?? ''")).includes('"below"'));
+    ok(await page.locator(".chat .scroller").evaluate((box) => box.clientWidth <= 300 && box.scrollHeight > box.clientHeight + 500));
+  } },
+
   "a phone turned over the words of a point that has points of its own keeps these at the upper edge, whichever of its sizes comes first": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const words = "and more words that need several lines on a phone held upright, and fewer on one that lies on its side ".repeat(5).trim();
