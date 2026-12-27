@@ -12661,28 +12661,42 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(new URL(page.url()).pathname, "/next/pane/count");
   } },
 
-  "a note stands below what a phone keeps for itself at the top, upright, with the keyboard up and on its side, and is pressed there": { async walk({ page, pc, open }) {
+  "a note stands between the bar of a phone and its keyboard, and is pressed there; where they leave no room it waits": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");
-    await see(page.locator("[role=log]"));
-    for (const [n, [width, height, top]] of ([[390, 844, 59], [390, 411, 59], [844, 390, 24]] as const).entries()) {
+    let n = 0;
+    for (const [width, height, top, keyboard, fits] of [[390, 844, 59, 336, true], [844, 390, 24, 200, false]] as const) for (const covers of [0, keyboard]) {
       await page.setViewportSize({ width, height });
+      await see(page.locator("[role=log]"));
+      // what the phone keeps for itself, and what its keyboard leaves of the page to somebody who writes
       await page.evaluate((top) => { document.documentElement.style.setProperty("--top", `${top}px`); }, top);
-      asks(pc, "refund", { id: `note ${n}`, text: `Delete refund ${n}?`, about: null, options: [] });
-      const view = note(page).getByRole("link", { name: "View", exact: true });
-      await see(note(page).getByText(`Delete refund ${n}?`));
+      const cover = (by: number): Promise<void> => page.evaluate((by) => {
+        Object.defineProperty(visualViewport, "height", { configurable: true, get: () => innerHeight - by });
+        visualViewport!.dispatchEvent(new Event("resize"));
+      }, by);
+      if (covers) await box(page).tap();
+      await cover(covers);
+      const words = `Delete refund ${++n}?`, view = note(page).getByRole("link", { name: "View", exact: true });
+      const needs = async (): Promise<number> => Number(/^\((\d+)\)/.exec(await page.title())?.[1] ?? 0), before = await needs();
+      asks(pc, "refund", { id: `note ${n}`, text: words, about: null, options: [] });
+      if (covers && !fits) {
+        // the page knows of it, and nothing of it lies over the message or the bar
+        await until(async () => await needs() === before + 1);
+        equal(await note(page).count(), 0);
+        await cover(0);
+      }
+      await see(note(page).getByText(words));
       await see(view);
-      const stands = await note(page).evaluate((one) => {
+      const stands = await note(page).evaluate((one, seen) => {
         const { top, bottom, left, right } = one.getBoundingClientRect(), hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-        return { top, bottom, isOnTop: hit !== null && one.contains(hit) };
-      });
-      ok(stands.top >= top && stands.bottom <= height && stands.isOnTop, JSON.stringify([width, height, stands]));
+        return { top, bottom, seen, bar: document.querySelector("main.pane > header")!.getBoundingClientRect().bottom, isOnTop: hit !== null && one.contains(hit) };
+      }, height - (fits ? covers : 0));
+      ok(stands.bar > top && stands.top >= stands.bar && stands.bottom <= stands.seen && stands.isOnTop, JSON.stringify([width, height, stands]));
       await tap(view);
       await until(() => new URL(page.url()).pathname === "/next/pane/refund");
       pc.gone(`question:note ${n}`);
       pc.change("refund", { status: "working" });
       await page.goto(new URL("/next/pane/pay", page.url()).href);
-      await see(page.locator("[role=log]"));
     }
   } },
 
