@@ -77,8 +77,8 @@ async function fills(page: Page, browser: ScriptedBrowser, colour?: string): Pro
   await until(async () => { const was = room; room = browser.rooms.at(-1) ?? ""; await Bun.sleep(150); return room !== "" && room === was; });
   const [width, height, sharpness] = room.split(/[x@]/).map(Number) as [number, number, number], round = (side: number): number => Math.round(side * sharpness);
   browser.draw(await shot(page, { width: round(width), height: round(height), ...colour && { colour } }));
-  await until(() => picture(page).evaluate((canvas, width) => (canvas as unknown as { width: number }).width === width, round(width)));
-  // it is hidden until the first one of a window is there, whose size may be the one of before
+  // the one before may have had the same size, and is hidden once another window is there
+  await until(() => browser.seen === browser.sent);
   await see(picture(page));
   return { width, height, sharpness };
 }
@@ -1125,6 +1125,11 @@ export const BROWSER_WAYS: Ways = {
     mini.put({ ...mini.entities.get("pc") as Pc, browses: true, pages: [{ id: "page1", pane: "gone" }] });
     await open("/next/pane/pay");
     await see(row("Apply for the job"));
+    // what a PC told is written up to a second later, and as a page goes only where its browser lets it
+    await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const asked = target.result.transaction("kept").objectStore("kept").get("pc:/pc/mini");
+      asked.onsuccess = () => { target.result.close(); done(JSON.stringify(asked.result ?? null).includes('"page1"')); };
+    }; })`));
     mini.off = true;
     mini.cut();
     await page.reload();
