@@ -12798,11 +12798,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       if (covers) await box(page).tap();
       await cover(covers);
       const words = `Delete refund ${++n}?`, view = note(page).getByRole("link", { name: "View", exact: true });
-      const needs = async (): Promise<number> => Number(/^\((\d+)\)/.exec(await page.title())?.[1] ?? 0), before = await needs();
       asks(pc, "refund", { id: `note ${n}`, text: words, about: null, options: [] });
       if (covers && !fits) {
-        // the page knows of it, and nothing of it lies over the message or the bar
-        await until(async () => await needs() === before + 1);
+        // what is told after the question has come, so that has too, and nothing of it lies over the message or the bar
+        pc.change("pay", { title: `After ${words}` });
+        await until(async () => await page.getByRole("heading", { level: 1 }).first().textContent() === `After ${words}`);
+        await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
         equal(await note(page).count(), 0);
         await cover(0);
       }
