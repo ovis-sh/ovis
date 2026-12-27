@@ -103,14 +103,16 @@ it("discards a late confirmation after the connected peer closed", async () => {
 });
 
 it.concurrent.each([
-  ["writes once on a new connection when the checks outlast herdr's patience", true, 1, 2],
+  ["writes once on a new connection when the checks outlast herdr's patience", true, 1, 1],
+  ["keeps a fresh connection for as long as the checks take", true, 1, 2],
   ["writes nothing when such slow checks refuse", false, 0, 1],
-] as const)("%s", async (_what, answer, lines, connections) => {
+] as const)("%s", async (_what, answer, lines, outlasted) => {
   // herdr itself gives up on a silent connection after 5 s; 2.5 s here
   const received: string[] = [];
   const dropped = Promise.withResolvers<void>();
+  let drops = 0;
   const fixture = await peer((socket) => {
-    socket.once("close", () => dropped.resolve());
+    socket.once("close", () => { if (++drops === outlasted) dropped.resolve(); });
     const silent = setTimeout(() => socket.destroy(), 2_500);
     socket.on("data", (chunk: Buffer) => {
       clearTimeout(silent);
@@ -122,14 +124,16 @@ it.concurrent.each([
   try {
     let asks = 0;
     let guards = 0;
-    const outcome = await herdrRpc("fixture.write", {}, fixture.path, 10_000, () => { guards++; return true; }, async () => { asks++; await dropped.promise; return answer; })
+    let dialsAtAnswer = 0;
+    const outcome = await herdrRpc("fixture.write", {}, fixture.path, 10_000, () => { guards++; return true; }, async () => { asks++; await dropped.promise; dialsAtAnswer = fixture.connections(); return answer; })
       .catch((e: unknown) => (e as HerdrError).code);
     expect(outcome).toBe(answer ? "typed" : "cancelled");
     expect(received).toHaveLength(lines);
     expect(asks).toBe(1);
-    // the sender's right is asked again on the new connection
-    expect(guards).toBe(answer ? 2 : 0);
-    expect(fixture.connections()).toBe(connections);
+    // nothing comes between the checks and the write: the new connection was already there
+    expect(guards).toBe(answer ? 1 : 0);
+    expect(dialsAtAnswer).toBe(outlasted + 1);
+    expect(fixture.connections()).toBe(outlasted + 1);
   } finally { await fixture.close(); }
 }, 10_000);
 
