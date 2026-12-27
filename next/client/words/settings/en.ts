@@ -214,7 +214,7 @@ export const words = {
     speed: { label: "This device's speed" },
   },
   old: {
-    sidebar: "Sidebar", prefixKeys: "herdr prefix keys", fileFormat: "File format", import: "Import", browse: "Browse", record: "Record", resetShortcuts: "Reset shortcuts", editKeyBar: "Edit key bar", sendTest: "Send test", copy: "Copy", addAccount: "Add account", install: "Install", hold: "Hold message in chat", pasteSend: "Paste and send",
+    sidebar: "Sidebar", prefixKeys: "herdr prefix keys", fileFormat: "File format", import: "Import", browse: "Browse", record: "Record", resetShortcuts: "Reset shortcuts", editKeyBar: "Edit key bar", sendTest: "Send test", copy: "Copy", install: "Install", hold: "Hold message in chat", pasteSend: "Paste and send",
     reuseNote: "The site in that tab can see and navigate this Ovis tab.", commandsShort: "Commands", updatesShort: "+ Updates", inApp: "In the app",
     sampleHead: "Sample reply", sampleText: "A reply with **bold**, *italic* and `inline code`.", sampleItem: "A list item", sampleOther: "Another item", sampleQuote: "A quoted note",
     offHere: "Off on this device", alertsOff: "Alerts off", sent: "Test notification sent. Check this device for the alert.", sendFailed: "Could not send the test notification. Try again.", missing: "This device's push subscription is missing. Turn alerts on again.",

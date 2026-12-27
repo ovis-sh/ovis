@@ -227,7 +227,7 @@ export const words: SettingsWords = {
     speed: { label: "이 기기의 응답 속도" },
   },
   old: {
-    sidebar: "사이드바", prefixKeys: "herdr 접두키", fileFormat: "파일 형식", import: "가져오기", browse: "찾아보기", record: "키 입력", resetShortcuts: "단축키 초기화", editKeyBar: "키 바 편집", sendTest: "테스트 보내기", copy: "복사", addAccount: "계정 추가", install: "설치", hold: "채팅에서 메시지 보류", pasteSend: "붙여넣고 보내기",
+    sidebar: "사이드바", prefixKeys: "herdr 접두키", fileFormat: "파일 형식", import: "가져오기", browse: "찾아보기", record: "키 입력", resetShortcuts: "단축키 초기화", editKeyBar: "키 바 편집", sendTest: "테스트 보내기", copy: "복사", install: "설치", hold: "채팅에서 메시지 보류", pasteSend: "붙여넣고 보내기",
     reuseNote: "그 탭의 사이트가 이 Ovis 탭을 보고 이동시킬 수 있습니다.", commandsShort: "명령만", updatesShort: "진행 포함", inApp: "앱 안에서",
     sampleHead: "예시 답변", sampleText: "**굵게**, *기울임*, `인라인 코드`가 들어간 답변입니다.", sampleItem: "목록 항목", sampleOther: "다른 항목", sampleQuote: "인용한 메모",
     offHere: "이 기기에서 꺼짐", alertsOff: "알림 꺼짐", sent: "테스트 알림을 보냈습니다. 이 기기에 알림이 도착했는지 확인하세요.", sendFailed: "테스트 알림을 보내지 못했습니다. 다시 시도하세요.", missing: "이 기기의 푸시 구독이 없습니다. 알림을 다시 켜세요.",
