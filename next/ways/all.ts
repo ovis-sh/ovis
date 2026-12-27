@@ -17,9 +17,9 @@ import { TYPING_WAYS } from "./ways.typing.ts";
 
 export type Engine = "chromium" | "webkit";
 const ALL = [WAYS, TERMINAL_WAYS, TYPING_WAYS, MENU_WAYS, NEW_WAYS, AGENT_WAYS, THUMB_WAYS, PAGE_WAYS, BROWSER_WAYS, RECORDED_WAYS, ROOM_WAYS, SETTINGS_WAYS, KEY_BAR_WAYS, SETTINGS_DEVICES_WAYS, ACCOUNT_WAYS]
-  .flatMap((ways) => Object.entries(ways)).flatMap(([name, way]) => [{ name, way, first: true }, ...way.both ? [{ name: `${name}, today's screens first`, way, first: false }] : []]);
+  .flatMap((ways) => Object.entries(ways)).map(([name, way]) => ({ name, way }));
 
-interface One { name: string; way: Ways[string]; first: boolean }
+interface One { name: string; way: Ways[string] }
 
 /**
  * `part` is such as 1/2, the first of two. By name they take turns: ways that are about the same take about as long, so

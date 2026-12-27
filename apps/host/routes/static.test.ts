@@ -290,19 +290,22 @@ it("serves the new client's page for every path under /next, and no page for a f
   } finally { if (before === undefined) delete process.env["OVIS_APP_NAME"]; else process.env["OVIS_APP_NAME"] = before; }
 }));
 
-it("says in both pages that the new screens come first, before their first script, only where they are built and wanted", () => withTempDir("new-first-", async (dir) => {
-  const page = "<head><title>Ovis</title><script src=first.js></script></head>", site = staticSite(dir), before = process.env["OVIS_NEW_FIRST"];
-  const said = async (): Promise<boolean[]> => Promise.all(["/", "/next/pane/p", "/next/index.html"].map(async (path) => /<\/title>\s*<meta name="ovis-new-first"[^>]*><script/.test(await (await site(path)).text())));
-  writeFileSync(join(dir, "index.html"), page);
+it("opens the new screens at the root and wherever they stand, and the earlier page for what only that has", () => withTempDir("new-first-", async (dir) => {
+  const page = (name: string): string => `<head><title>${name}</title><script src=first.js></script></head>`, site = staticSite(dir), before = process.env["OVIS_NEW_FIRST"];
+  const shown = async (...addresses: string[]): Promise<string[]> => Promise.all(addresses.map(async (address) => {
+    const { pathname, search } = new URL(address, "http://pc"), html = await (await site(pathname, null, undefined, search)).text();
+    return `${/<title>(\w+)/.exec(html)![1]}${/<\/title>\s*<meta name="ovis-new-first"[^>]*><script/.test(html) ? " first" : ""}`;
+  }));
+  const screens = ["/", "/index.html", "/pane/p", "/pc/b/pane/p", "/settings/devices", "/next/pane/p", "/next/index.html", "/?pane=p"], kept = ["/?settings=agents&today=1", "/callback?code=1"];
+  writeFileSync(join(dir, "index.html"), page("earlier"));
   try {
-    process.env["OVIS_NEW_FIRST"] = "1";
-    expect(await said()).toEqual([false, false, false]);
-    mkdirSync(join(dir, "next"));
-    writeFileSync(join(dir, "next", "index.html"), page);
-    expect(await said()).toEqual([true, true, true]);
     delete process.env["OVIS_NEW_FIRST"];
-    expect(await said()).toEqual([true, true, true]);
+    expect(await shown("/", "/pane/p")).toEqual(["earlier", "earlier"]);
+    mkdirSync(join(dir, "next"));
+    writeFileSync(join(dir, "next", "index.html"), page("new"));
+    expect(await shown(...screens)).toEqual(screens.map(() => "new first"));
+    expect(await shown(...kept)).toEqual(["earlier first", "earlier first"]);
     process.env["OVIS_NEW_FIRST"] = "0";
-    expect(await said()).toEqual([false, false, false]);
+    expect(await shown("/", "/?pane=p", "/next/", "/pane/p")).toEqual(["earlier", "earlier", "new", "new"]);
   } finally { if (before === undefined) delete process.env["OVIS_NEW_FIRST"]; else process.env["OVIS_NEW_FIRST"] = before; }
 }));
