@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import { createContext, runInContext, runInNewContext } from "node:vm";
-import { noteListsScript, openFieldScript, readPageScript } from "./page-scripts.ts";
+import { findElementScript, noteListsScript, openFieldScript, readPageScript } from "./page-scripts.ts";
 
 /** A page with that list, which its window hears of. scripts/browser-panel-live.ts has a real Chrome open them. */
 const pageOf = (multiple = false, appearance = "none") => {
@@ -63,4 +63,10 @@ it("tells of a field that is read by itself that it is a secret one, and of any 
   };
   expect(read({ "aria-label": "Verification", autocomplete: "one-time-code" })).toMatchObject({ facts: { secret: true } });
   expect(read({ "aria-label": "City" })).toMatchObject({ facts: { name: "City", secret: undefined } });
+});
+
+it("names a place where somebody writes by what the page calls it, and never by what is written there", () => {
+  const place = { id: "note", localName: "div", innerText: "Dear Kim", labels: [], isContentEditable: true, matches: () => false, getAttribute: (name: string) => name === "aria-label" ? null : name === "title" ? "Letter" : null, contains: () => true, scrollIntoView: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 }) };
+  const found: unknown = runInNewContext(findElementScript("#note"), { document: { querySelector: () => place, elementFromPoint: () => place }, getComputedStyle: () => ({}), innerWidth: 100, innerHeight: 100 });
+  expect(found).toMatchObject({ name: "Letter", facts: { name: "Letter" } });
 });

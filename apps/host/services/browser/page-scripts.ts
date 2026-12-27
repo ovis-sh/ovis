@@ -113,7 +113,7 @@ export const findElementScript = (selector: string): string => `(() => {
   const top = document.elementFromPoint(x, y);
   const facts = { ...factsOf(element), moved: Math.abs(before.top - box.top) >= 1 || Math.abs(before.left - box.left) >= 1 || undefined };
   if (top === null || (top !== element && !element.contains(top))) return { error: "covered", facts };
-  return { x, y, name: nameOf(element), facts };
+  return { x, y, name: labelOf(element), facts };
 })()`;
 
 /** The `facts` of what has the keyboard, null where nothing has it. */
