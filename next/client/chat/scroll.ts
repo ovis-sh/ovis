@@ -110,7 +110,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   }, [scroller, put]);
 
   const toEnd = useCallback((): void => {
-    held.current = left.current = pressed.current = fromEnd.current = follows.current = null;
+    held.current = left.current = pressed.current = fromEnd.current = follows.current = turns.current = null;
     stood.current.clear();
     marking.current = false;
     passed.current = true;
@@ -198,8 +198,15 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
 
   /** Whatever the held row moved beyond what was scrolled, something grew or shrank: below it where the box hangs, above it where it stands. Says whether anybody scrolled. */
   const keep = useCallback((): boolean => {
-    const box = scroller.current, now = held.current;
+    const box = scroller.current;
     if (!box) return true;
+    const turned = turns.current;
+    // a phone that tells of its width first is for a moment so large that all that is left fits: that was no end that somebody went to
+    if (!held.current && turned?.wide && performance.now() < turned.until && turned.from.row.isConnected && pageSize().height !== turned.from.page.height) {
+      held.current = turned.from;
+      if (key !== null) leave(key, placeOf(turned.from.row, turned.from.top - topOf(box)));
+    }
+    const now = held.current;
     if (loads.current && !(left.current && now && isBusy(now.row))) {
       loads.current = false;
       // that it could not be read may make nothing higher, and then only the scroll of somebody who goes on tells of it: they read from there. Elsewhere each change is told

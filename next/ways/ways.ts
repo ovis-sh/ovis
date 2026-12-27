@@ -6807,6 +6807,48 @@ export const WAYS: Ways = {
     ok(await inView(own), "led back to Point 15");
   } },
 
+  "a phone turned close to the end of a chat keeps the line that is read, whichever of its sizes comes first, and one that goes to the end meanwhile stays there": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const words = "and more words that need several lines on a phone held upright, and fewer on one that lies on its side ".repeat(5).trim();
+    pc.chats.set("pay", talk({ type: "user", text: "Explain everything" }, { type: "text", text: Array.from({ length: 30 }, (_, i) => `- Point ${i + 1}, ${words}`).join("\n"), ends: true }));
+    await open();
+    const log = page.getByRole("log"), scroller = page.locator(".chat .scroller"), point = log.locator("li", { hasText: /^\s*Point 28,/ });
+    await see(log.getByText(/^\s*Point 30,/));
+    /** The page gets these sizes some pictures after each other, as a busy browser tells of them. */
+    const gets = (...sizes: { width?: number; height?: number }[]): Promise<void> => page.evaluate(async (sizes) => {
+      for (const { width, height } of sizes) {
+        const { style } = document.getElementById("root")!;
+        if (width) style.width = `${width}px`;
+        if (height) style.height = `${height}px`;
+        for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame);
+      }
+    }, sizes);
+    const offsetOf = (): Promise<number> => point.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest(".scroller")!.getBoundingClientRect().top));
+    const rests = (): Promise<number> => scroller.evaluate((box) => Math.round(Math.min(Math.abs(box.scrollTop), Math.abs(box.scrollHeight - box.clientHeight - box.scrollTop))));
+    for (const sizes of [[{ width: 844 }, { height: 390 }], [{ height: 390 }, { width: 844 }], [{ width: 844, height: 390 }]]) {
+      await gets({ width: 390, height: 844 });
+      await Bun.sleep(1_100);
+      await point.evaluate((el) => { const box = el.closest(".scroller")!; box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top; });
+      await until(async () => Math.abs(await offsetOf()) <= 2);
+      await gets({}, ...sizes);
+      await Bun.sleep(300);
+      ok(Math.abs(await offsetOf()) <= 2, `Point 28 stood at ${await offsetOf()} px, ${await rests()} px above the end, after ${JSON.stringify(sizes)}`);
+    }
+    await gets({ width: 390, height: 844 });
+    await Bun.sleep(1_100);
+    await point.evaluate((el) => { const box = el.closest(".scroller")!; box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top; });
+    await until(async () => Math.abs(await offsetOf()) <= 2);
+    await gets({});
+    // all that is left fits on the wide page. Who sends a message there belongs to the end
+    await box(page).fill("Go on");
+    await gets({ width: 844 });
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await gets({ height: 390 });
+    await Bun.sleep(300);
+    ok(await rests() < 4, `${await rests()} px above the end after a message`);
+    await until(() => pc.typed.length === 1);
+  } },
+
   "a phone turned there and back shows the line that was read, with a keyboard that came before and goes after it, and close to the end of the chat": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const words = "and more words that need several lines on a phone held upright, and fewer on one that lies on its side ".repeat(5).trim();
