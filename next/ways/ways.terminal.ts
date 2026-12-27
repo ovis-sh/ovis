@@ -1879,8 +1879,11 @@ export const TERMINAL_WAYS: Ways = {
     await gone(other);
     await until(() => page.url().includes("/pane/pay"));
     await until(async () => { await page.keyboard.press("b"); return kept.typed.includes("b"); });
-    equal(kept.typed.replaceAll("b", ""), "");
+    // the last of them may still be on its way
+    await page.keyboard.press("e");
+    await until(() => kept.typed.endsWith("e"));
     const typed = kept.typed;
+    ok(/^b+e$/.test(typed), typed);
     // Back does not lead to what is gone
     equal(await page.evaluate(() => history.length), entries);
     // it ended without them: what they go on typing was meant for that one
@@ -1893,8 +1896,8 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => pc.terminal("beside").typed === "rm ");
     ends();
     await until(() => page.url().includes("/pane/pay"));
-    await page.keyboard.type("old");
-    await Bun.sleep(500);
+    // as they type on: also once the other terminal stands and could have taken the keyboard
+    for (const letter of "old words") { await page.keyboard.press(letter === " " ? "Space" : letter); await Bun.sleep(120); }
     equal(kept.typed, typed);
     // who writes somewhere else meanwhile is not taken out of it
     both();
