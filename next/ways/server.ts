@@ -131,6 +131,9 @@ export class ScriptedPc {
   readonly cloned: unknown[] = [];
   cloning: Promise<void> = Promise.resolve();
   noClone: string | null = null;
+  /** What the routes of today's screens answer about its pull requests, by route and number, and by the job of a log; and what was asked. */
+  readonly pulls = new Map<string, unknown>();
+  readonly pullsAsked: string[] = [];
   integrations: IntegrationsResponse = { integrations: [] };
   /** 404 is what a PC says whose runtime has none of them. */
   integrationsFail: boolean | 404 = false;
@@ -852,6 +855,12 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         ofGit.cloned.push(asked);
         await ofGit.cloning;
         return ofGit.noClone ? no(ofGit.noClone, 422) : Response.json({ path: asked.target_dir.replace("~", "/home/me"), cloned_via: "https" });
+      }
+      const [, pullPc = "local", pullSub] = /^\/api\/(?:machines\/([^/]+)\/)?workspace\/(prs?|pr\/log)$/.exec(pathname) ?? [], ofPulls = pullSub && pcs().get(pullPc === "local" ? "" : pullPc);
+      if (ofPulls) {
+        ofPulls.pullsAsked.push(pullSub + search);
+        const told = ofPulls.pulls.get([pullSub, searchParams.get("pr_number") ?? searchParams.get("job_id")].filter(Boolean).join(" "));
+        return told ? Response.json(told) : Response.json({ error: { code: "gh_signed_out", message: "gh on this PC is not signed in to GitHub" } }, { status: 409 });
       }
       const [, machId, machSub] = /^\/api\/machines\/([^/]+)\/(agent-catalog|integrations)$/.exec(pathname) ?? [];
       if (machId && machSub) {
