@@ -304,7 +304,7 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
     asking.delete(began);
     // somebody writes about other work there by now: this one lies aside, for whoever chooses its address again
     const since = written.get(begun);
-    if (git && since?.began === began && since.git !== git && keptOf(since)) {
+    if (git && since?.began === began && since.git !== git && Object.entries(since).some(([key, value]) => key !== "began" && key !== "before" && value)) {
       asides.set(began, asideOf(begun, git));
       write(asideOf(begun, git), { began });
       write(begun, { began: undefined, before: "unsure" in outcome ? began : since.before });
@@ -345,7 +345,7 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
     if ("failed" in to) at.again();
     await sends(taken, "failed" in to ? to : { ...to, ...name.trim() && { name: name.trim() }, ...chosen && { start: chosen } });
   };
-  const beginsAt = (typed: string | null): void => { const secret = typed !== null && holdsSecret(typed), address = secret ? "" : typed; refuse(secret); setGit(address); write(begun, { git: address || undefined }); const lies = asideOf(begun, address ?? ""), words = written.get(lies)?.first; if (address && words && (first === "" || first === filled.current)) { setFirst(words); write(begun, { first: words }); write(lies, { first: "" }); } setBrowsing(false); unname(() => null); setState({}); };
+  const beginsAt = (typed: string | null): void => { const secret = typed !== null && holdsSecret(typed), address = secret ? "" : typed; refuse(secret); setGit(address); write(begun, { git: address || undefined }); const lies = asideOf(begun, address ?? ""), back = wordsOf(written.get(lies) ?? {}); if (address && back.first && (first === "" || first === filled.current)) { setFirst(back.first); if (back.may) setMay(back.may); if (back.how) setHow(back.how); write(begun, back); write(lies, { first: "", may: undefined, how: undefined }); } setBrowsing(false); unname(() => null); setState({}); };
   // it says what the work is about until somebody writes something else, and is no draft
   const filled = useRef(""), about = git === null ? "" : wordsFor(at);
   useEffect(() => {

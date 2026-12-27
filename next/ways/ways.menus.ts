@@ -181,9 +181,9 @@ const beginsPull = async (page: Page, title: string): Promise<void> => {
 
 /** A pull request is cloned, and ends in each of these ways while somebody writes for other work. */
 async function clonesBeside(other: "pull" | "folder", all: readonly ("begins" | "refused" | "lost")[], { page, pc, open }: Parameters<Ways[string]["walk"]>[0]): Promise<void> {
-  const urls = twoPulls(pc), popup = page.getByRole("dialog", { name: /^New workspace/ }), address = page.getByLabel("Repository, issue, or PR URL"), folder = page.getByLabel("Directory", { exact: true }), words = page.getByLabel("First message (optional)"), one = pc.gits.get(urls[0]!)!;
+  const urls = twoPulls(pc), popup = page.getByRole("dialog", { name: /^New workspace/ }), address = page.getByLabel("Repository, issue, or PR URL"), folder = page.getByLabel("Directory", { exact: true }), words = page.getByLabel("First message (optional)"), may = page.getByRole("combobox", { name: "Permissions" }), one = pc.gits.get(urls[0]!)!;
   const there = one["existing"], leaves = async (): Promise<void> => { await page.keyboard.press("Escape"); await gone(popup); };
-  pc.agents = pc.agents.map((one) => one.id === "codex" ? { ...one, first: true } : one);
+  pc.agents = pc.agents.map((one) => one.id === "codex" ? { ...one, first: true } : one.id === "claude" ? { ...one, permissions: ["plan"] } : one);
   for (const ends of all) {
     const refused = ends === "refused";
     let over = (): void => {};
@@ -197,6 +197,7 @@ async function clonesBeside(other: "pull" | "folder", all: readonly ("begins" | 
     await see(page.getByText(/Then a worktree of b1 is made/));
     await picks(page, "Claude Code");
     await words.fill("About 1");
+    await may.selectOption("plan");
     const cloned = pc.cloned.length, at = pc.layouts.length;
     await popup.getByRole("button", { name: "Clone & start", exact: true }).click();
     await until(() => pc.cloned.length > cloned);
@@ -240,8 +241,10 @@ async function clonesBeside(other: "pull" | "folder", all: readonly ("begins" | 
       await popup.getByRole("button", { name: "Cancel", exact: true }).click();
       await gone(popup);
       await page.getByRole("link", { name: /^New work/ }).first().click();
+      await picks(page, "Claude Code");
       await folder.fill(urls[0]!);
       await until(async () => await words.inputValue() === "About 1");
+      equal(await may.inputValue(), "plan");
       await leaves();
     }
     // what was refused is where it was asked for, and what was begun is over
@@ -1909,6 +1912,32 @@ export const MENU_WAYS: Ways = {
 
   "the end of a clone changes nothing of what was written meanwhile for another pull request, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("pull", ["begins", "refused"], tools) },
   "the end of a clone changes nothing of what was written meanwhile for work in a folder, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("folder", ["begins", "refused", "lost"], tools) },
+
+  "a clone that is refused does not turn other work into its own, of which only a name was written": { ...PC, async walk({ page, pc, open }) {
+    const [url] = twoPulls(pc), popup = page.getByRole("dialog", { name: /^New workspace/ }), folder = page.getByLabel("Directory", { exact: true }), name = page.getByLabel("Optional workspace label"), opens = (): Promise<void> => page.getByRole("link", { name: /^New work/ }).first().click();
+    let over = (): void => {};
+    pc.cloning = new Promise((done) => { over = done; });
+    pc.noClone = "clone_denied";
+    pc.gits.set(url!, { ...pc.gits.get(url!)!, existing: null });
+    await open("/next/pane/pay");
+    await beginsPull(page, "Number 1");
+    await popup.getByRole("button", { name: "Clone & start", exact: true }).click();
+    await until(() => pc.cloned.length > 0);
+    await page.goBack();
+    await gone(popup);
+    await opens();
+    await popup.getByRole("button", { name: "Folder on PC", exact: true }).click();
+    await name.fill("Mine");
+    const answer = page.waitForResponse(/workspace\/clone$/);
+    over();
+    await (await answer).finished();
+    await Bun.sleep(500);
+    await page.keyboard.press("Escape");
+    await gone(popup);
+    await opens();
+    await see(folder);
+    equal(await name.inputValue(), "Mine");
+  } },
 
   "the pull requests of a workspace can still be read once the last pane of its PC has closed": { ...PC, async walk({ page, pc, open }) {
     pc.pulls.set("pr 484", { title: "Same key, same answer", author: "mina", state: "open", draft: false, head_ref: "same-key", base_ref: "main", checks: [] });
