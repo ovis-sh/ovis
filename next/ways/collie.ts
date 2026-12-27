@@ -437,7 +437,7 @@ const WAYS: Way[] = [
   { name: "15 the switch turns the screen beside the list too, and back to what stood there; a phone's list alone", async walk({ page, ovis, step }) {
     const turns = (to: string): Promise<void> => page.getByRole("button", { name: to, exact: true }).click(), at = (): string => new URL(page.url()).pathname;
     step("a terminal of Work is there"); await ovis.terminal("가게");
-    await page.goto(`${ovis.url}/next/`);
+    await page.goto(`${ovis.url}/`);
     await until(() => /\/pane\//.test(at()), "the terminal of Work stands beside the list");
     const work = at();
     step("the switch is turned to Collie"); await turns("콜리");
@@ -450,13 +450,13 @@ const WAYS: Way[] = [
     await page.goBack();
     await until(async () => at() === work && await page.getByRole("button", { name: "작업", exact: true }).getAttribute("aria-pressed") === "true", "Work stands on both sides");
     step("on a phone"); await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("about:blank"); await page.goto(`${ovis.url}/next/`);
+    await page.goto("about:blank"); await page.goto(`${ovis.url}/`);
     await until(() => /\/pane\//.test(at()), "the phone opens what was looked at last");
     step("the phone's list is opened"); await page.getByRole("link", { name: /^뒤로/ }).click();
-    await until(() => at() === "/next/", "the phone shows its list");
+    await until(() => at() === "/", "the phone shows its list");
     step("the phone's switch is turned"); await turns("콜리");
     await see(page.getByRole("link", { name: /콜리/ }), "Collie's row");
-    same("The phone stays at its list", at(), "/next/");
+    same("The phone stays at its list", at(), "/");
   } },
 
   { name: "12 without OVIS_COLLIE there is nothing of it", env: { OVIS_COLLIE: "" }, async walk({ page, ovis, heard, step }) {

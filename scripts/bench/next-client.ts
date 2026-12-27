@@ -415,7 +415,7 @@ async function rarer(scene: Scene): Promise<void> {
     await rested(cdp, pc);
   } });
   await measure(scene, "a new tab is opened", () => pressed(page.getByRole("button", { name: "New tab", exact: true }).first(), { where: "section.terminal textarea" }), { after: async () => {
-    const made = decodeURIComponent(new URL(page.url()).pathname.split("/")[3] ?? "");
+    const made = decodeURIComponent(/\/pane\/([^/]+)/.exec(new URL(page.url()).pathname)![1]!);
     await back();
     pc.gone(`pane:${made}`, `tab:${made}-tab`);
     await rested(cdp, pc);
