@@ -30,7 +30,7 @@ export function LinkTip() {
       if (link) rests = setTimeout(() => tell(toldOf(link, "mouse")), RESTS_MS);
     }, early);
     document.addEventListener("focusin", ({ target }) => { const link = linkOf(target); if (link && keyed) tell(toldOf(link, "keys")); }, early);
-    document.addEventListener("keydown", () => { keyed = true; }, early);
+    document.addEventListener("keydown", ({ key }) => { keyed = true; if (key === "Escape") clearTimeout(rests); }, early);
     document.addEventListener("pointerdown", () => { keyed = false; }, early);
     for (const type of ["focusout", "pointerdown"]) document.addEventListener(type, end, early);
     document.documentElement.addEventListener("pointerleave", end, { signal: over.signal });

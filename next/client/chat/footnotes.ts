@@ -28,17 +28,14 @@ function linesOf(text: string): string[] {
 const beginOf = (text: string): number | undefined => { const at = /\n {0,3}\[\^[^\]\s^]{1,64}\]:/.exec(text)?.index; return at === undefined ? undefined : at + 1; };
 /** What may be the name of a note, and is no pattern such as `[^a-z]`. */
 const NAME = /^(?!(?:\w-\w)+$)[\p{L}\d_-]+$/u;
-/** The names of the notes in a text, before anything else of it is read; with those whose note may still come while it `grows`. */
-export function notesIn(text: string, grows = false): ReadonlySet<string> {
-  if (!text.includes("[^")) return new Set();
-  const all = [...text.matchAll(/^[ >]{0,12}\[\^([^\]\s^]{1,64})\]:/gm), ...grows ? [...text.matchAll(/\[\^([^\]\s^]{1,64})\]/g)].filter(([, id]) => NAME.test(id!)) : []];
-  return new Set(all.map(([, id]) => idOf(id!)));
-}
-/** So far an address goes that has a reference to one of these `notes` right behind it; null where there is none. In others `[^` is a part of a pattern, as in `?find=[^a-z]`. */
-export function beforeNote(address: string, notes: ReadonlySet<string>): string | null {
-  for (const { 1: id, index } of address.matchAll(/\[\^([^\]\s^]{1,64})\]/g)) if (notes.has(idOf(id!))) return address.slice(0, index);
+export const mayBeNote = (id: string): boolean => NAME.test(id);
+/** So far an address goes that has a reference to a note right behind it; null where there is none. In others `[^` is a part of a pattern, as in `?find=[^a-z]`. */
+export function beforeNote(address: string, isNote: (id: string) => boolean): string | null {
+  for (const { 1: id, index } of address.matchAll(/\[\^([^\]\s^]{1,64})\]/g)) if (isNote(idOf(id!))) return address.slice(0, index);
   return null;
 }
+/** An address with what may be a reference in it. */
+export const ADDRESS_WITH = /(?:https?:\/\/|www\.)[^\s<]*\[\^/i;
 
 export const footnotes: TokenizerAndRendererExtension[] = [
   { name: "note", level: "block", childTokens: ["tokens"], start: beginOf, tokenizer(text) {
@@ -62,8 +59,8 @@ export interface FootnoteNumber { n: number; isThere: boolean }
 export function numbersOf(walk: (each: (token: Token) => void) => void, grows = false): ReadonlyMap<string, FootnoteNumber> {
   const named = new Set<string>(), there = new Set<string>(), inLinks = new Set<Token>();
   walk((token) => {
-    // in the words of a link it leads nowhere of its own
-    if (token.type === "link" || inLinks.has(token)) for (const one of (token as Tokens.Generic).tokens ?? []) inLinks.add(one);
+    // in the words of a link it leads nowhere of its own, and those of a picture are only its name
+    if (token.type === "link" || token.type === "image" || inLinks.has(token)) for (const one of (token as Tokens.Generic).tokens ?? []) inLinks.add(one);
     if (token.type === "noteRef" && !inLinks.has(token)) named.add(token["id"]); else if (token.type === "note") there.add(token["id"]);
   });
   return new Map([...named].filter((id) => there.has(id) || (grows && NAME.test(id))).map((id, i) => [id, { n: i + 1, isThere: there.has(id) }]));

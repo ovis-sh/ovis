@@ -5775,6 +5775,12 @@ export const WAYS: Ways = {
     equal(await log.getByRole("link", { name: "https://b.example/x" }).getAttribute("href"), "https://b.example/x");
     const taken = await page.evaluate(`{ const all = getSelection(), out = []; for (const one of [document.querySelector(".footnote-ref").closest("p"), document.querySelector(".footnote")]) { all.selectAllChildren(one); out.push(all.toString().trim()); } all.removeAllRanges(); out; }`);
     deepEqual(taken, ["It grew by a third.[^1] And again.[^b]", "[^1]: From the office."]);
+    // one in code is none, and changes no address; and behind a list with code in it the notes go on
+    const kept = "https://c.example/z[^2]", cut = "https://c.example/y";
+    pc.another("count", talk({ type: "text", text: `${kept} and ${cut}[^1]\n\n- ~~~js\n  [^2]: code\n  ~~~\n\n[^1]: real` }));
+    await see(log.getByRole("link", { name: kept, exact: true }));
+    await see(log.getByRole("link", { name: cut, exact: true }));
+    await see(first);
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
     await open("/next/pane/pay");

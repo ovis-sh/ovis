@@ -11,7 +11,7 @@ import { Code } from "./code.tsx";
 import { isDrawing } from "./drawing.tsx";
 import { fence } from "./fence.ts";
 import { FileName } from "./file-name.tsx";
-import { beforeNote, type FootnoteNumber, footnotes, notesIn, numbersOf } from "./footnotes.ts";
+import { ADDRESS_WITH, beforeNote, type FootnoteNumber, footnotes, mayBeNote, numbersOf } from "./footnotes.ts";
 import { Grows } from "./left-open.ts";
 import { addressesIn, BoxAddress, Linked } from "./linked.tsx";
 import { t } from "./words.ts";
@@ -19,8 +19,8 @@ import { formulas } from "./formula.ts";
 import { isFolder, isLined, isPath, pathsIn, sharedEnds } from "./paths.ts";
 import "../written.css";
 
-/** The names of the footnotes of the text that is read now. */
-let notes: ReadonlySet<string> = new Set();
+/** Whether the text that is read now has a footnote of that name. */
+let isNote = (_id: string): boolean => false;
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
 const reader = new Marked(cjkFriendly(), { breaks: true, extensions: [...footnotes, ...formulas], tokenizer: {
   // `src/__tests__/a.ts` keeps its lines: `all` has what stood before the rest of it too
@@ -30,7 +30,7 @@ const reader = new Marked(cjkFriendly(), { breaks: true, extensions: [...footnot
   // only two strike out: with one, Korean and Japanese write from where to where ("3~6개를 300~800줄")
   del: (from) => from.startsWith("~~") ? false : undefined,
   // a footnote right behind an address is none of it
-  url(src) { const run = notes.size > 0 && /^(?:https?:\/\/|www\.)[^\s<]*/i.exec(src)?.[0], own = run && beforeNote(run, notes); return own ? Tokenizer.prototype.url.call(this as Tokenizer, own) : false; },
+  url(src) { const run = /^(?:https?:\/\/|www\.)[^\s<]*/i.exec(src)?.[0], own = run && beforeNote(run, isNote); return own ? Tokenizer.prototype.url.call(this as Tokenizer, own) : false; },
   table(src) {
     const table = Tokenizer.prototype.table.call(this as Tokenizer, src);
     return table && whole(table, (text) => this.lexer.inline(text));
@@ -67,6 +67,16 @@ function endIn(raw: string): number {
   }
   return end;
 }
+/** Reads all of a text. Where an address ends may hang on the notes, which stand behind it: then it is read twice. While it `grows` they may still come. */
+function tokensOf(text: string, grows: boolean): ReturnType<typeof reader.lexer> {
+  isNote = (id) => grows && mayBeNote(id);
+  const tokens = reader.lexer(text), there = new Set<string>();
+  if (!ADDRESS_WITH.test(text)) return tokens;
+  void reader.walkTokens(tokens, (token: Token) => { if (token.type === "note") there.add(token["id"]); });
+  if (there.size === 0) return tokens;
+  isNote = (id) => there.has(id) || (grows && mayBeNote(id));
+  return reader.lexer(text);
+}
 const read = (text: string): ReactNode => inline(reader.Lexer.lexInline(text, reader.defaults));
 /** A few words on something that is pressed itself: no link is in them. */
 export const Words = ({ text }: { text: string }) => <Within.Provider value>{read(text)}</Within.Provider>;
@@ -94,12 +104,10 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
   const html = useContext(Html), own = useContext(Own), grows = useContext(Grows), base = useId();
   // thousands of quotes in quotes are too deep for the stack; one such answer must not take the chat with it
   try {
-    notes = notesIn(text, grows);
-    const tokens = reader.lexer(text), links = JSON.stringify([tokens.links, [...notes]]);
+    const tokens = tokensOf(text, grows), numbers = numbersOf((each) => { void reader.walkTokens(tokens, each); }, grows), links = JSON.stringify([tokens.links, [...numbers.keys()]]);
     // what only says where a link leads is not shown, but for one that no link takes: some write their sources so
     const all = text.toLowerCase(), taken = (token: Token): boolean => token.type === "def" && all.split(`[${token["tag"]}]`).length > 2;
     const show = (token: Token): ReactNode => <Block token={token} links={links} />, shown = tokens.some(isHtml) ? html(tokens.filter((token) => !taken(token)), show, { linked, pictured }) : undefined;
-    const numbers = numbersOf((each) => { void reader.walkTokens(tokens, each); }, grows);
     return <Notes.Provider value={{ base, numbers }}><Shared.Provider value={sharedEnds(filesIn(tokens, own))}>{shown === undefined ? tokens.map((token, i) => !taken(token) && <Fragment key={i}>{show(token)}</Fragment>) : shown}</Shared.Provider></Notes.Provider>;
   } catch { return <p className="whitespace-pre-wrap">{text}</p>; }
 });
@@ -140,8 +148,8 @@ function block(token: Token): ReactNode {
 
 /** The numbers of the footnotes of this text, whether each of them is there yet, and what the names of their places in the page begin with. */
 const Notes = createContext<{ base: string; numbers: ReadonlyMap<string, FootnoteNumber> }>({ base: "", numbers: new Map() });
-/** Where somebody went to a note from: a text may name one several times. */
-let left: HTMLElement | null = null;
+/** By note, where somebody last went to it from: a text may name one several times. */
+const left = new WeakMap<HTMLElement, HTMLElement>();
 function goTo(place: HTMLElement | null): void {
   place?.scrollIntoView({ block: "nearest" });
   place?.focus({ preventScroll: true });
@@ -153,13 +161,13 @@ function NoteRef({ id, raw }: { id: string; raw: string }) {
   const { base, numbers } = useContext(Notes), found = numbers.get(id);
   if (useContext(Within) || !found) return raw;
   const { n, isThere } = found, place = `${base}${n}`;
-  return <a className="footnote-ref" data-name={n} {...isThere && { role: "doc-noteref", "aria-label": t.footnote(n), "data-note": place, ...leads((from) => { left = from; goTo(document.getElementById(place)); }) }}><span className="whole">{raw}</span></a>;
+  return <a className="footnote-ref" data-name={n} {...isThere && { role: "doc-noteref", "aria-label": t.footnote(n), "data-note": place, ...leads((from) => { const note = document.getElementById(place); if (note) left.set(note, from); goTo(note); }) }}><span className="whole">{raw}</span></a>;
 }
 /** The note, where it was written. One that nothing names stands as it is. */
 function Note({ token: { id, head, tokens = [] } }: { token: Tokens.Generic }) {
   const { base, numbers } = useContext(Notes), n = numbers.get(id as string)?.n, place = `${base}${n}`, [first, ...rest] = tokens, isText = first?.type === "paragraph";
   const mark = n === undefined ? head as string : <span className="footnote-n" data-name={`${n}.`}><span className="whole">{head}</span></span>;
-  const back = n !== undefined && <> <a role="doc-backlink" className="footnote-back" aria-label={t.toFootnote(n)} {...leads(() => goTo(left?.isConnected && left.dataset["note"] === place ? left : document.querySelector<HTMLElement>(`[data-note="${CSS.escape(place)}"]`)))}><CornerLeftUp aria-hidden /></a></>;
+  const back = n !== undefined && <> <a role="doc-backlink" className="footnote-back" aria-label={t.toFootnote(n)} {...leads((back) => { const from = left.get(back.closest<HTMLElement>(".footnote")!); goTo(from?.isConnected ? from : document.querySelector<HTMLElement>(`[data-note="${CSS.escape(place)}"]`)); })}><CornerLeftUp aria-hidden /></a></>;
   return <div className="footnote" {...n !== undefined && { id: place, tabIndex: -1 }}><p>{mark}{isText && inline(first.tokens, first["text"])}{back}</p>{blocks(isText ? rest : tokens)}</div>;
 }
 
@@ -262,10 +270,10 @@ function Link({ href: named, written, code = false, children }: { href: string; 
   return <a className={sign ? `web ${bare ? "chip" : ""}` : undefined} data-to={href === written ? undefined : href} aria-label={bare ? name : undefined} href={box ?? href} {...box ? {} : { target: "_blank", rel: "noreferrer" }}>{sign}{bare ? <><span data-name={name} /><span className="whole">{href}</span></> : children}</a>;
 }
 
-/** It comes a moment after the words, and has its room before; the globe where it does not come. */
+/** It comes a moment after the words. Until then, and where it does not come, the globe stands there, as large as it. */
 function SiteSign({ of }: { of: Site }) {
-  const sites = useSites(), sign = sites?.signOf(of);
-  return useSites.useFailed() && !sign ? <Globe aria-hidden /> : <i aria-hidden className="site" {...sign && { style: sign.tint, dangerouslySetInnerHTML: { __html: sign.svg } }} />;
+  const sign = useSites()?.signOf(of);
+  return sign ? <i aria-hidden className="site" style={sign.tint} dangerouslySetInnerHTML={{ __html: sign.svg }} /> : <Globe aria-hidden />;
 }
 /** The sign before a link, and of an address on GitHub or GitLab the short name that stands for the whole of it. */
 function signOf(href: string): [sign: ReactNode, name?: string | undefined] {
