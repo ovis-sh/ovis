@@ -16,7 +16,7 @@ const en = {
   branch: "Branch", branchHint: "A new branch, or an existing one to check out", base: "Start from", baseHint: "A branch, tag or commit; HEAD when empty. Ignored when the branch exists.",
   name: "Name", nameHint: "Workspace label; follows the branch until you change it", create: "Create worktree", creating: "Creating the checkout…", opening: "Opening…",
   reading: "Reading worktrees…", none: "No other worktrees of this repository.", detached: "Detached HEAD", isOpen: "Already open", gone: "Checkout missing", notNow: "Worktrees cannot be made or opened here just now.",
-  whyNot: { no_commits: "This repository has no commits yet. Make its first commit, then a worktree.", bad_branch: "Git can't use this branch name. Use letters, numbers, - and /, with no spaces.", no_folder: "Ovis does not know the folder of this workspace yet. Start again in a moment." } as Partial<Record<string, string>>,
+  whyNot: { no_commits: "This repository has no commits yet. Make its first commit, then a worktree.", bad_branch: "Git can't use this branch name. Use letters, numbers, - and /, with no spaces." } as Partial<Record<string, string>>,
 };
 const ko: typeof en = {
   worktree: "워크트리", make: "새 워크트리", open: "워크트리 열기…", makeIn: (name) => `새 워크트리 · ${name}`, openIn: (name) => `워크트리 열기 · ${name}`,
@@ -24,7 +24,7 @@ const ko: typeof en = {
   branch: "브랜치", branchHint: "새 브랜치, 또는 체크아웃할 기존 브랜치", base: "시작할 브랜치·커밋", baseHint: "기본값: HEAD (기존 브랜치면 생략)",
   name: "이름", nameHint: "직접 바꾸기 전까지 브랜치 이름을 따릅니다", create: "워크트리 만들기", creating: "체크아웃 만드는 중…", opening: "여는 중…",
   reading: "워크트리 읽는 중…", none: "이 저장소에 다른 워크트리가 없습니다.", detached: "분리된 HEAD", isOpen: "이미 열림", gone: "체크아웃 없음", notNow: "지금은 여기서 워크트리를 만들거나 열 수 없습니다.",
-  whyNot: { no_commits: "이 저장소에는 아직 커밋이 없습니다. 첫 커밋을 만든 뒤 워크트리를 만드세요.", bad_branch: "Git에서 쓸 수 없는 브랜치 이름입니다. 공백 없이 문자, 숫자, -, /로 지으세요.", no_folder: "이 워크스페이스의 폴더를 아직 확인하지 못했습니다. 잠시 뒤 다시 시작하세요." },
+  whyNot: { no_commits: "이 저장소에는 아직 커밋이 없습니다. 첫 커밋을 만든 뒤 워크트리를 만드세요.", bad_branch: "Git에서 쓸 수 없는 브랜치 이름입니다. 공백 없이 문자, 숫자, -, /로 지으세요." },
 };
 const ja: typeof en = {
   worktree: "ワークツリー", make: "新しいワークツリー", open: "ワークツリーを開く…", makeIn: (name) => `新しいワークツリー · ${name}`, openIn: (name) => `ワークツリーを開く · ${name}`,
@@ -32,7 +32,7 @@ const ja: typeof en = {
   branch: "ブランチ", branchHint: "新しいブランチ、またはチェックアウトする既存のブランチ", base: "開始点", baseHint: "ブランチ、タグ、コミット。空欄なら HEAD。既存のブランチでは無視されます。",
   name: "名前", nameHint: "ワークスペース名。変更するまでブランチ名と同じです", create: "ワークツリーを作成", creating: "チェックアウトを作成中…", opening: "開いています…",
   reading: "ワークツリーを読み込んでいます…", none: "このリポジトリにほかのワークツリーはありません。", detached: "分離した HEAD", isOpen: "すでに開いています", gone: "チェックアウトがありません", notNow: "今はここでワークツリーを作成したり開いたりできません。",
-  whyNot: { no_commits: "このリポジトリにはまだコミットがありません。最初のコミットを作成してから、ワークツリーを作成してください。", bad_branch: "Git で使えないブランチ名です。空白を使わず、文字、数字、-、/ で付けてください。", no_folder: "このワークスペースのフォルダーをまだ確認できていません。少し待ってから、もう一度開始してください。" },
+  whyNot: { no_commits: "このリポジトリにはまだコミットがありません。最初のコミットを作成してから、ワークツリーを作成してください。", bad_branch: "Git で使えないブランチ名です。空白を使わず、文字、数字、-、/ で付けてください。" },
 };
 const zh: typeof en = {
   worktree: "工作树", make: "新建工作树", open: "打开工作树…", makeIn: (name) => `新建工作树 · ${name}`, openIn: (name) => `打开工作树 · ${name}`,
@@ -40,7 +40,7 @@ const zh: typeof en = {
   branch: "分支", branchHint: "新分支，或要检出的现有分支", base: "起点", baseHint: "分支、标签或提交；留空则为 HEAD。分支已存在时忽略。",
   name: "名称", nameHint: "工作区名称；更改之前与分支名相同", create: "创建工作树", creating: "正在创建检出…", opening: "正在打开…",
   reading: "正在读取工作树…", none: "此仓库没有其他工作树。", detached: "游离 HEAD", isOpen: "已打开", gone: "检出不存在", notNow: "现在无法在此创建或打开工作树。",
-  whyNot: { no_commits: "此仓库还没有任何提交。请先创建首次提交，再创建工作树。", bad_branch: "Git 无法使用此分支名称。请使用字母、数字、- 和 /，不要包含空格。", no_folder: "尚未确认此工作区的文件夹。请稍后重新开始。" },
+  whyNot: { no_commits: "此仓库还没有任何提交。请先创建首次提交，再创建工作树。", bad_branch: "Git 无法使用此分支名称。请使用字母、数字、- 和 /，不要包含空格。" },
 };
 export const treeWords = language === "ko" ? ko : language === "ja" ? ja : language === "zh" ? zh : en;
 

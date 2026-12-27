@@ -27,7 +27,7 @@ function opened() {
   const done: object[] = [], now = { shows: reading(null), waits: Promise.resolve() };
   let reads = 0;
   const next = createNext({ kind: "herdr", read: async () => { await now.waits; reads += 1; return now.shows; }, change: async (change: object) => { done.push(change); return "w9:p1"; } } as unknown as Runtime);
-  const change = async (body: object, until?: (stop: () => void) => () => void): Promise<{ status: number; pane?: string; error?: { code: string } }> => {
+  const change = async (body: object, until?: (stop: () => void) => () => void): Promise<{ status: number; pane?: string; error?: { message: string } }> => {
     const answer = (await next.fetch(new Request("http://pc/v1/layout", { method: "POST", body: JSON.stringify(body) }), until))!;
     return { status: answer.status, ...await answer.json() as object };
   };
@@ -65,9 +65,18 @@ it("begins nothing at a pull request where no folder is known, and says so", asy
   const { reading, now, done, change } = here;
   for (const folder of [null, ""]) {
     now.shows = reading(folder);
-    for (const wanted of [TREE, TAB]) expect(await change(wanted)).toMatchObject({ status: 409, error: { code: "no_folder" } });
+    for (const wanted of [TREE, TAB]) expect(await change(wanted)).toMatchObject({ status: 409, error: { message: "Ovis does not know the folder of this workspace yet. Start again in a moment" } });
   }
   expect(done).toEqual([]);
+});
+
+it("does not wait for a folder where the base is a branch, a tag or a commit", async () => {
+  await using here = opened();
+  const { now, done, change } = here;
+  now.waits = new Promise(() => {});
+  for (const base of ["main", "v1.2", "279132c"]) for (const wanted of [TREE, TAB]) expect((await change({ ...wanted, base })).status).toBe(200);
+  const { base: _, ...tab } = TAB;
+  expect(done).toEqual(["main", "v1.2", "279132c"].flatMap((base) => [{ ...TREE, base }, tab]));
 });
 
 it("begins nothing for whom lost their access while the folder was looked for, and nobody else waits for that", async () => {

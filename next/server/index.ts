@@ -33,7 +33,7 @@ import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 import { AgentUpdatesService, type DetectedAgent } from "./updates.ts";
 import { keep, Lent, Pieces } from "./upload.ts";
-import { baseOf, standsAt } from "./worktrees.ts";
+import { baseOf, PULLED, standsAt } from "./worktrees.ts";
 import { asking, change as begin, conversations, installed, sweepFirsts, type Tells } from "./work.ts";
 import { FarWriting, type Source as Writes, telling, Writing } from "./writing.ts";
 
@@ -144,7 +144,7 @@ const held = (pages: Pages): Pc["pages"] => { const left = pages.left(); return 
 const isForeign = (request: Request): boolean => !["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"));
 
 /** Why git makes or deletes no worktree, by its own words in English, for what a person is told in theirs. */
-const BY_GIT = [["no_folder", /^no_folder$/], ["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
+const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
 /** Of the document that an HTML file is drawn in. */
 const HOSTS = { "content-type": "text/html; charset=utf-8", "content-security-policy": PAGE_POLICY, [NO_CONNECTION[0]]: NO_CONNECTION[1], "cache-control": "no-cache", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin" };
 /** What is read or written on this PC's own disk. */
@@ -278,7 +278,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   async function fromBase(wanted: Extract<Change, { do: "new_worktree" | "new_tab" }>, named: string, access: AbortSignal | undefined): Promise<string | null> {
     const still = (): void => { if (access?.aborted) throw revoked(); };
     // one that was opened a moment ago is not in the list yet
-    if (!worksIn(wanted.workspace)) { await list.news(); still(); }
+    if (PULLED.test(named) && !worksIn(wanted.workspace)) { await list.news(); still(); }
     const folder = worksIn(wanted.workspace);
     if (wanted.do === "new_worktree") { const base = await baseOf(folder, wanted.branch, named); still(); return runtime.change({ ...wanted, base }, access); }
     await standsAt(folder, named);
