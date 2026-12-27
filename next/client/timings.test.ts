@@ -1,8 +1,10 @@
-import { expect, it } from "bun:test";
+import { afterAll, expect, it } from "bun:test";
 
 const kept = new Map<string, string>();
-Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); }, removeItem: (key: string) => { kept.delete(key); } } });
-const { firstSeen, record, report } = await import("./timings.ts");
+const stored = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+afterAll(() => { if (stored) Object.defineProperty(globalThis, "localStorage", stored); else Reflect.deleteProperty(globalThis, "localStorage"); });
+Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); }, removeItem: (key: string) => { kept.delete(key); } } });
+const { firstSeen, opens, paneStands, record, report } = await import("./timings.ts");
 
 it("reports the usual time and the slow one of each kind, for this build and the one before, also of what the earlier client kept", () => {
   kept.set("ovis:device-timings", JSON.stringify([{ id: "0.5.19", samples: { "first screen": [900, 1100], other: [1] } }, { id: "0.5.18", samples: { send: [5] } }]));
@@ -24,4 +26,20 @@ it("calls no first screen slow whose PC was away, also once that is back", async
   Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: () => { frames++; return 0; } });
   try { firstSeen(false); firstSeen(true); } finally { if (had) Object.defineProperty(globalThis, "requestAnimationFrame", had); else Reflect.deleteProperty(globalThis, "requestAnimationFrame"); }
   expect([frames, report().count]).toEqual([0, 0]);
+});
+
+it("measures a pane that stands there already as somebody goes to it, and none that has gone", () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
+  let frames = 0;
+  Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true, value: () => { frames++; return 0; } });
+  try {
+    opens("a");
+    const goes = [paneStands("a"), paneStands("b")];
+    expect(frames).toBe(1);
+    opens("b");
+    expect(frames).toBe(2);
+    for (const go of goes) go();
+    opens("a");
+    expect(frames).toBe(2);
+  } finally { if (had) Object.defineProperty(globalThis, "requestAnimationFrame", had); else Reflect.deleteProperty(globalThis, "requestAnimationFrame"); opens(null); }
 });

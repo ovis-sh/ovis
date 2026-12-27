@@ -32,7 +32,8 @@ export async function stayRegistered(serverId: string | null, pc: Transport): Pr
   await refreshNotificationState();
   const on = areOn(), alerts = wishes();
   if (serverId !== null) await registerPendingPush(serverId, indexedPendingPush, alerts, on);
-  if (on) { await ensurePushSubscription(alerts); return; }
+  // somebody may have turned them off meanwhile
+  if (areOn()) { await ensurePushSubscription(alerts); return; }
   // turned off on the page of another PC, which could not tell this one
   await removePushSubscription();
   await removeOtherPushSubscriptions(() => !areOn());

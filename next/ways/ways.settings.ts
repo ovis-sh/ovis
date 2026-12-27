@@ -714,6 +714,11 @@ export const SETTINGS_WAYS: Ways = {
     ok(off < 24 || rest <= 1, JSON.stringify({ off, rest }));
     // whoever loads it again from here is at the page, and not led there once more
     equal(new URL(page.url()).pathname + new URL(page.url()).search, "/settings/chat");
+    // over a pane that the link names as well
+    await open("/?pane=count&settings=chat&section=quick-replies");
+    const other = page.locator("[data-part='quick-replies']");
+    await see(other);
+    await until(() => other.evaluate((card) => card === document.activeElement));
   } },
 
   "how long this device took is measured, stands in the settings and is copied out of them": { size: { width: 1100, height: 700 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

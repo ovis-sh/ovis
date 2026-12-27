@@ -250,10 +250,13 @@ function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: reado
   const [busy, setBusy] = useState(false), [tried, setTried] = useState<Tried | "tries" | null>(null), [msg, setMsg] = useState<string | null>(null);
   const browsers = useSyncExternalStore((fn) => { for (const ev of [TURNED, "storage"]) window.addEventListener(ev, fn); return () => { for (const ev of [TURNED, "storage"]) window.removeEventListener(ev, fn); }; }, alertsNow);
   // an app has its own, and the phone may have been told otherwise while somebody was away
-  const [app, setApp] = useState<AppAlertsNow | null>(null);
+  const [app, setApp] = useState<AppAlertsNow | null>(null), shown = useRef(app);
+  shown.current = app;
   useEffect(() => {
     if (!inAppAlerts) return;
-    const ask = (): void => { if (!document.hidden) void inAppAlerts!.now().then(setApp, () => setApp("none")); };
+    // what was said of the last press holds no longer once the phone says otherwise
+    const stands = (is: AppAlertsNow): void => { if (is !== shown.current) setMsg(null); setApp(is); };
+    const ask = (): void => { if (!document.hidden) void inAppAlerts!.now().then(stands, () => stands("none")); };
     ask();
     document.addEventListener("visibilitychange", ask);
     return () => document.removeEventListener("visibilitychange", ask);
@@ -265,7 +268,11 @@ function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: reado
     if (inAppAlerts) {
       const on = now === "off";
       setAlerts(on);
-      try { const is = await inAppAlerts.turn(on); setApp(is); setMsg(!on ? t.alertsOff : is === "on" ? t.alertsOn : is === "denied" ? null : t.alertsFailed); } catch { setMsg(t.alertsFailed); } finally { setBusy(false); }
+      try { const is = await inAppAlerts.turn(on); setApp(is); setMsg(!on ? t.alertsOff : is === "on" ? t.alertsOn : is === "denied" ? null : t.alertsFailed); } catch {
+        // off is what the settings of this device say by then, whatever the phone answered
+        if (!on) setApp("off");
+        setMsg(on ? t.alertsFailed : t.alertsOff);
+      } finally { setBusy(false); }
       return;
     }
     try { if (now !== "off") { await turnOff(); setMsg(t.alertsOff); } else { const ok = await turnOn(); setMsg(ok ? t.alertsOn : Notification.permission === "denied" ? w.alerts.denied : t.alertsFailed); } }

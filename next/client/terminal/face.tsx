@@ -85,7 +85,7 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
   const [box, setBox] = useState<TerminalBox | null>(null), [finding, find] = useState(0), [round, anew] = useState(0);
   // herdr 1 finds it for all who look, and does nothing for who may only look
   const [{ broken, ready }, { types }] = useBox(box), finds = keeps || types;
-  useEffect(() => { if (ready) paneStands(`${address}|${id}`); }, [ready, address, id]);
+  useEffect(() => ready ? paneStands(`${address}|${id}`) : undefined, [ready, address, id]);
   useKey("find", box && offer && finds ? () => find((asked) => asked + 1) : undefined);
   useKey("up", box && front ? () => box.turnPage(-1) : undefined);
   useKey("down", box && front ? () => box.turnPage(1) : undefined);

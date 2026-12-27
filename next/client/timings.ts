@@ -39,10 +39,20 @@ function painted(kind: Kind, start: number): void {
 let isFirst = true, opening: { key: string; since: number } | null = null;
 /** The screens stand there for the first time, with what their PC says; or that is away, and how long it stays so is no speed of this device. */
 export function firstSeen(live: boolean): void { if (isFirst) { isFirst = false; if (live) painted("first screen", 0); } }
+/** The panes whose content is there: of a split all of them, though one alone is the one of the address. */
+const standing: string[] = [];
+const come = (key: string): void => { if (opening?.key === key) { const { since } = opening; opening = null; painted("pane open", since); } };
 /** Somebody goes to a pane, by its address and id, or to none. */
-export function opens(key: string | null): void { opening = key === null ? null : { key, since: performance.now() }; }
-/** What is in that pane stands there. */
-export function paneStands(key: string): void { if (opening?.key === key) { const { since } = opening; opening = null; painted("pane open", since); } }
+export function opens(key: string | null): void {
+  opening = key === null ? null : { key, since: performance.now() };
+  if (key !== null && standing.includes(key)) come(key);
+}
+/** What is in that pane stands there, until what this answers is called. */
+export function paneStands(key: string): () => void {
+  standing.push(key);
+  come(key);
+  return () => { standing.splice(standing.indexOf(key), 1); };
+}
 /** The PC took a message that went to it at `since`: what waited for a connection before that is no part of it. */
 export const accepted = (since: number): void => painted("send", since);
 
@@ -50,7 +60,7 @@ export const accepted = (since: number): void => painted("send", since);
 export function report(): { count: number; first: number | null; text: string } {
   let count = 0, first: number | null = null;
   const lines = read().flatMap(({ id, samples }, at) => KINDS.flatMap((kind) => {
-    const all = samples[kind]?.toSorted((a, b) => a - b);
+    const all = samples[kind]?.slice().sort((a, b) => a - b);
     if (!all) return [];
     const n = all.length, median = Math.round((all[Math.floor((n - 1) / 2)]! + all[Math.floor(n / 2)]!) / 2);
     count += n;

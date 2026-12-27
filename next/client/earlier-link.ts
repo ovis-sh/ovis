@@ -37,7 +37,7 @@ export function arrival(search: string, { listed, drafted }: Known): string | nu
   // the sign-in to the account is only in the earlier ones
   if (settings && want.get("section") === "account") return null;
   // a part that is not known, or that was the first of its page, is found at the top of that
-  const [to, part] = settings && PARTS[want.get("section") ?? ""] || [], page = to ?? (settings === "environments" ? "devices" : settings === "integrations" ? "agents" : settings);
+  const section = want.get("section") ?? "", [to, part] = settings && Object.hasOwn(PARTS, section) && PARTS[section] || [], page = to ?? (settings === "environments" ? "devices" : settings === "integrations" ? "agents" : settings);
   if (page) {
     if (page !== "menu" && !PAGES.includes(page)) return null;
     if (!pane && !ws && !file) return page === "menu" ? "/settings" : `/settings/${page}${part ? `?part=${part}` : ""}`;
@@ -47,6 +47,6 @@ export function arrival(search: string, { listed, drafted }: Known): string | nu
   // Resolve the workspace before laying settings over it. Even without a workspace name, a remote pane may need
   // the earlier screens if its PC is still on an older Ovis.
   const at = pane ? `pane/${encodeURIComponent(pane)}${file ? `/file/${encodeURIComponent(file)}` : want.get("view") === "terminal" ? "/terminal" : ""}` : "";
-  const check = ws || pc || page ? `?ws=${encodeURIComponent(ws ?? "")}${page ? `&settings=${page}` : ""}` : "";
+  const check = ws || pc || page ? `?ws=${encodeURIComponent(ws ?? "")}${page ? `&settings=${page}${part ? `&part=${part}` : ""}` : ""}` : "";
   return `${pc}/${at}${check}`;
 }

@@ -13959,10 +13959,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "in the phone app its own alerts are turned on, tried and turned off in the settings, which say what the phone forbids": { async walk({ page, open }) {
     await page.addInitScript(`
-      globalThis.phone = { is: "off", asked: [], next: "on" };
+      globalThis.phone = { is: "off", asked: [], next: "on" }; globalThis.ovisFails = false;
       globalThis.ovisWay = (near) => ({ ...near, served: true, troubled: () => Promise.resolve("unmade"), alerts: {
         now: async () => phone.is,
-        turn: async (on) => { phone.asked.push([on, JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").alertsOn !== false]); return phone.is = on ? phone.next : "off"; },
+        turn: async (on) => { if (ovisFails) throw new Error("no answer"); phone.asked.push([on, JSON.parse(localStorage.getItem("ovis:settings") ?? "{}").alertsOn !== false]); return phone.is = on ? phone.next : "off"; },
         test: async () => { phone.asked.push("test"); return "sent"; },
       } });`);
     await open("/");
@@ -13981,7 +13981,18 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await press("Turn on alerts");
     await see(window.getByText("The phone allows this app no notifications. Change that in the phone's settings."));
     await page.evaluate("phone.is = 'on'; document.dispatchEvent(new Event('visibilitychange'))");
-    await see(window.getByRole("button", { name: /: Turn off$/ }));
+    const off = window.getByRole("button", { name: /: Turn off$/ });
+    await see(off);
+    // turned off here holds, also where the phone does not say how it is then
+    await page.evaluate("ovisFails = true");
+    await tap(off);
+    await see(window.getByText("Alerts are off.", { exact: true }));
+    await page.evaluate("ovisFails = false; phone.next = 'on'");
+    await press("Turn on alerts");
+    await see(window.getByText("Alerts are on.", { exact: true }));
+    // and what was said of a press goes once the phone says otherwise
+    await page.evaluate("phone.is = 'denied'; document.dispatchEvent(new Event('visibilitychange'))");
+    await see(window.getByText("The phone allows this app no notifications. Change that in the phone's settings."));
   } },
 
   "where another page looks after the alerts, what is wrong with them is not told of this one": { async walk({ page, open }) {
