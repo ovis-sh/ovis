@@ -6990,27 +6990,32 @@ export const WAYS: Ways = {
     await stays("file box opened beside chat");
   } },
 
-  "a phone turned while the paragraph that is read is drawn anew keeps the answer where it was": { async walk({ page, pc, open }) {
+  "a phone turned while the paragraph that is read is drawn anew, or goes elsewhere, keeps the answer where it was": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk({ type: "user", text: "Explain everything." }, { type: "text", text: Array.from({ length: 60 }, (_, i) => `Line ${i + 1}: ${"words of an answer that is read on a phone ".repeat(3)}`).join("\n\n"), ends: true }));
-    await open("/pane/pay");
-    const line = page.locator(".chat").getByText(/^Line 30:/);
-    await see(page.locator(".chat").getByText(/^Line 60:/));
-    await line.evaluate((one) => { one.scrollIntoView({ block: "start" }); });
-    await rest(line);
-    // its height first, as a phone may tell of it, and what is read is another element before its width comes
-    await page.evaluate(async () => {
-      const { style } = document.getElementById("root")!, drawn = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
-      style.height = "390px";
-      await drawn();
-      for (const one of document.querySelectorAll(".chat .row p")) one.replaceWith(one.cloneNode(true));
-      await drawn();
-      style.width = "300px";
-      await drawn();
-    });
-    // it stands by its row, and is kept so: a fault in what holds it would be told of by the page
-    await until(async () => (await page.evaluate<string>("sessionStorage.getItem('ovis:next-places') ?? ''")).includes('"below"'));
-    ok(await page.locator(".chat .scroller").evaluate((box) => box.clientWidth <= 300 && box.scrollHeight > box.clientHeight + 500));
+    const answer = page.locator(".chat .row", { hasText: "Line 60:" }), top = async (): Promise<number> => (await answer.boundingBox())!.y;
+    for (const goes of [false, true]) {
+      await open("/pane/pay");
+      const line = page.locator(".chat").getByText(/^Line 30:/);
+      await see(line);
+      await line.evaluate((one) => { one.scrollIntoView({ block: "start" }); });
+      await rest(line);
+      const at = await top();
+      // its height first, as a phone may tell of it, and what is read is not in the answer any more before its width comes
+      await page.evaluate(async (goes) => {
+        const { style } = document.getElementById("root")!, drawn = (): Promise<void> => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+        style.height = "390px";
+        await drawn();
+        const rows = [...document.querySelectorAll(".chat .row")], own = rows.find((one) => one.textContent.includes("Line 60:"))!;
+        if (goes) rows.find((one) => one !== own)!.append([...own.querySelectorAll("p")].find((one) => one.textContent.startsWith("Line 30:"))!);
+        else for (const one of own.querySelectorAll("p")) one.replaceWith(one.cloneNode(true));
+        await drawn();
+        style.width = "300px";
+        await drawn();
+      }, goes);
+      ok(await page.locator(".chat .scroller").evaluate((box) => box.clientWidth <= 300));
+      ok(Math.abs(await top() - at) <= 2, `${goes ? "gone" : "drawn anew"}: the answer begins at ${await top()}, and not at ${at}`);
+    }
   } },
 
   "a phone turned over the words of a point that has points of its own keeps these at the upper edge, whichever of its sizes comes first": { async walk({ page, pc, open }) {

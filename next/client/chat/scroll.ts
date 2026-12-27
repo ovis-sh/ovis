@@ -233,7 +233,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // at the end somebody may have followed what came meanwhile: they go on there
     if (was?.row.isConnected && (now || Math.abs(lastOf(box) - was.last) < NEAR)) {
       turns.current = null;
-      const { row, block, below } = was, moved = block.element.isConnected ? spanOf(block).top - box.getBoundingClientRect().top - block.offset : topOf(row) - topOf(box) - below;
+      const { row, block, below } = was, moved = row.contains(block.element) ? spanOf(block).top - box.getBoundingClientRect().top - block.offset : topOf(row) - topOf(box) - below;
       if (Math.abs(moved) >= 1) put(box, box.scrollTop + moved);
       held.current = heldIn(box, row);
       if (key !== null) leave(key, placeOf(row, topOf(row) - topOf(box), held.current.block));
@@ -258,7 +258,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
       now.page = page;
       // width changed (turned phone, narrower window, box opened beside): hold the block at the upper edge instead of shifting with the foot
       if (wide && from.row.isConnected) {
-        const { row, top, block } = from, moved = block.element.isConnected ? offOf(box, block) : row.getBoundingClientRect().top - box.getBoundingClientRect().top - (top - topOf(box));
+        const { row, top, block } = from, moved = row.contains(block.element) ? offOf(box, block) : topOf(row) - top;
         if (Math.abs(moved) >= 1) put(box, box.scrollTop + moved);
         const nextTop = topOf(row);
         held.current = { ...from, went: now.went, top: nextTop, foot: footOf(box), at: box.scrollTop, last: lastOf(box), width: box.clientWidth, page };
@@ -287,7 +287,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     // the page's letters take the place of others, and all that is written gets another height: also what stands in the row above the words that are read
     const isLoading = document.fonts.status === "loading", isLettered = isLoading || letters.current;
     letters.current = isLoading;
-    if (isLettered && !went && !nameless && !now.byRow && now.block.element.isConnected) {
+    if (isLettered && !went && !nameless && !now.byRow && row.contains(now.block.element)) {
       const off = offOf(box, now.block);
       if (Math.abs(off) >= 1) {
         put(box, to + off);
@@ -518,7 +518,7 @@ function endOfWords(node: Node | null): number {
 }
 const spanOf = ({ element, until }: Span): { top: number; height: number } => {
   const { top, height } = element.getBoundingClientRect();
-  return { top, height: until?.isConnected ? until.getBoundingClientRect().top - top : height };
+  return { top, height: until?.parentElement === element ? until.getBoundingClientRect().top - top : height };
 };
 const blockIn = (box: HTMLElement, row: Element): Block => {
   const edge = box.getBoundingClientRect().top, span = blockAt(row, edge), { top, height } = spanOf(span), offset = top - edge;
@@ -536,7 +536,7 @@ function spotOf(row: Element, { element, until, offset, part }: Block): Spot {
   // from the last one: the name of who speaks comes in over the others later
   const path: number[] = [], nth = (one: Element): number => { const all = one.parentElement!.children; return all.length - Array.from(all).indexOf(one); };
   for (let one = element; one !== row; one = one.parentElement!) path.unshift(nth(one));
-  return { path, ...until?.isConnected && { until: nth(until) }, words: markOf(element), offset, part };
+  return { path, ...until?.parentElement === element && { until: nth(until) }, words: markOf(element), offset, part };
 }
 /** Nothing where something else is written there by now. */
 function spotIn(row: Element, { path, until, words, offset, part }: Spot): Block | undefined {
