@@ -105,6 +105,7 @@ import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
 import { herdrConfigPath } from "../../packages/hc/config-file.ts";
 import { hasGit } from "../../packages/hc/git.ts";
 import { HerdrSidebarConfig, snapshotWithoutHiddenTokens } from "./herdr-host/herdr-sidebar.ts";
+import { readHerdrUi } from "./herdr-host/herdr-ui.ts";
 import { closeCodexDaemonSources } from "./agents/codex/codex-daemon.ts";
 import { defaultCodexHome } from "./agents/codex/codex-home.ts";
 import { holdOpenCodeNative } from "./panes/opencode-native.ts";
@@ -730,6 +731,7 @@ export function createServer(
       pulls: () => preferences.get().settings.showPullRequests !== false,
       git: hasGit,
       settings: () => nextSettings(preferences.get().settings),
+      onlyMarks: () => !readHerdrUi(options.herdrConfigPath).copy_on_select,
       hidden() {
         const skipped = skippedAccounts();
         return removedReadable ? skipped : null;
