@@ -12661,6 +12661,31 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(new URL(page.url()).pathname, "/next/pane/count");
   } },
 
+  "a note stands below what a phone keeps for itself at the top, upright, with the keyboard up and on its side, and is pressed there": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay");
+    await see(page.locator("[role=log]"));
+    for (const [n, [width, height, top]] of ([[390, 844, 59], [390, 411, 59], [844, 390, 24]] as const).entries()) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate((top) => { document.documentElement.style.setProperty("--top", `${top}px`); }, top);
+      asks(pc, "refund", { id: `note ${n}`, text: `Delete refund ${n}?`, about: null, options: [] });
+      const view = note(page).getByRole("link", { name: "View", exact: true });
+      await see(note(page).getByText(`Delete refund ${n}?`));
+      await see(view);
+      const stands = await note(page).evaluate((one) => {
+        const { top, bottom, left, right } = one.getBoundingClientRect(), hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+        return { top, bottom, isOnTop: hit !== null && one.contains(hit) };
+      });
+      ok(stands.top >= top && stands.bottom <= height && stands.isOnTop, JSON.stringify([width, height, stands]));
+      await tap(view);
+      await until(() => new URL(page.url()).pathname === "/next/pane/refund");
+      pc.gone(`question:note ${n}`);
+      pc.change("refund", { status: "working" });
+      await page.goto(new URL("/next/pane/pay", page.url()).href);
+      await see(page.locator("[role=log]"));
+    }
+  } },
+
   "a note covers what stands in the page, but not what somebody chooses from or writes in, and is pressed in its very middle": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },

@@ -233,6 +233,23 @@ async function tries({ page, pc, open }: Way, scripts: typeof BACK): Promise<voi
 }
 
 export const PAGE_WAYS: Ways = {
+  "a picture that was written over under its name shows what is in it now": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const path = "/home/me/shop/chart.svg", at = `/next/pane/pay/file/${encodeURIComponent(path)}`, draw = (width: number): void => { pc.files.set(path, `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20"><rect width="${width}" height="20"/></svg>`); };
+    const picture = page.getByRole("img", { name: "chart.svg" }), is = (width: number): Promise<void> => until(() => picture.evaluate((one: HTMLImageElement, width) => one.complete && one.naturalWidth === width, width));
+    draw(40);
+    await open(at);
+    await is(40);
+    const before = await picture.getAttribute("src");
+    draw(70);
+    await open("/next/pane/pay");
+    await see(page.locator("[role=log]"));
+    await open(at);
+    await is(70);
+    // no browser can show the one it kept: it has another address now
+    ok(await picture.getAttribute("src") !== before);
+  } },
+
   "a box that is closed closes nothing on the PC, and its agent works on": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
