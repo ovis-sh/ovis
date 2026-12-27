@@ -39,8 +39,12 @@ it("keeps the app's native alert switch available on a PC's page", () => {
   expect(shows("/?settings=terminal", { inApp: true })).toBe("/settings/terminal");
 });
 
+it("opens a file in a page of its own, at its line and on its PC", () => {
+  expect(["/?read=%2Fsrv%2Fa%20b.md&machine=local", "/?read=~%2Fa.ts%23L12&machine=hatch", `/?read=%2Fa.md&machine=shell-pc-${"f".repeat(32)}`, "/?read=+&machine=local"].map((address) => shows(address))).toEqual(["/file/%2Fsrv%2Fa%20b.md", "/pc/hatch/file/~%2Fa.ts%23L12", null, "/"]);
+});
+
 it("leaves to today's screens what only those have", () => {
-  for (const address of ["/?settings=environments&section=account", "/?settings=remote", "/?settings=about&section=about", "/?settings=unknown", "/?pane=w1%3Ap2&settings=usage&section=plan-limits", "/?new=workspace&cwd=%2Fsrv", "/?new=workspace&agent=shell", "/?new=tab&ws=w1", "/?read=%2Fa.md&machine=local", "/?file=%2Fa.md", "/?machine=shell-pc-0123456789abcdef0123456789abcdef&pane=w1%3Ap2"])
+  for (const address of ["/?settings=environments&section=account", "/?settings=remote", "/?settings=about&section=about", "/?settings=unknown", "/?pane=w1%3Ap2&settings=usage&section=plan-limits", "/?new=workspace&cwd=%2Fsrv", "/?new=workspace&agent=shell", "/?new=tab&ws=w1", "/?file=%2Fa.md", "/?machine=shell-pc-0123456789abcdef0123456789abcdef&pane=w1%3Ap2"])
     expect([address, shows(address)]).toEqual([address, null]);
 });
 

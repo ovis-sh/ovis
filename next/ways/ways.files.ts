@@ -1,6 +1,7 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Page } from "playwright-core";
 import type { Way } from "./run.ts";
+import type { Pane, Workspace } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
 import { gone, see, until, type Ways } from "./ways.ts";
 
@@ -46,6 +47,38 @@ const contents = async ({ page, pc, open }: Way): Promise<void> => {
 };
 
 export const FILE_WAYS: Ways = {
+  "a link to a file in a tab of its own opens a page with it, whose links stay there and whose way back is the pane it belongs to": { async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/docs/a.md`, "# Guide\n\nSee [the next one](b.md) and [the code](../src/shop/app.ts#L2).");
+    pc.files.set(`${SHOP}/docs/b.md`, "# Second");
+    pc.files.set(`${SHOP}/src/shop/app.ts`, "one\ntwo\nthree\n");
+    const path = (): string => decodeURIComponent(new URL(page.url()).pathname), title = (name: string): Promise<void> => see(page.locator("[data-title]").getByText(name, { exact: true }));
+    await open(`/?read=${encodeURIComponent(`${SHOP}/docs/a.md`)}&machine=local`);
+    await title("a.md");
+    await see(page.getByRole("heading", { name: "Guide" }));
+    equal(path(), `/file/${SHOP}/docs/a.md`);
+    await until(async () => /(?:^|\) )a\.md · Ovis$/.test(await page.title()));
+    await page.getByRole("link", { name: "the next one" }).click();
+    await see(page.getByRole("heading", { name: "Second" }));
+    ok(path().startsWith(`/file/${SHOP}/docs/b.md`));
+    await page.goBack();
+    await see(page.getByRole("heading", { name: "Guide" }));
+    // with a line, and loaded again
+    await open(`/?read=${encodeURIComponent(`${SHOP}/src/shop/app.ts#L2`)}&machine=local`);
+    await see(page.getByText("three"));
+    await page.reload();
+    await title("app.ts");
+    await page.getByRole("link", { name: "Back", exact: true }).click();
+    await until(() => /^\/pane\/[^/]+(?:\/terminal)?$/.test(path()));
+    const { folder } = pc.entities.get(`pane:${path().split("/")[2]!}`) as Pane;
+    ok(`${SHOP}/`.startsWith(`${folder}/`), folder);
+    // one that is not there says so
+    await open("/?read=%2Fnowhere%2Fa.md&machine=local");
+    await see(page.getByText("There is no such file."));
+    // and without a pane that PC still gives it
+    for (const { panes } of [...pc.entities.values()].filter((one): one is Workspace => one.kind === "workspace")) for (const pane of panes) pc.gone(`pane:${pane}`);
+    await open(`/?read=${encodeURIComponent(`${SHOP}/docs/b.md`)}&machine=local`);
+    await see(page.getByRole("heading", { name: "Second" }));
+  } },
   "a file with many headings has a list of them, and a press goes there": { size: { width: 360, height: 780 }, walk: contents },
   "a file with many headings has a list of them, and a press goes there, also on a PC": { ...PC, walk: contents },
   "a long Markdown file is drawn part by part, all of it and in its order": { async walk({ page, pc, open }) {
