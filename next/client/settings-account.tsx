@@ -24,9 +24,11 @@ export function SignInWays({ of, done, again = false }: { of: Account; done: () 
     setSaid("");
     setStep({ page: null, code: null });
     void of.signIn(way, mine.signal, (shown) => { if (!mine.signal.aborted) setStep(shown); }).then((end) => {
+      // it may have been done already as somebody called it off
+      if (end === "done") { if (under.current === mine) setStep(null); done(); return; }
       if (mine.signal.aborted || end === "leaves") return;
       setStep(null);
-      if (end === "done") done(); else setSaid(w.ends[end]);
+      setSaid(w.ends[end]);
     });
   };
   if (step) return <div role="status" className="flex flex-col items-start gap-2.5 px-4 py-3 text-sm">

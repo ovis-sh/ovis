@@ -67,6 +67,9 @@ export function DevicesSettings({ pcs, watchOnly, load, children }: { pcs: reado
   const allPcs = pcs.filter((pc) => !pc.twin), others = allPcs.filter((pc) => pc.id !== null), now = useNow(15_000);
   const [health, setHealth] = useState<BridgeHealth | null>(null);
   const [account, setAccount] = useState<{ kind: "loading" | "ok" | "error"; data?: AccountStatus; error?: string }>({ kind: "loading" });
+  /** Whether this device may do more than watch: as the PC has said since the page was opened, or the last time where it is off. */
+  const [heard, setHeard] = useState(false), isKnown = heard || (!own.brief && (own.connection === "off" || own.connection === "lost") && own.seen !== null);
+  useEffect(() => { if (own.connection === "live") setHeard(true); }, [own.connection]);
   const [devices, setDevices] = useState<PairedDevice[] | null>(null), [revokeAllLocal, setRevokeAllLocal] = useState(false);
   const [devError, setDevError] = useState<string | null>(null), [checking, setChecking] = useState(false), [pairedNote, setPairedNote] = useState<string | null>(null), [pairingSelf, setPairingSelf] = useState(false);
   const [renamingDev, setRenamingDev] = useState<{ id: string; label: string; busy: boolean; error: string | null } | null>(null);
@@ -308,8 +311,6 @@ export function DevicesSettings({ pcs, watchOnly, load, children }: { pcs: reado
     : confirm.kind === "signOut" ? { title: dw.devices.signOutTitle, text: dw.devices.signOutBody, yes: dw.devices.signOutBtn, said: confirm.error }
     : { title: dw.devices.relayResetTitle, text: dw.devices.relayResetBody, yes: dw.devices.relayResetBtn, said: confirm.error };
 
-  // whether this device may do more than watch, as the PC has said now or at another time
-  const isKnown = isOn(own) || own.seen !== null;
   if (out) return <p role="status" className="px-4 py-3 text-sm text-dim">{dw.devices.signOutDone}</p>;
   return <>
     <Unreached pc={own} gone={dw.devices.awayPc} itself={t.host} />

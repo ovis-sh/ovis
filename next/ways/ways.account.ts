@@ -19,7 +19,7 @@ const account = async (page: Page, signedIn: boolean, ways = ["github", "google"
     devices: [{ id: "k1", name: "Laptop", no: 1, os: "Linux", lastUse: "2026-12-27", current: true }, { id: "k2", name: "Pixel", no: 2, os: "Android", lastUse: null, current: false }, { id: "k3", name: "", no: 3, os: null, lastUse: "2026-12-01", current: false, fixed: true }],
     pcs: [{ id: "p1", name: "attic", seen: Date.now() - 3600000, waits: false }] });
   globalThis.ovisWay = (near) => ({ ...near, account: async () => ({ ways: ${JSON.stringify(ways)}, who: async () => window.now === null ? null : who(window.now), follow: (one) => { heard.add(one); return () => heard.delete(one); },
-    signIn: async (way, signal, shows) => { window.did.push("in by " + way); if (window.step) shows(window.step); const end = await new Promise((done) => { window.go = done; signal.addEventListener("abort", () => done("cancelled")); }); if (signal.aborted) window.did.push("called off"); if (end === "done") window.now = "acct_one_of_mine"; return end; } }) });
+    signIn: async (way, signal, shows) => { window.did.push("in by " + way); if (window.step) shows(window.step); const end = await new Promise((done) => { window.go = done; signal.addEventListener("abort", () => done(window.commits ? "done" : "cancelled")); }); if (signal.aborted) window.did.push("called off"); if (end === "done") window.now = "acct_one_of_mine"; return end; } }) });
 }`); };
 
 export const OVIS_ACCOUNT_WAYS: Ways = {
@@ -55,6 +55,12 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
     await see(settings(page).getByText("ABCD-1234", { exact: true }));
     await page.evaluate("window.go('denied')");
     await see(settings(page).getByRole("alert").getByText("The sign-in was cancelled or refused."));
+    // one that was done already as somebody called it off is not told as called off
+    await page.evaluate("window.commits = true");
+    await button(page, "Sign in").tap();
+    await see(settings(page).getByText("ABCD-1234", { exact: true }));
+    await button(page, "Cancel").tap();
+    await see(settings(page).getByText("Signed in with GitHub", { exact: true }));
     // the code is nobody else's to read afterwards
     ok(!(await page.evaluate("JSON.stringify([localStorage, sessionStorage, location.href, history.state])") as string).includes("ABCD-1234"));
   } },
@@ -157,8 +163,11 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
 
   "nothing of the account is offered before the PC has said whether this device may do more than watch": { ...DESKTOP, async walk({ page, pc, open }) {
     await account(page, true);
-    Object.assign(pc, { watch: true, silent: true });
     await open("/next/settings/account");
+    await see(button(page, "Remove attic"));
+    // it could do more the last time
+    Object.assign(pc, { watch: true, silent: true });
+    await page.reload();
     await see(settings(page).getByRole("heading", { name: "Account", exact: true }).first());
     await Bun.sleep(1_500);
     equal(await settings(page).getByText("Signed in with GitHub").count(), 0);

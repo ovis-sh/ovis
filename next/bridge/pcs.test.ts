@@ -265,16 +265,25 @@ it("holds to the sign-in that came last, whichever is read or answered last, and
   expect(shown.list().map(({ name }) => name)).toEqual(["", "Attic"]);
 });
 
-it("keeps nothing of a sign-in beside the list of the account's PCs, nor what an earlier page kept", async () => {
+it("keeps nothing of a sign-in beside the list of the account's PCs, and has a sign-in without a key register one", async () => {
   jest.useFakeTimers();
-  const session = { account: "me", sign_in_id: "i1", access_token: "secret-a", refresh_token: "secret-r" }, listing = { account: "me", browserSignInId: null, signInAgain: session, pcs: [] }, answer = Promise.withResolvers<typeof listing>();
-  localStorage.setItem("ovis:next-account-pcs", JSON.stringify(listing));
-  const pcs = new PhonePcs(new Shown(ME), () => {}, { devices: { list: async () => [] }, accounts: { get: (async () => session) as never }, account: () => ({ list: () => answer.promise as never }) });
-  expect(localStorage.getItem("ovis:next-account-pcs")).toBe(JSON.stringify({ account: "me", pcs: [], browserSignInId: null }));
-  localStorage.removeItem("ovis:next-account-pcs");
-  answer.resolve(listing);
+  const session = { account: "me", sign_in_id: "i1", access_token: "secret-a", refresh_token: "secret-r" };
+  let registers = 0;
+  const pcs = new PhonePcs(new Shown(ME), () => {}, { devices: { list: async () => [] }, accounts: { get: (async () => session) as never }, account: () => ({ list: async () => ({ account: "me", browserSignInId: null, signInAgain: session, pcs: [] }) as never }), registers: async () => { registers += 1; } });
   await pcs.find(OTHER);
-  expect(localStorage.getItem("ovis:next-account-pcs")).toBe(JSON.stringify({ account: "me", pcs: [], browserSignInId: null }));
+  const kept = localStorage.getItem("ovis:next-account-pcs")!;
+  expect(JSON.parse(kept)).toMatchObject({ account: "me", pcs: [], browserSignInId: null });
+  expect([kept.includes("secret"), registers > 0]).toEqual([false, true]);
+});
+
+it("takes out at its start what an earlier version kept of a sign-in, and leaves the list, whoever is signed in by then", () => {
+  const list = { account: "me", pcs: [{ server_id: OTHER, name: "Studio" }], browserSignInId: null };
+  localStorage.setItem("ovis:next-account-pcs", JSON.stringify({ ...list, signInAgain: { access_token: "secret-a", refresh_token: "secret-r" } }));
+  new Shown(null);
+  expect(JSON.parse(localStorage.getItem("ovis:next-account-pcs")!)).toEqual(list);
+  localStorage.removeItem("ovis:next-account-pcs");
+  new Shown(null);
+  expect(localStorage.getItem("ovis:next-account-pcs")).toBeNull();
 });
 
 it("asks the account anew once a PC came to it or left it on this page", async () => {
@@ -303,4 +312,17 @@ it("takes no list that was asked for before a later one that is there already", 
   asks[0]!.resolve(listing({ server_id: OTHER, name: "Studio", joined: true, accountOpen: true, join }));
   await turns();
   expect([asks.length, shown.list().length]).toEqual([2, 1]);
+});
+
+it("keeps no older answer over the one that another window has kept since", async () => {
+  jest.useFakeTimers();
+  const session = { account: "me", sign_in_id: "i1" }, late = Promise.withResolvers<never>(), listing = (...names: string[]): never => ({ account: "me", browserSignInId: "i1", pcs: names.map((name) => ({ server_id: OTHER, name })) }) as never;
+  const open = (list: () => Promise<never>): PhonePcs => new PhonePcs(new Shown(ME), () => {}, { devices: { list: async () => [] }, accounts: { get: (async () => session) as never }, account: () => ({ list }) });
+  const slow = open(() => late.promise).find("c".repeat(32));
+  for (let i = 0; i < 50; i += 1) await Promise.resolve();
+  jest.advanceTimersByTime(500);
+  await open(async () => listing()).find("c".repeat(32));
+  late.resolve(listing("Studio"));
+  await slow;
+  expect(JSON.parse(localStorage.getItem("ovis:next-account-pcs")!)).toMatchObject({ pcs: [] });
 });

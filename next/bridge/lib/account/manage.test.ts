@@ -4,8 +4,9 @@ import { exportPublicKey, generateKeyPair } from "../../../../packages/mux/relay
 import { deriveServerId } from "../../../../packages/crypto/relay-server-proof.ts";
 import { AccountService } from "../../../../packages/account/service.ts";
 import { type AccountSession, type AccountStore, memoryAccountStore, memoryLock, newKey, type SignInKey } from "../../../../packages/account/store.ts";
+import { identityAnswer } from "../../../../packages/account/identityAnswers.ts";
 import { signInFor } from "./heldSignIn.ts";
-import { addPc, blockAccountDevice, readAnew, signsHere, takeAdded, type Waiting } from "./manage.ts";
+import { addPc, blockAccountDevice, isSettled, readAnew, signsHere, takeAdded, type Waiting } from "./manage.ts";
 
 const ACCOUNT = "acct_owner", ORIGIN = "https://account.ovis.sh", MINUTE = 60_000;
 const { publicKey } = generateKeyPair(), PC = deriveServerId(publicKey);
@@ -178,12 +179,16 @@ it("does not wait past its time for a service that does not answer", async () =>
 it("waits for a yes that was said before the page had looked for its request", async () => {
   await signIn(true);
   const { ask } = pc();
+  let until: string | null | undefined;
   service = new AccountService({ store, lock: memoryLock(), now: () => now, fetch: async (input, init) => {
+    if (new URL(input instanceof Request ? input.url : input).pathname.endsWith("/admit")) until = (await mine().listUnconfirmedPcs())[0]!.asking_until;
     const answer = await fake.fetch(input, init);
     if (new URL(input instanceof Request ? input.url : input).pathname.endsWith("/admit")) for (const one of fake.pcs(ACCOUNT)) Object.assign(one, { listed_by_device: false, admitted_at: new Date(now).toISOString() });
     return answer;
   } });
-  expect(await addPc(mine(), session, "linux", ask)).toMatchObject({ id: PC });
+  const waiting = await addPc(mine(), session, "linux", ask) as Waiting;
+  // no longer than the request itself had
+  expect([waiting.id, new Date(waiting.until).toISOString()]).toEqual([PC, until!]);
 });
 
 it("keeps the word of a device's removal where a new sign-in was called off", async () => {
@@ -202,4 +207,29 @@ it("has every PC that is reached read the account anew, also through another one
     throw new TypeError("offline");
   });
   expect(asked.sort()).toEqual(["/api/account/status?fresh=1&reason=disconnect", "/api/machines", "/api/machines/b/account/status?fresh=1&reason=disconnect"]);
+});
+
+it("presses nothing for somebody who signed out while the PC took its time", async () => {
+  const waiting = await asks(), { ask, asked } = pc();
+  expect(await taken(waiting, { asked, ask: async (path, body) => { const answer = await ask(path, body); if (asked.filter((one) => one === "/api/relay").length === 2) await store.set("session", undefined); return answer; } })).toBe("stopped");
+  expect(asked.some((one) => one.startsWith("/api/account/one-press"))).toBe(false);
+});
+
+it("does nothing about a request whose number cannot be read", async () => {
+  await asks();
+  const sent: string[] = [];
+  service = new AccountService({ store, lock: memoryLock(), now: () => now, fetch: async (input, init) => {
+    const request = new Request(input, init), answer = await fake.fetch(request);
+    sent.push(request.method);
+    const body = await answer.json() as { pcs: object[] };
+    return Response.json({ ...body, pcs: body.pcs.map((one) => ({ ...one, listing_id: "?", asking_until: new Date(now - 1).toISOString() })) });
+  } });
+  expect(await addPc(mine(), session, "linux", pc().ask)).toBe("refused");
+  expect(sent).toEqual(["GET"]);
+});
+
+it("lets nobody remove anything by a way of signing in that is new, or of which the service says nothing", () => {
+  const way = (more: object = {}): object => ({ provider: "github", added_at: new Date(now).toISOString(), ...more }), of = (...identities: object[]) => isSettled("github", identityAnswer({ identities }), now);
+  expect([of(way()), of(way({ how: "email", deniable_until: new Date(now - 1).toISOString() }))]).toEqual([true, true]);
+  expect([of(way({ how: "email", deniable_until: new Date(now + MINUTE).toISOString() })), of(way({ provider: "google" })), of(), isSettled("github", identityAnswer({}), now), isSettled("github", null, now)]).toEqual([false, false, false, false, false]);
 });

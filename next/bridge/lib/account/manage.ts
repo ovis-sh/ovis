@@ -1,6 +1,7 @@
 /** What somebody changes of the account from here, each for the one sign-in it was shown for: devices, PCs, and the PC of this page. */
 import { importPublicKey } from "../../../../packages/mux/relay-e2ee.ts";
 import { newRecordId, signSafetyRecord } from "../../../../packages/crypto/account-records.ts";
+import type { AccountIdentityList } from "../../../../packages/account/identityAnswers.ts";
 import { ownPcProof } from "../../../../packages/account/pcProof.ts";
 import type { RegisteredDevice } from "../../../../packages/account/registeredDevices.ts";
 import { accountNow, type AccountService } from "../../../../packages/account/service.ts";
@@ -13,6 +14,12 @@ import { tailedName } from "../pcNames.ts";
 /** Whether `key` is this very sign-in's, confirmed, and what the account's list has as this device: only such a one signs a removal. */
 export const signsHere = (key: SignInKey | undefined, session: AccountSession, rows: readonly RegisteredDevice[]): key is SignInKey & { readonly no: number } =>
   key !== undefined && key.no !== null && key.account === session.account && key.sign_in_id === session.sign_in_id && rows.some((row) => row.current && row.no === key.no && row.key === key.key.public_spki);
+
+/** Whether the way somebody signed in by has been the account's for long enough to remove by it. Where the service says nothing of that way it has not. */
+export function isSettled(provider: AccountSession["provider"], ways: AccountIdentityList | null, now: number): boolean {
+  const by = ways?.identities.find((one) => one.provider === provider);
+  return by !== undefined && !(by.deniable_until !== undefined && Date.parse(by.deniable_until) > now);
+}
 
 /** Every PC of the account drops the device at its next read. One that is gone already counts as removed. */
 export async function blockAccountDevice(service: AccountService, account: string, row: Pick<RegisteredDevice, "key" | "no">, key: SignInKey): Promise<void> {
@@ -30,6 +37,8 @@ export interface Waiting { readonly id: string; readonly listing: string | undef
 interface Relay { readonly phase?: string; readonly server_id?: string | null; readonly public_key?: string | null; readonly relay?: string; readonly name?: string | null }
 
 const patience = (): AbortSignal => AbortSignal.timeout(15_000);
+/** What takes no signal of its own. */
+const soon = <T>(work: Promise<T>, ms = 15_000): Promise<T> => { let timer: ReturnType<typeof setTimeout>; return Promise.race([work, new Promise<never>((_, late) => { timer = setTimeout(() => { late(new DOMException("No answer in time", "TimeoutError")); }, ms); })]).finally(() => { clearTimeout(timer); }); };
 /** Until when another device may say yes to a request. */
 const askedUntil = ({ asking_until: until, invited_at: invited, added_at: added }: DirectoryPc): number => typeof until === "string" ? Date.parse(until) : Date.parse(invited ?? added) + NEW_PC_MS;
 
@@ -43,21 +52,24 @@ export async function addPc(service: AccountService, session: AccountSession, os
   const { server_id: id, public_key: key, relay: way } = relay;
   if (!id || !key || !way) return "refused";
   let all = await service.listAllPcs(patience());
+  // nothing is done about one whose number cannot be read: it would go to whichever is there by then
+  if (all.some((pc) => pc.server_id === id && pc.listing_id === null)) return "refused";
   const over = all.find((pc) => pc.server_id === id && pc.unconfirmed && accountNow() > askedUntil(pc));
   // its time stays with it, so it goes, and a new one is made
-  if (over) { await service.deletePc(id, over.listing_id ?? undefined); all = all.filter((pc) => pc !== over); }
+  if (typeof over?.listing_id === "string") { await soon(service.deletePc(id, over.listing_id)); all = all.filter((pc) => pc !== over); }
   const listed = all.find((pc) => pc.server_id === id), others = new Set(all.filter((pc) => pc.server_id !== id && !pc.unconfirmed).map(({ label }) => label.toLowerCase()));
   const fresh = listed && !listed.completed_at && Date.now() - Date.parse(listed.invited_at ?? listed.added_at) < NEW_PC_MS;
-  let mine = listed?.listing_id;
+  let mine = listed;
   if (!fresh) {
     // a request that ran out is made again in its place; a service from before that has to be told to forget it
-    const again = listed && !listed.completed_at ? await service.refreshPc(id, listed.listing_id ?? undefined) : null;
+    const again = listed && !listed.completed_at ? await soon(service.refreshPc(id, listed.listing_id ?? undefined)) : null;
     if (again === "changed") return "refused";
-    if (again === "legacy") await service.deletePc(id);
+    if (again === "legacy") await soon(service.deletePc(id));
+    if (again === "refreshed") mine = { ...listed!, invited_at: new Date(accountNow()).toISOString() };
     if (again !== "refreshed") {
       const name = (relay.name || id.slice(0, 8)).slice(0, 48), label = others.has(name.toLowerCase()) ? tailedName(name.slice(0, 41), id.slice(0, 4)) : name;
       const proof = await ownPcProof(id, async (path) => { const answer = await ask(path, {}); if (!answer.ok) throw new Error(`${path}: ${answer.status}`); return answer.json(); });
-      mine = (await service.putPc(id, { label, public_key: Array.from(importPublicKey(key), (byte) => byte.toString(16).padStart(2, "0")).join(""), relay: way, ...os && { os }, ...proof }, patience(), undefined, { prove: true }))?.listing_id;
+      mine = await service.putPc(id, { label, public_key: Array.from(importPublicKey(key), (byte) => byte.toString(16).padStart(2, "0")).join(""), relay: way, ...os && { os }, ...proof }, patience(), undefined, { prove: true }) ?? undefined;
     }
   }
   const { account, provider } = session;
@@ -67,8 +79,8 @@ export async function addPc(service: AccountService, session: AccountSession, os
   catch (error) {
     if (!(error instanceof AccountServiceError && error.code === "own_sign_in_required")) throw error;
     // another device may have said yes by now already, and another request may have come
-    const now = (await service.listAllPcs(patience())).find((pc) => pc.server_id === id && (pc.listing_id ?? undefined) === (mine ?? undefined));
-    return now ? { id, listing: now.listing_id ?? undefined, until: now.unconfirmed ? askedUntil(now) : accountNow() + NEW_PC_MS } : "refused";
+    const now = (await service.listAllPcs(patience())).find((pc) => pc.server_id === id && pc.listing_id === mine?.listing_id);
+    return now && mine ? { id, listing: now.listing_id ?? undefined, until: askedUntil(now.unconfirmed ? now : mine) } : "refused";
   }
   return (await ask("/api/account/one-press", { account })).ok ? "done" : "refused";
 }
@@ -79,13 +91,14 @@ export async function addPc(service: AccountService, session: AccountSession, os
  */
 export async function takeAdded(service: AccountService, store: AccountStore, session: AccountSession, waiting: Waiting, ask: (path: string, body?: object) => Promise<Response>): Promise<"done" | "waits" | "expired" | "declined" | "stopped" | "refused"> {
   const isOver = (): boolean => accountNow() > waiting.until, now = async (): Promise<"stopped" | null> => {
-    const [held, relay] = await Promise.all([store.get("session"), ask("/api/relay").then((answer) => answer.json() as Promise<Relay>)]);
+    const relay = await (await ask("/api/relay")).json() as Relay;
+    // last of all, as somebody may sign out while the PC takes its time
+    const held = await store.get("session");
     return held !== undefined && held.account === session.account && sameSignIn(held, session) && relay.server_id === waiting.id ? null : "stopped";
   };
   /** The next press makes a new one, which only this sign-in can make room for. */
   const expires = async (): Promise<"expired"> => {
-    const gone = service.deletePc(waiting.id, waiting.listing).catch((error: unknown) => { console.warn("Ovis: the request that ran out stays in the account", error instanceof Error ? error.name : ""); });
-    await Promise.race([gone, new Promise((done) => { setTimeout(done, 5_000); })]);
+    if (waiting.listing !== undefined) await soon(service.deletePc(waiting.id, waiting.listing), 5_000).catch((error: unknown) => { console.warn("Ovis: the request that ran out stays in the account", error instanceof Error ? error.name : ""); });
     return "expired";
   };
   // nothing that does not answer keeps it past its time

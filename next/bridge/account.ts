@@ -6,7 +6,7 @@ import { beginSignIn, SignInError } from "../../packages/account/signin.ts";
 import { ACCOUNT_OS_NAMES, accountLabel } from "../../packages/protocol/account-asker.ts";
 import type { Account, AccountRefusal, SignedIn, SignInEnd } from "../client/way.ts";
 import { signInFor } from "./lib/account/heldSignIn.ts";
-import { addPc, blockAccountDevice, readAnew, signsHere, takeAdded } from "./lib/account/manage.ts";
+import { addPc, blockAccountDevice, isSettled, readAnew, signsHere, takeAdded } from "./lib/account/manage.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT, accountSilentSince } from "./lib/account/myPcs.ts";
 import { nativeSignIn, nativeSignInAvailable } from "./lib/account/native.ts";
 import { ownWindowRedirect, ownWindowSignIn } from "./lib/account/ownWindow.ts";
@@ -50,8 +50,8 @@ type EachPc = (act: (fetch: (target: string, init?: RequestInit) => Promise<Resp
 /** All that is done from here is done for `session`, whoever signs in after it. */
 async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: boolean, eachPc: EachPc): Promise<SignedIn> {
   const service = indexedAccountService.forSignIn(session), own = service.ownSignIn(patience()).catch(() => false);
-  /** Whether this sign-in may remove something: not one made with a code, nor one by a way that was only just added to the account. */
-  const removes = async (): Promise<boolean> => { const [isOwn, ways] = await Promise.all([own, service.identities().catch(() => null)]); return isOwn && ways !== null && !ways.identities.some(({ provider, deniable_until: until }) => provider === session.provider && until !== undefined && Date.parse(until) > Date.now()); };
+  /** Whether this sign-in may remove something: not one made with a code, nor one by a way that was only just added to the account, or of which the service says nothing. */
+  const removes = async (): Promise<boolean> => { const [isOwn, ways] = await Promise.all([own, service.identities().catch(() => null)]); return isOwn && isSettled(session.provider, ways, accountNow()); };
   return {
     provider: session.provider, account: session.account,
     devices: async () => {

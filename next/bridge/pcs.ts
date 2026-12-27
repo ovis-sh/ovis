@@ -1,5 +1,6 @@
 // a page that a PC has served begins without it
 import "./lib/builtins.ts";
+import { indexedAccountService } from "../../packages/account/service.ts";
 import { SignedOutError } from "../../packages/account/service-wire.ts";
 import { ACCOUNT_SESSION_EVENT, indexedAccountStore, watchAccountWrites } from "../../packages/account/store.ts";
 import { type AccountListing, signedInAccount } from "./lib/account/accountListing.ts";
@@ -13,13 +14,14 @@ import type { OpenOtherPc, OtherPcCandidate, OtherPcTransport } from "./lib/rela
 import { PC_RECHECK_MS } from "./lib/relay/pcHub.ts";
 import { pcRefusal } from "./lib/relay/pcRefusals.ts";
 import { asEventStream } from "./lib/relay/relayStreams.ts";
-import { SIGN_IN_KEY_REGISTERED_EVENT } from "./lib/account/signInKey.ts";
+import { keyAgain, SIGN_IN_KEY_REGISTERED_EVENT } from "./lib/account/signInKey.ts";
 import { readRemovals, subscribeRemovals } from "./lib/relay/removedPcs.ts";
 import { revokeResourceUrl } from "./lib/relay/resources.ts";
 import { RelayUnreachableError } from "./lib/relay/channel.ts";
 import { failureOf } from "./lib/relay/shellState.ts";
 import { compareVersions, parseVersion } from "./lib/relay/skew.ts";
 import { openRelayTransport, type RelayTransport } from "./lib/relay/transport.ts";
+import { thisDeviceLabel } from "./lib/phone.ts";
 import { CarrierDownError } from "./lib/transport.ts";
 import type { Reached } from "../client/way.ts";
 import { ready, sleep } from "./ready.ts";
@@ -238,10 +240,12 @@ export class PhonePc {
 }
 
 /** Of what the account says only what the next start opens its PCs with: whom to sign in again comes with that sign-in's tokens, which have no place beside the page's settings. */
-const toKeep = ({ account, pcs, browserSignInId = null }: AccountListing): AccountListing => ({ account, pcs, browserSignInId });
+/** `at`: when it was asked for. */
+interface Listed extends AccountListing { readonly at?: number }
+const toKeep = ({ account, pcs, browserSignInId = null }: AccountListing, at?: number): Listed => ({ account, pcs, browserSignInId, ...at !== undefined && { at } });
 
 /** Where this device keeps its pairings and its sign-in, and whom it asks for the account's PCs. */
-const RECORDS = { devices: indexedDeviceStore, accounts: indexedAccountStore, account: signedInAccount };
+const RECORDS = { devices: indexedDeviceStore, accounts: indexedAccountStore, account: signedInAccount, registers: () => keyAgain(indexedAccountStore, indexedAccountService, thisDeviceLabel()) };
 
 /** The PCs this device reaches by itself: those it was paired with, and those of the account somebody is signed in to. `shown` is told of them, and `told` of one that only today's screens can open, or that this device was told to forget. Those that `otherwise` names are reached by the PC that has served the page, and `look` is for when it names others. */
 export class PhonePcs {
@@ -261,11 +265,8 @@ export class PhonePcs {
   #answered = 0;
   #again: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly shown: Shown<string | null>, private readonly told: (serverId: string) => void, private readonly from: { devices: Pick<typeof indexedDeviceStore, "list">; accounts: Pick<typeof indexedAccountStore, "get">; account: () => Pick<ReturnType<typeof signedInAccount>, "list"> } = RECORDS, private readonly otherwise: () => ReadonlySet<string> = () => new Set()) {
+  constructor(private readonly shown: Shown<string | null>, private readonly told: (serverId: string) => void, private readonly from: { devices: Pick<typeof indexedDeviceStore, "list">; accounts: Pick<typeof indexedAccountStore, "get">; account: () => Pick<ReturnType<typeof signedInAccount>, "list">; registers?: () => Promise<void> } = RECORDS, private readonly otherwise: () => ReadonlySet<string> = () => new Set()) {
     this.#account = from.account();
-    // what was kept before had the sign-in itself in it
-    const listed = kept<AccountListing>(LISTED);
-    if (listed?.signInAgain) remember(LISTED, toKeep(listed));
     shown.again = (serverId) => { this.#pcs.get(serverId)?.again(); };
     this.#known = this.look();
     watchSavedDeviceWrites();
@@ -301,17 +302,18 @@ export class PhonePcs {
   #seek(): Promise<void> { return this.#sought = Promise.race([this.#ask(), sleep(ACCOUNT_MS)]); }
 
   async #ask(): Promise<void> {
-    this.#read = Date.now();
-    const ask = ++this.#asks;
+    const at = this.#read = Date.now(), ask = ++this.#asks;
     try {
       const listing = await this.#account.list("directory", "remote");
       // one that was asked for before may have a PC in it that has left since
       if (ask < this.#answered) return;
       this.#answered = ask;
       // there is none for a sign-in that is over: another one may have its own by now
-      if (listing || this.#signIn === null) remember(LISTED, listing && toKeep(listing));
+      // and another window may have asked later than this one, and have its answer already
+      const { at: before = 0 } = kept<Listed>(LISTED) ?? {};
+      if ((listing || this.#signIn === null) && !(before > at && before <= Date.now())) remember(LISTED, listing && toKeep(listing, at));
       // just after a sign-in the account does not know this device yet: it is asked again as soon as somebody looks
-      if (listing && !listing.browserSignInId) this.#read = -Infinity;
+      if (listing && !listing.browserSignInId) { this.#read = -Infinity; this.from.registers?.().catch((error: unknown) => { console.warn("Ovis: this device's key was not registered", error instanceof Error ? error.name : ""); }); }
     } catch (error) {
       if (!(error instanceof SignedOutError)) console.warn("Ovis: the account's PCs could not be read", error instanceof Error ? error.name : error);
     }

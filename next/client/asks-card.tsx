@@ -1,7 +1,7 @@
 import { Laptop, Smartphone, X } from "lucide-react";
 import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { answerDevice, type Asks, isGone, lookAgain, oneAnswer, useAsks } from "./asks.ts";
+import { answerDevice, type Asks, isGone, lookAgain, oneAnswer, useAsks, wantSignIn } from "./asks.ts";
 import { w } from "./asks-words.ts";
 import { BTN, BTN_PRIMARY } from "./buttons.ts";
 import { FRESH_MS, useMeant } from "./card.tsx";
