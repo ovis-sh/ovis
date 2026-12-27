@@ -80,7 +80,7 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   cleanup.push(() => closeTestWorkspaces([from.workspace.workspace_id, to.workspace.workspace_id]));
   await until(async () => (await firstOf(await ask("/v1/events"))).some((entity) => entity.kind === "pane" && entity.id === pane));
   a.app.context.services.preferences.set({ settings: {}, pins: [`${id}:${pane}`, `local:${pane}`] });
-  const { move_result } = await herdrRpc<{ move_result: { pane: { pane_id: string } } }>("pane.move", { pane_id: pane, destination: { type: "new_tab", workspace_id: to.workspace.workspace_id }, focus: false });
+  const { move_result } = await herdrRpc<{ move_result: { pane: { pane_id: string; tab_id: string; workspace_id: string } } }>("pane.move", { pane_id: pane, destination: { type: "new_tab", workspace_id: to.workspace.workspace_id }, focus: false });
   // each of the two hears of it by itself
   await until(kept, ({ pins }) => !pins.some((key) => key.endsWith(`:${pane}`)));
   expect((await kept()).pins).toEqual([`${id}:${move_result.pane.pane_id}`, `local:${move_result.pane.pane_id}`]);
@@ -92,6 +92,9 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   expect([await ends(`${a.base}/pc/${id}`, signedIn), await ends(b.base, itself)]).toEqual([[409, LOCKED], [409, LOCKED]]);
   const locked = async (answer: Response) => (await firstOf(answer)).flatMap((entity) => entity.kind === "pane" && entity.locked ? [entity.id] : []);
   expect([await locked(await ask("/v1/events")), await locked(await fetch(`${b.base}/v1/events`, { headers: itself }))]).toEqual([[at], [at]]);
+  // nor is it by today's screens and the SDK, alone, with its tab or with its workspace
+  const own = move_result.pane, today = async (what: string, body: object) => { const answer = await fetch(`${b.base}/api/${what}`, { method: "POST", headers: itself, body: JSON.stringify(body) }); return [answer.status, (await answer.json() as { error?: { message: string } }).error?.message]; };
+  expect([await today("pane/close", { pane_id: own.pane_id }), await today("tab/close", { tab_id: own.tab_id }), await today("workspace/close", { workspace_id: own.workspace_id }), await today("worktree/remove", { workspace_id: own.workspace_id })]).toEqual(Array.from({ length: 4 }, () => [409, LOCKED]));
   expect(await lock(b.base, itself, false)).toBe(204);
   expect(await locked(await ask("/v1/events"))).toEqual([]);
 

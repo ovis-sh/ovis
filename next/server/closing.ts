@@ -32,18 +32,39 @@ export async function mayClose(wanted: Change, runtime: Pick<Runtime, "elsewhere
   if (worst) throw new Refusal(`${WHY[worst]}.`, `cuts ${worst}`);
 }
 
-/** Refuses what would end an agent that somebody locked: a device that asks for it may not have heard of that yet. herdr itself or a script still can. */
-export async function mayEnd(wanted: Change, list: Pick<List, "news" | "pane" | "panesOf" | "all" | "isStale"> & { locks: Pick<Locks, "none" | "guards" | "misses"> }): Promise<void> {
+type Guarded = Pick<List, "news" | "pane" | "panesOf" | "all" | "isStale"> & { locks: Pick<Locks, "none" | "guards" | "misses"> };
+/** Refuses to end `ends` where one of them is locked, or is not among the panes that the list has: a runtime that has just been started may name some of its terminals only later. `places`: the tabs and workspaces that end with them. */
+function guard({ locks }: Pick<Guarded, "locks">, ends: readonly (Pick<Pane, "id" | "own"> & { isKnown: boolean })[], places: readonly string[]): void {
+  if (ends.some((one) => locks.guards(one))) throw new Refusal(LOCKED);
+  if (ends.length === 0 || ends.some(({ isKnown }) => !isKnown) || places.some((place) => locks.misses(place))) throw new Refusal(UNREAD);
+}
+
+/** Refuses what would end an agent that somebody locked: a device that asks for it may not have heard of that yet. herdr itself still can. */
+export async function mayEnd(wanted: Change, list: Guarded): Promise<void> {
   if (list.locks.none || !/^(?:close|delete_worktree)/.test(wanted.do)) return;
   // another may have been moved there a moment ago. For one that is closed only at rest `mayClose` has just looked
   if (!("resting" in wanted && wanted.resting)) await list.news();
   if (list.isStale) throw new Refusal(UNREAD);
   const spaces = (id: string): readonly string[] => list.all().entities.flatMap((one) => one.kind === "workspace" && one.id === id ? one.panes : []);
   const ends = wanted.do === "close" ? [wanted.pane] : wanted.do === "close_tab" ? list.panesOf(wanted.tab).map(({ id }) => id) : wanted.do === "close_workspace" || wanted.do === "delete_worktree" ? spaces(wanted.workspace) : [];
-  if (ends.some((id) => list.locks.guards(list.pane(id) ?? { id }))) throw new Refusal(LOCKED);
-  // a runtime that has just been started may name some of its terminals only later
-  const place = wanted.do === "close_tab" ? wanted.tab : "workspace" in wanted ? wanted.workspace : "";
-  if (ends.length === 0 || ends.some((id) => !list.pane(id)) || list.locks.misses(place)) throw new Refusal(UNREAD);
+  guard(list, ends.map((id) => { const pane = list.pane(id); return { ...pane ?? { id }, isKnown: pane !== undefined }; }), wanted.do === "close_tab" ? [wanted.tab] : "workspace" in wanted ? [wanted.workspace] : []);
+}
+
+/** The same for the earlier screens and the SDK, which have the panes by the ids of the runtime itself: why not, or null. */
+export async function refusesEnd(look: () => Promise<{ panes: readonly string[]; places: readonly string[] }>, list: Guarded): Promise<string | null> {
+  try {
+    if (list.locks.none) return null;
+    await list.news();
+    if (list.isStale) return UNREAD;
+    const { panes, places } = await look(), here = list.all().entities.filter((one) => one.kind === "pane");
+    // what is there no more is refused by the runtime, in words of its own
+    if (panes.length === 0 && !places.some((place) => list.locks.misses(place))) return null;
+    guard(list, panes.map((own) => { const pane = here.find((one) => (one.own ?? one.id) === own); return { ...pane ?? { id: own }, isKnown: pane !== undefined }; }), places);
+    return null;
+  } catch (error) {
+    if (error instanceof Refusal) return error.message;
+    throw error;
+  }
 }
 /** What ends cannot be told, and one of them may be locked. */
 export const UNREAD = "The terminals of this PC could not be read just now, and an agent there may be locked. Try again.";

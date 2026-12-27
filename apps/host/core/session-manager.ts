@@ -7,6 +7,10 @@ import { finishHerdrIdentity, herdrLifetime } from "../panes/finishes.ts";
 import { forgetPaneTranscriptState } from "../panes/transcript-state.ts";
 import type { OrderSequence } from "../platform/order-sequence.ts";
 
+/** What a request ends, by herdr's own ids. `group`: with the workspaces of its worktrees. */
+export interface Ending { panes: readonly string[]; places: readonly string[] }
+export type Ends = { paneId: string } | { tabId: string } | { workspaceId: string; group: boolean };
+
 export interface NewPane {
   workspaceId?: string;
   cwd?: string;
@@ -32,8 +36,22 @@ export class SessionManager {
   readonly startup = firstCollectorRead();
   private live: string | null = null;
 
-  constructor(private readonly identify: () => string | null = finishHerdrIdentity) {
+  /** `refuses`: why these panes, or one in these tabs and workspaces that was left out just now, are not to be ended; null where they may be. It looks for them only where it has to. */
+  constructor(private readonly identify: () => string | null = finishHerdrIdentity, private readonly refuses: (look: () => Promise<Ending>) => Promise<string | null> = async () => null) {
     this.lifetime = new HerdrLifetime(identify);
+  }
+
+  /** Refuses what would end an agent that somebody locked (next/server/locks.ts). */
+  async mayEnd(target: Ends): Promise<void> {
+    const why = await this.refuses(async () => {
+      if ("paneId" in target) return { panes: [target.paneId], places: [] };
+      const { workspaces, panes } = await sessionSnapshot();
+      if ("tabId" in target) return { panes: panes.filter(({ tab_id }) => tab_id === target.tabId).map(({ pane_id }) => pane_id), places: [target.tabId] };
+      const repository = target.group ? workspaces.find(({ workspace_id }) => workspace_id === target.workspaceId)?.worktree?.repo_key : undefined;
+      const places = workspaces.filter(({ workspace_id, worktree }) => workspace_id === target.workspaceId || (repository !== undefined && worktree?.repo_key === repository)).map(({ workspace_id }) => workspace_id);
+      return { panes: panes.filter(({ workspace_id }) => places.includes(workspace_id)).map(({ pane_id }) => pane_id), places };
+    });
+    if (why !== null) throw new HerdrError("agent_locked", why, true);
   }
 
   /** The collector confirms the socket belongs to a live server. A leftover socket alone proves nothing. */
@@ -123,7 +141,9 @@ export class SessionManager {
 
   /** A workspace close has no per-pane exit. The collector announces pane and tab closures itself. */
   async close(target: { paneId: string } | { tabId: string } | { workspaceId: string; group: boolean; changed: () => void }): Promise<void> {
+    // what is asked for is asked of the runtime that is there now, and not of one that comes while this looks
     const current = this.captureLifetime();
+    await this.mayEnd(target);
     if ("workspaceId" in target) {
       await workspaceClose(target.workspaceId, undefined, target.group, current);
       target.changed();

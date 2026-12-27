@@ -23,7 +23,7 @@ function pc(before?: () => string[]) {
   let next = start();
   const post = async (path: string, body: object) => (await next.fetch(new Request(`http://pc/v1/${path}`, { method: "POST", body: JSON.stringify(body) })))!;
   return {
-    folder, done, now, lock: async (id: string, on = true) => (await post("lock", { pane: id, on })).status,
+    folder, done, now, refuses: (look: Parameters<typeof next.refusesEnd>[0]) => next.refusesEnd(look), lock: async (id: string, on = true) => (await post("lock", { pane: id, on })).status,
     change: async (body: object) => (await (await post("layout", body)).json() as { error?: { message: string } }).error?.message,
     /** Those that the list tells to be locked. */
     async told(): Promise<string[]> {
@@ -191,6 +191,46 @@ it("ends no tab and no workspace while one that today's Ovis had locked has not 
   expect([await here.change({ do: "close_workspace", workspace: "p2-space" }), await here.change({ do: "close", pane: "p2" }), here.done]).toEqual([UNREAD, undefined, [{ do: "close", pane: "p2" }]]);
   here.now.shows = all;
   expect([await here.change({ do: "close_workspace", workspace: "p1-space" }), await here.told(), await here.change({ do: "close_workspace", workspace: "p2-space" })]).toEqual([LOCKED, ["p1"], undefined]);
+});
+
+it("gives up a lock of today's Ovis whose agent is gone for good, and asks for none again", async () => {
+  let asked = 0;
+  await using here = pc(() => { asked += 1; return ["p9"]; });
+  await here.told();
+  expect(await here.change({ do: "close_tab", tab: "p1-tab" })).toBe(UNREAD);
+  const { now } = Date;
+  Date.now = () => now() + 61_000;
+  try { expect(await here.change({ do: "close_tab", tab: "p1-tab" })).toBeUndefined(); } finally { Date.now = now; }
+  await here.again();
+  here.now.shows = read(pane("p9", "new"));
+  expect([await here.change({ do: "close_tab", tab: "p9-tab" }), await here.told(), asked]).toEqual([undefined, [], 1]);
+});
+
+it("lets go of an agent whose lock somebody deleted with all others", async () => {
+  await using here = pc();
+  await here.lock("p1");
+  rmSync(join(here.folder, "next-locks"), { recursive: true });
+  // it holds until somebody lets go of it
+  expect([await here.change({ do: "close", pane: "p1" }), await here.lock("p1", false), await here.told(), await here.change({ do: "close", pane: "p1" })]).toEqual([LOCKED, 204, [], undefined]);
+});
+
+it("does not lock anew what was let go of at another server that took it over first", async () => {
+  await using here = pc(() => ["p1"]);
+  // this server has read nothing yet
+  const other = new Locks(join(here.folder, "next-locks"), () => ["p1"]);
+  other.reads([{ id: "p1", term: "a" }, { id: "p2", term: "b" }]);
+  expect(other.has({ id: "p1" })).toBe(true);
+  other.set({ id: "p1" }, false);
+  expect([await here.change({ do: "close", pane: "p1" }), await here.told()]).toEqual([undefined, []]);
+});
+
+it("ends no locked agent for the earlier screens and the SDK, which have it by the runtime's own id", async () => {
+  await using here = pc();
+  here.now.shows = read(pane("p1", "a", { own: "w9:p9" }), pane("p2", "b"));
+  const why = (panes: string[], places: string[] = []) => here.refuses(async () => ({ panes, places }));
+  expect(await why(["w9:p9"])).toBeNull();
+  await here.lock("p1");
+  expect([await why(["w9:p9"]), await why(["p2", "w9:p9"], ["w"]), await why(["p2"]), await why(["nobody"]), await why([])]).toEqual([LOCKED, LOCKED, null, UNREAD, null]);
 });
 
 it("keeps all that many servers lock in the same moment", async () => {

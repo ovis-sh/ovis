@@ -1,7 +1,8 @@
 ### Added
 - In the new screens agents on other PCs can be locked too, where Ovis is as new there. The lock belongs
   to the PC on which the agent runs: it holds for everybody who opens that PC, directly or through
-  another one, goes along when the agent is moved, and ends with its terminal. A lock that the earlier
+  another one, goes along when the agent is moved, and ends with its terminal, also
+  where herdr or the PC starts anew. The earlier screens and the SDK close no such agent either. A lock that the earlier
   screens had on an agent of another PC is not taken over.
 
 ### Fixed

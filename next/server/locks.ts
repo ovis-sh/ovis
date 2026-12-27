@@ -30,10 +30,13 @@ export class Locks {
   /** The panes that today's Ovis had locked, by its ids, until a reading tells their terminals, and since when all others are there. */
   #before: readonly string[] = [];
   #began: number | null = null;
+  /** The folder stands there, by this server or by another one: what today's Ovis had locked is asked for no more. */
+  #isThere = false;
 
   /** `before` is asked once in the life of a PC: as long as there is no `folder`. */
   constructor(private readonly folder: string | null, before: () => readonly string[] = () => []) {
-    if (!this.#read()) this.#before = before();
+    this.#isThere = this.#read();
+    if (!this.#isThere) this.#before = before();
   }
 
   /** Asked before something ends: another server may have locked one since the last reading. */
@@ -61,7 +64,8 @@ export class Locks {
   /** Panes there are, as the runtime just said, and where each stands. */
   reads(panes: readonly At[], placeOf: (pane: string) => Place = () => []): void {
     const now = Date.now(), named = new Set<string>();
-    this.#read();
+    // another server on the same folder has taken those over by now, and somebody may have let go of one since
+    if (this.#read() && !this.#isThere) { this.#isThere = true; this.#before = []; }
     for (const pane of panes) {
       const term = termOf(pane), name = nameOf(term), id = pane.own ?? pane.id;
       this.#here.set(pane.id, term);
@@ -74,6 +78,8 @@ export class Locks {
     if (panes.length > 0) this.#began ??= now;
     // an id is given again, and that one was never locked
     if (this.#began !== null && now - this.#began > GONE_MS && !this.#isUnsure) this.#before = [];
+    // or they would be asked for anew at the next start
+    if (this.#began !== null && this.#before.length === 0 && !this.#isThere && !this.#failed) try { this.#make(); } catch (error) { this.#failed = true; console.warn("The locks of the agents could not be kept:", error); }
   }
 
   /** false where there is no folder. What was known stays. */
@@ -87,12 +93,15 @@ export class Locks {
     return true;
   }
 
+  #failed = false;
+  #make(): void { if (this.folder) mkdirSync(this.folder, { recursive: true, mode: 0o700 }); this.#isThere = true; }
+
   #put(name: string, on: boolean): void {
     if (this.folder) {
-      if (on) { mkdirSync(this.folder, { recursive: true, mode: 0o700 }); writeFileSync(join(this.folder, name), "", { mode: 0o600 }); } else rmSync(join(this.folder, name), { force: true });
+      if (on) { this.#make(); writeFileSync(join(this.folder, name), "", { mode: 0o600 }); } else rmSync(join(this.folder, name), { force: true });
       this.#read();
-      return;
     }
+    // also where somebody deleted the folder, and what was known stays
     const next = new Set(this.#names);
     if (on) next.add(name); else next.delete(name);
     this.#names = next;

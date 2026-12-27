@@ -570,6 +570,7 @@ export function createServer(
     resetLocalPaneBindings: () => { approvals.forgetPanes(); codexServers.forgetPanes(); },
     paneVacated: (paneId) => { approvals.forget(paneId); codexServers.forget(paneId); },
     giveWay: (paneId) => next?.giveWay(paneId) ?? Promise.resolve(false),
+    refusesEnd: (look) => next?.refusesEnd(look) ?? Promise.resolve(null),
     handedOver: (paneId) => browserControls?.askedBy(paneId)?.reason,
   }, devices, preferences, usage, usageLogin, browserSnapshot, TYPED_SETTLE_MS, KEY_SETTLE_MS, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS });
   const { machines, collector, queueFirstMessage, push } = core;

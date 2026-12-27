@@ -8,7 +8,7 @@ import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
 import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type HeldPages, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch, type Compared } from "./changes.ts";
-import { cutsOf, mayClose, mayEnd, UNREAD } from "./closing.ts";
+import { cutsOf, mayClose, mayEnd, refusesEnd, UNREAD } from "./closing.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
 import { Asides } from "./aside.ts";
@@ -50,6 +50,8 @@ export interface Next {
   socket(url: URL, types: boolean, until?: Until, owner?: string | null): Wired | null;
   /** Has who looks at the terminal of a pane here let go of it, for another program that wants it: `Terminals.giveWay`. */
   giveWay(own: string): Promise<boolean>;
+  /** Why the earlier screens and the SDK are not to end what `look` finds, by the runtime's own ids, as one of it is locked; null where they may. */
+  refusesEnd(look: () => Promise<{ panes: readonly string[]; places: readonly string[] }>): Promise<string | null>;
   /** The devices this one tells of what waits. The host has alerts of its own for the earlier screens (`Host.alerts`), which leave to these what they tell (`Alerts.tells`), and take a device back with `drop`. */
   alerts: { has(endpoint: string): boolean; tells(endpoint: string, pc: string | null, pane: string, asks: boolean): boolean; wish(endpoint: string, wishes: AlertDevice["wishes"]): void; drop(endpoint: string): void };
   /** Ends what it started beside the terminals; over once nothing of it is left. */
@@ -520,6 +522,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     alerts: { has: (endpoint) => push?.has(endpoint) ?? false, tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
     async stop() { talk.end(); const left = collie?.stop(); alerts?.end(); terminals.stop(); later.stop(); agentUpdates.stop(); await Promise.all([left, asides.stop()]); },
     giveWay: (own) => terminals.giveWay(own),
+    refusesEnd: (look) => refusesEnd(look, list),
     socket({ pathname, searchParams }, types, until, owner = null) {
       if (pathname === "/v1/events") return carried(() => news(searchParams, until, owner, types));
       const [, pane, what] = PANE.exec(pathname) ?? [];
