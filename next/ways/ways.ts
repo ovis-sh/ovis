@@ -9697,6 +9697,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await folds.first().click();
     await returns();
     await are("Show all 34 lines", "Show less");
+    await page.reload();
+    await are("Show all 34 lines", "Show less");
     // while they are written both are open: the one that was folded stays so as the other grows
     pc.change("pay", { status: "working" });
     const writes = (lines: number): void => { pc.writes("pay", `First:\n\n${file(34)}\n\nThen:\n\n${file(lines)}`); };
@@ -9709,6 +9711,46 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await returns();
     await until(async () => await folds.count() === 4);
     equal(await folds.nth(2).textContent(), "Show all 34 lines");
+  } },
+
+  "what somebody opened in a chat is as they left it when they come back from another tab or the page is loaded anew, and the line they read in it stays": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const lines = (what: string, many: number): string => Array.from({ length: many }, (_, i) => `${what} ${i + 1}`).join("\n");
+    pc.chats.set("export", talk({ type: "text", text: "All of export." }));
+    pc.chats.set("pay", talk({ type: "user", text: `Ask at length\n${lines("row", 40)}` }, { type: "tool", name: "Bash", summary: "bun test", ok: true }, { type: "text", text: "It runs.", ends: true },
+      { type: "user", text: "And now?" }, { type: "note", of: "task", title: "Look for the fault", text: `It is found.\n\n${lines("- place", 5)}` }, { type: "text", text: lines("Point", 30).replaceAll("\n", "\n\n"), ends: true }));
+    pc.details.set("e1", { given: { command: "bun test" }, answer: lines("test", 60) });
+    await open();
+    const log = page.getByRole("log"), tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), step = log.getByRole("button", { name: "bun test" });
+    const are = (...all: string[]): Promise<void> => { const now = (): Promise<string[]> => log.locator("[aria-expanded=true], details[open] > summary").evaluateAll((all) => all.map((one) => one.textContent!)); return until(async () => JSON.stringify((await now()).map((words, i) => all[i] && words.includes(all[i]) ? all[i] : words)) === JSON.stringify(all)).catch(async () => { throw new Error(`open are ${JSON.stringify(await now())}`); }); };
+    const returns = async (): Promise<void> => { await tab("export").tap(); await see(page.getByText("All of export.")); await tab("pay").tap(); await see(log.getByText("Point 30")); };
+    await see(log.getByText("Point 30"));
+    await step.tap();
+    await log.getByRole("button", { name: "Show all 60 lines" }).tap();
+    await log.getByRole("button", { name: "Show full message" }).tap();
+    await log.getByText("Look for the fault").tap();
+    await see(log.getByText("place 5"));
+    // within the answer of the step, which the PC is slow to tell again
+    await log.locator("pre", { hasText: "test 60" }).evaluate((el) => { const box = el.closest(".scroller")!; box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top + 400; });
+    await Bun.sleep(300);
+    const at = async (): Promise<number> => log.locator("pre", { hasText: "test 60" }).evaluate((el) => Math.round(el.getBoundingClientRect().top)), before = await at();
+    pc.delayMs = 400;
+    await returns();
+    const all = ["Show less", "bun test", "Show less", "Look for the fault"];
+    await are(...all);
+    ok(Math.abs(await at() - before) <= 2, `${await at()} px and not ${before}`);
+    await Bun.sleep(900);
+    ok(Math.abs(await at() - before) <= 2, `${await at()} px and not ${before} once the PC has answered`);
+    pc.delayMs = 0;
+    // a phone drops a page that is out of sight, and loads it anew
+    await page.reload();
+    await see(log.getByText("Point 30"));
+    await are(...all);
+    // and what is folded again stays so
+    await step.tap();
+    await log.getByText("Look for the fault").tap();
+    await returns();
+    await are("Show less");
   } },
 
   "a stretch of work opened after returning to the end of a chat stays open once the PC answers": { async walk({ page, pc, open }) {

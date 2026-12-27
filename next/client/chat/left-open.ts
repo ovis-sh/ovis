@@ -1,3 +1,8 @@
+import { createContext, useContext, useState } from "react";
+
+/** The answer that this stands in, by the name that it keeps from when it is written; "": nobody comes back to it. */
+export const Answer = createContext("");
+
 /** So many are kept of what somebody opened, the ones they came to last. */
 const MOST = 300;
 /** Keeps the last ones of these. */
@@ -18,4 +23,30 @@ export function shortOf(text: string): string {
   a = Math.imul(a ^ (a >>> 16), 2_246_822_507) ^ Math.imul(b ^ (b >>> 13), 3_266_489_909);
   b = Math.imul(b ^ (b >>> 16), 2_246_822_507) ^ Math.imul(a ^ (a >>> 13), 3_266_489_909);
   return `${text.length}:${(b & 0x1fffff) * 2 ** 32 + (a >>> 0)}`;
+}
+
+/** What somebody opened or folded, also over a reload of this window: a phone drops a page that is out of sight. */
+const KEPT = "ovis:next-opened";
+function kept(): [string, boolean][] {
+  try {
+    const all = JSON.parse(sessionStorage.getItem(KEPT) ?? "[]") as [string, boolean][];
+    return all.filter(([name, open]) => typeof name === "string" && typeof open === "boolean");
+  } catch { return []; /* what is there is not from here */ }
+}
+export const pressed = new Map<string, boolean>(kept());
+let isNew = false;
+export function press(name: string, open: boolean): void {
+  if (pressed.get(name) !== open) isNew = true;
+  keepLast(pressed, name, open);
+}
+function save(): void {
+  if (!isNew) return;
+  isNew = false;
+  try { sessionStorage.setItem(KEPT, JSON.stringify([...pressed])); } catch { /* until the page is closed */ }
+}
+for (const over of ["pagehide", "visibilitychange"]) globalThis.window?.addEventListener(over, save, true);
+/** Whether this is open, as it was left for whoever comes back to its chat; `first` until somebody presses it. `name`: what it is called in its answer, or all of it. */
+export function useOpened(name: string, first = false): [open: boolean, setOpen: (open: boolean) => void] {
+  const answer = useContext(Answer), own = (): string => `${answer}|${shortOf(name)}`, [open, setOpen] = useState(() => answer ? pressed.get(own()) : undefined);
+  return [open ?? first, (open) => { setOpen(open); if (answer) press(own(), open); }];
 }

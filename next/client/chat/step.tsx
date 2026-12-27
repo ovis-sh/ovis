@@ -1,5 +1,5 @@
 import { Check, Circle, LoaderCircle, X } from "lucide-react";
-import { type ReactNode, useContext, useRef, useState } from "react";
+import { type ReactNode, useContext, useRef } from "react";
 import type { Detail } from "../../protocol/v1.ts";
 import { withoutPart } from "../box/files.ts";
 import { t } from "./words.ts";
@@ -9,6 +9,7 @@ import { isDrawing } from "./drawing.tsx";
 import { FileName } from "./file-name.tsx";
 import { BoxAddress, Linked } from "./linked.tsx";
 import { more as words } from "./more-words.ts";
+import { useOpened } from "./left-open.ts";
 import { upTo } from "./scroll.ts";
 
 type Given = Detail["given"];
@@ -26,8 +27,8 @@ function File({ path, more = "" }: { path: string; more?: string }) {
 }
 
 /** What a step shows by its beginning, and by its `end` where it has one: a press shows all of it, and one more only that again. */
-function Folded({ many, size, end, children }: { many: number; /** All of it in letters. */ size: number; end?: ReactNode; children: (open: boolean) => ReactNode }) {
-  const [open, setOpen] = useState(false), long = many > LONG || size > 6_000, box = useRef<HTMLDivElement>(null);
+function Folded({ name, many, size, end, children }: { /** All of it, for whoever comes back. */ name: string; many: number; /** All of it in letters. */ size: number; end?: ReactNode; children: (open: boolean) => ReactNode }) {
+  const [open, setOpen] = useOpened(name), long = many > LONG || size > 6_000, box = useRef<HTMLDivElement>(null);
   const fold = (): void => { setOpen(!open); if (open) upTo(box.current!); };
   return <div ref={box} className="flow-root">{children(open || !long)}
     {long && <button type="button" className="block min-h-8.5 w-full px-3 text-left font-sans text-dim select-none hover:bg-hover hover:text-text touch:min-h-11" aria-expanded={open} onClick={fold}>{open ? t.showLess : many > LONG ? t.allLines(many) : words.allSigns(size)}</button>}
@@ -40,14 +41,14 @@ function Long({ text, ends = false, children }: { text: string; ends?: boolean; 
   // where its lines are long it begins with the next whole one, or word: a part of a number would be another number
   const end = ends ? lines.slice(-LAST).join("\n") : "", last = end.length > SIGNS ? end.slice(-SIGNS).replace(/^.*\n|^\S*\s/, "") : end;
   // whoever copies over both is told that something stands between them
-  return <Folded many={lines.length} size={all.length} end={last && <pre className={look(last)}><span className="sr-only whitespace-pre">{"…\n"}</span><Linked text={last} /></pre>}>{(open) => {
+  return <Folded name={all} many={lines.length} size={all.length} end={last && <pre className={look(last)}><span className="sr-only whitespace-pre">{"…\n"}</span><Linked text={last} /></pre>}>{(open) => {
     const shown = open ? text : first;
     return <><CopyButton text={text} look="float-right mt-1 mr-1 ml-1" /><pre className={look(shown)}>{children}<Linked text={shown} cut={shown.length < text.length && !/\s/.test(text[shown.length]!)} /></pre></>;
   }}</Folded>;
 }
 
 type Sign = "+" | "-" | "@" | "";
-const Lines = ({ lines }: { lines: readonly (readonly [Sign, string])[] }) => <Folded many={lines.length} size={0}>{(open) => <pre className="overflow-x-auto overscroll-x-contain py-2"><div className="w-max min-w-full">{(open ? lines : lines.slice(0, HEAD)).map(([sign, text], i) =>
+const Lines = ({ lines }: { lines: readonly (readonly [Sign, string])[] }) => <Folded name={lines.map((line) => line.join("")).join("\n")} many={lines.length} size={0}>{(open) => <pre className="overflow-x-auto overscroll-x-contain py-2"><div className="w-max min-w-full">{(open ? lines : lines.slice(0, HEAD)).map(([sign, text], i) =>
   <div key={i} className={`px-3 ${sign === "+" ? "bg-done-soft" : sign === "-" ? "bg-blocked-soft" : sign === "@" ? "text-dim" : ""}`}><Linked text={sign === "@" ? text : `${sign || " "} ${text}`} />{"\n"}</div>)}</div></pre>}</Folded>;
 
 /** What became of the lines of a text. Two long ones are told apart by their beginnings and ends alone. */

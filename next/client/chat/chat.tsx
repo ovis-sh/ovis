@@ -15,7 +15,7 @@ import type { FaceProps } from "../screens/pane.tsx";
 import { settings as app, settingsVersion, subscribeSettings } from "../settings.ts";
 import { chatSettings as settings } from "./settings.ts";
 import { t } from "./words.ts";
-import { Answer, Unfolded } from "./code.tsx";
+import { Unfolded } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
 import { Carded, type Acts, type Live, RowView, Working } from "./entries.tsx";
 import type { ChatReader } from "./reader.ts";
@@ -24,6 +24,7 @@ import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isBack, isEnd, isJo
 import { usePassage } from "./comments.ts";
 import { putsKeyboardAway } from "./reads.ts";
 import { useFolds } from "./folds.ts";
+import { Answer } from "./left-open.ts";
 import { HANGS, isLeft, isNear, useReading } from "./scroll.ts";
 import { useSteps } from "./steps.ts";
 import { useShown } from "./task.tsx";
