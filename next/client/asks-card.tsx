@@ -7,7 +7,7 @@ import { BTN, BTN_PRIMARY } from "./buttons.ts";
 import { FRESH_MS, useMeant } from "./card.tsx";
 import { settingsLink, TOOL, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
-import { ownOf } from "./pcs.ts";
+import { isOn, ownOf } from "./pcs.ts";
 import { remember } from "./remember.ts";
 import type { Answered } from "./way.ts";
 import { clock, language, t } from "./words.ts";
@@ -39,13 +39,17 @@ const asksOf = ({ joining, returning }: Asks): Ask[] => [
   }),
 ];
 
-/** Who asks to be let in, over whatever is open, one at a time. A device that may only watch its PC answers nobody. */
+/** Whether this device may do more than watch, as a PC has said since the page was opened: its own, or another while that is away. */
+const mayAnswer = (pcs: readonly PcView[]): boolean => { const own = ownOf(pcs); return isOn(own) ? !own.watch : pcs.some((pc) => isOn(pc) && !pc.watch); };
+
+/** Who asks to be let in, over whatever is open, one at a time. One that is being answered stays until that is over, whoever else comes. */
 export function AsksCard({ pcs }: { pcs: readonly PcView[] }) {
-  const all = asksOf(useAsks()), [gone, setGone] = useState<readonly string[]>([]), own = ownOf(pcs), waiting = own.watch ? [] : all.filter(({ name }) => !gone.includes(name)), [ask] = waiting;
-  return ask ? createPortal(<One key={ask.name} ask={ask} others={waiting.length - 1} on={own.connection === "live"} done={() => setGone((names) => [...names, ask.name])} />, document.body) : null;
+  const all = asksOf(useAsks()), [gone, setGone] = useState<readonly string[]>([]), [held, setHeld] = useState<Ask | null>(null), waiting = mayAnswer(pcs) ? all.filter(({ name }) => !gone.includes(name)) : [];
+  const ask = held ?? waiting[0], others = waiting.filter(({ name }) => name !== ask?.name).length;
+  return ask ? createPortal(<One key={ask.name} ask={ask} others={others} on={isOn(ownOf(pcs))} holds={(yes) => setHeld(yes ? ask : null)} done={() => setGone((names) => [...names, ask.name])} />, document.body) : null;
 }
 
-function One({ ask, others, on, done }: { ask: Ask; others: number; on: boolean; done: () => void }) {
+function One({ ask, others, on, holds, done }: { ask: Ask; others: number; on: boolean; holds: (yes: boolean) => void; done: () => void }) {
   const [busy, setBusy] = useState(false), [why, setWhy] = useState<keyof typeof w.why | null>(null), [ended, setEnded] = useState(false);
   useNow(5_000);
   const over = ended || (ask.until !== undefined && Date.now() > ask.until), minutes = ask.until === undefined ? 0 : Math.min(10, Math.max(1, Math.ceil((ask.until - Date.now()) / 60_000)));
@@ -55,8 +59,13 @@ function One({ ask, others, on, done }: { ask: Ask; others: number; on: boolean;
     const { activeElement: active } = document, inDialog = active instanceof HTMLElement && active.closest("[role=dialog], [role=alertdialog]") !== null;
     // never out of a field, where a key that is on its way already would come to an answer
     if (active !== null && active !== document.body && (!inDialog || active.matches(FIELD))) return;
-    box.current?.focus({ preventScroll: true });
-    return () => { if (inDialog && active.isConnected) active.focus({ preventScroll: true }); };
+    const card = box.current!;
+    card.focus({ preventScroll: true });
+    return () => {
+      const { activeElement: now } = document;
+      // whoever has gone on elsewhere meanwhile stays there
+      if (inDialog && active.isConnected && (now === null || now === document.body || card.contains(now))) active.focus({ preventScroll: true });
+    };
   }, []);
   useEffect(() => { if (over) setWhy(null); }, [over]);
 
@@ -64,10 +73,12 @@ function One({ ask, others, on, done }: { ask: Ask; others: number; on: boolean;
     if (under.current) return;
     under.current = true;
     setBusy(true);
+    holds(true);
     setWhy(null);
     const what = await ask.answer(yes).catch(() => "failed" as const);
     under.current = false;
     setBusy(false);
+    holds(false);
     if (what === "expired") return setEnded(true);
     if (what !== "done" && what !== "changed") return setWhy(what);
     done();

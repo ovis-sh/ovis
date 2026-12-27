@@ -1,5 +1,6 @@
 import { indexedAccountService } from "../../packages/account/service.ts";
 import { AccountServiceError, type DirectoryPc, listingChanged } from "../../packages/account/service-wire.ts";
+import { type AccountSession, indexedAccountStore } from "../../packages/account/store.ts";
 import { ACCOUNT_OS_NAMES, accountLabel } from "../../packages/protocol/account-asker.ts";
 import type { Answered, Joining } from "../client/way.ts";
 import { addableUntil, pcNoticeClosed, unconfirmedPcNoticeKey } from "./lib/account/newPcNotice.ts";
@@ -24,16 +25,21 @@ function whyNot(error: unknown): Answered {
   }
 }
 
+/** Who is signed in to the account on this device, as `Joining.as` names them. */
+export async function signedInAs(): Promise<string | null> { const session = await indexedAccountStore.get("session"); return session ? asOf(session) : null; }
+const asOf = ({ account, sign_in_id }: AccountSession): string => `${account} ${sign_in_id}`;
+
 /** The PCs that wait to be added to the account somebody is signed in to here: not those whose time ran out, nor those that were put away on this device, also in the earlier screens. */
 export async function joins(all = indexedAccountService): Promise<readonly Joining[]> {
   const session = await all.session();
   if (!session) return [];
   // what is answered later is answered for this sign-in, and not for one that came after it
-  const service = all.forSignIn(session), key = `${session.account} ${session.sign_in_id}`;
-  if (!own.has(key)) own.set(key, await service.ownSignIn(patience()));
-  const waiting = own.get(key) ? await service.listUnconfirmedPcs(patience()) : [];
-  /** Whether the service lists it still as it was shown: a yes names no listing, and another one may have taken its place. */
-  const stands = async (pc: DirectoryPc): Promise<boolean> => (await service.listUnconfirmedPcs(patience())).some((now) => now.server_id === pc.server_id && now.listing_id === pc.listing_id);
+  const service = all.forSignIn(session), as = asOf(session);
+  if (!own.has(as)) own.set(as, await service.ownSignIn(patience()));
+  const waiting = own.get(as) ? await service.listUnconfirmedPcs(patience()) : [];
+  const idOf = (pc: DirectoryPc): string => unconfirmedPcNoticeKey(session.account, pc);
+  /** Whether the service lists it still as it was shown: a yes names no listing, nor does a no to a service from before listings had an id, and another one may have taken its place. */
+  const stands = async (pc: DirectoryPc): Promise<boolean> => (await service.listUnconfirmedPcs(patience())).some((now) => idOf(now) === idOf(pc));
   const add = async (pc: DirectoryPc): Promise<Answered> => {
     if (Date.now() > addableUntil(pc)) return "expired";
     try {
@@ -47,10 +53,14 @@ export async function joins(all = indexedAccountService): Promise<readonly Joini
     }
   };
   const refuse = async (pc: DirectoryPc): Promise<Answered> => {
-    try { await service.deletePc(pc.server_id, pc.listing_id ?? undefined); return "done"; } catch (error) { return whyNot(error); }
+    try {
+      if (!pc.listing_id && !await stands(pc)) return "changed";
+      await service.deletePc(pc.server_id, pc.listing_id ?? undefined);
+      return "done";
+    } catch (error) { return whyNot(error); }
   };
   return waiting.filter((pc) => Date.now() <= addableUntil(pc)).flatMap((pc) => {
-    const id = unconfirmedPcNoticeKey(session.account, pc), { os = null, country = null, city = null } = pc.asking ?? {};
-    return pcNoticeClosed(id) ? [] : [{ id, name: accountLabel(pc.label), os: os && ACCOUNT_OS_NAMES[os], country, city, at: Date.parse(pc.added_at), until: addableUntil(pc), add: () => add(pc), refuse: () => refuse(pc) }];
+    const id = idOf(pc), { os = null, country = null, city = null } = pc.asking ?? {};
+    return pcNoticeClosed(id) ? [] : [{ id, as, name: accountLabel(pc.label), os: os && ACCOUNT_OS_NAMES[os], country, city, at: Date.parse(pc.added_at), until: addableUntil(pc), add: () => add(pc), refuse: () => refuse(pc) }];
   });
 }

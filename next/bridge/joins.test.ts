@@ -41,6 +41,13 @@ it("adds nothing where another request took the place of the one that was shown,
   expect(did).toEqual([]);
 });
 
+it("neither adds nor removes another request of the same PC where the service gives none an id", async () => {
+  const { service, did, pcs } = account([listed({ listing_id: undefined as never })]), [one] = await joins(service);
+  pcs[0] = listed({ listing_id: undefined as never, added_at: new Date().toISOString() });
+  expect([await one!.add(), await one!.refuse()]).toEqual(["changed", "changed"]);
+  expect(did).toEqual([]);
+});
+
 it("takes it as replaced, and not as an old sign-in, where that happened while it was proven", async () => {
   const pcs = [listed()], { service } = account(pcs, { admit: () => { all.pcs[0] = listed({ listing_id: SECOND }); refuses(403, "session_not_fresh")(); } }), all = { pcs };
   const [one] = await joins({ session: () => service.session(), forSignIn: (of: Parameters<AccountService["forSignIn"]>[0]) => Object.assign(Object.create(service.forSignIn(of)) as object, { listUnconfirmedPcs: async () => [...all.pcs] }) } as unknown as AccountService);

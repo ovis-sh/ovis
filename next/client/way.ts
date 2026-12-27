@@ -15,7 +15,7 @@ export type Answered = "done" | "changed" | "expired" | "old_sign_in" | "other_s
  * A PC that waits to be added to the account, which was signed in with a code that anybody may have typed. `id` is the name under which this device keeps that it was put away.
  * `name` is only what it calls itself; the rest is what the account's service saw of it, where that is known. `until` then it can be added. An answer is for this one request alone.
  */
-export interface Joining { readonly id: string; readonly name: string; readonly os: string | null; readonly country: string | null; readonly city: string | null; readonly at: number; readonly until: number; readonly add: () => Promise<Answered>; readonly refuse: () => Promise<Answered> }
+export interface Joining { readonly id: string; /** Whose account it waits for: the sign-in as `Way.signedInAs` names it. */ readonly as: string; readonly name: string; readonly os: string | null; readonly country: string | null; readonly city: string | null; readonly at: number; readonly until: number; readonly add: () => Promise<Answered>; readonly refuse: () => Promise<Answered> }
 
 /**
  * The way from this client to its PCs, and the only one: whatever asks a PC for something goes through here. On a page
@@ -56,6 +56,8 @@ export interface Way {
   choosePc?: () => void;
   /** The PCs that wait to be added to the account somebody is signed in to here. Without it nobody asks. */
   joins?: () => Promise<readonly Joining[]>;
+  /** Who is signed in on this device, or null. */
+  signedInAs?: () => Promise<string | null>;
   /** The sign-in to an account that is over here though nobody signed out, or because the account `removed` this device: by the name under which this device keeps that its notice was put away. */
   ended?: () => Promise<{ readonly id: string; readonly removed: boolean } | null>;
   /** Shows a file in a tab of its own. Without it that is not offered. */
@@ -98,7 +100,7 @@ const browsers: Way = {
 };
 
 const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
-export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, choosePc, download, shows, openAlone, today, troubled, joins, ended } = way;
+export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, choosePc, download, shows, openAlone, today, troubled, joins, signedInAs, ended } = way;
 /** A visit to the earlier settings. Where these screens come first, closing them leads back to the one that is open now. */
 export const settingsAt = (page = "menu", section?: string): string => {
   const at = { settings: page, ...section && { section } };

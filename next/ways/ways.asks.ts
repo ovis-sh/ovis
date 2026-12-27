@@ -10,9 +10,9 @@ const read = async (): Promise<void> => { await Bun.sleep(1_200); };
 const did = (page: Page): Promise<string[]> => page.evaluate("window.did");
 /** The account's PCs that wait, as `window.waiting` names them: what is answered is in `window.did`, and comes to what `window.says` has. */
 const account = async (page: Page, ...names: string[]): Promise<void> => { await page.addInitScript(`{
-  Object.assign(window, { did: [], says: "done", minutes: 9, waiting: JSON.parse(sessionStorage.getItem("waiting") ?? ${JSON.stringify(JSON.stringify(names))}) });
+  Object.assign(window, { did: [], as: "a 1", says: "done", minutes: 9, waiting: JSON.parse(sessionStorage.getItem("waiting") ?? ${JSON.stringify(JSON.stringify(names))}) });
   const answer = (name, what) => async () => { window.did.push(what + " " + name); await window.holds; if (window.says === "done") window.waiting = window.waiting.filter((one) => one !== name); return window.says; };
-  globalThis.ovisWay = (near) => ({ ...near, joins: async () => window.waiting.filter((name) => localStorage.getItem("ovis:unconfirmed-pc:" + name) === null).map((name) => ({ id: "ovis:unconfirmed-pc:" + name, name, os: "Linux", country: "KR", city: "Seoul", at: Date.now() - 60000, until: Date.now() + window.minutes * 60000, add: answer(name, "add"), refuse: answer(name, "refuse") })) });
+  globalThis.ovisWay = (near) => ({ ...near, signedInAs: async () => window.as, joins: async () => { if (window.slow) await new Promise(() => {}); return window.waiting.filter((name) => localStorage.getItem("ovis:unconfirmed-pc:" + name) === null).map((name) => ({ id: "ovis:unconfirmed-pc:" + name, as: window.as, name, os: "Linux", country: "KR", city: "Seoul", at: Date.now() - 60000, until: Date.now() + window.minutes * 60000, add: answer(name, "add"), refuse: answer(name, "refuse") })); } });
 }`); };
 
 export const ASK_WAYS: Ways = {
@@ -144,6 +144,11 @@ export const ASK_WAYS: Ways = {
     pc.dev.returning = { id: "nDEF456CNTRL", hostname: "old-ipad", login: null, asked_at: new Date().toISOString() };
     await page.reload();
     await see(card(page).getByText("old-ipad"));
+    pc.dev.returning = { ...pc.dev.returning, hostname: "again", asked_at: new Date(Date.now() + 1).toISOString() };
+    await read();
+    await button(page, "Allow").click();
+    // the same device, which has asked once more since
+    await see(card(page).getByText("again"));
     pc.dev.returning = { id: "nGHI789CNTRL", hostname: "somebody", login: null, asked_at: new Date().toISOString() };
     await read();
     await button(page, "Allow").click();
@@ -152,6 +157,53 @@ export const ASK_WAYS: Ways = {
     await button(page, "No").click();
     await until(() => pc.dev.returningAnswers.length === 2);
     deepEqual(pc.dev.returningAnswers, ["allow nABC123CNTRL", "decline nGHI789CNTRL"]);
+  } },
+
+  "a card that is being answered stays until that is over, also as a device comes that asks": { ...DESKTOP, async walk({ page, pc, open }) {
+    await account(page, "attic");
+    await open("/next");
+    await see(card(page));
+    await page.evaluate("window.holds = new Promise((done) => { window.go = done; }); 0");
+    await read();
+    await button(page, "Add").click();
+    pc.dev.returning = { id: "nABC123CNTRL", hostname: "old-pixel", login: null, asked_at: new Date().toISOString() };
+    const asked = page.waitForResponse(/tailnet-nodes$/, { timeout: 20_000 });
+    await asked;
+    await Bun.sleep(300);
+    ok(await button(page, "One moment…").isDisabled());
+    await page.evaluate("window.go()");
+    await see(card(page).getByText("old-pixel"));
+    deepEqual(await did(page), ["add attic"]);
+  } },
+
+  "what waits for one account goes as another signs in, and the keyboard stays where somebody went on": { ...DESKTOP, async walk({ page, open }) {
+    await account(page, "attic");
+    await open("/next/settings/devices");
+    await see(card(page));
+    const search = page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("searchbox").first();
+    await search.focus();
+    await page.evaluate("window.as = 'b 2'; window.slow = true; dispatchEvent(new Event('ovis:account-session'))");
+    await gone(card(page));
+    ok(await search.evaluate((field) => field === document.activeElement));
+  } },
+
+  "a page that was opened out of sight asks once somebody looks at it": { ...DESKTOP, async walk({ page, open }) {
+    await account(page, "attic");
+    const hidden = "Object.defineProperty(document, 'hidden', { value: true, configurable: true })";
+    await page.addInitScript(hidden);
+    await open("/next");
+    await Bun.sleep(2_600);
+    equal(await card(page).count(), 0);
+    await page.evaluate("Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange'))");
+    await see(card(page));
+  } },
+
+  "nobody is asked before a PC has said that this device may do more than watch": { ...DESKTOP, async walk({ page, pc, open }) {
+    await account(page, "attic");
+    Object.assign(pc, { watch: true, silent: true });
+    await open("/next");
+    await Bun.sleep(3_000);
+    equal(await card(page).count(), 0);
   } },
 
   "a device that may only watch, and a page that is not the PC's own window, are asked nothing": { ...DESKTOP, async walk({ page, pc, open }) {
