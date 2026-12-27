@@ -27,16 +27,32 @@ export async function overSocket(open: () => WebSocket, isThere: () => Promise<u
   return answer;
 }
 
-/** Those that stand in the place of a WebSocket in this window, each by what ends it, and how the other windows are told to end theirs. */
-const standing = new Set<() => void>(), windows = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("ovis-next-room");
-const giveRoom = (): void => { for (const end of [...standing]) end(); };
-windows?.addEventListener("message", giveRoom);
-/** So long an answer may take before it counts as one that finds no connection free. */
-const ROOM_MS = 300;
-/** Asks something that somebody waits for, as a message that goes out: where those of all windows have taken the browser's six connections, they make room, and each tries its WebSocket anew. */
+/** What the windows of this browser say to each other of the requests that stand in the place of a WebSocket: who has one, that one has, and that it is to end. */
+type Said = { asks: true } | { stands: string; since: number } | { ends: string };
+const standing = new Map<string, { since: number; end: () => void }>(), windows = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("ovis-next-room");
+windows?.addEventListener("message", ({ data }: MessageEvent<Said>) => {
+  if ("ends" in data) standing.get(data.ends)?.end();
+  if ("asks" in data) for (const [stands, { since }] of standing) windows.postMessage({ stands, since } satisfies Said);
+});
+/** So many connections has a browser for one address without https. So long an answer may take before somebody looks whether they are all gone, so long the other windows have to say so, and so often it is looked for one request. */
+const CONNECTIONS = 6, ROOM_MS = 300, HEAR_MS = 50, LOOKS = 10;
+/** Where such requests have all of the connections, the one that has stood longest ends, and its window tries its WebSocket anew. */
+function makeRoom(): void {
+  const all = [...standing].map(([stands, { since }]) => ({ stands, since })), hear = ({ data }: MessageEvent<Said>): void => { if ("stands" in data) all.push(data); };
+  windows?.addEventListener("message", hear);
+  windows?.postMessage({ asks: true } satisfies Said);
+  setTimeout(() => {
+    windows?.removeEventListener("message", hear);
+    if (all.length < CONNECTIONS) return;
+    const { stands: ends } = all.reduce((one, other) => other.since < one.since ? other : one);
+    if (standing.has(ends)) standing.get(ends)!.end(); else windows?.postMessage({ ends } satisfies Said);
+  }, HEAR_MS);
+}
+/** Asks something that somebody waits for, as a message that goes out, and makes room for it among all windows. */
 export async function withRoom<T>(ask: () => Promise<T>): Promise<T> {
-  const waits = setTimeout(() => { giveRoom(); windows?.postMessage(""); }, ROOM_MS);
-  try { return await ask(); } finally { clearTimeout(waits); }
+  let looks = 0;
+  const waits = setInterval(() => { if (++looks >= LOOKS) clearInterval(waits); makeRoom(); }, ROOM_MS);
+  try { return await ask(); } finally { clearInterval(waits); }
 }
 
 /**
@@ -44,8 +60,8 @@ export async function withRoom<T>(ask: () => Promise<T>): Promise<T> {
  * and with six windows on such requests nothing else goes out of any of them. The PC or the network may only have been away.
  */
 export function inItsPlace(left: AbortSignal): AbortSignal {
-  const over = new AbortController(), end = (): void => { standing.delete(end); over.abort(); };
-  standing.add(end);
+  const over = new AbortController(), name = crypto.randomUUID?.() ?? `${Math.random()}`, end = (): void => { standing.delete(name); over.abort(); };
+  standing.set(name, { since: Date.now(), end });
   if (left.aborted) end();
   left.addEventListener("abort", end);
   // one that was refused at once says nothing of how long the next may stand
