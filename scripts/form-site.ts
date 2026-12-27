@@ -33,6 +33,7 @@ const FORM = (beside: string): string => String.raw`${LOOK}<title>Order</title><
   cv.oncancel = () => say("no cv");
   cv.onclick = () => { if (location.hash === "#hurries") setTimeout(open, 1000, "/terms", "terms"); };
   onmessage = ({ data }) => say("beside " + data);
+  onload = () => { fetch("/loaded", { method: "POST" }); };
 </script>`;
 const TERMS = String.raw`${LOOK}<title>Terms</title><p id="agreed" role="status"></p><script>const yes = confirm("약관에 동의할까요?"); agreed.textContent = yes ? "Agreed" : "Not agreed";</script>`;
 const BESIDE = String.raw`${LOOK}<style>body > * { left: 0; width: 256px; height: 32px; } input { top: 40px; padding: 2px; }</style><select><option>오전<option>오후</select><input type="file">
@@ -45,19 +46,23 @@ export interface FormSite {
   readonly url: string;
   /** all that came of it, the newest last */
   readonly said: readonly string[];
+  /** how often it has come, whole */
+  readonly loads: number;
   stop(): Promise<void>;
 }
 
 export function formSite(): FormSite {
   const said: string[] = [];
+  let loads = 0;
   const site = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     async fetch(request, server): Promise<Response> {
       const { pathname } = new URL(request.url);
       if (pathname === "/said") { said.push(await request.text()); return new Response(); }
+      if (pathname === "/loaded") { loads += 1; return new Response(); }
       if (pathname === "/receipt") return new Response("30,000원", { headers: { "content-type": "application/pdf", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent("영수증 12/27.pdf")}` } });
       return new Response(pathname === "/beside" ? BESIDE : pathname === "/terms" ? TERMS : FORM(`http://localhost:${server.port}/beside`), { headers: { "content-type": "text/html; charset=utf-8" } });
     },
   });
-  return { url: `http://127.0.0.1:${site.port}/`, said, stop: () => site.stop(true) };
+  return { url: `http://127.0.0.1:${site.port}/`, said, get loads() { return loads; }, stop: () => site.stop(true) };
 }

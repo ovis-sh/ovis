@@ -469,10 +469,12 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await button(page, "머무르기").click();
     await asks.waitFor({ state: "detached" });
     await until("it stays", async () => await address.inputValue() === form.url.replace(/^http:\/\/|\/$/g, ""));
+    const before = form.loads;
     await goes(form.url);
     await button(page, "나가기").click();
     await asks.waitFor({ state: "detached" });
-    await until("it is empty again", async () => (await page.getByRole("heading", { name: "Order" }).count()) === 1 && await sharp(page));
+    // Chrome closes an alert by itself that opens before the page is there whole
+    await until("it is empty again", async () => form.loads > before && (await page.getByRole("heading", { name: "Order" }).count()) === 1 && await sharp(page));
     await page.mouse.click(...await on(page, 100, 230));
     for (const n of [1, 2, 3]) {
       await asks.getByText(`Hello ${n}`, { exact: true }).waitFor();
