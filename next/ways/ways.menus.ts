@@ -123,7 +123,7 @@ export const MENU_WAYS: Ways = {
     const box = page.locator(".composer textarea"), checkout = row(page, "workspace", "|checkout");
     await come(page);
     await box.focus();
-    deepEqual(await menuOf(page, checkout), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close group", "Collapse", "#484 Same key, same answer", "#479 A retry waits longer each time"]);
+    deepEqual(await menuOf(page, checkout), ["Rename workspace", "Close group", "Collapse"]);
     // the button that asked for it is let go of over it, and presses nothing there
     await entry(page, "Close group").hover();
     await page.mouse.up({ button: "right" });
@@ -143,9 +143,9 @@ export const MENU_WAYS: Ways = {
     await menuOf(page, checkout);
     await entry(page, "Collapse").click();
     await gone(row(page, "workspace", "|refund"));
-    deepEqual((await menuOf(page, checkout)).at(-3), "Expand");
+    deepEqual((await menuOf(page, checkout)).at(-1), "Expand");
     await entry(page, "Expand").click();
-    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["Move up", "New tab with agent…", "Rename workspace", "Earlier sessions…", "Close workspace", "#482 A page for refunds"]);
+    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["Rename workspace", "Close workspace"]);
     await page.keyboard.press("Escape");
     equal(pc.layouts.length, 0);
     await menuOf(page, checkout);
@@ -162,7 +162,7 @@ export const MENU_WAYS: Ways = {
     withTrees(pc);
     await open("/next/pane/pay");
     const checkout = row(page, "workspace", "|checkout");
-    deepEqual(await menuOf(page, checkout), ["New tab with agent…", "Rename workspace", "Earlier sessions…", "Close group", "New worktree", "Open worktree…", "Collapse"]);
+    deepEqual(await menuOf(page, checkout), ["Rename workspace", "Close group", "New worktree", "Open worktree…", "Collapse"]);
     await entry(page, "New worktree").click();
     await see(page.getByRole("heading", { name: "New worktree · checkout-api" }));
     ok(/^worktree\/[a-z]+-[a-z]+-[0-9a-f]{4}$/.test(await field(page, "Branch").inputValue()));
@@ -218,7 +218,6 @@ export const MENU_WAYS: Ways = {
 
   "new work becomes a worktree of the folder that is typed, and nothing begins but what was meant": { ...PC, async walk({ page, pc, open }) {
     withTrees(pc);
-    const checkout = row(page, "workspace", "|checkout");
     // a folder whose name goes on after that of an open one is typed to its end
     await open("/next/new");
     const at = page.getByRole("textbox", { name: "Directory" });
@@ -246,7 +245,7 @@ export const MENU_WAYS: Ways = {
     await see(page.getByRole("button", { name: "Start all the same" }));
     pc.onChange = null;
     await out(page);
-    await menuOf(page, checkout);
+    await menuOf(page, row(page, "tab", "pay-tab"));
     await entry(page, "New tab with agent…").click();
     await see(page.getByRole("button", { name: "Start", exact: true }));
   } },
@@ -255,7 +254,7 @@ export const MENU_WAYS: Ways = {
     withTrees(pc);
     await open("/next/pane/refund");
     pc.dirty.add("refund");
-    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["Move up", "New tab with agent…", "Rename workspace", "Earlier sessions…", "Close workspace", "Delete worktree checkout…"]);
+    deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["Rename workspace", "Close workspace", "Delete worktree checkout…"]);
     await entry(page, "Delete worktree checkout…").click();
     await see(asks(page).getByText(`The folder at ${FOLDER} is deleted`));
     await asks(page).getByRole("button", { name: "Delete", exact: true }).dblclick();
@@ -266,11 +265,12 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.layouts, [{ do: "delete_worktree", workspace: "refund", folder: FOLDER }, { do: "delete_worktree", workspace: "refund", folder: FOLDER, force: true }]);
   } },
 
-  "earlier sessions of a workspace, and new work on another PC, are one right click away": { ...PC, async walk({ page, open }) {
+  "an earlier conversation of a workspace is gone on with from the menu of a tab, and new work on another PC is one right click away": { ...PC, async walk({ page, open }) {
     await open("/next/pane/pay");
-    await menuOf(page, row(page, "workspace", "|checkout"));
-    await entry(page, "Earlier sessions…").click();
-    await see(page.getByRole("heading", { name: "Earlier sessions · checkout-api" }));
+    await menuOf(page, row(page, "tab", "pay-tab"));
+    await entry(page, "New tab with agent…").click();
+    await see(page.getByRole("heading", { name: "New tab · checkout-api" }));
+    await page.getByRole("button", { name: "Go on with an earlier conversation" }).click();
     await see(page.getByRole("button", { name: /환불 메일 문구/ }));
     await out(page);
     deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["New workspace", "Rename…", "Disconnect", "Hide on this device", "Remove PC…"]);
@@ -1127,14 +1127,14 @@ export const MENU_WAYS: Ways = {
     ok(await line("blog").evaluate((row) => row === document.activeElement));
     await until(() => pc.layouts.length === 3);
     deepEqual(orders(), ["blog tools checkout refund stock", "tools blog checkout refund stock", "tools checkout refund stock blog"]);
-    // the menu has it for a finger, and says why where it was not done
+    // where it was not done it says why, and stands where it was
     told.answers = true;
     pc.put({ ...now(), workspaces: ["tools", "checkout", "refund", "stock", "blog"] });
-    deepEqual((await menuOf(page, line("tools"))).slice(0, 2), ["Pin workspace", "Move down"]);
+    deepEqual((await menuOf(page, line("tools"))).slice(0, 2), ["Pin workspace", "Rename workspace"]);
     await page.keyboard.press("Escape");
     pc.refuses = "herdr is gone";
-    await menuOf(page, line("blog"));
-    await entry(page, "Move up").click();
+    await line("blog").focus();
+    await page.keyboard.press("Alt+ArrowUp");
     await see(page.getByRole("alert").getByText(/herdr is gone/));
     await shows("tools checkout refund stock blog");
     pc.refuses = null;
@@ -1231,6 +1231,25 @@ export const MENU_WAYS: Ways = {
     await until(() => pc.layouts.length === 1);
     deepEqual(pc.layouts, [{ do: "name_tab", tab: "export-tab", name: "Export" }]);
     ok(page.url().includes("/pane/pay"));
+  } },
+
+  "nothing can be marked while the finger that asked for a menu still rests, as the menu lies under it": { async walk({ page, open }) {
+    await open("/next/");
+    const marks = (): Promise<string> => page.evaluate("getComputedStyle(document.body).webkitUserSelect"), sheet = page.getByRole("dialog", { name: "checkout-api" });
+    await come(page);
+    const usual = await marks(), rests = rest(page, row(page, "workspace", "|checkout"), 1500);
+    await see(sheet);
+    equal(await marks(), "none");
+    await rests;
+    equal(await marks(), usual);
+    // a row that is taken away meanwhile hears the end of the finger alone
+    await page.keyboard.press("Escape");
+    await gone(sheet);
+    const again = rest(page, row(page, "workspace", "|checkout"), 1500);
+    await see(sheet);
+    await row(page, "workspace", "|checkout").evaluate((gone) => gone.remove());
+    await again;
+    equal(await marks(), usual);
   } },
 
   "a pointer that rests on the mark of the pull requests sees each of them, and a press on it lists them": { ...PC, async walk({ page, open }) {
@@ -1373,6 +1392,16 @@ export const MENU_WAYS: Ways = {
     await see(page.getByRole("link", { name: "#482 A page for refunds Checks fail", exact: true }));
   } },
 
+  "terminals that are in no workspace have no button for a menu that would have nothing": { ...PC, async walk({ page, pc, open }) {
+    for (const id of ["blog", "tools"]) pc.put({ kind: "workspace", id, name: id, panes: [`${id}-p`], tabs: [`${id}-tab`], folder: "/home/me", ...id === "tools" && { loose: true as const } }, { ...pc.entities.get("pane:export") as Pane, id: `${id}-p`, title: id, agent: null }, { kind: "tab", id: `${id}-tab`, name: null, shape: { pane: `${id}-p` }, alone: null });
+    pc.put({ ...pc.entities.get("pc") as Pc, workspaces: [...(pc.entities.get("pc") as Pc).workspaces, "blog", "tools"] });
+    await open("/next/pane/pay");
+    await come(page);
+    await see(row(page, "workspace", "|tools"));
+    await until(async () => await page.locator(`button[data-asks][data-menu="workspace:|blog"]`).count() === 1);
+    equal(await page.locator(`button[data-asks][data-menu="workspace:|tools"]`).count(), 0);
+  } },
+
   "a finger on the mark of a pull request opens it: how it stands, what failed first with the end of its log, and its worktree": { async walk({ page, pc, open }) {
     pc.pulls.set("pr 482", { title: "A page for <b>refunds</b>", author: "mina", state: "open", draft: false, head_ref: "feat/refund-page", base_ref: "main", checks: [{ name: "unit", workflow: "CI", state: "fail", url: "https://github.com/me/shop/actions/runs/1/job/7", job_id: "7" }, { name: "lint", workflow: "CI", state: "pass", url: null, job_id: null }] });
     pc.pulls.set("pr/log 7", { job_id: "7", text: "expected 3\n<img src=x onerror=alert(1)>\n1 fail", truncated: true });
@@ -1395,6 +1424,12 @@ export const MENU_WAYS: Ways = {
     await tap(row(page, "workspace", "|refund").locator("small"));
     await tap(one.getByRole("link", { name: "Open worktree" }));
     await stands(page, "/next/pane/refund");
+    await gone(one);
+    // there it is in the menu of the screen
+    await tap(page.locator("main > header").getByRole("button", { name: "More", exact: true }));
+    await tap(page.getByRole("dialog", { name: "More" }).getByRole("button", { name: /^#482 A page for refunds/ }));
+    await see(one);
+    await page.goBack();
     await gone(one);
     // among several each is one step in, and back leads out of it first
     await tap(page.getByRole("link", { name: /^Back/ }));
