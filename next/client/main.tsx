@@ -408,7 +408,7 @@ async function start(): Promise<void> {
   // the worker of an earlier Ovis says so of an alert too, until this page has brought its own
   if (SERVED) { window.addEventListener("ovis-select-pane", select); navigator.serviceWorker?.addEventListener("message", (event) => { const data = event.data as { type?: unknown; open?: unknown } | null; if (data?.type === "select-pane" && data.open === undefined) select(event); }); }
   const draftsReady = Drafts.open();
-  const isBare = location.pathname === "/" && !location.search;
+  const isBare = location.pathname === "/" && !location.search, toTapped = SERVED ? tapped() : Promise.resolve(undefined);
   const [before, outbox, drafts, read, , , alert] = await Promise.all([
     soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()),
     Outbox.open(async (sent) => {
@@ -421,10 +421,10 @@ async function start(): Promise<void> {
     ReadMarks.open(),
     learned,
     Promise.race([themed, wait(500)]),
-    SERVED ? Promise.race([tapped(), wait(1_000).then(() => undefined)]) : undefined,
+    Promise.race([toTapped.then((open) => ({ open })), wait(1_000).then(() => undefined)]),
   ]);
   // whoever was led somewhere meanwhile stays there
-  if (isBare && location.pathname === "/") toAlert(alert);
+  if (isBare && location.pathname === "/") if (alert) toAlert(alert.open); else void toTapped.then(toAlert);
   // the first thing that the PC is asked for is known to whom it lets in
   if (key) await useDoor.get().then(({ enter }) => enter(key)).catch((error: unknown) => { console.warn(error); });
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);

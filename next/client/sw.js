@@ -221,12 +221,12 @@ const tapped = async ({ since }) => since !== undefined && fetch("/v1/alerts/ope
 let taps = 0;
 async function open(alert) {
   const tap = ++taps;
-  const there = alert.pane ? `${behind(alert)}/pane/${encodeURIComponent(alert.pane)}${alert.page ? "/web/-" : ""}${alert.ws ? `?ws=${encodeURIComponent(alert.ws)}` : ""}` : PAGE, all = await windows();
+  const there = alert.pane ? `${behind(alert)}/pane/${encodeURIComponent(alert.pane)}${alert.page ? "/web/-" : ""}${alert.ws ? `?ws=${encodeURIComponent(alert.ws)}` : ""}` : PAGE;
+  // an iPhone starts an app that was ended at its first page, whatever address it is given: that page looks here where to go. In one with what else is waited for, as a browser opens a window only for so long after the tap
+  const [all] = await Promise.all([windows(), alert.pane && cache.then((all) => all.put(TAPPED, Response.json({ open: there, at: Date.now() }))).catch(() => {})]);
   // a window from before an update may still show the earlier page, which knows a pane by these names, or these screens at /next
   const said = (to) => ({ open: new URL(to.url).pathname.startsWith("/next") ? `/next${there}` : there, ...alert.pane && { type: "select-pane", pane_id: alert.pane, machine_id: alert.pc ?? "local", workspace_id: alert.ws ?? null, view: "chat" } });
   const window = all.find(({ focused }) => focused) ?? all[0];
-  // an iPhone starts an app that was ended at its first page, whatever address it is given: that page looks here where to go
-  if (alert.pane) await (await cache).put(TAPPED, Response.json({ open: there, at: Date.now() })).catch(() => {});
   if (!window) {
     const begun = await self.clients.openWindow(there);
     // and one that stands at another place by now has looked already

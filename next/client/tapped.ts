@@ -7,8 +7,8 @@ const STARTS_MS = 30_000;
 export async function tapped(): Promise<string | undefined> {
   try {
     const all = await caches.open("ovis-next"), said = await all.match(TAPPED);
-    if (!said) return undefined;
-    await all.delete(TAPPED);
+    // of two windows that start at once only the one that takes it goes there
+    if (!said || !await all.delete(TAPPED)) return undefined;
     const { open, at } = await said.json() as { open: string; at: number };
     return Math.abs(Date.now() - at) < STARTS_MS ? open : undefined;
   } catch { return undefined; }
