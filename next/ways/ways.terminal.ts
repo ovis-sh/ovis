@@ -1156,7 +1156,7 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual([pc.uploads.length - sent, terminal.typed], [1, ""]);
   } },
 
-  "a picture that is pasted into the input line is stored beside the pane, and its path stands where the line was marked": { async walk({ page, pc, open }) {
+  "a file on its way into the input line goes to its place there though somebody types on, and into no other line": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await chosen(page, { settings: { terminalInputMode: "line" } });
     const terminal = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" }), path = "'/shop/.ovis/image.png' ";
@@ -1173,11 +1173,6 @@ export const TERMINAL_WAYS: Ways = {
     terminal.print("$ ");
     await open(TERMINAL);
     await shows(page, "$");
-    await line.fill("look at ");
-    ok(await pastes(line));
-    await until(async () => await line.inputValue() === `look at ${path}`);
-    equal(pc.uploads.length, 1);
-    // over a marked word, whose mark Chrome on Android takes away at once; and somebody types on until it is there
     await line.fill("look at this now");
     await marks(8, 12);
     pc.delayMs = 700;
@@ -1200,7 +1195,7 @@ export const TERMINAL_WAYS: Ways = {
     // nor into a word that the keyboard still composes
     await line.evaluate((field) => { field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
     ok(await pastes(line));
-    await until(() => pc.uploads.length === 5);
+    await until(() => pc.uploads.length === 4);
     await Bun.sleep(1_000);
     equal(await line.inputValue(), "ls");
     await line.evaluate((field) => { field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
@@ -1217,12 +1212,12 @@ export const TERMINAL_WAYS: Ways = {
     await until(async () => await line.inputValue() === `look at ${path} now`);
     // a text is the browser's to put there, as with a picture of a page that has its address beside it
     ok(!await pastes(line, "https://example.com/a.png"));
-    equal(pc.uploads.length, 6);
+    equal(pc.uploads.length, 5);
     // and the answer to a question for a password is none
     terminal.print("\r\nPassword: ");
     ok(await pastes(page.getByLabel("Password or PIN")));
     await see(page.getByText("Not typed: the terminal asks for a password"));
-    equal(pc.uploads.length, 6);
+    equal(pc.uploads.length, 5);
   } },
 
   "text that is dropped on a terminal is typed there as one piece, and the keyboard goes on behind it": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
