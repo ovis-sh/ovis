@@ -12,6 +12,8 @@ import { push, talk } from "./shop.ts";
 /** `device`: what the page takes itself to be on, over a phone; `on`: the one browser that has it; `both`: something in it differs where the PC opens today's screens and not these `first`; `noise`: faults that are not Ovis's. */
 export type Ways = Record<string, { size?: { width: number; height: number }; on?: "chromium" | "webkit"; device?: Device; noise?: RegExp; /** It is about noon where the page is: a time some minutes from now is of the same day. */ noon?: true } & ({ both?: never; walk(way: Way): Promise<void> } | { both: true; walk(way: Way & { first: boolean }): Promise<void> })>;
 export interface Device { userAgent?: string; platform: string; touch: number }
+/** Chrome on a phone with Android. */
+export const ANDROID: Device = { userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36", platform: "Linux armv81", touch: 5 };
 /** The last words of a chat, looked at after every frame: before it is drawn they may still be put back. */
 async function still({ page, pc, open }: Way): Promise<void> {
   pc.gone("question:q1");
@@ -1976,7 +1978,7 @@ export const WAYS: Ways = {
     equal(pc.typed[1], "pay gets 다시");
   } },
 
-  "on Android one Enter sends the message with the Korean syllable that is still open in it, and leaves none in the box": { on: "chromium", async walk({ page, pc, open }) {
+  "on Android one Enter sends the message with the Korean syllable that is still open in it, and leaves none in the box": { on: "chromium", device: ANDROID, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await page.addInitScript(() => { localStorage.setItem("ovis:enter-sends", "true"); });
     await open();
@@ -1996,7 +1998,7 @@ export const WAYS: Ways = {
     equal(pc.typed[1], "pay answers q3: 다시");
   } },
 
-  "on Android one Enter opens what the list finds, and makes a folder, with a Korean syllable still open": { on: "chromium", async walk({ page, pc, open }) {
+  "on Android one Enter opens what the list finds, and makes a folder, with a Korean syllable still open": { on: "chromium", device: ANDROID, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/new");
     await tap(page.getByRole("button", { name: "Browse", exact: true }));
