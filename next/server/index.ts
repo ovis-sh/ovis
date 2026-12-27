@@ -144,7 +144,7 @@ const held = (pages: Pages): Pc["pages"] => { const left = pages.left(); return 
 const isForeign = (request: Request): boolean => !["same-origin", "none", null].includes(request.headers.get("sec-fetch-site"));
 
 /** Why git makes or deletes no worktree, by its own words in English, for what a person is told in theirs. */
-const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
+const BY_GIT = [["no_folder", /^no_folder$/], ["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is not a valid branch name/], ["dirty", /contains modified or untracked files|^dirty_worktree/]] as const;
 /** Of the document that an HTML file is drawn in. */
 const HOSTS = { "content-type": "text/html; charset=utf-8", "content-security-policy": PAGE_POLICY, [NO_CONNECTION[0]]: NO_CONNECTION[1], "cache-control": "no-cache", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin" };
 /** What is read or written on this PC's own disk. */
@@ -270,16 +270,27 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return finds ? Response.json(finds satisfies Finds) : finds === null ? failure(409, "gone", "The pane is in another conversation, or in none that is written down") : failure(404, "not_found", `There is no chat of ${pane}`);
   }
 
+  /** Where that workspace works, as the list has it. */
+  const worksIn = (id: string): string | undefined => {
+    const { entities } = list.all(), own = entities.find((one) => one.kind === "workspace" && one.id === id) as Workspace | undefined;
+    return own?.checkout || own?.folder || entities.flatMap((one) => one.kind === "pane" && one.id === own?.panes[0] ? [one.folder] : [])[0] || undefined;
+  };
+  async function fromBase(wanted: Extract<Change, { do: "new_worktree" | "new_tab" }>, named: string, access: AbortSignal | undefined): Promise<string | null> {
+    const still = (): void => { if (access?.aborted) throw revoked(); };
+    // one that was opened a moment ago is not in the list yet
+    if (!worksIn(wanted.workspace)) { await list.news(); still(); }
+    const folder = worksIn(wanted.workspace);
+    if (wanted.do === "new_worktree") { const base = await baseOf(folder, wanted.branch, named); still(); return runtime.change({ ...wanted, base }, access); }
+    await standsAt(folder, named);
+    still();
+    const { base: _, ...tab } = wanted;
+    return inOrder.change(tab, access);
+  }
+
   let changing: Promise<unknown> = Promise.resolve();
   /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts, nor for git. */
   const inOrder: Runtime = { ...runtime, change(wanted, access) {
-    if ((wanted.do === "new_worktree" || wanted.do === "new_tab") && wanted.base) {
-      const { entities } = list.all(), own = entities.find((one) => one.kind === "workspace" && one.id === wanted.workspace) as Workspace | undefined;
-      const folder = own?.checkout ?? own?.folder ?? entities.flatMap((one) => one.kind === "pane" && one.id === own?.panes[0] ? [one.folder] : [])[0], still = (): void => { if (access?.aborted) throw revoked(); };
-      if (wanted.do === "new_worktree") return baseOf(folder, wanted.branch, wanted.base).then((base) => { still(); return runtime.change({ ...wanted, ...base && { base } }, access); });
-      const { base, ...tab } = wanted;
-      return (folder ? standsAt(folder, base!) : Promise.resolve()).then(() => { still(); return inOrder.change(tab, access); });
-    }
+    if ((wanted.do === "new_worktree" || wanted.do === "new_tab") && wanted.base) return fromBase(wanted, wanted.base, access);
     if (wanted.do === "new_worktree" || wanted.do === "delete_worktree") return runtime.change(wanted, access);
     const done = changing.then(async () => { if (access?.aborted) throw revoked(); await mayClose(wanted, runtime, list, chats, turns); return runtime.change(wanted, access); });
     changing = done.catch(() => {});
