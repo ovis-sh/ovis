@@ -749,6 +749,32 @@ export const TERMINAL_WAYS: Ways = {
     equal(terminal.typed, "once!x");
   } },
 
+  "that input is held is said on as the line is lost again, without a moment in which nothing is": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), drop = page.locator("[data-notice]").getByRole("button", { name: "Drop" });
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await tap(canvas(page));
+    pc.off = true;
+    pc.cut();
+    await page.keyboard.type("ls");
+    await page.keyboard.press("Enter");
+    pc.off = false;
+    await see(drop);
+    const all = page.evaluate(() => new Promise<string[]>((over) => {
+      const said: string[] = [], look = (): void => {
+        const now = document.querySelector("[data-notice]")?.textContent ?? "", next = now === "" ? "nothing" : now.startsWith("Input held") ? "held" : "lost";
+        if (said.at(-1) !== next) said.push(next);
+        if (next === "lost") over(said); else requestAnimationFrame(look);
+      };
+      look();
+    }));
+    pc.off = true;
+    pc.cut();
+    deepEqual(await all, ["held", "lost"]);
+  } },
+
   ...Object.fromEntries([false, true].map((goesOn) => [`that keys are not confirmed yet is said until the lost connection is, without a moment in which nothing is${goesOn ? ", also to who goes on typing" : ""}`, { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const terminal = pc.terminal("pay"), place = page.locator("[data-notice]");

@@ -84,7 +84,7 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, behind: cov
   const [box, setBox] = useState<TerminalBox | null>(null), [finding, find] = useState(0), [round, anew] = useState(0);
   // herdr 1 finds it for all who look, and does nothing for who may only look
   const [shown, line] = useBox(box), { broken, ready } = shown, { types } = line, finds = keeps || types;
-  const input = line.unsure !== null ? t.checkInput : line.held !== null ? t.inputHeld : line.confirming && line.state !== "lost" ? t.confirmInput : "";
+  const input = line.unsure !== null ? t.checkInput : line.held !== null ? t.inputHeld : line.confirming ? t.confirmInput : "";
   const opening = line.state === "opening" || line.state === "live" && (!ready || !line.caught);
   const status = broken ? t.notDrawn : input || (line.state === "lost" ? t.comesBack
     : line.state === "opening" || line.state === "live" ? "" : t[line.state]);
@@ -211,7 +211,10 @@ const SAY_MS = 1_500, DIM_MS = 4_000;
 
 /** What stands between a person and the terminal, over its first lines, one under another: nothing here moves it. `notes` and what is wrong with the line stand `at` another place where there is one. */
 function Notices({ at, notes, children, ...given }: Parameters<typeof said>[0] & { at: HTMLElement | null | undefined; notes: ReactNode; children: ReactNode }) {
-  const [, tick] = useState(0), { line: { state, since }, shown: { ready, grid } } = given;
+  const [, tick] = useState(0), { line: { state, since, held, unsure, confirming }, shown: { ready, grid } } = given;
+  /** Something was said of what was typed as long as there was a line. */
+  const stood = useRef(false);
+  if (state === "live" && ready) stood.current = held !== null || unsure !== null || confirming;
   const away = state === "opening" || state === "lost", waits = away || (state === "live" && !ready);
   useEffect(() => {
     if (!waits) return;
@@ -220,23 +223,23 @@ function Notices({ at, notes, children, ...given }: Parameters<typeof said>[0] &
   }, [waits]);
   return <>
     {waits && grid && Date.now() - since > DIM_MS && <div className="pointer-events-none absolute inset-0 bg-bg opacity-50" />}
-    <div className="pointer-events-none absolute inset-x-2 top-2 z-10 mx-auto flex max-w-140 flex-col gap-1.5 group-data-finding/canvas:top-14">{at === undefined && <>{said(given)}{notes}</>}{children}</div>
-    {at && createPortal(<>{said(given, true)}{notes}</>, at)}
+    <div className="pointer-events-none absolute inset-x-2 top-2 z-10 mx-auto flex max-w-140 flex-col gap-1.5 group-data-finding/canvas:top-14">{at === undefined && <>{said(given, stood.current)}{notes}</>}{children}</div>
+    {at && createPortal(<>{said(given, stood.current, true)}{notes}</>, at)}
   </>;
 }
 
 /** `short`: for a head, in the height of its buttons: what is wrong, what was typed under that, and what to do. */
-function said({ box, line: { state, since, held, secret, unsure, caught, confirming }, shown: { ready, broken, question }, again, trouble: { why, at } }: { box: TerminalBox; line: Line; shown: Shown; again: () => void; trouble: ReturnType<typeof troubleAt> }, short = false): ReactNode {
+function said({ box, line: { state, since, held, secret, unsure, caught, confirming }, shown: { ready, broken, question }, again, trouble: { why, at } }: { box: TerminalBox; line: Line; shown: Shown; again: () => void; trouble: ReturnType<typeof troubleAt> }, stood: boolean, short = false): ReactNode {
   const words = (text: string): ReactNode => <code className="min-w-0 flex-1 basis-40 truncate rounded-sm bg-code-word px-1.5 py-0.5 text-xs">{text}</code>;
   const button = (label: string, act: () => void, strong = false): ReactNode => <button type="button" className={`${SMALL} ${strong ? STRONG : "text-dim"}`} onMouseDown={(event) => event.preventDefault()} onClick={act}>{label}</button>;
   const brief = (text: string, typed: string | null, acts?: ReactNode): ReactNode => <Said><span className="min-w-0 flex-1 text-xs/4"><span className={typed === null ? "line-clamp-2" : "block truncate"}>{text}</span>{typed !== null && <code className="block truncate text-dim">{typed}</code>}</span>{acts}</Said>;
   if (broken) return short ? brief(t.notDrawn, null, button(t.openAgain, again, true)) : <Said><span className="min-w-0 flex-1">{t.notDrawn}</span>{button(t.openAgain, again, true)}</Said>;
   if (state === "opening" || state === "lost" || (state === "live" && !ready)) {
     const gone = Date.now() - since, typed = held ?? unsure;
-    // that keys are not confirmed holds until then, or what has become of them since, as the foot of the PC says it
+    // what stood there of the keys as the line was lost stays until then, or what has become of them since
     if (gone < SAY_MS) {
       const [word, what] = unsure !== null ? [t.checkInput, unsure] : held !== null ? [t.inputHeld, held] : [t.confirmInput, null];
-      return !confirming ? null : short ? brief(word, what) : <Said><span>{word}</span>{what !== null && words(what)}</Said>;
+      return !stood ? null : short ? brief(word, what) : <Said><span>{word}</span>{what !== null && words(what)}</Said>;
     }
     const text = `${at.connection !== "connecting" && why || (ready ? t.comesBack : t.opensTerminal)} · ${t.seconds(Math.floor(gone / 1000))}`;
     if (short) return brief(text, typed, !isOn(at) && <Helps pc={at} look={`${SMALL} text-accent`} />);

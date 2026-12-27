@@ -371,10 +371,9 @@ export class TerminalConnection {
     if (this.#line.state !== "live") return;
     this.#meant = false;
     this.#stood = -1;
-    // that keys are not confirmed holds until the next connection tells of them
     clearTimeout(this.#confirming);
     this.#confirming = undefined;
-    this.#show({ state: "lost", since: Date.now() });
+    this.#show({ state: "lost", since: Date.now(), confirming: false });
   }
   #lost(socket: WebSocket): void {
     if (this.#socket !== socket) return;
@@ -511,7 +510,6 @@ export class TerminalConnection {
     }
     const lost = typed === null ? this.#typing.filter(({ went, bytes }) => went && !isMouse(bytes)) : [];
     if (typed === null) {
-      this.#stopConfirming();
       this.#typed = 0;
       this.#typing = this.#typing.filter(({ went }) => !went);
     } else this.#hasTyped(typed);
