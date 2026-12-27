@@ -119,7 +119,7 @@ function readAgents(): void {
 }
 readAgents();
 // another window has put one there or closed one
-globalThis.addEventListener?.("storage", ({ key }) => { if (key !== KEPT_AGENTS) return; readAgents(); for (const tell of changed) tell(); });
+globalThis.addEventListener?.("storage", (event) => { if ((event as StorageEvent).key !== KEPT_AGENTS) return; readAgents(); for (const tell of changed) tell(); });
 
 export function change(workspace: string, how: (all: readonly Open[]) => readonly Open[]): void {
   const before = now.get(workspace) ?? NONE, after = how(before);
