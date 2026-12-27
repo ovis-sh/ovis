@@ -238,36 +238,45 @@ const KEYBOARD_PX = 120;
 const LEAST_PX = 48;
 /** What a phone tells while it is turned is over sooner: iOS 27 passes other heights for up to 0.11 s. */
 const STANDS_MS = 300;
-/** What a keyboard left of the page, by the width of that, and whether the phone was turned while somebody wrote: iOS goes on with its wrong heights where the page is loaded anew. */
+/** What a keyboard left of the page, by the width of that. A phone has the same one tomorrow. */
 const KEYBOARD = "ovis:next-keyboard";
-function keptKeyboard(): { left: [number, number][]; turned: boolean } {
+/** The app was turned: iOS goes on with its wrong heights where the page is loaded anew, until the app is started again. */
+const WAS_TURNED = "ovis:next-turned";
+/** So much of the page an iPhone's keyboard leaves at the least, held upright and sideways: for whoever has not written on it yet. */
+const LEFT = { upright: .5, sideways: .27 };
+function keptKeyboards(): [number, number][] {
   try {
-    const { left, turned } = JSON.parse(sessionStorage.getItem(KEYBOARD) ?? "{}") as { left?: [number, number][]; turned?: boolean };
-    return { left: (left ?? []).filter((one) => one.every((n) => typeof n === "number")), turned: turned === true };
-  } catch { return { left: [], turned: false }; /* what is there is not from here */ }
+    const all = JSON.parse(recall(KEYBOARD) ?? "[]") as [number, number][];
+    return all.filter(([width, height]) => typeof width === "number" && height >= LEAST_PX);
+  } catch { return []; /* what is there is not from here */ }
 }
+function wasTurned(): boolean { try { return sessionStorage.getItem(WAS_TURNED) !== null; } catch { return false; } }
 /** The part of the window a keyboard leaves free, which a phone's browser does not take off the page by itself. */
 function followKeyboard(): void {
   const view = window.visualViewport;
   if (!view) return;
-  const inApp = (navigator as { standalone?: boolean }).standalone === true;
-  let free = view.height, wide = document.documentElement.clientWidth, { turned, left: before } = keptKeyboard(), stands: ReturnType<typeof setTimeout> | undefined;
-  /** How high the page was at the most, by its width, and what a keyboard left of that once it stood. */
-  const most = new Map<number, number>(), left = new Map(before);
-  const keep = (): void => { try { sessionStorage.setItem(KEYBOARD, JSON.stringify({ left: [...left], turned })); } catch { /* until the page is closed */ } };
+  // an iPad has keys of its own more often, and nobody has seen it tell of a wrong height
+  const inApp = (navigator as { standalone?: boolean }).standalone === true && navigator.userAgent.includes("iPhone");
+  let free = view.height, wide = document.documentElement.clientWidth, turned = inApp && wasTurned(), stands: ReturnType<typeof setTimeout> | undefined;
+  /** How high the page was at the most, by its width, and what a keyboard left of that. */
+  const most = new Map<number, number>(), left = new Map(keptKeyboards());
   const fit = (): void => {
     if (view.scale > 1.01) return;
     const { style, clientWidth, clientHeight } = document.documentElement, told = view.height, isOne = told >= LEAST_PX, writes = document.activeElement?.matches("input, textarea, [contenteditable]") === true;
     if (isOne) most.set(clientWidth, Math.max(clientHeight, most.get(clientWidth) ?? 0));
-    const whole = most.get(clientWidth) ?? clientHeight, isOpen = writes && whole - told > KEYBOARD_PX;
-    if (clientWidth !== wide && writes && !turned) { turned = true; keep(); }
-    // once an iPhone was turned with the keyboard open, the app of its home screen is told a wrong height at each one that opens, until it is started anew: less than nothing, or only the bar over the keys. No other number there says it right
-    const isWrong = !isOne || (inApp && turned && writes && !isOpen && told < whole);
-    const height = !isWrong ? told : (writes ? left.get(clientWidth) : undefined) ?? (isOne ? told : clientWidth === wide ? free : clientHeight);
+    // held sideways it may never have been seen without a keyboard, and is as high as the screen is wide
+    const isSideways = inApp && clientWidth === Math.max(screen.width, screen.height), whole = Math.max(most.get(clientWidth) ?? clientHeight, isSideways ? Math.min(screen.width, screen.height) : 0), isOpen = writes && whole - told > KEYBOARD_PX;
+    if (inApp && clientWidth !== wide && !turned) {
+      turned = true;
+      try { sessionStorage.setItem(WAS_TURNED, "1"); } catch { /* until the page is loaded anew */ }
+    }
+    // once an iPhone was turned, the app of its home screen is told a wrong height at each one that opens, until it is started anew: less than nothing, or only the bar over the keys. No other number there says it right
+    const isWrong = !isOne || (turned && writes && !isOpen && told < whole);
+    const height = !isWrong ? told : (writes ? left.get(clientWidth) ?? (turned ? Math.round(whole * (isSideways ? LEFT.sideways : LEFT.upright)) : undefined) : undefined) ?? (isOne ? told : clientWidth === wide ? free : clientHeight);
     clearTimeout(stands);
     // at once where it is the first one or lower than that, as somebody may turn it right away. On the way of a turn it tells of higher ones: such a one has to stand first
     if (isOpen && !isWrong && told !== left.get(clientWidth)) {
-      const known = (): void => { left.set(clientWidth, told); keep(); };
+      const known = (): void => { left.set(clientWidth, told); if (inApp) remember(KEYBOARD, JSON.stringify([...left])); };
       if (told < (left.get(clientWidth) ?? Infinity)) known(); else stands = setTimeout(known, STANDS_MS);
     }
     style.setProperty("--height", `${height}px`);

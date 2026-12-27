@@ -61,21 +61,36 @@ const nothing = async (page: Page, at: string): Promise<void> => {
   deepEqual([path(page), await list(page).isVisible()], [at, false]);
 };
 
-/** The app of an iPhone's home screen. `stands`: so long its keyboard was open before it is turned there and back; null: it is turned as that opens, and closed right after. */
-const turnedWithKeyboard = (stands: number | null) => async ({ page, pc, open }: Way): Promise<void> => {
+/** The app of an iPhone's home screen, which is told that it is so large, by its page and by what is seen of it. */
+async function phoneApp({ page, pc, open }: Way): Promise<{ field: Locator; tells: (width: number, all: number, seen?: number) => Promise<void>; high: () => Promise<number>; leaves: () => Promise<void> }> {
   pc.gone("question:q1");
-  await page.addInitScript(() => { Object.defineProperty(navigator, "standalone", { get: () => true }); });
+  await page.addInitScript(() => {
+    const { userAgent } = navigator;
+    Object.defineProperty(navigator, "standalone", { get: () => true });
+    Object.defineProperty(navigator, "userAgent", { get: () => `${userAgent} iPhone` });
+    Object.defineProperty(screen, "width", { get: () => 402 });
+    Object.defineProperty(screen, "height", { get: () => 874 });
+  });
+  // another width would be a turn
+  await page.setViewportSize({ width: 402, height: 812 });
   await open();
   const field = page.locator(".composer textarea"), root = page.locator("#root");
   await see(field);
-  /** What the app of a home screen was told on one, by its page and by what is seen of it. */
-  const tells = (width: number, all: number, seen = all): Promise<void> => page.evaluate(([width, page, seen]) => {
-    Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, get: () => width });
-    Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, get: () => page });
-    Object.defineProperty(visualViewport, "height", { configurable: true, get: () => seen });
-    visualViewport!.dispatchEvent(new Event("resize"));
-  }, [width, all, seen]);
-  const high = (): Promise<number> => root.evaluate((root) => root.clientHeight), leaves = (): Promise<void> => field.evaluate((field) => { (field as unknown as { blur(): void }).blur(); });
+  return {
+    field,
+    tells: (width, all, seen = all) => page.evaluate(([width, page, seen]) => {
+      Object.defineProperty(document.documentElement, "clientWidth", { configurable: true, get: () => width });
+      Object.defineProperty(document.documentElement, "clientHeight", { configurable: true, get: () => page });
+      Object.defineProperty(visualViewport, "height", { configurable: true, get: () => seen });
+      visualViewport!.dispatchEvent(new Event("resize"));
+    }, [width, all, seen]),
+    high: () => root.evaluate((root) => root.clientHeight),
+    leaves: () => field.evaluate((field) => { (field as unknown as { blur(): void }).blur(); }),
+  };
+}
+/** `stands`: so long its keyboard was open before it is turned there and back; null: it is turned as that opens, and closed right after. */
+const turnedWithKeyboard = (stands: number | null) => async (way: Way): Promise<void> => {
+  const { field, tells, high, leaves } = await phoneApp(way), { page } = way;
   /** Each time it is opened again it tells of one of these. */
   const opensAgain = async (): Promise<void> => {
     for (const [all, seen] of [[744, 744], [874, -62]] as const) {
@@ -605,6 +620,43 @@ export const THUMB_WAYS: Ways = {
   "the message box of an iPhone turned right after its keyboard opened stays over that, too": { walk: turnedWithKeyboard(0) },
 
   "the message box of an iPhone turned as its keyboard opens stays over that, too": { walk: turnedWithKeyboard(null) },
+
+  "the message box of an iPhone stays over the keyboard after any turn, also for whoever writes on it for the first time, and sideways": { async walk(way) {
+    const { field, tells, high, leaves } = await phoneApp(way), { page } = way;
+    const opens = async (wide: number, whole: number, ...told: [all: number, seen: number, wanted: number][]): Promise<void> => {
+      for (const [all, seen, wanted] of told) {
+        await leaves();
+        await tells(wide, whole);
+        equal(await high(), whole);
+        await field.focus();
+        await tells(wide, all, seen);
+        equal(await high(), wanted, `told ${seen} of ${all}, ${wide} wide`);
+      }
+    };
+    // nobody writes as it is turned there and back, and nothing is known of its keyboard: a little too high is better than behind it
+    await tells(402, 812);
+    await tells(874, 402);
+    await tells(402, 812);
+    await opens(402, 812, [744, 744, 406], [874, -62, 406], [416, 416, 416], [744, 744, 416]);
+    // sideways, where the page was never seen without a keyboard since it is here
+    await page.reload();
+    await see(field);
+    await field.focus();
+    await tells(874, 334);
+    equal(await high(), 109);
+    await tells(874, 110);
+    await tells(874, 334);
+    equal(await high(), 110);
+    // what is known of it holds in the app that is started anew, where all that is told is right until the next turn
+    await page.evaluate(() => { sessionStorage.clear(); });
+    await page.reload();
+    await see(field);
+    await opens(402, 812, [744, 744, 744]);
+    await leaves();
+    await tells(874, 402);
+    await tells(402, 812);
+    await opens(402, 812, [744, 744, 416]);
+  } },
 
   "a finger that reads back in a chat, or taps on it, puts the phone's keyboard away, and what was written stays": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
