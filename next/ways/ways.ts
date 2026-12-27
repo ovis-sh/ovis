@@ -13935,19 +13935,73 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.getByRole("button", { name: "Alerts on this device" }).count(), 0);
   } },
 
+  "what goes on by itself in a page that nobody sees is told once: by one sound, and by one alert or the push": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const context = page.context(), title = "Watch the build", agent = { id: "agy", name: "Antigravity" };
+    pc.gone("question:q1");
+    await context.addInitScript(played);
+    await context.addInitScript(alone, false);
+    await page.clock.install();
+    pc.change("retry", { agent, title, status: "working", since: Date.now() - 120_000 });
+    await elsewhere(page, open);
+    await until(async () => await page.evaluate("localStorage.getItem('ovis:next-alerts')") === "push");
+    await wakes(page);
+    let step = 0;
+    /** `retry` is so, and the page has heard of it. */
+    const comes = async (to: Page, change: Parameters<ScriptedPc["change"]>[1]): Promise<void> => {
+      pc.change("retry", { since: Date.now(), ...change });
+      pc.change("count", { title: `Step ${++step}` });
+      await see(to.getByRole("heading", { name: `Step ${step}`, exact: true }));
+    };
+    const shown = (): Promise<string[]> => page.evaluate("navigator.serviceWorker.getRegistration('/').then((one) => one.getNotifications()).then((all) => all.map(({ title }) => title))");
+    const hide = (to: Page, hidden: boolean): Promise<void> => to.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    // a sound waits a second for what other windows say, and no longer knows of it a minute later: one step over both would leave it out
+    const pass = async (ms: number): Promise<void> => { for (const step of [2_000, ms - 2_000]) { await Bun.sleep(300); await page.clock.fastForward(step); } await Bun.sleep(300); };
+    await until(async () => (await shown()).length === 0);
+    await hide(page, true);
+    await comes(page, { status: "done" });
+    await pass(5_000);
+    deepEqual(await heard(page), [880, 660]);
+    // it goes on before the alert was due: nobody has been told, and its next end is the one to tell
+    await comes(page, { status: "working" });
+    await pass(61_000);
+    deepEqual(await shown(), []);
+    await comes(page, { status: "done", continued: true });
+    await pass(61_000);
+    deepEqual(await shown(), [title]);
+    for (let turn = 0; turn < 2; turn++) {
+      await comes(page, { status: "working" });
+      await until(async () => (await shown()).length === 0);
+      await comes(page, { status: "done", continued: true });
+      await pass(61_000);
+      deepEqual(await shown(), []);
+    }
+    deepEqual(await heard(page), [880, 660]);
+    // what somebody asks for next is told anew
+    await comes(page, { status: "working", continued: undefined });
+    await comes(page, { status: "done" });
+    await pass(61_000);
+    deepEqual([await shown(), await heard(page)], [[title], [880, 660, 880, 660]]);
+
+    // where a push tells it, the page says nothing of what goes on after that, but of an error
+    const other = await context.newPage();
+    await other.addInitScript(alone, true);
+    await other.addInitScript("localStorage.removeItem('ovis:next-alerts')");
+    await comes(page, { status: "working" });
+    await other.goto(new URL("/pane/count", page.url()).href);
+    await see(other.getByRole("heading", { name: `Step ${step}`, exact: true }));
+    await hide(other, true);
+    await comes(other, { status: "done" });
+    await hide(other, false);
+    await comes(other, { status: "working" });
+    await comes(other, { status: "done", continued: true });
+    equal(await note(other).count(), 0);
+    pc.change("retry", { failed: true });
+    await see(note(other).getByText("Stopped on an error"));
+  } },
+
   "a page that is open shows its alerts by itself where no push brings them, and takes them back": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
     const mini = pcs.get("mini")!, context = page.context();
-    await context.addInitScript(() => {
-      let up: { title: string; body: string; tag: string; data: object; close(): void }[] = [{ title: "of a page that is gone", body: "", tag: "alone |gone", data: {}, close: () => { up = up.slice(1); } }];
-      Object.assign(globalThis, { Notification: class { static permission = "granted"; static requestPermission = () => Promise.resolve("granted"); }, PushManager: class {} });
-      const one = { scope: "", active: { postMessage() {} }, update: () => Promise.resolve(),
-        // as in Brave until somebody allows it there, which says so after the list has asked how it is with the alerts
-        pushManager: { getSubscription: () => Promise.resolve(null), subscribe: () => new Promise((_, no) => { setTimeout(() => no(new DOMException("Registration failed", "AbortError")), 1_000); }) },
-        getNotifications: ({ tag }: { tag?: string } = {}) => Promise.resolve(up.filter((shown) => tag === undefined || shown.tag === tag)),
-        showNotification: (title: string, given: { body: string; tag: string; data: object }) => { const shown = { title, ...given, close: () => { up = up.filter((other) => other !== shown); } }; up = [...up.filter(({ tag }) => tag !== given.tag), shown]; return Promise.resolve(); },
-      };
-      for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
-    });
+    await context.addInitScript(alone, false);
     await page.clock.install();
     // what the list asked at first, before that was known, is answered last
     const { promise: isKnown, resolve: answer } = Promise.withResolvers<void>();
@@ -15962,6 +16016,18 @@ async function beside(page: Page): Promise<void> {
 }
 /** Presses a key until the page may sound: a press before what sounds is there, as on a busy machine, does nothing. */
 const wakes = (page: Page): Promise<void> => until(async () => { await page.keyboard.press("Shift"); return page.evaluate<boolean>("globalThis.woken === true"); });
+/** Runs in a page before its own scripts: what it shows as an alert is kept, and no push comes, or with `pushes` it may. */
+function alone(pushes: boolean): void {
+  let up: { title: string; body: string; tag: string; data: object; close(): void }[] = [{ title: "of a page that is gone", body: "", tag: "alone |gone", data: {}, close: () => { up = up.slice(1); } }];
+  Object.assign(globalThis, { Notification: class { static permission = "granted"; static requestPermission = () => Promise.resolve("granted"); }, PushManager: class {} });
+  const one = { scope: "", active: { postMessage() {} }, update: () => Promise.resolve(),
+    // as in Brave until somebody allows it there, which says so after the list has asked how it is with the alerts
+    pushManager: { getSubscription: () => Promise.resolve(null), subscribe: () => new Promise((_, no) => { if (!pushes) setTimeout(() => no(new DOMException("Registration failed", "AbortError")), 1_000); }) },
+    getNotifications: ({ tag }: { tag?: string } = {}) => Promise.resolve(up.filter((shown) => tag === undefined || shown.tag === tag)),
+    showNotification: (title: string, given: { body: string; tag: string; data: object }) => { const shown = { title, ...given, close: () => { up = up.filter((other) => other !== shown); } }; up = [...up.filter(({ tag }) => tag !== given.tag), shown]; return Promise.resolve(); },
+  };
+  for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
+}
 /** Runs in a page before its own scripts: sounds are on, and what would be played is written down instead. */
 function played(): void {
   localStorage.setItem("ovis:settings", JSON.stringify({ alertSound: true, alertDone: "always" }));
