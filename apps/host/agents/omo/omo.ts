@@ -740,8 +740,8 @@ export function omoHeldRecord(folder: string, processes: readonly { pid: number;
   return files.length === 0 && !named ? { begun: own } : undefined;
 }
 
-/** Which file stands there, and when it was changed last. */
-const fileAt = (path: string): string | undefined => { try { const { dev, ino, mtimeMs } = statSync(path); return `${dev}:${ino}:${mtimeMs}`; } catch { return undefined; } };
+/** Which file stands there, and when anything of it was changed last, which nobody can set as they can the time of its words. */
+const fileAt = (path: string): string | undefined => { try { const { dev, ino, size, ctimeNs } = statSync(path, { bigint: true }); return `${dev}:${ino}:${size}:${ctimeNs}`; } catch { return undefined; } };
 /** The session and the folder that the header of each file names: a file keeps them once it is written, and a folder may have thousands, also of another project whose path makes the same name. Such a one is known by the file as well: another may come in its place. */
 const headerIds = new Map<string, { id: string; cwd: unknown; file?: string | undefined }>();
 function headerId(path: string, roots: readonly string[], cwd: string): string | undefined {

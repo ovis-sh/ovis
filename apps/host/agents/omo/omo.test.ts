@@ -631,6 +631,15 @@ it("opens a record of another project in its folder once, and one that is still 
     writeFileSync(`${foreign}.new`, `${JSON.stringify({ type: "session", id: "moved-here", cwd })}\n`);
     renameSync(`${foreign}.new`, foreign);
     expect(held()).toMatchObject({ path: foreign });
+    // or it is written over that one, as long as it was, and the time of its words is put back
+    const over = writeSession(dir, "over", "/another/project-of-mine"), { size } = fs.statSync(over), when = new Date(1_790_000_000_000), put = JSON.stringify({ type: "session", id: "over-here", cwd });
+    fs.utimesSync(over, when, when);
+    rmSync(join(dir, "session-holders", "moved-here"), { recursive: true });
+    holdSession(dir, "over-here", process.pid, cwd);
+    expect(held()).toMatchObject({ begun: expect.any(String) });
+    writeFileSync(over, `${put.padEnd(size - 1)}\n`);
+    fs.utimesSync(over, when, when);
+    expect(held()).toMatchObject({ path: over });
   } finally { opens.mockRestore(); }
 }));
 
