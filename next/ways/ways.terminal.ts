@@ -1785,9 +1785,14 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.press("Escape");
     await gone(page.getByRole("dialog", { name: "Settings", exact: true }));
     equal(at(), "retry");
+    // nor with a PC that has begun anew
+    await rests();
+    pc.put({ ...front("count"), run: "second" });
+    await focus("count");
+    equal(at(), "retry");
     // herdr goes on by itself from one that ends
     await rests();
-    pc.ends("export");
+    pc.ends("count");
     await focus("pay");
     equal(at(), "retry");
     // a tab that was made here is opened as one: the keyboard goes there too
