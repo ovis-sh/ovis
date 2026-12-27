@@ -40,7 +40,7 @@ const Shortcuts = ({ w }: { w: SettingsWords }) => { const mod = useShortcuts();
 const useEditor = later(() => import("./key-bar-editor.tsx")), KEY_BAR = `${HOME}/settings/key-bar`;
 const LazyEditor = ({ w, children }: { w: SettingsWords; children: ReactNode }) => { const mod = useEditor(); return mod ? <mod.KeyBarEditor w={w}>{children}</mod.KeyBarEditor> : <Awaited part={useEditor} />; };
 const useDevices = later(() => import("./settings-devices.tsx")), useGitHub = later(() => import("./settings-github.tsx"));
-const LazyDevices = (props: { pcs: readonly PcView[]; watchOnly: boolean; load: ReactNode; children: ReactNode }) => { const mod = useDevices(); return mod ? <mod.DevicesSettings {...props} /> : <Awaited part={useDevices} />; };
+const LazyDevices = (props: { pcs: readonly PcView[]; watchOnly: boolean; ofAccount: boolean; load: ReactNode; children: ReactNode }) => { const mod = useDevices(); return mod ? <mod.DevicesSettings {...props} /> : <Awaited part={useDevices} />; };
 const LazyGitHub = (props: { pcs: readonly PcView[]; watchOnly: boolean }) => { const mod = useGitHub(); return mod ? <mod.GitHubSettings {...props} /> : <Awaited part={useGitHub} />; };
 const THEMES: readonly ThemeKey[] = ["amber", "charcoal", "codex", "catppuccin", "catppuccin-latte", "tokyo-night", "tokyo-night-day"];
 const PALETTES: Record<string, string> = {
@@ -336,7 +336,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
     : id === "alerts" && appAlerts ? <Card><Row icon={BellRing} label={w.alerts.device}><Leads on={on} page="alerts">{w.groups.alerts}</Leads></Row></Card>
     : id === "alerts" ? <AlertsPage w={w} own={own} pcs={pcs} />
     : id === "shortcuts" ? <Shortcuts w={w} />
-    : id === "devices" ? <LazyDevices pcs={pcs} watchOnly={watchOnly} load={<Card><SwitchRow label={w.appearance.pcLoad} note={w.help.pcLoad} usual checked={settings.pcLoad} onChange={(v) => set("pcLoad", v, own)} /></Card>}>
+    : id === "devices" ? <LazyDevices pcs={pcs} watchOnly={watchOnly} ofAccount={at["page"] === "account" && !searching} load={<Card><SwitchRow label={w.appearance.pcLoad} note={w.help.pcLoad} usual checked={settings.pcLoad} onChange={(v) => set("pcLoad", v, own)} /></Card>}>
       <Card title={w.sections.thisDevice}><SwitchRow label={w.chat.keepScreenOn} note={w.help.keepScreenOn} usual={false} checked={settings.staysLit} onChange={(v) => set("keepScreenOn", v, own)} /></Card>
     </LazyDevices>
     : id === "github" ? <LazyGitHub pcs={pcs} watchOnly={watchOnly} />
@@ -365,7 +365,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
       e.stopPropagation(); setQuery(""); field.current?.focus();
     }}>
       <header className={`flex min-w-0 items-center gap-2 border-b border-hair px-safe-5 py-4 ${narrow ? "" : "col-start-2"}`}>
-        {(edits && !searching || narrow && page) && <a key={edits ? "editor" : "page"} href={edits ? `${HOME}/settings/terminal` : `${HOME}/settings`} aria-label={edits ? w.keyBar.back : w.back} className={HEAD}><ArrowLeft size={18} aria-hidden="true" /></a>}
+        {(edits && !searching || narrow && page) && <a key={edits ? "editor" : "page"} href={edits ? `${HOME}/settings/terminal` : at["page"] === "account" ? `${HOME}/settings/devices` : `${HOME}/settings`} aria-label={edits ? w.keyBar.back : w.back} className={HEAD}><ArrowLeft size={18} aria-hidden="true" /></a>}
         <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-strong">{searching && !narrow ? w.found : edits ? w.rows.keyBar.label : page ? w.groups[page] : t.settings}</h1>
         <button type="button" aria-label={w.close} className={HEAD} onClick={close}><X size={18} aria-hidden="true" /></button>
       </header>
