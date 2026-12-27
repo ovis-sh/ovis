@@ -327,13 +327,13 @@ async function start(): Promise<void> {
   // an iPad, which may have an app in a window
   if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});
   /** To the pane that an alert or a link names, which may be another one by now: once the PCs are known. */
-  let named: [string, string] | undefined, lead = (...to: [string, string]): void => { named = to; };
+  let named: [string, string | null] | undefined, lead = (...to: [string, string | null]): void => { named = to; };
   // somebody tapped an alert, which may be while this still starts
   navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) {
     const { pathname, searchParams } = new URL(data.open, location.href), ws = searchParams.get("ws");
     arrive();
     go(pathname);
-    if (ws !== null) lead(pathname, ws);
+    lead(pathname, ws);
   } });
   // and a phone app that shows this page says it so, as it does to today's. Whoever hands in the way hears it themselves
   if (SERVED) window.addEventListener("ovis-select-pane", (event) => {
@@ -342,7 +342,7 @@ async function start(): Promise<void> {
     arrive();
     const path = `${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`;
     go(path);
-    if (ws) lead(path, ws);
+    lead(path, ws ?? null);
   });
   const draftsReady = Drafts.open();
   const [before, outbox, drafts, read] = await Promise.all([

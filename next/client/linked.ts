@@ -3,8 +3,13 @@ import { drawn, go, isLeaving, isOver } from "./go.ts";
 import { linkTo, ownOf, paneOf, pcOf, type Pcs, toldBy, workspacesOf } from "./pcs.ts";
 import { HOME, screenAt, SERVED, today } from "./way.ts";
 
+/** A second alert can name the very same pane and a different workspace. Only the last tap may redirect the page. */
+let cancel: (() => void) | undefined;
+
 /** Looks, once the PC's list is there, whether `opened`, the pane the page was opened at, is the one that its link meant, and goes to that one, in today's screens where these cannot show it. */
-export function follow(all: Pcs, opened: string, ws: string): void {
+export function follow(all: Pcs, opened: string, ws: string | null): void {
+  cancel?.();
+  if (ws === null) return;
   const link = /^((?:\/pc\/[^/]+)?)\/(?:pane\/([^/]+)|$)/.exec(opened.slice(HOME.length));
   if (!link) return;
   const [, address = "", pane] = link;
@@ -49,7 +54,13 @@ export function follow(all: Pcs, opened: string, ws: string): void {
   };
   // whoever has begun to write is where they want to be, also after a reload
   const stay = (): void => { if (isOver()) return; end(); if (screenAt(location.href) === opened) history.replaceState(history.state, "", opened); };
-  const stop = all.subscribe(look), end = (): void => { stop(); removeEventListener("popstate", look); for (const kind of ["input", "keydown"]) removeEventListener(kind, stay, true); };
+  const stop = all.subscribe(look), end = (): void => {
+    cancel = undefined;
+    stop();
+    removeEventListener("popstate", look);
+    for (const kind of ["input", "keydown"]) removeEventListener(kind, stay, true);
+  };
+  cancel = end;
   for (const kind of ["input", "keydown"]) addEventListener(kind, stay, true);
   look();
 }

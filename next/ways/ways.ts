@@ -7948,6 +7948,25 @@ export const WAYS: Ways = {
     await until(() => page.url().endsWith("/next/pane/refund"));
   } },
 
+  "the last native alert wins when two name the same pane in different workspaces while the PC is away": { async walk({ page, pc, open }) {
+    const desk = pc.entities.get("pc") as Pc;
+    await open("/next/pane/export");
+    await written(page);
+    const away = page.locator("main p[role=status]").filter({ hasText: "herdr is not running. Start it on the PC." });
+    pc.put({ ...desk, problem: "session.snapshot: Failed to connect", off: true });
+    await see(away);
+    await page.evaluate(() => {
+      for (const workspace_id of ["refund", "stock"]) {
+        window.dispatchEvent(new MessageEvent("ovis-select-pane", { data: { machine_id: "local", pane_id: "count", workspace_id }, cancelable: true }));
+      }
+    });
+    await until(() => page.url().endsWith("/next/pane/count"));
+    await see(away);
+    pc.put(desk);
+    await gone(away);
+    equal(new URL(page.url()).pathname, "/next/pane/count");
+  } },
+
   "a link of the old client for new work on an older PC keeps that PC in reach": { async walk({ page, pcs, open }) {
     pcs.get("hatch")!.old = true;
     await open("/next/pc/hatch/new");
