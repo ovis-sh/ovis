@@ -8,6 +8,7 @@ import { BTN_PRIMARY } from "./buttons.ts";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
 import { cameAlone, drawn, go, isLeaving, led, onNavigate, removed } from "./go.ts";
+import { ON_HOME } from "./home.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, tellHere } from "./here.ts";
 import { takeKey } from "./key.ts";
@@ -63,8 +64,8 @@ const useSheet = later(() => import("./sheet.tsx"));
 const useNote = later(() => import("./note.tsx"));
 const useSpoken = later(() => import("./spoken.tsx"));
 const useLinks = later(() => import("./link-menu.tsx"));
-/** The WebView of the Android app has no menu of its own for a link that a finger rests on. */
-const NO_LINK_MENU = "Capacitor" in window && /Android/.test(navigator.userAgent);
+/** Neither the WebView of the Android app nor the app of an iPhone's home screen has a menu of its own for a link that a finger rests on. */
+const NO_LINK_MENU = ON_HOME || "Capacitor" in window && /Android/.test(navigator.userAgent);
 /** Loaded only where somebody wants it, and at once: the first press on the page lets it sound. */
 const sounds = settings.sound ? import("./sound.ts").catch(() => null) : null;
 /** Until what finds out the news is here there is none. */
