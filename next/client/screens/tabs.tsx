@@ -168,12 +168,18 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
   </> };
 }
 
-/** The new name of something, written where the old one stands. Escape leaves the old one. Who typed before goes on there. */
+/** The new name of something, written where the old one stands. Escape leaves the old one. Who typed before goes on there, and who came from the row that this stands in for is at that again. */
 export function Naming({ label, name, most = 200, onName }: { label: string; name: string; /** So many letters it takes. */ most?: number; onName: (name: string | null) => void }) {
-  const over = useRef(false), before = useRef(document.activeElement);
+  const over = useRef(false), before = useRef(document.activeElement), /** By its menu: the row itself is made anew. */ of = useRef(before.current?.closest<HTMLElement>("[data-menu]")?.dataset["menu"]), goesBack = useRef(false);
+  useEffect(() => () => {
+    if (!goesBack.current || document.activeElement !== document.body || of.current === undefined) return;
+    const row = document.querySelector<HTMLElement>(`[data-menu="${CSS.escape(of.current)}"]`);
+    (row?.matches("a, button") ? row : row?.querySelector<HTMLElement>("a, button"))?.focus();
+  }, []);
   const done = (given: string | null, left = false): void => {
     if (over.current) return;
     over.current = true;
+    goesBack.current = !left;
     onName(given === name ? null : given);
     if (!left) (before.current as HTMLElement | null)?.focus();
   };

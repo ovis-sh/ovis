@@ -924,6 +924,34 @@ export const MENU_WAYS: Ways = {
     }
   } },
 
+  "after a name is written in its place the keys go on at that row or tab, and where one typed before": { ...PC, async walk({ page, pc, open }) {
+    pc.onChange = () => null;
+    await open("/next/pane/pay");
+    await come(page);
+    const box = page.locator(".composer textarea"), name = page.locator("form.contents input");
+    const places = [["tab", "export-tab", "Rename tab", "a"], ["workspace", "|checkout", "Rename workspace", ""], ["pc", "/pc/mini|", "Rename…", "button"]] as const;
+    for (const [kind, id, choice, within] of places) for (const [key, text] of [["Escape", ""], ["Enter", "Shelf"]] as const) {
+      const on = within ? row(page, kind, id).locator(within).first() : row(page, kind, id);
+      await until(async () => { await on.focus(); return on.evaluate((on) => on === document.activeElement); });
+      await page.keyboard.press("Shift+F10");
+      // a menu that a key asked for goes to its first entry a moment after it has come
+      await has(menu(page).getByRole("menuitem").first());
+      await entry(page, choice).press("Enter");
+      await has(name);
+      if (text) await name.fill(text);
+      await page.keyboard.press(key);
+      await gone(name);
+      await until(() => on.evaluate((on) => on === document.activeElement));
+    }
+    await box.focus();
+    await menuOf(page, row(page, "workspace", "|checkout"));
+    await entry(page, "Rename workspace").click();
+    await has(name);
+    await page.keyboard.press("Escape");
+    await gone(name);
+    ok(await box.evaluate((box) => box === document.activeElement));
+  } },
+
   "the line at the bottom counts the failed agent that is open, and leads on only where another one waits": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle", failed: true });
