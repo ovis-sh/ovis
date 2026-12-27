@@ -622,17 +622,25 @@ export const NEW_WAYS: Ways = {
     equal(await words.inputValue(), "Finish it");
     // now that it is there, the worktree is made from it
     pc.noClone = null;
-    const at = pc.layouts.length;
-    await see(popup.getByText(/^Makes a worktree of fix\/cart from checkout-api/));
+    const at = pc.layouts.length, makes = popup.getByText(/^Makes a worktree of fix\/cart from checkout-api/);
+    withTrees(pc);
+    pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, repo: { id: "/home/me/shop/.git", linked: false } });
+    await see(makes);
+    pc.delayMs = 1_500;
+    pc.came.length = 0;
     await popup.getByRole("button", { name: "Start", exact: true }).click();
+    await until(() => pc.came.includes("/v1/layout"));
+    pc.delayMs = 0;
+    // the worktree comes to be in the list, and it was not there before
+    pc.put({ ...pc.entities.get("workspace:refund") as Workspace, branch: "fix/cart" });
+    await Bun.sleep(300);
+    equal(await makes.count(), 1);
     await until(() => pc.layouts.length > at);
     const { start, ...tree } = pc.layouts.at(-1) as { start: { agent: string; first: { text: string } } };
     deepEqual([tree, start.agent, start.first.text], [{ do: "new_worktree", workspace: "checkout", branch: "fix/cart", base: "refs/pull/42/head" }, "claude", "Finish it"]);
     // what was begun comes back with a page that is loaded before its message has gone
     await until(async () => path(page).startsWith("/next/pane/") && !await page.evaluate<boolean>("/going:/.test(sessionStorage.getItem('ovis:next-new-work') ?? '')"));
     // whose branch is open already gets a tab there: git makes no second checkout of it
-    withTrees(pc);
-    pc.put({ ...pc.entities.get("workspace:refund") as Workspace, branch: "fix/cart" }, { ...pc.entities.get("workspace:checkout") as Workspace, repo: { id: "/home/me/shop/.git", linked: false } });
     await open("/next/new");
     await field(page, "Directory").fill(url);
     await see(popup.getByText(/^fix\/cart is open here already/));
@@ -654,7 +662,9 @@ export const NEW_WAYS: Ways = {
     await address.fill("not/an/address");
     await see(page.getByText("This is no address of a repository, an issue or a pull request."));
     await address.fill("acme/web#7");
-    await see(page.getByText(/gh on this PC is not signed in.*only the repository is opened/));
+    // right below the address, where a keyboard leaves it in sight; and what the PC calls it, which could not read it, is no title
+    await see(page.locator("#git-address", { hasText: /gh on this PC is not signed in.*only the repository is opened/ }));
+    equal(await page.getByText("Issue #7", { exact: true }).count(), 0);
     // no address is written down, as any may hold a secret: a page that is loaded anew has none
     ok(!(await page.evaluate<string>("JSON.stringify({ ...sessionStorage })")).includes("acme/web"));
     await page.reload();
@@ -663,11 +673,25 @@ export const NEW_WAYS: Ways = {
     await address.fill("acme/web");
     await see(begin);
     await field(page, "Clone into").fill("~/work/web");
+    // a page that is loaded during the clone says what may have come of it, and keeps no address
+    pc.cloning = new Promise(() => {});
+    await tap(begin);
+    await see(page.getByText(/^Cloning acme\/web/));
+    ok(!(await page.evaluate<string>("JSON.stringify({ ...sessionStorage })")).includes("acme"));
+    await page.reload();
+    await see(page.getByText(/^Nobody heard how the last clone ended/));
+    pc.cloning = Promise.resolve();
+    await tap(page.getByRole("button", { name: "Git / Issue / PR", exact: true }));
+    await address.fill("acme/web");
+    await field(page, "Clone into").fill("~/work/web");
     await tap(begin);
     await until(() => pc.layouts.length > 0);
     const { do: what, folder } = pc.layouts.at(-1) as { do: string; folder: string };
     deepEqual([what, folder], ["new_workspace", "/home/me/work/web"]);
     await until(() => path(page).startsWith("/next/pane/"));
+    await open("/next/new");
+    await see(page.getByRole("button", { name: "Start", exact: true }));
+    equal(await page.getByText(/^Nobody heard how/).count(), 0);
   } },
 
   "the address of a repository that holds a name and a password is refused at once, and nothing of it stays": { ...PC, async walk({ page, pc, open }) {
@@ -675,6 +699,8 @@ export const NEW_WAYS: Ways = {
     await open("/next/new");
     const address = field(page, "Repository, issue, or PR URL"), held = (): Promise<string> => page.evaluate<string>("JSON.stringify([{ ...sessionStorage }, { ...localStorage }, document.body.innerHTML, [...document.querySelectorAll('input, textarea')].map((one) => one.value)])");
     const refuses = async (): Promise<void> => { await see(page.getByText("An address with a name or a password in it is not taken.", { exact: false })); equal(await address.inputValue(), ""); ok(!/s3cret|alice/.test(await held())); };
+    // the form takes the keyboard as it comes, also from a field that somebody is quicker in than anybody can be
+    await until(() => page.evaluate<boolean>("document.activeElement?.hasAttribute('data-first') === true"));
     await field(page, "Directory").fill("https://alice:s3cret@github.com/acme/app");
     await refuses();
     // nor while it is typed, before its @ tells what it is
