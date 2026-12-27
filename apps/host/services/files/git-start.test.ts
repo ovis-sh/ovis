@@ -111,6 +111,14 @@ describe("a clone", () => {
       expect(existsSync(join(target, ".git/HEAD"))).toBe(true);
       expect(await clone("shop", target)).toBe(target);
       // of one that failed nothing is left, and what was there before stays
+      // over SSH git gets it all and then can't write its files, and keeps what it has: the other way begins without that
+      writeFileSync(join(forge, ".gitattributes"), "*.txt filter=once\n");
+      writeFileSync(join(forge, "a.txt"), "a\n");
+      git("add", ".");
+      git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two");
+      writeFileSync(join(root, "gitconfig"), `[core]\n\tsshCommand = ${join(root, "ssh")}\n[url "git@forge.test:"]\n\tinsteadOf = https://forge.test/\n[filter "once"]\n\trequired\n\tsmudge = "[ -e '${join(root, "tried")}' ] && cat || { touch '${join(root, "tried")}'; exit 1; }"\n`);
+      expect(await cloneRepository({ clone_url: "https://forge.test/acme/shop.git", ssh_url: "git@forge.test:acme/shop.git", target_dir: join(root, "work/twice") }).then(({ cloned_via }) => cloned_via, (error: Error) => error.message)).toBe("https");
+      expect([existsSync(join(root, "tried")), existsSync(join(root, "work/twice/a.txt"))]).toEqual([true, true]);
       expect([await clone("none", join(root, "work/none")), existsSync(join(root, "work/none")), await clone("none", target), existsSync(join(target, ".git/HEAD"))]).toEqual(["clone_denied", false, "target_exists", true]);
     } finally {
       if (before === undefined) delete process.env["GIT_CONFIG_GLOBAL"]; else process.env["GIT_CONFIG_GLOBAL"] = before;

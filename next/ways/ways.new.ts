@@ -638,7 +638,8 @@ export const NEW_WAYS: Ways = {
     await see(popup.getByText(/^fix\/cart is open here already/));
     await popup.getByRole("button", { name: "Start", exact: true }).click();
     await until(() => (pc.layouts.at(-1) as { workspace?: string }).workspace === "refund");
-    equal(pc.layouts.at(-1)!.do, "new_tab");
+    // the PC sees whether it is that pull request, or is only called the same
+    deepEqual([pc.layouts.at(-1)!.do, (pc.layouts.at(-1) as { base?: string }).base], ["new_tab", "refs/pull/42/head"]);
   } },
 
   "a finger begins new work at the address of a repository, and what gh may not read is told": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {

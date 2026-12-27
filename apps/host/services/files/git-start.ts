@@ -2,7 +2,7 @@
  * Git clone, issue/PR URL inspection, and cross-workspace open PR overview on this PC.
  * Uses only the PC's existing git, gh, and glab sign-ins: Ovis never stores or proxies forge tokens.
  */
-import { existsSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 
@@ -534,6 +534,8 @@ export async function cloneRepository(req: WorkspaceCloneRequest): Promise<Works
     throw new GitStartError("invalid_target_dir", "This PC may not make a folder there.", 400);
   }
   const takeAway = (): void => { try { if (statSync(absTarget).ino === made) rmSync(absTarget, { recursive: true, force: true }); } catch {} };
+  /** Git empties it where a clone fails, but not where only its files could not be written, and then takes it for none that is empty. */
+  const empty = (): void => { if (statSync(absTarget).ino === made) for (const name of readdirSync(absTarget)) rmSync(join(absTarget, name), { recursive: true, force: true }); };
   cloning.add(key);
   let done = false;
   try {
@@ -543,6 +545,7 @@ export async function cloneRepository(req: WorkspaceCloneRequest): Promise<Works
       const sshRes = await runCmd(["git", "clone", "--", sshUrl, absTarget], parent, CLONE_DEADLINE_MS);
       done = !sshRes.timedOut && sshRes.code === 0;
       if (done) return { path: absTarget, cloned_via: "ssh" };
+      empty();
     }
     const httpsRes = await runCmd(["git", "clone", "--", httpsUrl, absTarget], parent, CLONE_DEADLINE_MS);
     if (httpsRes.timedOut) throw new GitStartError("clone_timeout", "git clone timed out before finishing.", 504);

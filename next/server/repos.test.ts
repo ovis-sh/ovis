@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Workspace } from "../protocol/v1.ts";
 import { Repos } from "./repos.ts";
-import { baseOf } from "./worktrees.ts";
+import { baseOf, standsAt } from "./worktrees.ts";
 
 function made(): { root: string; git: (folder: string, ...args: string[]) => void; [Symbol.dispose](): void } {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "repos-")));
@@ -78,10 +78,22 @@ it("begins a branch at the pull request its base names, and not at another branc
   expect(await of("fix/cart")).toBe(pulled);
   expect(await of("fix/cart", "v1.2")).toBe("v1.2");
   expect(await of("fix/cart", "refs/pull/7/head")).toMatch(/couldn't find remote ref/);
-  // one that is only behind is that branch
-  expect(await of("main")).toBe(pulled);
+  // one that is only behind comes along, as with gh: it has nothing of its own
+  git("shop", "branch", "behind", "main");
+  expect([await of("behind"), commit("shop", "behind")]).toEqual([pulled, pulled]);
+  // one with more on top is that branch too, and keeps it
+  git("shop", "checkout", "-q", "-b", "ahead", pulled);
+  git("shop", "commit", "-q", "--allow-empty", "-m", "more");
+  const more = commit("shop", "ahead");
+  expect([await of("ahead"), commit("shop", "ahead")]).toEqual([pulled, more]);
+  const stands = () => standsAt(shop, "refs/pull/42/head").then(() => "it does", (error: Error) => error.message);
+  expect(await stands()).toBe("it does");
+  // where it is checked out nothing is moved from under its files
+  git("shop", "checkout", "-q", "main");
+  const old = commit("shop", "main");
+  expect([await of("main"), commit("shop", "main"), await stands()]).toEqual([pulled, old, "it does"]);
   git("shop", "commit", "-q", "--allow-empty", "-m", "mine");
-  expect(await of("main")).toBe("There is already another branch called main here");
+  expect([await of("main"), await stands()]).toEqual(Array(2).fill("There is already another branch called main here"));
 });
 
 it("begins several pull requests at once, each at its own commit, and leaves no ref of them", async () => {
