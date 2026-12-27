@@ -757,7 +757,8 @@ export const THUMB_WAYS: Ways = {
       } } });
       // as a browser does by itself, before the page hears of it
       document.addEventListener("visibilitychange", () => { if (document.hidden) for (const release of [...held]) release(); }, true);
-      if (localStorage.getItem("ovis:settings") === null) localStorage.setItem("ovis:settings", JSON.stringify({ keepScreenOn: true }));
+      if (sessionStorage.getItem("begun") === null) localStorage.setItem("ovis:settings", JSON.stringify({ keepScreenOn: true }));
+      sessionStorage.setItem("begun", "yes");
     });
     const failed: string[] = [];
     page.on("pageerror", (error) => { failed.push(error.message); });

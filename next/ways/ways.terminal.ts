@@ -1997,12 +1997,13 @@ export const TERMINAL_WAYS: Ways = {
     ends();
     await gone(other);
     await until(() => page.url().includes("/pane/pay"));
-    await until(async () => { await page.keyboard.press("b"); return kept.typed.includes("b"); });
-    // the last of them may still be on its way
-    await page.keyboard.press("e");
+    await until(() => page.getByRole("region", { name: "결제 중복 막기", exact: true }).evaluate((pane) => pane.contains(document.activeElement)));
+    // for half a second what is pressed is still meant for the pane that ended, and ends no other one (SEEN_MS in main.tsx)
+    await Bun.sleep(700);
+    await page.keyboard.type("be");
     await until(() => kept.typed.endsWith("e"));
     const typed = kept.typed;
-    ok(/^b+e$/.test(typed), typed);
+    equal(typed, "be");
     // Back does not lead to what is gone
     equal(await page.evaluate(() => history.length), entries);
     // it ended without them: what they go on typing was meant for that one
@@ -3743,6 +3744,8 @@ export const TERMINAL_WAYS: Ways = {
     pc.terminal("pay").print("$ pay");
     pc.terminal("export").print("src/pay/refund.ts changed\r\n$ export");
     await open(TERMINAL);
+    const asked: string[] = [];
+    page.on("request", (request) => { const { pathname } = new URL(request.url()); if (pathname === "/v1/files") asked.push(pathname); });
     const right = page.getByRole("region", { name: "내보내기 버튼", exact: true }), line = right.locator(".ghostty-row", { hasText: "refund.ts" }).first(), box = page.locator("[data-box]").getByText("export const window = 24;");
     await see(line);
     const { x, y } = (await line.boundingBox())!, at = [x + 60, y + 8] as const;
@@ -3753,13 +3756,14 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.up();
     await until(() => page.url().includes("/pane/export"));
     await Bun.sleep(300);
-    equal(await box.count(), 0);
+    deepEqual([asked, await box.count()], [[], 0]);
     await page.getByRole("region", { name: "결제 중복 막기", exact: true }).click();
     await until(() => page.url().includes("/pane/pay"));
     await page.mouse.move(...at);
     await see(right.locator(".xterm-cursor-pointer"));
     await page.mouse.click(...at);
     await see(box);
+    ok(asked.length > 0, "the file is asked for by another way than the one that is counted here");
     ok(page.url().includes("/pane/export"), page.url());
     deepEqual([pc.terminal("pay").typed, pc.terminal("export").typed], ["", ""]);
   } },

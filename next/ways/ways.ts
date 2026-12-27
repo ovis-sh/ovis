@@ -1460,6 +1460,7 @@ export const WAYS: Ways = {
     await until(() => asked.some((path) => path.includes("/maths-")));
     await Bun.sleep(500);
     equal(await page.locator(".katex").count(), 0);
+    ok(await says.getByText("So $E = mc^2$ holds, and $a^2$ too.").isVisible(), "the formula is gone while its part does not come");
     pc.lacks = null;
     // it is asked for again by itself
     await page.locator(".katex").first().waitFor({ timeout: 20_000 });
