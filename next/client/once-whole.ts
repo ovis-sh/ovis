@@ -23,7 +23,7 @@ export function onceWhole({ isComposing, keyCode, key, target: field, repeat, ct
       if (over.signal.aborted) return;
       drop();
       // with other words in it, or none, it is not what they sent
-      if (field.value === value) field.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true, ctrlKey, metaKey, shiftKey, altKey }));
+      if (field.value === value) field.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, keyCode, bubbles: true, cancelable: true, ctrlKey, metaKey, shiftKey, altKey }));
     });
   }, how);
   return true;

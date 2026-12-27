@@ -50,13 +50,13 @@ it("sends once, and not before the syllable has ended", async () => {
   expect(field.value).toBe("");
 });
 
-it("keeps what was held with the Enter", async () => {
-  let held = false;
-  field.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) held = event.ctrlKey; }, true);
+it("is the same Enter once more, with what was held", async () => {
+  const again: unknown[] = [];
+  field.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) again.push(event.keyCode, event.ctrlKey); }, true);
   enter({ ctrlKey: true });
   ends();
   await over();
-  expect(held).toBe(true);
+  expect(again).toEqual([13, true]);
 });
 
 it("takes a second Enter, a held one and one in another field for the same while one waits", async () => {
