@@ -114,7 +114,10 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
   // Settings take the query out of the address before the PC may have answered. A workspace bookmark owns the
   // initial selection until its pane opens or somebody picks another one. A closed workspace stays on the list.
   const finding = useRef(workspaceLink);
-  useLayoutEffect(() => { if (here) finding.current = false; });
+  // A pane in the address can be gone. Only a pane the PC confirms ends the wait.
+  useLayoutEffect(() => {
+    if (finding.current && here && pc?.connection === "live" && !pcOf(pc)?.problem && paneOf(pc, here.at["pane"]!)) finding.current = false;
+  });
   const seeks = !finding.current && (narrow ? isFresh : !shown || (came && (missing || isAway(views, pc!))));
   const [waited, setWaited] = useState(false);
   const last = seeks ? lastLooked(views, narrow || !waited, !narrow) : undefined;

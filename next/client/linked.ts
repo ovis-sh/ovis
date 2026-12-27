@@ -55,7 +55,11 @@ export function follow(all: Pcs, opened: string, ws: string | null): void {
     }).catch((error: unknown) => { console.warn(error); });
   };
   // whoever has begun to write is where they want to be, also after a reload
-  const stay = (): void => { if (isOver()) return; end(); if (screenAt(location.href) === opened) history.replaceState(history.state, "", opened); };
+  const stay = (event: Event): void => {
+    if (isOver() || (!pane && event.type === "keydown")) return;
+    end();
+    if (screenAt(location.href) === opened) history.replaceState(history.state, "", opened);
+  };
   const stop = all.subscribe(look), end = (): void => {
     cancel = undefined;
     stop();
