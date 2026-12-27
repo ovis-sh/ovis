@@ -3,7 +3,7 @@ import type { Locator, Page } from "playwright-core";
 import type { Change, Pane, Pc, Workspace } from "../protocol/v1.ts";
 import { projectNextSettings } from "../protocol/preferences.ts";
 import type { ScriptedPc } from "./server.ts";
-import { gone, openList, picks, see, tap, until, type Ways } from "./ways.ts";
+import { enters, gone, openList, picks, see, tap, until, type Ways } from "./ways.ts";
 import { fingers, middle } from "./ways.terminal.ts";
 
 const PC = { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } };
@@ -14,15 +14,21 @@ const asks = (page: Page): Locator => page.getByRole("alertdialog");
 /** What is pressed goes there. */
 const has = async (on: Locator): Promise<void> => { await see(on); await until(() => on.evaluate((on) => on.contains(document.activeElement))); };
 
-/** The Enter with which somebody ends the syllable they are writing there: to the field it is none. */
-async function endsSyllable(page: Page, field: Locator): Promise<void> {
-  if (page.context().browser()!.browserType().name() === "chromium") {
-    const keys = await page.context().newCDPSession(page);
-    await keys.send("Input.imeSetComposition", { text: "하", selectionStart: 1, selectionEnd: 1 });
-    await page.keyboard.press("Enter");
-  }
+/** The Enter with which an input method ends the syllable that somebody writes there: to the field it is none. */
+async function endsSyllable(field: Locator): Promise<void> {
+  equal(await enters(field, { isComposing: true, keyCode: 229 }), false);
   // Safari tells it by the number alone, once the syllable is written
-  for (const how of [{ isComposing: true }, { keyCode: 229 }]) equal(await field.evaluate((field, how) => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...how })), how), false);
+  equal(await enters(field, { keyCode: 229 }, true), false);
+  // but a keyboard of Android may give a plain one that number
+  await Bun.sleep(150);
+  equal(await enters(field, { keyCode: 229 }), true);
+}
+/** Writes "한글" there and presses Enter once, in Chromium as Gboard does it: with the last syllable still open, and with the number of a plain Enter. */
+async function sendsKorean(page: Page, field: Locator): Promise<void> {
+  const isOpen = page.context().browser()!.browserType().name() === "chromium";
+  await field.fill(isOpen ? "한" : "한글");
+  if (isOpen) await (await page.context().newCDPSession(page)).send("Input.imeSetComposition", { text: "글", selectionStart: 1, selectionEnd: 1 });
+  await page.keyboard.press("Enter");
 }
 
 /** The menus come after the first picture. */
@@ -953,12 +959,11 @@ export const MENU_WAYS: Ways = {
       const name = page.locator("form.contents input");
       await see(name);
       await name.fill("");
-      await endsSyllable(page, name);
+      await endsSyllable(name);
       await Bun.sleep(200);
       equal(await name.count(), 1, choice);
       deepEqual([pc.layouts, pc.keeps], [[], []]);
-      await name.fill("한글");
-      await page.keyboard.press("Enter");
+      await sendsKorean(page, name);
       await until(() => pc.layouts.length + pc.keeps.length === 1);
       ok(JSON.stringify([pc.layouts, pc.keeps]).includes("한글"));
       pc.layouts.length = pc.keeps.length = 0;
@@ -998,11 +1003,10 @@ export const MENU_WAYS: Ways = {
     const field = await find(page, pc), isSent = (): Promise<boolean> => field.evaluateAll((all) => all.every((one) => (one as HTMLInputElement).value === ""));
     await see(field);
     await field.fill("한");
-    await endsSyllable(page, field);
+    await endsSyllable(field);
     await Bun.sleep(300);
     equal(await isSent(), false);
-    await field.fill("한글");
-    await field.press("Enter");
+    await sendsKorean(page, field);
     await until(isSent);
   } }])),
 

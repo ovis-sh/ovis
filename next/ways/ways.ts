@@ -1960,15 +1960,20 @@ export const WAYS: Ways = {
     await page.addInitScript(() => { localStorage.setItem("ovis:enter-sends", "true"); });
     await open();
     await box(page).fill("안녕");
-    const enter = (how: object): Promise<void> => box(page).dispatchEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...how });
-    await enter({ isComposing: true });
+    await enters(box(page), { isComposing: true });
     // Safari ends the syllable first, and tells of the Enter by its number alone
-    await enter({ keyCode: 229 });
+    await enters(box(page), { keyCode: 229 }, true);
     await Bun.sleep(200);
     deepEqual(pc.typed, []);
     await box(page).press("Enter");
     await until(() => pc.typed.length === 1);
     deepEqual(pc.typed, ["pay gets 안녕"]);
+    // with the same number a keyboard of Android may tell of one that ends nothing
+    await box(page).fill("다시");
+    await Bun.sleep(150);
+    await enters(box(page), { keyCode: 229 });
+    await until(() => pc.typed.length === 2);
+    equal(pc.typed[1], "pay gets 다시");
   } },
 
   "chips, the menu behind a slash, files and stop": { async walk({ page, pc, open }) {
@@ -15409,6 +15414,12 @@ async function goAndWatch(page: Page, address: string): Promise<() => Promise<vo
   await page.evaluate(`window.longest = 0; { let last = performance.now(); setInterval(() => { const now = performance.now(); window.longest = Math.max(window.longest, now - last); last = now; }, 10); const link = Object.assign(document.createElement("a"), { href: ${JSON.stringify(address)} }); document.body.append(link); link.click(); }`);
   return async () => { const longest = await page.evaluate<number>("window.longest"); ok(longest < 3_000, `The page stood still for ${Math.round(longest)} ms`); };
 }
+
+/** An Enter there, and whether it is left to the field. `ended`: right behind the end of what was composed, as Safari sends the one that ended it. */
+export const enters = (field: Locator, how: { isComposing?: true; keyCode?: number }, ended = false): Promise<boolean> => field.evaluate((field, [how, ended]) => {
+  if (ended) field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  return field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...how }));
+}, [how, ended] as const);
 
 /** Opens a pane at rest, and waits until what is there already is no news. */
 async function elsewhere(page: Page, open: Way["open"]): Promise<void> {
