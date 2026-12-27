@@ -76,15 +76,14 @@ const under = async (repository: Repository, { folder }: Workspace, made: Opens)
   folder && await real(folder) === repository.root ? { ...made, main: (await opens(repository, repository.root, made.name)).label } : made;
 
 /** How GitHub and GitLab call what somebody asks to be pulled. No clone has these by itself. */
-const PULLED = /^refs\/(?:pull|merge-requests)\/\d{1,10}\/head$/, FETCH_MS = 40_000;
-/** The commit that the forge has under such a name. */
+const PULLED = /^refs\/(?:pull|merge-requests)\/\d{1,10}\/head$/, ASKS_MS = 15_000, FETCH_MS = 40_000;
+/** The commit that the forge has under such a name, brought here. No ref is made for it, not even for a moment: another fetch in the same repository would trip over that. And FETCH_HEAD is that of whichever fetch ended last, and others read it. */
 async function pulled(folder: string, base: string): Promise<string> {
-  // FETCH_HEAD is that of whichever fetch ended last, and others read it
-  const ref = `refs/ovis/start/${crypto.randomUUID()}`;
-  try {
-    await git(folder, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", `+${base}:${ref}`], FETCH_MS);
-    return (await git(folder, ["rev-parse", "--verify", ref], LISTS_MS)).trim();
-  } finally { await git(folder, ["update-ref", "-d", ref], LISTS_MS).catch(() => {}); }
+  const said = await git(folder, ["ls-remote", "origin", base], ASKS_MS), named = said.split("\n").map((line) => line.split("\t")).find(([, name]) => name === base)?.[0];
+  await git(folder, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", base], FETCH_MS);
+  const commit = named && await commitOf(folder, named);
+  if (!commit) throw new Refusal("The pull request was changed just now. Start again");
+  return commit;
 }
 /** Whether what is at `own` is only behind that commit. One that is neither that nor ahead of it is about something else, and is refused. */
 async function isBehind(folder: string, own: string, commit: string, branch: string): Promise<boolean> {
