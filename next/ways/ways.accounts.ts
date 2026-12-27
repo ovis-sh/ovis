@@ -243,7 +243,9 @@ export const ACCOUNT_WAYS: Ways = {
     await page.keyboard.press("Escape");
     await gone(codex);
     await until(() => pc.hubSignIns.size === 0);
-    await left.close();
+    // whoever has done with it goes back; WebKit draws no page behind another one
+    const back = async (from: Page): Promise<void> => { await from.close(); await page.bringToFront(); };
+    await back(left);
     await through("Claude");
     const claude = page.getByRole("dialog", { name: "Sign in to Claude" }), tab = await begins(), landed = claude.getByRole("textbox", { name: "On another device? Paste the address you landed on." });
     await landed.fill("https://elsewhere.example/?code=1");
@@ -257,13 +259,14 @@ export const ACCOUNT_WAYS: Ways = {
     await see(card(page).getByText("lent@example.com"));
     deepEqual(pc.hubSignInAsks.map((one) => one.replace(/ https?:.*/, "")), ["POST login codex", "DELETE login s1", "POST login claude", `POST callback claude ${state}`, `POST callback claude ${state}`]);
     ok(!(await all()).includes("never-kept"));
+    await back(tab);
     // a browser that opens no tab has a link, and so have an app and the home screen of an iPhone, which open none for it
     await page.evaluate(() => { window.open = () => null; });
     const link = claude.getByRole("link", { name: "Open sign-in page" }), byLink = async (n: number): Promise<void> => {
       await through("Claude");
       await start.click();
       await see(link);
-      deepEqual([await link.getAttribute("href"), await link.getAttribute("target"), context.pages().length], [`https://hub.example/authorize?state=s${n}`, "_blank", 2]);
+      deepEqual([await link.getAttribute("href"), await link.getAttribute("target"), context.pages().length], [`https://hub.example/authorize?state=s${n}`, "_blank", 1]);
       pc.hubSignIns.set(`s${n}`, "ok");
       await gone(claude);
     };
