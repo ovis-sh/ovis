@@ -55,7 +55,7 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
       event.preventDefault();
       event.stopPropagation();
     };
-    document.addEventListener("pointerdown", ({ pointerType }) => { by = pointerType === "mouse" ? "mouse" : "finger"; }, early);
+    document.addEventListener("pointerdown", ({ pointerType }) => { by = pointerType === "mouse" ? "mouse" : "finger"; held = false; }, early);
     document.addEventListener("mousedown", button, early);
     document.addEventListener("mouseup", button, early);
     document.addEventListener("contextmenu", (event) => {
@@ -99,6 +99,8 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
     // what it rested on is not pressed as well
     document.addEventListener("touchend", (event) => { if (held) event.preventDefault(); lift(); }, { ...early, passive: false });
     document.addEventListener("touchcancel", lift, early);
+    // a page that is put aside may never hear that the finger was lifted
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") lift(); }, early);
     return () => { lift(); stop.abort(); };
   }, []);
   const close = (): void => {

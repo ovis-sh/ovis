@@ -9,7 +9,7 @@ const still = matchMedia("(prefers-reduced-motion: reduce)");
 let settles: (() => void) | undefined;
 
 /** What stands in it: `scrolls` the rows, among `peers`, asked for anew at each look, and `put` gives it another place, and says when that is over. */
-interface Among { /** A finger has it, which would cover it. */ finger: boolean; scrolls: HTMLElement; peers: () => { peers: readonly HTMLElement[]; last: HTMLElement | undefined }; put: (there: There) => Promise<unknown> }
+interface Among { /** A finger has it, which would cover it. */ finger: boolean; scrolls: HTMLElement; peers: () => { peers: readonly HTMLElement[]; last: HTMLElement | undefined }; put: (there: There) => Promise<unknown>; /** The row is not in the list any more, and with it nothing is drawn. */ gone: () => void }
 export interface Lifted { move: (x: number, y: number) => void; /** It is let go of where it is. */ drop: () => void; /** It goes back to where it was; `at once` without being seen. */ back: (atOnce?: boolean) => void }
 
 /** The row itself, without those under it. */
@@ -37,7 +37,7 @@ function likeness(line: HTMLElement, row: HTMLElement): HTMLElement {
  * and it stays where it is, faint, so that nothing in the list goes from under anybody. A line shows where it would
  * come (`data-line` at the one beside that), and where there is none it cannot go. It is `drawn` until it is let go of.
  */
-export function lift(line: HTMLElement, at: { x: number; y: number }, { finger, scrolls, peers, put }: Among): Lifted {
+export function lift(line: HTMLElement, at: { x: number; y: number }, { finger, scrolls, peers, put, gone }: Among): Lifted {
   settles?.();
   const row = rowOf(line), from = row.getBoundingClientRect(), box = likeness(line, row), mark = document.body.appendChild(document.createElement("div")), indent = parseFloat(getComputedStyle(row.matches("a") ? row : row.querySelector("a") ?? row).paddingLeft) || 0;
   let { x, y } = at, frame = 0, last = performance.now(), there: There | undefined, lined: HTMLElement | undefined, moved = false, over = false, stood: [x: number, y: number] = [0, 0];
@@ -80,8 +80,8 @@ export function lift(line: HTMLElement, at: { x: number; y: number }, { finger, 
     mark.style.opacity = seen ? "1" : "0";
   };
   const look = (now: number): void => {
-    if (!line.isConnected) return back(true);
-    aim(Math.min(40, Math.max(0, now - last)));
+    if (!line.isConnected) return gone();
+    if (moved) aim(Math.min(40, Math.max(0, now - last)));
     last = now;
     frame = requestAnimationFrame(look);
   };
@@ -127,12 +127,13 @@ export function lift(line: HTMLElement, at: { x: number; y: number }, { finger, 
     setTimeout(lands, WAITS_MS);
     void put(to).finally(() => setTimeout(() => watch.disconnect(), WAITS_MS));
   };
+  frame = requestAnimationFrame(look);
   return {
     move: (toX, toY) => {
       if (over) return;
       ({ x, y } = { x: toX, y: toY });
       stand();
-      if (!moved) { moved = true; last = performance.now(); frame = requestAnimationFrame(look); }
+      moved = true;
     },
     drop, back,
   };

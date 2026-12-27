@@ -35,39 +35,54 @@ export function ordersRows(list: HTMLElement, peers: (key: string) => readonly s
     requestAnimationFrame(() => { if (line.contains(document.activeElement)) document.activeElement!.scrollIntoView({ block: "nearest" }); });
   }, { signal });
 
-  let ends = (): void => {};
+  let drawn: Lifted | undefined, over = new AbortController();
+  const back = (atOnce = false): void => { over.abort(); drawn?.back(atOnce); };
+  /** One press or finger begins, and has the listeners until it is over. Where nobody may ever hear of the release (the window loses the focus, the page is put aside) it is over at once, as with Escape or a second finger. */
+  const begin = (): { signal: AbortSignal; capture: true; passive: false } => {
+    back(true);
+    drawn = undefined;
+    over = new AbortController();
+    const held = { signal: over.signal, capture: true, passive: false } as const;
+    window.addEventListener("keydown", (event) => { if (drawn && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); back(); } }, held);
+    // of the window, and not of the field that had the focus
+    window.addEventListener("blur", ({ target }) => { if (target === window) back(); }, held);
+    window.addEventListener("touchstart", () => back(), held);
+    window.addEventListener("pagehide", () => back(true), held);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") back(true); }, held);
+    return held;
+  };
+  /** Whatever becomes of what is drawn, the release does not press what is under it as well. The next press does, also where that release was never heard of. */
+  const presses = (): void => {
+    const until = new AbortController(), last = { signal: until.signal, capture: true };
+    window.addEventListener("click", (click) => { click.preventDefault(); click.stopPropagation(); }, last);
+    for (const up of ["pointerup", "pointercancel"]) window.addEventListener(up, () => setTimeout(() => until.abort()), last);
+    window.addEventListener("pointerdown", () => until.abort(), last);
+    window.addEventListener("keydown", ({ key }) => { if (key === "Enter") until.abort(); }, last);
+  };
   const begins = (target: EventTarget | null): { line: HTMLElement; scrolls: HTMLElement } | null => {
     const line = target instanceof Element ? lineOf(target) : null, scrolls = line?.closest<HTMLElement>(".scrolls");
     return line && scrolls && among(line)().peers.length > 1 ? { line, scrolls } : null;
   };
-  const lifts = ({ line, scrolls }: { line: HTMLElement; scrolls: HTMLElement }, at: { x: number; y: number }, finger: boolean): Lifted => lift(line, at, { finger, scrolls, peers: among(line), put: (there) => place(line, there) });
+  const lifts = ({ line, scrolls }: { line: HTMLElement; scrolls: HTMLElement }, at: { x: number; y: number }, finger: boolean): Lifted => lift(line, at, { finger, scrolls, peers: among(line), put: (there) => place(line, there), gone: () => back(true) });
 
   list.addEventListener("pointerdown", (press) => {
     const it = press.pointerType !== "mouse" || press.button !== 0 || press.ctrlKey ? null : begins(press.target);
     if (!it) return;
-    ends();
-    const over = new AbortController(), held = { signal: over.signal, capture: true }, none = (event: Event): void => event.preventDefault();
-    let drawn: Lifted | undefined;
-    ends = () => { over.abort(); drawn?.back(true); };
+    const held = begin();
     // a browser would draw the link itself, and mark the words
-    for (const own of ["dragstart", "selectstart"]) list.addEventListener(own, none, held);
+    for (const own of ["dragstart", "selectstart"]) list.addEventListener(own, (event) => event.preventDefault(), held);
     window.addEventListener("pointermove", ({ clientX: x, clientY: y }) => {
       if (!drawn) {
         if (Math.hypot(x - press.clientX, y - press.clientY) < SLOP) return;
         drawn = lifts(it, { x: press.clientX, y: press.clientY }, false);
         // also over the page of somebody else, in a box beside the pane
         it.scrolls.setPointerCapture(press.pointerId);
-        // whatever becomes of it, what is pressed is not opened as well
-        const no = (click: Event): void => { click.preventDefault(); click.stopPropagation(); };
-        addEventListener("click", no, true);
-        for (const up of ["pointerup", "pointercancel"]) addEventListener(up, () => setTimeout(() => removeEventListener("click", no, true)), { once: true, capture: true });
+        presses();
       }
       drawn.move(x, y);
     }, held);
-    addEventListener("pointerup", () => { over.abort(); drawn?.drop(); }, held);
-    // of the window, and not of the field that had the focus
-    for (const gone of ["pointercancel", "blur"]) addEventListener(gone, ({ type, target }) => { if (type !== "blur" || target === window) { over.abort(); drawn?.back(); } }, held);
-    window.addEventListener("keydown", (event) => { if (drawn && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); over.abort(); drawn.back(); } }, held);
+    window.addEventListener("pointerup", () => { over.abort(); drawn?.drop(); }, held);
+    window.addEventListener("pointercancel", () => back(), held);
   }, { signal });
 
   // a finger that rests on a row lifts it: it is drawn from there, or has its menu when it is let go of
@@ -75,25 +90,22 @@ export function ordersRows(list: HTMLElement, peers: (key: string) => readonly s
     const { x, y, menu } = (event as CustomEvent<Rests>).detail, it = begins(event.target);
     if (!it) return;
     event.preventDefault();
-    ends();
-    const over = new AbortController(), held = { signal: over.signal, capture: true, passive: false }, drawn = lifts(it, { x, y }, true);
+    const held = begin(), one = drawn = lifts(it, { x, y }, true);
     let moved = false;
-    ends = () => { over.abort(); drawn.back(true); };
     // what the finger is on hears of it to the end, also when it is drawn anew meanwhile
     const hears = (type: string, act: (event: TouchEvent) => void): void => event.target!.addEventListener(type, (event) => act(event as TouchEvent), held);
     hears("touchmove", (move) => {
-      const [now] = move.touches;
-      if (!now || move.touches.length > 1) { over.abort(); return drawn.back(); }
+      const now = move.touches[0]!;
       // nothing is scrolled with it
       if (move.cancelable) move.preventDefault();
       if (!moved && Math.hypot(now.clientX - x, now.clientY - y) < FINGER_SLOP) return;
       moved = true;
-      drawn.move(now.clientX, now.clientY);
+      one.move(now.clientX, now.clientY);
     });
-    hears("touchend", () => { over.abort(); if (moved) return drawn.drop(); drawn.back(); menu(); });
-    hears("touchcancel", () => { over.abort(); drawn.back(); });
+    hears("touchend", () => { if (moved) { over.abort(); return one.drop(); } back(); menu(); });
+    hears("touchcancel", () => back());
   }, { signal });
   // Safari lets nobody keep it from scrolling who listens only once the finger is down (WebKit bug 185656)
   list.addEventListener("touchmove", () => {}, { passive: false, signal });
-  return () => { stop.abort(); ends(); };
+  return () => { stop.abort(); back(true); };
 }

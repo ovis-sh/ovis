@@ -120,6 +120,33 @@ async function toOrder({ page, pc, open }: Parameters<Ways[string]["walk"]>[0]) 
   return { now, line, shows, orders, draw, told };
 }
 
+/** A phone's list that is longer than what is seen, and a finger on it. */
+async function byFinger({ page, pc, open }: Parameters<Ways[string]["walk"]>[0]) {
+  const more = ["blog", "tools", "docs", "infra", "mobile", "relay", ...Array.from({ length: 12 }, (_, i) => `more-${i}`)], chromium = page.context().browser()!.browserType().name() === "chromium";
+  for (const id of more) pc.put({ kind: "workspace", id, name: id, panes: [`${id}-p`], tabs: [`${id}-tab`], folder: `/home/me/${id}` }, { ...pc.entities.get("pane:log") as Pane, id: `${id}-p`, title: id }, { kind: "tab", id: `${id}-tab`, name: null, shape: { pane: `${id}-p` }, alone: null });
+  const now = (): Pc => pc.entities.get("pc") as Pc, all = [...now().workspaces, ...more];
+  pc.put({ ...now(), workspaces: all, pins: [] });
+  pc.onChange = (change) => { if (change.do === "order_workspaces") pc.put({ ...now(), workspaces: change.workspaces }); return null; };
+  await open("/next/");
+  await come(page);
+  const line = (id: string): Locator => row(page, "workspace", `|${id}`), scrolled = (): Promise<number> => line("blog").evaluate((one) => one.closest(".scrolls")!.scrollTop), sheet = page.getByRole("dialog", { name: "blog", exact: true });
+  await until(() => listens(line("blog")));
+  await line("blog").scrollIntoViewIfNeeded();
+  /** A finger comes down on one, rests there for so long, goes on to `y` and is lifted. */
+  const goes = async (id: string, ms: number, y: number, stays = 0): Promise<void> => {
+    await settled(page);
+    const [x, from] = await middle(line(id)), steps = Array.from({ length: 12 }, (_, i): [number, number] => [x, from + (y - from) * (i + 1) / 12]);
+    if (!chromium) return fingers(page, [...Array.from({ length: Math.ceil(ms / 30) + 1 }, () => ({ 1: [x, from] as [number, number] })), ...steps.map((at) => ({ 1: at })), ...Array.from({ length: Math.ceil(stays / 30) }, () => ({ 1: [x, y] as [number, number] }))], 30);
+    const own = await page.context().newCDPSession(page), tell = (type: "touchStart" | "touchMove" | "touchEnd", at?: [number, number]) => own.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] });
+    await tell("touchStart", [x, from]);
+    await Bun.sleep(ms);
+    for (const at of steps) { await tell("touchMove", at); await Bun.sleep(16); }
+    await Bun.sleep(stays);
+    await tell("touchEnd");
+  };
+  return { now, all, chromium, line, scrolled, sheet, goes };
+}
+
 export const MENU_WAYS: Ways = {
   "a right click on a workspace has what can be done with it, and a group closes with its worktrees first": { ...PC, async walk({ page, pc, open }) {
     await open("/next/pane/pay");
@@ -1168,29 +1195,22 @@ export const MENU_WAYS: Ways = {
     await until(() => page.url().includes("blog"));
   } },
 
-  "a finger that has rested on a row draws it to another place, and one that goes at once scrolls the list": { async walk({ page, pc, open }) {
-    const more = ["blog", "tools", "docs", "infra", "mobile", "relay", ...Array.from({ length: 12 }, (_, i) => `more-${i}`)], chromium = page.context().browser()!.browserType().name() === "chromium";
-    for (const id of more) pc.put({ kind: "workspace", id, name: id, panes: [`${id}-p`], tabs: [`${id}-tab`], folder: `/home/me/${id}` }, { ...pc.entities.get("pane:log") as Pane, id: `${id}-p`, title: id }, { kind: "tab", id: `${id}-tab`, name: null, shape: { pane: `${id}-p` }, alone: null });
-    const now = (): Pc => pc.entities.get("pc") as Pc, all = [...now().workspaces, ...more];
-    pc.put({ ...now(), workspaces: all, pins: [] });
-    pc.onChange = (change) => { if (change.do === "order_workspaces") pc.put({ ...now(), workspaces: change.workspaces }); return null; };
-    await open("/next/");
-    await come(page);
-    const line = (id: string): Locator => row(page, "workspace", `|${id}`), scrolled = (): Promise<number> => line("blog").evaluate((one) => one.closest(".scrolls")!.scrollTop), sheet = page.getByRole("dialog", { name: "blog", exact: true });
-    await until(() => listens(line("blog")));
-    await line("blog").scrollIntoViewIfNeeded();
-    /** A finger comes down on one, rests there for so long, goes on to `y` and is lifted. */
-    const goes = async (id: string, ms: number, y: number, stays = 0): Promise<void> => {
-      await settled(page);
-      const [x, from] = await middle(line(id)), steps = Array.from({ length: 12 }, (_, i): [number, number] => [x, from + (y - from) * (i + 1) / 12]);
-      if (!chromium) return fingers(page, [...Array.from({ length: Math.ceil(ms / 30) + 1 }, () => ({ 1: [x, from] as [number, number] })), ...steps.map((at) => ({ 1: at })), ...Array.from({ length: Math.ceil(stays / 30) }, () => ({ 1: [x, y] as [number, number] }))], 30);
-      const own = await page.context().newCDPSession(page), tell = (type: "touchStart" | "touchMove" | "touchEnd", at?: [number, number]) => own.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] });
-      await tell("touchStart", [x, from]);
-      await Bun.sleep(ms);
-      for (const at of steps) { await tell("touchMove", at); await Bun.sleep(16); }
-      await Bun.sleep(stays);
-      await tell("touchEnd");
-    };
+  "a window that loses the focus while a row is drawn, and never hears of the release, opens the next one that is clicked": { ...PC, async walk(walk) {
+    const { page, pc } = walk, { line, draw } = await toOrder(walk);
+    await page.evaluate("window.addEventListener('pointerup', (event) => event.stopImmediatePropagation(), { capture: true, once: true })");
+    await draw("tools", "checkout", .1);
+    await see(page.locator("li[data-line=before]").filter({ has: line("checkout") }));
+    await page.evaluate("window.dispatchEvent(new Event('blur'))");
+    await settled(page);
+    await page.mouse.up();
+    equal(new URL(page.url()).pathname, "/next/pane/pay");
+    await line("blog").click();
+    await until(() => page.url().includes("blog"));
+    deepEqual(pc.layouts, []);
+  } },
+
+  "a finger that has rested on a row draws it to another place, and one that goes at once scrolls the list": { async walk(walk) {
+    const { page, pc } = walk, { now, all, chromium, line, scrolled, sheet, goes } = await byFinger(walk);
     const { y, height } = (await line("tools").boundingBox())!, was = await scrolled();
     await goes("blog", 650, y + height * .9);
     await until(() => pc.layouts.length === 1);
@@ -1225,6 +1245,44 @@ export const MENU_WAYS: Ways = {
     await see(sheet.getByRole("button", { name: "Rename workspace" }));
     await gone(page.locator("[data-lifted]"));
     equal(new URL(page.url()).pathname, "/next/");
+    await sheet.getByRole("button", { name: "Cancel" }).click();
+    await gone(sheet);
+    await tap(line("blog"));
+    await until(() => page.url().includes("blog"));
+  } },
+
+  "a row that a finger draws goes back where the page may not hear of the finger any more, and the next tap opens a row": { async walk(walk) {
+    const { page, pc } = walk, { now, all, line, goes } = await byFinger(walk);
+    const { height } = (await line("tools").boundingBox())!;
+    // Escape puts it back, and so does what may keep the page from hearing of the finger; to lift it later does nothing more
+    const asides: Record<string, () => Promise<void>> = {
+      escape: () => page.keyboard.press("Escape"),
+      blur: () => page.evaluate("window.dispatchEvent(new Event('blur'))"),
+      pagehide: () => page.evaluate("window.dispatchEvent(new Event('pagehide'))"),
+      hidden: () => page.evaluate("Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.visibilityState"),
+      second: () => page.evaluate("document.body.dispatchEvent(Object.assign(new Event('touchstart', { bubbles: true }), { touches: [{}, {}] }))"),
+    };
+    for (const aside of Object.values(asides)) {
+      const lifts = goes("docs", 650, (await line("blog").boundingBox())!.y + height * .9, 1500);
+      await see(page.locator("li[data-line=before]").filter({ has: line("tools") }));
+      await aside();
+      await lifts;
+      await Bun.sleep(200);
+      await settled(page);
+      deepEqual(pc.layouts, []);
+      equal(await page.getByRole("button", { name: "Rename workspace" }).count(), 0);
+      equal(new URL(page.url()).pathname, "/next/");
+    }
+    // and it is over where the row itself is taken away
+    const lifts = goes("docs", 650, (await line("blog").boundingBox())!.y + height * .9, 1500);
+    await see(page.locator("li[data-line=before]").filter({ has: line("tools") }));
+    pc.put({ ...now(), workspaces: all.filter((id) => id !== "docs") });
+    await gone(line("docs"));
+    await lifts;
+    await settled(page);
+    deepEqual(pc.layouts, []);
+    await tap(line("blog"));
+    await until(() => page.url().includes("blog"));
   } },
 
   "a workspace goes to another place by the keys and by its menu, and says why where it was not done": { ...PC, async walk(walk) {
