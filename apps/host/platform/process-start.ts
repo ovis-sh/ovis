@@ -29,15 +29,14 @@ export function processStartedAt(pid: number): number | null {
 /** Linux: a start in ticks after boot, NaN when it cannot be read. */
 const startTicks = (pid: number): number => Number(statOf(pid)?.[19]);
 
-/** `btime`, in ms, and how far the wall clock was from the uptime as it was read: it is another one only once the clock was set. */
-let boot: { at: number; offset: number } | undefined;
-/** The uptime may come in whole seconds. */
-const CLOCK_SET_MS = 2_000;
-/** Linux: when this host started, by /proc/stat, which has a line for each core and interrupt: 17 kB on 128 cores, for one number. */
+/** `btime` in ms, as it was read last. */
+let boot = NaN;
+/** It is the wall clock less the uptime, in whole seconds, and the uptime may come in such as well. */
+const BOOT_OFF_MS = 2_000;
+/** Linux: when this host started, by /proc/stat, which has a line for each core and interrupt: 17 kB on 128 cores, for one number. Read again once the clock and the uptime say another time, as after the clock was set. */
 function bootTime(): number {
-  const offset = Date.now() - uptime() * 1000;
-  if (!boot || Math.abs(offset - boot.offset) > CLOCK_SET_MS) boot = { at: Number(readFileSync("/proc/stat", "utf8").match(/^btime (\d+)$/m)?.[1]) * 1000, offset };
-  return boot.at;
+  if (!(Math.abs(Date.now() - uptime() * 1000 - boot) <= BOOT_OFF_MS)) boot = Number(readFileSync("/proc/stat", "utf8").match(/^btime (\d+)$/m)?.[1]) * 1000;
+  return boot;
 }
 
 /** Linux: the boot and the start's ticks after it. */

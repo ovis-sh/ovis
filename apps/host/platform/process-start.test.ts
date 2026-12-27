@@ -1,5 +1,6 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
+import { uptime } from "node:os";
 import { ODD_NAME, procFiles, statLine } from "./linux-process.fake.ts";
 import { foregroundStamp, processStartedAt, processStartedAtAsync, processStartIdentity, processStartLowerBound, processStartUpperBound, processStartUpperBoundAsync } from "./process-start.ts";
 
@@ -117,14 +118,17 @@ describe.skipIf(process.platform !== "linux")("a Linux start from the stat line"
   const boot = { "/proc/stat": "cpu 1 2 3\nbtime 1790000000\n", "/proc/uptime": "100.00 50.00\n" };
   const readings = () => [processStartedAt, processStartIdentity, processStartUpperBound, processStartLowerBound].map((read) => read(PID));
 
-  it("asks when the host started once, and again only after the clock was set", () => {
-    const at = 1_790_500_000_000, files = (boot: string | { code: string }) => procFiles({ "/proc/stat": boot, [STAT]: statLine() });
-    using now = spyOn(Date, "now").mockReturnValue(at);
+  it("asks when the host started once, and again only where the clock and the uptime say another time", () => {
+    const files = (boot: string | { code: string }) => procFiles({ "/proc/stat": boot, [STAT]: statLine() }), up = uptime() * 1000;
+    using now = spyOn(Date, "now").mockReturnValue(1_790_000_000_000 + up);
     { using _files = files("btime 1790000000\n"); expect(processStartedAt(PID)).toBe(1_790_000_042_420); }
     // it is not asked for, or this could not tell
     { using _files = files({ code: "EIO" }); expect(processStartedAt(PID)).toBe(1_790_000_042_420); }
-    now.mockReturnValue(at + 3_600_000);
+    now.mockReturnValue(1_790_003_600_000 + up);
     { using _files = files("btime 1790003600\n"); expect(processStartedAt(PID)).toBe(1_790_003_642_420); }
+    // what cannot be right is not kept
+    { using _files = files("btime 5\n"); now.mockReturnValue(1_790_000_000_000 + up); expect(processStartedAt(PID)).toBe(47_420); }
+    { using _files = files("btime 1790000000\n"); expect(processStartedAt(PID)).toBe(1_790_000_042_420); }
   });
 
   it("is read after the last ') ' of a name that holds one", () => {
