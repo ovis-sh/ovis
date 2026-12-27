@@ -3103,6 +3103,27 @@ export const WAYS: Ways = {
     ok(!page.url().includes("terminal"));
   } },
 
+  "a terminal that stands in for a chat says why beside its end, and keeps its rows whole, to be moved sideways": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.unread.add("pay");
+    pc.rows = 80;
+    await open();
+    const screen = page.locator("pre", { hasText: "Only the terminal" }), why = page.getByText("No record of this conversation was found.");
+    await see(screen.getByText("row 79"));
+    const stands = (): Promise<boolean> => why.evaluate((words) => {
+      const log = words.closest("[role=log]")!, { top } = words.getBoundingClientRect(), edge = log.getBoundingClientRect().top;
+      return log.scrollHeight > log.clientHeight + 400 && top >= edge - 1 && top < edge + 40;
+    });
+    await until(stands);
+    const rows = await screen.evaluate((box) => {
+      const { height, right } = box.getBoundingClientRect(), row = parseFloat(getComputedStyle(box).lineHeight);
+      box.scrollLeft = 1e6;
+      return { many: Math.round(box.clientHeight / row), inside: height > 0 && right <= innerWidth, moved: box.scrollLeft > 0, page: document.documentElement.scrollWidth <= innerWidth };
+    });
+    deepEqual(rows, { many: 81, inside: true, moved: true, page: true });
+    ok(await stands());
+  } },
+
   "a message that the agent took and never wrote down says so, and gives its words back, also where it went before the conversation was here": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const here = Promise.withResolvers<void>(), fetch = pc.fetch.bind(pc);
@@ -3124,7 +3145,6 @@ export const WAYS: Ways = {
     pc.change("pay", { chat: "unread" });
     const screen = page.locator("pre", { hasText: "Only the terminal" });
     await see(screen);
-    ok(await screen.evaluate((box) => box.scrollWidth <= box.clientWidth && box.scrollHeight <= box.clientHeight && box.getBoundingClientRect().height > 30));
     await Bun.sleep(300);
     pc.unread.delete("pay");
     pc.change("pay", { chat: "read" });
@@ -10092,10 +10112,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("heading", { name: "Codex" }));
     equal(pc.typed.at(-1), JSON.stringify({ do: "new_tab", workspace: "checkout", folder: "/home/me/shop", start: { agent: "codex", resume: "a2b4" } }));
 
-    await page.getByRole("button", { name: "More" }).tap();
-    await page.getByRole("button", { name: "Close workspace" }).tap();
-    await see(page.getByText(/All 4 terminals in it end/));
-    await page.getByRole("alertdialog").getByRole("button", { name: "Close workspace" }).tap();
+    await openList(page, open);
+    await tap(page.locator(".list").getByRole("button", { name: "Actions for checkout-api" }).first());
+    await tap(page.getByRole("dialog", { name: "checkout-api" }).getByRole("button", { name: "Close group" }));
+    await see(page.getByText(/All 7 terminals in it end/));
+    await page.getByRole("alertdialog").getByRole("button", { name: "Close group" }).tap();
     await see(page.getByRole("link", { name: /cli-tools/ }));
     equal(await page.getByRole("link", { name: /checkout-api/ }).count(), 0);
   } },
@@ -11419,9 +11440,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
 
   "the question before a workspace is closed goes away with the workspace it asks about": { async walk({ page, pc, open }) {
-    await open("/next/pane/pay");
-    await page.getByRole("button", { name: "More" }).tap();
-    await page.getByRole("button", { name: "Close workspace" }).tap();
+    await openList(page, open);
+    await tap(page.locator(".list").getByRole("button", { name: "Actions for checkout-api" }).first());
+    await tap(page.getByRole("dialog", { name: "checkout-api" }).getByRole("button", { name: "Close group" }));
     await see(page.getByText(/terminals in it end/));
     // as a tapped alert does
     await page.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: '/next/pane/count' } }))");
@@ -13694,17 +13715,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(search(page));
   } },
 
-  "More leaves out controls already in sight on a PC, brings Search back while the list is folded, puts changed files first, and buttons carry their shortcuts": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "More leaves out controls already in sight on a PC, brings Search back while the list is folded, has the changed files, and buttons carry their shortcuts": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/next/pane/pay");
     const head = page.locator(".pane > header"), more = head.getByRole("button", { name: "More", exact: true });
     await see(more);
-    // Changed files is out of the head, and stands first in More with its count; list open leaves out switch and Search, while New tab with agent stays
+    // Changed files is out of the head, and stands in More with its count; list open leaves out switch and Search, while New tab with agent stays
     equal(await head.getByRole("link", { name: /^Changed files/ }).count(), 0);
     await more.click();
     const changed = page.getByRole("menuitem", { name: "Changed files 3", exact: true });
     await see(changed);
-    equal((await page.getByRole("menuitem").first().textContent())?.trim(), "Changed files 3");
     await see(page.getByRole("menuitem", { name: /^Search conversation/ }));
     await see(page.getByRole("menuitem", { name: /^To my message above/ }));
     await see(page.getByRole("menuitem", { name: "New tab with agent…", exact: true }));
@@ -13780,20 +13800,33 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const goneItem of [/^New tab with agent…$/, /^New tab here$/, /^Changed files/]) equal(await page.getByRole("menuitem", { name: goneItem }).count(), 0);
   } },
 
-  "on a phone More shows New tab with agent and changed files first with its count, and keeps rows without a button": { async walk({ page, pc, open }) {
+  "on a phone Search opens the list with its field also before that list is made ready behind the chat": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // the list comes a second after the page, which here never passes
+    await page.addInitScript("{ const later = setTimeout; globalThis.setTimeout = (act, ms, ...rest) => ms === 1000 ? 0 : later(act, ms, ...rest); }");
+    await open("/next/pane/pay/chat");
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    equal(await page.locator(".list").count(), 0);
+    await tap(page.getByRole("dialog", { name: "More" }).getByRole("button", { name: "Search", exact: true }));
+    await until(() => page.evaluate("document.activeElement?.matches('input[type=search]')"));
+    equal(new URL(page.url()).pathname, "/next/");
+  } },
+
+  "on a phone More has the rows of today's Ovis first and then the new ones, and none that closes a workspace": { async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay"], tabs: ["pay-tab"] });
+    pc.change("count", { status: "blocked" });
     await open("/next/pane/pay");
     await see(page.getByRole("button", { name: "New tab", exact: true }));
     equal(await page.locator(".pane > header").getByRole("link", { name: /^Changed files/ }).count(), 0);
+    // what the chat adds stands above all others where the menu is open already
+    await see(page.locator("[role=log] .row").first());
     await page.getByRole("button", { name: "More", exact: true }).tap();
     const sheet = page.getByRole("dialog", { name: "More" });
     await see(sheet);
     await see(sheet.getByText("Changed files 3", { exact: true }));
-    // one Changed files row, first in the sheet, with its count
-    equal((await sheet.getByRole("button").first().textContent())?.trim(), "Changed files 3");
-    equal(await sheet.getByText(/^Changed files/).count(), 1);
-    for (const kept of ["Search conversation", "To my message above", "Files", "Web page", "New tab with agent…", "Copy link", "Close workspace"]) await see(sheet.getByText(kept, { exact: true }));
+    const rows = (await sheet.locator("button > span:first-of-type, a > span:first-of-type").allInnerTexts()).filter((name) => !/^(?:Back to the earlier|Open in the old)/.test(name));
+    deepEqual(rows, ["Open the next one that waits", "Search", "Search conversation", "Files", "Pull requests", "Copy link", "Alerts on this device", "Changed files 3", "To my message above", "Web page", "New tab with agent…"]);
     equal(await sheet.getByText("New tab here", { exact: true }).count(), 0);
     // tapping Changed files opens the changes screen, whose Back button returns to the pane
     await tap(sheet.getByRole("button", { name: "Changed files 3", exact: true }));
@@ -13805,6 +13838,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(sheet);
     await tap(sheet.getByRole("button", { name: "New tab with agent…", exact: true }));
     await see(page.getByRole("heading", { name: "New tab · checkout-api" }));
+    await page.goBack();
+    await see(page.getByRole("button", { name: "More", exact: true }));
+    // the search is that of the list, which is opened for it
+    await tap(page.getByRole("button", { name: "More", exact: true }));
+    await see(sheet);
+    await tap(sheet.getByRole("button", { name: "Search", exact: true }));
+    await gone(sheet);
+    await until(() => page.evaluate("document.activeElement?.matches('input[type=search]')"));
+    equal(new URL(page.url()).pathname, "/next/");
     await page.goBack();
     await see(page.getByRole("button", { name: "More", exact: true }));
     // nothing uncommitted: Changed files stays on a phone too, without a count
