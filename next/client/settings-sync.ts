@@ -304,7 +304,7 @@ export function write(name: string, value: unknown, pc?: { address: string; watc
       had: name in all, value: all[name], themed: name in fields(saved("ovis:themes")), brought: fields(saved("ovis:custom-themes"))[SIDES[name] ?? ""],
       extra: name in USAGE_SEPARATE ? saved(USAGE_SEPARATE[name]!) : undefined, picked: fields(saved("ovis:next-usage"))[USAGE_CHOICE_FIELD[name] ?? ""],
     });
-    if (name === "quickReplies" && !pending.has("quickReplies")) listBase = stringList(sharedValue("quickReplies")) ?? [...DEFAULT_REPLIES];
+    if (name === "quickReplies" && !pending.has("quickReplies")) listBase = stringList(all["quickReplies"]) ?? stringList(said.byPc["quickReplies"]) ?? [...DEFAULT_REPLIES];
     if (MAP_KEYS.has(name) && !pending.has(name)) mapBases.set(name, isRecord(sharedValue(name)) ? { ...sharedValue(name) as Record<string, unknown> } : {});
   }
   if (name === "alertFilters") {
