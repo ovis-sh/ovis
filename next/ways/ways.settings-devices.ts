@@ -930,9 +930,11 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     const other = await page.context().newPage(), mini = { name: "Show 맥미니 in sidebar" }, hatch = { name: "Show 호스트해치 in sidebar" }, now = (at: Page, of: { name: string }): Promise<string | null> => at.getByRole("switch", of).getAttribute("aria-checked");
     await open("/next/settings/devices");
     await other.goto(page.url());
-    for (const at of [page, other]) { await at.getByText("More settings").click(); await see(at.getByRole("switch", mini)); }
+    // what is pressed stands in front: WebKit draws a page behind another one so seldom that a press on it may not come through in time
+    for (const at of [page, other]) { await at.bringToFront(); await at.getByText("More settings").click(); await see(at.getByRole("switch", mini)); }
     await other.getByRole("switch", mini).click();
     await until(async () => await now(page, mini) === "false");
+    await page.bringToFront();
     await page.getByRole("switch", hatch).click();
     await until(async () => await now(other, hatch) === "false");
     deepEqual([await now(page, mini), await now(other, mini), await now(page, hatch)], ["false", "false", "false"]);
