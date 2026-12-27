@@ -11,21 +11,16 @@ import { NEXT_META } from "../next/bridge/lib/nextShell.ts";
 import { NEXT_CHUNKS } from "../next/bridge/chunks.ts";
 
 const CLIENT = join(import.meta.dirname, "../next/client");
-const OWN = '<script type="module" src="./main.tsx"></script>', FIRST = '<script type="module" src="../bridge/first.ts"></script>', HEAD = "<head>\n", TITLE = "<title>";
+const OWN = '<script type="module" src="./main.tsx"></script>', FIRST = '<script type="module" src="../bridge/first.ts"></script>', HEAD = "<head>\n", MANIFEST = 'href="/manifest.webmanifest?v=2"';
 
 /** next/client/index.html as this page: it starts with the way handed in, and an app is installed from it as from today's. */
 export function nextIndexHtml(html: string, env: Record<string, string | undefined> = {}): string {
   const isFirst = html.includes(FIRST);
-  for (const part of [isFirst ? FIRST : OWN, HEAD, TITLE]) if (html.split(part).length !== 2) throw new Error(`next/client/index.html must hold exactly one ${part.trim()}`);
+  for (const part of [isFirst ? FIRST : OWN, HEAD, MANIFEST]) if (html.split(part).length !== 2) throw new Error(`next/client/index.html must hold exactly one ${part.trim()}`);
   return html.replace(OWN, '<script type="module" src="../bridge/main.ts"></script>')
     .replace(HEAD, () => `${HEAD}${[SHELL_META, ...env["OVIS_NEXT_DOOR"] === "1" ? [`<meta name="ovis-door" content="1" />`] : [], ...accountMetas(env)].map((meta) => `    ${meta}\n`).join("")}`)
-    .replace(TITLE, `<meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="Ovis" />
-    <link rel="manifest" href="${isFirst ? "" : "../"}manifest.webmanifest?v=2" crossorigin="use-credentials" />
-    <link rel="icon" href="/favicon.ico?v=sheep2" sizes="32x32" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=sheep2" />
-    ${TITLE}`);
+    // a browser takes the first one that a page names: that of the PC, whose app opens there
+    .replace(MANIFEST, `href="${isFirst ? "" : "../"}manifest.webmanifest?v=2"`);
 }
 
 /**
