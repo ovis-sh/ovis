@@ -86,6 +86,8 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
       const on = over(target);
       if (!on || isPane(on) || touches.length > 1) return;
       down = touches[0]!;
+      // a row that is taken away meanwhile stands in no page, and only itself hears of the finger's end
+      for (const type of ["touchend", "touchcancel"]) target!.addEventListener(type, lift, { signal, passive: true });
       rests = setTimeout(() => { hold(true); by = "finger"; open(on, target, down!.clientX, down!.clientY); }, RESTS_MS);
     }, { ...early, passive: true });
     document.addEventListener("touchmove", ({ touches: [now] }) => { if (down && now && Math.hypot(now.clientX - down.clientX, now.clientY - down.clientY) > SLOP) clearTimeout(rests); }, { ...early, passive: true });
