@@ -40,7 +40,7 @@ const todays = async (page: Page, origin: string): Promise<void> => {
 /** The new screens are drawn: the list, or the pane that this phone looked at last. */
 const isNew = async (page: Page): Promise<void> => {
   await page.waitForURL(({ pathname }) => pathname === "/next/" || pathname.startsWith("/next/pane/"));
-  await page.getByRole("link", { name: "Settings" }).or(page.locator("a.back")).first().waitFor();
+  await page.getByRole("link", { name: "Settings", exact: true }).or(page.locator("a.back")).first().waitFor();
 };
 /** Today's app is there, and at this pane, which it has also written down for the next time. */
 async function today(page: Page, pane: string): Promise<void> {
@@ -63,7 +63,7 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     assert.equal(await page.getByRole("button", { name: "Open the new screens" }).count(), 0, "off: today's screens offer no other ones");
     await page.goto(`${origin}/next/settings`);
     await page.getByRole("button", { name: "Close settings" }).tap();
-    await page.getByRole("link", { name: "Settings" }).waitFor();
+    await page.getByRole("link", { name: "Settings", exact: true }).waitFor();
     assert.equal(await page.getByText("New screens.").count(), 0, "off: the new screens say nothing of today's");
   });
 
@@ -242,7 +242,7 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
   await phone(session, false, async (page) => {
     await page.goto(`${origin}/`);
     await at(page, "/next/");
-    await page.getByRole("link", { name: "Settings" }).waitFor();
+    await page.getByRole("link", { name: "Settings", exact: true }).waitFor();
     assert.equal(await page.getByText("New screens.").count(), 0);
   });
 });
@@ -281,8 +281,10 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-token-", ensureClient: () 
   });
   await phone(session, false, async (page) => {
     await page.goto(`${origin}/#auth=new-screens-token`);
-    await at(page, "/next/");
-    await page.getByRole("link", { name: "Settings" }).waitFor();
+    await isNew(page);
+    assert.equal(new URL(page.url()).hash, "");
+    await page.goto(`${origin}/?pane=${name}#auth=new-screens-token`);
+    await at(page, `/next/pane/${name}/terminal`);
   });
 });
 console.log("The new screens and today's lead to each other, and only where the PC opens the new ones first.");
