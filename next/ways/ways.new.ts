@@ -699,8 +699,9 @@ export const NEW_WAYS: Ways = {
     await open("/next/new");
     const address = field(page, "Repository, issue, or PR URL"), held = (): Promise<string> => page.evaluate<string>("JSON.stringify([{ ...sessionStorage }, { ...localStorage }, document.body.innerHTML, [...document.querySelectorAll('input, textarea')].map((one) => one.value)])");
     const refuses = async (): Promise<void> => { await see(page.getByText("An address with a name or a password in it is not taken.", { exact: false })); equal(await address.inputValue(), ""); ok(!/s3cret|alice/.test(await held())); };
-    // the form takes the keyboard as it comes, also from a field that somebody is quicker in than anybody can be
-    await until(() => page.evaluate<boolean>("document.activeElement?.hasAttribute('data-first') === true"));
+    // the form takes the keyboard as it comes, also from a field that a way is quicker in than anybody can be
+    const comes = (): Promise<void> => until(() => page.evaluate<boolean>("document.activeElement?.hasAttribute('data-first') === true"));
+    await comes();
     await field(page, "Directory").fill("https://alice:s3cret@github.com/acme/app");
     await refuses();
     // nor while it is typed, before its @ tells what it is
@@ -714,6 +715,7 @@ export const NEW_WAYS: Ways = {
     equal(pc.gitsAsked.some((asked) => /s3cret/.test(asked)), false);
     // whatever of an address stands in the field of the folder
     for (const [typed, rest] of [["ssh://alice:s3cret", "@"], ["ssh://forge.test/acme?token=s3cret", ""]] as const) {
+      await comes();
       await field(page, "Directory").fill("");
       await field(page, "Directory").pressSequentially(typed);
       ok(!/s3cret/.test(await page.evaluate<string>("JSON.stringify({ ...sessionStorage })")), typed);
@@ -725,6 +727,7 @@ export const NEW_WAYS: Ways = {
       ok(!/s3cret|alice/.test(await held()));
     }
     await page.reload();
+    await comes();
     ok(!/s3cret/.test(await held()));
     // one that signs in with a key has no secret in it
     await page.getByRole("button", { name: "Git / Issue / PR", exact: true }).click();
