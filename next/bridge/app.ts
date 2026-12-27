@@ -26,6 +26,9 @@ export function useAppsClipboard(): void {
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: readClipboardText, writeText, write, ...has("read") && { read } } });
 }
 
+/** As boot.ts: WebKit shows a page that somebody comes back to as it was left, and nothing that it waits for of the app comes any more. */
+export function startsAnew(): void { window.addEventListener("pageshow", ({ persisted }) => { if (persisted) location.reload(); }); }
+
 const warn = (error: unknown): void => { console.warn("Ovis: this device's alerts were not looked after", error); };
 /** How an alert names a PC, and where that stands on a page a PC serves itself. */
 const addressOf = (machine: string): string => machine === "local" || !machine ? "" : machine.startsWith("shell-pc-") ? nextPc("", machine) : `/pc/${encodeURIComponent(machine)}`;

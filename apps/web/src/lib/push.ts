@@ -2,7 +2,6 @@ import type { AlertPrefs } from "../../../../packages/protocol/notify-policy.ts"
 import { ApiError } from "@ovis/sdk/host";
 import { host } from "./host.ts";
 import { callNative, hasNativePlugin, PUSH_PLUGIN } from "../../../../next/bridge/lib/nativeApp.ts";
-import { visiting } from "./newScreens.ts";
 import { notificationState } from "../../../../next/bridge/lib/notifications.ts";
 import { recordConfirmation, recordTestFailure } from "./pushConfirm.ts";
 import { endOtherSubscriptions } from "./pushElsewhere.ts";
@@ -140,15 +139,15 @@ export function currentPushOperation(): Promise<void> {
 
 /**
  * Two overlapping `subscribe()` calls make Chrome issue TWO subscriptions and keep only the later one, so the
- * confirmation push could go to a dead endpoint.
+ * confirmation push could go to a dead endpoint. `visiting`: today's page was opened from the new screens for something.
  */
-export function ensurePushSubscription(alerts?: AlertPrefs): Promise<string | null> {
+export function ensurePushSubscription(alerts?: AlertPrefs, visiting = (): boolean => false): Promise<string | null> {
   if (pending) return pending;
   epoch += 1;
   const request = operations.catch(() => undefined).then(() => {
     const handedOver = recovered;
     recovered = null;
-    return subscribeDevice(alerts, handedOver);
+    return subscribeDevice(alerts, visiting, handedOver);
   }).then((endpoint) => {
     registered = endpoint;
     if (endpoint !== null) pcTook(endpoint);
@@ -173,7 +172,7 @@ async function fromNewScreens(): Promise<void> {
   try { if (await caches.has("ovis-next")) await (await caches.open("ovis-next")).delete("/v1/alerts"); } catch {}
 }
 
-async function subscribeDevice(alerts?: AlertPrefs, handedOver: Recovered | null = null): Promise<string | null> {
+async function subscribeDevice(alerts: AlertPrefs | undefined, visiting: () => boolean, handedOver: Recovered | null): Promise<string | null> {
   if (!pushSupported() || notificationState() !== "granted") return null;
   if (appPush()) return subscribeApp(alerts);
   const registration = await workerRegistration();

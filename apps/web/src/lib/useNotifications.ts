@@ -5,6 +5,7 @@ import type { Settings } from "./settings-model.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { sendTestPush } from "./api.ts";
 import { notificationState, refreshNotificationState, requestNotificationPermission, type NotificationState } from "../../../../next/bridge/lib/notifications.ts";
+import { visiting } from "./newScreens.ts";
 import { ensurePushSubscription, heldPushSubscription, pushStillStands, pushSupported, registeredPushEndpoint, removeOtherPushSubscriptions, removePushSubscription } from "./push.ts";
 import { refreshPushHealth, resetPushHealth, runPushAction, type PushActionOutcome, type PushActionResult } from "./pushHealth.ts";
 import { hasNativePlugin, PUSH_PLUGIN } from "../../../../next/bridge/lib/nativeApp.ts";
@@ -100,7 +101,7 @@ export function useNotificationSwitch({ updateSettings, locked, notifications, s
     try {
       let endpoint: string | null;
       try {
-        endpoint = await ensurePushSubscription(alertsRef.current);
+        endpoint = await ensurePushSubscription(alertsRef.current, visiting);
       } catch (err) {
         console.warn("web push unavailable, alerts stay tab-only", err);
         return subscribeFailure(err);
@@ -168,7 +169,7 @@ export function useNotificationSwitch({ updateSettings, locked, notifications, s
     let again: ReturnType<typeof setTimeout> | undefined;
     const register = (): void => {
       clearTimeout(again);
-      ensurePushSubscription(alerts)
+      ensurePushSubscription(alerts, visiting)
         .then((endpoint) => {
           failed = false;
           if (!cancelled) setPushOn(endpoint !== null);
