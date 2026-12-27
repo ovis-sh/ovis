@@ -13,7 +13,7 @@ const FACE = "grid size-8 place-items-center rounded-full bg-primary text-on-pri
 export interface Folded { open: boolean; turn: () => void }
 
 /** What others do with the line. */
-export interface Line { field: HTMLTextAreaElement; put(text: string): void }
+export interface Line { field: HTMLTextAreaElement; put: (text: string) => void; /** What puts a text where the line is marked now, though somebody types on until it comes. */ here: () => (text: string) => void }
 
 /** A keyboard that is asked for the word it composes has given it by then. */
 const WORD_MS = 300;
@@ -31,10 +31,15 @@ export function InputLine({ line, drafts, draftKey, send, folded }: { line: Ref<
     const box = field.current!, { text } = drafts.of(draftKey);
     if (!composing.current && box.value !== text) box.value = text;
   }, [given, drafts, draftKey]);
-  useImperativeHandle(line, () => ({ field: field.current!, put(text) {
+  const put = (text: string, from = field.current!.selectionStart, to = field.current!.selectionEnd): void => {
     const box = field.current!;
-    box.setRangeText(text, box.selectionStart, box.selectionEnd, "end");
+    // who is further on by now stays there
+    box.setRangeText(text, from, to, box.selectionStart > to ? "preserve" : "end");
     keep(box.value);
+  };
+  useImperativeHandle(line, () => ({ field: field.current!, put: (text) => put(text), here: () => {
+    const { selectionStart: from, selectionEnd: to, value } = field.current!, before = value.slice(0, to);
+    return (text) => field.current!.value.startsWith(before) ? put(text, from, to) : put(text);
   } }));
 
   const submit = (insert = inserts.current): void => {
