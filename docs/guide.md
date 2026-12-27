@@ -14,7 +14,7 @@ is ready. Other tabs keep their current page until you reload them.
 To switch back, choose **More → Back to the earlier screens** in a pane, or use the back arrow
 at the foot of the list when there is no pane menu. In the earlier screens, choose **Open the new
 screens** at the foot of the sidebar. Your choice stays in this browser on this device.
-**Settings → Other settings** is a temporary visit. Closing it brings you back.
+For a temporary visit, open **Settings** and choose **Other settings**. Closing it brings you back.
 
 The two views share message drafts, terminal input lines, settings and the alert subscription at the
 same address. A queued message in the earlier view stays there so it cannot be sent twice. If a
