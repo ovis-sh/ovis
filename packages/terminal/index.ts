@@ -451,7 +451,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
         } else {
           typing.reset();
           again = true;
-          term.write(bytes, () => {
+          // a new size takes the rows off the page: they are there again before the browser shows it
+          term.writeNow(bytes, () => {
             again = false;
             term.paintDone();
             done();

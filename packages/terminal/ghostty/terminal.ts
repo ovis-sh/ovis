@@ -309,6 +309,11 @@ export class GhosttyTerminal {
     } else {
       this.renderer?.setNativeScroll(false);
     }
+    this.drawAtOnce();
+  }
+
+  /** In this very task where that can be, else in the next frame that can. */
+  private drawAtOnce(): void {
     if (this.vt && this.renderer && this.dims && !this.syncOutputMode() && (typeof document === "undefined" || !document.hidden)) {
       this.flushDraw();
     } else {
@@ -648,6 +653,9 @@ export class GhosttyTerminal {
     if (!this.pending) this.queue.drainSoon();
   }
 
+  /** Within the callback of a write: before all that waits, and before the browser shows anything. */
+  writeNow(data: Uint8Array, callback: () => void): void { if (!this.disposed) this.parseWrite(data, callback); }
+
   private parseWrite(data: string | Uint8Array, callback: (() => void) | undefined): void {
     if (this.failed !== null) { callback?.(); return; }
     if (typeof data === "string") this.glyphWarmup?.noteText(data);
@@ -838,7 +846,7 @@ export class GhosttyTerminal {
 
   paintDone(): void {
     this.unpainted = false;
-    this.schedule();
+    this.drawAtOnce();
   }
 
   /** the cell in the device pixels the engine is given: what its size reports tell the program */

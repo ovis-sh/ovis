@@ -402,17 +402,19 @@ export class TerminalBox {
     this.#by += more;
     if (this.#moves) return;
     this.#moves = true;
-    while (this.#by && !this.#closed) {
+    while ((this.#by || this.#returns) && !this.#closed) {
+      if (this.#returns) {
+        this.#returns = false;
+        await this.#finder.toEnd();
+        continue;
+      }
       const by = this.#by;
       this.#by = 0;
       const said = await askLines(this.opened.lines, { by }, AbortSignal.timeout(LINES_MS));
-      if (this.#returns) {
-        // the step that was on its way has moved the lines all the same
-        this.#returns = false;
-        await this.#finder.toEnd();
-      } else if (said) this.#behind(said.behind);
+      // a step that was on its way as somebody went back has moved the lines all the same
+      if (this.#returns) continue;
       // what was turned while nobody answered is not made up for later
-      else this.#by = 0;
+      if (said) this.#behind(said.behind); else this.#by = 0;
     }
     this.#moves = false;
   };

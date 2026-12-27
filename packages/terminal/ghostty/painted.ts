@@ -32,34 +32,45 @@ export async function readPaint(paint: Uint8Array, cols: number, rows: number): 
 export interface Place { letters: string; empty: number; above: number; rest: number; head: string }
 
 const lettersOf = (screen: ScreenRows): string[] => Array.from({ length: screen.length }, (_, row) => rowOf(screen, row).replaceAll(/\s/g, ""));
-/** So many letters tell one place from another. */
-const PART = 400;
+/** Fewer letters than `LEAST` tell no place, and more than `MOST` tell it no better. */
+const LEAST = 30, MOST = 50_000, HEAD = 400;
 
 /** null for who follows the newest line. */
 export function placeIn(screen: ScreenRows): Place | null {
   if (screen.viewportY >= screen.baseY) return null;
   const rows = lettersOf(screen), all = rows.join(""), above = rows.slice(0, screen.viewportY).join("").length;
   const empty = rows.slice(screen.viewportY).findIndex(Boolean);
-  return { letters: all.slice(above, above + PART), empty: Math.max(0, empty), above, rest: all.length - above, head: all.slice(0, PART) };
+  return { letters: all.slice(above, above + MOST), empty: Math.max(0, empty), above, rest: all.length - above, head: all.slice(0, HEAD) };
+}
+
+/** For each place in `all`, with how many of its first letters `text` stands there (the Z-function of both in a row). */
+function matches(text: string, all: string): Uint32Array {
+  const both = `${text}\0${all}`, long = new Uint32Array(both.length);
+  for (let i = 1, left = 0, right = 0; i < both.length; i++) {
+    let many = i < right ? Math.min(right - i, long[i - left]!) : 0;
+    while (i + many < both.length && both.charCodeAt(many) === both.charCodeAt(i + many)) many++;
+    long[i] = many;
+    if (i + many > right) [left, right] = [i, i + many];
+  }
+  return long.subarray(text.length + 1);
 }
 
 /**
- * The row where that stands now, though its lines are broken in other places; null where it is gone. Lines that are all alike
- * are told apart by how far they are from the beginning, or from the end where the oldest ones are gone.
+ * The row where that stands now, though its lines are broken in other places; null where it is gone. It is where the text goes on
+ * as it did for the longest: what is close to the end may have been drawn anew since. Of places that are alike it is the one as
+ * far from the beginning, or from the end where the oldest lines are gone.
  */
 export function rowOfPlace(screen: ScreenRows, { letters, empty, above, rest, head }: Place): number | null {
-  const rows = lettersOf(screen), all = rows.join(""), wanted = all.startsWith(head) ? above : all.length - rest;
-  // what is close to the end may have been drawn anew since
-  for (const many of [PART, 100, 30]) {
-    const part = letters.slice(0, many);
-    let best = -1;
-    for (let at = part ? all.indexOf(part) : -1; at >= 0; at = all.indexOf(part, at + 1)) if (best < 0 || Math.abs(at - wanted) < Math.abs(best - wanted)) best = at;
-    if (best < 0) continue;
-    let end = 0, row = rows.findIndex((row) => (end += row.length) > best);
-    for (let left = empty; left > 0 && rows[row - 1] === ""; left--) row--;
-    return row;
-  }
-  return null;
+  const rows = lettersOf(screen), all = rows.join(""), wanted = all.startsWith(head) ? above : all.length - rest, long = matches(letters, all);
+  let best = -1, most = Math.max(1, Math.min(LEAST, letters.length));
+  long.forEach((many, at) => {
+    if (many < most || (many === most && best >= 0 && Math.abs(at - wanted) >= Math.abs(best - wanted))) return;
+    [best, most] = [at, many];
+  });
+  if (best < 0) return null;
+  let end = 0, row = rows.findIndex((row) => (end += row.length) > best);
+  for (let left = empty; left > 0 && rows[row - 1] === ""; left--) row--;
+  return row;
 }
 
 /**

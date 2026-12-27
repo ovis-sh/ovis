@@ -2601,6 +2601,8 @@ export const TERMINAL_WAYS: Ways = {
     /** The first line that shows from its beginning. */
     const first = (): Promise<number> => face(page).evaluate((face) => {
       const top = face.querySelector(".pane-terminal")!.getBoundingClientRect().top, rows = face.querySelector(".terminal-fold:not([hidden])") ?? face.querySelector(".ghostty-text")!;
+      // what a graphics card draws has its letters on the page only once it is quiet, or somebody comes to it
+      rows.dispatchEvent(new Event("focusin"));
       const texts = rows.ownerDocument.createTreeWalker(rows, 4), range = rows.ownerDocument.createRange();
       for (let text = texts.nextNode(); text; text = texts.nextNode()) {
         const at = /line (\d+) of/.exec(text.textContent!);
@@ -2617,15 +2619,24 @@ export const TERMINAL_WAYS: Ways = {
       }
       await face(page).locator(".ghostty-text").evaluate((box, rows) => { box.scrollTop -= rows * box.querySelector(".ghostty-row")!.getBoundingClientRect().height; }, rows);
     };
-    const rests = async (): Promise<number> => { let at = -1; await until(async () => { const now = await first(), still = now === at; at = now; await Bun.sleep(100); return still; }); return at; };
+    /** That line once nothing glides any more. */
+    const rests = async (): Promise<number> => { let at = -1, since = 0; await until(async () => { const now = await first(); if (now !== at) [at, since] = [now, Date.now()]; await Bun.sleep(50); return Date.now() - since > 400; }); return at; };
     // who follows the newest line goes on to
     turns(sizes[0][0], sizes[0][1]);
     await until(async () => await first() > 110);
     await gone(newest);
     // WebKit takes many turns at once as one
-    await until(async () => { await up(30); await Bun.sleep(150); return await first() < 105; });
+    let read = await rests();
+    for (let tries = 0; read >= 105 && tries < 20; tries++) { await up(15); read = await rests(); }
+    ok(read > 20 && read < 105, `it reads line ${read}`);
     await see(newest);
-    const read = await rests();
+    // looked at once each frame is on the page; what a graphics card draws has its letters on the page only later
+    await page.evaluate(() => {
+      const seen = (globalThis as unknown as { bare: number }), there = new MessageChannel(), look = (): void => { requestAnimationFrame(look); there.port2.postMessage(0); };
+      seen.bare = 0;
+      there.port1.onmessage = () => { if (!document.querySelector('[data-renderer-kind="webgl2"]') && ![...document.querySelectorAll(".ghostty-text .ghostty-row, .terminal-fold > *")].some((row) => row.textContent!.trim() && row.checkVisibility({ visibilityProperty: true }))) seen.bare++; };
+      look();
+    });
     for (const [columns, rows] of sizes.slice(1)) {
       turns(columns, rows);
       await until(async () => Math.abs(await first() - read) <= 1);
@@ -2633,6 +2644,7 @@ export const TERMINAL_WAYS: Ways = {
       ok(Math.abs(await first() - read) <= 1, `at ${columns} x ${rows} it shows line ${await first()} in place of ${read}`);
       ok(await newest.isVisible());
     }
+    equal(await page.evaluate("globalThis.bare"), 0);
     // what is printed meanwhile takes nobody away, and all is there once and in its order
     terminal.print("line 151 of 150\r\n$ ");
     ok(Math.abs(await rests() - read) <= 1);
@@ -2699,6 +2711,31 @@ export const TERMINAL_WAYS: Ways = {
     await Bun.sleep(200);
     equal(now.behind, 0);
     await gone(newest);
+
+    // the button pressed twice on a slow line leads back once, and the next step goes up again
+    pc.fetch = fetch;
+    await page.mouse.wheel(0, -100);
+    await see(newest);
+    const goes = Promise.withResolvers<void>(), finds = Promise.withResolvers<void>(), asks = Promise.withResolvers<void>(), found = Promise.withResolvers<void>();
+    pc.fetch = async (request, path, query, behind) => {
+      if (path.endsWith("/lines")) { goes.resolve(); await asks.promise; }
+      if (path.endsWith("/find")) { finds.resolve(); await found.promise; }
+      return fetch(request, path, query, behind);
+    };
+    await page.mouse.wheel(0, -100);
+    await goes.promise;
+    await newest.click();
+    asks.resolve();
+    await finds.promise;
+    await newest.click();
+    found.resolve();
+    await gone(newest);
+    pc.fetch = fetch;
+    await canvas(page).hover();
+    await page.mouse.wheel(0, -100);
+    await see(newest);
+    await Bun.sleep(300);
+    ok(now.behind > 0);
   } },
 
   "while OmO waits with a question that took the mouse, a finger moves the old lines": { async walk({ page, pc, pcs, open }) {

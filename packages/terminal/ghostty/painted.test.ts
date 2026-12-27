@@ -91,6 +91,14 @@ test("among lines that are all alike, and from an empty one, somebody reads on a
   const row = ghosttyRows(vt).viewportY, place = placeIn(ghosttyRows(vt))!;
   vt.write("\r\nprogress".repeat(50));
   expect(rowOfPlace(ghosttyRows(vt), place)).toBe(row);
+  // the oldest ones are gone, and nothing but a line further down tells where it was
+  const late = await terminal(40, 20), marked = alike.map((line, i) => i === 110 ? "checkpoint" : line), long = await terminal(40, 20);
+  long.write(marked.join("\r\n"));
+  long.scrollFromBottom(180);
+  late.write(marked.slice(20).join("\r\n"));
+  expect(rowOfPlace(ghosttyRows(late), placeIn(ghosttyRows(long))!)).toBe(ghosttyRows(long).viewportY - 20);
+  long.dispose();
+  late.dispose();
   const other = await terminal(40, 20);
   other.write(at(alike.map((line, i) => i % 4 ? "" : `${line} ${i}`)));
   other.scrollFromBottom(200);
