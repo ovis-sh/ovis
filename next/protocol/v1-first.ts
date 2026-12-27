@@ -134,6 +134,8 @@ export const Pane = z.object({
   id,
   /** herdr's own id of it, by which today's Ovis knows it, where that is another one: it went to another workspace. */
   own: z.optional(id),
+  /** The id its runtime has for the terminal in it, which stays the same wherever the pane goes: by that a tab is pinned, here and in today's Ovis. */
+  term: z.optional(id),
   /** The agent that runs in it; null for a plain terminal. */
   agent: z.nullable(z.object({ id, name: z.string() })),
   status: Status,
@@ -200,6 +202,8 @@ export const Question = z.object({
   command: z.optional(z.string()),
   /** It asks whether to go on with the plan that `about` is, in Markdown. */
   plan: z.optional(z.literal(true)),
+  /** What it is about in a word or two, as the agent calls it: a heading for `text`. */
+  topic: z.optional(z.string()),
   /** Which one it is of several that are asked together, such as `1/2`. */
   place: z.optional(z.string()),
   /** It comes behind the last of those: its one option sends the answers, which `about` tells, also where some have none. */
