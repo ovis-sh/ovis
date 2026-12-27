@@ -158,6 +158,8 @@ function follows(origin: string, panel: string): { ended(): boolean; says: Promi
 const report = await withBrowser(undefined, (browser) => withLiveStack("panel", async (hub) => {
   const context = await appContext(browser, { ...SCREEN, permissions: ["clipboard-read", "clipboard-write"] }), page = await context.newPage(), faults: string[] = [];
   page.on("pageerror", (error) => faults.push(String(error)));
+  // from the first listener on its browser leaves the picking of a file to this script, some time after: a key pressed at once was too early
+  page.on("filechooser", () => undefined);
   const paneOf = async (label: string): Promise<string> => (await hub.post<{ pane_id: string }>("/api/workspace/create", { cwd: hub.home, label, agent: null })).pane_id;
   const pane = await paneOf("apply"), other = await paneOf("other"), screenOf = (pane: string): string => `${hub.origin}/next/pane/${encodeURIComponent(pane)}/web/-`;
   const sdk = createOvisClient({ url: hub.origin });
