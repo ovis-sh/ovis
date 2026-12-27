@@ -7,7 +7,7 @@ import type { Answer, Deed, Pages } from "../../../../next/server/browser.ts";
 import { type ControlFrame, ONE_CHARACTER } from "../../../../packages/protocol/browser-control.ts";
 import type { BrowserControls } from "./browser-control.ts";
 import { BrowserPanelRefused, type PanelRefusal } from "./browser-panels.ts";
-import type { ControlledPage, InputCall, PageWindow } from "./headless-page.ts";
+import { inTime, type ControlledPage, type InputCall, type PageWindow } from "./headless-page.ts";
 import type { OpenField } from "./page-fields.ts";
 import { markedScript, shapeScript } from "./page-scripts.ts";
 
@@ -72,12 +72,6 @@ const MOST_COPIED = 100_000;
 const COPIES_MS = 1_000;
 /** So long after the page has said what the mouse looks like it is asked again at the earliest, and so long it has for that. */
 const LOOKS_MS = 50, SAYS_MS = 1_000;
-
-/** Waits for what the page says, but only so long: it may never say it. */
-async function inTime<T>(given: Promise<T>, ms: number): Promise<T> {
-  const { promise: late, reject } = Promise.withResolvers<never>(), timer = setTimeout(() => reject(new Error("the page did not say it")), ms);
-  try { return await Promise.race([given, late]); } finally { clearTimeout(timer); }
-}
 
 /** What opens the list of a field, or its picker, by the time the page has it: a press, and these keys, one as it goes down and another as it comes up. */
 const opens = (deed: Deed): boolean => deed.type === "pointer" ? deed.do === "up" : deed.type === "key" && !deed.again && /^(?:Enter|F4|Arrow(?:Up|Down)| )$/.test(deed.key);

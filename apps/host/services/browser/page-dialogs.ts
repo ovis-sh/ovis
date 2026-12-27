@@ -45,8 +45,9 @@ export class Dialogs {
   }
 
   /**
-   * Whoever answers what is open there says so first, and tells what this returns whether Chrome has taken it. There is nothing
-   * left to answer once somebody has: Chrome gives an answer to whatever is open by then, as the next one that the page asks.
+   * Whoever answers what is open there says so first, and tells what this returns whether Chrome has taken it, once Chrome has said
+   * that. There is nothing left to answer once somebody has: Chrome gives an answer to whatever is open by then, as the next one that
+   * the page asks. So does a tool's that comes here late, as with Chrome itself: it does not say which it means.
    */
   answering(targetId: string): ((taken: boolean) => void) | undefined {
     const open = this.all.get(targetId);

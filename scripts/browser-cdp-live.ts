@@ -6,8 +6,9 @@
 // once the page is handed back the connection closes, and the agent connects anew and drives again. A wrong key is
 // refused, no cookie is read, no other page opens and the view keeps its size; a window that the page opens to sign in
 // (sign-in-sites.ts) comes to it as a popup; it answers what a form asks (form-site.ts), and what a window of that asks as it
-// begins, and one that is open as the person takes the page over is theirs to answer; a PDF of the page prints; closing the
-// browser in Playwright leaves the control, and ending the control closes the connection.
+// begins, which a second tool hears too, and one that is open as the person takes the page over is theirs to answer; a window
+// that a tool closes before it runs leaves the page going; a PDF of the page prints; closing the browser in Playwright leaves
+// the control, and ending the control closes the connection.
 //
 //   bun scripts/check.ts run --build bun scripts/browser-cdp-live.ts
 //
@@ -40,6 +41,34 @@ async function check(name: string, run: () => Promise<string | void>): Promise<v
 }
 /** what a call failed with, or `ok` */
 const failure = async (run: Promise<unknown>): Promise<string> => run.then(() => "ok", (error: unknown) => error instanceof Error ? error.message : String(error));
+
+/** A tool of few words, for which each window waits until it is ready there. */
+async function plainTool({ url, headers }: { readonly url: string; readonly headers: Readonly<Record<string, string>> }) {
+  interface Said { id?: number; method?: string; sessionId?: string; params?: { sessionId?: string; targetInfo?: { targetId: string } } }
+  const socket = new WebSocket(url, { headers } as unknown as string[]), said: Said[] = [];
+  socket.addEventListener("message", ({ data }) => { said.push(JSON.parse(String(data)) as Said); });
+  await new Promise<void>((resolve, reject) => {
+    socket.addEventListener("open", () => resolve(), { once: true });
+    socket.addEventListener("error", () => reject(new Error("the connection was refused")), { once: true });
+  });
+  /** the last that it was told of the kind, which it waits for */
+  const hears = async (is: (one: Said) => boolean): Promise<Said> => {
+    for (let tries = 0; tries < 500 && !said.some(is); tries++) await Bun.sleep(10);
+    const one = said.findLast(is);
+    assert.ok(one, "the tool heard nothing of it for 5 s");
+    return one;
+  };
+  let next = 0;
+  const call = (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Said> => {
+    const id = ++next;
+    socket.send(JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }));
+    return hears((one) => one.id === id);
+  };
+  await call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+  said.length = 0;
+  const window = async () => (await hears(({ method }) => method === "Target.attachedToTarget")).params!;
+  return { call, hears, window, forgets: () => { said.length = 0; }, close: () => socket.close() };
+}
 
 process.env["OVIS_CHROME_PATH"] ||= chromePath();
 // the test boxes are containers, where Chrome's sandbox cannot start (headless-page.ts)
@@ -286,6 +315,24 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
       await terms.close();
       assert.equal(await opened, "ok");
     }
+  });
+
+  await check("a window waits until a second tool is ready there too, and one that this closes before it runs leaves the page going", async () => {
+    assert.ok(site !== null && cdp !== null);
+    const its = site, second = await plainTool(cdp), closes = async () => { await second.call("Target.closeTarget", { targetId: (await second.window()).targetInfo!.targetId }); second.forgets(); };
+    const asked = its.context().waitForEvent("dialog"), opened = failure(its.click("#terms")), { sessionId } = await second.window();
+    // fixed wait: Playwright says long before that it is ready, and the window would ask by then
+    await Bun.sleep(1_000);
+    for (const method of ["Page.enable", "Runtime.runIfWaitingForDebugger"]) await second.call(method, {}, sessionId);
+    await second.hears((one) => one.method === "Page.javascriptDialogOpening" && one.sessionId === sessionId);
+    await (await asked).accept();
+    assert.equal(await opened, "ok");
+    await closes();
+    const opens = failure(its.evaluate(() => { void open("/terms"); }));
+    await closes();
+    await its.getByRole("heading", { name: "Order" }).click({ timeout: 5_000 });
+    assert.equal(await opens, "ok");
+    second.close();
     await its.goto(SITE, { waitUntil: "load" });
   });
 

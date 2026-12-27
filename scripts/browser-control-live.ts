@@ -301,9 +301,13 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     await next;
     await handBack();
     assert.equal(await sends(), "sent: b");
+    const from = performance.now();
     await driver.closeWindow();
+    const closed = Math.round(performance.now() - from);
+    assert.ok(closed < 5_000, `the window closed after ${closed} ms`);
     assert.equal(await sends(), "sent:");
     await driver.navigate(pageUrl);
+    return `the agent closes the window in ${closed} ms`;
   });
 
   console.error("[b2] check: a dialog of the page is its agent's to answer, or the person's in the panel, which shows its words");
