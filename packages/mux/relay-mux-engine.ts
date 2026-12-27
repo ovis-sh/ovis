@@ -621,7 +621,7 @@ export class MuxEngine {
   private controlQueued = 0;
   private reserved = 0;
   private urgentBurst = 0;
-  private cycle = 0;
+  private interactiveWire = 0;
   private readonly cursor = { interactive: 0, bulk: 0 };
   private sending = false;
   private scheduled = false;
@@ -846,10 +846,13 @@ export class MuxEngine {
     this.scheduled = true;
     void Promise.resolve().then(() => { this.scheduled = false; return this.pump(); });
   }
+  private fitsBulk(entry: Entry): boolean {
+    return this.bulkFlight + entry.wire <= MUX_FLIGHT.bulk;
+  }
   private fits(entry: Entry): boolean {
     if (entry.traffic === "control") return this.controlFlight + entry.wire <= MUX_FLIGHT.control;
     return this.ordinaryFlight + entry.wire <= MUX_FLIGHT.ordinary
-      && (entry.traffic !== "bulk" || this.bulkFlight + entry.wire <= MUX_FLIGHT.bulk);
+      && (entry.traffic !== "bulk" || this.fitsBulk(entry));
   }
   private ready(stream: MuxStream, entry: Entry): boolean {
     if (stream instanceof HttpStream && this.options.role === "client"
@@ -874,7 +877,9 @@ export class MuxEngine {
     return true;
   }
   private ordinary(): Entry | undefined {
-    const preferred = this.cycle === 4 ? "bulk" : "interactive";
+    // Four full frames' worth on the wire, not four keystrokes, buy a turn for a file.
+    const turn = 4 * MAX_FRAME_BYTES;
+    const preferred = this.interactiveWire >= turn ? "bulk" : "interactive";
     for (const traffic of [preferred, preferred === "bulk" ? "interactive" : "bulk"] as const) {
       const streams = [...this.streams].filter((stream) => stream.traffic === traffic && stream.live);
       for (let i = 0; i < streams.length; i++) {
@@ -886,11 +891,11 @@ export class MuxEngine {
             // On a bulk turn save the shared room this frame still needs. Otherwise small terminal
             // frames can spend every receipt before a full file frame fits. A full bulk window of
             // its own must never take the interactive reserve away.
-            if (preferred === "bulk" && traffic === "bulk" && this.bulkFlight + entry.wire <= MUX_FLIGHT.bulk) return undefined;
+            if (preferred === "bulk" && traffic === "bulk" && this.fitsBulk(entry)) return undefined;
             continue;
           }
           this.cursor[traffic] = (index + 1) % streams.length;
-          this.cycle = (this.cycle + 1) % 5;
+          this.interactiveWire = traffic === "bulk" ? 0 : Math.min(turn, this.interactiveWire + entry.wire);
           stream.queue.shift();
           this.releaseEntry(entry);
           return entry;

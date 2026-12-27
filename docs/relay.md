@@ -876,7 +876,10 @@ A phone has one connection to the PC, so the mux shares it out:
   [`packages/mux/relay-mux-engine.ts`](../packages/mux/relay-mux-engine.ts).
 - **Scheduling.** Control frames go first, at most 8 in a row while data waits. Interactive streams
   (WebSockets such as the terminal's `/ws`, and the PC list's event stream) and bulk streams
-  (everything else) then take turns, four interactive frames to one bulk, round robin within each.
+  (everything else) then take turns, round robin within each class. After 64 KiB of interactive
+  traffic on the wire, one ready bulk frame gets a turn. If only the shared flight budget is too
+  full, receipts make room for that frame before smaller interactive frames spend it. A full bulk
+  budget, a stream waiting for credit or a file that has nothing ready never holds up a terminal.
 - **Queues.** A sender queues at most 4 MiB, and at most 3 MiB of that for streams other than
   terminals, so terminal output always has room.
 - **Waiting requests.** When every stream slot is taken, the app's HTTP requests wait their turn in
