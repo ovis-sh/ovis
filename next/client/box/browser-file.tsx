@@ -59,7 +59,7 @@ export function PageFile({ file: { from, takes: kinds, many, folder }, pc, pane,
       <input ref={picker} type="file" hidden accept={kinds} multiple={many} onChange={({ target }) => { void upload([...target.files ?? []]); target.value = ""; }} />
       {!isLeft && <OfPc pc={pc} pane={pane} gives={(path) => { if (!lost) gives([path]); }} />}
     </>}
-    {why && <p role="alert" className="text-blocked">{why}</p>}
+    {(why || failed && part === null) && <p role="alert" className="text-blocked">{why || t.failed.file}</p>}
     <button ref={cancel} data-first={folder || part !== null ? "" : undefined} type="button" disabled={lost} className={`${PLAIN} self-end`} onClick={none}>{t.cancel}</button>
   </Asks>;
 }

@@ -701,7 +701,7 @@ export const BROWSER_WAYS: Ways = {
     await card.getByRole("option", { name: /cover\.pdf/ }).click();
     await did("files 3 /home/me/shop/docs/cover.pdf");
     browser.say({ type: "failed", why: "file" });
-    await see(page.getByText("The page did not get that file."));
+    await see(card.getByText("The page did not get that file."));
     await search.fill("nothing");
     await see(card.getByText("No matching files."));
     await search.fill("~/Downloads/cv 2.pdf");
@@ -722,7 +722,7 @@ export const BROWSER_WAYS: Ways = {
     await did("files 9 /lent/a.txt");
     await see(card.getByText("Uploading… 100 %"));
     browser.say({ type: "failed", why: "file" });
-    await see(page.getByText("The page did not get that file."));
+    await see(card.getByText("The page did not get that file."));
     await see(button(page, "From this device…"));
     browser.stands = false;
     browser.put({ file: undefined });
