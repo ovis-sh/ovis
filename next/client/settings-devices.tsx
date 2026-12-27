@@ -16,7 +16,7 @@ import { dw } from "./settings-devices-words.ts";
 import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Fold, formatBytes, formatCountdown, INPUT, pcApi, readError, Row, Toggle, Unreached } from "./settings-parts.tsx";
 import { hideOnly, onHidden, settings } from "./settings.ts";
 import { Sure } from "./sure.tsx";
-import { fetch, HOME, isReached, letOut } from "./way.ts";
+import { ACCOUNT, fetch, HOME, isReached, letOut } from "./way.ts";
 import { Window } from "./window.tsx";
 import { language, lasted, since, t } from "./words.ts";
 
@@ -62,7 +62,7 @@ function deviceLine(d: PairedDevice, watching: boolean, now: number): string {
 }
 
 /** Settings → PCs & devices (with Account card at top, matching today's SettingsDevicesPage order). */
-export function DevicesSettings({ pcs, watchOnly, load, children }: { pcs: readonly PcView[]; watchOnly: boolean; /** the rows of this device, which the settings keep */ load?: ReactNode; children?: ReactNode }) {
+export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: { pcs: readonly PcView[]; watchOnly: boolean; /** The page of the account alone. */ ofAccount: boolean; /** the rows of this device, which the settings keep */ load?: ReactNode; children?: ReactNode }) {
   const own = ownOf(pcs), ownLive = own.connection === "live";
   const allPcs = pcs.filter((pc) => !pc.twin), others = allPcs.filter((pc) => pc.id !== null), now = useNow(15_000);
   const [health, setHealth] = useState<BridgeHealth | null>(null);
@@ -304,7 +304,7 @@ export function DevicesSettings({ pcs, watchOnly, load, children }: { pcs: reado
   const shownSidebarCount = allPcs.filter((p) => !hidden.includes(p.id ?? "local")).length || allPcs.length;
   const ownRuntime = [pcOf(own)?.runtime === "herdr-core" ? "herdr-core" : pcOf(own)?.runtime ? "herdr TUI" : null, pcOf(own)?.version].filter(Boolean).join(" ");
   const usageEntries = allPcs.map((pc) => [pc, relayUsages[pc.id ?? "local"]] as const).filter((e): e is readonly [PcView, RelayUsage] => e[1] !== undefined);
-  const acc = account.data;
+  const acc = account.data, accProvider = acc?.account_provider ? (dw.account.providers[acc.account_provider] ?? acc.account_provider) : null;
   const confirmDialog = confirm === null ? null : confirm.kind === "device" && confirm.blocked
     ? { title: dw.devices.cannotRemove(confirm.device.label), text: confirm.error ?? dw.devices.cannotRemoveLocal, yes: undefined, said: null }
     : confirm.kind === "device" ? { title: dw.devices.removeDeviceTitle(confirm.device.label), text: confirm.device.through_account ? dw.devices.removeAccountDeviceBody : dw.devices.removeDeviceBody, yes: dw.devices.removeDeviceConfirm, said: confirm.error }
@@ -314,14 +314,29 @@ export function DevicesSettings({ pcs, watchOnly, load, children }: { pcs: reado
     : { title: dw.devices.relayResetTitle, text: dw.devices.relayResetBody, yes: dw.devices.relayResetBtn, said: confirm.error };
 
   if (out) return <p role="status" className="px-4 py-3 text-sm text-dim">{dw.devices.signOutDone}</p>;
-  return <>
+  if (ofAccount) return <>
     <Unreached pc={own} gone={dw.devices.awayPc} itself={t.host} />
-
     {watchOnly || !isKnown ? <Card title={dw.account.title}><Row icon={UserRound} label={dw.account.title} note={watchOnly ? dw.account.watchNote : dw.devices.loading} /></Card>
       : <AccountCard inAccount={ownLive && account.kind === "ok" ? acc?.account ?? null : undefined} changed={() => void loadAccount()}>
         {account.kind === "error" ? <AlertBox message={account.error ?? dw.account.loadFailed} retryLabel={dw.github.retry} onRetry={() => void loadAccount()} />
           : (acc?.pc_add_required || acc?.account_gone || acc?.waiting_for_add) && <Row label={dw.devices.thisPc} note={acc.pc_add_required ? dw.account.addRequired : acc.account_gone ? dw.account.gone : dw.account.waiting} />}
       </AccountCard>}
+  </>;
+  return <>
+    <Unreached pc={own} gone={dw.devices.awayPc} itself={t.host} />
+
+    {/* it is as high while it is read as after that: what stands below is not to move from under a finger. The account itself has a page of its own */}
+    <Card title={dw.account.title}>
+      {watchOnly ? <Row icon={UserRound} label={dw.account.title} note={dw.account.watchNote} />
+        : account.kind === "loading" ? <Row icon={UserRound} label={dw.account.title} note={dw.devices.loading} />
+        : account.kind === "error" ? <AlertBox message={account.error ?? dw.account.loadFailed} retryLabel={dw.github.retry} onRetry={() => void loadAccount()} />
+        : acc?.account ? (
+          <Row icon={UserRound} label={accProvider ? dw.account.signedInWith(accProvider) : dw.account.inAccount}
+            note={<>{dw.account.accountId}: <code className="font-mono">{acc.account.slice(0, 12)}</code>{acc.pc_add_required ? ` · ${dw.account.addRequired}` : acc.account_gone ? ` · ${dw.account.gone}` : acc.waiting_for_add ? ` · ${dw.account.waiting}` : ""}</>}>
+            <a className={BTN} href={ACCOUNT}>{dw.account.manage}</a>
+          </Row>
+        ) : <Row icon={UserRound} label={dw.account.title} note={dw.account.notInAccount}><a className={BTN} href={ACCOUNT}>{dw.account.signIn}</a></Row>}
+    </Card>
 
     <Card>
       <Row label={<>{own.name || t.host} <Badge tone="accent">{dw.devices.thisPc}</Badge></>} note={ownRuntime || undefined}>
