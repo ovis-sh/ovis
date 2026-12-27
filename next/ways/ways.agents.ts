@@ -447,6 +447,9 @@ export const AGENT_WAYS: Ways = {
     shares(pc, { agentGroupOf: { "local:pay": "Tasks", "local:export": "Tasks", "local:refund": "Replies" } }, false);
     const tasks = own.getByRole("textbox", { name: "Group name: Tasks" });
     await tasks.fill("Work");
+    // the Enter that picks a character of an input method ends no name. Safari tells it by the number alone
+    for (const how of [{ isComposing: true }, { keyCode: 229 }]) await tasks.evaluate((field, how) => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...how })); }, how);
+    ok(await tasks.evaluate((one) => one === document.activeElement));
     await tasks.press("Enter");
     await listed("Watch", "Work", "Replies");
     deepEqual(pc.preferences["agentGroupOf"], { "local:pay": "Work", "local:export": "Work", "local:refund": "Replies" });
@@ -687,12 +690,13 @@ export const AGENT_WAYS: Ways = {
     // a worktree and its only agent have one row, and one menu
     const both = await menuOf(page, within(tree, "workspace:|refund"));
     ok(["Pin agent", "Remove from Tasks", "Mute alerts", "Rename tab", "Pin workspace", "Rename workspace", "Close workspace"].every((one) => both.includes(one)));
-    equal(both.filter((one) => one === "New tab with agent…").length, 1);
+    // nor what its tabs have, what Alt and an arrow do, and what its mark shows
+    ok(!both.some((one) => /^(?:New tab with agent…|Move up|Move down|Earlier sessions…|#\d+ .*)$/.test(one)));
     await entry(page, "Mute alerts").click();
     await until(() => (pc.entities.get("pane:refund") as Pane).quiet === true);
     // its place among the worktrees is changed as before
-    await menuOf(page, within(tree, "workspace:|refund"));
-    await entry(page, "Move up").click();
+    await within(tree, "workspace:|refund").getByRole("link").first().focus();
+    await page.keyboard.press("Alt+ArrowUp");
     await until(() => pc.layouts.length === 1);
     deepEqual(pc.layouts, [{ do: "order_workspaces", workspaces: ["checkout", "refund", "stock"] }]);
     // what folds the agents away is in the menu of the workspace too
