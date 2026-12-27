@@ -1,15 +1,12 @@
 import { afterAll, expect, it } from "bun:test";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdtempSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../protocol/v1.ts";
 import { type Json, jsonlRecords, patched, type Told } from "./jsonl.ts";
 
-const records = jsonlRecords({
-  of: () => Promise.resolve([]),
-  tell: (line: Json): Told[] => { if (line["type"] === "new") throw new Error("not known"); return [line as Told]; },
-  place: (line) => ({ id: line["id"], parent: line["parent"], prompt: line["type"] === "user" }),
-});
+const place = (line: Json) => ({ id: line["id"], parent: line["parent"], prompt: line["type"] === "user" });
+const records = jsonlRecords({ of: () => Promise.resolve([]), tell: (line: Json): Told[] => { if (line["type"] === "new") throw new Error("not known"); return [line as Told]; }, place });
 let written = 0;
 /** A line that follows the one written before it, or `parent`. */
 function line(value: Json, parent: string | null = `${written}`): string {
@@ -170,6 +167,56 @@ it("reads a record it follows once, and then what is new in it, each line one ti
   // one that was written anew
   writeFileSync(file, line(said("go")) + step("lint", { background: "lint" }));
   expect(await work(file)).toEqual({ background: true });
+});
+
+it("tells of a record that it has read before just what somebody is told who reads it for the first time, whatever has become of it", async () => {
+  const file = record(line(said("go"))), copy = join(folder, "copy.jsonl"), grows = (...lines: string[]) => (): void => appendFileSync(file, lines.join(""));
+  const steps = (many: number, wide = 9_000): string[] => Array.from({ length: many }, () => { const name = `${written}`; return line(call(name)) + line(answer(name, "x".repeat(wide))); });
+  const talk = (name: string, many: number): string[] => [line(said(name), null), ...steps(many), line(said("done", "text")), line({ type: "over" })];
+  const next = steps(1)[0]!, end = line(said("é".repeat(400_000), "text")), start = line(said("start"), null), first = `${written}`, short = talk("short", 3).join(""), size = (): number => statSync(file).size;
+  let after: string | undefined, cut = 0;
+  for (const change of [
+    grows(...steps(20)), grows(...steps(60)), grows(next.slice(0, 50)), grows(next.slice(50, -1)), grows("\n"), grows(line({ type: "over" })), grows("not JSON\n"), grows(...steps(2)),
+    // in the middle of a letter, and longer than what is looked at first
+    () => appendFileSync(file, Buffer.from(end).subarray(0, 100_001)), () => appendFileSync(file, Buffer.from(end).subarray(100_001)), grows(...steps(50)), grows(...steps(300, 4_000)),
+    // somebody went back in it: a little, and to the beginning
+    grows(line(said("left", "text")), line(said("right"), `${written - 9}`)), () => writeFileSync(file, start + steps(40).join("")), grows(line(said("anew"), first)), grows(...steps(3)),
+    // cut, also in the middle of a line, and longer again than it was before anybody looks
+    () => truncateSync(file, size() - 1), () => { cut = size() >> 1; truncateSync(file, cut); }, grows("\n", ...steps(1)), () => { const was = size(); truncateSync(file, cut); appendFileSync(file, `\n${talk("other", 20).join("")}`); expect(size()).toBeGreaterThan(was); },
+    // written anew: longer, just as long, shorter, empty, and as another file
+    () => writeFileSync(file, talk("longer", 90).join("")), () => writeFileSync(file, short), () => writeFileSync(file, short.replace('"done"', '"gone"')), () => writeFileSync(file, line(said("little"), null)), () => writeFileSync(file, ""), grows(...talk("again", 50)),
+    () => { writeFileSync(`${file}.new`, talk("moved", 60).join("")); renameSync(`${file}.new`, file); }, grows(...steps(2)), ...Array.from({ length: 40 }, () => grows(...steps(6))),
+  ]) {
+    change();
+    copyFileSync(file, copy);
+    for (const from of [{}, { files: true }, ...after === undefined ? [] : [{ after }, { after, files: true }]]) {
+      const anew = await jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => [line as Told], place }).read(copy, from);
+      expect(await records.read(file, from)).toEqual(anew);
+      expect(await Promise.all([records.read(file, from), records.read(file)])).toEqual([anew, await records.read(file)]);
+    }
+    after = (await records.read(file))!.after;
+  }
+  rmSync(file);
+  await expect(records.read(file)).rejects.toThrow();
+  writeFileSync(file, short);
+  expect(words((await records.read(file))!.entries)[0]).toBe("short");
+});
+
+it("reads of the end of a record only what is new, however many ask, and keeps no more than so much of all", async () => {
+  let told = 0;
+  const { read } = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => { told++; return [line as Told]; } }), count = async (...from: Parameters<typeof read>[1][]): Promise<number> => { told = 0; await Promise.all(from.map((one) => read(file, one))); return told; };
+  const step = (wide = 9_000): string => { const name = `${written}`; return line(call(name)) + line(answer(name, "x".repeat(wide))); };
+  const file = record(...Array.from({ length: 200 }, () => step()));
+  expect(await count({})).toBeLessThan(300);
+  const { after } = (await read(file))!;
+  expect(await count({}, {}, { after }, { after, files: true })).toBe(0);
+  appendFileSync(file, step());
+  expect(await count({}, { after }, {})).toBe(2);
+  // as long as it grows, what it began with is let go
+  for (let at = 0; at < 300; at++) { appendFileSync(file, step()); expect(await count({}, { after: `${statSync(file).size}` })).toBe(2); }
+  expect(await count({ after })).toBeGreaterThan(300);
+  for (let at = 0; at < 30; at++) await read(record(...Array.from({ length: 150 }, () => step())));
+  expect(await count({})).toBeGreaterThan(50);
 });
 
 it("says what was said first as its chat has it, and nothing where that is not certain", async () => {
