@@ -1,15 +1,18 @@
 import "./old.ts";
+import "./typed-whole.ts";
 import { Plus, SquareTerminal } from "lucide-react";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { alertsNow, alertTrouble, stayOn, TURNED } from "./alerts.ts";
 import { Beside } from "./beside.tsx";
+import { BTN_PRIMARY } from "./buttons.ts";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
-import { cameAlone, drawn, go, isLeaving, isOver, led, onNavigate, removed } from "./go.ts";
+import { cameAlone, drawn, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { ON_HOME } from "./home.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, tellHere } from "./here.ts";
+import { takeKey } from "./key.ts";
 import { keptUnder, STORE_MS } from "./kept.ts";
 import { keysNow, onKey, useKey } from "./keys.ts";
 import { type Later, later } from "./later.ts";
@@ -28,11 +31,11 @@ import { List, useListMenu, useNotice, useUsage } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
 import { SettingsScreen } from "./screens/settings.tsx";
-import { LAST, recall, remember } from "./remember.ts";
+import { LAST, OUT, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followPc, followTheme, settings, subscribeSettings } from "./settings.ts";
 import { soon } from "./soon.ts";
-import { FIRST_HERE, HOME, pcIn, screenAt, SERVED, shows, unlock } from "./way.ts";
+import { HOME, pcIn, screenAt, SERVED, shows } from "./way.ts";
 import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
 import { say } from "./writing.ts";
@@ -62,6 +65,7 @@ const useSheet = later(() => import("./sheet.tsx"));
 const useNote = later(() => import("./note.tsx"));
 const useSpoken = later(() => import("./spoken.tsx"));
 const useLinks = later(() => import("./link-menu.tsx"));
+const useTip = later(() => import("./link-tip.tsx"));
 /** Neither the WebView of the Android app nor the app of an iPhone's home screen has a menu of its own for a link that a finger rests on. */
 const NO_LINK_MENU = ON_HOME || "Capacitor" in window && /Android/.test(navigator.userAgent);
 /** Loaded only where somebody wants it, and at once: the first press on the page lets it sound. */
@@ -205,9 +209,9 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
   const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><PullsHere pcs={pcs}><shown.Screen {...given} /></PullsHere></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
   const top = useNote(useSyncExternalStore(news?.subscribe ?? never, () => (news?.items().length ?? 0) > 0)), note = news && top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
-  const spoken = useSpoken(), links = useLinks(NO_LINK_MENU);
+  const spoken = useSpoken(), links = useLinks(NO_LINK_MENU), tip = useTip();
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
-  return <>{spoken && <spoken.Spoken />}{links && <links.LinkMenu />}<Left all={all} pcs={views} /><Beside {...{ pcs, read, chosen, folded, fold, list: narrow ? null : list }} under={set !== undefined} toList={() => { if (here) go(`${HOME}/`); else if (shown) go(`${HOME}${shown.path}`); }}><div className="relative flex h-full min-w-0 flex-col">
+  return <>{spoken && <spoken.Spoken />}{links && <links.LinkMenu />}{tip && <tip.LinkTip />}<Left all={all} pcs={views} /><Beside {...{ pcs, read, chosen, folded, fold, list: narrow ? null : list }} under={set !== undefined} toList={() => { if (here) go(`${HOME}/`); else if (shown) go(`${HOME}${shown.path}`); }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} under={set !== undefined} onClose={shown && (() => go(`${HOME}${shown.path}`))}>{list()}</Over>}{note}
@@ -316,6 +320,54 @@ function followKeyboard(): void {
   fit();
 }
 
+const useDoor = later(() => import("./door.tsx"));
+/** Before all else stands the door of the PC that has served the page, while it does not let this device in: until it does, also where the line breaks meanwhile. */
+function Inside({ all, children }: { all: Pcs; children: ReactNode }) {
+  // that alone: a chat tells of itself many times a second
+  const connection = useSyncExternalStore(all.subscribe, () => ownOf(all.views()).connection), [out, setOut] = useState(() => recall(OUT) !== null);
+  /** What the PC told over the line of before says nothing of whoever has signed out since. */
+  const [stale, setStale] = useState(false), refused = useRef(false);
+  /** Somebody asked in this window to be let in. `tried` counts what an address brought in vain, which a new door says. */
+  const asked = useRef(false), [tried, setTried] = useState(0);
+  /** Opened just now by a device that was out: the first word of the PC says whether it still is, and nobody can have typed here before. */
+  const [fresh, setFresh] = useState(out);
+  const open = connection === "live" && !stale, shut = connection === "signed_out" || out, part = useDoor(shut);
+  if (shut !== out) setOut(shut);
+  if (fresh && connection !== "connecting") { setFresh(false); if (open) setOut(false); }
+  // what is kept here of the PC is not shown either at the next start, though the PC may be off then. Said once: something before the PC may let another window in, which takes it back each time
+  useEffect(() => {
+    if (connection === "signed_out" && !refused.current) { refused.current = true; remember(OUT, "1"); }
+    else if (open) { refused.current = false; remember(OUT, null); }
+  }, [connection, open]);
+  useEffect(() => { asked.current = false; if (shut) document.title = "Ovis"; }, [shut]);
+  useEffect(() => {
+    // the line of this window goes on for whoever has signed out in another one: only a new one asks who this is
+    const shuts = (): void => { setOut(true); setStale(ownOf(all.views()).connection === "live"); all.wake(true); };
+    const told = ({ key, newValue }: StorageEvent): void => { if (key === OUT) { if (newValue === null) all.wake(true); else shuts(); } };
+    const ended = all.subscribe(() => { if (ownOf(all.views()).connection !== "live") setStale(false); });
+    // a token that is put behind the address of a page that stands loads nothing
+    const brought = (): void => {
+      const key = takeKey();
+      if (!key) return;
+      asked.current = true;
+      useDoor.get().then(({ enter }) => enter(key)).then((isIn) => {
+        if (!isIn) { asked.current = false; setTried((times) => times + 1); }
+        // another window had the line let in before
+        else if (ownOf(all.views()).connection === "live") setOut(false);
+        all.wake(true);
+      }).catch((error: unknown) => { asked.current = false; console.warn(error); });
+    };
+    addEventListener(OUT, shuts);
+    window.addEventListener("storage", told);
+    window.addEventListener("hashchange", brought);
+    return () => { ended(); removeEventListener(OUT, shuts); window.removeEventListener("storage", told); window.removeEventListener("hashchange", brought); };
+  }, [all]);
+  return !shut ? children : part && !fresh ? <part.Door key={tried} open={open} asked={asked} wake={() => all.wake(true)} enters={() => setOut(false)} /> 
+    // the door is on its way still, or does not come: nobody is led in by that either
+    : open && !fresh ? <p className="p-8"><button type="button" className={BTN_PRIMARY} onClick={() => setOut(false)}>{t.openOvis}</button></p>
+    : <p className="p-8 text-dim">{t.connection.connecting}</p>;
+}
+
 /** What is only done where these screens and today's meet. It is here before it is needed: a PC that went back to an Ovis of before has it no more. */
 const withOld = () => import("./with-old.ts");
 /** Other parts read them while they are loaded, so none is fetched before. */
@@ -326,6 +378,7 @@ const fetchChat = (): void => { learned.then(useChat.get).catch(() => {}); };
 const root = createRoot(document.getElementById("root")!);
 async function start(): Promise<void> {
   document.documentElement.lang = language;
+  const key = SERVED ? takeKey() : null;
   const themed = followTheme();
   followKeyboard();
   // an iPad, which may have an app in a window
@@ -362,13 +415,13 @@ async function start(): Promise<void> {
     learned,
     Promise.race([themed, wait(500)]),
   ]);
+  // the first thing that the PC is asked for is known to whom it lets in
+  if (key) await useDoor.get().then(({ enter }) => enter(key)).catch((error: unknown) => { console.warn(error); });
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
-  // Opening settings moves the pane into history. An access gate loads a different page and needs both pieces.
   const query = new URLSearchParams(location.search);
-  let bookmark = query.has("settings") ? begun.slice(HOME.length) + location.search : undefined;
   drafts.follow(all.views());
 
-  let live = "", knownPcs: string | null = null, leaving = false, onIcon: number | undefined, taken: object | undefined;
+  let live = "", knownPcs: string | null = null, leaving = false, wasOut = recall(OUT) !== null, onIcon: number | undefined, taken: object | undefined;
   all.subscribe(() => {
     const pcs = all.views(), own = ownOf(pcs);
     followPc(own);
@@ -384,11 +437,10 @@ async function start(): Promise<void> {
     if (known !== knownPcs) { knownPcs = known; outbox.know(known === null ? null : new Set(active)); }
     const now = pcs.filter(({ connection }) => connection === "live").map(({ address }) => `${address}|`).join();
     if (now !== live) { live = now; outbox.wake(); void first.then(fetchChat); }
-    const waiting = inNeed(pcs);
-    // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
-    // Only the initial access gate needs the bookmark. Later sign-ins return to the current screen.
-    if (bookmark && (own.connection === "live" || !isOver() || drawn() !== begun)) bookmark = undefined;
-    if (FIRST_HERE && SERVED && own.connection === "signed_out") unlock(bookmark);
+    const waiting = own.connection === "signed_out" ? 0 : inNeed(pcs);
+    // the PC took no address for alerts from who was out
+    if (own.connection === "signed_out") wasOut = true;
+    else if (wasOut && own.connection === "live") { wasOut = false; void stayOn().catch(warn).then(ask); }
     if (SERVED && own.connection === "update" && !leaving) {
       leaving = true;
       // nothing more can be begun here, and what was typed into a terminal goes into its line
@@ -434,7 +486,8 @@ async function start(): Promise<void> {
   const ask = (): void => { if (SERVED && !document.hidden) alertTrouble().catch(warn); };
   void stayOn().catch(warn).then(ask);
   document.addEventListener("visibilitychange", ask);
-  root.render(<StrictMode><Held as="page"><App all={all} useNews={useNews} outbox={outbox} drafts={drafts} read={read} workspaceLink={ws !== null} /></Held></StrictMode>);
+  const app = <App all={all} useNews={useNews} outbox={outbox} drafts={drafts} read={read} workspaceLink={ws !== null} />;
+  root.render(<StrictMode><Held as="page">{SERVED ? <Inside all={all}>{app}</Inside> : app}</Held></StrictMode>);
 }
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const at = screenAt(location.href).slice(HOME.length), opened = match("/pane/:pane", at);

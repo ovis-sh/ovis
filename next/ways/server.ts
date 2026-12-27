@@ -46,6 +46,8 @@ export class ScriptedPc {
   readonly #queued = new Map<string, Pick<Chat, "queue" | "now">>();
   /** Those of which no record is found: their terminal is the chat. */
   readonly unread = new Set<string>();
+  /** So many rows more their terminals have, under one that is wider than a phone. */
+  rows = 0;
   /** By pane, what its program runs and offers. */
   readonly runs = new Map<string, Runs>();
   readonly models = new Map<string, Models>();
@@ -275,6 +277,8 @@ export class ScriptedPc {
   /** So many times more it does not hear that somebody is there. */
   hereFails = 0;
 
+  /** Why no sign-in begins. */
+  signInRefusal: { code: string; message: string } | null = null;
   /** What the sign-in that somebody follows shows now, and all that was asked of it. */
   signIn = { url: null as string | null, user_code: null as string | null, wants_code: false, ended: false, succeeded: undefined as boolean | undefined, account: null as string | null };
   readonly signIns: string[] = [];
@@ -588,6 +592,7 @@ export class ScriptedPc {
   async login(request: Request, path: string): Promise<Response> {
     if (request.method === "GET") return Response.json(this.signIn);
     const asked = await request.json() as Record<string, unknown>;
+    if (path === "" && this.signInRefusal) return Response.json({ error: this.signInRefusal }, { status: 409 });
     this.signIns.push([path, ...Object.values(asked)].filter(Boolean).join(" "));
     if (path === "/code") await this.part("usage/login/code");
     return path || !asked["follow"] ? path ? new Response(null, { status: 204 }) : Response.json({ pane_id: "pay" }) : Response.json({ login_id: "one" });
@@ -733,7 +738,7 @@ export class ScriptedPc {
 
   /** Of a pane, or of a `helper` of its agent, who works on a `task`. */
   #chat(pane: string, query: URLSearchParams, helper: string | null, task?: Task): Response {
-    if (this.unread.has(pane)) return Response.json({ from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: `Only the terminal — ${"an unwrapped wide line from the terminal ".repeat(6)}/shop${"/a-long-folder".repeat(20)} last-word` }], before: null, after: null } satisfies Chat);
+    if (this.unread.has(pane)) return Response.json({ from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: `Only the terminal — ${"an unwrapped wide line from the terminal ".repeat(6)}/shop${"/a-long-folder".repeat(20)} last-word${Array.from({ length: this.rows }, (_, at) => `\nrow ${at}`).join("")}` }], before: null, after: null } satisfies Chat);
     const all = this.chats.get(pane) ?? [], conversation = this.#conversationOf(pane);
     // of one that has become shorter it tells all anew
     const same = query.get("conversation") === conversation && Number(query.get("after")) <= all.length, before = same ? query.get("before") : null, after = same ? query.get("after") : null;
@@ -837,11 +842,12 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         if (request.headers.get("x-herdr-machine") !== "1") return Response.json({ error: { code: "invalid_machine_request", message: "Use PC controls from this app" } }, { status: 403 });
         if (request.headers.get(UPDATE_HEADER) !== "1") return Response.json({ error: { code: "forbidden", message: "Only the owner's own signed-in or paired devices can change this PC's PCs, from this app's own page." } }, { status: 403 });
         if (own.watch) return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 });
+        await own.part(pathname);
         if (own.dev.machineFail) return Response.json({ error: { code: "machine_request_failed", message: own.dev.machineFail } }, { status: 500 });
         own.keeps.push([kept, request.method, await request.json().catch(() => null)]);
         return Response.json({ ok: true });
       }
-      if (/^\/api\/(?:machines\/address$|devices(?:\/|$)|relay\/|auth$)/.test(pathname)) await pcs().get("")!.part(pathname);
+      if (/^\/api\/(?:machines\/address$|devices(?:\/|$)|relay\/|auth$|account\/status$)/.test(pathname)) await pcs().get("")!.part(pathname);
       const devicesAnswer = await handleDevicesApi(request, pathname, searchParams, pcs());
       if (devicesAnswer) return devicesAnswer;
       if (pathname.startsWith("/api/fonts")) {

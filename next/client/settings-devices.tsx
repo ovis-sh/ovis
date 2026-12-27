@@ -3,7 +3,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef
 import qrcode from "qrcode-generator";
 import { stayOn, without } from "./alerts.ts";
 import { copy } from "./copy.ts";
-import { go, removed } from "./go.ts";
+import { drawn, go, removed } from "./go.ts";
 import { settingsLink, SMALL, TOOL, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { isAway, isOn, ownOf, pcOf } from "./pcs.ts";
@@ -15,7 +15,7 @@ import { dw } from "./settings-devices-words.ts";
 import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Fold, formatBytes, formatCountdown, INPUT, pcApi, readError, Row, Toggle, Unreached } from "./settings-parts.tsx";
 import { hideOnly, onHidden, settings } from "./settings.ts";
 import { Sure } from "./sure.tsx";
-import { fetch, HOME, isReached, letOut, screenAt } from "./way.ts";
+import { fetch, HOME, isReached, letOut } from "./way.ts";
 import { Window } from "./window.tsx";
 import { language, lasted, since, t } from "./words.ts";
 
@@ -79,15 +79,15 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
 
   /** This browser is let in no more: nothing of before stays here, and the page goes where today's does, to the sign-in. */
   const leave = useCallback(() => { setOut(true); letOut(); }, []);
-  /** Whether this browser is still let in; null where the PC did not say. */
-  const loadHealth = useCallback(async (): Promise<boolean | null> => {
+  /** Whether this browser is still let in; null where the PC did not say. Where nobody `pressed` to end it, the line to the PC is what shuts the door: something before the PC may let that through alone. */
+  const loadHealth = useCallback(async (pressed = false): Promise<boolean | null> => {
     if (!ownLive) return null;
     const untold = (): null => { setRelay((c) => c ?? null); return null; };
     try {
       const r = await fetch(`${own.address}/api/health?scope=bridge`, { cache: "no-store" });
       if (!r.ok) return untold();
       const h = await r.json() as BridgeHealth;
-      if (h.auth?.required && !h.auth.authenticated) { leave(); return false; }
+      if (h.auth?.required && !h.auth.authenticated) { if (pressed) leave(); return false; }
       setHealth(h); setRelay((c) => h.relay ?? c ?? null);
       return true;
     } catch { return untold(); }
@@ -132,7 +132,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
   }, [own.address, ownLive, loadHealth]);
   /** After what may have ended this browser's own way in. `ends`: it has, where the PC does not say otherwise. */
   const lookAgain = async (ends: boolean): Promise<void> => {
-    const isIn = await loadHealth();
+    const isIn = await loadHealth(true);
     if (isIn) { void loadAccount(); await loadDevices(); } else if (isIn === null && ends) leave();
   };
 
@@ -258,7 +258,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
         removed.add(confirm.pc.address); setConfirm(null);
       } else if (confirm.kind === "revokeAll") {
         const r = await fetch(`${own.address}/api/devices/revoke-all`, { method: "POST", headers: MUTATE_HEADERS, body: "{}" });
-        if (!r.ok) return fail((await readError(r, dw.devices.revokeAllFailed)).message);
+        if (!r.ok) return fail(dw.devices.revokeAllFailed);
         setConfirm(null); setRevokedAllNote(true); setPairedNote(null); knownIds.current = new Set(); setDevices([]);
         // nothing that was asked for before tells who is let in now
         asked.current.shown = ++asked.current.begun;
@@ -275,7 +275,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
     } catch {
       fail(t.maybeDone);
       // the answer may have been lost after it was done
-      if (await loadHealth()) void (confirm.kind === "signOut" ? stayOn().catch(() => {}) : loadDevices());
+      if (await loadHealth(true)) void (confirm.kind === "signOut" ? stayOn().catch(() => {}) : loadDevices());
     }
   };
 
@@ -287,7 +287,8 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
     hideOnly(next);
     if (!show && pc.id !== null) {
       if (recall(LAST)?.startsWith(`${pc.address}/`)) remember(LAST, null);
-      if (screenAt(location.href).startsWith(`${HOME}${pc.address}/`)) go(`${HOME}/`, true);
+      // these settings lie over it
+      if (drawn().startsWith(`${HOME}${pc.address}/`)) go(`${HOME}/`, true);
     }
   };
 
