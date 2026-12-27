@@ -37,6 +37,9 @@ export function fixed(pane: Pane, at: string): string {
 export const refusalOf = async (answer: Response): Promise<Partial<Failure["error"]>> => ((await answer.json().catch(() => null)) as Failure | null)?.error ?? {};
 export const whyOf = async (answer: Response): Promise<string> => (await refusalOf(answer)).code ?? "failed";
 
+/** Why a request to a PC had no answer: with a connection it was this one alone that got lost. */
+export const lostBy = (pc: PcView, error?: unknown): "connection" | "failed" => pc.connection === "live" && (error as Error | undefined)?.message !== "connection" ? "failed" : "connection";
+
 export async function changesOf(pc: string, pane: string, branch: boolean, signal: AbortSignal): Promise<Changes | { why: string }> {
   const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/changes${branch ? "?of=branch" : ""}`, { signal });
   return answer.ok ? await answer.json() as Changes : { why: await whyOf(answer) };
