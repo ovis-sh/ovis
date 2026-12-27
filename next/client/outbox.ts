@@ -113,8 +113,8 @@ export class Outbox {
   #writing = new Set<string>();
   /** Those that could not be written down, or not yet: only this page has them. */
   #loose = new Set<string>();
-  /** Those written in this tab. */
-  readonly #own = new Set<string>();
+  /** Those written in this tab, also before it was loaded again. */
+  readonly #own = new Set(ownBefore());
   /** What was read before that was forgotten may still have it. */
   #forgotten = new Set<string>();
   /** PCs currently in the list; null until known. */
@@ -143,6 +143,7 @@ export class Outbox {
     const stop = what.kind === "message" ? gaveBack(`${address}|${pane}`) : undefined;
     const sent: Sent = { request, address, pane, made: Date.now(), what, state: "sending", noted: true, ...stop !== undefined && { stop } };
     this.#own.add(request);
+    try { sessionStorage.setItem(OWN, [...this.#own].slice(-MOST_OWN).join(" ")); } catch { /* until the page is loaded again */ }
     this.#items = [...this.#items, sent];
     this.#tell();
     // on its way only once it is written down, or a page that dies now would forget it
@@ -406,6 +407,9 @@ function lastStop(chat: string): string | undefined {
     return of === encodeURIComponent(chat) ? request : undefined;
   } catch { return undefined; }
 }
+/** The messages of this tab, for a page that is loaded again while they wait: a stop may have put words back since they were written. */
+const OWN = "ovis:next-own", MOST_OWN = 50;
+function ownBefore(): string[] { try { return sessionStorage.getItem(OWN)?.split(" ") ?? []; } catch { return []; } }
 /** What is known of it now. */
 const gaveBack = (chat: string): string | undefined => gives.get(chat) ?? lastStop(chat);
 /** The same, once a stop that is on its way has its answer. */

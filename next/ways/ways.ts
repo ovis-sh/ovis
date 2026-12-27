@@ -2343,6 +2343,24 @@ export const WAYS: Ways = {
     deepEqual(pc.typed.slice(before), ["pay clears Theirs", "pay gets Theirs"]);
   } },
 
+  "what a stop gave back goes from the line of the agent with a message that waited for it, also once the page was loaded again": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.back.push({ request: crypto.randomUUID(), text: "Theirs" });
+    await open();
+    await handsNothingOver(page);
+    await write(page, "Mine");
+    await see(page.locator(".mine", { hasText: "Mine" }));
+    // longer than a second tap on the same place would take
+    await Bun.sleep(1_200);
+    await page.getByRole("button", { name: "Stop" }).tap();
+    await until(async () => await box(page).inputValue() === "Theirs");
+    const before = pc.typed.length;
+    await page.reload();
+    await until(() => pc.typed.length === before + 2);
+    deepEqual(pc.typed.slice(before), ["pay clears Theirs", "pay gets Mine"]);
+  } },
+
   "what a stop gives back is in the box again with its files, before what was begun since": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "working" });
