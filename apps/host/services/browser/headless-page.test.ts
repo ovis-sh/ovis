@@ -1,13 +1,15 @@
 import { expect, it, jest, spyOn } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ControlFrame } from "../../../../packages/protocol/browser-control.ts";
 import { withEnv, withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { AgentCdp } from "./agent-cdp.ts";
-import type { CdpReply } from "./chrome-pipe.ts";
-import { AgentBrowser, clicked, type ControlledPage, type InputCall, IsFile, wheeled, type PageWindow } from "./headless-page.ts";
+import type { CdpReply } from "./chrome-cdp.ts";
+import { type ControlledPage, IsFile, type PageWindow } from "./controlled-page.ts";
+import { AgentBrowser } from "./headless-page.ts";
 import { DialogOpen } from "./page-dialogs.ts";
+import { clicked, type InputCall, wheeled } from "./page-input.ts";
 
 it("refuses at once a browser that cannot be started, rather than waiting on it, and tries again for the next page", () => withTempDir("ovis-headless-", async (dir) => {
   const chrome = join(dir, "chrome");
@@ -43,7 +45,8 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * is the number of times it changes the page (`5`) or has it drawn again as it was (`5 same`), each a frame of its own:
  * as Chrome was measured to do, it drops those it draws while three wait for their acknowledgement, and a screenshot has
  * it draw the page as it is once more. A page given another size than its first is drawn as a JPEG that says so in its
- * header, one change of it in a size of its own as a script asks (`1 900x600`).
+ * header, one change of it in a size of its own as a script asks (`1 900x600`). Each frame says when it was drawn: `1 still` has one
+ * drawn so soon after the page came that it may be of the one before.
  * It writes each call on a session to `asked.log` too, as JSON: when, the session, the method and what it named.
  * As Chrome does: a page or a window of one comes with a session on it, and waits for the word to run. The script `window`
  * opens one, `window slow` one whose page takes long to come and that shows nothing before, and `window left` one that names
@@ -67,7 +70,8 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * left, of which nothing more is told than that it came. A wheel of 404 pixels and a size as wide get no answer, as some that is under way as another page
  * comes, nor does one that is sent to the address `404`, as by a server that says nothing, nor the text `404` in a prompt. A picture
  * of a page whose address says `long` is taken until the next script, ends with the page in the size it began in, and is
- * never answered where another page comes first.
+ * never answered where another page comes first, unless that one's address says `overlaps`. The first one of a page whose address says
+ * `unable` fails.
  * The script `cookie` and a list as JSON has a site give those. Several come in together or not at all, and none that is `odd`.
  * OVIS_FAKE_BROWSER: `no-sandbox` and `leaves` end it as it starts, whatever lock is there; `hangs` keeps it running when
  * it is asked to close or sent a SIGTERM; `plain` draws no page sharper than one dot to a pixel, as an older one; `loses` has
@@ -122,7 +126,7 @@ let ratio = 1;
  */
 const pages = new Map(), on = new Map();
 const make = (targetId, url, openerId) => {
-  const page = { targetId, openerId, changes: 0, room: [1280, 800], past: { currentIndex: 0, entries: [{ id: 1, url }] }, title: "", casts: new Map(), taking: [], hear: new Set(), first: new Set() };
+  const page = { targetId, openerId, changes: 0, room: [1280, 800], past: { currentIndex: 0, entries: [{ id: 1, url }] }, title: "", came: 0, casts: new Map(), taking: [], hear: new Set(), first: new Set() };
   pages.set(targetId, page);
   return page;
 };
@@ -136,23 +140,25 @@ const comes = (page) => {
 };
 const sized = (text) => { const [w, h] = text.split("x").map(Number); return Buffer.from([255, 216, 255, 192, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255]); };
 const picture = (sessionId, as = dots(on.get(sessionId))) => Buffer.concat([...(as === "1280x800" ? [] : [sized(as)]), Buffer.from(sessionId + (on.get(sessionId).changes > 0 ? " change " + on.get(sessionId).changes : "") + (how === "loses" ? " at " + info(on.get(sessionId)).targetInfo.url : ""))]).toString("base64");
-const draw = (sessionId, as) => {
-  const { casts } = on.get(sessionId), waiting = casts.get(sessionId);
+const draw = (sessionId, as, still = false) => {
+  const { casts, came } = on.get(sessionId), waiting = casts.get(sessionId);
   if (waiting === 3) return;
   casts.set(sessionId, waiting + 1);
-  send({ method: "Page.screencastFrame", params: { data: picture(sessionId, as), sessionId: 1, metadata: { deviceWidth: 1280, deviceHeight: 800, scrollOffsetX: 0, scrollOffsetY: 200 } }, sessionId });
+  send({ method: "Page.screencastFrame", params: { data: picture(sessionId, as), sessionId: 1, metadata: { deviceWidth: 1280, deviceHeight: 800, scrollOffsetX: 0, scrollOffsetY: 200, timestamp: (came + (still ? 15 : 10_000)) / 1_000 } }, sessionId });
 };
 const say = (page, method, params) => { for (const sessionId of page.hear) send({ method, params, sessionId }); };
 const paint = (sessions, frameId) => { for (const sessionId of sessions) send({ method: "Page.lifecycleEvent", params: { frameId, name: "firstPaint" }, sessionId }); };
 const arrive = (page, named, kept = false) => {
   const { url } = page.past.entries[page.past.currentIndex], frameId = page.targetId, over = () => say(page, "Page.frameStoppedLoading", { frameId });
+  const taking = page.taking.splice(0);
   page.title = named;
-  page.taking.length = 0;
+  page.came = Date.now();
   send({ method: "Target.targetInfoChanged", params: info(page, url) });
   say(page, "Page.frameStartedLoading", { frameId });
   if (url.includes("slow")) return;
   if (kept) over();
   say(page, "Page.frameNavigated", { frame: { id: frameId, loaderId: "document-" + ++documents, url }, type: kept ? "BackForwardCacheRestore" : "Navigation" });
+  if (url.includes("overlaps")) for (const done of taking) done(false);
   if (kept || url.includes("held")) return;
   if (!url.includes("endless")) over();
   if (!url.includes("empty")) paint(page.first, frameId);
@@ -237,12 +243,17 @@ input.on("data", (chunk) => {
     if (method === "Runtime.enable" && sessionId) send({ method: "Runtime.executionContextCreated", params: { context: { id: 1 } }, sessionId });
     // a call Chrome leaves unanswered, as a promise that never settles leaves Runtime.awaitPromise
     if (method === "Runtime.awaitPromise") continue;
+    if (method === "Page.captureScreenshot" && url.includes("unable") && !page.failed) {
+      page.failed = true;
+      send({ id, error: { code: -32000, message: "Unable to capture screenshot" } });
+      continue;
+    }
     if (method === "Page.captureScreenshot") {
-      const before = page.room;
-      taking.push(() => {
+      const before = page.room, data = picture(sessionId);
+      taking.push((draws = true) => {
         page.room = before;
-        for (const session of casts.keys()) draw(session);
-        send({ id, result: { data: picture(sessionId) } });
+        if (draws) for (const session of casts.keys()) draw(session);
+        send({ id, result: { data } });
       });
     }
     if (page && (method === "Runtime.evaluate" || !url.includes("long"))) for (const done of taking.splice(0)) done();
@@ -331,7 +342,7 @@ input.on("data", (chunk) => {
       const [times, as] = params.expression.split(" ");
       for (let left = Number(times); left > 0; left--) {
         if (as !== "same") page.changes += 1;
-        for (const session of casts.keys()) draw(session, as === "same" ? undefined : as);
+        for (const session of casts.keys()) draw(session, as?.includes("x") ? as : undefined, as === "still");
       }
     }
     if (method === "Browser.close") closed();
@@ -357,6 +368,8 @@ interface FakeBrowser {
   left: () => Leftovers;
   /** what each browser found of an earlier one as it started, the first one first */
   found: () => Leftovers[];
+  /** what each was started with, the first one first */
+  started: () => string[][];
   heard: () => string[];
   /** each call of that kind, `Input.` say, on a session, the server's own unless it is named, or the "browser" itself: when, which, and what it named */
   asked: (kind: string, session?: string) => { at: number; method: string; params: Record<string, unknown> }[];
@@ -370,7 +383,7 @@ interface FakeBrowser {
 
 function withFakeBrowser(how: string, run: (fake: FakeBrowser) => Promise<void>): Promise<void> {
   return withTempDir("ovis-headless-", (dir) => {
-    const chrome = join(dir, "chrome"), script = join(dir, "browser.js"), temp = join(dir, "tmp"), profile = join(dir, "agent-browser");
+    const chrome = join(dir, how === "edge" ? "microsoft-edge" : "chrome"), script = join(dir, "browser.js"), temp = join(dir, "tmp"), profile = join(dir, "agent-browser");
     writeFileSync(script, FAKE_BROWSER);
     // exec: the launcher's child is the browser itself, as Chrome's own launcher script makes it
     writeFileSync(chrome, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
@@ -387,6 +400,7 @@ function withFakeBrowser(how: string, run: (fake: FakeBrowser) => Promise<void>)
         .filter(([, session, method]) => session === on && method.startsWith(kind)).map(([at, , method, params]) => ({ at, method, params })),
       left: () => ({ profile: readdirSync(profile).filter((name) => LINKS.includes(name)).sort(), temp: readdirSync(temp) }),
       found: () => heard().filter((line) => line.startsWith("found ")).map((line) => JSON.parse(line.slice("found ".length)) as Leftovers),
+      started: () => heard().filter((line) => line.startsWith("args ")).map((line) => JSON.parse(line.slice("args ".length)) as string[]),
       lock: () => { try { return readlinkSync(lock); } catch { return null; } },
       hold: (theirs) => { mkdirSync(profile, { recursive: true }); rmSync(lock, { force: true }); symlinkSync(theirs, lock); },
       gone: async () => {
@@ -573,6 +587,50 @@ it.skipIf(process.platform === "win32")("shows each page as it is once there is 
   expect(taken()).toBe(before + 1);
   page.close();
   other.close();
+  await gone();
+}), 20_000);
+
+it.skipIf(process.platform === "win32")("says of which document each picture is and where that was, by when Chrome drew it, and says it anew once the page rests", () => withFakeBrowser("loses", async ({ browser, asked, gone }) => {
+  const told: (string | undefined)[][] = [], page = await browser.openPage({ ...EVENTS, onFrame: (frame, at, document) => { if (frame) told.push([drawn(frame), at, document]); } });
+  const at = (name: string): string => `https://example.com/${name}`, looks = (name: string, changes: number): string => `session-1${changes ? ` change ${changes}` : ""} at ${at(name)}`;
+  const come = async (...pictures: string[][]): Promise<void> => { await until(() => told.length >= pictures.length); expect(told.splice(0)).toEqual(pictures); };
+  const all = (kind: string): number => asked(kind).length;
+  // one that looks the same is another one
+  for (const document of ["document-1", "document-2"]) {
+    await page.go({ url: at("first") });
+    await come([looks("first", 0), at("first"), document]);
+  }
+  // the page before may be drawn still after the load of the next one has ended, and after one that Chrome had kept is there
+  for (const [to, looked, before, after] of [[{ url: at("empty") }, looks("empty", 1), [at("first"), "document-2"], [at("empty"), "document-3"]], ["back", looks("first", 2), [at("empty"), "document-3"], [at("first"), "document-4"]]] as const) {
+    // no frame waits, so that none counts as dropped, for which the page is taken as it is too
+    await until(() => all("Page.screencastFrameAck") === all("Page.captureScreenshot") + all("Runtime.evaluate"));
+    await page.go(to);
+    await page.evaluate("1 still");
+    await come([looked, ...before], [looked, ...after]);
+  }
+  // and not for long, though nothing is told of what there is to see
+  await page.go({ url: at("held") });
+  await page.evaluate("1 still");
+  await page.evaluate("1");
+  await come([looks("held", 3), at("first"), "document-4"], [looks("held", 4), at("held"), "document-5"]);
+  // one that went on while a window stood in front is shown as it was, and then as it is
+  await page.evaluate("window");
+  await until(() => page.windows().length === 1);
+  await page.go({ url: at("behind") });
+  page.windows()[0]!.close();
+  await come([looks("held", 4), at("held"), "document-5"], [looks("behind", 4), at("behind"), "document-6"]);
+  // a picture that was asked for of the page before may come after the next one
+  const taken = all("Page.captureScreenshot");
+  await page.go({ url: at("long") });
+  await until(() => all("Page.captureScreenshot") > taken);
+  await page.go({ url: at("overlaps") });
+  await come([looks("overlaps", 4), at("overlaps"), "document-8"]);
+  // and one that fails is taken once more
+  await until(() => all("Page.screencastFrameAck") >= all("Runtime.evaluate"));
+  await page.go({ url: at("unable") });
+  await page.evaluate("1 still");
+  await come([looks("unable", 5), at("overlaps"), "document-8"], [looks("unable", 5), at("unable"), "document-9"]);
+  page.close();
   await gone();
 }), 20_000);
 
@@ -972,7 +1030,7 @@ it.skipIf(process.platform === "win32")("says where the page was as its picture 
 }));
 
 it.skipIf(process.platform === "win32")("keeps nothing of a window that has closed", () => withFakeBrowser("", async ({ browser, gone }) => {
-  const page = await browser.openPage(EVENTS), { pipe, tabs } = (await browser["current"])!, kept = (): number[] => [pipe["listeners"].size, ...[...tabs].map(({ known }) => known.size)], before = kept();
+  const page = await browser.openPage(EVENTS), { cdp, tabs } = (await browser["current"])!, kept = (): number[] => [cdp["listeners"].size, ...[...tabs].map(({ known }) => known.size)], before = kept();
   for (let times = 0; times < 3; times++) {
     await page.evaluate("window");
     await until(() => page.front() !== page);
@@ -1087,7 +1145,7 @@ it.skipIf(process.platform === "win32")("stays for a file that is still coming a
   expect([isClosed(), browser["current"] === null]).toEqual([false, false]);
   // no page is left to ask for it
   writeFileSync(join(saves, "guid of a.zip"), "all");
-  session.pipe["receive"]({ method: "Browser.downloadProgress", params: { guid: "guid of a.zip", state: "completed", receivedBytes: 3, totalBytes: 3 } });
+  session.cdp.hears(JSON.stringify({ method: "Browser.downloadProgress", params: { guid: "guid of a.zip", state: "completed", receivedBytes: 3, totalBytes: 3 } }));
   await until(isClosed);
   expect([isClosed(), readdirSync(saves)]).toEqual([true, ["a.zip"]]);
   await gone();
@@ -1466,6 +1524,89 @@ it.skipIf(process.platform === "win32")("takes a page that draws the same pictur
   await gone();
 }), 20_000);
 
+it.skipIf(process.platform === "win32")("has no browser take over the account of the computer, as Edge does by itself in a new profile", () => withFakeBrowser("", async ({ browser, started, gone }) => {
+  (await browser.openPage(EVENTS)).close();
+  await gone();
+  const [args = []] = started(), off = args.filter((arg) => arg.startsWith("--disable-features="));
+  // of several only the last one counts
+  expect(off).toHaveLength(1);
+  // that it signs in with it; that a profile without an account uses it at the sites of Microsoft, one of work or school and one of a person; and that it asks for it on Linux
+  for (const name of ["msImplicitSignin", "msAutoToggleAADPrtSSOForNonAADProfile", "msAutoToggleMSAPrtSSOForNonMSAProfile", "msEnableAADSignInOnLinux"]) expect(off[0]!.slice("--disable-features=".length).split(",")).toContain(name);
+}));
+
+it.skipIf(process.platform === "win32")("gives Edge a folder of its own, and each of the others where Edge has had theirs, which stays as it is; and tells with each page that one has to sign in once more, until somebody has read it", async () => {
+  // whose the shared one was, by what its browser keeps of itself there, and which runs now
+  for (const [had, how, its] of [["edge", "edge", "edge"], ["browser", "edge", "edge"], ["edge", "", "chrome"]] as const) await withFakeBrowser(how, async ({ browser, saves, started, gone }) => {
+    const before = join(dirname(saves), "agent-browser"), told = (page: ControlledPage): string | undefined => page.note()?.kind;
+    mkdirSync(before);
+    for (const [name, text] of [["Local State", JSON.stringify({ [had]: {} })], ["Cookies", ""]] as const) writeFileSync(join(before, name), text);
+    const first = await browser.openPage(EVENTS), another = await browser.openPage(EVENTS, { fresh: true });
+    // nobody was signed in to anything in an empty one
+    expect([told(first), told(another)]).toEqual(["anew", undefined]);
+    // who has read what the page of a control did, or what was told before that, has not read this
+    await another.evaluate("saves here a.zip");
+    await another.evaluate("saved a.zip");
+    await until(() => told(another) === "saved");
+    another.reads(another.note()!.id);
+    first.reads("of before");
+    first.reads();
+    expect([told(first), told(another)]).toEqual(["anew", undefined]);
+    // nor has who has read what the page did over it, and goes on there as soon as it is back
+    await first.evaluate("saves here b.zip");
+    await first.evaluate("saved b.zip");
+    await until(() => told(first) === "saved");
+    const now = Date.now(), clock = spyOn(Date, "now").mockImplementation(() => now + 11_000);
+    try { first.reads(first.note()!.id); first.reads(); } finally { clock.mockRestore(); }
+    expect(told(first)).toBe("anew");
+    first.close();
+    another.close();
+    let changes = 0;
+    const next = await browser.openPage(EVENTS), beside = await browser.openPage({ ...EVENTS, onChange: () => { changes += 1; } });
+    expect([told(next), told(beside)]).toEqual(["anew", "anew"]);
+    changes = 0;
+    next.reads(next.note()!.id);
+    // whoever has read it on one page has on each that is open, which says so
+    expect([told(next), told(beside), changes]).toEqual([undefined, undefined, 1]);
+    const after = await browser.openPage(EVENTS);
+    expect(told(after)).toBeUndefined();
+    for (const page of [next, beside, after]) page.close();
+    const last = await browser.openPage(EVENTS);
+    expect(told(last)).toBeUndefined();
+    last.close();
+    await gone();
+    expect(readdirSync(before).sort()).toEqual(["Cookies", "Local State"]);
+    // it keeps its own once somebody has deleted the one from before
+    rmSync(before, { recursive: true });
+    (await withEnv({ OVIS_FAKE_BROWSER: how }, () => browser.openPage(EVENTS))).close();
+    await gone();
+    expect([...new Set(started().flat().filter((arg) => arg.startsWith("--user-data-dir=")))]).toEqual([`--user-data-dir=${before}-${its}`]);
+  });
+}, 20_000);
+
+it.skipIf(process.platform === "win32")("knows Edge by the name of a link and by that of the file it leads to", async () => {
+  for (const [link, file] of [["browser", "microsoft-edge"], ["microsoft-edge", "browser"]] as const) await withFakeBrowser("edge", async ({ browser, saves, started, gone }) => {
+    const [from, to] = [link, file].map((name) => join(dirname(saves), name)) as [string, string];
+    renameSync(process.env["OVIS_CHROME_PATH"]!, to);
+    symlinkSync(to, from);
+    process.env["OVIS_CHROME_PATH"] = from;
+    (await browser.openPage(EVENTS)).close();
+    await gone();
+    expect(started().flat()).toContain(`--user-data-dir=${join(dirname(saves), "agent-browser-edge")}`);
+  });
+});
+
+it.skipIf(process.platform === "win32")("says nothing of that to whoever had no browser of Ovis before, or has one that is not Edge and never was", async () => {
+  for (const [how, state, its] of [["edge", undefined, "-edge"], ["", undefined, ""], ["", '{"browser":{}}', ""], ["", "damaged", ""]] as const) await withFakeBrowser(how, async ({ browser, saves, started, gone }) => {
+    const before = join(dirname(saves), "agent-browser");
+    if (state) { mkdirSync(before); writeFileSync(join(before, "Local State"), state); }
+    const page = await browser.openPage(EVENTS);
+    expect(page.note()).toBeUndefined();
+    page.close();
+    await gone();
+    expect(started().flat()).toContain(`--user-data-dir=${before}${its}`);
+  });
+}, 20_000);
+
 it.skipIf(process.platform === "win32")("follows the page's address as Chrome tells of it, after a navigation of an agent's own connection too, and asks for the title it then has", () => withFakeBrowser("", async ({ browser, gone }) => {
   const page = await browser.openPage(EVENTS);
   const session = await page.wire.attach((id) => id);
@@ -1529,12 +1670,11 @@ it.skipIf(process.platform === "win32")("kills a browser that does not close whe
   expect(found()[1]).toEqual({ profile: [], temp: [] });
 }), 30_000);
 
-it.skipIf(process.platform !== "linux")("starts Chrome on Linux with a key of its own for the profile's cookies, never waiting on the desktop keyring", () => withFakeBrowser("", async ({ browser, heard, gone }) => {
+it.skipIf(process.platform !== "linux")("starts Chrome on Linux with a key of its own for the profile's cookies, never waiting on the desktop keyring", () => withFakeBrowser("", async ({ browser, started, gone }) => {
   (await browser.openPage(EVENTS)).close();
   await gone();
-  const started = heard().filter((line) => line.startsWith("args ")).map((line) => JSON.parse(line.slice("args ".length)) as string[]);
-  expect(started.length).toBeGreaterThan(0);
-  for (const args of started) expect(args).toContain("--password-store=basic");
+  expect(started().length).toBeGreaterThan(0);
+  for (const args of started()) expect(args).toContain("--password-store=basic");
 }));
 
 it.skipIf(process.platform === "win32")("names the setting that runs the browser without a sandbox where Chrome said it has none", () => withFakeBrowser("no-sandbox", async ({ browser }) => {

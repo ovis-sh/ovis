@@ -3,7 +3,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef
 import qrcode from "qrcode-generator";
 import { stayOn, without } from "./alerts.ts";
 import { copy } from "./copy.ts";
-import { go, removed } from "./go.ts";
+import { drawn, go, removed } from "./go.ts";
 import { settingsLink, SMALL, TOOL, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { isAway, isOn, ownOf, pcOf } from "./pcs.ts";
@@ -15,7 +15,7 @@ import { dw } from "./settings-devices-words.ts";
 import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Fold, formatBytes, formatCountdown, INPUT, pcApi, readError, Row, Toggle, Unreached } from "./settings-parts.tsx";
 import { hideOnly, onHidden, settings } from "./settings.ts";
 import { Sure } from "./sure.tsx";
-import { fetch, HOME, isReached, letOut, screenAt } from "./way.ts";
+import { fetch, HOME, isReached, letOut } from "./way.ts";
 import { Window } from "./window.tsx";
 import { language, lasted, since, t } from "./words.ts";
 
@@ -27,7 +27,7 @@ interface PairedDevice {
   via_relay?: true; through_account?: true; not_me_waiting?: true; remote_revoke?: "allowed" | "older" | "unorderable" | "read_only";
   connection?: { route: "lan" | "tailscale" | "relay"; rtt_ms: number | null };
 }
-interface PairingCode { code: string; expires_at: string; for_pc?: string }
+interface PairingCode { code: string; expires_at: string }
 interface RelayOffer { url: string; expires_at: string; pairing?: { id: string } }
 interface AuditInfo { path: string; last_error?: { code?: string } | null }
 interface RelayUsage { session: { sent: number; received: number; seconds: number }; today: { sent: number; received: number }; last_7_days: { sent: number; received: number } }
@@ -79,15 +79,15 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
 
   /** This browser is let in no more: nothing of before stays here, and the page goes where today's does, to the sign-in. */
   const leave = useCallback(() => { setOut(true); letOut(); }, []);
-  /** Whether this browser is still let in; null where the PC did not say. */
-  const loadHealth = useCallback(async (): Promise<boolean | null> => {
+  /** Whether this browser is still let in; null where the PC did not say. Where nobody `pressed` to end it, the line to the PC is what shuts the door: something before the PC may let that through alone. */
+  const loadHealth = useCallback(async (pressed = false): Promise<boolean | null> => {
     if (!ownLive) return null;
     const untold = (): null => { setRelay((c) => c ?? null); return null; };
     try {
       const r = await fetch(`${own.address}/api/health?scope=bridge`, { cache: "no-store" });
       if (!r.ok) return untold();
       const h = await r.json() as BridgeHealth;
-      if (h.auth?.required && !h.auth.authenticated) { leave(); return false; }
+      if (h.auth?.required && !h.auth.authenticated) { if (pressed) leave(); return false; }
       setHealth(h); setRelay((c) => h.relay ?? c ?? null);
       return true;
     } catch { return untold(); }
@@ -132,7 +132,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
   }, [own.address, ownLive, loadHealth]);
   /** After what may have ended this browser's own way in. `ends`: it has, where the PC does not say otherwise. */
   const lookAgain = async (ends: boolean): Promise<void> => {
-    const isIn = await loadHealth();
+    const isIn = await loadHealth(true);
     if (isIn) { void loadAccount(); await loadDevices(); } else if (isIn === null && ends) leave();
   };
 
@@ -258,7 +258,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
         removed.add(confirm.pc.address); setConfirm(null);
       } else if (confirm.kind === "revokeAll") {
         const r = await fetch(`${own.address}/api/devices/revoke-all`, { method: "POST", headers: MUTATE_HEADERS, body: "{}" });
-        if (!r.ok) return fail((await readError(r, dw.devices.revokeAllFailed)).message);
+        if (!r.ok) return fail(dw.devices.revokeAllFailed);
         setConfirm(null); setRevokedAllNote(true); setPairedNote(null); knownIds.current = new Set(); setDevices([]);
         // nothing that was asked for before tells who is let in now
         asked.current.shown = ++asked.current.begun;
@@ -270,12 +270,13 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
       } else {
         const err = await relayAction("reset-identity", undefined, false);
         if (err) return fail(err);
-        setConfirm(null);
+        // with the old name go the devices that came by it, and the account of the PC
+        setConfirm(null); await lookAgain(devices?.some((one) => one.current && one.via_relay) ?? false);
       }
     } catch {
       fail(t.maybeDone);
       // the answer may have been lost after it was done
-      if (await loadHealth()) void (confirm.kind === "signOut" ? stayOn().catch(() => {}) : loadDevices());
+      if (await loadHealth(true)) void (confirm.kind === "signOut" ? stayOn().catch(() => {}) : loadDevices());
     }
   };
 
@@ -287,7 +288,8 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
     hideOnly(next);
     if (!show && pc.id !== null) {
       if (recall(LAST)?.startsWith(`${pc.address}/`)) remember(LAST, null);
-      if (screenAt(location.href).startsWith(`${HOME}${pc.address}/`)) go(`${HOME}/`, true);
+      // these settings lie over it
+      if (drawn().startsWith(`${HOME}${pc.address}/`)) go(`${HOME}/`, true);
     }
   };
 
@@ -448,7 +450,7 @@ function ConnectDialog({ own, phone, relay, relayDirect, openGate, closesGate, o
   const [tab, setTab] = useState<"code" | "address">("code");
   const [code, setCode] = useState<PairingCode | null>(null), [expired, setExpired] = useState<"code" | "link" | null>(null), [offer, setOffer] = useState<RelayOffer | null>(null);
   const [busy, setBusy] = useState<"code" | "link" | "cancel" | "relay" | null>(null), [failed, setFailed] = useState<{ of: "code" | "link" | "relay"; message: string } | null>(null);
-  const [copied, setCopied] = useState<"link" | "pc" | "relay" | null>(null), [selfPaired, setSelfPaired] = useState(false), [other, setOther] = useState(false);
+  const [copied, setCopied] = useState<"link" | "relay" | null>(null), [selfPaired, setSelfPaired] = useState(false), [other, setOther] = useState(false);
   const [addr, setAddr] = useState(""), [addrBusy, setAddrBusy] = useState(false), [addrError, setAddrError] = useState<string | null>(null), [addrDone, setAddrDone] = useState<string | null>(null);
   /** What is made without another press: whatever a phone can scan, or the link once the relay is on. */
   const wanted = useRef<"any" | "link" | null>(phone ? "any" : null);
@@ -462,7 +464,7 @@ function ConnectDialog({ own, phone, relay, relayDirect, openGate, closesGate, o
   const [tickNow, setTickNow] = useState(() => Date.now()), codeInputRef = useRef<HTMLInputElement>(null), asked = useRef<string | null>(null);
   /** The devices from before the code was made: any other one has used it. */
   const before = useRef<ReadonlySet<string>>(new Set()), held = useRef<Held | null>(null), turn = useRef(0);
-  const secure = window.isSecureContext, wholeCode = addr.trim().startsWith("ovis-pc:");
+  const secure = window.isSecureContext;
 
   /** Off the page. */
   const clear = useCallback(() => { held.current = null; setCode(null); setOffer(null); }, []);
@@ -599,11 +601,9 @@ function ConnectDialog({ own, phone, relay, relayDirect, openGate, closesGate, o
           {left && <p className="text-xs text-dim">{dw.devices.expiresIn(left)}</p>}
           <div className="flex flex-wrap gap-2">
             {qrLink && <button type="button" className={BTN} onClick={() => void copy(qrLink).then((ok) => { if (ok) setCopied("link"); })}><Copy size={14} aria-hidden="true" />{copied === "link" ? dw.devices.copied : dw.devices.copyLink}</button>}
-            {code.for_pc && <button type="button" className={BTN} onClick={() => void copy(code.for_pc!).then((ok) => { if (ok) setCopied("pc"); })}><Copy size={14} aria-hidden="true" />{copied === "pc" ? dw.devices.copied : dw.devices.copyForPc}</button>}
             <button type="button" className={BTN} disabled={busy !== null} onClick={() => void make("code")}><RefreshCw size={14} aria-hidden="true" />{dw.devices.newCode}</button>
             <button type="button" className={BTN_DANGER} disabled={busy !== null} onClick={() => void cancel({ code: code.code })}>{dw.devices.cancelCode}</button>
           </div>
-          {copied === "pc" && <p className="text-xs text-dim">{dw.devices.copiedForPc}</p>}
         </div>
       )}
       {failed?.of === "code" && <p role="alert" className="text-xs text-blocked">{failed.message}</p>}
@@ -647,8 +647,8 @@ function ConnectDialog({ own, phone, relay, relayDirect, openGate, closesGate, o
           <form className="flex flex-col gap-2.5" onSubmit={(e) => void submitAddress(e)}>
             <p className="text-xs text-dim">{dw.devices.addressDesc}</p>
             <label className="flex flex-col gap-1 text-xs font-medium text-strong">{dw.devices.pcAddress}<input className={INPUT} type="url" inputMode="url" value={addr} placeholder="https://my-pc.example.com" autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(e) => { if (codeInputRef.current) codeInputRef.current.value = ""; asked.current = null; setAddrError(null); setAddrDone(null); setAddr(e.target.value); }} /></label>
-            {!wholeCode && <label className="flex flex-col gap-1 text-xs font-medium text-strong">{dw.devices.pairingCode}<input ref={codeInputRef} className={`${INPUT} font-mono`} type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={7} placeholder="000000" required pattern="\d{3} ?\d{3}" spellCheck={false} disabled={addrBusy || !secure} /></label>}
-            {!wholeCode && <p className="text-xs text-dim">{dw.devices.codeLocation}</p>}
+            <label className="flex flex-col gap-1 text-xs font-medium text-strong">{dw.devices.pairingCode}<input ref={codeInputRef} className={`${INPUT} font-mono`} type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={7} placeholder="000000" required pattern="\d{3} ?\d{3}" spellCheck={false} disabled={addrBusy || !secure} /></label>
+            <p className="text-xs text-dim">{dw.devices.codeLocation}</p>
             {!secure && <p className="text-xs text-dim">{dw.devices.needsHttps}</p>}
             <div className="pt-1"><button type="submit" className={BTN_PRIMARY} disabled={!addr.trim() || addrBusy || !secure}>{addrBusy ? dw.devices.connectingPc : dw.devices.connectPc}</button></div>
             {addrDone && <p role="status" className="text-xs text-done">{addrDone}</p>}

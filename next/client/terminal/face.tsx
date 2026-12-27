@@ -73,12 +73,13 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
     if (brought.by === request && !writes && overlays() === 0) go(linkTo(pc, id, ""), true); else outbox.forget(request);
   });
   useEffect(() => front && opened ? () => outbox.forget(opened.request) : undefined, [front, opened?.request, outbox]);
-  const agent = useRef(pane.agent?.id ?? null), question = useRef<Opened["question"]>(() => undefined), whole = useRef(pane.whole ?? false), watch = useRef(pc.watch);
+  const agent = useRef(pane.agent?.id ?? null), question = useRef<Opened["question"]>(() => undefined), whole = useRef(pane.whole ?? false), waits = useRef(false), watch = useRef(pc.watch);
   agent.current = pane.agent?.id ?? null;
   // a PC whose runtime does not answer tells its list as it was, and one that has been silent for a while may have been gone for as long. What waits in a page asks nothing here
   const asks = questionIn(pc, id)?.id ?? (pane.status === "blocked" && !onlyForPage(pane) ? undefined : null);
   question.current = () => !pane.agent ? null : pc.connection === "live" && !pcOf(pc)?.problem && Date.now() - (pc.seen ?? 0) < SILENT_MS ? asks : undefined;
   whole.current = pane.whole ?? false;
+  waits.current = pane.status === "blocked";
   watch.current = pc.watch;
   const [box, setBox] = useState<TerminalBox | null>(null), [finding, find] = useState(0), [round, anew] = useState(0);
   // herdr 1 finds it for all who look, and does nothing for who may only look
@@ -93,7 +94,7 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
     void fontsReady().then(() => {
       if (left) return;
       open = new TerminalBox(room.current!, host.current!, {
-        url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, lines: `${address}/v1/panes/${encodeURIComponent(id)}/lines`, keeps, pc: machine, pane: id, place: `${address}|${id}`, run: runOf(pc), agent: () => agent.current, question: () => question.current(), whole: () => whole.current,
+        url: `${address}/v1/panes/${encodeURIComponent(id)}/terminal`, finds: `${address}/v1/panes/${encodeURIComponent(id)}/find`, lines: `${address}/v1/panes/${encodeURIComponent(id)}/lines`, keeps, pc: machine, pane: id, place: `${address}|${id}`, run: runOf(pc), agent: () => agent.current, question: () => question.current(), whole: () => whole.current, asks: () => waits.current,
         said: async (over) => {
           const answer = await fetch(`${address}/v1/panes/${encodeURIComponent(id)}/chat?once`, { signal: over });
           return entriesIn(Chat.parse(await answer.json()).entries).flatMap((one) => one.type === "text" ? [one.text] : []);
@@ -161,7 +162,7 @@ function Offers({ box, offer, finds }: { box: TerminalBox; offer: NonNullable<Fa
   const [{ foreign, theirs, asked, wraps }, { types }] = useBox(box);
   useEffect(() => {
     offer([
-      ...finds ? [{ icon: Search, label: t.findInTerminal, keys: written("find"), act: () => press("find") }] : [],
+      ...finds ? [{ id: "find", icon: Search, label: t.findInTerminal, keys: written("find"), act: () => press("find") }] : [],
       ...touch && types && !theirs && (foreign || asked) ? [asked ? { icon: Minimize2, label: t.ownSize, act: () => box.ownSize() } : { icon: Maximize2, label: t.fitHere, hint: t.forAll, act: () => box.fitHere() }] : [],
       ...touch && foreign ? [{ icon: wraps ? MoveHorizontal : WrapText, label: wraps ? t.ownWidth : t.wraps, act: () => box.wrap(!wraps) }] : [],
     ]);
@@ -311,7 +312,12 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
     if (sought.current && !finding && !touch) enter();
     sought.current = finding;
   }, [finding]);
-  useEffect(() => front && box && !cameAlone() && (typesAhead(at) || (!touch && [document.body, before.current].includes(document.activeElement))) ? take() : undefined, [box]);
+  useEffect(() => {
+    const { activeElement: has } = document;
+    // who was led here by a link still has the keyboard there. Who opened a menu or a window while this was on its way keeps it
+    const isBusy = has?.closest("[role=dialog], [role=alertdialog], [role=menu], [role=listbox], [aria-haspopup][aria-expanded=true]") != null;
+    return front && box && !cameAlone() && (typesAhead(at) || (!touch && !isBusy && [document.body, before.current].includes(has))) ? take() : undefined;
+  }, [box]);
 
   // ── What is put there ──
   /** Where it goes. What was asked for in another place, or before there was a question for a password or after it, goes nowhere. */

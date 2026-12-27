@@ -4,7 +4,7 @@
  * connection sees one browser that holds one page, the control's, and the windows that this opens, each as Chrome tells of
  * one: where the tool asks that, it waits for the tool before it runs (came), so that this hears also what its first script
  * asks. `Browser.getVersion` and the `Target` domain are
- * answered here; the page's own commands go to sessions of the agent's own on it (headless-page.ts PageWire), apart
+ * answered here; the page's own commands go to sessions of the agent's own on it (controlled-page.ts PageWire), apart
  * from the session the server draws the panel's frames on, so neither hears the other's events. A session the agent
  * opens under its own (a frame or a worker of the page, by `Target.setAutoAttach`) is the agent's too, and so is a
  * browser session it asks for (`Target.attachToBrowserTarget`, as Playwright's `newCDPSession` does), which is
@@ -40,8 +40,8 @@ import {
   CONTROL_VIEWPORT, NAMED_KEYS, controlUrl, type ControlAction,
 } from "../../../../packages/protocol/browser-control.ts";
 import { BROWSER_REFUSALS, type BrowserRefusal } from "../../../../packages/protocol/browser-panel.ts";
-import type { CdpEvent, CdpReply } from "./chrome-pipe.ts";
-import type { ControlledPage, PageWindow } from "./headless-page.ts";
+import type { CdpEvent, CdpReply } from "./chrome-cdp.ts";
+import type { ControlledPage, PageWindow } from "./controlled-page.ts";
 
 /** Commands that act on the page: the panel says what they did (note). */
 const ACTS: ReadonlySet<string> = new Set([
@@ -167,7 +167,7 @@ const dragsFiles = (params: Record<string, unknown>): boolean => {
 /** What the control is told by the connection (browser-control.ts). */
 export interface AgentGate {
   /** what the agent did, as the panel says it (ControlAction) */
-  did(kind: ControlAction["kind"], extra?: { target?: string; chars?: number }): void;
+  did(kind: ControlAction["kind"], extra?: { target?: string }): void;
 }
 
 /** The connection's socket. */
@@ -573,17 +573,17 @@ export class AgentCdp {
     this.emit({ method, params: scrubbed(method, params), sessionId });
   }
 
-  /** What the agent did, for the panel: typed text is never repeated, only its length (ControlAction). */
+  /** What the agent did, for the panel: neither what was typed nor how long that is, as nobody asks a tool's page which field it is. */
   private note(method: string, params: Record<string, unknown>): void {
     const { type, url, text, key } = params;
     if (method === "Page.navigate" && typeof url === "string") this.gate.did("navigate", { target: url });
     else if (method === "Page.reload") this.gate.did("navigate");
     else if (method === "Input.dispatchMouseEvent" && type === "mousePressed") this.gate.did("click");
     else if (method === "Input.dispatchMouseEvent" && type === "mouseWheel") this.gate.did("scroll");
-    else if (method === "Input.insertText" && typeof text === "string") this.gate.did("type", { chars: text.length });
+    else if ((method === "Input.insertText" || method === "Input.imeSetComposition") && typeof text === "string") this.gate.did("type");
     else if (method === "Input.dispatchKeyEvent" && (type === "keyDown" || type === "rawKeyDown")) {
       if (typeof key === "string" && (NAMED_KEYS as readonly string[]).includes(key)) this.gate.did("press", { target: key });
-      else this.gate.did("type", { chars: 1 });
+      else this.gate.did("type");
     }
   }
 

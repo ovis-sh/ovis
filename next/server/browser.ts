@@ -37,8 +37,8 @@ export interface Pages {
   listen(changed: () => void): void;
   /** Gives a page the room of a window, or takes that back. */
   size(page: string, room: Room | null): Promise<void>;
-  /** Does it as a person, and answers what there is to say of that. `within`: in that one of its windows, though another one stands in front by now. */
-  does(pane: string, deed: Deed, within?: string): Promise<Answer | undefined>;
+  /** Does it as a person, and answers what there is to say of that. `by`: whose mouse and keyboard it is done with. `within`: in that one of its windows, though another one stands in front by now. */
+  does(pane: string, deed: Deed, by: object, within?: string): Promise<Answer | undefined>;
   /** Gives the page the files at these paths for the `file` that it asks for, or none, as a person, and says whether it has them. `gone` is told once it has no more use for them. */
   gives(pane: string, file: string, paths: readonly string[], gone: () => void): Promise<boolean>;
 }
@@ -241,9 +241,10 @@ export class Browsers {
       if (await this.pages.gives(pane, file, had.map(({ path }) => path), gone)) return;
     } catch { /* it is told of below */ }
     gone();
-    viewer.gave = undefined;
+    // it may have given another one some meanwhile
+    if (viewer.gave === file) viewer.gave = undefined;
     // that it gets none is so by then, whatever became of it
-    if (files.length > 0) viewer.wire?.send(JSON.stringify({ type: "failed", why: "file" } satisfies BrowserWord));
+    if (files.length > 0) viewer.wire?.send(JSON.stringify({ type: "failed", why: "file", file } satisfies BrowserWord));
   }
 
   #way(what: "does" | "goes" | "size", page: string): Underway {
@@ -280,11 +281,11 @@ export class Browsers {
     // whoever has it next has no button down
     if (deed.type === "give") for (const one of this.#viewers.values()) if (this.pages.of(one.pane)?.id === page) this.#letGo(one);
     // these ask nothing of the page's browser, or are what the page waits for
-    if (deed.type === "take" || deed.type === "give" || deed.type === "close" || deed.type === "close_window" || deed.type === "answer" || deed.type === "read") return void this.pages.does(pane, deed).then(tell);
+    if (deed.type === "take" || deed.type === "give" || deed.type === "close" || deed.type === "close_window" || deed.type === "answer" || deed.type === "read") return void this.pages.does(pane, deed, viewer).then(tell);
     const within = this.#within(viewer, deed, front);
     if (within === null) return;
-    const does = () => this.pages.does(pane, deed, within), way = this.#way(deed.type === "open" || deed.type === "back" || deed.type === "forward" || deed.type === "reload" ? "goes" : "does", page);
-    if (deed.type === "wheel") return way.move(`wheel ${within ?? ""}`, (across, down) => this.pages.does(pane, { ...deed, across, down }, within), deed.across, deed.down);
+    const does = () => this.pages.does(pane, deed, viewer, within), way = this.#way(deed.type === "open" || deed.type === "back" || deed.type === "forward" || deed.type === "reload" ? "goes" : "does", page);
+    if (deed.type === "wheel") return way.move(`wheel ${within ?? ""}`, (across, down) => this.pages.does(pane, { ...deed, across, down }, viewer, within), deed.across, deed.down);
     if (deed.type === "pointer" && deed.do === "move") return way.move("mouse", does);
     // a button that is down comes up, however much waits
     if (!(deed.type === "pointer" && deed.do === "up") && !way.takes(letters)) return tell({ type: "failed", why: "stuck" });
@@ -322,7 +323,7 @@ export class Browsers {
     // a word that was not written to its end as they gave it back is over
     if (!beside?.page.taken) viewer.begun.delete(WORD);
     // who only watches is not told either what becomes of it meanwhile, as that a window opened there
-    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, front: undefined, blank: undefined, dialog: undefined, pick: undefined, file: undefined, note: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined, window: undefined, loading: false, back: false, forward: false } });
+    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, document: undefined, front: undefined, blank: undefined, dialog: undefined, pick: undefined, file: undefined, note: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined, window: undefined, loading: false, back: false, forward: false } });
     const told = JSON.stringify({ type: "page", uses, page } satisfies BrowserWord);
     if (again || told !== viewer.told) wire.send(told);
     viewer.told = told;
