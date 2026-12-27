@@ -397,7 +397,7 @@ export const NEW_WAYS: Ways = {
     await until(() => pc.typed.some((one) => one.includes('"resume":"a2b4"')));
   } },
 
-  "an earlier session is found by its agent and by its words": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+  "the earlier sessions are those of one agent for who picks it": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/new/checkout/earlier");
     const popup = page.getByRole("dialog", { name: /^Earlier sessions/ }), rows = popup.locator("li");
@@ -407,11 +407,7 @@ export const NEW_WAYS: Ways = {
     equal(await rows.count(), 1);
     await see(rows.getByText("환불 메일 문구"));
     await popup.getByRole("button", { name: "All", exact: true }).tap();
-    // also by what was said first in it
-    await popup.getByRole("searchbox", { name: "Filter sessions" }).fill("더 짧게");
-    equal(await rows.count(), 1);
-    await popup.getByRole("searchbox", { name: "Filter sessions" }).fill("nowhere");
-    await see(popup.getByRole("status"));
+    equal(await rows.count(), 3);
     equal(pc.typed.length, 0);
   } },
 

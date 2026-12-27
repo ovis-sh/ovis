@@ -4,7 +4,7 @@
   background tasks at the message box.
 - A background task in the new screens says what kind of work it is, and a helper also its model and how many tokens
   it holds. The same list says for how long the agent has worked in this conversation and how large its transcript is.
-- Earlier sessions in the new screens can be narrowed to one agent, and filtered by their title or first message.
+- Earlier sessions in the new screens can be narrowed to one agent.
 - A question an agent asks can be answered in the new screens by typing the name of an option, such as `sqlite`.
 - With "Show delegated tasks" on, the new screens list the tasks agents handed to each other, lead to the other pane
   and cancel a task that this one gave away.
