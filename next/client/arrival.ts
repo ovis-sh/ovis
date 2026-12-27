@@ -1,13 +1,13 @@
-import { TODAY } from "../protocol/first.ts";
+import { TODAY, VISIT } from "../protocol/first.ts";
 import { arrival, isEarlier } from "./earlier-link.ts";
 import { recall } from "./remember.ts";
-import { FORMER, SERVED } from "./way.ts";
+import { FORMER, leadsIn, SERVED } from "./way.ts";
 
 const FORMERLY = new RegExp(`^${FORMER}(?=/|$)`);
-const kept = (key: string): boolean => { try { return sessionStorage.getItem(key) !== null; } catch { return false; } };
+const kept = (key: string): string | null => { try { return sessionStorage.getItem(key); } catch { return null; } };
 const known = {
   listed: (server: string): boolean => recall("ovis:next-pcs")?.includes(`"server_id":"${server}"`) === true,
-  drafted: (machine: string): boolean => kept(`ovis:new-session-draft:\n${machine}\nworkspace`),
+  drafted: (machine: string): boolean => kept(`ovis:new-session-draft:\n${machine}\nworkspace`) !== null,
   inApp: "Capacitor" in globalThis,
 };
 
@@ -30,7 +30,9 @@ const stateNow = (): unknown => history.state && JSON.parse(JSON.stringify(histo
 if (SERVED) {
   // Back may lead to a place from before the update, which loads nothing. This is heard before the screens look where they are (go.ts)
   addEventListener("popstate", () => { if (FORMERLY.test(location.pathname)) history.replaceState(stateNow(), "", arrivalOf(location.href) ?? "/"); }, true);
-  const to = arrivalOf(location.href);
+  // the earlier page was opened from one of these screens for a moment, and loaded again there: that ends the visit
+  const from = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload" && location.pathname === "/" ? kept(VISIT) : null;
+  const to = from !== null && leadsIn(from) ? from : arrivalOf(location.href);
   if (to !== null) history.replaceState(stateNow(), "", to);
   else {
     const { search, hash } = location;
