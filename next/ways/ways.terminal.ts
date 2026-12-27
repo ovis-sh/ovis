@@ -1195,11 +1195,19 @@ export const TERMINAL_WAYS: Ways = {
     // nor into a word that the keyboard still composes
     await line.evaluate((field) => { field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
     ok(await pastes(line));
-    await until(() => pc.uploads.length === 4);
+    ok(await pastes(line));
+    await until(() => pc.uploads.length === 5);
     await Bun.sleep(1_000);
     equal(await line.inputValue(), "ls");
     await line.evaluate((field) => { field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
-    await until(async () => await line.inputValue() === `ls${path}`);
+    await until(async () => await line.inputValue() === `ls${path}${path}`);
+    // and of two over one word, one after the other, none is lost
+    await line.fill("look at this now");
+    await marks(8, 12);
+    ok(await pastes(line));
+    ok(await pastes(line));
+    await until(async () => (await line.inputValue()).split(path).length === 3);
+    ok(!(await line.inputValue()).includes("this") && (await line.inputValue()).endsWith(" now"), await line.inputValue());
     pc.delayMs = 0;
     // one that is dropped there goes where it was marked too
     await line.fill("look at this now");
@@ -1212,12 +1220,12 @@ export const TERMINAL_WAYS: Ways = {
     await until(async () => await line.inputValue() === `look at ${path} now`);
     // a text is the browser's to put there, as with a picture of a page that has its address beside it
     ok(!await pastes(line, "https://example.com/a.png"));
-    equal(pc.uploads.length, 5);
+    equal(pc.uploads.length, 8);
     // and the answer to a question for a password is none
     terminal.print("\r\nPassword: ");
     ok(await pastes(page.getByLabel("Password or PIN")));
     await see(page.getByText("Not typed: the terminal asks for a password"));
-    equal(pc.uploads.length, 5);
+    equal(pc.uploads.length, 8);
   } },
 
   "text that is dropped on a terminal is typed there as one piece, and the keyboard goes on behind it": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
