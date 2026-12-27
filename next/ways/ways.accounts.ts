@@ -94,18 +94,21 @@ export const ACCOUNT_WAYS: Ways = {
   } },
 
   "neither an account nor a hub is removed that took the place of the one somebody said yes to": { ...DESKTOP, async walk({ page, pc, open }) {
-    has(pc, account("codex", "home", { key: "codex@0123456789ab" }));
+    const more = ["a", "b", "c", "d", "e", "f", "g", "h"].map((name) => account("claude", name));
+    has(pc, account("codex", "home", { key: "codex@0123456789ab" }), ...more);
     pc.hub = { configured: true, url: "http://a.local:8317", ok: true, problem: null };
     await open("/next/settings/usage");
     const list = card(page), sure = page.getByRole("alertdialog"), yes = sure.getByRole("button", { name: "Remove", exact: true }), changed = list.getByRole("alert").getByText("It was changed meanwhile");
     await list.getByRole("button", { name: "Remove Codex · home@example.com" }).click();
     await see(sure);
     const other = account("codex", "other", { key: "codex@0123456789ab" });
-    pc.usage = { providers: [other], removed: [] };
+    pc.usage = { providers: [other, ...more], removed: [] };
     await yes.click();
     await see(changed);
     await see(list.getByText("other@example.com"));
-    deepEqual(pc.usage, { providers: [other], removed: [] });
+    deepEqual(pc.usage, { providers: [other, ...more], removed: [] });
+    // it is said below the last account, and somebody pressed at the first
+    await until(() => changed.evaluate((element) => { const { top, bottom } = element.getBoundingClientRect(), at = document.elementFromPoint(innerWidth / 2, (top + bottom) / 2); return top >= 0 && bottom <= innerHeight && (at?.contains(element) || element.contains(at)) === true; }));
     await list.getByRole("button", { name: "Remove hub" }).click();
     await see(sure.getByText("The accounts of http://a.local:8317 disappear"));
     pc.hub = { ...pc.hub, url: "http://b.local:8317" };

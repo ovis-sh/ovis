@@ -36,6 +36,8 @@ async function ask<T>(url: string, method: string, body?: unknown): Promise<T | 
   return r.status === 204 ? null : await r.json() as T;
 }
 class Refused extends Error {}
+/** What was pressed may stand far above it. */
+const intoSight = (one: HTMLElement | null): void => one?.scrollIntoView({ block: "nearest" });
 const saysOf = (error: unknown): string => error instanceof Refused ? error.message : t.maybeDone;
 
 type Doing = { at: "add" } | { at: "sign"; agent: string; whose: Whose } | { at: "remove"; one: UsageAccount } | { at: "hub" } | { at: "unhub"; url: string };
@@ -67,7 +69,7 @@ export function Accounts({ own: { address, connection }, watchOnly, lists }: { o
         </>}
       </Row>)}
       {!watchOnly && report?.removed?.map((one) => <Row key={one.key} {...face(one)} note={`${serviceNow(one)} · ${cw.removed}`}><button type="button" className={BTN_GHOST} aria-label={cw.restoreOf(nameOf(one))} disabled={idle} onClick={() => void list(one, "POST")}>{cw.restore}</button></Row>)}
-      {(failed || unsure) && <div className="px-4 py-3"><AlertBox message={failed ?? cw.keyUnsure} /></div>}
+      {(failed || unsure) && <div key={failed} ref={failed ? intoSight : undefined} className="px-4 py-3"><AlertBox message={failed ?? cw.keyUnsure} /></div>}
       {(unlisted || unread) && !off && <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-blocked" role="alert"><span>{unlisted ? cw.unlisted : cw.hubUnread}</span><button type="button" className={`${BTN} aria-disabled:opacity-50`} aria-disabled={busy || undefined} onClick={() => { if (!busy) void run(); }}>{cw.tryAgain}</button></div>}
       {!watchOnly && <Row icon={UserPlus} label={cw.others} help={cw.addHelp} note={!lists && cw.limitsOff}><button type="button" className={BTN} disabled={idle} onClick={() => setDoing({ at: "add" })}><Plus size={16} aria-hidden="true" />{cw.add}</button></Row>}
       {hub && (hub.configured || !watchOnly) && <Row icon={Network} label={cw.hub} help={cw.hubHelp} note={hub.configured && `${hub.url} · ${hub.ok ? cw.connected : hub.problem ?? cw.check}`}>{!watchOnly && <>
