@@ -4,8 +4,8 @@ import { DEFAULT_ALERTS } from "../../../../packages/protocol/notify-policy.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { refreshNotificationState } from "../../../../next/bridge/lib/notifications.ts";
 import { NAMES } from "./newScreens.ts";
-import { ensurePushSubscription } from "./push.ts";
-import { readPushHealth, refreshPushHealth, resetPushHealth } from "./pushHealth.ts";
+import { ensurePushSubscription } from "../../../../next/bridge/lib/push.ts";
+import { readPushHealth, refreshPushHealth, resetPushHealth } from "../../../../next/bridge/lib/pushHealth.ts";
 import { useNotificationSwitch } from "./useNotifications.ts";
 
 const PC = "https://app.test/s/0123456789abcdef0123456789abcdef/";

@@ -1,13 +1,13 @@
-import type { AlertPrefs } from "../../../../packages/protocol/notify-policy.ts";
+import type { AlertPrefs } from "../../../packages/protocol/notify-policy.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { host } from "./host.ts";
-import { callNative, hasNativePlugin, PUSH_PLUGIN } from "../../../../next/bridge/lib/nativeApp.ts";
-import { notificationState } from "../../../../next/bridge/lib/notifications.ts";
+import { callNative, hasNativePlugin, PUSH_PLUGIN } from "./nativeApp.ts";
+import { notificationState } from "./notifications.ts";
 import { recordConfirmation, recordTestFailure } from "./pushConfirm.ts";
 import { endOtherSubscriptions } from "./pushElsewhere.ts";
 import { browserStorage } from "./firstHints.ts";
-import type { PendingPushStore } from "../../../../next/bridge/lib/relay/device.ts";
-import { serverIdOfPath } from "../../../../next/bridge/lib/shellMode.ts";
+import type { PendingPushStore } from "./relay/device.ts";
+import { serverIdOfPath } from "./shellMode.ts";
 
 const { fetchPushKey, registerPushSubscription, sendTestPush, unregisterPushSubscription } = host.access;
 
@@ -242,7 +242,7 @@ let recovered: Recovered | null = null;
 
 const alertsKey = (alerts: AlertPrefs | undefined): string => JSON.stringify(alerts ?? null);
 
-/** `wanted` false: alerts are off on this device, so the PC is told to drop both, and the page ends the new one (lib/useNotifications.ts). */
+/** `wanted` false: alerts are off on this device, so the PC is told to drop both, and the page ends the new one (apps/web/src/lib/useNotifications.ts). */
 export function registerPendingPush(serverId: string, store: PendingPushStore, alerts?: AlertPrefs, wanted = true): Promise<boolean> {
   epoch += 1;
   const request = operations.catch(() => undefined).then(async () => {
@@ -292,7 +292,7 @@ async function unsubscribeDevice(): Promise<void> {
     const held = new Set([pcTaken(), subscription?.endpoint ?? null, ...earlier].filter((endpoint) => endpoint !== null));
     // the app forgets its endpoint only once the PC has: unlike a browser's, an endpoint the app
     // drops stays live at the relay, so the phone would go on getting this PC's alerts with nothing
-    // left here to remove them by. A removal the PC did not take is tried again (lib/useNotifications.ts).
+    // left here to remove them by. A removal the PC did not take is tried again (apps/web/src/lib/useNotifications.ts).
     for (const endpoint of held) await unregisterPushSubscription(endpoint);
     pcTook(null);
     if (subscription) await callNative(PUSH_PLUGIN, "unsubscribe");
