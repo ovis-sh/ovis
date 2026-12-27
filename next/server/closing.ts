@@ -31,9 +31,7 @@ export async function mayClose(wanted: Change, runtime: Pick<Runtime, "elsewhere
   if (worst) throw new Refusal(`${WHY[worst]}.`, `cuts ${worst}`);
 }
 
-/** The PC that a request comes through names in it which panes here it has locked: their ids as in `Pin`, each encoded, with commas between. */
-export const LOCKED_THERE = "x-ovis-locked";
-/** Refuses what would end an agent that somebody locked, at this PC or at the one that the request came through (`there`): a device that asks for it may not have heard of that yet. herdr itself or a script still can. */
+/** Refuses what would end an agent that somebody locked, at this PC or at the one that the request came through (`there`, as `LOCKED_THERE` has it): a device that asks for it may not have heard of that yet. herdr itself or a script still can. */
 export async function mayEnd(wanted: Change, list: Pick<List, "news" | "pane" | "panesOf" | "all">, pins: { all(): readonly Pin[] } | undefined, there = ""): Promise<void> {
   if ((!there && !pins?.all().some(({ locked }) => locked)) || !/^(?:close|delete_worktree)/.test(wanted.do)) return;
   // another may have been moved there a moment ago

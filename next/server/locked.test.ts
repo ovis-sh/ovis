@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test";
 import { tmpdir } from "node:os";
-import { LOCKED, LOCKED_THERE } from "./closing.ts";
+import { LOCKED_THERE } from "../protocol/locked.ts";
+import { LOCKED } from "./closing.ts";
 import { createNext, type Host } from "./index.ts";
 import type { Reading, Runtime } from "./runtime.ts";
 

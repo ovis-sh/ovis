@@ -4,7 +4,7 @@
  * rules as for this PC itself (nextPath in ../access/auth.ts): the other PC only sees this one, which drives it.
  */
 import { LOCAL_MACHINE, pcServerId } from "../../../../packages/protocol/machines.ts";
-import { LOCKED_THERE } from "../../../../next/server/closing.ts";
+import { LOCKED_THERE } from "../../../../next/protocol/locked.ts";
 import type { Host, Until } from "../../../../next/server/index.ts";
 import type { Wired } from "../../../../next/server/terminals.ts";
 import { type OtherPc, ViewerWord } from "../../../../next/protocol/v1.ts";
