@@ -1,5 +1,7 @@
 import "./old.ts";
 import "./typed-whole.ts";
+import { arrivalOf, leaving } from "./arrival.ts";
+import { tapped } from "./tapped.ts";
 import { Plus, SquareTerminal } from "lucide-react";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -11,7 +13,7 @@ import { Drafts } from "./drafts.ts";
 import { cameAlone, drawn, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { ON_HOME } from "./home.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
-import { arrive, tellHere } from "./here.ts";
+import { arrive, isHere, tellHere } from "./here.ts";
 import { takeKey } from "./key.ts";
 import { keptUnder, STORE_MS } from "./kept.ts";
 import { keysNow, onKey, useKey } from "./keys.ts";
@@ -19,6 +21,7 @@ import { type Later, later } from "./later.ts";
 import { letters } from "./letters.ts";
 import { follow } from "./linked.ts";
 import type { News } from "./news.ts";
+import { followLocks } from "./locks.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useMarks, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
@@ -35,7 +38,7 @@ import { LAST, OUT, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followPc, followTheme, settings, subscribeSettings } from "./settings.ts";
 import { soon } from "./soon.ts";
-import { HOME, pcIn, screenAt, SERVED, shows } from "./way.ts";
+import { HOME, leadsIn, pcIn, screenAt, SERVED, shows } from "./way.ts";
 import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
 import { say } from "./writing.ts";
@@ -386,23 +389,28 @@ async function start(): Promise<void> {
   /** To the pane that an alert or a link names, which may be another one by now: once the PCs are known. */
   let named: [string, string | null] | undefined, lead = (...to: [string, string | null]): void => { named = to; };
   // somebody tapped an alert, which may be while this still starts
-  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open?.startsWith(`${HOME}/`)) {
-    const { pathname, searchParams } = new URL(data.open, location.href), ws = searchParams.get("ws");
+  const toAlert = (open: string | undefined): void => { const to = open && (SERVED ? arrivalOf(open) : open); if (to && leadsIn(to)) {
+    const { pathname, searchParams } = new URL(to, location.href), ws = searchParams.get("ws");
     arrive();
     go(pathname);
     lead(pathname, ws);
-  } });
+  } };
+  navigator.serviceWorker?.addEventListener("message", ({ data }: MessageEvent<{ open?: string }>) => { if (data.open) void tapped(); toAlert(data.open); });
   // and a phone app that shows this page says it so, as it does to today's. Whoever hands in the way hears it themselves
-  if (SERVED) window.addEventListener("ovis-select-pane", (event) => {
-    const { pane_id: pane, machine_id: pc, workspace_id: ws } = (event as MessageEvent<{ pane_id: string; machine_id?: string; workspace_id?: string }>).data;
+  const select = (event: Event): void => {
+    const { type, pane_id: pane, machine_id: pc, workspace_id: ws } = ((event as MessageEvent<{ type?: string; pane_id?: string; machine_id?: string; workspace_id?: string } | null>).data ?? {});
+    if (type !== undefined && type !== "select-pane" || !pane) return;
     event.preventDefault();
     arrive();
     const path = `${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`;
     go(path);
     lead(path, ws ?? null);
-  });
+  };
+  // the worker of an earlier Ovis says so of an alert too, until this page has brought its own
+  if (SERVED) { window.addEventListener("ovis-select-pane", select); navigator.serviceWorker?.addEventListener("message", (event) => { const data = event.data as { type?: unknown; open?: unknown } | null; if (data?.type === "select-pane" && data.open === undefined) select(event); }); }
   const draftsReady = Drafts.open();
-  const [before, outbox, drafts, read] = await Promise.all([
+  const isBare = location.pathname === "/" && !location.search, toTapped = SERVED ? tapped() : Promise.resolve(undefined);
+  const [before, outbox, drafts, read, , , alert] = await Promise.all([
     soon(keptUnder<PcKept>("pc:"), STORE_MS, "store").then((all) => all ?? new Map<string, PcKept>()),
     Outbox.open(async (sent) => {
       const [{ recover }, ready] = await Promise.all([import("./earlier.ts"), draftsReady]);
@@ -414,12 +422,16 @@ async function start(): Promise<void> {
     ReadMarks.open(),
     learned,
     Promise.race([themed, wait(500)]),
+    Promise.race([toTapped.then((open) => ({ open })), wait(1_000).then(() => undefined)]),
   ]);
+  // whoever was led somewhere meanwhile stays there, and who has touched the page before a slow cache told of the alert
+  if (isBare && location.pathname === "/") if (alert) toAlert(alert.open); else void toTapped.then((open) => { if (!isHere()) toAlert(open); });
   // the first thing that the PC is asked for is known to whom it lets in
   if (key) await useDoor.get().then(({ enter }) => enter(key)).catch((error: unknown) => { console.warn(error); });
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
   const query = new URLSearchParams(location.search);
   drafts.follow(all.views());
+  followLocks(all.views());
 
   let live = "", knownPcs: string | null = null, leaving = false, wasOut = recall(OUT) !== null, onIcon: number | undefined, taken: object | undefined;
   all.subscribe(() => {
@@ -431,6 +443,7 @@ async function start(): Promise<void> {
     if (told && told !== taken) { taken = told; import("./taken.ts").then(({ take }) => { if (told === taken) take(told); }, () => { taken = undefined; }).catch((error: unknown) => { console.warn(error); }); }
     read.follow(pcs);
     drafts.follow(pcs);
+    followLocks(pcs);
     hasBegun(pcs);
     shows?.(pcs);
     const active = pcs.filter(({ twin }) => !twin).map(({ address }) => address), known = own.connection === "live" ? [...active].sort().join("\0") : null;
@@ -498,7 +511,7 @@ const first = learned.then(() => {
   const drawn = opened ? useChat.get() : match("/pane/:pane/terminal", at) && useTerminal.get().then(({ engine }) => engine);
   return drawn && Promise.race([drawn.catch(() => {}), wait(10_000)]);
 });
-start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
+if (!leaving) start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
 // they come beside a chat. Until they are here, or without a connection, the browser draws them with the device's own
 const typed = (opened ? learned : first).then(letters).catch(() => {});
 // a font somebody chose may be on the PC alone; until it is here the words are drawn as on a device without it
