@@ -636,11 +636,11 @@ export const THUMB_WAYS: Ways = {
         equal(await high(), wanted, `told ${seen} of ${all}, ${wide} wide`);
       }
     };
-    // nobody writes as it is turned there and back, and nothing is known of its keyboard: a little too high is better than behind it
+    // nobody writes as it is turned there and back, and nothing is known of its keyboard: too high is better than behind it
     await tells(402, 812);
     await tells(874, 402);
     await tells(402, 812);
-    await opens(402, 812, [744, 744, 406], [874, -62, 406], [416, 416, 416], [744, 744, 416]);
+    await opens(402, 812, [744, 744, 365], [874, -62, 365], [416, 416, 416], [744, 744, 416]);
     // sideways, where the page was never seen without a keyboard since it is here
     await page.reload();
     await see(field);
@@ -659,6 +659,14 @@ export const THUMB_WAYS: Ways = {
     await tells(874, 402);
     await tells(402, 812);
     await opens(402, 812, [744, 744, 416]);
+    // the keyboard is another one by now, or its letters are larger: the first right height that stands takes the place of what was kept from another visit, a higher one as well
+    for (const now of [380, 440]) {
+      await page.reload();
+      await see(field);
+      await opens(402, 812, [now, now, now]);
+      await Bun.sleep(400);
+      await opens(402, 812, [744, 744, now]);
+    }
   } },
 
   "a finger that reads back in a chat, or taps on it, puts the phone's keyboard away, and what was written stays": { async walk({ page, pc, open }) {

@@ -8,6 +8,7 @@ import { coloured, MOST, type Token } from "./colours.ts";
 import { later } from "../later.ts";
 import { isDrawing } from "./drawing.tsx";
 import { Linked } from "./linked.tsx";
+import { keepLast, shortOf } from "./left-open.ts";
 import { upTo } from "./scroll.ts";
 
 /** A copy of `text`, by its sign alone. */
@@ -46,12 +47,12 @@ const stood = new Map<string, boolean>();
 function Listing({ code: whole, language, title }: Written) {
   const lines = whole.replace(/\n$/, "").split("\n"), long = lines.length > (/[┌╭╔][─━═]/.test(whole) ? WHOLE : LONG), head = lines.slice(0, HEAD).join("\n");
   // what somebody sees being written is not folded under their eyes
-  const unfolded = useContext(Unfolded), answer = useContext(Answer), name = `${answer}|${head}`, own = unfolded ? name : `${answer}|${whole}`, [open, setOpen] = useState(() => stood.get(own) ?? stood.get(name) ?? unfolded), code = long && !open ? head : whole, box = useRef<HTMLElement>(null);
+  const unfolded = useContext(Unfolded), answer = useContext(Answer), name = long ? `${answer}|${shortOf(head)}` : "", own = unfolded || !long ? name : `${answer}|${shortOf(whole)}`, [open, setOpen] = useState(() => stood.get(own) ?? stood.get(name) ?? unfolded), code = long && !open ? head : whole, box = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!long || !answer || !(open || stood.has(name) || stood.has(own))) return;
-    stood.set(own, open);
+    keepLast(stood, own, open);
     // its record may have it a line longer than it was seen being written
-    if (stood.has(name)) stood.set(name, open);
+    if (stood.has(name)) keepLast(stood, name, open);
   }, [long, answer, name, own, open]);
   const fold = (): void => { setOpen(!open); if (open) upTo(box.current!); };
   const [done, setDone] = useState<{ code: string; tokens: Token[] } | null>(null);

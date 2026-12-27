@@ -242,12 +242,12 @@ const KEYBOARD_PX = 120;
 const LEAST_PX = 48;
 /** What a phone tells while it is turned is over sooner: iOS 27 passes other heights for up to 0.11 s. */
 const STANDS_MS = 300;
-/** What a keyboard left of the page, by the width of that. A phone has the same one tomorrow. */
+/** What a keyboard left of the page, by the width of that. Tomorrow it may be another one: each right height that stands takes the place of the one before. */
 const KEYBOARD = "ovis:next-keyboard";
 /** The app was turned: iOS goes on with its wrong heights where the page is loaded anew, until the app is started again. */
 const WAS_TURNED = "ovis:next-turned";
-/** So much of the page an iPhone's keyboard leaves at the least, held upright and sideways: for whoever has not written on it yet. */
-const LEFT = { upright: .5, sideways: .27 };
+/** So much of the page the box gets where nobody has written on this iPhone yet, held upright and sideways. Upright less than any keyboard seen has left: a gap over the keys is better than a box behind them. Sideways the line of the PC's load stands lowest, and in less room than this it would lie over the words. */
+const LEFT = { upright: .45, sideways: .27 };
 function keptKeyboards(): [number, number][] {
   try {
     const all = JSON.parse(recall(KEYBOARD) ?? "[]") as [number, number][];

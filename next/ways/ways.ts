@@ -4685,6 +4685,35 @@ export const WAYS: Ways = {
     await page.getByText("Line 20.").waitFor({ state: "attached" });
   } },
 
+  "a PC that cannot give the older entries is left alone for a while also where the place that somebody left is looked for": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 120 }, (_, i) => ({ type: "text" as const, text: `Line ${i}.` }))));
+    let asked = 0;
+    const fetch = pc.fetch.bind(pc);
+    pc.fetch = async (request, path, query, behind) => {
+      if (!path.endsWith("/chat") || !query.has("before")) return fetch(request, path, query, behind);
+      asked += 1;
+      return Response.json({ error: { code: "failed", message: "It cannot be read" } }, { status: 500 });
+    };
+    await open();
+    await see(page.getByText("Line 119."));
+    await page.locator(".scroller").evaluate((box) => { box.scrollTop -= 600; });
+    let places = "";
+    await until(async () => (places = await page.evaluate(() => sessionStorage.getItem("ovis:next-places")) ?? "") !== "");
+    // the row they left is further up than what the PC still tells
+    await page.addInitScript((places) => { sessionStorage.setItem("ovis:next-places", places); }, places.replace(/"row":"[^"]*"/, '"row":"e3"'));
+    asked = 0;
+    await page.reload();
+    await see(page.getByText("Line 119."));
+    await until(() => asked >= 2);
+    for (let i = 0; i < 8; i += 1) {
+      pc.say("pay", ...talk({ type: "text", text: `News ${i}.` }).map((entry) => ({ ...entry, id: `news${i}` })));
+      await page.getByText(`News ${i}.`).waitFor({ state: "attached" });
+      await Bun.sleep(100);
+    }
+    ok(asked === 4, `asked ${asked} times, and not twice and once more for the place, each time with a second try`);
+  } },
+
   "whoever goes up to where a chat begins is shown what is before that, however much an agent did in between": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
