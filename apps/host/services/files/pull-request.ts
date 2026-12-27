@@ -15,6 +15,8 @@ export interface PullRequestOptions {
   deadlineMs?: number;
   prNumber?: number | undefined;
   prRepo?: string | undefined;
+  /** Somebody asked for it anew: what was kept is no answer. */
+  refresh?: boolean;
 }
 
 const PR_REPO_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
@@ -378,7 +380,7 @@ function startPullRequestFetch(key: string, repoKey: string, cwd: string, option
 export async function pullRequestView(cwd: string, options: PullRequestOptions = {}): Promise<PullRequestView> {
   const { key, repoKey } = pullRequestCacheIdentity(cwd, options);
   const now = Date.now();
-  const cached = prCache.get(key);
+  const cached = options.refresh === true ? undefined : prCache.get(key);
   if (cached !== undefined) {
     const age = now - cached.cachedAt;
     if (age < prFreshTtlMs) {

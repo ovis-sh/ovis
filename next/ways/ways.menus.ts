@@ -1417,6 +1417,12 @@ export const MENU_WAYS: Ways = {
     deepEqual(await one.getByRole("img").evaluateAll((signs) => signs.map((sign) => sign.getAttribute("aria-label"))), ["Failed", "Passed"]);
     equal(await one.getByRole("link", { name: "Open on GitHub", exact: true }).getAttribute("href"), "https://github.com/me/shop/pull/482");
     ok(pc.pullsAsked[0]!.includes("pane_id=refund") && pc.pullsAsked[0]!.includes("pr_repo=me%2Fshop"));
+    // read again is anew, of what the PC kept too, and with the log
+    const logs = (): number => pc.pullsAsked.filter((asked) => asked.startsWith("pr/log")).length, before = logs();
+    pc.pulls.set("pr/log 7", { job_id: "7", text: "expected 4", truncated: false });
+    await tap(one.getByRole("button", { name: "Read again" }));
+    await see(one.getByText("expected 4"));
+    deepEqual([logs(), pc.pullsAsked.filter((asked) => asked.startsWith("pr?") && asked.includes("refresh=1")).length], [before + 1, 1]);
     // a phone's back closes it, and leaves the list
     await page.goBack();
     await gone(one);
@@ -1464,6 +1470,22 @@ export const MENU_WAYS: Ways = {
       await gone(address);
       await stands(page, "/next/pane/pay");
     }
+  } },
+
+  "the pull requests of a workspace can still be read once the last pane of its PC has closed": { ...PC, async walk({ page, pc, open }) {
+    pc.pulls.set("pr 484", { title: "Same key, same answer", author: "mina", state: "open", draft: false, head_ref: "same-key", base_ref: "main", checks: [] });
+    await open("/next/");
+    await row(page, "workspace", "|checkout").locator("small").click();
+    const all = page.getByRole("dialog", { name: "Pull requests · checkout-api" });
+    await see(all.getByRole("button", { name: /Same key, same answer/ }));
+    const none = { ...pc.entities.get("pc") as Pc, workspaces: [] };
+    pc.gone(...[...pc.entities.keys()].filter((key) => /^(?:pane|tab|workspace|question):/.test(key)));
+    pc.put(none);
+    await gone(row(page, "workspace", "|checkout"));
+    await all.getByRole("button", { name: /Same key, same answer/ }).click();
+    await see(page.getByText("same-key → main"));
+    equal(await page.getByRole("link", { name: "Open worktree" }).count(), 0);
+    ok(!pc.pullsAsked.at(-1)!.includes("pane_id=") && pc.pullsAsked.at(-1)!.includes("directory="));
   } },
 
   "all open pull requests of a PC are found in the menu, by what needs somebody": { ...PC, async walk({ page, pc, open }) {
@@ -1519,6 +1541,11 @@ export const MENU_WAYS: Ways = {
     await see(page.getByRole("link", { name: /checkout-api/ }));
     await Bun.sleep(4_000);
     equal(await page.locator("[data-menu]:not([data-menu^='pc:'])").count(), 0);
+    // it would be refused what is in a pull request
+    await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
+    await see(page.getByRole("menuitem", { name: "Copy link" }));
+    equal(await page.getByRole("menuitem", { name: "Pull requests" }).count(), 0);
+    await out(page);
     // which PCs this device lists is its own affair
     deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["Hide on this device"]);
     equal(await row(page, "pc", "|").count(), 0);

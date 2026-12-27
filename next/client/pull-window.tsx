@@ -92,33 +92,33 @@ const Rows = ({ all, pc, onShow }: { all: readonly One[]; pc: PcView; onShow: (o
 
 const SIGNS: Record<Check["state"], [LucideIcon, string]> = { fail: [CircleX, "text-blocked"], pending: [CircleDot, "text-notice"], pass: [CircleCheck, "text-done"], skipped: [CircleMinus, "text-dim"], neutral: [CircleMinus, "text-dim"] };
 /** The end of what the job wrote, as the text that it is. */
-function Log({ pc, sub, name }: { pc: PcView; sub: string; name: string }) {
-  const { read, why } = useRead<{ text: string }>(pc, sub), box = useRef<HTMLPreElement>(null);
+function Log({ pc, sub, name, times }: { pc: PcView; sub: string; name: string; times: number }) {
+  const { read, why } = useRead<{ text: string }>(pc, sub, times), box = useRef<HTMLPreElement>(null);
   useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight; }, [read]);
   return read?.text.trim() ? <pre ref={box} tabIndex={0} aria-label={w.logEnd(name)} className="scrolls max-h-56 border-t border-hair bg-code px-3 py-2 font-mono text-xs/5 whitespace-pre-wrap wrap-anywhere text-text">{read.text}</pre>
     : <p role="status" className="border-t border-hair px-3 py-2 text-xs text-dim">{why ? w.noLog : read ? w.emptyLog : w.readingLog}</p>;
 }
-function CheckRow({ pc, check: { name, workflow, state, url, job_id }, log, first }: { pc: PcView; check: Check; log: (job: string) => string; /** Its log is what somebody came for. */ first: boolean }) {
+function CheckRow({ pc, check: { name, workflow, state, url, job_id }, log, first, times }: { pc: PcView; check: Check; times: number; log: (job: string) => string; /** Its log is what somebody came for. */ first: boolean }) {
   const has = state === "fail" && job_id !== null, [open, setOpen] = useState(first), [Icon, tint] = SIGNS[state], Turn = open ? ChevronDown : ChevronRight;
   const inside = <><Icon size={16} role="img" aria-label={w.check[state]} className={`flex-none ${tint}`} /><span className="min-w-0 flex-1 truncate text-left" title={name}>{workflow !== null && <span className="text-dim">{workflow} / </span>}{name}</span></>;
   return <li><div className="flex items-center text-sm">
     {has ? <button type="button" aria-expanded={open} className="flex min-h-9 min-w-0 flex-1 items-center gap-2 px-3 hover:bg-hover touch:min-h-11" onClick={() => setOpen(!open)}>{inside}<Turn size={14} aria-hidden className="flex-none text-dim" /></button> : <span className="flex min-h-9 min-w-0 flex-1 items-center gap-2 px-3">{inside}</span>}
     {url && <a href={url} target="_blank" rel="noreferrer" className={`${TOOL} text-dim`} aria-label={`${w.onGitHub}: ${name}`} title={w.onGitHub}><ExternalLink size={14} /></a>}
-  </div>{has && open && <Log pc={pc} sub={log(job_id)} name={name} />}</li>;
+  </div>{has && open && <Log pc={pc} sub={log(job_id)} name={name} times={times} />}</li>;
 }
 
 /** One of them, read by the PC that has its worktree. `asks`: the pane and folder from which that is done. */
 function Detail({ pc, one, asks, times }: { pc: PcView; one: One; asks: Record<string, string>; times: number }) {
   const { hostname, host, pathname } = new URL(one.url), repo = `${hostname === "github.com" ? "" : `${host}/`}${pathname.split("/").slice(1, 3).join("/")}`;
   const query = (more: Record<string, string>): string => String(new URLSearchParams({ ...asks, pr_repo: repo, ...more }));
-  const { read, why, busy } = useRead<View>(pc, `workspace/pr?${query({ pr_number: String(one.number) })}`, times), many = (state: Check["state"]): number => read?.checks.filter((check) => check.state === state).length ?? 0;
+  const { read, why, busy } = useRead<View>(pc, `workspace/pr?${query({ pr_number: String(one.number), ...times > 0 && { refresh: "1" } })}`, times), many = (state: Check["state"]): number => read?.checks.filter((check) => check.state === state).length ?? 0;
   const state = read ? stateOf(read, many("fail") > 0 ? "fail" : many("pending") > 0 ? "pending" : "other") : one.state, author = read?.author ?? one.author;
   return <div aria-busy={busy}>
     <p className="text-base font-semibold text-strong wrap-anywhere">{read?.title ?? one.title}</p>
     <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-dim"><Badge state={state} />{read && <span className="flex min-w-0 items-center gap-1 font-mono wrap-anywhere"><GitBranch size={12} aria-hidden className="flex-none" />{read.head_ref} → {read.base_ref}</span>}{author && <span>{w.by(`@${author}`)}</span>}</p>
     {why ? <Trouble why={why} /> : !read ? <Line>{w.reading}</Line> : <>
       <Heading count={read.checks.length > 0 && w.counts(many("fail"), many("pending"), many("pass"))}>{w.checks}</Heading>
-      {read.checks.length === 0 ? <p className="px-2 py-2 text-sm text-dim">{w.noChecks}</p> : <ul className={LIST}>{read.checks.map((check, i) => <CheckRow key={`${check.workflow}/${check.name} ${check.job_id ?? i}`} pc={pc} check={check} first={i === 0} log={(job) => `workspace/pr/log?${query({ job_id: job, host })}`} />)}</ul>}
+      {read.checks.length === 0 ? <p className="px-2 py-2 text-sm text-dim">{w.noChecks}</p> : <ul className={LIST}>{read.checks.map((check, i) => <CheckRow key={`${check.workflow}/${check.name} ${check.job_id ?? i}`} pc={pc} check={check} times={times} first={i === 0} log={(job) => `workspace/pr/log?${query({ job_id: job, host })}`} />)}</ul>}
     </>}
   </div>;
 }
@@ -149,19 +149,20 @@ function Within({ onBack }: { onBack: () => void }) {
 
 /** The pull requests of a workspace, or all that are open on its PC: over what one does, and as a sheet on a phone. */
 export function PullWindow({ pcs, asked: { of, url }, onClose }: { pcs: readonly PcView[]; asked: Asked; onClose: () => void }) {
-  const at = of.lastIndexOf("|"), pc = pcs.find(({ address }) => address === of.slice(0, at)), workspace = pc && workspacesOf(pc).find(({ id }) => id === of.slice(at + 1));
   // it stays what it was opened for, though its workspace is closed or has others meanwhile
-  const [pulls] = useState(workspace?.pulls ?? []), repo = reposOf(pulls), opens = workspace?.front ?? workspace?.panes[0], ones = pulls.map((pull): One => ({ ...pull, pane: opens, more: repo(pull.url) }));
+  const at = of.lastIndexOf("|"), pc = pcs.find(({ address }) => address === of.slice(0, at)), now = pc && workspacesOf(pc).find(({ id }) => id === of.slice(at + 1));
+  const [was] = useState(now), workspace = now ?? was, pulls = was?.pulls ?? [], repo = reposOf(pulls), opens = now?.front ?? now?.panes[0], ones = pulls.map((pull): One => ({ ...pull, pane: opens, more: repo(pull.url) }));
   const direct = ones.find((one) => one.url === url), [chosen, choose] = useState<One | null>(null), one = chosen ?? direct, [times, setTimes] = useState(0);
+  const anyPane = pc && workspacesOf(pc).flatMap((each) => panesOf(pc, each))[0], /** Where they can still be read once the last pane there has closed. */ [before] = useState(anyPane?.folder);
   if (!pc) return null;
-  const all = workspace ? ones : null, from = (one?.pane !== undefined && paneOf(pc, one.pane)) || workspacesOf(pc).flatMap((each) => panesOf(pc, each))[0];
+  const all = workspace ? ones : null, from = (one?.pane !== undefined && paneOf(pc, one.pane)) || anyPane, folder = from?.folder ?? before;
   const show = (next: One | null): void => { setTimes(0); choose(next); };
   return <Window wide title={one ? w.one(one.number) : [t.pullRequests, workspace ? workspace.name : pcs.length > 1 && pc.name].filter(Boolean).join(" · ")} onClose={onClose}
     before={chosen && <Within onBack={() => show(null)} />}
     tools={(one || !all) && <button type="button" className={`${TOOL} text-dim`} aria-label={w.again} title={w.again} onClick={() => setTimes(times + 1)}><RefreshCw size={16} /></button>}
     foot={one && <>{/^https?:\/\//.test(one.url) && <a className={BTN} href={one.url} target="_blank" rel="noreferrer">{w.onGitHub}<ExternalLink size={14} aria-hidden /></a>}{one.pane !== undefined && <Leads to={linkTo(pc, one.pane)} className={BTN_PRIMARY}>{w.worktree}</Leads>}{one.starts && <Starts pc={pc} url={one.url} className={BTN_PRIMARY} />}</>}>
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-1 pb-5">
-      {one ? from ? <Detail key={one.url} {...{ pc, one, times }} asks={{ pane_id: todays(from), directory: from.folder }} /> : <Trouble why={{ code: null, message: "" }} /> : all ? <Rows all={all} pc={pc} onShow={show} /> : <All {...{ pc, times }} begins={canBegin(pcs, pc)} onShow={show} />}
+      {one ? folder !== undefined ? <Detail key={one.url} {...{ pc, one, times }} asks={{ ...from && { pane_id: todays(from) }, directory: folder }} /> : <Trouble why={{ code: null, message: "" }} /> : all ? <Rows all={all} pc={pc} onShow={show} /> : <All {...{ pc, times }} begins={canBegin(pcs, pc)} onShow={show} />}
     </div>
   </Window>;
 }

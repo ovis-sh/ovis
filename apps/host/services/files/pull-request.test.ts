@@ -496,6 +496,20 @@ describe("pull request caching and in-flight coalescing", () => {
     }
   });
 
+  it("asks gh again for what it kept where somebody wants it anew, and keeps that", async () => {
+    const dir = mkdtempSync(join(scratch, "pr-anew-"));
+    const fake = fakeGh({ "pr view": { stdout: prJson() }, graphql: { stdout: graphqlJson() } });
+    clearPullRequestCache();
+    setPullRequestCacheTtl(20_000, 120_000);
+    try {
+      const calls = async (refresh: boolean): Promise<number> => { await pullRequestView(dir, { gh: fake.gh, refresh }); return fake.calls().length; };
+      expect([await calls(false), await calls(false), await calls(true), await calls(false)]).toEqual([2, 2, 4, 4]);
+    } finally {
+      clearPullRequestCache();
+      setPullRequestCacheTtl();
+    }
+  });
+
   it("supports stale-while-revalidate refresh in the background", async () => {
     const dir = mkdtempSync(join(scratch, "pr-swr-"));
     const fake = fakeGh({ "pr view": { stdout: prJson() }, graphql: { stdout: graphqlJson() } });
