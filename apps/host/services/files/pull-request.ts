@@ -185,7 +185,8 @@ async function withoutGh(cwd: string, error: unknown): Promise<unknown> {
 
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown): string | null => typeof value === "string" && value !== "" ? value : null;
-const httpUrl = (value: unknown): string | null => { const url = text(value); return url !== null && /^https?:\/\//.test(url) ? url : null; };
+/** What gh gives as an address, where a browser may be led there. */
+export const httpUrl = (value: unknown): string | null => { const url = text(value); return url !== null && /^https?:\/\//.test(url) ? url : null; };
 
 function checkState(item: Record<string, unknown>): PullRequestCheckState {
   if (item["__typename"] === "StatusContext") {

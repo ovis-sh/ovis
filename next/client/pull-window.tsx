@@ -154,7 +154,7 @@ export function PullWindow({ pcs, asked: { of, url }, onClose }: { pcs: readonly
   return <Window wide title={one ? w.one(one.number) : [t.pullRequests, workspace ? workspace.name : pcs.length > 1 && pc.name].filter(Boolean).join(" · ")} onClose={onClose}
     before={chosen && <Within onBack={() => show(null)} />}
     tools={(one || !all) && <button type="button" className={`${TOOL} text-dim`} aria-label={w.again} title={w.again} onClick={() => setTimes(times + 1)}><RefreshCw size={16} /></button>}
-    foot={one && <><a className={BTN} href={one.url} target="_blank" rel="noreferrer">{w.onGitHub}<ExternalLink size={14} aria-hidden /></a>{one.pane !== undefined && <Leads to={linkTo(pc, one.pane)} className={BTN_PRIMARY}>{w.worktree}</Leads>}</>}>
+    foot={one && <>{/^https?:\/\//.test(one.url) && <a className={BTN} href={one.url} target="_blank" rel="noreferrer">{w.onGitHub}<ExternalLink size={14} aria-hidden /></a>}{one.pane !== undefined && <Leads to={linkTo(pc, one.pane)} className={BTN_PRIMARY}>{w.worktree}</Leads>}</>}>
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-1 pb-5">
       {one ? from ? <Detail key={one.url} {...{ pc, one, times }} asks={{ pane_id: todays(from), directory: from.folder }} /> : <Trouble why={{ code: null, message: "" }} /> : all ? <Rows all={all} pc={pc} onShow={show} /> : <All {...{ pc, times }} onShow={show} />}
     </div>
