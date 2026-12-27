@@ -24,7 +24,7 @@ const NAMES = [
   "github.cliDesc", ":brave",
 ];
 const STAYS: Readonly<Record<typeof NEW[number], readonly string[]>> = {
-  ja: [...NAMES, "names.BackTab", "new.tsx:pc", "agents.pcPicker", "git-address.tsx:git", "kind.issue"],
+  ja: [...NAMES, "browser-words.ts:ok", "names.BackTab", "new.tsx:pc", "agents.pcPicker", "git-address.tsx:git", "kind.issue"],
   zh: [...NAMES, "names.Escape", "names.BackTab", "new.tsx:agent", "new.tsx:onlyTerminal", "models.agent"],
 };
 /** Terms that were given up for another: one thing has one name. */
