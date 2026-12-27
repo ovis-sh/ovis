@@ -3546,7 +3546,9 @@ export const WAYS: Ways = {
     ok(said.y + said.height <= before[4]!.y && await trouble.evaluate((words: HTMLElement) => words.scrollWidth <= words.clientWidth), "all of it above the box");
     deepEqual(await places(), before);
     // nor while it stops, which a screen reader hears, and which stands there in words where there is room. The keyboard stays away
-    pc.delayMs = 400;
+    const fetch = pc.fetch.bind(pc);
+    let measured = Promise.withResolvers<void>();
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/stop")) await measured.promise; return fetch(request, path, query, behind); };
     await box(page).evaluate((field) => field.blur());
     for (const width of [360, 900]) {
       await page.setViewportSize({ width, height: 740 });
@@ -3554,11 +3556,13 @@ export const WAYS: Ways = {
       await see(stop);
       await rest(all[2]!);
       before = await places();
+      measured = Promise.withResolvers();
       await stop.tap();
       const stopping = page.locator("[role=status]", { hasText: "Stopping…" });
       await stopping.waitFor({ state: "attached" });
       equal((await stopping.boundingBox())!.width > 40, width === 900);
       deepEqual(await places(), before);
+      measured.resolve();
       await gone(stop);
       await gone(trouble);
       deepEqual(await places(), before);
