@@ -276,7 +276,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await page.getByText("More settings").click();
     await page.getByRole("button", { name: "Revoke all" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Revoke all" }).click();
-    await see(page.getByText("Every paired device was revoked."));
+    await see(page.getByText("Every paired device was revoked, and the Tailscale devices this PC has seen are kept out."));
     // the check comes first, and only then the list as it is now, with one that the account lets in
     pc.dev.devices = [{ id: "0000000000000003", label: "Account phone", role: "drive", created_at: "2026-12-22T00:00:00Z", last_seen_at: new Date().toISOString(), current: false, through_account: true }];
     check.resolve();
@@ -284,7 +284,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     list.resolve();
     await see(page.getByText("Account phone"));
     equal(await page.getByText("Old phone").count(), 0);
-    await see(page.getByText("Every paired device was revoked."));
+    await see(page.getByText("Every paired device was revoked, and the Tailscale devices this PC has seen are kept out."));
   } },
 
   "settings devices handle refusals with retry, watch-only mode, and an away PC": { ...DESKTOP, async walk({ page, pc, pcs, open }) {
