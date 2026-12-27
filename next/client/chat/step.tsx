@@ -48,7 +48,7 @@ function Long({ text, ends = false, children }: { text: string; ends?: boolean; 
 }
 
 type Sign = "+" | "-" | "@" | "";
-const Lines = ({ lines }: { lines: readonly (readonly [Sign, string])[] }) => <Folded name={lines.map((line) => line.join("")).join("\n")} many={lines.length} size={0}>{(open) => <pre className="overflow-x-auto overscroll-x-contain py-2"><div className="w-max min-w-full">{(open ? lines : lines.slice(0, HEAD)).map(([sign, text], i) =>
+const Lines = ({ of, lines }: { /** The file, and which change to it. */ of: string; lines: readonly (readonly [Sign, string])[] }) => <Folded name={`${of}\n${lines.map((line) => line.join("")).join("\n")}`} many={lines.length} size={0}>{(open) => <pre className="overflow-x-auto overscroll-x-contain py-2"><div className="w-max min-w-full">{(open ? lines : lines.slice(0, HEAD)).map(([sign, text], i) =>
   <div key={i} className={`px-3 ${sign === "+" ? "bg-done-soft" : sign === "-" ? "bg-blocked-soft" : sign === "@" ? "text-dim" : ""}`}><Linked text={sign === "@" ? text : `${sign || " "} ${text}`} />{"\n"}</div>)}</div></pre>}</Folded>;
 
 /** What became of the lines of a text. Two long ones are told apart by their beginnings and ends alone. */
@@ -85,7 +85,7 @@ function Patch({ text }: { text: string }) {
     // the first place needs no sign that another one begins
     else if (!/^\*\*\* End/.test(line) && !(line.trim() === "@@" && files[files.length - 1]!.lines.length === 0)) files[files.length - 1]!.lines.push(/^[+-]/.test(line) ? [line[0] as Sign, line.slice(1)] : /^(?:@@|\*\*\*)/.test(line) ? ["@", line] : ["", line.slice(1)]);
   }
-  return <>{files.map(({ path, more, lines }, i) => <div key={i} className={i > 0 ? APART : ""}><File path={path} more={more} />{lines.some(([, line]) => line) && <Lines lines={lines} />}</div>)}</>;
+  return <>{files.map(({ path, more, lines }, i) => <div key={i} className={i > 0 ? APART : ""}><File path={path} more={more} />{lines.some(([, line]) => line) && <Lines of={`${path}|${i}`} lines={lines} />}</div>)}</>;
 }
 
 /** The steps of a plan, by how far each is. */
@@ -115,7 +115,7 @@ function given(input: Given, summary: string, answer: string, ok: boolean | null
   const file = named(["file_path", "path", "filePath", "notebook_path", "target_file", "TargetFile", "AbsolutePath", "Path"]), head = file && <File path={file} />;
   const was = ["old_string", "oldText", "old_str", "oldString", "Target"], is = ["new_string", "newText", "new_str", "newString", "Replacement"];
   const edits = (list(input["edits"]) ?? [input]).filter((edit) => [...was, ...is].some((name) => typeof edit[name] === "string"));
-  if (edits.length > 0) return { shown: <>{head}{edits.map((edit, i) => <div key={i} className={i > 0 ? APART : ""}><Lines lines={linesOf(named(was, edit) ?? "", named(is, edit) ?? "")} /></div>)}</>, whole: ok === true };
+  if (edits.length > 0) return { shown: <>{head}{edits.map((edit, i) => <div key={i} className={i > 0 ? APART : ""}><Lines of={`${file}|${i}`} lines={linesOf(named(was, edit) ?? "", named(is, edit) ?? "")} /></div>)}</>, whole: ok === true };
   const asked = askedIn(input, answer);
   if (asked) return { shown: <Questions asked={asked} />, whole: asked.every(({ answer }) => answer) && !NOTED.test(answer) };
   const steps = list(input["todos"]) ?? list(input["plan"]);

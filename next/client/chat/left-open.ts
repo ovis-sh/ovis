@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from "react";
 
-/** The answer that this stands in, by the name that it keeps from when it is written; "": nobody comes back to it. */
+/** The answer that this stands in, by its PC, its pane and the name that it keeps from when it is written, and that as `hashOf` has it: no word of a chat is written down here. "": nobody comes back to it. */
 export const Answer = createContext("");
 
 /** So many are kept of what somebody opened, the ones they came to last. */
@@ -13,7 +13,7 @@ export function keepLast<T>(all: Map<string, T>, name: string, one: T, most = MO
 }
 
 /** A text by its length and 53 bits made of all of it: whole files are not kept to know them again. */
-export function shortOf(text: string): string {
+export function hashOf(text: string): string {
   let a = 0xdeadbeef, b = 0x41c6ce57;
   for (let i = 0; i < text.length; i += 1) {
     const sign = text.charCodeAt(i);
@@ -47,6 +47,6 @@ function save(): void {
 for (const over of ["pagehide", "visibilitychange"]) globalThis.window?.addEventListener(over, save, true);
 /** Whether this is open, as it was left for whoever comes back to its chat; `first` until somebody presses it. `name`: what it is called in its answer, or all of it. */
 export function useOpened(name: string, first = false): [open: boolean, setOpen: (open: boolean) => void] {
-  const answer = useContext(Answer), own = (): string => `${answer}|${shortOf(name)}`, [open, setOpen] = useState(() => answer ? pressed.get(own()) : undefined);
+  const answer = useContext(Answer), own = (): string => `${answer}|${hashOf(name)}`, [open, setOpen] = useState(() => answer ? pressed.get(own()) : undefined);
   return [open ?? first, (open) => { setOpen(open); if (answer) press(own(), open); }];
 }

@@ -8,7 +8,7 @@ import { coloured, MOST, type Token } from "./colours.ts";
 import { later } from "../later.ts";
 import { isDrawing } from "./drawing.tsx";
 import { Linked } from "./linked.tsx";
-import { Answer, press, pressed, shortOf } from "./left-open.ts";
+import { Answer, hashOf, press, pressed } from "./left-open.ts";
 import { upTo } from "./scroll.ts";
 
 /** A copy of `text`, by its sign alone. */
@@ -43,7 +43,7 @@ export const Code = memo(function Code(written: Written) {
 function Listing({ code: whole, language, title }: Written) {
   const lines = whole.replace(/\n$/, "").split("\n"), long = lines.length > (/[┌╭╔][─━═]/.test(whole) ? WHOLE : LONG), head = lines.slice(0, HEAD).join("\n");
   // what somebody sees being written is not folded under their eyes
-  const unfolded = useContext(Unfolded), answer = useContext(Answer), name = long ? `${answer}|${shortOf(head)}` : "", own = unfolded || !long ? name : `${answer}|${shortOf(whole)}`, [open, setOpen] = useState(() => pressed.get(own) ?? pressed.get(name) ?? unfolded), code = long && !open ? head : whole, box = useRef<HTMLElement>(null);
+  const unfolded = useContext(Unfolded), answer = useContext(Answer), name = long ? `${answer}|${hashOf(head)}` : "", own = unfolded || !long ? name : `${answer}|${hashOf(whole)}`, [open, setOpen] = useState(() => pressed.get(own) ?? pressed.get(name) ?? unfolded), code = long && !open ? head : whole, box = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!long || !answer || !(open || pressed.has(name) || pressed.has(own))) return;
     press(own, open);

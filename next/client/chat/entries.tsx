@@ -255,7 +255,7 @@ const known = new Map<string, Detail>(), KNOWN = 20;
 
 /** A step, and what it was given and answered where that is open. `isNamed`: the line above says what it is, and what somebody opened there stays open when it gets one of its own. */
 function ToolRow({ tool, isNamed, shared, working, reader }: { tool: Tool; isNamed: boolean; shared: string; working: boolean; reader: Reader }) {
-  const own = `${useContext(Answer)}|${tool.id}`, [first] = useState(isNamed && tool.detail), [open, setOpen] = useOpened(tool.id, first);
+  const answer = useContext(Answer), own = answer && `${answer}|${tool.id}`, [first] = useState(isNamed && tool.detail), [open, setOpen] = useOpened(tool.id, first);
   const [more, setMore] = useState<Detail | string | null>(() => (open ? known.get(own) : undefined) ?? null), part = useStep(more !== null && typeof more !== "string"), late = useStep.useFailed();
   /** `asked`: since it was opened its answer has not come. What it had before is shown until then. */
   const [asked, setAsked] = useState(open && more === null);
@@ -264,7 +264,7 @@ function ToolRow({ tool, isNamed, shared, working, reader }: { tool: Tool; isNam
     if (!open) return;
     let over = false;
     const show = (more: Detail | string): void => { if (!over) { setMore(more); setAsked(false); } };
-    reader.detail(tool.id).then((all) => { const tells = all.answer?.trim() || Object.keys(all.given).length > 0; if (tells) keepLast(known, own, all, KNOWN); show(tells ? all : t.nothingMore); }, () => show(t.chatFailed));
+    reader.detail(tool.id).then((all) => { const tells = all.answer?.trim() || Object.keys(all.given).length > 0; if (tells && own) keepLast(known, own, all, KNOWN); show(tells ? all : t.nothingMore); }, () => show(t.chatFailed));
     return () => { over = true; };
   }, [open, own, reader, tool.id, tool.summary, tool.ok]);
   const { icon: Icon, tint, words } = told(tool, working);

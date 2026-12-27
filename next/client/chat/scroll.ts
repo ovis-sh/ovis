@@ -86,6 +86,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const fromEnd = useRef<Element | null>(null);
   /** The place somebody left whose row is not here yet, or has too little above it: the PC may tell of it in a moment. `since`: when it was first asked for more, or the row was there. */
   const left = useRef<Place & { since: number | null } | null>(null);
+  /** What stands open in that row is still fetched, and the line that was read in it is not there yet. */
+  const loads = useRef(false);
 
   /** Whether somebody reads after what is left out, and comes to it from there. While it is on the screen that stays as it was. */
   const under = useRef(true);
@@ -158,7 +160,8 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     held.current = restIn(box) < AT_END ? null : heldIn(box, row);
     ended.current = endOf(box);
     setAtEnd(restIn(box) < NEAR);
-    return topOf(row) - topOf(box) < to - 1 ? "short" : "there";
+    loads.current = isLower && isBusy(row);
+    return loads.current || topOf(row) - topOf(box) < to - 1 ? "short" : "there";
   }, [scroller, content, rowOf, setAtEnd]);
   /** Goes to the place that was left once its row is here. `over`: it is waited for no longer. */
   const isBack = useCallback((over = false): boolean => {
@@ -166,7 +169,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (!current) return false;
     const late = current.since !== null && Date.now() - current.since > LEFT_MS, stands = late ? null : stand(current);
     // older ones are read also for the room above it, and what is still written the PC tells beside them
-    if (stands === "there" || late || (over && !current.next)) { left.current = null; setNow((now) => ({ ...now })); }
+    if (stands === "there" || late || (over && !current.next && !loads.current)) { left.current = null; setNow((now) => ({ ...now })); }
     // where it stands by now is where they read it
     if (late && held.current) hold();
     // whoever has come so far without it is at the end now
@@ -196,6 +199,7 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const keep = useCallback((): boolean => {
     const box = scroller.current, now = held.current;
     if (!box) return true;
+    if (loads.current && !(left.current && now && isBusy(now.row))) { loads.current = false; if (isBack()) return false; }
     // what still rolls after a finger is stopped as a keyboard comes: an iPhone goes on with it where the box was before, by as much further up as that has become lower, and draws the rows there.
     // Not as it goes, which a finger does that reads back: that one is not to be let go
     if (HANGS && now && box.clientHeight < high.current - KEYBOARD && box.clientWidth === now.width && matchMedia("(pointer: coarse)").matches) {
@@ -420,12 +424,14 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const seeks = useCallback((more: boolean): boolean => {
     if (left.current) left.current.since ??= Date.now();
     isBack(!more);
-    return more && left.current !== null;
+    return more && left.current !== null && !loads.current;
   }, [isBack]);
   const returns = (): boolean => key !== null && (left.current !== null || (now.key !== key && places.has(key)));
   return { atEnd, onScroll, toEnd, settle, halt, onPress, toRow, isAbove, seeks, returns, under, held };
 }
 
+/** Something that is open in it has not come yet. */
+const isBusy = (row: Element): boolean => row.querySelector("[aria-busy=true]") !== null;
 const isWritten = (row: Element): boolean => row.getAttribute("aria-busy") === "true";
 const idOf = (row: Element): string | undefined => (row as HTMLElement).dataset["id"];
 /** The line of the turn that it belongs to, which is open. */

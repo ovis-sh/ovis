@@ -9772,14 +9772,61 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     ok(Math.abs(await at() - before) <= 2, `${await at()} px and not ${before} once the PC has answered`);
     pc.delayMs = 0;
     // a phone drops a page that is out of sight, and loads it anew
+    pc.delayMs = 400;
     await page.reload();
-    await see(log.getByText("Point 30"));
+    await see(log.getByText("test 60"));
+    pc.delayMs = 0;
     await are(...all);
+    await until(async () => Math.abs(await at() - before) <= 2).catch(async () => { throw new Error(`${await at()} px and not ${before} after a reload`); });
     // and what is folded again stays so
     await step.tap();
     await log.getByText("Look for the fault").tap();
     await returns();
     await are("Show less");
+  } },
+
+  "what was opened in a chat is open in that pane of that PC alone, of two changes that are the same only the one that was opened is, and no word of it is written down": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const mini = pcs.get("mini")!, lines = Array.from({ length: 34 }, (_, i) => `+const line_${i + 1} = ${i + 1};`).join("\n");
+    // the same record in two panes, and at the same place on another PC
+    const record = (): Entry[] => talk({ type: "user", text: "Change both" }, { type: "tool", name: "Bash", summary: "cat secret", ok: true }, { type: "text", text: "On the way." }, { type: "tool", name: "apply_patch", summary: "a.ts, b.ts", ok: true });
+    for (const pane of ["pay", "export"]) pc.chats.set(pane, record());
+    mini.chats.set("flag", record());
+    for (const [one, said] of [[pc, "of the first PC"], [mini, "of the second PC"]] as const) {
+      one.details.set("e1", { given: { command: "cat secret" }, answer: said });
+      one.details.set("e3", { given: { patch: `*** Begin Patch\n*** Add File: src/a.ts\n${lines}\n*** Add File: src/b.ts\n${lines}\n*** End Patch` }, answer: null });
+    }
+    await open();
+    const log = page.getByRole("log"), tab = (pane: string): Locator => page.locator(`.pane nav a[href$="/pane/${pane}"]`), secret = log.getByRole("button", { name: "cat secret" }), folds = log.getByRole("button", { name: /^Show (?:all|less)/ }), opened = log.locator("[aria-expanded=true]");
+    await secret.click();
+    await see(log.getByText("of the first PC"));
+    await log.getByRole("button", { name: "a.ts" }).click();
+    await until(async () => await folds.count() === 2);
+    await folds.first().click();
+    await until(async () => await opened.count() === 3);
+    await tab("export").click();
+    await see(log.getByText("On the way."));
+    equal(await opened.count(), 0);
+    await tab("pay").click();
+    await until(async () => await opened.count() === 3);
+    deepEqual(await folds.allTextContents(), ["Show less", "Show all 34 lines"]);
+    mini.delayMs = 400;
+    await page.evaluate(() => { history.pushState(null, "", "/next/pc/mini/pane/flag/chat"); dispatchEvent(new PopStateEvent("popstate")); });
+    await until(() => page.url().includes("/pc/mini/"));
+    await see(log.getByText("On the way."));
+    equal(await opened.count(), 0);
+    await secret.click();
+    await until(async () => await opened.count() === 1);
+    equal(await log.getByText("of the first PC").count(), 0);
+    await see(log.getByText("of the second PC"));
+    // what waits in the queue of the agent is named by its words
+    await page.goBack();
+    await see(tab("pay"));
+    pc.queue("pay", [`Tell nobody this\n${Array.from({ length: 20 }, (_, i) => `row ${i + 1}`).join("\n")}`]);
+    await log.getByRole("button", { name: "Show full message" }).click();
+    const written = await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); return JSON.stringify(sessionStorage); });
+    ok(written.includes("ovis:next-opened"), written);
+    ok(!/Tell nobody|secret|const line|Change both/.test(written.slice(written.indexOf("ovis:next-opened"))), written);
   } },
 
   "words that an agent said on its way stand where they were read when somebody comes back after it has ended": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
