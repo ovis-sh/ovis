@@ -8080,6 +8080,13 @@ export const WAYS: Ways = {
     await page.getByRole("link", { name: "Back", exact: true }).tap();
     await see(page.getByRole("link", { name: /idempotency/ }));
     equal(await find.inputValue(), "idemp");
+    // a finger empties it, and goes on writing
+    const clear = page.getByRole("button", { name: "Clear search" }), room = (await clear.boundingBox())!;
+    deepEqual([room.width, room.height], [44, 44]);
+    await clear.tap();
+    equal(await find.inputValue(), "");
+    equal(await find.evaluate((field) => field === field.ownerDocument.activeElement), true);
+    await gone(clear);
     // Enter means the words that stand there, not what was found for those before
     await find.fill("readme");
     await find.press("Enter");
@@ -9044,7 +9051,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("button", { name: "More" }).tap();
     await page.getByRole("button", { name: "Close workspace" }).tap();
     await see(page.getByText(/All 4 terminals in it end/));
-    await page.getByRole("button", { name: "Close", exact: true }).tap();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Close workspace" }).tap();
     await see(page.getByRole("link", { name: /cli-tools/ }));
     equal(await page.getByRole("link", { name: /checkout-api/ }).count(), 0);
   } },
@@ -11932,7 +11939,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   // a file that a part needs, and the part itself: Safari and older Chromes remember of a module that it did not come
   ...Object.fromEntries((["the part itself", "a file that it needs"] as const).map((which): [string, Ways[string]] => [`a part that did not come once is there at the next press, without the page being loaded anew: ${which}`, { async walk({ page, pc, open }) {
     const from = join(import.meta.dirname, "../../dist/next"), [part] = [...new Bun.Glob("settings-dialog-*.js").scanSync(join(from, "assets"))];
-    const needs = [...(await Bun.file(join(from, "assets", part!)).text()).matchAll(/from\s*["'`]\.\/([\w.-]+)/g)].map(([, name]) => name!).find((name) => name.startsWith("settings-parts-"));
+    const needs = [...(await Bun.file(join(from, "assets", part!)).text()).matchAll(/from\s*["'`]\.\/([\w.-]+)/g)].map(([, name]) => name!).find((name) => name.startsWith("settings-sync-"));
     const file = which === "the part itself" ? part! : needs!;
     pc.gone("question:q1");
     // before the worker keeps it
@@ -13770,7 +13777,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const told = (settings: Record<string, unknown>): void => {
       pc.preferences = settings;
       pc.preferencesRev += 1;
-      pc.put({ ...(pc.entities.get("pc") as Pc), settings });
+      const itself = pc.entities.get("pc");
+      if (itself?.kind === "pc") pc.put({ ...itself, settings });
     };
     told({ codexLaunchModel: "", codexLaunchEffort: "" });
     // without a list of models there is a field to write in
@@ -13803,7 +13811,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const told = (settings: Record<string, unknown>): void => {
       pc.preferences = settings;
       pc.preferencesRev += 1;
-      pc.put({ ...(pc.entities.get("pc") as Pc), settings });
+      const itself = pc.entities.get("pc");
+      if (itself?.kind === "pc") pc.put({ ...itself, settings });
     };
     told({ claudeLaunchModel: "sonnet", claudeLaunchEffort: "" });
     pc.agentModels.set("claude", { models: [{ id: "sonnet", label: "Sonnet", efforts: [{ id: "high", label: "high" }] }], efforts: [{ id: "high", label: "high" }] });
@@ -13889,7 +13898,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
     // Skip confirmations for every agent requires confirmation with exact warning and preserves extra unknown keys
     await page.getByRole("button", { name: /Skip confirmations for every agent/ }).click();
-    const dialog = page.getByRole("dialog");
+    const dialog = page.getByRole("alertdialog");
     await see(dialog.getByText("Every agent started from Ovis will run commands without asking. Each row's reset puts it back."));
     await dialog.getByRole("button", { name: "Apply" }).click();
     await until(() => pc.preferences["claudeLaunchMode"] === "bypassPermissions" && pc.preferences["piApprovals"] === false);
@@ -14018,7 +14027,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.gone("question:q1");
     pc.runtimeHealth = runsOn("herdr-core");
     await open("/next/settings/runtime");
-    const sure = page.getByRole("dialog").getByRole("button", { name: "Switch and restart" });
+    const sure = page.getByRole("alertdialog").getByRole("button", { name: "Switch and restart" });
     await see(page.getByRole("button", { name: "Use this" }));
     await loseOnce(page, "/api/runtime");
     await page.getByRole("button", { name: "Use this" }).click();
@@ -14033,7 +14042,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.runtimeHealth = runsOn("herdr-core");
     await open("/next/settings/runtime");
     await page.getByRole("button", { name: "Use this" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Switch and restart" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Switch and restart" }).click();
     const restarts = page.getByText("Restarting Ovis on herdr TUI…");
     await see(restarts);
     pc.off = true; pc.cut();
@@ -14119,11 +14128,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => pc.preferences["restoreLostScreen"] === true);
     pc.runtimeSwitchRefusal = { status: 409, code: "runtime_locked", message: "this server cannot switch its runtime" };
     await page.getByRole("button", { name: "Use this" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Switch and restart" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Switch and restart" }).click();
     await see(page.getByRole("alert").filter({ hasText: "this server cannot switch its runtime" }));
     pc.runtimeSwitchRefusal = null;
     await page.getByRole("button", { name: "Use this" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Switch and restart" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Switch and restart" }).click();
     await see(page.getByText("Restarting Ovis on herdr TUI…"));
     deepEqual(pc.runtimeSwitches, ["herdr"]);
 

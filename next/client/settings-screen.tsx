@@ -1,8 +1,8 @@
-import { AppWindow, ArrowDownUp, ArrowLeft, Bell, BellRing, Bot, Brain, ChartColumn, CheckCheck, ChevronLeft, ChevronRight, CircleDot, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileInput, FileText, FlaskConical, FoldVertical, Gauge, GitPullRequest, Globe, Hand, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, ListTree, LockKeyhole, type LucideIcon, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Mouse, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, Paperclip, Plus, Rows3, Search, Server, ShieldAlert, ShieldCheck, Sparkles, SquareTerminal, SunMoon, TextCursorInput, Timer, Type, Vibrate, Volume2, WrapText, X, ALargeSmall } from "lucide-react";
+import { AppWindow, ArrowDownUp, ArrowLeft, Bell, BellRing, Bot, Brain, ChartColumn, CheckCheck, ChevronLeft, ChevronRight, CircleDot, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileInput, FileText, FlaskConical, FoldVertical, Gauge, GitPullRequest, Globe, Hand, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, ListTree, LockKeyhole, type LucideIcon, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Monitor, Mouse, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, Paperclip, Plus, Rows3, Search, Server, ShieldAlert, ShieldCheck, Sparkles, SquareTerminal, SunMoon, TextCursorInput, Timer, Type, Vibrate, Volume2, WrapText, X, ALargeSmall } from "lucide-react";
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { DEFAULT_KEY_BAR_LAYOUT, editKeyBar, type KeyBarEdit, keyBarEditRefusal, keyBarItemId, keyBarItemLabel, type KeyBarLayout, keyBarLayoutOf } from "../../packages/terminal/index.ts";
 import { isOrdered, keepOrder, type Order, orderNow } from "./agent-order.ts";
-import { alertsNow, canAlert, TURNED, turnOff, turnOn } from "./alerts.ts";
+import { alertsNow, canAlert, type Tried, tryAlert, TURNED, turnOff, turnOn, turnOnAnew } from "./alerts.ts";
 import { Awaited } from "./awaited.tsx";
 import { chatSettings, DEFAULT_REPLIES } from "./chat/settings.ts";
 import { go } from "./go.ts";
@@ -14,6 +14,7 @@ import type { PcView } from "./pc.ts";
 import { ownOf, pcOf } from "./pcs.ts";
 import { recall } from "./remember.ts";
 import { BTN, BTN_GHOST, BTN_PRIMARY, CARD, Card, Chip, Chips, Choice, Fold, folded, FontField, Found, INPUT, KEY_ICONS, Row, Segmented, Sought, Stepper, stepRadio, SwitchRow, useSought, Words } from "./settings-parts.tsx";
+import { HerdrRow } from "./settings-herdr.tsx";
 import { alertsOf, alertsOff, all, chatSize, chosen, fields, fileSize, heard, notifySettings, saved, set, settings, settingsVersion, subscribeSettings, touch, uiSize } from "./settings.ts";
 import { askAgain, discardFailed, editThemes, RENDERER_CHOICES, RENDERER_KEY, retrySave, storedRenderer, syncPc, useSaveState } from "./settings-sync.ts";
 import { ThemeFile, useBrought } from "./settings-theme-files.tsx";
@@ -151,7 +152,8 @@ function AppearancePage({ w, own, watchOnly, on }: { w: SettingsWords; own: PcVi
 
 function ChatPage({ w, own, watchOnly, phone }: { w: SettingsWords; own: PcView; watchOnly: boolean; phone: boolean }) {
   const thinking = !chatSettings.thinking ? "hidden" : chatSettings.thoughtsOpen ? "expanded" : "folded", back = (name: string, usual: unknown, isOther: boolean) => isOther && (() => set(name, usual, own));
-  const replies = Array.isArray(all["quickReplies"]) ? all["quickReplies"].filter((x): x is string => typeof x === "string") : [...DEFAULT_REPLIES];
+  /** Those the chat sends: ours, until somebody writes another one. */
+  const replies = chatSettings.quickReplies && Array.isArray(all["quickReplies"]) ? all["quickReplies"].filter((x): x is string => typeof x === "string") : [...t.quickReplies];
   return <>
     <Card title={w.sections.conversation}>
       <Row icon={AppWindow} label={w.chat.defaultView} help={w.help.defaultView} wide undo={back("defaultView", "auto", !!settings.opensWith)}><Segmented label={w.chat.defaultView} value={settings.opensWith ?? "auto"} onChange={(v) => set("defaultView", v, own)} options={[{ value: "auto", label: w.chat.auto }, { value: "chat", label: w.chat.chat }, { value: "terminal", label: w.chat.terminal }]} /></Row>
@@ -242,23 +244,35 @@ function TerminalPage({ w, own, pcs, phone, on, found }: { w: SettingsWords; own
   </>;
 }
 
-function AlertsPage({ w, own, pcs, on }: { w: SettingsWords; own: PcView; pcs: readonly PcView[]; on: boolean }) {
-  const [busy, setBusy] = useState(false), [msg, setMsg] = useState<string | null>(null);
+function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: readonly PcView[] }) {
+  const [busy, setBusy] = useState(false), [tried, setTried] = useState<Tried | "tries" | null>(null), [msg, setMsg] = useState<string | null>(null);
   const now = useSyncExternalStore((fn) => { for (const ev of [TURNED, "storage"]) window.addEventListener(ev, fn); return () => { for (const ev of [TURNED, "storage"]) window.removeEventListener(ev, fn); }; }, alertsNow);
   const supported = canAlert(), denied = supported && Notification.permission === "denied";
   const togglePush = async (): Promise<void> => {
-    setBusy(true); setMsg(null);
+    setBusy(true); setMsg(null); setTried(null);
     try { if (now !== "off") { await turnOff(); setMsg(t.alertsOff); } else { const ok = await turnOn(); setMsg(ok ? t.alertsOn : Notification.permission === "denied" ? w.alerts.denied : t.alertsFailed); } }
     catch { setMsg(t.alertsFailed); } finally { setBusy(false); }
   };
+  const sendOne = async (): Promise<void> => {
+    setBusy(true); setMsg(null); setTried("tries");
+    setTried(await tryAlert().catch(() => "failed" as const)); setBusy(false);
+  };
+  // without an address there is nothing to send to: they are turned on once more, for a new one
+  const anew = async (): Promise<void> => {
+    setBusy(true); setTried(null);
+    setMsg(await turnOnAnew().catch(() => false) ? t.alertsOn : t.alertsFailed); setBusy(false);
+  };
+  const lost = tried === "missing" || tried === "gone", came = tried && tried !== "tries" ? { sent: w.old.sent, missing: w.old.missing, gone: w.old.gone, watch: w.old.onlyWatches, failed: w.old.sendFailed }[tried] : null;
+  const state = msg ?? came ?? (!supported ? w.alerts.httpsOnly : denied ? w.alerts.denied : now === "off" ? alertsOff() ? w.old.alertsOff : w.old.offHere : t.alertsNow(now));
   const pcsOff = Array.isArray(heard["pcsOff"]) ? heard["pcsOff"].filter((x): x is string => typeof x === "string") : [];
   return <>
     <Card>
-      <div><Row icon={BellRing} label={w.rows.testAlert.label} help={w.rows.testAlert.help} keywords={w.alerts.device} state={msg ?? (!supported ? w.alerts.httpsOnly : denied ? w.alerts.denied : now === "off" ? alertsOff() ? w.old.alertsOff : w.old.offHere : t.alertsNow(now))}>
+      <div><Row icon={BellRing} label={w.rows.testAlert.label} help={w.rows.testAlert.help} keywords={w.alerts.device} state={<span role="status">{state}</span>}>
         {now !== "off" && <button type="button" className={BTN_GHOST} aria-label={`${w.alerts.device}: ${w.alerts.turnOff}`} disabled={busy} onClick={() => void togglePush()}>{w.alerts.turnOff}</button>}
-        {!supported || denied || alertsOff() ? <button type="button" className={BTN} disabled>{w.old.sendTest}</button> : <Leads on={on} page="alerts" section="alerts">{w.old.sendTest}</Leads>}
+        <button type="button" className={BTN} disabled={!supported || denied || alertsOff() || busy || tried === "watch"} onClick={() => void sendOne()}>{tried === "tries" ? w.old.sending : w.old.sendTest}</button>
       </Row>
-      {now === "off" && supported && !denied && <Found text={[w.alerts.device, w.alerts.turnOn]}><div className="px-4 pb-3"><button type="button" className={BTN_PRIMARY} disabled={busy} onClick={() => void togglePush()}>{w.alerts.turnOn}</button></div></Found>}</div>
+      {now === "off" && supported && !denied && <Found text={[w.alerts.device, w.alerts.turnOn]}><div className="px-4 pb-3"><button type="button" className={BTN_PRIMARY} disabled={busy} onClick={() => void togglePush()}>{w.alerts.turnOn}</button></div></Found>}
+      {now !== "off" && lost && <Found text={[w.rows.testAlert.label, w.rows.testAlert.help, w.alerts.device, state, w.old.onAgain]}><div className="px-4 pb-3"><button type="button" className={BTN_PRIMARY} disabled={busy} onClick={() => void anew()}>{w.old.onAgain}</button></div></Found>}</div>
       <Row icon={Bell} label={w.alerts.when} help={w.help.alertWhen} wide><Chips>
         <Chip icon={MessageCircleQuestionMark} label={w.alerts.question} on={alertsOf.question} onClick={() => set("alertInput", !alertsOf.question, own)} />
         <Chip icon={ShieldAlert} label={w.alerts.permission} on={alertsOf.permission} onClick={() => set("alertFilters", { permission: !alertsOf.permission }, own)} />
@@ -269,7 +283,7 @@ function AlertsPage({ w, own, pcs, on }: { w: SettingsWords; own: PcView; pcs: r
       </Chips></Row>
       <SwitchRow icon={Volume2} label={w.alerts.sound} help={w.help.alertSound} usual={false} checked={settings.sound} onChange={(v) => set("alertSound", v, own)} />
     </Card>
-    {pcs.length > 1 && <Card title={w.sections.alertsFrom}>{pcs.filter((pc) => !pc.twin).map((pc) => { const key = pc.server ?? pc.name; return <SwitchRow key={pc.address} label={pc.name || t.host} help={w.help.alertsFrom} checked={!pcsOff.includes(key) && !pcsOff.includes(pc.name)} onChange={(on) => set("alertFilters", { pcsOff: on ? pcsOff.filter((x) => x !== key && x !== pc.name) : [...pcsOff, key] }, own)} />; })}</Card>}
+    {pcs.length > 1 && <Card title={w.sections.alertsFrom}>{pcs.filter((pc) => !pc.twin).map((pc) => { const key = pc.server ?? pc.name; return <SwitchRow key={pc.address} icon={Monitor} label={pc.name || t.host} help={w.help.alertsFrom} checked={!pcsOff.includes(key) && !pcsOff.includes(pc.name)} onChange={(on) => set("alertFilters", { pcsOff: on ? pcsOff.filter((x) => x !== key && x !== pc.name) : [...pcsOff, key] }, own)} />; })}</Card>}
   </>;
 }
 
@@ -279,15 +293,19 @@ const useCounts = (own: PcView): boolean | null => {
   useEffect(() => { let live = true; void fetch(`${own.address}/api/telemetry`).then((r) => r.ok ? r.json() as Promise<{ enabled?: boolean }> : null).then((d) => { if (live && typeof d?.enabled === "boolean") setSent(d.enabled); }, () => {}); return () => { live = false; }; }, [own.address]);
   return sent;
 };
-function AboutPage({ w, own, on }: { w: SettingsWords; own: PcView; on: boolean }) {
+function AboutPage({ w, own, watchOnly, on }: { w: SettingsWords; own: PcView; watchOnly: boolean; on: boolean }) {
   const counts = useCounts(own);
-  const [updates, setUpdates] = useState<{ current_version?: string | null; latest_version?: string | null; available?: boolean; managed?: boolean; checked_at?: unknown } | null>(null), version = updates?.current_version, state = updates?.available && updates.latest_version ? w.about.newer(`v${updates.latest_version}`) : updates?.checked_at ? w.about.latest : null;
-  useEffect(() => { let live = true; void fetch(`${own.address}/api/updates`).then((r) => r.ok ? r.json() as Promise<typeof updates> : null).then((told) => { if (live) setUpdates(told); }, () => {}); return () => { live = false; }; }, [own.address]);
+  const [updates, setUpdates] = useState<{ current_version?: string | null; latest_version?: string | null; available?: boolean; managed?: boolean; checked_at?: unknown; blocked_reason?: string | null } | null>(null), [runs, setRuns] = useState<string | null>(null), version = updates?.current_version ?? runs, state = updates?.available && updates.latest_version ? w.about.newer(`v${updates.latest_version}`) : updates?.checked_at ? w.about.latest : null;
+  useEffect(() => { let live = true; void fetch(`${own.address}/api/updates`).then((r) => r.ok ? r.json() as Promise<typeof updates> : null).then((told) => { if (live) setUpdates(told); }, () => {});
+    // an Ovis that does not update itself names no version there
+    void fetch(`${own.address}/api/health`).then((r) => r.ok ? r.json() as Promise<{ version?: string }> : null).then((told) => { if (live) setRuns(told?.version ?? null); }, () => {});
+    return () => { live = false; }; }, [own.address]);
   return <>
-    {(version || counts !== null) && <Card>
-      {version && <Row icon={Info} label={w.about.version} help={w.about.versionHelp} wide><span className="text-sm text-dim">{w.about.running(`v${version}`)}</span>{state && <span className="text-xs text-dim">{state}</span>}{updates?.managed && <Leads on={on} page="about" section="updates">{updates.available ? w.about.update : w.about.check}</Leads>}</Row>}
+    <Card>
+      {version && <Row icon={Info} label={w.about.version} help={w.about.versionHelp} state={updates?.blocked_reason && w.about.blocked(updates.blocked_reason)} wide><span className="text-sm text-dim">{w.about.running(`v${version}`)}</span>{state && <span className="text-xs text-dim">{state}</span>}{updates?.managed && <Leads on={on} page="about" section="updates">{updates.available ? w.about.update : w.about.check}</Leads>}</Row>}
+      <HerdrRow own={own} watchOnly={watchOnly} />
       {counts !== null && <Row icon={ChartColumn} label={w.old.telemetry} help={w.old.telemetryHelp}><span className="text-sm text-dim">{counts ? w.old.on : w.off}</span><Leads on={on} page="about" section="telemetry">{w.otherSettings}</Leads></Row>}
-    </Card>}
+    </Card>
     <Card><Row icon={Gauge} label={w.rows.speed.label}><Leads on={on} page="about" section="about" name={`${w.old.copy}: ${w.rows.speed.label}`}>{w.old.copy}</Leads></Row>{([[Globe, w.about.website, "https://ovis.sh/", w.about.openSite], [Code, w.about.source, "https://github.com/ovis-sh/ovis", w.about.starGithub], [MessagesSquare, w.about.community, "https://ovis.sh/discord", w.about.joinDiscord]] as const).map(([icon, label, href, text]) => <Row key={href} icon={icon} label={label}><a className={BTN} href={href} target="_blank" rel="noreferrer">{text}</a></Row>)}</Card>
   </>;
 }
@@ -329,13 +347,13 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
   const pageOf = (id: Group): ReactNode => id === "appearance" ? <AppearancePage w={w} own={own} watchOnly={watchOnly} on={on} />
     : id === "chat" ? <ChatPage w={w} own={own} watchOnly={watchOnly} phone={phone} />
     : id === "terminal" ? <TerminalPage w={w} own={own} pcs={pcs} phone={phone} on={on} found={() => setQuery("")} />
-    : id === "alerts" ? <AlertsPage w={w} own={own} pcs={pcs} on={on} />
+    : id === "alerts" ? <AlertsPage w={w} own={own} pcs={pcs} />
     : id === "shortcuts" ? <Shortcuts w={w} />
-    : id === "devices" ? <LazyDevices pcs={pcs} watchOnly={watchOnly} on={on} load={<Card><SwitchRow label={w.appearance.pcLoad} note={w.help.pcLoad} checked={settings.pcLoad} onChange={(v) => set("pcLoad", v, own)} /></Card>}>
-      <Card title={w.sections.thisDevice}><SwitchRow label={w.chat.keepScreenOn} note={w.help.keepScreenOn} checked={settings.staysLit} onChange={(v) => set("keepScreenOn", v, own)} /></Card>
+    : id === "devices" ? <LazyDevices pcs={pcs} watchOnly={watchOnly} on={on} load={<Card><SwitchRow label={w.appearance.pcLoad} note={w.help.pcLoad} usual checked={settings.pcLoad} onChange={(v) => set("pcLoad", v, own)} /></Card>}>
+      <Card title={w.sections.thisDevice}><SwitchRow label={w.chat.keepScreenOn} note={w.help.keepScreenOn} usual={false} checked={settings.staysLit} onChange={(v) => set("keepScreenOn", v, own)} /></Card>
     </LazyDevices>
     : id === "github" ? <LazyGitHub pcs={pcs} watchOnly={watchOnly} />
-    : id === "about" ? <AboutPage w={w} own={own} on={on} />
+    : id === "about" ? <AboutPage w={w} own={own} watchOnly={watchOnly} on={on} />
     : agentsMod ? <agentsMod.AgentSettingsPages page={id as Parameters<typeof agentsMod.AgentSettingsPages>[0]["page"]} pcs={pcs} own={own} watchOnly={watchOnly} on={on} said={w} /> : <p className="px-4 py-3 text-xs text-dim" role="status">…</p>;
   const line = narrow ? "min-h-12 gap-3 pr-3 pl-4 text-base" : "min-h-8.5 gap-3 rounded-md px-3 text-sm touch:min-h-11", size = narrow ? 18 : 16;
   const inside = (Icon: LucideIcon, text: string, here = false) => <><Icon size={size} className={`flex-none ${here ? "text-accent" : "text-dim"}`} aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{text}</span>{narrow && <ChevronRight size={16} className="flex-none text-dim" aria-hidden="true" />}</>;
@@ -364,10 +382,10 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
         <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-strong">{searching && !narrow ? w.found : edits ? w.rows.keyBar.label : page ? w.groups[page] : t.settings}</h1>
         <button type="button" aria-label={w.close} className={HEAD} onClick={close}><X size={18} aria-hidden="true" /></button>
       </header>
-      {!(narrow && page) && <nav aria-label={t.settings} className={`flex min-h-0 min-w-0 flex-col gap-3 overscroll-contain ${narrow ? `bg-well px-safe-4 pt-4 ${searching ? "" : "overflow-y-auto pb-4"}` : "col-start-1 row-span-2 row-start-1 overflow-y-auto border-r border-hair bg-chrome px-3 py-4 [scrollbar-width:none]"}`}>
+      {!(narrow && page) && <nav aria-label={t.settings} className={`flex min-h-0 min-w-0 flex-col gap-3 overscroll-contain ${narrow ? `bg-well px-safe-4 pt-4 ${searching ? "" : "overflow-y-auto pb-4"}` : "col-start-1 row-span-2 row-start-1 overflow-y-auto border-r border-hair bg-chrome px-3 pt-4 pb-2 [scrollbar-width:none]"}`}>
         {!narrow && <span className="px-3 pt-1 text-title font-semibold text-strong">{t.settings}</span>}
         <span className="relative flex flex-none items-center"><Search size={16} className="pointer-events-none absolute left-3 text-dim" aria-hidden="true" /><input ref={field} type="search" className={`${INPUT} w-full pl-9`} value={query} placeholder={w.search} aria-label={w.search} spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(e) => setQuery(e.target.value)} /></span>
-        {!(narrow && searching) && <div className="flex flex-none flex-col gap-4" onKeyDown={walk}>
+        {!(narrow && searching) && <div className={`flex flex-none flex-col ${narrow ? "gap-4" : "gap-2"}`} onKeyDown={walk}>
           {narrow && banners}
           {PAGES.map(([heading, pages], i) => group(i, heading && w.sections[heading], pages.filter(([id]) => groups.some(([one]) => one === id)).map(navLink)))}
           {group("other", null, <a {...settingsLink(on)} className={`flex items-center ${line} font-medium text-text hover:bg-row-hover`}>{inside(ExternalLink, w.otherSettings)}</a>)}

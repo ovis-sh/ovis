@@ -45,7 +45,12 @@ export const words = {
     },
   },
   about: {
-    version: "Ovis", running: (v: string) => `Running ${v}`, versionHelp: "The version of Ovis running on this PC. Update and restart installs the release shown and then restarts Ovis.", latest: "Up to date.", newer: (v: string) => `Version ${v} is available.`, check: "Check for updates", update: "Update and restart",
+    version: "Ovis", running: (v: string) => `Running ${v}`, versionHelp: "The version of Ovis running on this PC. Update and restart installs the release shown and then restarts Ovis.", latest: "Up to date.", newer: (v: string) => `Version ${v} is available.`, check: "Check for updates", updateHerdr: "Update herdr", updatingHerdr: "Updating herdr…", herdrFailed: "herdr could not be updated, and it printed nothing to say why.",
+    herdrHelp: "Installs the newest herdr on the PC this app runs on and moves its running panes onto it. Panes and agents keep running, and open terminals reconnect.",
+    herdrStale: (installed: string, running: string) => `herdr ${installed} is installed, but the running server is ${running}. Updating moves your panes onto the installed version.`,
+    /** Why this Ovis does not update itself, as its PC says it. */
+    blocked: (reason: string) => reason,
+    update: "Update and restart",
     website: "Website", openSite: "Open ovis.sh", source: "Source code", starGithub: "Star on GitHub", community: "Questions and chat", joinDiscord: "Join Discord",
   },
   /** What a row is for, as today's settings say it. */
@@ -65,7 +70,7 @@ export const words = {
     returnNewLine: "On, Return starts a new line on this device and the Send button sends. Off, Return sends the message.",
     enterSends: "On, Enter sends the message on this device and Shift+Enter starts a new line. Off, Enter starts a new line and Ctrl+Enter (⌘+Enter on a Mac) sends.",
     longPaste: "On this device, paste 1,500 or more characters or 25 or more lines as a text file. Paste as text puts it back in the message box.",
-    showReplies: "Shows the replies listed here as one-tap buttons above the message box, on every device. A tap sends the reply as if you typed it: it waits its turn while the agent works, and answers a question the agent is asking.",
+    showReplies: "Shows the replies listed here as one-tap buttons above the message box, on every device. A tap sends the reply as if you typed it: it waits its turn while the agent works. While the agent asks a question, or something is written in the box, the buttons are not there.",
     wrapCode: "On this device, a long line in the file viewer and in diffs continues on the next line. When off, it runs past the edge and scrolls sideways.",
     inputMode: "How you type into a terminal pane on this device: Direct typing sends each key straight to the terminal, and Input line puts a text box under it, where a line is written first and then sent.",
     displayMode: "How a terminal pane fits this screen: Fit to screen resizes the terminal to this screen's width, Wrap to screen keeps the PC's width and wraps long lines to fit, and Original width keeps the PC's width to pan sideways.",
@@ -153,6 +158,7 @@ export const words = {
   old: {
     sidebar: "Sidebar", fileFormat: "File format", import: "Import", browse: "Browse", record: "Record", resetShortcuts: "Reset shortcuts", editKeyBar: "Edit key bar", sendTest: "Send test", copy: "Copy", addAccount: "Add account", install: "Install",
     offHere: "Off on this device", alertsOff: "Alerts off", sent: "Test notification sent. Check this device for the alert.", sendFailed: "Could not send the test notification. Try again.", missing: "This device's push subscription is missing. Turn alerts on again.",
+    gone: "The push service retired this device's subscription. Turn alerts on again to make a new one.", onAgain: "Turn alerts on again", onlyWatches: "This device can only watch.", sending: "Sending…",
     fileSizeHelp: "The text size of a file you open, in its preview and its source. It follows the chat font size until you set one here.",
     telemetry: "Send anonymous usage counts",
     telemetryHelp: "Which settings you changed, which screens and features are used and other anonymous usage counts are sent to improve Ovis.",
