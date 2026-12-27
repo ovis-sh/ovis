@@ -12354,7 +12354,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.addInitScript(`localStorage.setItem("ovis:pc-order", '["mini","gone","local"]'); localStorage.setItem("ovis:hidden-pcs", '["attic"]'); localStorage.setItem("ovis:pc-collapsed:hatch", "1")`);
     await open("/");
     await see(page.getByText("cli-tools").first());
-    deepEqual(await page.locator(".pc h3 button .truncate").allTextContents(), ["맥미니", "쓰래드리퍼 · 0105a", "호스트해치", "쓰래드리퍼 · 0105b"]);
+    // one that is still on its way says so beside its name
+    await until(async () => (await page.locator(".pc h3 button .truncate").allTextContents()).join("|") === "맥미니|쓰래드리퍼 · 0105a|호스트해치|쓰래드리퍼 · 0105b");
     equal(await page.getByText("landing").count(), 0);
     // its own question, and one on each of the other two
     await until(async () => await page.title() === "(3) Ovis");
