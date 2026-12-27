@@ -179,6 +179,13 @@ const beginsPull = async (page: Page, title: string): Promise<void> => {
   await see(page.getByLabel("Repository, issue, or PR URL"));
 };
 
+/** Writes the first message over what stands there, once the one that is proposed has come: it would come between the two steps of a `fill`. */
+const writesFirst = async (page: Page, text: string): Promise<void> => {
+  const words = page.getByLabel("First message (optional)");
+  await until(async () => await words.inputValue() !== "");
+  await words.fill(text);
+};
+
 /** A pull request is cloned, and ends in each of these ways while somebody writes for other work. */
 async function clonesBeside(other: "pull" | "folder", all: readonly ("begins" | "refused" | "lost")[], { page, pc, open }: Parameters<Ways[string]["walk"]>[0]): Promise<void> {
   const urls = twoPulls(pc), popup = page.getByRole("dialog", { name: /^New workspace/ }), address = page.getByLabel("Repository, issue, or PR URL"), folder = page.getByLabel("Directory", { exact: true }), words = page.getByLabel("First message (optional)"), may = page.getByRole("combobox", { name: "Permissions" }), one = pc.gits.get(urls[0]!)!;
@@ -196,7 +203,7 @@ async function clonesBeside(other: "pull" | "folder", all: readonly ("begins" | 
     await beginsPull(page, "Number 1");
     await see(page.getByText(/Then a worktree of b1 is made/));
     await picks(page, "Claude Code");
-    await words.fill("About 1");
+    await writesFirst(page, "About 1");
     await may.selectOption("plan");
     const cloned = pc.cloned.length, at = pc.layouts.length;
     await popup.getByRole("button", { name: "Clone & start", exact: true }).click();
@@ -216,7 +223,7 @@ async function clonesBeside(other: "pull" | "folder", all: readonly ("begins" | 
     await opens();
     if (other === "folder") await folder.fill("/home/me/other");
     await picks(page, "Codex");
-    await words.fill("About 2");
+    await (other === "pull" ? writesFirst(page, "About 2") : words.fill("About 2"));
     // the repository is opened before its worktree is made
     if (ends === "lost") pc.loseNext = 2;
     const answer = page.waitForResponse(/workspace\/clone$/);
@@ -280,7 +287,7 @@ async function clonesTwo(lost: boolean, { page, pc, open }: Parameters<Ways[stri
       await beginsPull(page, `Number ${at + 1}`);
       await see(page.getByText(new RegExp(`Then a worktree of b${at + 1} is made`)));
       await picks(page, names[at]!);
-      await words.fill(`About ${at + 1}`);
+      await writesFirst(page, `About ${at + 1}`);
       await may.selectOption(modes[at]!);
       const cloned = pc.cloned.length;
       await popup.getByRole("button", { name: "Clone & start", exact: true }).click();
@@ -1845,7 +1852,7 @@ export const MENU_WAYS: Ways = {
     await beginsPull(page, "Number 1");
     await picks(page, "Claude Code");
     await see(page.getByText(/^Makes a worktree of b1/));
-    await first.fill("Mine");
+    await writesFirst(page, "Mine");
     pc.loseNext = 1;
     await start.click();
     await see(of);
@@ -1885,7 +1892,7 @@ export const MENU_WAYS: Ways = {
       await beginsPull(page, `Number ${at}`);
       await see(page.getByText(new RegExp(`^Makes a worktree of b${at}`)));
       await picks(page, "Claude Code");
-      await page.getByLabel("First message (optional)").fill(`About ${at}`);
+      await writesFirst(page, `About ${at}`);
       pc.came.length = 0;
       pc.delayMs = delay;
       await start.click();
@@ -1922,14 +1929,14 @@ export const MENU_WAYS: Ways = {
       await open("/next/pane/pay");
       await beginsPull(page, "Number 1");
       await picks(page, "Claude Code");
-      await words.fill("About 1");
+      await writesFirst(page, "About 1");
       if (comes === "lost before") pc.loseNext = 1; else pc.onChange = () => promise;
       await starts(1);
       pc.onChange = null;
       if (comes === "lost before") { await see(of); await leaves(); } else { await page.goBack(); await gone(popup); }
       // the other one is answered at once, and leaves nothing in the form
       await beginsPull(page, "Number 2");
-      await words.fill("About 2");
+      await writesFirst(page, "About 2");
       await starts(2);
       await gone(popup);
       if (comes === "late, and well") {
