@@ -731,6 +731,30 @@ export const BROWSER_WAYS: Ways = {
     browser.say({ type: "failed", why: "file" });
     await see(card.getByText("The page did not get that file."));
     await see(button(page, "From this device…"));
+
+    // another field asks before that is told of the one before: it is not told so of the new one, and what they send there goes on. What is told of a field is gone with it
+    const failed = page.getByText("The page did not get that file.");
+    asks("11");
+    await gone(failed);
+    await chooses(["a.txt", 1]);
+    await did("files 11 /lent/a.txt");
+    asks("12");
+    await see(button(page, "From this device…"));
+    goesOn = holds();
+    await chooses(["b.txt", 1]);
+    await see(card.getByText("Uploading… 0 %"));
+    browser.say({ type: "failed", why: "file", file: "11" });
+    browser.put({ title: "Second step" });
+    await see(page.getByRole("img", { name: "Second step" }));
+    await see(card.getByText("Uploading… 0 %"));
+    equal(await failed.count(), 0);
+    goesOn();
+    await did("files 12 /lent/b.txt");
+    browser.say({ type: "failed", why: "file", file: "12" });
+    await see(card.getByText("The page did not get that file."));
+    asks("13", { many: true });
+    await see(card.getByText("Choose files", { exact: true }));
+    equal(await failed.count(), 0);
     browser.stands = false;
     browser.put({ file: undefined });
     await gone(card);
