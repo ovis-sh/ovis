@@ -14,12 +14,6 @@ function asked(page: Page, method: string, path: RegExp): string[] {
   page.on("request", (request) => { const { pathname } = new URL(request.url()); if (request.method() === method && path.test(pathname)) all.push(pathname); });
   return all;
 }
-/** Holds what is asked so until the function it answers with is called. */
-async function held(page: Page, path: string, method = "GET"): Promise<() => void> {
-  const { promise, resolve } = Promise.withResolvers<void>();
-  await page.route(({ pathname }) => pathname === path, async (route) => { if (route.request().method() === method) await promise; await route.fallback(); });
-  return resolve;
-}
 const has = (on: Locator): Promise<void> => until(() => on.evaluate((one) => one === document.activeElement));
 const paired = (pc: ScriptedPc): void => { pc.gone("question:q1"); Object.assign(pc.dev, { authVia: "token", tokenConfigured: true, devices: [device(1, "Old phone"), device(2, "Work Mac")] }); };
 
@@ -49,7 +43,7 @@ export const ACCESS_WAYS: Ways = {
     equal(sent.length, 2);
   } },
 
-  "devices that only the account lets in say so, and are not revoked with the paired ones": { ...DESKTOP, async walk({ page, pc, open }) {
+  "devices that only the account lets in say so, and alone offer no Revoke all": { ...DESKTOP, async walk({ page, pc, open }) {
     paired(pc);
     pc.dev.devices = [device(3, "Galaxy S25", { through_account: true }), device(4, "Office PC", { through_account: true })];
     await open("/next/settings/devices");
@@ -65,7 +59,7 @@ export const ACCESS_WAYS: Ways = {
   "a PC is removed only by a yes, once however often that is pressed, and stays with the reason where it was refused": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const sent = asked(page, "DELETE", /^\/api\/machines\//), sure = page.getByRole("alertdialog"), yes = sure.getByRole("button", { name: "Remove PC" }), remove = page.getByRole("button", { name: "Remove PC 맥미니" });
-    const go = await held(page, "/api/machines/mini", "DELETE");
+    const go = pc.hold(/^\/api\/machines\/mini$/);
     await open("/next/settings/devices");
     await remove.click();
     await sure.getByRole("button", { name: "Cancel" }).click();
@@ -100,14 +94,35 @@ export const ACCESS_WAYS: Ways = {
     equal(await last.isDisabled(), true);
     ok(!(await page.evaluate(() => localStorage.getItem("ovis:hidden-pcs")))!.includes("gone-long-ago"));
     await page.goto(new URL("/next/pc/mini/pane/flag/terminal", page.url()).href);
-    await see(page.locator("header").getByText("맥미니").or(page.getByRole("heading", { level: 1 })));
+    await see(page.getByRole("heading", { level: 1 }));
     await until(() => new URL(page.url()).pathname === "/next/pc/mini/pane/flag/terminal");
+  } },
+
+  "whoever hides the PC they look at in the settings stands at another one, also once these are closed and after a reload": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const path = (): string => new URL(page.url()).pathname;
+    await open("/next/pc/mini/pane/flag/terminal");
+    await see(page.getByRole("heading", { level: 1 }));
+    await page.keyboard.press("Control+Shift+Comma");
+    const sheet = page.getByRole("dialog", { name: "Settings", exact: true });
+    await see(sheet);
+    await sheet.getByRole("link", { name: "PCs & devices" }).click();
+    await sheet.getByText("More settings").click();
+    await sheet.getByRole("switch", { name: "Show 맥미니 in sidebar" }).click();
+    await until(async () => await page.evaluate(() => localStorage.getItem("ovis:hidden-pcs")) === '["mini"]');
+    if (await sheet.isVisible()) await sheet.getByRole("button", { name: "Close settings" }).click();
+    await gone(sheet);
+    ok(!path().startsWith("/next/pc/mini"), path());
+    await page.reload();
+    await see(page.locator(".agents li, .pc").first());
+    ok(!path().startsWith("/next/pc/mini"), path());
+    equal(await page.locator('[data-menu^="pc:/pc/mini|"]').count(), 0);
   } },
 
   "the devices stay where they are as the account of the PC is read": { ...DESKTOP, async walk({ page, pc, open }) {
     paired(pc);
     Object.assign(pc.dev, { accountId: "0123456789abcdef", accountProvider: "github" });
-    const go = await held(page, "/api/account/status"), row = page.getByText("Old phone", { exact: true }), top = async (): Promise<number> => (await row.boundingBox())!.y;
+    const go = pc.hold(/account\/status$/), row = page.getByText("Old phone", { exact: true }), top = async (): Promise<number> => (await row.boundingBox())!.y;
     await open("/next/settings/devices");
     await see(row);
     // it is on its way still, and says so
@@ -124,15 +139,14 @@ export const ACCESS_WAYS: Ways = {
     pc.gone("question:q1");
     pc.preferences = { showUsage: true };
     pc.usage = { providers: [{ id: "claude", key: "claude:work", account: "work@example.com", plan: "max", problem: "expired" }], removed: [] };
-    let refuses = true;
-    await page.route(({ pathname }) => pathname === "/api/usage/login", (route) => refuses && route.request().method() === "POST" ? route.fulfill({ status: 409, json: { error: { code: "cli_unavailable", message: "Claude Code is not installed on this PC" } } }) : route.fallback());
+    pc.signInRefusal = { code: "cli_unavailable", message: "Claude Code is not installed on this PC" };
     const again = page.getByRole("button", { name: "Sign in again to Claude · work@example.com" }), dialog = page.getByRole("dialog", { name: "Sign in to Claude Code" });
     await open("/next/settings/usage");
     await again.click();
     await see(dialog.getByText("Claude Code is not installed on this PC"));
     await dialog.getByRole("button", { name: "Done" }).click();
     await gone(dialog);
-    refuses = false;
+    pc.signInRefusal = null;
     await again.click();
     await until(() => pc.signIns.length === 1);
     pc.signIn = { ...pc.signIn, ended: true, succeeded: false };
