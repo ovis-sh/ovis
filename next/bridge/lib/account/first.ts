@@ -2,7 +2,6 @@
 import { indexedAccountService } from "../../../../packages/account/service.ts";
 import { type AccountSession, indexedAccountStore } from "../../../../packages/account/store.ts";
 import type { RelayOffer } from "../../../../packages/mux/relay-offer.ts";
-import { GLOBAL_APP } from "../../../../packages/protocol/relay-regions.ts";
 import { thisDeviceLabel } from "../phone.ts";
 import { indexedDeviceStore, type RelayDevice, type ShellDeviceStore } from "../relay/device.ts";
 import { nativeDirectSocket, nativeDirectTailnet } from "../relay/directSocket.ts";
@@ -11,9 +10,6 @@ import { openRelayTransport } from "../relay/transport.ts";
 import { pair, type PairFailure } from "./pair.ts";
 
 export type { RelayOffer } from "../../../../packages/mux/relay-offer.ts";
-
-/** Whose pairing links are opened: this page's own address, which the apps have as that of app.ovis.sh. */
-export const appOrigins = (origin: string): readonly string[] => [origin, GLOBAL_APP];
 
 export function pairHere(offer: RelayOffer, as: AccountSession | null, signal: AbortSignal, spent: () => void): Promise<PairFailure | null> {
   const direct = nativeDirectSocket();

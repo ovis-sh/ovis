@@ -51,10 +51,10 @@ export async function linkThisDevice(options: { fetch: PcFetch; device: RelayDev
   }, key.private_key);
   const isOther = (current: RelayDevice): boolean => current.device_id !== device.device_id || current.public_spki !== device.public_spki || current.server_public_key !== device.server_public_key;
   // kept before sending: if the answer is lost after the PC swapped the key, the next sign-in tries this one.
-  // A pairing that another page has made since is none of this link's
+  // A pairing that another page has made since, or forgotten, is none of this link's
   await options.store.update(device.server_id, (current) => {
-    if (current !== undefined && isOther(current)) throw new PairedAnewError();
-    return current === undefined ? device : { ...current, pending_key: { private_key: key.private_key, public_spki: key.public_spki } };
+    if (current === undefined || isOther(current)) throw new PairedAnewError();
+    return { ...current, pending_key: { private_key: key.private_key, public_spki: key.public_spki } };
   });
   await post(options.fetch, "/api/account/link", { record });
   return options.store.update(device.server_id, (current) => {

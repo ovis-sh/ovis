@@ -4,20 +4,20 @@ import "./first-way.ts";
 import { indexedAccountService } from "../../packages/account/service.ts";
 import { redeemSignIn, signInReturn, takePendingSignIn } from "../../packages/account/signin.ts";
 import { type AccountSession, indexedAccountStore, type PendingPairing } from "../../packages/account/store.ts";
-import { addressLabel, parseAddress, publicHttp, signInCode, WEB_ADDRESS_RULES } from "../../packages/protocol/pc-address.ts";
+import { addressLabel } from "../../packages/protocol/pc-address.ts";
 import { type Blocked, type Entrance, FAILURES, type Refused, showFirst } from "../client/first.tsx";
-import { nextAddress, nextHome, setReady } from "./lib/nextShell.ts";
+import { nextAddress, nextHome, setReady, takeBlocked } from "./lib/nextShell.ts";
 import { account } from "./account.ts";
 import { answerRings } from "./alerts.ts";
-import { appOrigins, forgetPairing, pairHere, type RelayOffer, takePendingKey } from "./lib/account/first.ts";
+import { forgetPairing, pairHere, type RelayOffer, takePendingKey } from "./lib/account/first.ts";
 import { signInFor } from "./lib/account/heldSignIn.ts";
+import { linkOf } from "./lib/account/links.ts";
 import { trySignInKey } from "./lib/account/signInKey.ts";
 import { callNative, hasNativeMethod, hasNativePlugin, inNativeApp } from "./lib/nativeApp.ts";
 import { thisDeviceLabel } from "./lib/phone.ts";
 import { clearPcRefusal } from "./lib/relay/pcRefusals.ts";
 import { firstTabVisit, markTabVisited } from "./lib/relay/shellRoute.ts";
 import { shellEntry, signInEntry } from "./lib/relay/shellState.ts";
-import { serverIdOfPath } from "./lib/shellMode.ts";
 import { asOf } from "./joins.ts";
 import { PhonePcs } from "./pcs.ts";
 import { Shown, until } from "./shown.ts";
@@ -95,9 +95,11 @@ async function visit(id: string, signal: AbortSignal, again = false): Promise<Re
   if (pc.blocked) return { blocked: pc.blocked, name: name ?? id.slice(0, 8) };
   if (why === "relay-unreachable") return pc.cause === "relay" ? "relay" : "off";
   if (why !== "revoked") return why === undefined ? "off" : FAILURES[why] ?? "not_in";
-  // the account's word on a PC may be another one tomorrow, but a pairing that the PC has ended opens nothing any more
-  if (browser || !saved) return "not_in";
+  if (!saved) return "not_in";
+  // it was the pairing that was refused, also where the account lists the PC and its key was tried first
   if (!again && await takePendingKey(id, saved)) { await pcs.look(); return visit(id, signal, true); }
+  // the account's word on a PC may be another one tomorrow, but a pairing that the PC has ended opens nothing any more
+  if (browser) return "not_in";
   if (await forgetPairing(id, saved, name)) return "removed";
   if (again) return "not_in";
   // paired anew on another page meanwhile
@@ -111,9 +113,9 @@ async function pair(as: string | null, signal: AbortSignal): Promise<Refused | B
   if (asked instanceof URL) { const url = asked; asked = null; return leave(url); }
   const { offer: to, at } = asked, session = await who();
   if (Date.now() - at > CODE_MS) return "code";
-  // whoever is signed in is another one than the card said
-  if ((session ? asOf(session) : null) !== as) return "changed";
-  const why = await pairHere(to, session, signal, () => { asked = null; });
+  // whoever is signed in is another one than the card said, which says it where the account has a part in it
+  if (to.admission === 1 && (session ? asOf(session) : null) !== as) return "changed";
+  const why = await pairHere(to, to.admission === 1 ? session : null, signal, () => { asked = null; });
   if (why === "blocked-relay" || why === "blocked-network") return { blocked: why === "blocked-relay" ? "relay" : "network", name: nameOf(to) };
   if (why !== null) return FAILURES[why] ?? "failed";
   signal.throwIfAborted();
@@ -123,25 +125,17 @@ async function pair(as: string | null, signal: AbortSignal): Promise<Refused | B
 
 /** What somebody typed, pasted or scanned. Null: it is under way, or stands in `asked`. */
 async function open(text: string, signal: AbortSignal): Promise<Refused | Blocked | null> {
-  const url = parseAddress(text, WEB_ADDRESS_RULES);
-  // Chrome takes any words for the name of a PC
-  if (!url || url.hostname.includes("%")) return "no_address";
-  if (signInCode(url)) return "sign_in_code";
-  const isApp = appOrigins(location.origin).includes(url.origin), id = isApp ? serverIdOfPath(url.pathname) : null;
-  if (url.hash.startsWith("#offer=") || isApp) {
-    if (!isApp) return "foreign";
-    const link = shellEntry(url.href);
-    if (link.damaged || (url.hash.startsWith("#offer=") && !link.offer)) return "damaged";
-    if (link.offer) { asked = { offer: link.offer, at: Date.now() }; return null; }
+  const link = linkOf(text, location.origin);
+  if (typeof link === "string") return link;
+  if ("offer" in link) { asked = { offer: link.offer, at: Date.now() }; return null; }
+  if ("pc" in link) {
     // it says whom to sign in with, and the sign-in leads back to that PC
-    if (id && signInEntry(url.hash) !== null && !await who()) { location.assign(url.pathname + url.hash); return null; }
-    return id ? visit(id, signal) : "no_address";
+    if (link.signIn !== null && !await who()) { location.assign(link.signIn); return null; }
+    return visit(link.pc, signal);
   }
-  // its code and all that is typed there would cross the internet for everybody to read
-  if (publicHttp(url)) return "plain";
   // the page there pairs with the code as soon as it is open
-  if (url.searchParams.has("pair")) { asked = url; return null; }
-  return leave(url);
+  if (link.asks) { asked = link.address; return null; }
+  return leave(link.address);
 }
 async function leave(url: URL): Promise<Refused | Blocked | null> {
   if (!inNativeApp()) { location.assign(url.href); return null; }
@@ -174,10 +168,12 @@ async function start(): Promise<void> {
   /** Whoever opens Ovis comes to the PC that was open last, once in each tab: after that, and by any other address, to the list. */
   const launches = entered === `${location.origin}/` && firstTabVisit(), last = launches ? await indexedAccountStore.get("last_pc").catch(() => undefined) : undefined;
   if (launches) markTabVisited();
+  const by = serverId !== null && !asked && !damaged ? takeBlocked(serverId) : null, blocked = by && { blocked: by, name: shown.list().find(({ server }) => server === serverId)?.name || serverId!.slice(0, 8) };
   await showFirst({
+    blocked,
     account: account((act) => pcs.each(act), () => asked instanceof URL ? undefined : asked ?? undefined).catch(() => null),
     begins: provider, ended, damaged,
-    here: serverId === null ? last !== undefined && await pcs.find(last) ? last : null : !asked && !damaged && mayVisit(serverId) ? serverId : null,
+    here: serverId === null ? last !== undefined && await pcs.find(last) ? last : null : !asked && !damaged && (blocked || mayVisit(serverId)) ? serverId : null,
     asked: () => asked instanceof URL ? { name: addressLabel(asked), id: null, wantsAccount: false } : asked && { name: nameOf(asked.offer), id: asked.offer.server_id, wantsAccount: asked.offer.admission === 1 },
     drop: () => { asked = null; },
     pcs: () => shown.list().flatMap(({ server, name }) => server ? [{ id: server, name: name || server.slice(0, 8) }] : []),

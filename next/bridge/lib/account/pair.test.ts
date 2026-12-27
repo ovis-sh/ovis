@@ -10,6 +10,7 @@ import type { SavedDevice, ShellDeviceStore } from "../relay/device.ts";
 import type { openRelayTransport } from "../relay/transport.ts";
 import { forgetPairing, takePendingKey } from "./first.ts";
 import { SecurityOfferChangedError } from "../relay/channel.ts";
+import { linkThisDevice, PairedAnewError } from "./link.ts";
 import { pair } from "./pair.ts";
 
 const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -36,16 +37,21 @@ const store = {
   removeRow: async (id: string, row: string | null, key?: string | null) => { const now = rows.get(id); return now?.device_id === row && (key == null || now.public_spki === key) && rows.delete(id); },
 } as unknown as ShellDeviceStore;
 /** Pairs with a PC that answers each link with the next of `links`, or refuses the code with `refuses`. */
-function pairs(to: RelayOffer, as: AccountSession | null, { links = [200], refuses, meanwhile = async () => {} }: { links?: (number | string | Error)[]; refuses?: Error; meanwhile?: () => Promise<void> } = {}, signal = new AbortController().signal) {
+function pairs(to: RelayOffer, as: AccountSession | null, { links = [200], refuses, breaks = false, meanwhile = async () => {} }: { links?: (number | string | Error)[]; /** The line breaks as the PC has admitted the device. */ breaks?: boolean; refuses?: Error; meanwhile?: () => Promise<void> } = {}, signal = new AbortController().signal) {
   const devices = { ...store, get: async (id: string) => rows.get(id) } as unknown as ShellDeviceStore;
   /** As the PC has it: a connection that paired has proven no key yet, and only one opened with that key brings a device into the account. */
-  const open = (async (with_: RelayOffer, options: { accountKey?: unknown }) => {
+  const open = (async (with_: RelayOffer, options: { accountKey?: Awaited<ReturnType<typeof newKey>>; store: ShellDeviceStore }) => {
     const isPairing = with_.code !== undefined;
     did.push(!isPairing ? "opens by its key" : options.accountKey ? "opens for the account" : "opens");
     if (refuses) throw refuses;
     if (isPairing) {
-      const key = await newKey();
-      rows.set(to.server_id, { server_id: to.server_id, server_public_key: to.server_public_key, relay: to.relay, device_id: NEW, private_key: key.private_key, public_spki: key.public_spki, label: "Phone" } as SavedDevice);
+      // as getDevice and AUTH_OK do it (packages/mux)
+      const key = await options.store.get(to.server_id) ?? options.accountKey ?? await newKey();
+      await options.store.update(to.server_id, (now) => {
+        if (now && now.public_spki !== key.public_spki) throw new MuxProtocolError("auth_changed", "Stored relay identity changed during authentication");
+        return { server_id: to.server_id, server_public_key: to.server_public_key, relay: to.relay, device_id: NEW, private_key: key.private_key, public_spki: key.public_spki, label: "Phone" };
+      });
+      if (breaks) throw new MuxProtocolError("internal_error", "Relay socket closed");
     } else await meanwhile();
     const { device_id: deviceId, public_spki: deviceKey } = rows.get(to.server_id)!;
     return { deviceId, deviceKey, close: () => { did.push("closes"); }, fetch: async (path: string) => {
@@ -129,14 +135,42 @@ it("has the pairing from before again where the PC does not take this device int
   }
 });
 
-it("keeps both keys where the answer to the link was lost and there was no pairing before, and tries the other one once", async () => {
+it("keeps the pairing where the answer to the link was lost and there was none before", async () => {
   expect(await pairs(marked, session, { links: [new TypeError("lost")] })).toBe("pc-offline");
-  const row = rows.get(offer.server_id)!, key = (await accounts.get("key"))!, opened = { deviceId: NEW, publicSpki: row.public_spki };
-  expect(row.pending_key?.public_spki).toBe(key.public_spki);
+  expect(rows.get(offer.server_id)).toMatchObject({ device_id: NEW, public_spki: (await accounts.get("key"))!.public_spki });
+});
+
+it("tries the other key of a pairing once, for that very pairing alone", async () => {
+  const other = await newKey(), row = await older({ pending_key: other }), opened = { deviceId: OLD, publicSpki: row.public_spki };
   expect(await takePendingKey(offer.server_id, { ...opened, publicSpki: "another" }, store)).toBe(false);
   expect(await takePendingKey(offer.server_id, opened, store)).toBe(true);
-  expect(rows.get(offer.server_id)).toMatchObject({ device_id: NEW, public_spki: key.public_spki });
-  expect(await takePendingKey(offer.server_id, { deviceId: NEW, publicSpki: key.public_spki }, store)).toBe(false);
+  expect(rows.get(offer.server_id)).toMatchObject({ device_id: OLD, public_spki: other.public_spki });
+  expect(await takePendingKey(offer.server_id, { deviceId: OLD, publicSpki: other.public_spki }, store)).toBe(false);
+});
+
+it("brings a device that had a pairing of its own into the account by the account's key", async () => {
+  await older();
+  expect(await pairs(marked, session)).toBeNull();
+  expect(rows.get(offer.server_id)).toMatchObject({ device_id: NEW, public_spki: (await accounts.get("key"))!.public_spki, account: ACCOUNT });
+});
+
+it("has spent the code and gives the pairing from before back where the line breaks as the PC admits this device", async () => {
+  const row = await older();
+  expect(await pairs(marked, session, { breaks: true })).not.toBeNull();
+  expect([did.filter((one) => one === "spent").length, rows.get(offer.server_id) === row]).toEqual([1, true]);
+  rows.clear();
+  expect(await pairs(marked, session, { breaks: true })).not.toBeNull();
+  expect(rows.size).toBe(0);
+  // one of this device alone is whole as it is
+  expect(await pairs(offer, null, { breaks: true })).not.toBeNull();
+  expect([did.filter((one) => one === "spent").length, rows.size]).toEqual([3, 1]);
+});
+
+it("links nothing that was forgotten meanwhile", async () => {
+  const device = await older();
+  rows.clear();
+  await expect(linkThisDevice({ fetch: async (path) => { did.push(path); return Response.json({}); }, device, key: await accounts.key(), account: ACCOUNT, store })).rejects.toBeInstanceOf(PairedAnewError);
+  expect([rows.size, did]).toEqual([0, []]);
 });
 
 it("leaves a pairing that another page made meanwhile as it is", async () => {

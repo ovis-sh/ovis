@@ -219,6 +219,16 @@ try {
   await button(page, "Other PCs").tap();
   await button(page, "Desk").waitFor();
   edits = false;
+  edits = true;
+  await page.goto(`${APP}/s/${first.server_id}/next/#/`);
+  await page.waitForURL((url) => url.pathname === `/s/${first.server_id}/`, { waitUntil: "commit" });
+  const before = changed;
+  await warns("Desk");
+  await page.waitForTimeout(3_000);
+  assert.equal(changed, before, "nor by the page that tells it");
+  edits = false;
+  await button(page, "Try again").tap();
+  await inNew(page, first.server_id);
   note("a changed security offer is told on a page of its own, opens nothing, and is tried again by a person alone");
 
   const other = await device();
@@ -236,6 +246,11 @@ try {
   assert.equal(await other.page.getByText("Signed in with GitHub").count(), 0, "a return that nobody began signs nobody in");
   note("somebody signs in and out, and a return that was not begun here does nothing");
 
+  // it had a pairing of its own with that PC before
+  await other.page.goto(links(await desk.offer()));
+  await read(other.page);
+  await button(other.page, "Connect").tap();
+  await inNew(other.page, first.server_id);
   const wants = await desk.marked("acct_mine");
   assert.equal(wants.admission, 1);
   await other.page.goto(links(wants));
@@ -259,8 +274,16 @@ try {
   await waits.route(`${ACCOUNT}/v1/providers`, () => { /* it never answers */ });
   await waits.goto(`${APP}/#pcs`);
   await button(waits, "Desk").waitFor();
+  await waits.goto(links(await desk.offer()));
+  await button(waits, "Connect").waitFor();
   await waits.close();
-  note("a service that does not answer keeps nobody from the PCs that are known");
+  note("a service that does not answer keeps nobody from the PCs that are known, nor from a usual code");
+  await inNew(other.page, wants.server_id);
+  await other.page.getByRole("button", { name: /^PCs: / }).tap();
+  await other.page.getByText("Add a PC", { exact: true }).tap();
+  await other.page.waitForURL(`${APP}/#pcs`);
+  await button(other.page, "Desk").waitFor();
+  note("another PC is connected on the first page, also from the list of the new screens");
   await page.goto(`${APP}/#pcs`);
   await page.getByLabel("Link or address of a PC").fill("https://pc.example.com/?pair=123456");
   await button(page, "Open").tap();

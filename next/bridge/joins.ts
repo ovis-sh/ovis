@@ -3,11 +3,14 @@ import { AccountServiceError, type DirectoryPc, listingChanged } from "../../pac
 import { type AccountSession, indexedAccountStore } from "../../packages/account/store.ts";
 import { ACCOUNT_OS_NAMES, accountLabel } from "../../packages/protocol/account-asker.ts";
 import type { Answered, Joining } from "../client/way.ts";
+import { ACCOUNT_PCS_CHANGED_EVENT } from "./lib/account/myPcs.ts";
 import { addableUntil, pcNoticeClosed, unconfirmedPcNoticeKey } from "./lib/account/newPcNotice.ts";
 import { until } from "./shown.ts";
 
 /** So long the account's service may take to answer. */
 const PATIENCE_MS = 15_000;
+/** When the PCs of the account are read again after one was added. */
+const TAKES_MS = [0, 5_000, 15_000, 40_000, 90_000];
 const patience = (): AbortSignal => AbortSignal.timeout(PATIENCE_MS);
 /** Whether a sign-in may add a PC, which it is asked once: one that was made with a code may not. */
 const own = new Map<string, boolean>();
@@ -47,6 +50,8 @@ export async function joins(all = indexedAccountService): Promise<readonly Joini
     try {
       if (!await stands(pc)) return "changed";
       await service.admitPc(pc.server_id, patience(), pc.listing_id);
+      // the PC takes it at its own next look, and tells nobody here
+      for (const ms of TAKES_MS) setTimeout(() => dispatchEvent(new Event(ACCOUNT_PCS_CHANGED_EVENT)), ms);
       return "done";
     } catch (error) {
       const why = whyNot(error);

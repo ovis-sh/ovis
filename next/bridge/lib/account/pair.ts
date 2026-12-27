@@ -9,7 +9,7 @@ import type { AccountService } from "../../../../packages/account/service.ts";
 import { AccountServiceError, sameSignIn, SignedOutError } from "../../../../packages/account/service-wire.ts";
 import type { AccountSession, AccountStore } from "../../../../packages/account/store.ts";
 import { deviceOs } from "../../../../packages/protocol/account-asker.ts";
-import type { ShellDeviceStore } from "../relay/device.ts";
+import type { RelayDevice, ShellDeviceStore } from "../relay/device.ts";
 import { clearPcRemoved } from "../relay/removedPcs.ts";
 import { failureOf, forgedOffer, offerOf, type RelayFailure } from "../relay/shellState.ts";
 import { SecurityOfferChangedError } from "../relay/channel.ts";
@@ -27,7 +27,7 @@ const LINKS = 3, LINK_MS = 3_000, LINK_MOST_MS = 10_000, SERVICE_MS = 15_000;
 
 const whyNot = (error: unknown, how: Parameters<typeof failureOf>[1]): PairFailure => error instanceof SecurityOfferChangedError ? `blocked-${error.path}` : failureOf(error, how);
 
-/** `as` is whoever was signed in as they said yes: under another sign-in nothing goes out. `spent` is told once the PC took the code. Null once it is paired. */
+/** `as` is whoever was signed in as they said yes: under another sign-in nothing goes out. `spent` is told as soon as the PC took the code. Null once it is paired. */
 export async function pair(offer: RelayOffer, as: AccountSession | null, { service, accounts, devices, label, open, options }: With, signal: AbortSignal, spent: () => void = () => {}): Promise<PairFailure | null> {
   if (forgedOffer(offer)) return "forged";
   const marked = offer.admission === 1, isStill = async (): Promise<boolean> => { const now = await accounts.get("session"); return now !== undefined && as !== null && sameSignIn(now, as); };
@@ -46,36 +46,58 @@ export async function pair(offer: RelayOffer, as: AccountSession | null, { servi
     // somebody signed out meanwhile, or in to another account: the code is not used under that
     if (!await isStill()) return "sign_in";
   }
-  const accountKey = marked ? await accounts.key() : undefined, saved = marked ? await devices.get(offer.server_id) : undefined;
-  let transport: Awaited<ReturnType<typeof openRelayTransport>>;
-  try { transport = await open(offer, { ...options, store: devices, label, signal, ...accountKey && { accountKey } }); }
-  catch (error) { signal.throwIfAborted(); return whyNot(error, { code: true, paired: false }); }
-  // from now on the code is spent, whatever comes of the account
-  spent();
-  const { deviceId: row, deviceKey: key } = transport;
+  const accountKey = marked ? await accounts.key() : undefined, id = offer.server_id;
+  // the id is made from that key, so another one was never this PC's
+  const known = await devices.get(id);
+  if (known && known.server_public_key !== offer.server_public_key) return "forged";
+  let saved: RelayDevice | undefined, made: Promise<RelayDevice> | undefined;
+  /**
+   * The records as the connection that pairs sees them. It writes there what the PC admitted before anybody else hears of
+   * it, and the line may break right then: from that write on the code is spent. For an account it pairs by the account's
+   * key, also where this device has a pairing of its own with that PC: the PC lets no link change a key (device-linking.ts).
+   */
+  const records: ShellDeviceStore = {
+    ...devices,
+    get: async (of) => marked && !made && of === id ? undefined : devices.get(of),
+    update: (of, change, source) => {
+      if (made || of !== id) return devices.update(of, change, source);
+      spent();
+      return made = devices.update(of, (now) => { saved = now; return change(marked ? undefined : now); }, source);
+    },
+  };
   /** What this pairing has written goes, and one that opened the PC before is there again. What another page has written since stays. */
-  const takeBack = async (): Promise<void> => {
-    if (row === undefined) return;
-    if (!saved?.device_id) { await devices.removeRow(offer.server_id, row, key); return; }
+  const takeBack = async ({ device_id: row, public_spki: key }: Pick<RelayDevice, "device_id" | "public_spki">): Promise<void> => {
+    const before = saved;
+    if (!before?.device_id) { await devices.removeRow(id, row, key); return; }
     let isOther = false;
-    await devices.update(offer.server_id, (now) => {
+    await devices.update(id, (now) => {
       isOther = now?.device_id !== row || now.public_spki !== key;
       if (isOther) throw new DOMException("Paired anew meanwhile", "AbortError");
-      return saved;
+      return before;
     }).catch((error: unknown) => { if (!isOther) throw error; });
   };
+  let transport: Awaited<ReturnType<typeof openRelayTransport>>;
+  try { transport = await open(offer, { ...options, store: records, label, signal, ...accountKey && { accountKey } }); }
+  catch (error) {
+    // the PC may have admitted this device though: without its account that opens nothing
+    const row = await made?.catch(() => undefined);
+    if (row && marked) await takeBack(row);
+    signal.throwIfAborted();
+    return whyNot(error, { code: true, paired: false });
+  }
+  const { deviceId: row, deviceKey: key } = transport, undo = async (): Promise<void> => { if (row !== undefined && key !== undefined) await takeBack({ device_id: row, public_spki: key }); };
   let own: typeof transport | undefined;
   try {
     clearPcRemoved(offer.server_id);
     if (!accountKey) return null;
-    const device = await devices.get(offer.server_id);
+    const device = await devices.get(id);
     if (!device || device.device_id !== row || device.public_spki !== key) return "link";
-    // the connection that paired has not proven the key: the PC takes the link only on one that has
-    try { own = await open(offerOf(device), { ...options, store: devices, label, signal }); }
-    catch (error) { await takeBack(); signal.throwIfAborted(); return whyNot(error, { code: false, paired: true }); }
+    // the connection that paired has not proven the key: the PC takes the link only on one that has. It goes by the ways of the code, as the PC names none to a device that waits
+    try { own = await open({ ...offerOf(device), ...offer.direct && { direct: offer.direct } }, { ...options, store: devices, label, signal }); }
+    catch (error) { await undo(); signal.throwIfAborted(); return whyNot(error, { code: false, paired: true }); }
     const proven = own;
     for (let sent = 1; ; sent += 1) {
-      if (!await isStill()) { await takeBack(); return "sign_in"; }
+      if (!await isStill()) { await undo(); return "sign_in"; }
       try { await linkThisDevice({ fetch: (path, init) => proven.fetch(path, init), device, key: accountKey, account: as!.account, store: devices }); return null; }
       catch (error) {
         if (error instanceof AccountPcError && error.code === "account_unavailable" && sent < LINKS) {
@@ -84,7 +106,7 @@ export async function pair(offer: RelayOffer, as: AccountSession | null, { servi
         }
         if (error instanceof PairedAnewError) return "link";
         // where the answer was lost the PC may have taken it: what is kept then has both keys, and the next opening tries them
-        if (error instanceof AccountPcError || saved?.device_id) await takeBack();
+        if (error instanceof AccountPcError || saved?.device_id) await undo();
         return error instanceof AccountPcError ? "link" : "pc-offline";
       }
     }

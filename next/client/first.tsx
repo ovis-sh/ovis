@@ -32,6 +32,7 @@ export interface Entrance {
   /** Whom a link wants one to sign in with. */ readonly begins: string | null;
   /** Why the sign-in that somebody comes back from did not finish. */ readonly ended: Exclude<SignInEnd, "done" | "leaves"> | undefined;
   /** The link that led here cannot be read. */ readonly damaged: boolean;
+  /** What kept this device from the PC of the address a moment ago: nobody but a person tries that again. */ readonly blocked: Blocked | null;
   /** The PC of the address, which is opened at once. */ readonly here: string | null;
   /** The PC that a link or a QR code wants to pair with. Nothing is done before somebody says so. */ readonly asked: () => { readonly name: string; /** null for one that is opened by its address. */ readonly id: string | null; readonly wantsAccount: boolean } | null;
   readonly drop: () => void;
@@ -45,7 +46,7 @@ const FIELD = "h-11 w-full min-w-0 rounded-md border border-edge bg-input px-3 t
 
 function First({ to }: { to: Entrance }) {
   const [account, setAccount] = useState<Account | null>(), { again: renews } = useAsks(), [who, setWho] = useState<SignedIn | null>(), [pcs, setPcs] = useState(to.pcs), [asked, setAsked] = useState(to.asked);
-  const [busy, setBusy] = useState<string | null>(null), [why, setWhy] = useState<Refused | null>(to.damaged ? "damaged" : null), [blocked, setBlocked] = useState<Blocked & { readonly again: () => void } | null>(null), under = useRef<AbortController>(null), field = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<string | null>(null), [why, setWhy] = useState<Refused | null>(to.damaged ? "damaged" : null), [blocked, setBlocked] = useState<Blocked & { readonly again: () => void } | null>(() => to.blocked && { ...to.blocked, again: () => comes() }), under = useRef<AbortController>(null), field = useRef<HTMLInputElement>(null);
   const look = useCallback(() => { if (account !== undefined) void (account?.who() ?? Promise.resolve(null)).then(setWho, () => setWho(null)); }, [account]);
   useEffect(() => { void to.account.then(setAccount); to.follow(() => setPcs(to.pcs())); }, [to]);
   useEffect(() => { look(); return account?.follow(look); }, [account, look]);
@@ -64,13 +65,28 @@ function First({ to }: { to: Entrance }) {
     if (refused === "changed") look();
   };
   const stop = (): void => { under.current?.abort(); under.current = null; setBusy(null); };
-  const came = useRef(false);
-  useEffect(() => { if (to.here && !came.current) { came.current = true; void run(to.here, (signal) => to.visit(to.here!, signal)); } });
-  const { isMeant } = useMeant(asked && `${asked.id ?? asked.name} ${who?.as}`);
+  const comes = (): void => { if (to.here) void run(to.here, (signal) => to.visit(to.here!, signal)); };
+  const came = useRef(to.blocked !== null);
+  useEffect(() => { if (!came.current) { came.current = true; comes(); } });
+  /** Somebody signed in on this very page: the PC of the address is opened then, as soon as the account has it. */
+  const signed = useRef(false), signedIn = (): void => { wantSignIn(false); signed.current = true; look(); };
+  useEffect(() => {
+    if (!signed.current || !who || asked || blocked || under.current || !pcs.some(({ id }) => id === to.here)) return;
+    signed.current = false;
+    comes();
+  }, [who, pcs]);
+  // a link that says whom to sign in with is as one press on that
+  const begun = useRef(false);
+  useEffect(() => {
+    if (!account || !to.begins || begun.current || !account.ways.includes(to.begins)) return;
+    begun.current = true;
+    void account.who().then(async (now) => { if (now === null && await account.signIn(to.begins!, new AbortController().signal, () => {}) === "done") signedIn(); });
+  }, [account]);
+  const { isMeant } = useMeant(asked && `${asked.id ?? asked.name} ${asked.wantsAccount ? who?.as : ""}`);
 
   const frame = (inside: ReactNode) => <main className="flex min-h-full bg-panel p-4 pt-safe pb-safe text-sm text-text"><div className="m-auto flex w-full max-w-100 flex-col gap-5 rounded-xl border border-hair bg-frame p-6 shadow-edge"><img src="/icons/icon-192.png?v=sheep2" alt="" width="44" height="44" className="rounded-md" />{inside}</div><AsksCard pcs={null} /></main>;
   const said = <>{to.ended && accountWords.ends[to.ended] && <p role="alert" className="text-xs/normal text-blocked wrap-anywhere">{accountWords.ends[to.ended]}</p>}{why && <p role="alert" className="text-xs/normal text-blocked wrap-anywhere">{w.why[why]}</p>}</>;
-  const signIn = account && <div className="-mx-4 -my-3"><SignInWays of={account} again={who != null} done={() => { wantSignIn(false); look(); }} /></div>;
+  const signIn = account && <div className="-mx-4 -my-3"><SignInWays of={account} again={who != null} done={signedIn} /></div>;
 
   if (blocked) {
     const { title, text } = w.blocked[blocked.blocked];
@@ -89,7 +105,7 @@ function First({ to }: { to: Entrance }) {
       {(wants || again) && (account ? signIn : <p className="text-notice">{account === null ? accountWords.none : accountWords.loading}</p>)}
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" className={BTN} onClick={() => { stop(); to.drop(); setAsked(null); setWhy(null); }}>{t.cancel}</button>
-        {!wants && who !== undefined && <button type="button" className={BTN_PRIMARY} disabled={busy !== null} onClick={(event) => { if (event.detail < 2 && isMeant(FRESH_MS)) void run("pair", (signal) => to.pair(who?.as ?? null, signal)); }}>{busy ? w.pairing : w.yes}</button>}
+        {(!asked.wantsAccount || who) && <button type="button" className={BTN_PRIMARY} disabled={busy !== null} onClick={(event) => { if (event.detail < 2 && isMeant(FRESH_MS)) void run("pair", (signal) => to.pair(asked.wantsAccount ? who!.as : null, signal)); }}>{busy ? w.pairing : w.yes}</button>}
       </div>
     </>);
   }
@@ -118,8 +134,5 @@ export async function showFirst(to: Entrance): Promise<void> {
   document.documentElement.lang = language;
   void followTheme();
   await learn();
-  // a link that says whom to sign in with is as one press on that
-  const { begins } = to;
-  if (begins) void to.account.then(async (account) => { if (account?.ways.includes(begins) && await account.who() === null) await account.signIn(begins, new AbortController().signal, () => {}); });
   createRoot(document.getElementById("root")!).render(<StrictMode><First to={to} /></StrictMode>);
 }

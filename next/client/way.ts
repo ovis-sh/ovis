@@ -78,6 +78,8 @@ export interface Way {
   troubled?: () => Promise<"unmade" | "refused" | null | undefined>;
   /** Leads to the PCs that the app keeps, of which this page shows only its own and those it reaches: there somebody opens another one. */
   choosePc?: () => void;
+  /** The page on which somebody connects another PC, where these screens have one of their own: then there are no earlier ones. */
+  door?: string;
   /** The PCs that wait to be added to the account somebody is signed in to here. Without it nobody asks. */
   joins?: () => Promise<readonly Joining[]>;
   /** Who is signed in on this device, or null. */
@@ -126,7 +128,7 @@ const browsers: Way = {
 };
 
 const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
-export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, choosePc, download, shows, openAlone, today, troubled, joins, signedInAs, ended, account } = way;
+export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, choosePc, door: DOOR, download, shows, openAlone, today, troubled, joins, signedInAs, ended, account } = way;
 /** A visit to the earlier settings. Where these screens come first, closing them leads back to the one that is open now. */
 export const settingsAt = (page = "menu", section?: string): string => {
   const at = { settings: page, ...section && { section } };
