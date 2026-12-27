@@ -856,7 +856,7 @@ it.skipIf(process.platform === "win32")("waits for no answer of a window that it
   await until(() => page.front() !== page);
   const window = page.front(), under = window.look();
   window.close();
-  for (const over of [under, window.look(), window.input([wheeled(1, 1, 0, 120)])].map(came)) expect(await over).toBe("the window closed");
+  for (const over of [under, window.look(), window.opened(), window.input([wheeled(1, 1, 0, 120)])].map(came)) expect(await over).toBe("the window closed");
   page.close();
   await gone();
 }));

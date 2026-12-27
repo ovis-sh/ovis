@@ -506,15 +506,13 @@ export class IsFile extends Error {}
 /** Lets a page that came run, in front and in the size `first`, and does there what is asked. It tells what it looks like and where it is for as long as it stands in front. */
 function drive(pipe: Pipe, came: Came, common: Common, first: PageView, mac: boolean, { onFrame, onChange, onAsk, onDownload, onAct, onClose }: Hears): Driven {
   const { targetId, sessionId, apart } = came, { dialogs } = common;
-  const files = new PageFiles(pipe, targetId, (params, on) => does("DOM.setFileInputFiles", params, Infinity, on), () => onChange?.());
-  const frames = new Frames(pipe, targetId, sessionId, (on) => [...files.hears(on), pipe.on("Page.downloadWillBegin", onDownload, on)]);
-  const offs: (() => void)[] = [() => frames.ends(), () => files.ends()];
   const gone = new AbortController();
-  /** A call to it, which fails at once where it has closed: Chrome does not answer what comes as it closes. */
-  const call = async (method: string, params?: Record<string, unknown>, waitMs?: number): Promise<Record<string, unknown>> => {
-    gone.signal.throwIfAborted();
-    return pipe.call(method, params, sessionId, waitMs);
-  };
+  /** Chrome for it and its frames: a call fails at once where it has closed, as Chrome does not answer what comes as it closes. */
+  const chrome = { on: pipe.on.bind(pipe), call: async (...given: Parameters<Pipe["call"]>) => { gone.signal.throwIfAborted(); return pipe.call(...given); } };
+  const files = new PageFiles(chrome, targetId, (params, on) => does("DOM.setFileInputFiles", params, Infinity, on), () => onChange?.());
+  const frames = new Frames(chrome, targetId, sessionId, (on) => [...files.hears(on), pipe.on("Page.downloadWillBegin", onDownload, on)]);
+  const offs: (() => void)[] = [() => frames.ends(), () => files.ends()];
+  const call = (method: string, params?: Record<string, unknown>, waitMs?: number): Promise<Record<string, unknown>> => chrome.call(method, params, sessionId, waitMs);
   /** a call whose answer nobody waits for */
   const ask = (method: string, params?: Record<string, unknown>): void => { void call(method, params).catch(() => undefined); };
   let front = true;
