@@ -1,7 +1,7 @@
-import { FIRST, SCREENS, TODAY } from "../protocol/first.ts";
+import { TODAY } from "../protocol/first.ts";
 import type { Entity } from "../protocol/v1.ts";
-import { inItsPlace, overSocket } from "./over-socket.ts";
-import { remember } from "./remember.ts";
+import { inItsPlace, overSocket, withRoom } from "./over-socket.ts";
+import { OUT, remember } from "./remember.ts";
 
 /**
  * A PC this device reaches by itself. `id` is what today's Ovis keeps of it on this device under; null for the one the page belongs to. `name` is what somebody called it on this device or for their account; empty: as it calls itself.
@@ -61,23 +61,23 @@ export interface Way {
 /** An app's own way, or what makes one of the browser's, on a page that a PC has served. */
 export type Handed = Way | ((browsers: Way) => Way);
 const handed = (globalThis as { readonly ovisWay?: Handed }).ovisWay, app = typeof handed === "function" ? undefined : handed;
-/** The PC that has served this page, or the app, opens these screens before today's. Today's are then somebody's choice, or opened for a moment for what only those have, and an address of them has to say so. */
-export const FIRST_HERE = app ? app.settings !== undefined : typeof document !== "undefined" && document.querySelector(`meta[name="${FIRST}"]`) !== null;
-const stay = FIRST_HERE ? { [TODAY]: "1" } : {};
+/** Whoever hands out this page opens these screens before today's, which are opened for a moment for what only those have. */
+export const FIRST_HERE = app?.settings !== undefined || app === undefined;
 
 /**
  * Over HTTP/1.1, which is all there is without https, a browser opens six connections to one address for all its windows
  * together. The news of a PC keeps one for as long as its window is open, and with six windows nothing else went out of
  * any of them. WebSockets are counted apart. Over https the news stays on the one connection that carries everything.
  */
-const areFew = (): boolean => location.protocol === "http:" || (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.nextHopProtocol === "http/1.1";
+const areFew = (): boolean => globalThis.location?.protocol === "http:" || (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.nextHopProtocol === "http/1.1";
 
 const browsers: Way = {
-  home: "/next",
+  home: "",
   served: true,
   page: null,
   fetch: async (url, init) => {
-    if (!init?.signal || !url.startsWith("/v1/events?") || !areFew()) return globalThis.fetch(url, init);
+    if (!areFew()) return globalThis.fetch(url, init);
+    if (!init?.signal || !url.startsWith("/v1/events?")) return withRoom(() => globalThis.fetch(url, init));
     // where the PC is off, what stands before it answers in its place
     const isThere = async (): Promise<void> => { const { status } = await globalThis.fetch("/api/health?scope=bridge", init); if (status >= 500) throw new Error(`No PC is there: ${status}`); };
     return await overSocket(() => browsers.openSocket(url), isThere, init.signal) ?? globalThis.fetch(url, { ...init, signal: inItsPlace(init.signal) });
@@ -85,12 +85,16 @@ const browsers: Way = {
   openSocket: (url) => new WebSocket(location.origin.replace("http", "ws") + url),
   openAlone: (url) => { window.open(url, "_blank", "noopener"); },
   // with the workspace of the pane, today's Ovis has somewhere to go if the pane is closed; without it, it shows nothing
-  today: (pc = "", pane, view = "") => pc === "" && pane === undefined ? FIRST_HERE ? `/?${TODAY}=1` : "/" : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", ...pane === undefined ? { sidebar: "shown" } : { ws: pane.split(":")[0]!, pane, view }, ...stay })}`,
+  today: (pc = "", pane, view = "") => pc === "" && pane === undefined ? `/?${TODAY}=1` : `/?${new URLSearchParams({ machine: decodeURIComponent(pc.slice("/pc/".length)) || "local", ...pane === undefined ? { sidebar: "shown" } : { ws: pane.split(":")[0]!, pane, view }, [TODAY]: "1" })}`,
   drawsIn: "/v1/page",
 };
 
 const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
 export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, choosePc, download, shows, openAlone, today, troubled, joins, ended } = way;
+/** Where these screens stood on the page of a PC before they came first. */
+export const FORMER = "/next";
+/** Whether `href`, as a link has it, leads to one of these screens and not to a file or to today's. */
+export const leadsIn = (href: string): boolean => HOME ? href.startsWith(`${HOME}/`) : /^\/(?:pc\/[^/?#]+\/)*(?:(?:pane|settings|new)(?=[/?#]|$)|(?=#|$))(?!.*[?&]today=)/.test(href);
 /** A visit to the earlier settings. Where these screens come first, closing them leads back to the one that is open now. */
 export const settingsAt = (page = "menu", section?: string): string => {
   const at = { settings: page, ...section && { section } };
@@ -101,22 +105,14 @@ export const devicesAt = (): string => SERVED ? `${HOME}/settings/devices` : set
 /** Today's Ovis for one thing that only it asks, by a card of its own, and not from then on: another window opens as before. */
 export const visitAt = (): string => FIRST_HERE ? way.settings?.(backHere()) ?? `/?${new URLSearchParams({ [TODAY]: backHere() })}` : today();
 const backHere = (): string => (screenAt(location.href).slice(HOME.length) || "/") + location.search;
-const ASKED = "ovis:next-unlock", WHILE_MS = 30_000;
-/** To today's Ovis for something that only it does, which then leads back here. */
-export const visit = (back = backHere()): void => location.replace(`/?${new URLSearchParams({ [TODAY]: back })}`);
-/** Where it lets this device in. Not again at once: where something before the PC refuses these screens alone, it would lead back without end. */
-export function unlock(back?: string): void {
-  try {
-    if (Date.now() - Number(sessionStorage.getItem(ASKED)) < WHILE_MS) return;
-    sessionStorage.setItem(ASKED, String(Date.now()));
-  } catch { /* then it is asked for each time */ }
-  visit(back);
+/** What let this device in is over, as somebody pressed for: nothing of before is shown, and the door of the PC stands there (main.tsx). */
+export function letOut(): void {
+  if (!SERVED) return location.replace(visitAt());
+  remember(OUT, "1");
+  // other windows hear it from the store, and this one does not
+  dispatchEvent(new Event(OUT));
 }
-/** Whoever sits here ended what let this device in: on to where it is let in again, at once and each time. */
-export const letOut = (): void => location.replace(visitAt());
 export const { drawsIn } = way;
-/** Somebody wants today's screens on this device from now on, and this one of them first. */
-export const leaveFor = (href: string): void => { remember(SCREENS, "today"); location.assign(href); };
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);
 /** A page as whoever handed out this one, a PC or app.ovis.sh, has it now (page.ts). */

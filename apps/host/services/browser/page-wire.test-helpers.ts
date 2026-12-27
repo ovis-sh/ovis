@@ -1,5 +1,5 @@
 /**
- * A page as its controls meet it (headless-page.ts ControlledPage), for tests of what drives one: `fakePage`.
+ * A page as its controls meet it (controlled-page.ts ControlledPage), for tests of what drives one: `fakePage`.
  *
  * And its DevTools Protocol as an agent's connection meets it (PageWire), for tests of agent-cdp.ts
  * and of the controls that hand it out: `fakeWire`. It records each call sent on, each call cancelled and each session opened and
@@ -8,8 +8,10 @@
  * `open` is called; `failAttach` makes the next one fail. `stops` counts the pages on their way that were stopped.
  */
 import { CONTROL_VIEWPORT } from "../../../../packages/protocol/browser-control.ts";
-import type { CdpEvent, CdpReply } from "./chrome-pipe.ts";
-import type { ControlledPage, InputCall, PageView, PageWire } from "./headless-page.ts";
+import type { CdpEvent, CdpReply } from "./chrome-cdp.ts";
+import type { ControlledPage, PageView, PageWire } from "./controlled-page.ts";
+import type { InputCall } from "./page-input.ts";
+import { secretScript } from "./page-scripts.ts";
 
 /** Input as a test reads it, one line for each thing done: `click 5,6`, `scroll 0,120`, `type hi`, `press Enter`. */
 export const inputLines = (calls: readonly InputCall[]): string[] => calls.flatMap(([method, params]) => {
@@ -33,7 +35,7 @@ export function fakePage(url: string, sent: (line: string) => void, given: Parti
     view: async (next) => { view = next; sent(next === null ? "view its own" : `view ${next.width}x${next.height}@${next.sharpness}`); },
     input: async (calls) => { for (const line of inputLines(calls)) sent(line); },
     go: async (to) => sent(typeof to === "string" ? to : `go ${to.url}`), navigate: async (to) => sent(`navigate ${to}`), look: async () => undefined,
-    evaluate: async () => ({ url, title: "App", text: "", cut: false, elements: [] }), screenshot: async () => ({ data: "", ...size() }), opened: async () => null, file: () => undefined, gives: async () => false, close: () => sent("closed"),
+    evaluate: async (script) => script === secretScript ? false : { url, title: "App", text: "", cut: false, elements: [] }, screenshot: async () => ({ data: "", ...size() }), opened: async () => null, file: () => undefined, gives: async () => false, close: () => sent("closed"),
     windows: () => [], front: () => page, dialog: () => undefined, answer: async () => false, isSaving: () => false, note: () => undefined, reads: () => undefined, waitsFor: () => false,
     ...given,
   };
