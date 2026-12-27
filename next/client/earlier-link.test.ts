@@ -40,6 +40,16 @@ it("opens the corresponding settings page, including its old names, and an empty
   expect(asked).toEqual(["w2-shop", "w2", "", null]);
 });
 
+it("leads to the group of the settings that a link names, also where it has another name or page now, and over a pane", () => {
+  expect([
+    "chat&section=quick-replies", "chat&section=composer-more", "environments&section=remote", "about&section=plan-limits", "usage&section=accounts-claude", "agents&section=agent-claude", "about&section=herdr-update",
+  ].map((page) => shows(`/?settings=${page}`))).toEqual([
+    "/settings/chat?at=quick-replies", "/settings/chat?at=composer", "/settings/devices?at=devices", "/settings/usage", "/settings/usage?at=accounts", "/settings/models", "/settings/about",
+  ]);
+  expect(shows("/?pane=w1%3Ap2&settings=chat&section=quick-replies")).toBe("/pane/w1%3Ap2?ws=&settings=chat&at=quick-replies");
+  expect(shows("/?settings=appearance&section=alerts", { inApp: true })).toBeNull();
+});
+
 it("keeps the app's native alert switch available on a PC's page", () => {
   expect(shows("/?settings=alerts", { inApp: true })).toBeNull();
   expect(shows("/?pane=w1%3Ap1&settings=alerts", { inApp: true })).toBeNull();
@@ -47,7 +57,7 @@ it("keeps the app's native alert switch available on a PC's page", () => {
 });
 
 it("leaves to today's screens what only those have", () => {
-  for (const address of ["/?settings=environments&section=account", "/?settings=remote", "/?settings=about&section=about", "/?settings=unknown", "/?pane=w1%3Ap2&settings=usage&section=plan-limits", "/?new=window&cwd=%2Fsrv", "/?new=workspace&settings=usage", "/?new=workspace&file=%2Fa.md", "/?read=%2Fa.md&machine=local", "/?file=%2Fa.md", "/?machine=shell-pc-0123456789abcdef0123456789abcdef&pane=w1%3Ap2"])
+  for (const address of ["/?settings=environments&section=account", "/?settings=remote", "/?settings=about&section=about", "/?settings=about&section=plugins", "/?settings=agents&section=guide", "/?settings=chat&section=constructor", "/?settings=unknown", "/?new=window&cwd=%2Fsrv", "/?new=workspace&settings=usage", "/?new=workspace&file=%2Fa.md", "/?read=%2Fa.md&machine=local", "/?file=%2Fa.md", "/?machine=shell-pc-0123456789abcdef0123456789abcdef&pane=w1%3Ap2"])
     expect([address, shows(address)]).toEqual([address, null]);
 });
 
