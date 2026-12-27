@@ -93,6 +93,72 @@ export const ACCOUNT_WAYS: Ways = {
     ok(!(await all()).includes("never-kept"));
   } },
 
+  "neither an account nor a hub is removed that took the place of the one somebody said yes to": { ...DESKTOP, async walk({ page, pc, open }) {
+    has(pc, account("codex", "home", { key: "codex@0123456789ab" }));
+    pc.hub = { configured: true, url: "http://a.local:8317", ok: true, problem: null };
+    await open("/next/settings/usage");
+    const list = card(page), sure = page.getByRole("alertdialog"), yes = sure.getByRole("button", { name: "Remove", exact: true }), changed = list.getByRole("alert").getByText("It was changed meanwhile");
+    await list.getByRole("button", { name: "Remove Codex · home@example.com" }).click();
+    await see(sure);
+    const other = account("codex", "other", { key: "codex@0123456789ab" });
+    pc.usage = { providers: [other], removed: [] };
+    await yes.click();
+    await see(changed);
+    await see(list.getByText("other@example.com"));
+    deepEqual(pc.usage, { providers: [other], removed: [] });
+    await list.getByRole("button", { name: "Remove hub" }).click();
+    await see(sure.getByText("The accounts of http://a.local:8317 disappear"));
+    pc.hub = { ...pc.hub, url: "http://b.local:8317" };
+    await yes.click();
+    await see(changed);
+    await see(list.getByText("http://b.local:8317 · Connected"));
+    equal(pc.hub.configured, true);
+  } },
+
+  "a new key of the hub whose answer was lost is not taken for saved, on the page and in the search, and is asked for again": { ...DESKTOP, async walk({ page, pc, open }) {
+    has(pc);
+    pc.hub = { configured: true, url: "http://hub.local:8317", ok: true, problem: null };
+    pc.hubKey = "old";
+    // Playwright does not see in WebKit what the worker of the page asks for
+    await page.addInitScript("const asks = fetch; let lost = 0; globalThis.fetch = (of, how) => { const said = asks(of, how); return how?.method === 'PUT' && String(of?.url ?? of).endsWith('/api/cliproxy') && ++lost === 1 ? said.then(() => { throw new TypeError('lost'); }) : said; }");
+    await open("/next/settings/usage");
+    await see(card(page).getByText("http://hub.local:8317 · Connected"));
+    const search = page.getByRole("searchbox", { name: "Search settings" }), form = page.getByRole("dialog", { name: "Connect a hub" }), key = form.getByLabel("Management key", { exact: true }), go = form.getByRole("button", { name: "Connect", exact: true }), unknown = /it is not known whether it saved the new key/;
+    await search.fill("hub");
+    await page.getByRole("region", { name: "Search results" }).getByRole("button", { name: "Hub: Edit" }).click();
+    await key.fill("new");
+    await go.click();
+    await see(form.getByRole("alert").getByText(unknown));
+    // without one the key from before could answer for it
+    await go.click();
+    equal(await key.evaluate((one: HTMLInputElement) => one.validity.valueMissing), true);
+    equal(pc.hubAsks.length, 1);
+    await page.keyboard.press("Escape");
+    await gone(form);
+    await search.fill("");
+    await see(card(page).getByRole("alert").getByText(unknown));
+    await card(page).getByRole("button", { name: "Hub: Edit" }).click();
+    await key.fill("new");
+    await go.click();
+    await gone(form);
+    await gone(card(page).getByRole("alert"));
+    deepEqual(pc.hubAsks, ["PUT http://hub.local:8317 key", "PUT http://hub.local:8317 key"]);
+  } },
+
+  "accounts and a hub that could not be read say so, and are read again for whoever asks": { ...DESKTOP, async walk({ page, pc, open }) {
+    has(pc, account("claude", "work"));
+    pc.accountsUnread = true;
+    await open("/next/settings/usage");
+    const list = card(page);
+    await see(list.getByRole("alert").getByText("Could not read this PC's accounts."));
+    equal(await list.getByText("Loading…").count(), 0);
+    pc.accountsUnread = false;
+    await list.getByRole("button", { name: "Try again" }).click();
+    await see(list.getByText("work@example.com"));
+    await see(list.getByRole("button", { name: "Hub: Connect" }));
+    await gone(list.getByRole("alert"));
+  } },
+
   "a hub is connected with its key, changed without it and removed, and the key stays nowhere on the page": { ...DESKTOP, async walk({ page, pc, open }) {
     has(pc);
     const secret = "never-kept-51c7", all = told(page, "/api/cliproxy"), list = card(page), form = page.getByRole("dialog", { name: "Connect a hub" }), url = form.getByRole("textbox", { name: "Hub URL" }), key = form.getByLabel("Management key", { exact: true }), go = form.getByRole("button", { name: "Connect" });
@@ -120,7 +186,7 @@ export const ACCOUNT_WAYS: Ways = {
     await list.getByRole("button", { name: "Remove hub" }).click();
     await page.getByRole("alertdialog", { name: "Remove hub?" }).getByRole("button", { name: "Remove", exact: true }).click();
     await see(list.getByRole("button", { name: "Hub: Connect" }));
-    deepEqual(pc.hubAsks, ["PUT http://hub.local:8317 key", "PUT http://hub.local:8317", "PUT http://other.local:8317", "DELETE"]);
+    deepEqual(pc.hubAsks, ["PUT http://hub.local:8317 key", "PUT http://hub.local:8317", "PUT http://other.local:8317", "DELETE http://hub.local:8317"]);
     ok(!(await all()).includes("never-kept"));
   } },
 };

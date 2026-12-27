@@ -28,6 +28,11 @@ export interface UsageLoginAccounts {
 /** DELETE /api/usage/accounts removes a listed account from Ovis, POST restores a removed one: never revokes or deletes CLI credentials. */
 export interface UsageAccountRemoval {
   readonly account: string;
+  /**
+   * DELETE: the name the account was listed under (ProviderUsage.account) to whoever confirmed it. Where another account
+   * stands under its key by now, nothing is removed (409 account_changed). Absent from a page from before.
+   */
+  readonly shown?: string | null;
 }
 
 /** What a login pane asks of its user, read from its screen: never a token, only what the CLI shows to type or open. */

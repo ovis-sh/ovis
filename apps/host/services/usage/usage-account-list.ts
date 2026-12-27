@@ -25,7 +25,7 @@ export class UsageAccountList {
   private readonly shownPath: string;
   private excludedLately: { readonly at: number; readonly hidden: string; readonly keys: ReadonlySet<string> | null } | null = null;
 
-  constructor(stateDir: string, private readonly usage: Pick<UsageService, "report"> & Partial<Pick<UsageService, "cachedReport" | "legacyAliases">>, private readonly changed: () => void = () => {}) {
+  constructor(stateDir: string, private readonly usage: Pick<UsageService, "report"> & Partial<Pick<UsageService, "cachedReport" | "legacyAliases" | "stands">>, private readonly changed: () => void = () => {}) {
     this.dir = stateDir;
     this.path = join(stateDir, "usage-removed.json");
     this.shownPath = join(stateDir, "usage-legacy-shown.json");
@@ -243,7 +243,8 @@ export class UsageAccountList {
       return jsonResponse({ error: { code: "method_not_allowed", message: "Use DELETE or POST /api/usage/accounts" } }, 405, { allow: "DELETE, POST" });
     }
     const body: unknown = await request.json().catch(() => null);
-    if (!isJsonObject(body) || Object.keys(body).length !== 1 || typeof body["account"] !== "string" || body["account"].length === 0) {
+    if (!isJsonObject(body) || Object.keys(body).some((name) => name !== "account" && name !== "shown") || typeof body["account"] !== "string" || body["account"].length === 0
+      || (body["shown"] !== undefined && body["shown"] !== null && typeof body["shown"] !== "string")) {
       return badRequest("invalid_account", "Name one listed account");
     }
     const key = body["account"];
@@ -251,8 +252,10 @@ export class UsageAccountList {
       this.restore(key);
       return new Response(null, { status: 204 });
     }
-    const report = await this.usage.report();
-    if (!report.providers.some((account) => account.key === key)) return jsonResponse({ error: { code: "account_not_found", message: "This PC no longer lists that account" } }, 404);
+    const shown = body["shown"], stands = shown === undefined || await this.usage.stands?.(key) !== false;
+    const listed = (await this.usage.report()).providers.find((account) => account.key === key);
+    if (!listed) return jsonResponse({ error: { code: "account_not_found", message: "This PC no longer lists that account" } }, 404);
+    if (!stands || (shown !== undefined && listed.account !== shown)) return jsonResponse({ error: { code: "account_changed", message: "Another account is signed in there now, and was not removed" } }, 409);
     this.change(({ keys, restored }) => ({
       keys: keys.includes(key) ? keys : [...keys, key],
       restored: restored.filter((account) => account !== key),

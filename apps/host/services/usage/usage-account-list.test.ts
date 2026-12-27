@@ -436,4 +436,47 @@ it("marks the removed list unreliable across restarts and routine removals until
   expect(restartedAfterDelete.peerExcludedKeys()).toEqual(new Set(["claude:acct-2"]));
 });
 
+it("removes only the account that was confirmed, also where another one signed in to the same folder since", async () => {
+  const root = newDir(), codexHome = join(root, ".codex");
+  mkdirSync(codexHome);
+  // an account that names its workspace alone is listed by its folder
+  const signIn = (email: string, workspace: string, renewed = 0) => writeFileSync(join(codexHome, "auth.json"), JSON.stringify({ tokens: {
+    access_token: `h.${Buffer.from(JSON.stringify({ exp: 9_999_999_999 + renewed, "https://api.openai.com/auth": { chatgpt_plan_type: "plus" }, "https://api.openai.com/profile": { email } })).toString("base64url")}.s`, account_id: workspace,
+  } }));
+  signIn("first@example.test", "ws-1");
+  const usage = new UsageService({
+    home: root, env: {}, platform: "linux", now: () => 1_000, fetch: async () => Response.json({ rate_limit: { primary_window: { used_percent: 20, limit_window_seconds: 18_000 } } }),
+    keychain: async () => ({ status: "missing" }), run: async () => null, has: () => false,
+  }, USAGE_PROVIDERS.filter((provider) => provider.id === "codex"));
+  const list = new UsageAccountList(join(root, "state"), usage);
+  const accounts = async () => (await list.report()).providers.map(({ key, account }) => ({ key, account }));
+  const remove = async (body: unknown) => {
+    const response = await list.handle(new Request("http://127.0.0.1/api/usage/accounts", { method: "DELETE", body: JSON.stringify(body) }));
+    return response.status === 204 ? 204 : [response.status, (await response.json()).error.code];
+  };
+  const [first] = await accounts();
+  expect(first).toEqual({ key: expect.stringMatching(/^codex@[0-9a-f]{12}$/), account: "first@example.test" });
+  const account = first!.key;
 
+  signIn("second@example.test", "ws-2");
+  expect(await remove({ account, shown: "first@example.test" })).toEqual([409, "account_changed"]);
+  expect(list.removed()).toEqual([]);
+  // and the list says at once who is there
+  expect(await accounts()).toEqual([{ key: account, account: "second@example.test" }]);
+
+  // the same email in another workspace is another account
+  signIn("second@example.test", "ws-3");
+  expect(await remove({ account, shown: "second@example.test" })).toEqual([409, "account_changed"]);
+  expect(await remove({ account, shown: 3 })).toEqual([400, "invalid_account"]);
+  expect(list.removed()).toEqual([]);
+
+  // a token that was renewed is the same account's
+  signIn("second@example.test", "ws-3", 1);
+  expect(await remove({ account, shown: "second@example.test" })).toBe(204);
+  expect(list.removed()).toEqual([account]);
+
+  // a page from before names none
+  list.restore(account);
+  expect(await remove({ account })).toBe(204);
+  expect(list.removed()).toEqual([account]);
+});

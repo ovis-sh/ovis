@@ -174,6 +174,30 @@ export class UsageService {
     this.legacyExempt = legacyExempt ?? (() => new Set());
   }
 
+  /**
+   * Whether the place an account is listed by (accountKey) still holds the sign-in it was read from, as its files say: no
+   * provider is asked. One that holds another, or none, by now is forgotten, so that the next report says how it is. True
+   * for an account listed by its own id, which names the same one wherever it is signed in.
+   */
+  async stands(key: string): Promise<boolean> {
+    // a report that began before may still write down what it found then
+    while (this.pending) await this.pending.catch(() => undefined);
+    const [source, entry] = [...this.entries].find(([, held]) => held.usage?.key === key && key.startsWith(`${held.usage.id}@`)) ?? [];
+    const provider = this.providers.find(({ id }) => id === entry?.usage?.id);
+    if (source === undefined || !entry || !provider) return true;
+    // its CLI alone knows whose sign-in it holds (usage-antigravity.ts): the next report asks it again
+    if (provider.forget) { this.invalidate(provider.id); return true; }
+    let found: Found[];
+    try { found = await provider.signIns(this.ctx); } catch { return true; }
+    const now = found.find((signIn) => `${provider.id}|${signIn.source}` === source);
+    if (now && ("locked" in now || holderOf(now) === entry.holder)) return true;
+    // a token that was only renewed
+    if (now?.account && legacyKeyOf(provider.id, now) === entry.legacyKey) return true;
+    this.searches.delete(provider.id);
+    this.entries.delete(source);
+    return false;
+  }
+
   /** Maps discovered place-keyed local-only keys (`grok@<hash>`, `codex@<hash>`, `opencode@<hash>`) to their legacy pre-upgrade keys. */
   legacyAliases(): ReadonlyMap<string, string> { return this.aliases; }
 
