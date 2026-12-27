@@ -61,8 +61,8 @@ const nothing = async (page: Page, at: string): Promise<void> => {
   deepEqual([path(page), await list(page).isVisible()], [at, false]);
 };
 
-/** The app of an iPhone's home screen, turned there and back `stands` after its keyboard has opened. */
-const turnedWithKeyboard = (stands: number) => async ({ page, pc, open }: Way): Promise<void> => {
+/** The app of an iPhone's home screen. `stands`: so long its keyboard was open before it is turned there and back; null: it is turned as that opens, and closed right after. */
+const turnedWithKeyboard = (stands: number | null) => async ({ page, pc, open }: Way): Promise<void> => {
   pc.gone("question:q1");
   await page.addInitScript(() => { Object.defineProperty(navigator, "standalone", { get: () => true }); });
   await open();
@@ -76,29 +76,39 @@ const turnedWithKeyboard = (stands: number) => async ({ page, pc, open }: Way): 
     visualViewport!.dispatchEvent(new Event("resize"));
   }, [width, all, seen]);
   const high = (): Promise<number> => root.evaluate((root) => root.clientHeight), leaves = (): Promise<void> => field.evaluate((field) => { (field as unknown as { blur(): void }).blur(); });
+  /** Each time it is opened again it tells of one of these. */
+  const opensAgain = async (): Promise<void> => {
+    for (const [all, seen] of [[744, 744], [874, -62]] as const) {
+      await leaves();
+      await tells(402, 812);
+      equal(await high(), 812);
+      await field.focus();
+      await tells(402, all, seen);
+      equal(await high(), 416);
+      ok(await field.evaluate((field) => field.getBoundingClientRect().bottom <= 416));
+    }
+  };
   await tells(402, 812);
   await field.focus();
   // keys of one's own: only the bar over those of the phone is there
   await tells(402, 744);
   equal(await high(), 744);
-  await tells(402, 416);
-  await Bun.sleep(stands);
+  if (stands !== null) {
+    await tells(402, 416);
+    await Bun.sleep(stands);
+  }
   // turned there and back
   await tells(874, 6);
   await tells(874, 334);
   await tells(402, 520);
   await tells(402, 874, -62);
-  equal(await high(), 416);
+  if (stands !== null) equal(await high(), 416);
   await tells(402, 416);
-  for (const [all, seen] of [[744, 744], [874, -62]] as const) {
-    await leaves();
-    await tells(402, 812);
-    equal(await high(), 812);
-    await field.focus();
-    await tells(402, all, seen);
-    equal(await high(), 416);
-    ok(await field.evaluate((field) => field.getBoundingClientRect().bottom <= 416));
-  }
+  await opensAgain();
+  // an update loads the page anew, and iOS goes on as before
+  await page.reload();
+  await see(field);
+  await opensAgain();
   await leaves();
   await tells(402, 812);
   equal(await high(), 812);
@@ -593,6 +603,8 @@ export const THUMB_WAYS: Ways = {
   "the message box stays over the keyboard of an iPhone that was turned with it, whatever height that tells of from then on": { walk: turnedWithKeyboard(1_100) },
 
   "the message box of an iPhone turned right after its keyboard opened stays over that, too": { walk: turnedWithKeyboard(0) },
+
+  "the message box of an iPhone turned as its keyboard opens stays over that, too": { walk: turnedWithKeyboard(null) },
 
   "a finger that reads back in a chat, or taps on it, puts the phone's keyboard away, and what was written stays": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
