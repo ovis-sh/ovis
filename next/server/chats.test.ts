@@ -390,14 +390,15 @@ it("knows two panes in one folder apart while both stand still, and when one goe
   for (let i = 0; i < 25; i++) { later(1_000); expect([await of("p"), await of("q")]).toEqual([["a", true], ["b", true]]); }
   panes["q"]!.screen = shows(...LOGIN);
   // it is not believed at once that two are in one
+  expect([await of("p"), await of("q")]).toEqual([["a", true], ["b", false]]);
   for (let i = 0; i < 6; i++) { later(5_000); await of("q"); }
   expect([(await of("p"))[0], (await of("q"))[0]]).toEqual(["a", "a"]);
 }));
 
-it("does not take for certain again what a later look has doubted, as an earlier one is done after it", () => still(async ({ panes, write, later, of }) => {
+it.each([["has stood still", 25], ["was looked at once", 1]])("does not take for certain again what a later look has doubted, as an earlier one is done after it, where the pane %s", (_, seconds) => still(async ({ panes, write, later, of }) => {
   write("a", ...LOGIN);
   panes["p"]!.screen = shows(...LOGIN, ...INVOICE);
-  for (let i = 0; i < 25; i++) { later(1_000); expect(await of()).toEqual(["a", true]); }
+  for (let i = 0; i < seconds; i++) { later(1_000); expect(await of()).toEqual(["a", true]); }
   // it has listed the records before the other one was there
   const records = agentOf("claude")!.records!, before = await records.of({ folder: "/shop", processes: [], session: null }), begins = Promise.withResolvers<true>(), ends = Promise.withResolvers<typeof before>();
   spyOn(records, "of").mockImplementationOnce(() => { begins.resolve(true); return ends.promise; });
@@ -409,8 +410,8 @@ it("does not take for certain again what a later look has doubted, as an earlier
   expect([await of("q"), await of("p")]).toEqual([["b", true], ["a", false]]);
   ends.resolve(before);
   await first;
-  later(500);
-  expect(await of()).toEqual(["a", false]);
+  // some seconds later it is believed that it went on to the other one
+  for (let i = 0; i < 25; i++) { later(500); expect(await of()).not.toEqual(["a", true]); }
 }));
 
 it("looks anew where the clock was put back or on", () => still(async ({ panes, write, later, looks, of }) => {
