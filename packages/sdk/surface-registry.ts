@@ -848,7 +848,7 @@ const SURFACE_SPECS = [
     name: "browser.control",
     category: "browser",
     access: "write",
-    description: "Start driving a browser panel's page as the agent in paneId (a pane of this PC), from this PC, in the agent browser's own profile (sign-ins kept) or, with fresh, an empty one gone with the control. Returns the control, its key, cdp: the page's DevTools Protocol address on this PC's loopback, for Playwright's connectOverCDP with the key in the header cdp.header, and handOver: what stays the person's to do on this PC.",
+    description: "Start driving a browser panel's page as the agent in paneId (a pane of this PC), from this PC, in the agent browser's own profile (sign-ins kept) or, with fresh, an empty one gone with the page. It opens a new page at the panel's address, or goes on in the one that the person left to you or that you left with browser.end in this conversation. Returns the control, its key, cdp: the page's DevTools Protocol address on this PC's loopback, for Playwright's connectOverCDP with the key in the header cdp.header, and handOver: what stays the person's to do on this PC.",
     schema: z.strictObject({
       panelId: PANEL_ID,
       paneId: NON_EMPTY,
@@ -971,7 +971,7 @@ const SURFACE_SPECS = [
     name: "browser.end",
     category: "browser",
     access: "write",
-    description: "Give up control of the page. The page and panel stay open for the person, and the next browser.control goes on in it as it was left; use browser.close to close the page.",
+    description: "Give up control of the page, which stays open in its panel for the person. Your next browser.control of it in this conversation goes on there as you left it; with fresh, then or now, for any other agent, and where Ovis cannot tell the conversation, it opens a new page. browser.close closes the page and its panel.",
     schema: BROWSER_DRIVER_SCHEMA,
   },
 ] as const satisfies readonly SurfaceEntrySpec[];

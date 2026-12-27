@@ -139,9 +139,12 @@ it("does in a page a person took what they do there, and in one its agent has no
   await why(pages, click);
   expect(calls).toHaveLength(1);
   expect(pages.of("w1:p1")).toMatchObject({ id, held: false, page: { taken: false, driven: true } });
-  // ending agent control keeps the page open beside the pane until the person (or browser.close) closes it
+  // its agent is done with it, and nobody knows whether the one there now is the same; one that they leave to it is told as before
   controls.endByAgent(id, key);
-  expect(pages.of("w1:p1")).toMatchObject({ id, held: false, page: { taken: false, driven: false } });
+  expect(pages.of("w1:p1")).toMatchObject({ id, held: false, page: { taken: false, driven: false, other: true } });
+  await why(pages, { type: "take" });
+  await why(pages, { type: "give" });
+  expect(pages.of("w1:p1")!.page).toMatchObject({ taken: false, driven: false, other: undefined });
   await why(pages, { type: "close" });
   expect([pages.of("w1:p1"), panels.list()]).toEqual([null, []]);
 }));
