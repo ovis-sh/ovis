@@ -697,10 +697,17 @@ export const BROWSER_WAYS: Ways = {
     browser.stands = true;
     asks("3");
     await see(card.getByText("Choose a file", { exact: true }));
+    await chooses(["film.mov", 33 * 1024 * 1024]);
+    await see(card.getByText("Too large: film.mov (33 MB). A file may have 32 MB."));
     await search.fill("cover");
     await card.getByRole("option", { name: /cover\.pdf/ }).click();
     await did("files 3 /home/me/shop/docs/cover.pdf");
+    // a dialog that has come meanwhile hides the card, and not what became of the file
+    browser.put({ dialog: { id: "1", kind: "alert", from: "jobs.example.com", says: "Only PDF" } });
+    await see(page.getByRole("alertdialog"));
     browser.say({ type: "failed", why: "file" });
+    await see(page.getByRole("status").getByText("The page did not get that file."));
+    browser.put({ dialog: undefined });
     await see(card.getByText("The page did not get that file."));
     await search.fill("nothing");
     await see(card.getByText("No matching files."));
