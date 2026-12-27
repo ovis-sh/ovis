@@ -3176,7 +3176,7 @@ export const WAYS: Ways = {
     await other.goto(page.url());
     await has("한 [Image #1] 글", 1, other);
     // copied there it is put in here with its picture, though this window has never seen that
-    await other.goto(new URL("/next/pane/export", page.url()).href);
+    await other.goto(new URL("/pane/export", page.url()).href);
     await box(page).press("ControlOrMeta+a");
     await box(page).press("ControlOrMeta+c");
     await box(other).press("ControlOrMeta+v");
@@ -3216,7 +3216,7 @@ export const WAYS: Ways = {
     await box(page).press("End");
     await page.keyboard.type("not [Image #2] ");
     await written(page);
-    await open("/next/pane/export");
+    await open("/pane/export");
     await has("");
     for (const [name, text] of [["a.png", "[Image #1] "], ["c.png", "[Image #1] [Image #2] "]] as const) { await picks(name); await until(async () => await box(page).inputValue() === text); }
     // only the first of the two is dragged
@@ -3243,7 +3243,7 @@ export const WAYS: Ways = {
     await see(page.getByText("The first conversation"));
     const other = await page.context().newPage(), rows = page.locator("form li"), elsewhere = page.getByText("Not sent: the terminal went on to another conversation.");
     const has = (text: string, files: number): Promise<void> => until(async () => await box(page).inputValue() === text && await rows.count() === files).catch(async () => { throw new Error(JSON.stringify([text, files, await box(page).inputValue(), await rows.allTextContents()])); });
-    await other.goto(new URL("/next/pane/export", page.url()).href);
+    await other.goto(new URL("/pane/export", page.url()).href);
     await box(other).fill("Only this ");
     await other.locator("input[type=file]").setInputFiles({ name: "picture.png", mimeType: "image/png", buffer: Buffer.from("12345") });
     await until(async () => await box(other).inputValue() === "Only this [Image #1] ");
@@ -3283,7 +3283,7 @@ export const WAYS: Ways = {
   "a label in a message that was sent stands where it was written, and opens its picture": { async walk({ page, pc, open }) {
     const sent = (name: string): string => `/home/me/shop/.ovis/${name}`;
     for (const name of ["2a1b2c3d-door.svg", "3a1b2c3d-one.svg"]) pc.files.set(sent(name), '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="300"/>');
-    await open("/next/pane/count");
+    await open("/pane/count");
     pc.another("count", talk({ type: "user", text: `Is [Image #2](left) like **[Image #1]** and [Image #7]?\nImage 2: ${sent("2a1b2c3d-door.svg")}\nImage 1: ${sent("3a1b2c3d-one.svg")}` }, { type: "text", text: "It is. See [this one][Image #1].\n\n[Image #1]: https://example.com/one" }));
     // of an answer such a word is what it is in any text
     await see(page.getByRole("log").getByRole("link", { name: "this one" }));
