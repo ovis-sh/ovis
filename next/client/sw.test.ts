@@ -220,7 +220,6 @@ it("drops old woff2 fonts when a new page is kept, keeps those named by the new 
   expect(asked.some(({ path }) => path.endsWith(".woff2"))).toBe(false);
   // old woff2 files are gone; current woff2 files (from html css, font css, and cached maths chunk) stay
   expect([...files.keys()].sort()).toEqual([
-    "/~screens",
     "/next/assets/b.css",
     "/next/assets/b.js",
     "/next/assets/font-2.css",
@@ -228,5 +227,6 @@ it("drops old woff2 fonts when a new page is kept, keeps those named by the new 
     "/next/assets/maths-2.js",
     "/next/assets/mono-2.woff2",
     "/next/assets/sans-2.woff2",
+    "/~screens",
   ]);
 });

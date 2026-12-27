@@ -1,4 +1,4 @@
-import { deepEqual, equal, match, ok } from "node:assert/strict";
+import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Change, Pane, Pc, Workspace } from "../protocol/v1.ts";
 import { projectNextSettings } from "../protocol/preferences.ts";

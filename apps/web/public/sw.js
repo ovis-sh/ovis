@@ -273,6 +273,8 @@ async function earlierPage(event) {
 
 /** What the new Ovis (next/) asks of this PC or another. */
 const NEW_OVIS = /^\/(?:next|(?:pc\/[^/]+\/)?v1)(?:\/|$)/;
+/** Whether a build put the new screens' part of this worker behind it (scripts/service-worker-build.ts). */
+const HAS_SCREENS = false;
 /** The screens of the new Ovis on the page of a PC, which its part of this worker opens (next/client/sw.js). */
 const SCREEN = /^\/(?:next(?:\/.*)?|index\.html|(?:pc\/[^/]+\/)*(?:(?:pane|settings|new)(?:\/.*)?)?)$/;
 
@@ -299,7 +301,7 @@ self.addEventListener("fetch", (event) => {
 
   // a sign-in's return carries its code in the address: never answered or kept by this worker
   if (request.mode === "navigate" && url.pathname === "/callback") return;
-  if (!RELAY_RESOURCES && request.mode === "navigate" && SCREEN.test(url.pathname) && !url.searchParams.has("today")) return;
+  if (HAS_SCREENS && request.mode === "navigate" && SCREEN.test(url.pathname) && !url.searchParams.has("today")) return;
   if (request.mode === "navigate") {
     event.respondWith(earlierPage(event));
     return;

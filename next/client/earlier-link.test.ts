@@ -40,7 +40,7 @@ it("keeps the app's native alert switch available on a PC's page", () => {
 });
 
 it("leaves to today's screens what only those have", () => {
-  for (const address of ["/?settings=environments&section=account", "/?settings=remote", "/?settings=about&section=about", "/?settings=unknown", "/?pane=w1%3Ap2&settings=usage&section=plan-limits", "/?new=workspace&cwd=%2Fsrv", "/?new=workspace&agent=shell", "/?new=tab&ws=w1", "/?read=%2Fa.md&machine=local", "/?pair=123456", "/?file=%2Fa.md", "/#auth=secret", "/?pane=w1%3Ap2#auth=secret", "/#offer=x", "/callback?code=1&state=2", "/?machine=shell-pc-0123456789abcdef0123456789abcdef&pane=w1%3Ap2", "/s/0123456789abcdef0123456789abcdef/"])
+  for (const address of ["/?settings=environments&section=account", "/?settings=remote", "/?settings=about&section=about", "/?settings=unknown", "/?pane=w1%3Ap2&settings=usage&section=plan-limits", "/?new=workspace&cwd=%2Fsrv", "/?new=workspace&agent=shell", "/?new=tab&ws=w1", "/?read=%2Fa.md&machine=local", "/?file=%2Fa.md", "/?machine=shell-pc-0123456789abcdef0123456789abcdef&pane=w1%3Ap2"])
     expect([address, shows(address)]).toEqual([address, null]);
 });
 

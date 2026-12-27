@@ -204,7 +204,7 @@ describe("a service worker under a new cache name", () => {
 
   it("leaves the new Ovis on the same address alone, so its page never becomes this app's shell", () => {
     const worker = serviceWorker(old());
-    expect(["/", "/pane/p", "/pc/b/settings", "/next", "/next/pane/p", "/v1/events"].map((path) => worker.fire(path).answer)).toEqual(Array(6).fill(undefined));
+    expect(["/next", "/next/pane/p", "/v1/events"].map((path) => worker.fire(path).answer)).toEqual([undefined, undefined, undefined]);
     expect(worker.fire("/nextcloud").answer).toBeDefined();
   });
 
