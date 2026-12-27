@@ -27,7 +27,7 @@ export function relayText(s: RelayStatus): string {
   return s.phase === "off" ? dw.devices.relayOff : s.phase === "connecting" ? dw.devices.relayConnecting : s.phase === "online" ? dw.devices.relayOnline(s.sessions) : dw.devices.relayError(s.error ?? t.notDone);
 }
 
-const isLoopback = (host: string): boolean => /^(?:localhost|127\.0\.0\.1|\[::1\]|::1)$/.test(host);
+const isLoopback = (host: string): boolean => /^(?:(?:.+\.)?localhost|127(?:\.\d+){3}|\[::1\]|::1)$/.test(host);
 /** The address by which a phone finds this PC: that of this page, where it is one, or what Tailscale has for it. One without https is for the same network alone, and comes last. null: there is none; undefined: the PC has not told yet. */
 export function phoneAddress(access: Access | null | undefined, page: Pick<Location, "protocol" | "hostname" | "origin"> = location, served = SERVED): string | null | undefined {
   const own = served && !isLoopback(page.hostname) ? page.origin : null;

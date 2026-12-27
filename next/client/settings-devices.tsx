@@ -140,8 +140,10 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
   // what was open to change something goes, and a code in it with it. To sign out is for whoever watches as well
   useEffect(() => { if (watchOnly) { setConnectOpen(null); setRenamingDev(null); setRenamingPc(null); setPcError(null); setRelayError(null); setConfirm((c) => c?.kind === "signOut" ? c : null); } }, [watchOnly]);
   const connect = useCallback((what: "any" | "phone") => { setPairedNote(null); setConnectOpen(what); }, []);
+  /** Somebody came for a phone, and this PC does not answer yet. */
+  const comes = useRef(false);
   // the settings may be here still, on their way out, as somebody comes back for it
-  useEffect(() => { if (phoneAsked() && ownLive && !watchOnly) connect("phone"); });
+  useEffect(() => { if (phoneAsked()) comes.current = true; if (comes.current && ownLive && !watchOnly) { comes.current = false; connect("phone"); } });
   /** The PC answers before its relay is there, and one that is lost comes back by itself. */
   const asksRelay = !ownLive || !relay || relay.blocked !== null ? 0 : relay.phase === "connecting" ? 1500 : relay.phase === "error" ? 5000 : 0;
   useEffect(() => {
@@ -452,6 +454,8 @@ function ConnectDialog({ own, phone, relay, relayDirect, openGate, closesGate, o
   const wanted = useRef<"any" | "link" | null>(phone ? "any" : null);
   const [watched, setWatched] = useState(false), [access, setAccess] = useAccess(own.address, watched);
   const address = phoneAddress(access), told = address !== undefined && relay !== undefined, leads = address === null;
+  /** Only `tailscale serve` leads in, and it does not yet: a code could be typed nowhere. */
+  const shut = leads && relay?.blocked === "serve_only";
   /** Nothing else is left but Tailscale, or somebody asked for it. */
   const step = told && leads && relayDirect && (other || !relay || relay.blocked !== null), steps = tab === "code" ? step : isStep(access);
   useEffect(() => setWatched(steps), [steps]);
@@ -636,7 +640,7 @@ function ConnectDialog({ own, phone, relay, relayDirect, openGate, closesGate, o
       <div className="scrolls flex flex-1 flex-col gap-4 px-5 py-4">
         {tab === "code" ? <>
           {news && !code && !offer && <p role="status" className="text-xs text-done">{news}</p>}
-          {!told ? <p role="status" className="text-xs text-dim">{dw.devices.loading}</p> : leads ? <>{relayWay}{relayWay && <hr className="border-hair" />}{codeWay}</> : <>{codeWay}{relayWay && <hr className="border-hair" />}{relayWay}</>}
+          {!told ? <p role="status" className="text-xs text-dim">{dw.devices.loading}</p> : leads ? <>{relayWay}{!shut && <>{relayWay && <hr className="border-hair" />}{codeWay}</>}</> : <>{codeWay}{relayWay && <hr className="border-hair" />}{relayWay}</>}
           {selfPaired && <p role="status" className="text-xs text-done">{dw.devices.selfFirst}</p>}
         </> : <>
           {isStep(access) && <div className="flex flex-col items-start gap-2 border-b border-hair pb-4"><TailscaleStep at={own.address} access={access!} onAccess={setAccess} /></div>}

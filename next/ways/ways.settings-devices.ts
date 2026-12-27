@@ -681,18 +681,28 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
       await page.getByRole("link", { name: "Connect your phone" }).click();
       await see(sheet);
     };
-    // only `tailscale serve` leads in: that is the way that stands there, with no press before it
+    const code = sheet.getByRole("button", { name: "Get a pairing code" });
+    // only `tailscale serve` leads in: that is the way that stands there, with no press before it, and no code, which could be typed nowhere
     pc.dev.relayStatus = { phase: "off", blocked: "serve_only", error: null, sessions: 0 };
     await start();
     await see(sheet.getByText("OVIS_TAILSCALE_SERVE_ONLY says tailscale serve is the only way in."));
     await see(sheet.getByRole("link", { name: "Get Tailscale" }));
     equal(await sheet.getByRole("button", { name: "Turn on" }).count(), 0);
-    equal(await sheet.getByRole("img").count() + pc.dev.pairCounter, 0);
-    // the relay lets the PC in by an account alone
+    equal(await code.count() + await sheet.getByRole("img").count() + pc.dev.pairCounter, 0);
+    // once it does there is a place for one
+    pc.tailscale = "running";
+    pc.serveCommand = "tailscale serve --bg --https=443 http://127.0.0.1:7317";
+    await sheet.getByRole("button", { name: "Open with Tailscale" }).click();
+    await see(sheet.getByRole("img", { name: "QR code that pairs a device with this PC" }));
+    pc.tailscale = "missing";
+    pc.servingUrl = pc.serveCommand = null;
+    pc.dev.pairCounter = 0;
+    // the relay lets the PC in by an account alone; a proxy or another PC may still lead here
     pc.dev.relayStatus = { phase: "error", blocked: null, error: "refused", sessions: 0, pass: { state: "no_account", relay: "missing", enforce_at: null, refused: true } };
     await start();
     await see(sheet.getByText("The Ovis relay needs an Ovis account."));
     await see(sheet.getByRole("link", { name: "Sign in to Ovis" }));
+    await see(code);
     equal(await sheet.getByRole("img").count() + pc.dev.pairCounter, 0);
     // it does not start
     pc.dev.relayStatus = { phase: "off", blocked: null, error: null, sessions: 0 };
@@ -710,6 +720,24 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await open("/next/settings/devices");
     await see(page.getByText("Open Ovis on the PC itself to add a connection."));
     equal(await page.getByRole("button", { name: "Add a connection" }).count(), 0);
+  } },
+
+  "a press for a phone while this PC is away for a moment opens the window as it is back": { ...DESKTOP, async walk({ page, pc, open }) {
+    bare(pc);
+    // the settings were open before: a PC that is away gives no part of them either
+    await open("/next/settings/devices");
+    const link = page.getByRole("link", { name: "Connect your phone" }), sheet = page.getByRole("dialog", { name: "Add a connection" }), add = page.getByRole("button", { name: "Add a connection" });
+    await see(add);
+    await page.getByRole("button", { name: "Close settings" }).click();
+    await gone(add);
+    pc.off = true;
+    pc.cut();
+    await link.click();
+    await see(add);
+    await until(() => add.isDisabled());
+    equal(await sheet.count(), 0);
+    pc.off = false;
+    await see(sheet.getByText("Reach this PC from anywhere."));
   } },
 
   "a browser that is let in only while no device is paired stays in as the relay is turned on for a phone": { ...DESKTOP, async walk({ page, pc, open }) {

@@ -26,7 +26,7 @@ it("knows the address by which a phone finds this PC", () => {
   // this page's own, where a phone can open it, with nobody asked
   expect(phoneAddress(undefined, at("https://ovis.example.com/next/"), true)).toBe("https://ovis.example.com");
   // on the PC itself what Tailscale has, and until that is told nobody knows
-  for (const own of ["http://127.0.0.1:7317/next/", "http://localhost:7317/", "http://[::1]:7317/"]) {
+  for (const own of ["http://127.0.0.1:7317/next/", "http://localhost:7317/", "http://[::1]:7317/", "http://127.0.0.2:7317/", "http://ovis.localhost:7317/"]) {
     expect(phoneAddress(undefined, at(own), true)).toBeUndefined();
     expect(phoneAddress(SERVING, at(own), true)).toBe("https://pc.tail1234.ts.net");
     expect(phoneAddress(tailscale({ state: "missing" }), at(own), true)).toBeNull();
