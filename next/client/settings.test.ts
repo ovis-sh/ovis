@@ -607,6 +607,9 @@ it("goes back to the replies that another device has made meanwhile when the PC 
   store.set("ovis:settings", JSON.stringify({ quickReplies: ["alpha"] }));
   settingsMod.refresh(false);
   takenMod.take({ quickReplies: ["alpha"] });
+  // the settings were open, and have what the PC answered
+  syncMod.loadPreferences({ address: "", watch: false });
+  await Bun.sleep(10);
   settingsMod.set("quickReplies", ["mine"], { address: "", watch: false });
   await Bun.sleep(650);
   pc.settings = { quickReplies: ["alpha", "theirs"] };
@@ -614,7 +617,7 @@ it("goes back to the replies that another device has made meanwhile when the PC 
   expect(settingsMod.all["quickReplies"]).toEqual(["mine"]);
   refuse();
   await Bun.sleep(50);
-  expect([settingsMod.all["quickReplies"], chatMod.chatSettings.quickReplies]).toEqual([["alpha", "theirs"], ["alpha", "theirs"]]);
+  expect([settingsMod.all["quickReplies"], chatMod.chatSettings.quickReplies, syncMod.sharedValue("quickReplies"), kept("ovis:settings")["quickReplies"]]).toEqual(Array(4).fill(["alpha", "theirs"]));
 });
 
 it("keeps the reply another device added while the settings of the PC were still on their way here", async () => {
