@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { uptime } from "node:os";
 import { darwinStartTime } from "./darwin-process.ts";
 import { statOf } from "./linux-process.ts";
 
@@ -31,11 +30,17 @@ const startTicks = (pid: number): number => Number(statOf(pid)?.[19]);
 
 /** `btime` in ms, as it was read last. */
 let boot = NaN;
-/** It is the wall clock less the uptime, in whole seconds, and the uptime may come in such as well. */
-const BOOT_OFF_MS = 2_000;
-/** Linux: when this host started, by /proc/stat, which has a line for each core and interrupt: 17 kB on 128 cores, for one number. Read again once the clock and the uptime say another time, as after the clock was set. */
+/** `btime` leaves out the part of a second, and the uptime that of its last tick. */
+const BOOT_EARLY_MS = 1_020;
+/**
+ * Linux: when this host started, by /proc/stat, which has a line for each core and interrupt: 17 kB on 128 cores, for one
+ * number. It is kept while the clock and the uptime say the same, never one that is too late: after the clock was set a
+ * process would seem to have started later than what it noted right then.
+ */
 function bootTime(): number {
-  if (!(Math.abs(Date.now() - uptime() * 1000 - boot) <= BOOT_OFF_MS)) boot = Number(readFileSync("/proc/stat", "utf8").match(/^btime (\d+)$/m)?.[1]) * 1000;
+  // not of node:os, which rounds it up to a second; and the clock after it, so that a pause between them is no reason to keep a late one
+  const uptime = Number(readFileSync("/proc/uptime", "utf8").split(" ")[0]) * 1000, early = Date.now() - uptime - boot;
+  if (!(early >= 0 && early <= BOOT_EARLY_MS)) boot = Number(readFileSync("/proc/stat", "utf8").match(/^btime (\d+)$/m)?.[1]) * 1000;
   return boot;
 }
 

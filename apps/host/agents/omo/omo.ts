@@ -1,4 +1,4 @@
-import { constants, existsSync, fstatSync, closeSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync } from "node:fs";
+import { constants, existsSync, fstatSync, closeSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
 import { processEnviron } from "../../platform/process-env.ts";
 import { directoryEntries } from "../../platform/directory-entries.ts";
 import { uptime } from "node:os";
@@ -740,15 +740,18 @@ export function omoHeldRecord(folder: string, processes: readonly { pid: number;
   return files.length === 0 && !named ? { begun: own } : undefined;
 }
 
-/** The session and the folder that the header of each file names: a file keeps them once it is written, and a folder may have thousands, also of another project whose path makes the same name. */
-const headerIds = new Map<string, { id: string; cwd: unknown }>();
+/** Which file stands there, and when it was changed last. */
+const fileAt = (path: string): string | undefined => { try { const { dev, ino, mtimeMs } = statSync(path); return `${dev}:${ino}:${mtimeMs}`; } catch { return undefined; } };
+/** The session and the folder that the header of each file names: a file keeps them once it is written, and a folder may have thousands, also of another project whose path makes the same name. Such a one is known by the file as well: another may come in its place. */
+const headerIds = new Map<string, { id: string; cwd: unknown; file?: string | undefined }>();
 function headerId(path: string, roots: readonly string[], cwd: string): string | undefined {
   let known = headerIds.get(path);
-  if (known === undefined) {
+  if (known === undefined || (known.cwd !== cwd && known.file !== fileAt(path))) {
+    const file = fileAt(path);
     const found = headerIn(path, roots);
     if (!found) return undefined;
     if (headerIds.size > 100_000) headerIds.clear();
-    headerIds.set(path, known = { id: found.file.id, cwd: found.cwd });
+    headerIds.set(path, known = { id: found.file.id, cwd: found.cwd, ...found.cwd !== cwd && { file } });
   }
   return known.cwd === cwd ? known.id : undefined;
 }

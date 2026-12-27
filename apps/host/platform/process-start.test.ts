@@ -1,6 +1,5 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { readFileSync } from "node:fs";
-import { uptime } from "node:os";
 import { ODD_NAME, procFiles, statLine } from "./linux-process.fake.ts";
 import { foregroundStamp, processStartedAt, processStartedAtAsync, processStartIdentity, processStartLowerBound, processStartUpperBound, processStartUpperBoundAsync } from "./process-start.ts";
 
@@ -119,16 +118,19 @@ describe.skipIf(process.platform !== "linux")("a Linux start from the stat line"
   const readings = () => [processStartedAt, processStartIdentity, processStartUpperBound, processStartLowerBound].map((read) => read(PID));
 
   it("asks when the host started once, and again only where the clock and the uptime say another time", () => {
-    const files = (boot: string | { code: string }) => procFiles({ "/proc/stat": boot, [STAT]: statLine() }), up = uptime() * 1000;
-    using now = spyOn(Date, "now").mockReturnValue(1_790_000_000_000 + up);
+    // the host started at 1 790 000 000.9 by the clock, and is up for 100 s
+    const files = (boot: string | { code: string }) => procFiles({ "/proc/stat": boot, "/proc/uptime": "100.00 50.00\n", [STAT]: statLine() });
+    using now = spyOn(Date, "now").mockReturnValue(1_790_000_100_900);
     { using _files = files("btime 1790000000\n"); expect(processStartedAt(PID)).toBe(1_790_000_042_420); }
     // it is not asked for, or this could not tell
     { using _files = files({ code: "EIO" }); expect(processStartedAt(PID)).toBe(1_790_000_042_420); }
-    now.mockReturnValue(1_790_003_600_000 + up);
-    { using _files = files("btime 1790003600\n"); expect(processStartedAt(PID)).toBe(1_790_003_642_420); }
-    // what cannot be right is not kept
-    { using _files = files("btime 5\n"); now.mockReturnValue(1_790_000_000_000 + up); expect(processStartedAt(PID)).toBe(47_420); }
-    { using _files = files("btime 1790000000\n"); expect(processStartedAt(PID)).toBe(1_790_000_042_420); }
+    // the clock is set, on or back, by however little: no start is told later than it was
+    for (const [set, boot] of [[3_600_000, 1_790_003_600], [-2_900, 1_789_999_998], [-1_000, 1_789_999_999], [1_000, 1_790_000_001]] as const) {
+      now.mockReturnValue(1_790_000_100_900);
+      { using _files = files("btime 1790000000\n"); expect(processStartedAt(PID)).toBe(1_790_000_042_420); }
+      now.mockReturnValue(1_790_000_100_900 + set);
+      { using _files = files(`btime ${boot}\n`); expect([set, processStartedAt(PID)]).toEqual([set, boot * 1000 + 42_420]); }
+    }
   });
 
   it("is read after the last ') ' of a name that holds one", () => {

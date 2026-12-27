@@ -624,6 +624,13 @@ it("opens a record of another project in its folder once, and one that is still 
     rmSync(join(dir, "session-holders", "mine"), { recursive: true });
     holdSession(dir, "mine-too", process.pid, cwd);
     expect(held()).toMatchObject({ path: late });
+    // one of this project comes in the place of the other one's, under its name
+    rmSync(join(dir, "session-holders", "mine-too"), { recursive: true });
+    holdSession(dir, "moved-here", process.pid, cwd);
+    expect(held()).toMatchObject({ begun: expect.any(String) });
+    writeFileSync(`${foreign}.new`, `${JSON.stringify({ type: "session", id: "moved-here", cwd })}\n`);
+    renameSync(`${foreign}.new`, foreign);
+    expect(held()).toMatchObject({ path: foreign });
   } finally { opens.mockRestore(); }
 }));
 
