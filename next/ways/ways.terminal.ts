@@ -1853,6 +1853,64 @@ export const TERMINAL_WAYS: Ways = {
     equal(terminal.typed.replace(REPORTS, ""), "a");
   } },
 
+  "whoever ends the pane they type in goes on in the one that takes its place, and where it ended by itself nothing they type gets into another": { size: { width: 1400, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const both = (): void => {
+      pc.put({ ...pc.entities.get("pane:retry") as Pane, id: "beside", title: "Beside it", agent: null }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "beside", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"] },
+        { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "beside" } }, alone: null });
+    };
+    const ends = (): void => {
+      pc.gone("pane:beside");
+      pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"] }, { kind: "tab", id: "pay-tab", name: "Both", shape: { pane: "pay" }, alone: null });
+    };
+    both();
+    const kept = pc.terminal("pay"), other = page.getByRole("region", { name: "Beside it", exact: true });
+    kept.print("$ kept");
+    pc.terminal("beside").print("$ beside");
+    await open(TERMINAL);
+    await see(other.locator(".ghostty-row", { hasText: "beside" }));
+    await other.locator(".pane-canvas").click();
+    await until(() => page.url().includes("/pane/beside"));
+    await page.keyboard.type("exit");
+    await page.keyboard.press("Enter");
+    await until(() => pc.terminal("beside").typed === "exit\r");
+    const entries = await page.evaluate(() => history.length);
+    ends();
+    await gone(other);
+    await until(() => page.url().includes("/pane/pay"));
+    await until(async () => { await page.keyboard.press("b"); return kept.typed.includes("b"); });
+    equal(kept.typed.replaceAll("b", ""), "");
+    const typed = kept.typed;
+    // Back does not lead to what is gone
+    equal(await page.evaluate(() => history.length), entries);
+    // it ended without them: what they go on typing was meant for that one
+    both();
+    pc.terminal("beside").typed = "";
+    await see(other);
+    await other.locator(".pane-canvas").click();
+    await until(() => page.url().includes("/pane/beside"));
+    await page.keyboard.type("rm ");
+    await until(() => pc.terminal("beside").typed === "rm ");
+    ends();
+    await until(() => page.url().includes("/pane/pay"));
+    await page.keyboard.type("old");
+    await Bun.sleep(500);
+    equal(kept.typed, typed);
+    // who writes somewhere else meanwhile is not taken out of it
+    both();
+    await see(other);
+    await other.locator(".pane-canvas").click();
+    await until(() => page.url().includes("/pane/beside"));
+    const search = page.getByRole("searchbox").first();
+    await search.click();
+    await search.pressSequentially("ref");
+    ends();
+    await until(() => page.url().includes("/pane/pay"));
+    await search.pressSequentially("und");
+    equal(await search.inputValue(), "refund");
+    equal(kept.typed, typed);
+  } },
+
   "a tab shows its panes as they stand, and a click goes to one": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab");
     const shape = (share: number) => ({ split: "right" as const, share, first: { pane: "pay" }, second: { pane: "export" } });
