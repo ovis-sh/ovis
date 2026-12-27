@@ -150,7 +150,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
 
   "a window whose door is still on its way as another one lets the browser in waits for a press too": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    await open("/next/pane/count");
+    await open("/pane/count");
     await see(page.locator(".pane"));
     let come = (): void => {};
     const held = new Promise<void>((done) => { come = done; });

@@ -77,7 +77,7 @@ export function endVisit(leave = (to: string): void => { goTo(to, true); }): voi
   if (from === null && !newFirst()) return;
   const to = from ?? there();
   setVisit(null);
-  // nobody changed over by a press, which is what is counted (lib/otherClient.ts)
+  // nobody changed over by a press, which is what is counted (next/bridge/lib/otherClient.ts)
   keep(tab, "ovis:client", null);
   leave(to);
 }
