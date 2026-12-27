@@ -27,16 +27,29 @@ export async function overSocket(open: () => WebSocket, isThere: () => Promise<u
   return answer;
 }
 
+/** Those that stand in the place of a WebSocket in this window, each by what ends it, and how the other windows are told to end theirs. */
+const standing = new Set<() => void>(), windows = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("ovis-next-room");
+const giveRoom = (): void => { for (const end of [...standing]) end(); };
+windows?.addEventListener("message", giveRoom);
+/** So long an answer may take before it counts as one that finds no connection free. */
+const ROOM_MS = 300;
+/** Asks something that somebody waits for, as a message that goes out: where those of all windows have taken the browser's six connections, they make room, and each tries its WebSocket anew. */
+export async function withRoom<T>(ask: () => Promise<T>): Promise<T> {
+  const waits = setTimeout(() => { giveRoom(); windows?.postMessage(""); }, ROOM_MS);
+  try { return await ask(); } finally { clearTimeout(waits); }
+}
+
 /**
  * Ends the request that takes its place after a while, for another try: it keeps one of the browser's six connections,
  * and with six windows on such requests nothing else goes out of any of them. The PC or the network may only have been away.
  */
 export function inItsPlace(left: AbortSignal): AbortSignal {
-  const over = new AbortController(), end = (): void => over.abort();
+  const over = new AbortController(), end = (): void => { standing.delete(end); over.abort(); };
+  standing.add(end);
   if (left.aborted) end();
   left.addEventListener("abort", end);
   // one that was refused at once says nothing of how long the next may stand
-  setTimeout(() => { if (left.aborted) return; stands = Math.min(1.5 * stands, MOST_MS); end(); }, stands);
+  setTimeout(() => { if (over.signal.aborted) return; stands = Math.min(1.5 * stands, MOST_MS); end(); }, stands);
   return over.signal;
 }
 
