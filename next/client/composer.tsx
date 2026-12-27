@@ -282,8 +282,9 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     return true;
   };
   const say = (text: string, files: readonly File[], first = waiting(text)): void => {
-    const shown = drafts.of(draftKey);
-    went(draftKey, first, send(withComments(first, text), files, isSame(shown, { text, files, to: undefined }) ? shown.mark : undefined));
+    // a comment goes out once, and so does what it goes with, also where nothing was written
+    const shown = drafts.of(draftKey), mark = isSame(shown, { text, files, to: undefined }) ? shown.mark : undefined;
+    went(draftKey, first, send(withComments(first, text), files, mark ?? first[0]?.id));
   };
 
   const does = working && model.known && nothing ? "stop" : nothing ? "nothing" : "send";

@@ -17,7 +17,7 @@ it("knows a long text again by a few signs, and another one as another, also of 
 
 it("sends one draft by one request, and what differs from it in a letter, a comment or a file by another", () => {
   const mark = "0f8fad5b-d9cb-469f-a165-70867728950e", file = (name: string, lastModified = 1): File => new File(["abc"], name, { lastModified });
-  const all = [requestFor(mark, "Only once", []), requestFor(mark, "Only twic", []), requestFor(mark, "> a comment\n\nOnly once", []), requestFor(mark, "Only once", [file("a.png")]), requestFor(mark, "Only once", [file("b.png")]), requestFor(mark, "Only once", [file("a.png", 2)]), requestFor("1f8fad5b-d9cb-469f-a165-70867728950e", "Only once", [])];
+  const all = [requestFor(mark, "Only once", []), requestFor(mark, "Only twic", []), requestFor(mark, "> a comment\n\nOnly once", []), requestFor(mark, "Only once", [file("a.png")]), requestFor(mark, "Only once", [file("b.png")]), requestFor(mark, "Only once", [file("a.png", 2)]), requestFor("1f8fad5b-d9cb-469f-a165-70867728950e", "Only once", []), requestFor("k3j9x", "Only once", [])];
   expect(new Set(all).size).toBe(all.length);
   expect(requestFor(mark, "Only once", [file("a.png")])).toBe(all[3]!);
   for (const one of all) expect(one).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);

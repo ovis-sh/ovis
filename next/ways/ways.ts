@@ -1582,6 +1582,25 @@ export const WAYS: Ways = {
     await sends(other);
     await until(() => pc.typed.length === 4);
     deepEqual(pc.typed.slice(2), ["pay gets Only once", "pay gets Only twic"]);
+    // a comment alone, and one more that only the other one has
+    const says = async (on: Page, ids: string[]): Promise<void> => {
+      const all = JSON.stringify(ids.map((id) => ({ id, quote: "A passage", comment: `Says ${id}` })));
+      await on.evaluate(`localStorage.setItem("ovis:reply-comments:pay", ${JSON.stringify(all)}); dispatchEvent(new StorageEvent("storage", { key: "ovis:reply-comments:pay" }))`);
+      await see(on.getByRole("button", { name: new RegExp(`^${ids.length} comments? `) }));
+    };
+    await other.reload();
+    await says(page, ["one"]);
+    await sends(page);
+    await until(() => pc.typed.length === 5);
+    // as if this one had not heard yet that it is gone
+    await says(other, ["one"]);
+    await sends(other);
+    await andThen("After the comment");
+    deepEqual(pc.typed.slice(4), ["pay gets > A passage\nSays one", "pay gets After the comment"]);
+    await says(other, ["one", "two"]);
+    await sends(other);
+    await until(() => pc.typed.length === 7);
+    equal(pc.typed[6], "pay gets > A passage\nSays one\n\n> A passage\nSays two");
   } },
 
   // a private window of WebKit, as in these ways, keeps no file for another one
