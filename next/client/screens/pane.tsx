@@ -5,7 +5,7 @@ import { panesIn } from "../../protocol/shape.ts";
 import type { Pane } from "../../protocol/v1.ts";
 import { AlertButton, useAlerts } from "../alert-switch.tsx";
 import { fixed, linkToFile, nameOf } from "../box/first.ts";
-import { BROWSER, change, opens, placeOf, useOpen, withOpen } from "../box/open.ts";
+import { BROWSER, change, opens, placeOf, same, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
 import { copyTold } from "../copy.ts";
@@ -132,8 +132,12 @@ export function PaneScreen(props: ScreenProps) {
     event.preventDefault();
     const { at } = place, of = paneOf(pc, place.pane);
     const from = link.closest<HTMLElement>("[data-box]")?.dataset["box"];
-    if (from === undefined) opens(link);
-    change(home, (all) => withOpen(all, { pane: place.pane, at: of ? fixed(of, at) : at }, { from: from === undefined ? undefined : Number(from), busy: [...busy.current], instead: link.dataset["replace"] !== undefined, within: link.dataset["within"] !== undefined }));
+    const to = { pane: place.pane, at: of ? fixed(of, at) : at };
+    change(home, (all) => {
+      const then = withOpen(all, to, { from: from === undefined ? undefined : Number(from), busy: [...busy.current], instead: link.dataset["replace"] !== undefined, within: link.dataset["within"] !== undefined });
+      if (from === undefined) opens(link, then.find((box) => same(box, to))?.id);
+      return then;
+    });
   }
 
   /** The workspace somebody was asked about, whether to close it. */

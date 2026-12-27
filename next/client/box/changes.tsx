@@ -9,7 +9,7 @@ import { change, settings } from "../settings.ts";
 import { t } from "./words.ts";
 import { besides, type Find, findsOf, patchOfNew } from "./diff.ts";
 import { Faces } from "./faces.tsx";
-import { linkToFile, lostBy, nameOf, patchOf, SIGNS } from "./files.ts";
+import { linkToFile, lostBy, lostNow, nameOf, patchOf, SIGNS } from "./files.ts";
 import { FindBar } from "./find-bar.tsx";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, Switch } from "./frame.tsx";
 import { LineNotes } from "./line-notes.tsx";
@@ -119,7 +119,7 @@ function Patch({ pc, pane, changes, file }: Pick<BoxProps, "pc" | "pane"> & { ch
     // read anew with each list, as the number of its lines may be the same after another change
   }, [changes, whole]);
   if (!found) return <Note>{t.opening}</Note>;
-  if ("why" in found) return <Note>{found.why ? why(found.why) : t.notShown}</Note>;
+  if ("why" in found) return <Note>{found.why ? why(lostNow(pc, found.why)) : t.notShown}</Note>;
   // what is staged or lies between two commits is not the file as it stands there now
   return <Hunks path={file.path} patch={found.patch} whole={file.what === "deleted" || changes.to !== undefined ? null : whole} />;
 }
