@@ -566,11 +566,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         const [name, of, by, sum] = ["name", "of", "by", "sum"].map((key) => searchParams.get(key) ?? "") as [string, string, string, string], at = Number(searchParams.get("at")), size = Number(searchParams.get("size")), wrong = (): Response => failure(400, "invalid", "This is no piece of a file");
         if (size > MOST_BYTES) return failure(413, "too_large", "A file may have 32 MB");
         if (!/^[\w-]{8,100}$/.test(of) || !/^\w{0,20}$/.test(sum) || !Number.isInteger(size) || !Number.isInteger(at) || at < 0) return wrong();
+        if (what === "browser/pieces") lent!.stays(of);
         const ends = pieces.begins(of, by), waits = typeof ends === "number" ? { waits: ends } : {};
         try {
           const piece = typeof ends === "number" || !searchParams.has("at") ? null : new Uint8Array(await request.arrayBuffer());
           if (at + (piece?.byteLength ?? 0) > size) return wrong();
-          const there = await (piece ? pieces.add(of, sum, size, at, piece, async (whole) => what === "pieces" ? keep((await runtime.running(pane)).folder, name, whole) : lent!.keep(name, whole)) : pieces.there(of, sum, size));
+          const there = await (piece ? pieces.add(of, sum, size, at, piece, async (whole) => what === "pieces" ? keep((await runtime.running(pane)).folder, name, whole) : lent!.keep(name, whole, of)) : pieces.there(of, sum, size));
           if (there !== null) return Response.json((typeof there === "number" ? { there, ...waits } : { there: size, path: there }) satisfies Piece);
         } catch { /* as where it is not kept */ } finally { if (typeof ends === "function") ends(); }
         return failure(500, "failed", "The file could not be kept");

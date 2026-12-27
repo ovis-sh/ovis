@@ -712,6 +712,22 @@ export const BROWSER_WAYS: Ways = {
     browser.put({ file: undefined });
     await gone(card);
 
+    // the connection is lost as they are handed in, and the PC may have none of them: they are once more, and where that fails too others can be picked
+    browser.stands = true;
+    asks("9");
+    await see(card);
+    await chooses(["a.txt", 1]);
+    await did("files 9 /lent/a.txt");
+    browser.cut();
+    await did("files 9 /lent/a.txt");
+    await see(card.getByText("Uploading… 100 %"));
+    browser.say({ type: "failed", why: "file" });
+    await see(page.getByText("The page did not get that file."));
+    await see(button(page, "From this device…"));
+    browser.stands = false;
+    browser.put({ file: undefined });
+    await gone(card);
+
     // nobody waits for the rest of one once they want none
     asks("4");
     await see(card);

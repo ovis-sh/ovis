@@ -14,8 +14,8 @@ import { useNamed } from "./use-named.ts";
 type Of = Pick<BoxProps, "pc" | "pane">;
 interface Wanted extends Of {
   file: NonNullable<Page["file"]>;
-  /** With the paths of what they chose, or none. Whether it could be said to the PC. */
-  gives: (files: string[]) => boolean;
+  /** With the paths of what they chose, or none. */
+  gives: (files: string[]) => void;
   /** The PC says that the page has none of the last ones. */
   failed: boolean;
   /** Its terminal is closed: nobody says then what lies in the folder of that. */
@@ -46,7 +46,8 @@ export function PageFile({ file: { from, takes: kinds, many, folder }, pc, pane,
     setPart(0);
     cancel.current!.focus({ preventScroll: true });
     const done = await carry(`${pc.address}/v1/panes/${encodeURIComponent(pane.id)}/browser`, all, wanted, setPart, (file) => file).catch(() => false);
-    if (!wanted() || (done && gives(all.map(({ path }) => path!)))) return;
+    if (!wanted()) return;
+    if (done) return gives(all.map(({ path }) => path!));
     setPart(null);
     setWhy(t.notUploaded);
   }

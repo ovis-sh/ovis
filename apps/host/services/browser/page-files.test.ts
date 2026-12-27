@@ -5,7 +5,7 @@ beforeEach(() => { jest.useFakeTimers(); });
 afterEach(() => { jest.useRealTimers(); });
 
 /** The fields of a page whose Chrome answers at once, but for what `takes` does with files that a field is given. `none` hears of one that is told that it gets none, and `changed` of each change. */
-function fields(takes: () => Promise<void> = async () => undefined, none?: (method: string) => void, changed: () => void = () => undefined) {
+function fields(takes: () => Promise<void> = async () => undefined, none?: (method: string) => void, changed: () => void = () => undefined, Files = PageFiles) {
   const hears = new Map<string, (params: Record<string, unknown>) => void>(), wants = { from: "jobs.example", takes: "", many: true, folder: false };
   const chrome = {
     call: async (method: string, params: Record<string, unknown> = {}) => {
@@ -14,7 +14,7 @@ function fields(takes: () => Promise<void> = async () => undefined, none?: (meth
     },
     on: (method: string, listener: (params: Record<string, unknown>) => void) => { hears.set(method, listener); return () => hears.delete(method); },
   };
-  const files = new PageFiles(chrome, "page", takes, changed);
+  const files = new Files(chrome, "page", takes, changed);
   files.hears("session");
   return {
     files,
@@ -42,6 +42,14 @@ it("says that a page has no more use for a file only some time after that went, 
   expect(gone).toEqual(["b", "a"]);
   jest.advanceTimersByTime(60 * MINUTE);
   expect(gone).toEqual(["b", "a"]);
+});
+
+it("names what is asked for as no other start of Ovis does: a file that was sent for a field of before is given to none of now", async () => {
+  const asked = async (start: string): Promise<string[]> => {
+    const its: typeof import("./page-files.ts") = await import(`./page-files.ts?${start}`), { ask } = fields(undefined, undefined, undefined, its.PageFiles);
+    return [await ask(1), await ask(2)];
+  };
+  expect(new Set([...await asked("before"), ...await asked("now")]).size).toBe(4);
 });
 
 it("has no more use for any file once it is closed, and no timer left", async () => {

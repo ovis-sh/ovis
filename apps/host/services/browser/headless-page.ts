@@ -1024,8 +1024,8 @@ async function openTab(running: Running, { onFrame, onChange, onWindow, onExit }
       front: () => shown === main ? page : shown,
       dialog: () => dialogs.first(),
       answer: (...given) => inTime(dialogs.answer(...given), CALL_WAIT_MS),
-      // each has the next number for its name
-      file: () => [...pages.values()].flatMap((one) => one.file() ?? []).sort((one, other) => Number(one.id) - Number(other.id))[0],
+      // the name of each begins with the next number
+      file: () => [...pages.values()].flatMap((one) => one.file() ?? []).sort((one, other) => parseInt(one.id) - parseInt(other.id))[0],
       gives: async (file, ...what) => await [...pages.values()].find((one) => one.file()?.id === file)?.gives(file, ...what) ?? false,
       isSaving: () => running.downloads.saves(tab),
       note: () => notes.last(),

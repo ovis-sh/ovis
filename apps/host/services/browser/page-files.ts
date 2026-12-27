@@ -78,7 +78,8 @@ export class PageFiles {
       const { from, takes, many, folder } = ((await call("Runtime.callFunctionOn", { objectId, functionDeclaration: fileFieldScript, returnByValue: true }))["result"] as { value: { from: string; takes: string; many: boolean; folder: boolean } }).value;
       if (this.asking !== asking) return;
       asking.objectId = objectId;
-      asking.file = { id: `${++count}`, from, ...(takes && takes.length <= MOST_KINDS && { takes }), ...(many && { many }), ...(folder && { folder }) };
+      // what is on its way for one outlives a start of Ovis, with which the count begins anew
+      asking.file = { id: `${++count}-${crypto.randomUUID()}`, from, ...(takes && takes.length <= MOST_KINDS && { takes }), ...(many && { many }), ...(folder && { folder }) };
       asking.said.resolve();
       this.changed();
     } catch { if (this.asking === asking) this.drops(); }

@@ -101,7 +101,7 @@ it("lets one window send a file at a time, another once that one is silent, and 
 it("keeps a file for a web page under the name that it had, where nobody else reads it, until the page has no more use for it", async () => {
   const folder = join(mkdtempSync(join(tmpdir(), "lent-")), "files"), bytes = new TextEncoder().encode("one");
   try {
-    const lent = new Lent(folder), keep = async (name: string): Promise<string> => (await lent.keep(name, body(bytes)))!, named = async (name: string): Promise<string> => basename(await keep(name));
+    const lent = new Lent(folder), keep = async (name: string): Promise<string> => (await lent.keep(name, body(bytes), "one"))!, named = async (name: string): Promise<string> => basename(await keep(name));
     const [one, same] = [await keep("이력서 (최종).pdf"), await keep("이력서 (최종).pdf")];
     const own = join(folder, `${process.pid}`);
     expect([basename(one), dirname(one) === dirname(same), dirname(dirname(one)), readFileSync(one, "utf8")]).toEqual(["이력서 (최종).pdf", false, own, "one"]);
@@ -112,7 +112,7 @@ it("keeps a file for a web page under the name that it had, where nobody else re
     expect([Buffer.byteLength(long) < 200, /^가+\.pdf$/.test(long)]).toEqual([true, true]);
     // too large: nothing of it stays
     const before = readdirSync(own).length;
-    expect(await lent.keep("big", body(new Uint8Array(20 << 20), new Uint8Array(13 << 20)))).toBeNull();
+    expect(await lent.keep("big", body(new Uint8Array(20 << 20), new Uint8Array(13 << 20)), "one")).toBeNull();
     await until(() => readdirSync(own).length === before);
     // one page gets it, and says when it has no more use for it
     const handed = lent.takes(one)!;
@@ -124,20 +124,24 @@ it("keeps a file for a web page under the name that it had, where nobody else re
     const ended = Bun.spawnSync([process.execPath, "--version"]).pid, runs = process.ppid;
     for (const pid of [ended, runs]) await Bun.write(join(folder, `${pid}`, "one", "cv.pdf"), "theirs");
     const next = new Lent(folder);
-    expect([basename((await next.keep("new.pdf", body(bytes)))!), readdirSync(folder).sort(), readdirSync(own).length]).toEqual(["new.pdf", [`${process.pid}`, `${runs}`].sort(), 1]);
+    expect([basename((await next.keep("new.pdf", body(bytes), "one"))!), readdirSync(folder).sort(), readdirSync(own).length]).toEqual(["new.pdf", [`${process.pid}`, `${runs}`].sort(), 1]);
   } finally { rmSync(dirname(folder), { recursive: true, force: true }); }
 });
 
-it("keeps a file that no page gets for ten minutes, and one that a page has for longer", async () => {
-  const folder = mkdtempSync(join(tmpdir(), "lent-")), lent = new Lent(folder);
+it("keeps a file that no page gets until ten minutes after the last piece of all that is sent with it, and one that a page has for longer", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "lent-")), lent = new Lent(folder), MINUTE = 60_000;
   try {
     jest.useFakeTimers();
-    const [waits, given] = [(await lent.keep("a.pdf", body()))!, (await lent.keep("b.pdf", body()))!];
-    jest.advanceTimersByTime(9 * 60_000);
+    const keep = async (of: string): Promise<string> => (await lent.keep("a.pdf", body(), of))!, [waits, given, first, second] = [await keep("alone-0"), await keep("given-0"), await keep("several-0"), await keep("several-1")];
+    jest.advanceTimersByTime(9 * MINUTE);
     lent.takes(given);
-    jest.advanceTimersByTime(60_000);
+    lent.stays("several-2");
+    jest.advanceTimersByTime(9 * MINUTE);
+    const had = [lent.takes(waits), lent.takes(first)?.path];
+    jest.advanceTimersByTime(MINUTE);
+    expect([...had, lent.takes(second)]).toEqual([undefined, first, undefined]);
     jest.useRealTimers();
-    await until(() => !existsSync(waits));
-    expect([lent.takes(waits), existsSync(given)]).toEqual([undefined, true]);
+    await until(() => !existsSync(waits) && !existsSync(second));
+    expect([first, given].map((path) => existsSync(path))).toEqual([true, true]);
   } finally { jest.useRealTimers(); rmSync(folder, { recursive: true, force: true }); }
 });

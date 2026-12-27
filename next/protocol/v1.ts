@@ -63,8 +63,9 @@ export type Uploaded = z.infer<typeof Uploaded>;
  * at a time, and the others are told how long to `waits` before they ask again: whichever does so once it is silent goes on.
  *
  * POST /v1/panes/:pane/browser/pieces, the same for a file that somebody gives the web page beside the pane (`files` of
- * BrowserInput). It has its own name there, as the page sees that, and is gone once the page has no more use for it, or none has
- * been given it for ten minutes.
+ * BrowserInput). It has its own name there, as the page sees that, and is gone once the page has no more use for it, or where none
+ * has been given it ten minutes after the last piece of all that is sent together: those have the same `of` but for a number at
+ * its end, as `-0`.
  */
 export const Piece = z.object({ there: z.int(), path: z.optional(z.string()), waits: z.optional(z.int()) });
 export type Piece = z.infer<typeof Piece>;

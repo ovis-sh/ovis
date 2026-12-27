@@ -57,8 +57,10 @@ export function nameFor(name: string): string {
 /** A file of this PC that a web page is given, and what to do once that has no more use for it. */
 export interface Handed { path: string; gone?: () => void }
 
-/** So long a file waits for the page that it was sent for. */
+/** So long a file waits for the page that it was sent for, and that from the last piece of all that is sent with it. */
 const LENT_MS = 10 * 60_000;
+/** What is sent together has the same id but for a number at its end. */
+const together = (of: string): string => of.replace(/-\d+$/, "");
 
 /** Whether a program with that number runs, also one of somebody else's. */
 const runs = (pid: number): boolean => { try { return process.kill(pid, 0); } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
@@ -69,7 +71,7 @@ const runs = (pid: number): boolean => { try { return process.kill(pid, 0); } ca
  */
 export class Lent {
   /** Those that no page has yet, by their paths. */
-  readonly #waits = new Map<string, { gone: () => void; late: ReturnType<typeof setTimeout> }>();
+  readonly #waits = new Map<string, { of: string; gone: () => void; late: ReturnType<typeof setTimeout> }>();
   /** Several servers may have the same `folder`: this one's own in it has the number of its process for a name. */
   readonly #own: string;
   readonly #empty: Promise<unknown>;
@@ -80,17 +82,20 @@ export class Lent {
     this.#empty = readdir(folder).catch(() => []).then((names) => Promise.all(names.filter((name) => name === `${process.pid}` || !runs(Number(name))).map((name) => rm(join(folder, name), { recursive: true, force: true }).catch(() => { /* it stays */ }))));
   }
 
-  /** Answers its path; null for one that is too large. */
-  async keep(name: string, body: ReadableStream<Uint8Array> | null): Promise<string | null> {
+  /** Answers its path; null for one that is too large. `of` is the id that it was sent by. */
+  async keep(name: string, body: ReadableStream<Uint8Array> | null, of: string): Promise<string | null> {
     await this.#empty;
     const into = join(this.#own, crypto.randomUUID()), path = join(into, nameFor(name)), gone = (): void => { void rm(into, { recursive: true, force: true }).catch(() => { /* the next server tries again */ }); };
     await mkdir(into, { recursive: true, mode: 0o700 });
     let kept = false;
     try { kept = await put(path, body); } finally { if (!kept) gone(); }
     if (!kept) return null;
-    this.#waits.set(path, { gone, late: setTimeout(() => { this.#waits.delete(path); gone(); }, LENT_MS).unref() });
+    this.#waits.set(path, { of: together(of), gone, late: setTimeout(() => { this.#waits.delete(path); gone(); }, LENT_MS).unref() });
     return path;
   }
+
+  /** Another piece comes: what is there of all that is sent with it waits as long from now on. */
+  stays(of: string): void { for (const one of this.#waits.values()) if (one.of === together(of)) one.late.refresh(); }
 
   /** The one at that path, for the one page that gets it. */
   takes(path: string): Handed | undefined {

@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it, jest } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -207,7 +207,7 @@ it("gives a page a file of somebody's own device, sent as one for a message is, 
     const given: (readonly string[])[] = [], words: BrowserWord[] = [], over: (() => void)[] = [];
     const pages: Pages = { of: () => ({ id: "one", held: true, page: PAGE, picture: null }), listen: () => {}, size: async () => {}, does: async () => undefined, left: () => [], gives: async (_, __, paths, gone) => { given.push(paths); over.push(gone); return true; } };
     const runtime = { kind: "herdr", running: async (pane: string) => { if (pane !== "p") throw new Error("It is gone"); return { folder: shop }; } } as unknown as Runtime, host = { usage: () => false, hidden: () => null, order: () => [], kept: [], others: () => [], muted: () => false, finish: () => undefined, pages } as unknown as Host;
-    const next = createNext(runtime, state, host), sends = async (from: typeof next, at: number, text: string) => { const answer = (await from.fetch(new Request(`http://pc/v1/panes/p/browser/pieces?${new URLSearchParams({ name: "이력서.pdf", of: "of-one-file", by: "w", size: "6", at: `${at}` })}`, { method: "POST", body: text })))!; return answer.ok ? await answer.json() as Piece : answer.status; };
+    const next = createNext(runtime, state, host), sends = async (from: typeof next, at: number, text: string, of = "of-one-file") => { const answer = (await from.fetch(new Request(`http://pc/v1/panes/p/browser/pieces?${new URLSearchParams({ name: "이력서.pdf", of, by: "w", size: "6", at: `${at}` })}`, { method: "POST", body: text })))!; return answer.ok ? await answer.json() as Piece : answer.status; };
     const says = async (pane: string, ...files: string[]): Promise<void> => {
       const wired = next.socket(new URL(`http://pc/v1/panes/${pane}/browser?viewer=a&width=700&height=800&sharpness=1`), true)!, before = given.length + words.length;
       wired.bind({ send: (message) => { const word = JSON.parse(String(message)) as BrowserWord; if (word.type === "failed") words.push(word); }, close: () => {} });
@@ -231,9 +231,20 @@ it("gives a page a file of somebody's own device, sent as one for a message is, 
     await says("gone", join(shop, "cv.pdf"));
     await says("gone", "cv.pdf");
     expect([given, words.length]).toEqual([[[join(shop, "cv.pdf")]], 1]);
+    // what is there of several waits for the rest of them, however slow that comes
+    jest.useFakeTimers();
+    const { path: first = "" } = await sends(next, 0, "onetwo", "several-0") as Piece;
+    for (const at of [0, 1, 2]) {
+      jest.advanceTimersByTime(9 * 60_000);
+      await sends(next, at, "o", "several-1");
+    }
+    jest.useRealTimers();
+    given.length = 0;
+    await says("p", first);
+    expect(given).toEqual([[first]]);
     // a PC that shows no pages takes no files for them
     expect(await sends(createNext(runtime, state, { ...host, pages: undefined } as unknown as Host), 0, "one")).toBe(404);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally { jest.useRealTimers(); rmSync(root, { recursive: true, force: true }); }
 });
 
 it("does what somebody begins in the one that they say they saw, and nowhere once another one stands in front of that", async () => {
