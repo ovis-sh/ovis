@@ -579,7 +579,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(page.getByText("Couldn't open the sign-in tab."));
     pc.dev.githubSignInFail = false;
     await page.getByRole("button", { name: "Sign in again" }).click();
-    await page.waitForURL("**/next/pane/gh-signin-1/terminal");
+    await page.waitForURL("**/pane/gh-signin-1/terminal");
     equal(pc.dev.githubSignIns, 1);
 
     // Watch-only disables PR toggle and hides GitHub CLI sign-in section

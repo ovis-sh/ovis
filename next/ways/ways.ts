@@ -2017,7 +2017,7 @@ export const WAYS: Ways = {
     await open("/");
     await page.getByRole("searchbox", { name: "Search" }).focus();
     await asGboard(page, "재", "고");
-    await page.waitForURL("**/next/pane/count");
+    await page.waitForURL("**/pane/count");
   } },
 
   "chips, the menu behind a slash, files and stop": { async walk({ page, pc, open }) {
@@ -11675,7 +11675,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     };
     await open("/");
     await page.getByRole("link", { name: /환불 화면/ }).first().tap();
-    await page.waitForURL("**/next/pane/refund");
+    await page.waitForURL("**/pane/refund");
     await ends("refund", () => tells(() => pc.change("retry", { status: "blocked" })), "/");
     // what lies over it is closed by somebody too
     await finds("log");
@@ -12767,7 +12767,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   "a question that came while the list of a phone was open waits for that, and the next one is told beside an answer too late": { async walk({ page, pc, open }) {
     await elsewhere(page, open);
     await page.getByRole("link", { name: /^Back/ }).tap();
-    await page.waitForURL("**/next/");
+    await page.waitForURL("**/");
     asks(pc, "refund");
     await see(page.locator(".agents h3", { hasText: /^Needs you\s*2/ }));
     equal(await note(page).count(), 0);
@@ -13919,7 +13919,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await press("KeyB");
     await see(page.getByRole("button", { name: "Hide workspace list" }));
     await press("KeyO");
-    await page.waitForURL("**/next/new");
+    await page.waitForURL("**/new");
     // what those keys do is not for now
     await press("Comma");
     await see(page.getByRole("combobox", { name: "Agent", exact: true }));
@@ -13927,7 +13927,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(page.getByRole("dialog"));
     await at("retry");
     await press("Comma");
-    await page.waitForURL("**/next/settings");
+    await page.waitForURL("**/settings");
   } },
 
   "a browser on a Mac keeps the usual keys of tabs for its own, and there Control does it": { size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
@@ -14009,7 +14009,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const turn = (): Promise<void> => page.keyboard.press("ControlOrMeta+Shift+KeyB"), row = page.locator(".agents a[href*='/pane/retry']").locator(".."), age = async (): Promise<string> => /\b\d+m\b/.exec(await row.innerText())?.[0] ?? "";
     await page.locator(".list").waitFor({ state: "attached" });
     await turn();
-    await page.waitForURL("**/next/");
+    await page.waitForURL("**/");
     // those at rest are folded away
     await page.locator(".agents").getByRole("button", { name: /^Ready/ }).click();
     await see(row);
@@ -14018,7 +14018,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.clock.runFor(60_000);
     await until(async () => await age() === "6m");
     await turn();
-    await page.waitForURL("**/next/pane/pay");
+    await page.waitForURL("**/pane/pay");
     await page.locator(".list").waitFor({ state: "hidden" });
     const hidden = (): Promise<string> => row.evaluate((row) => /\d+m/.exec(row.textContent ?? "")?.[0] ?? ""), was = await hidden();
     await page.clock.runFor(180_000);
@@ -14048,7 +14048,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.change("retry", { title: "Second news" });
     await see(list.getByText("Second news").first());
     await turn();
-    await page.waitForURL("**/next/pane/pay");
+    await page.waitForURL("**/pane/pay");
     await list.waitFor({ state: "hidden" });
     await tells("Third news");
     equal(await has("Third news"), false);
@@ -14065,11 +14065,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const paneIn = (path: string): string => /\/pane\/([^/]+)/.exec(path)![1]!, here = (): string => paneIn(new URL(page.url()).pathname);
     await page.locator(".list").waitFor({ state: "attached" });
     await turn();
-    await page.waitForURL("**/next/");
+    await page.waitForURL("**/");
     if (await links.count() === 0) await page.locator(".agents h2 button").click();
     await see(links);
     await turn();
-    await page.waitForURL("**/next/pane/pay");
+    await page.waitForURL("**/pane/pay");
     await page.locator(".list").waitFor({ state: "hidden" });
     const rows = [...new Set(await links.evaluateAll((all) => all.map((row) => row.getAttribute("href")!)))], own = (at: number): boolean => rows[at % rows.length]!.startsWith("/pane/");
     // two of this PC that stand one after the other
@@ -14092,15 +14092,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // the list behind the pane is made ready once that stands
     await page.locator(".list").waitFor({ state: "attached" });
     await page.keyboard.press("ControlOrMeta+Shift+KeyB");
-    await page.waitForURL("**/next/");
+    await page.waitForURL("**/");
     await see(page.locator(".list input[type=search]"));
     await page.keyboard.press("ControlOrMeta+Shift+KeyB");
-    await page.waitForURL("**/next/pane/pay");
+    await page.waitForURL("**/pane/pay");
     await page.keyboard.press("ControlOrMeta+Shift+KeyB");
-    await page.waitForURL("**/next/");
+    await page.waitForURL("**/");
     await see(page.locator(".list input[type=search]"));
     await page.keyboard.press("ControlOrMeta+Shift+KeyO");
-    await page.waitForURL("**/next/new");
+    await page.waitForURL("**/new");
   } },
 
   "the search has a key on one narrow window too, and a key somebody chose is theirs": { async walk({ page, open }) {
@@ -14110,7 +14110,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.locator(".list").waitFor({ state: "attached" });
     await page.keyboard.press("ControlOrMeta+Shift+KeyJ");
     await page.keyboard.press("ControlOrMeta+Shift+Comma");
-    await page.waitForURL("**/next/");
+    await page.waitForURL("**/");
     await see(search(page));
   } },
 
@@ -14446,7 +14446,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const afterTitle = (await title.boundingBox())!;
     deepEqual([Math.round(afterTitle.x), Math.round(afterTitle.y), Math.round(afterTitle.width)], [Math.round(beforeTitle.x), Math.round(beforeTitle.y), Math.round(beforeTitle.width)]);
     await row.locator("a").tap();
-    await page.waitForURL("**/next/pane/export");
+    await page.waitForURL("**/pane/export");
   } },
 
   "settings open from the list, by address and by key, keep the chat place on return, and lead to other settings": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -14459,12 +14459,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const beforeScroll = await leftBelow(log);
     ok(beforeScroll > 200);
     await page.getByRole("link", { name: "Settings" }).click();
-    await page.waitForURL("**/next/settings");
+    await page.waitForURL("**/settings");
     await see(page.getByRole("heading", { name: "Appearance", level: 1 }));
     // the workspace list stays beside settings on a PC
     await see(page.locator(".list"));
     await page.getByRole("link", { name: "Chat", exact: true }).click();
-    await page.waitForURL("**/next/settings/chat");
+    await page.waitForURL("**/settings/chat");
     await see(page.getByRole("heading", { name: "Chat", level: 1 }));
     await page.getByRole("link", { name: "About" }).click();
     await see(page.getByText("Running v0.5.19"));
@@ -14472,7 +14472,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const otherHref = await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Other settings" }).getAttribute("href");
     match(otherHref ?? "", /\/\?settings=menu|\/$/);
     await page.getByRole("button", { name: "Close settings" }).click();
-    await page.waitForURL("**/next/pane/pay");
+    await page.waitForURL("**/pane/pay");
     await see(log);
     await until(async () => Math.abs((await leftBelow(log)) - beforeScroll) < 80);
     // direct address opens that group, and Escape returns

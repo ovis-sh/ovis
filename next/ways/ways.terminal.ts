@@ -2212,7 +2212,7 @@ export const TERMINAL_WAYS: Ways = {
     pc.cuts = "goes_on";
     await part("결제 중복 막기").getByRole("button", { name: "Close pane" }).click();
     await see(asked.getByText("Something its agent started still runs"));
-    await page.waitForURL("**/next/pane/pay");
+    await page.waitForURL("**/pane/pay");
     pc.cuts = null;
     await asked.getByRole("button", { name: "Close pane", exact: true }).click();
     await until(() => pc.layouts.length === 3);
