@@ -17,7 +17,7 @@ import type { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useMarks, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { besideOf, canBegin, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
+import { besideOf, canBegin, hasBegun, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { useArrange } from "./screens/agents.tsx";
 import { BoxScreen } from "./screens/box.tsx";
@@ -107,16 +107,26 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   const gone = leads || (pc && missing && (was?.key === key || was?.next === key)) ? was : undefined, pcs = gone && here ? gone.views : views;
   // where nothing stands beside the list of a wide window, what was looked at last does; and what was before that, where its PC now says that it has ended, or does not answer while others do
   const opened = useRef<string>(undefined), came = opened.current === HOME + path;
-  const seeks = !narrow && (!shown || (came && (missing || isAway(views, pc!))));
+  // and the app that is opened on a phone begins there too, until somebody touches it: the list they go to later, or load again there, is what they want
+  const [isFresh, setFresh] = useState(() => path === "/" && set === undefined && history.state === null);
+  const seeks = narrow ? isFresh : !shown || (came && (missing || isAway(views, pc!)));
   const [waited, setWaited] = useState(false);
-  const last = seeks ? lastLooked(views, !waited) : undefined;
-  const waits = seeks && last === undefined && !waited && lastLooked(views, false) !== undefined;
+  const last = seeks ? lastLooked(views, narrow || !waited, !narrow) : undefined;
+  const waits = seeks && !narrow && last === undefined && !waited && lastLooked(views, false) !== undefined;
   useEffect(() => {
     if (!waits) return;
     const timer = setTimeout(() => setWaited(true), WAIT_PC_MS);
     return () => clearTimeout(timer);
   }, [waits]);
   useEffect(() => { if (!seeks && waited) setWaited(false); }, [seeks, waited]);
+  useEffect(() => {
+    if (!isFresh) return;
+    const over = (): void => setFresh(false);
+    if (path !== "/") return over();
+    const timer = setTimeout(over, WAIT_PC_MS), heard = new AbortController();
+    for (const type of ["pointerdown", "keydown"]) addEventListener(type, over, { capture: true, signal: heard.signal });
+    return () => { clearTimeout(timer); heard.abort(); };
+  }, [isFresh, path]);
   useLayoutEffect(() => {
     // its keyboard is for who types nowhere else, nor had begun to in the one before it
     if (last !== undefined) return go(opened.current = last, true, came || cameAlone() || document.activeElement !== document.body);
@@ -178,7 +188,7 @@ function App({ all, useNews, outbox, drafts, read }: { all: Pcs; useNews: Later<
   useEffect(stands, []);
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
   // before the list is drawn, whose link to this pane leads to the face one sees
-  if (shown?.Screen === PaneScreen) seenWith(address, at["pane"]!, at["face"] ?? "");
+  if (shown?.Screen === PaneScreen && !(of && at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
   const list = (hide?: () => void) => <Held as="list"><List {...given} chosen={chosen} hide={hide} /></Held>;
   const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><shown.Screen {...given} /></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
@@ -226,22 +236,39 @@ function Over({ open, under, onClose, children }: { open: boolean; /** The setti
 
 /** No bar of a browser takes as much as the lowest keyboard. */
 const KEYBOARD_PX = 120;
+/** A line to write in and what stands around it need more: an iPhone that was turned with its keyboard open may tell of less than nothing. */
+const LEAST_PX = 48;
+/** What a phone tells while it is turned is over sooner. */
+const STANDS_MS = 1_000;
 /** The part of the window a keyboard leaves free, which a phone's browser does not take off the page by itself. */
 function followKeyboard(): void {
   const view = window.visualViewport;
   if (!view) return;
-  let free = view.height;
+  const inApp = (navigator as { standalone?: boolean }).standalone === true;
+  let free = view.height, wide = document.documentElement.clientWidth, open = false, turned = false, stands: ReturnType<typeof setTimeout> | undefined;
+  /** How high the page was at the most, by its width, and what a keyboard left of that once it stood. */
+  const most = new Map<number, number>(), left = new Map<number, number>();
   const fit = (): void => {
     if (view.scale > 1.01) return;
-    const { style, clientHeight } = document.documentElement;
-    style.setProperty("--height", `${view.height}px`);
-    // the app of an iPhone's home screen says that the bar at the lower edge takes its room under the keyboard too
-    if (clientHeight - view.height > KEYBOARD_PX) style.setProperty("--foot", "0px"); else style.removeProperty("--foot");
+    const { style, clientWidth, clientHeight } = document.documentElement, told = view.height, isOne = told >= LEAST_PX, writes = document.activeElement?.matches("input, textarea, [contenteditable]") === true;
+    if (isOne) most.set(clientWidth, Math.max(clientHeight, most.get(clientWidth) ?? 0));
+    const whole = most.get(clientWidth) ?? clientHeight, isOpen = writes && whole - told > KEYBOARD_PX;
+    if (clientWidth !== wide && open) turned = true;
+    // once an iPhone was turned with the keyboard open, the app of its home screen is told a wrong height at each one that opens, until it is started anew: less than nothing, or only the bar over the keys. No other number there says it right
+    const isWrong = !isOne || (inApp && turned && writes && !isOpen && told < whole);
+    const height = !isWrong ? told : (writes ? left.get(clientWidth) : undefined) ?? (isOne ? told : clientWidth === wide ? free : clientHeight);
+    clearTimeout(stands);
+    if (isOpen && !isWrong) stands = setTimeout(() => { left.set(clientWidth, told); }, STANDS_MS);
+    style.setProperty("--height", `${height}px`);
+    // an iPhone says that the bar at the lower edge takes its room under the keyboard too. In the app of its home screen the page itself gets lower with what is seen of it, as a window does that somebody makes smaller
+    open = clientHeight - height > KEYBOARD_PX || (writes && whole - height > KEYBOARD_PX);
+    if (open) style.setProperty("--foot", "0px"); else style.removeProperty("--foot");
     if (view.offsetTop > 0) window.scrollTo(0, 0);
     // that takes a field far down out of sight again, which the browser had just moved above the keyboard
     const field = document.activeElement;
-    if (view.height < free && field?.matches("input, textarea:not(.xterm-helper-textarea)")) field.scrollIntoView({ block: "nearest" });
-    free = view.height;
+    if (height < free && field?.matches("input, textarea:not(.xterm-helper-textarea)")) field.scrollIntoView({ block: "nearest" });
+    free = height;
+    wide = clientWidth;
   };
   view.addEventListener("resize", fit);
   view.addEventListener("scroll", fit);
@@ -305,6 +332,7 @@ async function start(): Promise<void> {
     if (told && told !== taken) { taken = told; import("./taken.ts").then(({ take }) => { if (told === taken) take(told); }, () => { taken = undefined; }).catch((error: unknown) => { console.warn(error); }); }
     read.follow(pcs);
     drafts.follow(pcs);
+    hasBegun(pcs);
     shows?.(pcs);
     const active = pcs.filter(({ twin }) => !twin).map(({ address }) => address), known = own.connection === "live" ? [...active].sort().join("\0") : null;
     if (known !== knownPcs) { knownPcs = known; outbox.know(known === null ? null : new Set(active)); }
