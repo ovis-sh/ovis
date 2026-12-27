@@ -3,6 +3,8 @@ export interface UsageAccount {
   readonly id: string; readonly key: string; readonly account: string | null; readonly plan: string | null; readonly problem: string | null;
   /** Another program of the PC read it, and `signed_in` is whether this PC is signed in to it as well. */
   readonly recorded?: { readonly signed_in: boolean };
+  /** Where `key` names only a place on the PC: another one once another account is signed in there. */
+  readonly whose?: string;
 }
 /** GET /api/usage. `removed`: taken off the list in Ovis, while the PC stays signed in to them. */
 export interface UsageReport { readonly providers: readonly UsageAccount[]; readonly removed?: readonly UsageAccount[] }

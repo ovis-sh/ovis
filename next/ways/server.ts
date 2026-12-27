@@ -531,7 +531,7 @@ export class ScriptedPc {
     const { account, shown } = await request.json() as { account: string; shown?: string | null }, gone = request.method === "DELETE", { providers, removed = [] } = this.usage, one = [...providers, ...removed].find(({ key }) => key === account);
     this.accountAsks.push(`${request.method} ${account}`);
     if (!one) return Response.json({ error: { code: "account_not_found", message: "This PC no longer lists that account." } }, { status: 404 });
-    if (gone && shown !== undefined && shown !== one.account) return Response.json({ error: { code: "account_changed", message: "Another account is signed in there now, and was not removed" } }, { status: 409 });
+    if (gone && shown !== undefined && shown !== (one.whose ?? null)) return Response.json({ error: { code: "account_changed", message: "Another account is signed in there now, and was not removed" } }, { status: 409 });
     const rest = (all: readonly UsageAccount[]): UsageAccount[] => all.filter((other) => other !== one);
     this.usage = { providers: gone ? rest(providers) : [...rest(providers), one], removed: gone ? [...rest(removed), one] : rest(removed) };
     return new Response(null, { status: 204 });

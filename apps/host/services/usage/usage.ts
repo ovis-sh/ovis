@@ -15,7 +15,7 @@
  * MIN_REFRESH_MS. A provider that answered 429 is not asked again before it said to.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { STALE_MS } from "../../agents/claude/statusline.ts";
@@ -191,7 +191,8 @@ export class UsageService {
     let found: Found[];
     try { found = await provider.signIns(this.ctx); } catch { return true; }
     const now = found.find((signIn) => `${provider.id}|${signIn.source}` === source);
-    if (now && "locked" in now) return true;
+    // a locked keychain is no other account (collect), unless what stands beside it names one
+    if (now && "locked" in now && (!now.account || accountKey(provider.id, now.account, now.source) === key)) return true;
     // the workspace stands beside the token in Codex's file, so that one token can be there for another one; and a token
     // that was only renewed is told by the name too, as others sign in to the same workspace
     const place = now ? legacyKeyOf(provider.id, now) : null;
@@ -202,10 +203,14 @@ export class UsageService {
     return false;
   }
 
-  /** Whose sign-in was read last at the place of `key` (stands): the same for as long as it is the same account, also with a renewed token. Undefined for an account listed by its own id. */
+  private readonly secret = randomBytes(32);
+  /**
+   * Whose sign-in was read last at the place of `key` (ProviderUsage.whose): name and workspace, or the token where it has
+   * no name, which only this server can tell from the answer. Undefined for an account listed by its own id.
+   */
   whose(key: string): string | undefined {
     const entry = [...this.entries.values()].find((held) => held.usage?.key === key && key.startsWith(`${held.usage.id}@`));
-    return entry && JSON.stringify([entry.usage?.account ?? entry.holder, entry.legacyKey]);
+    return entry && createHmac("sha256", this.secret).update(JSON.stringify([entry.usage?.account ?? entry.holder, entry.legacyKey])).digest("hex").slice(0, 16);
   }
 
   /** Maps discovered place-keyed local-only keys (`grok@<hash>`, `codex@<hash>`, `opencode@<hash>`) to their legacy pre-upgrade keys. */
@@ -810,7 +815,7 @@ export async function handleSharedUsageRequest(
   const rank = new Map(order.map((key, index) => [key, index]));
   const providers = fetched.report.providers
     .filter((account) => known.has(account.id) && !excludedAfter.has(account.key))
-    .map(({ statusline_offer: _offer, ...account }): ProviderUsage => account)
+    .map(({ statusline_offer: _offer, whose: _whose, ...account }): ProviderUsage => account)
     .sort((a, b) => {
       const left = rank.get(a.key);
       const right = rank.get(b.key);

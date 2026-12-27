@@ -29,8 +29,8 @@ export interface UsageLoginAccounts {
 export interface UsageAccountRemoval {
   readonly account: string;
   /**
-   * DELETE: the name the account was listed under (ProviderUsage.account) to whoever confirmed it. Where another account
-   * stands under its key by now, nothing is removed (409 account_changed). Absent from a page from before.
+   * DELETE: whose account it was (ProviderUsage.whose, null where the list said none) to whoever confirmed it. Where
+   * another one stands under its key by now, nothing is removed (409 account_changed). Absent from a page from before.
    */
   readonly shown?: string | null;
 }

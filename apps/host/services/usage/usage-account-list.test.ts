@@ -457,44 +457,53 @@ it("removes only the account that was confirmed, also where another one signed i
   const state = join(root, "state");
   mkdirSync(state);
   const list = new UsageAccountList(state, usage);
-  const accounts = async () => (await list.report()).providers.map(({ key, account }) => ({ key, account }));
+  /** Who the list names, and `whose` as it goes back with a removal. */
+  const told = async (refresh = false) => (await list.report(refresh)).providers.map(({ key, account, whose }) => ({ key, account, whose }))[0]!;
   const remove = async (body: unknown) => {
     const response = await list.handle(new Request("http://127.0.0.1/api/usage/accounts", { method: "DELETE", body: JSON.stringify(body) }));
     return response.status === 204 ? 204 : [response.status, (await response.json()).error.code];
   };
-  const [first] = await accounts();
-  expect(first).toEqual({ key: expect.stringMatching(/^codex@[0-9a-f]{12}$/), account: "first@example.test" });
-  const account = first!.key;
+  const first = await told(), account = first.key;
+  expect(first).toEqual({ key: expect.stringMatching(/^codex@[0-9a-f]{12}$/), account: "first@example.test", whose: expect.stringMatching(/^[0-9a-f]{16}$/) });
 
   // somebody else of the same workspace
   signIn("second@example.test", "ws-1");
-  expect(await remove({ account, shown: "first@example.test" })).toEqual([409, "account_changed"]);
+  expect(await remove({ account, shown: first.whose })).toEqual([409, "account_changed"]);
   expect(list.removed()).toEqual([]);
   // and the list says at once who is there
-  expect(await accounts()).toEqual([{ key: account, account: "second@example.test" }]);
+  const second = await told();
+  expect(second).toMatchObject({ key: account, account: "second@example.test" });
 
-  // the same email in another workspace is another account
+  // the same email in another workspace is another account, also where the list was read again before the answer
   signIn("second@example.test", "ws-3");
-  expect(await remove({ account, shown: "second@example.test" })).toEqual([409, "account_changed"]);
+  expect(await remove({ account, shown: second.whose })).toEqual([409, "account_changed"]);
+  signIn("second@example.test", "ws-4");
+  const third = await told(true);
+  expect(third.account).toBe("second@example.test");
+  expect(await remove({ account, shown: second.whose })).toEqual([409, "account_changed"]);
+  // nor does one that names nobody pass for it
+  expect(await remove({ account, shown: null })).toEqual([409, "account_changed"]);
   expect(await remove({ account, shown: 3 })).toEqual([400, "invalid_account"]);
   expect(list.removed()).toEqual([]);
 
   // a token that was renewed is the same account's
-  signIn("second@example.test", "ws-3", 1);
-  expect(await remove({ account, shown: "second@example.test" })).toBe(204);
+  signIn("second@example.test", "ws-4", 1);
+  expect(await told(true)).toEqual(third);
+  signIn("second@example.test", "ws-4", 2);
+  expect(await remove({ account, shown: third.whose })).toBe(204);
   expect(list.removed()).toEqual([account]);
 
   // somebody else signs in while the numbers of the one that was confirmed are read, and is there by the end; also where
   // another report has found them by then
   list.restore(account);
   for (const [email, then] of [["third@example.test", () => {}], ["fourth@example.test", () => { void usage.report(true); }]] as const) {
-    const shown = (await accounts())[0]!.account;
+    const { whose } = await told();
     now += 60 * 60_000;
-    meanwhile = () => { signIn(email, "ws-3"); then(); };
-    expect(await remove({ account, shown })).toEqual([409, "account_changed"]);
+    meanwhile = () => { signIn(email, "ws-4"); then(); };
+    expect(await remove({ account, shown: whose })).toEqual([409, "account_changed"]);
     expect(meanwhile).toBeNull();
     expect(list.removed()).toEqual([]);
-    expect(await accounts()).toEqual([{ key: account, account: email }]);
+    expect(await told()).toMatchObject({ key: account, account: email });
   }
 
   // a page from before names none

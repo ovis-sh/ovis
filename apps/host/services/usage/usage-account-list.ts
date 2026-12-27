@@ -229,7 +229,10 @@ export class UsageAccountList {
       const alias = aliases.get(key);
       return alias !== undefined && removed.has(alias);
     };
-    const listed = report.providers.filter((account) => !isRemoved(account.key));
+    const listed = report.providers.filter((account) => !isRemoved(account.key)).map((account) => {
+      const whose = this.usage.whose?.(account.key);
+      return whose === undefined ? account : { ...account, whose };
+    });
     const hidden = report.providers.filter((account) => isRemoved(account.key));
     return {
       report: { ...report, providers: listed, ...(hidden.length > 0 ? { removed: hidden } : {}) },
@@ -252,13 +255,14 @@ export class UsageAccountList {
       this.restore(key);
       return new Response(null, { status: 204 });
     }
-    const shown = body["shown"], stands = shown === undefined || await this.usage.stands?.(key) !== false;
-    const listed = (await this.usage.report()).providers.find((account) => account.key === key);
+    const shown = body["shown"], confirmed = shown !== undefined;
+    if (confirmed) await this.usage.stands?.(key);
+    const listed = (await this.usage.report()).providers.some((account) => account.key === key);
     if (!listed) return jsonResponse({ error: { code: "account_not_found", message: "This PC no longer lists that account" } }, 404);
-    // the report may have taken its time, and another one may have been made since: looked at once more, with nothing to wait for after it
-    const whose = this.usage.whose?.(key);
-    const changed = !stands || (shown !== undefined && (listed.account !== shown || await this.usage.stands?.(key, true) === false || this.usage.whose?.(key) !== whose));
-    if (changed) return jsonResponse({ error: { code: "account_changed", message: "Another account is signed in there now, and was not removed" } }, 409);
+    // the report may have taken its time: looked at once more, with nothing to wait for between that and the write
+    if (confirmed && (await this.usage.stands?.(key, true) === false || (this.usage.whose?.(key) ?? null) !== shown)) {
+      return jsonResponse({ error: { code: "account_changed", message: "Another account is signed in there now, and was not removed" } }, 409);
+    }
     this.change(({ keys, restored }) => ({
       keys: keys.includes(key) ? keys : [...keys, key],
       restored: restored.filter((account) => account !== key),
