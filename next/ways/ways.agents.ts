@@ -568,7 +568,7 @@ export const AGENT_WAYS: Ways = {
       const { length } = pc.typed;
       await page.getByRole("button", { name: "Start", exact: true }).click();
       await until(() => pc.typed.length > length && /^\/pane\/[^/]+/.test(new URL(page.url()).pathname));
-      return decodeURIComponent(new URL(page.url()).pathname.split("/")[3]!);
+      return decodeURIComponent(new URL(page.url()).pathname.split("/")[2]!);
     };
     await open("/new");
     await folder.fill("/home/me/shop");
@@ -906,7 +906,7 @@ export const AGENT_WAYS: Ways = {
     await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "next-workspace": "ctrl+alt+j" } })); });
     await open("/pane/export");
     await see(page.locator('.pc [data-menu="workspace:|stock"]').getByText("재고 세기"));
-    const pane = (): string => new URL(page.url()).pathname.split("/")[3]!;
+    const pane = (): string => new URL(page.url()).pathname.split("/")[2]!;
     // what the key does comes a moment after the pane
     await until(async () => { if (pane() === "export") await page.keyboard.press("Control+Alt+KeyJ"); await Bun.sleep(100); return pane() !== "export"; });
     equal(pane(), "count");
