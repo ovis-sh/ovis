@@ -233,7 +233,7 @@ async function tries({ page, pc, open }: Way, scripts: typeof BACK): Promise<voi
 }
 
 const DESKTOP = { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
-const fileAt = (path: string, line?: number): string => `/next/pane/pay/file/${encodeURIComponent(line === undefined ? path : `${path}#L${line}`)}`;
+const fileAt = (path: string, line?: number): string => `/pane/pay/file/${encodeURIComponent(line === undefined ? path : `${path}#L${line}`)}`;
 const linesOf = (page: Page): Locator => page.locator("pre.lines");
 /** Whether the line of that number stands within the box of the text. */
 const lineInSight = (page: Page, line: number): Promise<boolean> => linesOf(page).evaluate((box, line) => {

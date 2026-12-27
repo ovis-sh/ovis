@@ -1243,7 +1243,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
   "a device that has its alerts off sends none to try them, and one that its browser has no address for says so": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await withAlerts(page);
-    await open("/next/settings/alerts");
+    await open("/settings/alerts");
     const send = page.getByRole("button", { name: "Send test" }), again = page.getByRole("button", { name: "Turn alerts on again" });
     await see(send);
     await page.evaluate(async () => { await (await (await navigator.serviceWorker.getRegistration())!.pushManager.getSubscription())!.unsubscribe(); });

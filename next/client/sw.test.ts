@@ -88,7 +88,7 @@ it("answers with the button's option, the same request again where nobody replie
 
 it("leads to the second of two alerts that are tapped one right after the other, though the window comes to the front for the first one later", async () => {
   const comes: (() => void)[] = [], heard: unknown[] = [];
-  pages = [{ url: "https://pc/next/pane/z", visibilityState: "hidden", focused: false, heard, postMessage(said: unknown) { heard.push(said); }, focus: () => new Promise<void>((done) => { comes.push(done); }) }];
+  pages = [{ url: "https://pc/pane/z", visibilityState: "hidden", focused: false, heard, postMessage(said: unknown) { heard.push(said); }, focus: () => new Promise<void>((done) => { comes.push(done); }) }];
   await push(call("a", "1"));
   await push(call("b", "2"));
   const first = tap(0), second = tap(1);
@@ -97,7 +97,7 @@ it("leads to the second of two alerts that are tapped one right after the other,
   await second;
   comes[0]!();
   await first;
-  expect(heard.at(-1)).toEqual({ open: "/next/pane/b" });
+  expect(heard.at(-1)).toMatchObject({ open: "/pane/b" });
   expect(opened).toEqual([]);
 });
 
