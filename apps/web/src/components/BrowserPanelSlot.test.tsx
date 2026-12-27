@@ -35,6 +35,7 @@ it("says the address of a window in front of the page as long as there is one, f
     // one that has just come has none yet
     expect(await says(driven(2, "", true))).toBe("about:blank");
     expect(await says(driven(3, "https://accounts.example/sign-in", true))).toBe("https://accounts.example/sign-in");
-    expect(await says(driven(4, PAGE))).toBe(PAGE);
+    // and nothing of it once that has closed, also where the page went on by what was done there
+    expect(await says(driven(4, "http://127.0.0.1:5173/account"))).toBe(PAGE);
   } finally { reads.mockRestore(); }
 });

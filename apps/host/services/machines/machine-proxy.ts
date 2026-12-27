@@ -78,9 +78,8 @@ export async function forwardMachineRequest(manager: Pick<MachineManager, "endpo
   if (contentType) headers.set("content-type", contentType);
   const ifNoneMatch = request.headers.get("if-none-match");
   if (ifNoneMatch) headers.set("if-none-match", ifNoneMatch);
-  // An SDK caller stays one on the receiving PC: a delegated pane's approvals there stay with its person. Not one that only
-  // watches: as an agent's it would be told there what the agent is, and a device that watches is not
-  if (!readOnly && fromSdkCaller(request.headers)) headers.set(SDK_CLIENT_HEADER, request.headers.get(SDK_CLIENT_HEADER)!);
+  // an SDK caller stays one on the receiving PC: a delegated pane's approvals there stay with its person
+  if (fromSdkCaller(request.headers)) headers.set(SDK_CLIENT_HEADER, request.headers.get(SDK_CLIENT_HEADER)!);
   // The receiver's app mutation markers; this server has already checked the caller.
   if (movePath) headers.set("x-herdr-update", "1");
   if (accountRecords) headers.set("x-herdr-machine", "1");
@@ -124,8 +123,12 @@ export async function forwardMachineRequest(manager: Pick<MachineManager, "endpo
   const watchedPrompt = readOnly && path === "pane/prompt";
   const target = new URL(`${endpoint.url}/api/${passiveRoster ? "session/passive" : path}${url.search}`);
   if (watchedPrompt) target.searchParams.set("plan", "0");
-  // nor a browser panel's page: only who holds it and what was done there (packages/protocol/browser-control.ts)
-  if (readOnly && /^browser-panels\/[^/]+\/control$/.test(path)) target.searchParams.set("frame", "0");
+  // nor a browser panel's page: only who holds it and what was done there (packages/protocol/browser-control.ts).
+  // An older PC knows only how to leave the picture out
+  if (readOnly && /^browser-panels\/[^/]+\/control$/.test(path)) {
+    target.searchParams.set("frame", "0");
+    target.searchParams.set("watches", "1");
+  }
   // nor has it the PC run its shell profile again: the PC sees this server's full token, not the watch
   if (readOnly && (path === "agent-catalog" || path === "agents")) {
     target.searchParams.delete("recheck");

@@ -15,8 +15,7 @@ export interface Beside {
   held: boolean;
   /** The last one of it, a JPEG: another object when it is another one. */
   picture: Uint8Array | null;
-  /** Which of its windows stands in front, or it itself, and in which one the picture was drawn. */
-  front?: string | undefined;
+  /** What it was drawn in: what stands in front, by the name that `page` has for that, or what did before. */
   drawnIn?: string | undefined;
 }
 
@@ -121,22 +120,19 @@ interface Viewer {
   wire: Wire | null;
   uses: boolean;
   room: Room;
-  /** What it was told last on this connection, and which picture. `waits`: how large those are that it has not said to have shown, and of which window, and `seen` how many came before. */
+  /** What it was told last on this connection, and which picture. `waits`: how large those are that it has not said to have shown, and `seen` how many came before. */
   told: string;
   shown: Uint8Array | null;
-  waits: { size: number; of: string | undefined }[];
+  waits: number[];
   seen: number;
-  /** Which window the last one was of that it has shown. What somebody begins is meant for that one, and for none before they have seen one. */
-  sees?: { readonly of: string | undefined } | undefined;
-  /** The buttons of the mouse that it holds down in the page, each by its number, and the keys, by their names, and in which of its windows each went down. */
-  down: Map<number | string, string | undefined>;
-  /** In which one somebody has begun to write what an input method has not ended yet, null where in none. */
-  writes?: string | null | undefined;
+  /** What it has begun in the page and not ended, each by its name (`nameOf`), and in which window: the buttons and the keys that are down, and the word that an input method writes. */
+  begun: Map<number | string, string | undefined>;
   leaving?: ReturnType<typeof setTimeout>;
 }
 
-/** A button or a key, as `down` has it. */
-const nameOf = (deed: Extract<Deed, { type: "pointer" | "key" }>): number | string => deed.type === "pointer" ? deed.button : deed.code || deed.key;
+/** A button by its number and a key by its name, as `begun` has them, and WORD for what is written. */
+const nameOf = (deed: Extract<Deed, { type: "pointer" | "key" | "text" | "composing" }>): number | string => deed.type === "pointer" ? deed.button : deed.type === "key" ? deed.code || deed.key : WORD;
+const WORD = "";
 
 /** Who shows the web page beside a pane, and uses it. */
 export class Browsers {
@@ -174,8 +170,8 @@ export class Browsers {
         const before = this.#viewers.get(key);
         mine = wire;
         if (before) this.#letGo(before);
-        // it takes the place that it had, with the keys that are still down, and is told all of it anew
-        const viewer: Viewer = { pane, wire, uses, room, told: "", shown: null, waits: [], seen: 0, sees: before?.sees, down: before?.down ?? new Map() };
+        // it takes the place that it had, with what it has begun there, and is told all of it anew
+        const viewer: Viewer = { pane, wire, uses, room, told: "", shown: null, waits: [], seen: 0, begun: before?.begun ?? new Map() };
         this.#viewers.set(key, viewer);
         clearTimeout(before?.leaving);
         before?.wire?.close(DONE);
@@ -209,8 +205,7 @@ export class Browsers {
     const word = BrowserInput.safeParse(said).data;
     if (word?.type === "there") this.#tell(viewer, true);
     if (word?.type === "seen" && word.frames > viewer.seen && word.frames <= viewer.seen + viewer.waits.length) {
-      const last = viewer.waits.splice(0, word.frames - viewer.seen).at(-1);
-      if (!word.missed) viewer.sees = last;
+      viewer.waits.splice(0, word.frames - viewer.seen);
       viewer.seen = word.frames;
       this.#tell(viewer);
     }
@@ -237,28 +232,28 @@ export class Browsers {
 
   /**
    * In which of its windows a deed is done: undefined is the one that stands in front by then, and null is none. What somebody
-   * begins is meant for the one whose picture they see, and is lost once another one has come in front of that: a password is not
-   * to land there. What they go on with, or end, is done where it began.
+   * begins is meant for the one that they saw, as they say it, and is lost once another one has come in front of that: a password
+   * is not to land there. What they go on with, or end, is done where it began.
    */
-  #within(viewer: Viewer, deed: Deed, front: string | undefined): string | null | undefined {
-    const { sees, down } = viewer, seen = sees?.of === front ? front : null, its = (name: number | string | undefined) => name !== undefined && down.has(name) ? down.get(name) : null;
+  #within({ begun }: Viewer, deed: Deed, front: string | undefined): string | null | undefined {
+    const its = (name: number | string | undefined) => name !== undefined && begun.has(name) ? begun.get(name) : null;
     switch (deed.type) {
-      case "wheel": return seen;
-      case "copy": return sees?.of;
-      case "key": return deed.do === "down" && !deed.again ? seen : its(nameOf(deed));
-      case "pointer": return deed.do === "down" ? seen : deed.do === "up" ? its(deed.button) : deed.buttons ? its([...down.keys()].findLast((name) => typeof name === "number")) : undefined;
-      case "text": case "composing": {
-        const { writes = seen } = viewer;
-        viewer.writes = deed.type === "composing" && deed.text ? writes : undefined;
-        return writes;
-      }
       // an answer and a choice name what they are for
       case "answer": case "pick": case "open": case "back": case "forward": case "reload": case "take": case "give": case "close": case "close_window": return undefined;
+      case "copy": return deed.front;
+      case "key": if (deed.do === "up" || deed.again) return its(nameOf(deed)); break;
+      case "pointer":
+        if (deed.do === "up") return its(deed.button);
+        if (deed.do === "move") return deed.buttons ? its([...begun.keys()].findLast((name) => typeof name === "number")) : undefined;
+        break;
+      case "text": case "composing": if (begun.has(WORD) && (deed.front ?? begun.get(WORD)) === begun.get(WORD)) return begun.get(WORD); break;
+      case "wheel":
     }
+    return deed.front === undefined || deed.front === front ? front : null;
   }
 
   #do(viewer: Viewer, deed: Deed, letters = 0): void {
-    const { pane, wire, down } = viewer, { id: page = pane, front } = this.pages.of(pane) ?? {};
+    const { pane, wire, begun } = viewer, { id: page = pane, page: { front } = {} } = this.pages.of(pane) ?? {};
     const tell = (answer?: Answer): void => { if (answer) wire?.send(JSON.stringify(answer)); };
     // whoever has it next has no button down
     if (deed.type === "give") for (const one of this.#viewers.values()) if (this.pages.of(one.pane)?.id === page) this.#letGo(one);
@@ -271,13 +266,16 @@ export class Browsers {
     if (deed.type === "pointer" && deed.do === "move") return way.move("mouse", does);
     // a button that is down comes up, however much waits
     if (!(deed.type === "pointer" && deed.do === "up") && !way.takes(letters)) return tell({ type: "failed", why: "stuck" });
-    if (deed.type === "pointer" || deed.type === "key") { if (deed.do === "down") down.set(nameOf(deed), within); else down.delete(nameOf(deed)); }
+    if (deed.type === "pointer" || deed.type === "key" || deed.type === "text" || deed.type === "composing") {
+      const lasts = "do" in deed ? deed.do === "down" : deed.type === "composing" && deed.text !== "";
+      if (lasts) begun.set(nameOf(deed), within); else begun.delete(nameOf(deed));
+    }
     void way.go(does, letters).then(tell);
   }
 
   /** The buttons that it holds down come up, and press nothing: not on what they went down on, but outside of the page. A key would press something there. */
   #letGo(viewer: Viewer): void {
-    for (const button of [...viewer.down.keys()]) if (typeof button === "number") this.#do(viewer, { type: "pointer", do: "up", x: -1, y: -1, button, buttons: 0, clicks: 0 });
+    for (const button of [...viewer.begun.keys()]) if (typeof button === "number") this.#do(viewer, { type: "pointer", do: "up", x: -1, y: -1, button, buttons: 0, clicks: 0 });
   }
 
   /** A page has the room of the window that was opened or used last, and none of a window that is gone. */
@@ -300,18 +298,18 @@ export class Browsers {
     const { wire, uses, waits } = viewer, beside = this.pages.of(viewer.pane), picture = beside?.picture;
     if (!wire) return;
     // a word that was not written to its end as they gave it back is over
-    if (!beside?.page.taken) viewer.writes = undefined;
+    if (!beside?.page.taken) viewer.begun.delete(WORD);
     // who only watches is not told either what becomes of it meanwhile, as that a window opened there
-    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, blank: undefined, dialog: undefined, pick: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined, window: undefined, loading: false, back: false, forward: false } });
+    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, front: undefined, blank: undefined, dialog: undefined, pick: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined, window: undefined, loading: false, back: false, forward: false } });
     const told = JSON.stringify({ type: "page", uses, page } satisfies BrowserWord);
     if (again || told !== viewer.told) wire.send(told);
     viewer.told = told;
     // the one before may come again
     if (!picture) viewer.shown = null;
     // nor is one shown under the name of a window that has come in front of it since
-    if (!uses || !picture || picture === viewer.shown || beside.drawnIn !== beside.front || waits.length === MOST || (waits.length && waits.reduce((sum, { size }) => sum + size, picture.length) > MOST_BYTES)) return;
+    if (!uses || !picture || picture === viewer.shown || beside.drawnIn !== beside.page.front || waits.length === MOST || (waits.length && waits.reduce((sum, size) => sum + size, picture.length) > MOST_BYTES)) return;
     viewer.shown = picture;
-    waits.push({ size: picture.length, of: beside.drawnIn });
+    waits.push(picture.length);
     wire.send(picture);
   }
 }
