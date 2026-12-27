@@ -726,7 +726,7 @@ export const TERMINAL_WAYS: Ways = {
     equal(terminal.typed, "once!x");
   } },
 
-  "that keys are not confirmed yet is said until the lost connection is, without a moment in which nothing is": { async walk({ page, pc, open }) {
+  ...Object.fromEntries([false, true].map((goesOn) => [`that keys are not confirmed yet is said until the lost connection is, without a moment in which nothing is${goesOn ? ", also to who goes on typing" : ""}`, { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const terminal = pc.terminal("pay"), place = page.locator("[data-notice]");
     terminal.print("$ ");
@@ -739,15 +739,19 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.type("x");
     await see(place.getByText("Waiting for the PC to confirm input…", { exact: true }));
     // each that stood there, one after the other
-    deepEqual(await page.evaluate(() => new Promise<string[]>((over) => {
+    const all = page.evaluate(() => new Promise<string[]>((over) => {
       const said: string[] = [], look = (): void => {
-        const now = document.querySelector("[data-notice]")?.textContent?.replace(/ · .*/, "") ?? "", next = now.startsWith("Waiting") ? "waits" : now === "" ? "nothing" : "lost";
+        const now = document.querySelector("[data-notice]")?.textContent ?? "", next = now.startsWith("Waiting") ? "waits" : now === "" ? "nothing" : now.startsWith("Input held") ? "held" : "lost";
         if (said.at(-1) !== next) said.push(next);
         if (next === "lost") over(said); else requestAnimationFrame(look);
       };
       look();
-    })), ["waits", "lost"]);
-  } },
+    }));
+    let isOver = false;
+    void all.finally(() => { isOver = true; });
+    while (goesOn && !isOver) { await page.keyboard.type("y"); await Bun.sleep(150); }
+    deepEqual(await all, goesOn ? ["waits", "held", "lost"] : ["waits", "lost"]);
+  } } satisfies Ways[string]])),
 
   "what is typed while the connection is cut arrives once": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");

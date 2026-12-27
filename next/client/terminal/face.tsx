@@ -233,8 +233,11 @@ function said({ box, line: { state, since, held, secret, unsure, caught, confirm
   if (broken) return short ? brief(t.notDrawn, null, button(t.openAgain, again, true)) : <Said><span className="min-w-0 flex-1">{t.notDrawn}</span>{button(t.openAgain, again, true)}</Said>;
   if (state === "opening" || state === "lost" || (state === "live" && !ready)) {
     const gone = Date.now() - since, typed = held ?? unsure;
-    // what was said of the keys before holds until then
-    if (gone < SAY_MS) return !confirming ? null : short ? brief(t.confirmInput, null) : <Said><span>{t.confirmInput}</span></Said>;
+    // that keys are not confirmed holds until then, or what has become of them since, as the foot of the PC says it
+    if (gone < SAY_MS) {
+      const [word, what] = unsure !== null ? [t.checkInput, unsure] : held !== null ? [t.inputHeld, held] : [t.confirmInput, null];
+      return !confirming ? null : short ? brief(word, what) : <Said><span>{word}</span>{what !== null && words(what)}</Said>;
+    }
     const text = `${at.connection !== "connecting" && why || (ready ? t.comesBack : t.opensTerminal)} · ${t.seconds(Math.floor(gone / 1000))}`;
     if (short) return brief(text, typed, !isOn(at) && <Helps pc={at} look={`${SMALL} text-accent`} />);
     return <Said><span className="min-w-0 flex-1">{text}</span>{!isOn(at) && <Helps pc={at} look={`${SMALL} text-accent`} />}{typed !== null && words(typed)}</Said>;
