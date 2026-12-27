@@ -478,7 +478,8 @@ it("removes only the account that was confirmed, also where another one signed i
   signIn("second@example.test", "ws-3");
   expect(await remove({ account, shown: second.whose })).toEqual([409, "account_changed"]);
   signIn("second@example.test", "ws-4");
-  const third = await told(true);
+  now += 60 * 60_000;
+  const third = await told();
   expect(third.account).toBe("second@example.test");
   expect(await remove({ account, shown: second.whose })).toEqual([409, "account_changed"]);
   // nor does one that names nobody pass for it
