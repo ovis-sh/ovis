@@ -38,9 +38,11 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
       return on && kinds.some((kind) => on.dataset["menu"]!.startsWith(`${kind}:`)) && (!field || field.matches(".xterm-helper-textarea")) ? on : null;
     };
     const open = (on: HTMLElement, target: EventTarget | null, x: number, y: number): void => { before.current = document.activeElement; ask({ key: on.dataset["menu"]!, agent: on.dataset["agent"], on: target as Element, x, y, by, open: true }); };
+    /** The menu that comes lies under the finger that asked for it. iOS marks words half a second after that went down, and the first press beside them would only take the mark away. */
+    const hold = (is: boolean): void => { held = is; document.documentElement.style.webkitUserSelect = is ? "none" : ""; };
     const rest = (on: HTMLElement, target: EventTarget | null, x: number, y: number): void => {
       const menu = (): void => { by = "finger"; open(on, target, x, y); };
-      held = true;
+      hold(true);
       if (target!.dispatchEvent(new CustomEvent<Rests>(RESTS, { bubbles: true, cancelable: true, detail: { x, y, menu } }))) menu();
     };
     const isPane = (on: HTMLElement): boolean => on.dataset["menu"]!.startsWith("pane:");
@@ -55,7 +57,7 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
       event.preventDefault();
       event.stopPropagation();
     };
-    document.addEventListener("pointerdown", ({ pointerType }) => { by = pointerType === "mouse" ? "mouse" : "finger"; held = false; }, early);
+    document.addEventListener("pointerdown", ({ pointerType }) => { by = pointerType === "mouse" ? "mouse" : "finger"; hold(false); }, early);
     document.addEventListener("mousedown", button, early);
     document.addEventListener("mouseup", button, early);
     document.addEventListener("contextmenu", (event) => {
@@ -87,12 +89,14 @@ export function useAsked(...kinds: readonly string[]): [asked: Asked | null, clo
       const { left, bottom } = (event.target as Element).getBoundingClientRect(), box = on.getBoundingClientRect(), within = (at: number, from: number, to: number) => Math.min(Math.max(at, from), to);
       open(on, event.target, within(left, box.left, box.right), within(bottom, box.top, box.bottom));
     }, { signal });
-    const lift = (): void => { clearTimeout(rests); held = false; down = undefined; };
+    const lift = (): void => { clearTimeout(rests); if (held) hold(false); down = undefined; };
     document.addEventListener("touchstart", ({ target, touches }) => {
       lift();
       const on = over(target);
       if (!on || isPane(on) || touches.length > 1) return;
       down = touches[0]!;
+      // a row that is taken away meanwhile stands in no page, and only itself hears of the finger's end
+      for (const type of ["touchend", "touchcancel"]) target!.addEventListener(type, lift, { signal, passive: true });
       rests = setTimeout(() => rest(on, target, down!.clientX, down!.clientY), RESTS_MS);
     }, { ...early, passive: true });
     document.addEventListener("touchmove", ({ touches: [now] }) => { if (down && now && Math.hypot(now.clientX - down.clientX, now.clientY - down.clientY) > SLOP) clearTimeout(rests); }, { ...early, passive: true });
