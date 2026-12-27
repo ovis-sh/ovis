@@ -5,7 +5,7 @@ import { notificationTargets } from "./lib/notificationTarget.ts";
 import { nobodyChanged } from "./lib/otherClient.ts";
 import { serverIdOfPath } from "./lib/shellMode.ts";
 import { Shown } from "./shown.ts";
-import { nextWay, todays } from "./way.ts";
+import { beforeAt, nextWay, todays } from "./way.ts";
 
 /** Before the new client starts: the page at `/s/<server_id>/next/` hands it the way to the PCs of this device. */
 const page = serverIdOfPath(location.pathname)!;
@@ -27,7 +27,9 @@ const opensToday = (serverId: string): void => {
   countBack(page, false);
   nobodyChanged();
   const [, pc, pane, view] = /^#((?:\/pc\/[^/]+)+)\/pane\/([^/]+)(?:\/(terminal))?/.exec(location.hash) ?? [];
-  location.replace(pc?.startsWith(`/pc/${page}`) ? todays(page, pc, decodeURIComponent(pane!), view) : todays(page));
+  const there = pc?.startsWith(`/pc/${page}`) ? todays(page, pc, decodeURIComponent(pane!), view) : todays(page);
+  // the first page of that PC says what is wrong, and leads on to the earlier client where the PC is as old as that
+  location.replace(there.replace(beforeAt(page), `/s/${page}/`));
 };
 const pcs = import("./pcs.ts").then(({ PhonePcs }) => new PhonePcs(shown, opensToday));
 // this device may have been told to forget the PC since

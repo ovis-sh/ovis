@@ -17,7 +17,7 @@ import { asEventStream } from "./lib/relay/relayStreams.ts";
 import { keyAgain, SIGN_IN_KEY_REGISTERED_EVENT } from "./lib/account/signInKey.ts";
 import { readRemovals, subscribeRemovals } from "./lib/relay/removedPcs.ts";
 import { revokeResourceUrl } from "./lib/relay/resources.ts";
-import { RelayUnreachableError } from "./lib/relay/channel.ts";
+import { RelayUnreachableError, SecurityOfferChangedError } from "./lib/relay/channel.ts";
 import { failureOf } from "./lib/relay/shellState.ts";
 import { compareVersions, parseVersion } from "./lib/relay/skew.ts";
 import { openRelayTransport, type RelayTransport } from "./lib/relay/transport.ts";
@@ -110,6 +110,12 @@ export class PhonePc {
     if (why === "relay-unreachable") return error instanceof RelayUnreachableError ? "relay" : undefined;
     return why === "pc-offline" || why === "pc-unresponsive" ? "pc" : "other";
   }
+
+  /** Why the last try failed, in all that is known of it; undefined while none has. */
+  get why(): Why | undefined { return this.#failed && failureOf(this.#failed.error, { code: false, paired: true }); }
+
+  /** On which way what the two agree on for their security was changed, where that is why the last try ended. */
+  get blocked(): "relay" | "network" | undefined { const error = this.#failed?.error; return error instanceof SecurityOfferChangedError ? error.path : undefined; }
 
   /** What it sends goes through a relay just now, and not straight to this device. */
   get relayed(): boolean { return this.#transport?.route === "relay"; }

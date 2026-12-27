@@ -26,7 +26,7 @@ export interface AccountDevice extends Removes { readonly id: string; readonly n
 export interface AccountPc extends Removes { readonly id: string; readonly name: string; readonly seen: number | null; /** It was signed in with a code, and nobody has added it. */ readonly waits: boolean }
 /** Whoever is signed in: what is asked and done by it is so for this sign-in alone. */
 export interface SignedIn {
-  readonly provider: string; readonly account: string;
+  readonly provider: string; readonly account: string; /** This very sign-in, as `Way.signedInAs` names it. */ readonly as: string;
   /** null: the service does not tell. */
   readonly devices: () => Promise<readonly AccountDevice[] | null>; readonly pcs: () => Promise<readonly AccountPc[]>;
   readonly signOut: () => Promise<void>;
