@@ -269,8 +269,8 @@ export async function handleDevicesApi(request: Request, pathname: string, query
       if (!d.ownWindow) return fail(403, "local_required", "Manage Tailscale devices on this PC's own screen.");
       if (pathname.endsWith("/answer")) {
         if (!hasMachine) return fail(403, "invalid_origin", "Manage devices from this app");
-        const { id, decision } = await request.json() as { id: string; decision: string };
-        if (d.returning?.id !== id) return fail(404, "tailnet_node_gone", "That device is no longer waiting.");
+        const { id, decision, asked_at: asked } = await request.json() as { id: string; decision: string; asked_at?: string };
+        if (d.returning?.id !== id || (asked !== undefined && asked !== d.returning.asked_at)) return fail(404, "tailnet_node_gone", "That device is no longer waiting.");
         d.returningAnswers.push(`${decision} ${id}`);
         d.returning = null;
       }

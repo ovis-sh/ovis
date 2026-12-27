@@ -240,7 +240,8 @@ export const ASK_WAYS: Ways = {
       };
     }), [name, value] as const);
     await open("/next");
-    await page.waitForFunction(async () => (await indexedDB.databases()).some(({ name }) => name === "ovis-account"));
+    // made by the page, which gives it its form
+    await until(() => page.evaluate(async () => (await indexedDB.databases()).some(({ name }) => name === "ovis-account")));
     await keep(page, "ended_signin", { account: "a", sign_in_id: "1" });
     await page.reload();
     const told = page.getByText("Your sign-in ended.", { exact: false });

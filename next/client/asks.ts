@@ -90,10 +90,7 @@ export const lookAgain = (): void => { for (const each of running) each.again();
 /** `changed`: it waits no more, and nothing was done. */
 export async function answerDevice({ id, asked_at }: Returning, allow: boolean): Promise<"done" | "changed" | "locked" | "failed"> {
   try {
-    // the PC knows an answer by the device alone, which may have asked anew since the card was drawn
-    const { pending } = await nodes();
-    if (pending?.id !== id || pending.asked_at !== asked_at) return "changed";
-    const { ok, status } = await fetch(`${NODES}/answer`, { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ id, decision: allow ? "allow" : "decline" }), signal: within(20_000) });
+    const { ok, status } = await fetch(`${NODES}/answer`, { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ id, decision: allow ? "allow" : "decline", asked_at }), signal: within(20_000) });
     return ok ? "done" : status === 404 ? "changed" : status === 423 ? "locked" : "failed";
   } catch { return "failed"; }
 }
