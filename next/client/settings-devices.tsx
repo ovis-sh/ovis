@@ -68,8 +68,8 @@ export function DevicesSettings({ pcs, watchOnly, load, children }: { pcs: reado
   const [health, setHealth] = useState<BridgeHealth | null>(null);
   const [account, setAccount] = useState<{ kind: "loading" | "ok" | "error"; data?: AccountStatus; error?: string }>({ kind: "loading" });
   /** Whether this device may do more than watch: as the PC has said since the page was opened, or the last time where it is off. */
-  const [heard, setHeard] = useState(false), isKnown = heard || (!own.brief && (own.connection === "off" || own.connection === "lost") && own.seen !== null);
-  useEffect(() => { if (own.connection === "live") setHeard(true); }, [own.connection]);
+  const [heard, setHeard] = useState<string | null>(null), isKnown = heard === own.address || (!own.brief && (own.connection === "off" || own.connection === "lost") && own.seen !== null);
+  useEffect(() => { if (own.connection === "live") setHeard(own.address); }, [own.connection, own.address]);
   const [devices, setDevices] = useState<PairedDevice[] | null>(null), [revokeAllLocal, setRevokeAllLocal] = useState(false);
   const [devError, setDevError] = useState<string | null>(null), [checking, setChecking] = useState(false), [pairedNote, setPairedNote] = useState<string | null>(null), [pairingSelf, setPairingSelf] = useState(false);
   const [renamingDev, setRenamingDev] = useState<{ id: string; label: string; busy: boolean; error: string | null } | null>(null);

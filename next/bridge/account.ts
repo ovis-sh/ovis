@@ -88,7 +88,7 @@ async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: b
     signOut: () => service.signOut(),
     ...!isOwnWindow ? {} : { addThisPc: async () => {
       try {
-        const added = await addPc(service, session, os(), ask);
+        const added = await addPc(service, store, session, os(), ask);
         changed();
         return typeof added === "string" ? added : { taken: () => takeAdded(service, store, session, added, ask) };
       } catch (error) { warn("this PC was not added", error); return refusal(error); }

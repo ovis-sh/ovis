@@ -43,7 +43,7 @@ const mine = (): AccountService => service.forSignIn(session);
 it("brings the PC into the account of whoever is signed in, and has it told which one before it is admitted", async () => {
   await signIn();
   const { ask, asked } = pc();
-  expect(await addPc(mine(), session, "linux", ask)).toBe("done");
+  expect(await addPc(mine(), store, session, "linux", ask)).toBe("done");
   expect(fake.pcs(ACCOUNT)).toMatchObject([{ server_id: PC, label: "attic" }]);
   expect(asked.slice(-2)).toEqual([`/api/account/relay-account {"account":"${ACCOUNT}","provider":"github"}`, `/api/account/one-press {"account":"${ACCOUNT}"}`]);
 });
@@ -51,28 +51,28 @@ it("brings the PC into the account of whoever is signed in, and has it told whic
 it("waits for another device where the sign-in was made with a code, and presses nothing itself", async () => {
   await signIn(true);
   const { ask, asked } = pc();
-  expect(await addPc(mine(), session, "linux", ask)).toMatchObject({ id: PC, listing: fake.pcs(ACCOUNT)[0]!.listing_id });
+  expect(await addPc(mine(), store, session, "linux", ask)).toMatchObject({ id: PC, listing: fake.pcs(ACCOUNT)[0]!.listing_id });
   expect(asked.some((one) => one.startsWith("/api/account/one-press"))).toBe(false);
   expect((await mine().listUnconfirmedPcs()).map(({ server_id }) => server_id)).toEqual([PC]);
 });
 
 it("lists nothing while the relay is off, or where this is not the PC's own window", async () => {
   await signIn();
-  expect(await addPc(mine(), session, null, pc({ phase: "off" }).ask)).toBe("relay_off");
-  expect(await addPc(mine(), session, null, pc({ server_id: undefined, public_key: undefined }).ask)).toBe("refused");
+  expect(await addPc(mine(), store, session, null, pc({ phase: "off" }).ask)).toBe("relay_off");
+  expect(await addPc(mine(), store, session, null, pc({ server_id: undefined, public_key: undefined }).ask)).toBe("refused");
   expect(fake.pcs(ACCOUNT)).toEqual([]);
 });
 
 it("says that the PC did not join where it says so itself", async () => {
   await signIn();
-  expect(await addPc(mine(), session, null, pc({}, 409).ask)).toBe("refused");
+  expect(await addPc(mine(), store, session, null, pc({}, 409).ask)).toBe("refused");
 });
 
 it("tells two PCs of one name apart", async () => {
   await signIn();
   const other = generateKeyPair().publicKey;
   await mine().putPc(deriveServerId(other), { label: "Attic", public_key: Buffer.from(other).toString("hex"), relay: "wss://relay.ovis.sh" });
-  await addPc(mine(), session, null, pc().ask);
+  await addPc(mine(), store, session, null, pc().ask);
   const names = fake.pcs(ACCOUNT).map(({ label }) => label.toLowerCase());
   expect(new Set(names).size).toBe(2);
 });
@@ -98,7 +98,7 @@ it("signs only with a confirmed key of this very sign-in that the account's list
 /** This PC asks to be added by a sign-in with a code. */
 async function asks(): Promise<Waiting> {
   await signIn(true);
-  const waiting = await addPc(mine(), session, "linux", pc().ask);
+  const waiting = await addPc(mine(), store, session, "linux", pc().ask);
   if (typeof waiting === "string") throw new Error(waiting);
   return waiting;
 }
@@ -186,7 +186,7 @@ it("waits for a yes that was said before the page had looked for its request", a
     if (new URL(input instanceof Request ? input.url : input).pathname.endsWith("/admit")) for (const one of fake.pcs(ACCOUNT)) Object.assign(one, { listed_by_device: false, admitted_at: new Date(now).toISOString() });
     return answer;
   } });
-  const waiting = await addPc(mine(), session, "linux", ask) as Waiting;
+  const waiting = await addPc(mine(), store, session, "linux", ask) as Waiting;
   // no longer than the request itself had
   expect([waiting.id, new Date(waiting.until).toISOString()]).toEqual([PC, until!]);
 });
@@ -224,7 +224,7 @@ it("does nothing about a request whose number cannot be read", async () => {
     const body = await answer.json() as { pcs: object[] };
     return Response.json({ ...body, pcs: body.pcs.map((one) => ({ ...one, listing_id: "?", asking_until: new Date(now - 1).toISOString() })) });
   } });
-  expect(await addPc(mine(), session, "linux", pc().ask)).toBe("refused");
+  expect(await addPc(mine(), store, session, "linux", pc().ask)).toBe("refused");
   expect(sent).toEqual(["GET"]);
 });
 
@@ -232,4 +232,12 @@ it("lets nobody remove anything by a way of signing in that is new, or of which 
   const way = (more: object = {}): object => ({ provider: "github", added_at: new Date(now).toISOString(), ...more }), of = (...identities: object[]) => isSettled("github", identityAnswer({ identities }), now);
   expect([of(way()), of(way({ how: "email", deniable_until: new Date(now - 1).toISOString() }))]).toEqual([true, true]);
   expect([of(way({ how: "email", deniable_until: new Date(now + MINUTE).toISOString() })), of(way({ provider: "google" })), of(), isSettled("github", identityAnswer({}), now), isSettled("github", null, now)]).toEqual([false, false, false, false, false]);
+});
+
+it("presses nothing at once either for somebody who signed out as the PC was admitted", async () => {
+  await signIn();
+  const { ask, asked } = pc(), by = mine(), admit = by.admitPc.bind(by);
+  by.admitPc = async (...of) => { const admitted = await admit(...of); await store.set("session", undefined); return admitted; };
+  expect(await addPc(by, store, session, "linux", ask)).toBe("refused");
+  expect(asked.some((one) => one.startsWith("/api/account/one-press"))).toBe(false);
 });

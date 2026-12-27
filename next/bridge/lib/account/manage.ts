@@ -36,6 +36,7 @@ export type Added = "done" | "relay_off" | "refused" | Waiting;
 export interface Waiting { readonly id: string; readonly listing: string | undefined; readonly until: number }
 interface Relay { readonly phase?: string; readonly server_id?: string | null; readonly public_key?: string | null; readonly relay?: string; readonly name?: string | null }
 
+const isStill = async (store: AccountStore, session: AccountSession): Promise<boolean> => { const now = await store.get("session"); return now !== undefined && now.account === session.account && sameSignIn(now, session); };
 const patience = (): AbortSignal => AbortSignal.timeout(15_000);
 /** What takes no signal of its own. */
 const soon = <T>(work: Promise<T>, ms = 15_000): Promise<T> => { let timer: ReturnType<typeof setTimeout>; return Promise.race([work, new Promise<never>((_, late) => { timer = setTimeout(() => { late(new DOMException("No answer in time", "TimeoutError")); }, ms); })]).finally(() => { clearTimeout(timer); }); };
@@ -46,7 +47,7 @@ const askedUntil = ({ asking_until: until, invited_at: invited, added_at: added 
  * Brings the PC that serves this page into the account, with one press in its own window: it is listed by its relay key and its
  * own proof, admitted by the service, and then takes the service's word itself (docs/account.md, "Adding a PC").
  */
-export async function addPc(service: AccountService, session: AccountSession, os: AccountOs | null, ask: (path: string, body?: object) => Promise<Response>): Promise<Added> {
+export async function addPc(service: AccountService, store: AccountStore, session: AccountSession, os: AccountOs | null, ask: (path: string, body?: object) => Promise<Response>): Promise<Added> {
   const relay = await (await ask("/api/relay")).json() as Relay;
   if (relay.phase === "off") return "relay_off";
   const { server_id: id, public_key: key, relay: way } = relay;
@@ -82,6 +83,8 @@ export async function addPc(service: AccountService, session: AccountSession, os
     const now = (await service.listAllPcs(patience())).find((pc) => pc.server_id === id && pc.listing_id === mine?.listing_id);
     return now && mine ? { id, listing: now.listing_id ?? undefined, until: askedUntil(now.unconfirmed ? now : mine) } : "refused";
   }
+  // whoever signed out meanwhile wants it no more. From the request on it is done: signing out then takes no PC out of the account
+  if (!await isStill(store, session)) return "refused";
   return (await ask("/api/account/one-press", { account })).ok ? "done" : "refused";
 }
 
@@ -93,8 +96,7 @@ export async function takeAdded(service: AccountService, store: AccountStore, se
   const isOver = (): boolean => accountNow() > waiting.until, now = async (): Promise<"stopped" | null> => {
     const relay = await (await ask("/api/relay")).json() as Relay;
     // last of all, as somebody may sign out while the PC takes its time
-    const held = await store.get("session");
-    return held !== undefined && held.account === session.account && sameSignIn(held, session) && relay.server_id === waiting.id ? null : "stopped";
+    return await isStill(store, session) && relay.server_id === waiting.id ? null : "stopped";
   };
   /** The next press makes a new one, which only this sign-in can make room for. */
   const expires = async (): Promise<"expired"> => {

@@ -24,8 +24,8 @@ export function SignInWays({ of, done, again = false }: { of: Account; done: () 
     setSaid("");
     setStep({ page: null, code: null });
     void of.signIn(way, mine.signal, (shown) => { if (!mine.signal.aborted) setStep(shown); }).then((end) => {
-      // it may have been done already as somebody called it off
-      if (end === "done") { if (under.current === mine) setStep(null); done(); return; }
+      // it may have been done already as somebody called it off. They are signed in then, and what was begun after it can be kept no more (signInFor)
+      if (end === "done") { under.current?.abort(); setStep(null); done(); return; }
       if (mine.signal.aborted || end === "leaves") return;
       setStep(null);
       setSaid(w.ends[end]);
