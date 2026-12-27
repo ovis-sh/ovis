@@ -167,7 +167,7 @@ function AgentsPage({ pcs, own, watchOnly, w }: { pcs: readonly PcView[]; own: P
     {otherInts.length > 0 && <Fold title={w.agents.otherIntegrations(otherInts.length)}><Card>{otherInts.map((i) => <IntegrationRow key={i.target} integration={i} label={i.label} w={w} />)}</Card></Fold>}
     {isLocal ? <SkillsCard own={own} watchOnly={watchOnly} w={w} /> : <p className="px-4 text-xs text-dim">{w.agents.skillsLocalOnly(own.name || w.runtime.thisPc)}</p>}
     {!watchOnly && installable.length > 0 && <Fold title={w.agents.installAnother(installable.length)}>
-      <div className="grid grid-cols-2 gap-2">{installable.map((a) => <Found key={a.id} text={[a.name, w.agents.install]}><InstallTile pc={target} agent={a} is={installs.of(a.id)} onInstall={() => installs.begin(a.id)} w={w} /></Found>)}</div>
+      <div className="grid grid-cols-2 gap-2 max-[389px]:grid-cols-1">{installable.map((a) => <Found key={a.id} text={[a.name, w.agents.install]}><InstallTile pc={target} agent={a} is={installs.of(a.id)} onInstall={() => installs.begin(a.id)} w={w} /></Found>)}</div>
     </Fold>}
     {!watchOnly && catalog && <NotInstalled pc={target} agents={catalog.agents} of={installs.of} w={w} />}
     {renew?.renew && signInMod && <signInMod.SignIn agent={renew.agent} whose={{ account: renew.renew }} done={() => void fetch(`${own.address}/v1/limits`, { cache: "no-store" })} close={() => setRenew(null)} />}
