@@ -200,7 +200,7 @@ export const NEW_WAYS: Ways = {
     await name.press("Enter");
     await until(() => begun() === before + 2);
   } },
-  "a link for new work says what does not fit this PC, and hides nothing that somebody had written": { ...PC, async walk({ page, pc, pcs, open }) {
+  "a link for new work says what does not fit this PC": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const popup = page.getByRole("dialog", { name: /^New workspace/ }), name = field(page, "Optional workspace label"), folder = field(page, "Directory"), told = popup.getByRole("status"), begun = (): number => pc.layouts.length, before = begun();
     // an agent that takes no first message: the words of the link are not dropped in silence
@@ -224,6 +224,16 @@ export const NEW_WAYS: Ways = {
     await name.press("Enter");
     await see(popup);
     equal(begun(), before);
+    // one for a PC that is not set up opens no form for another one
+    await open("/pc/removed/new?agent=codex");
+    await see(popup.getByText("This link's PC is not set up here."));
+    equal(await popup.getByRole("button", { name: "Start", exact: true }).count(), 0);
+  } },
+  "a link for new work hides nothing that somebody had written, and begins on the PC they choose": { ...PC, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const popup = page.getByRole("dialog", { name: /^New workspace/ }), name = field(page, "Optional workspace label"), folder = field(page, "Directory"), told = popup.getByRole("status");
+    await open("/new");
+    await see(popup);
     // what somebody had written for the same folder is there again once they put the link away
     await name.fill("Mine");
     await page.keyboard.press("Escape");
@@ -257,10 +267,11 @@ export const NEW_WAYS: Ways = {
     await folder.focus();
     await folder.press("Enter");
     await until(() => all() === were + 1);
-    // one for a PC that is not set up opens no form for another one
-    await open("/pc/removed/new?agent=codex");
-    await see(popup.getByText("This link's PC is not set up here."));
-    equal(await popup.getByRole("button", { name: "Start", exact: true }).count(), 0);
+  } },
+  "a link for a new tab opens it in the workspace it names, unless one is half written in the earlier screens": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const begun = (): number => pc.layouts.length, before = begun();
+    await open("/");
     // what somebody wrote for a tab in the earlier screens is there, and not behind the link's form
     const { id, name: called } = [...pc.entities.values()].find((one) => one.kind === "workspace") as Workspace;
     const draft = `ovis:new-session-draft:\nlocal\ntab:${id}`, asked: string[] = [], hears = (request: Request): void => { if (request.isNavigationRequest()) asked.push(new URL(request.url()).search); };
