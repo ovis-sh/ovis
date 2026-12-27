@@ -105,17 +105,24 @@ function keepChosen(place: string, now: { pc: string | null; tree: Making } | nu
 }
 /** Of no use where nothing waits on that PC. */
 const chosenOf = (place: string): { pc: string | null; tree: Making } | undefined => { const now = chosenAt.get(place), form = `${now?.pc ?? ""}||`; return now && (written.has(form) || draftOf(form)) ? now : undefined; };
-/** Has new work on that PC begin at an address the next time it is opened, as if somebody had written it there. */
+const asideOf = (form: string, address: string): string => `aside:${form} ${address}`;
+/** Has new work on that PC begin at an address the next time it is opened, as if somebody had written it there. What lies aside for that address comes back, also where nothing stands in the form. */
 export function beginNextAt(pc: PcView, git: string): void {
-  const form = `${pc.address}||`, was = written.get(form), of = was?.git ?? abouts.get(was?.began ?? "") ?? "", aside = (address: string): string => `aside:${form} ${address}`;
-  if (was && of !== git) {
-    write(aside(of), was);
-    if (was.began) asides.set(was.began, aside(of));
-    const back = written.get(aside(git)), before = was.began ?? was.before;
-    if (back?.began) asides.delete(back.began);
-    write(aside(git), null);
+  const form = `${pc.address}||`, was = written.get(form), of = was?.git ?? abouts.get(was?.began ?? "") ?? "", lies = asideOf(form, git), back = written.get(lies);
+  const other = was !== undefined && of !== git, before = was?.began ?? was?.before;
+  if (other) {
+    write(asideOf(form, of), was);
+    if (was.began) asides.set(was.began, asideOf(form, of));
+  }
+  // a start of its own that waits in the form is told of there
+  if (back && (other || !was?.began)) {
+    if (back.began) asides.delete(back.began);
+    write(lies, null);
     write(form, null);
-    write(form, { ...back ?? { ...was, began: undefined, clones: undefined }, before: before === back?.began ? undefined : before });
+    write(form, other || !was ? { ...back, before: before === back.began ? undefined : before } : { ...joined(back, was), began: back.began });
+  } else if (other) {
+    write(form, null);
+    write(form, { ...was, began: undefined, clones: undefined, before });
   }
   write(form, { git });
   keepChosen(`${pc.address}|`, { pc: pc.address, tree: null });
@@ -214,7 +221,7 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
   const [state, setState] = useState<{ sending?: true; /** What is done just now, where that takes several. */ step?: string; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; failed?: string; maybe?: Change }>({});
   /** What was begun here before may have been: whoever begins now is told so first, also in a form that was opened anew. */
-  const unsure = useSyncExternalStore(hear, () => !!written.get(begun)?.began), before = useSyncExternalStore(hear, () => !!written.get(begun)?.before), clonesLost = useSyncExternalStore(hear, () => !!written.get(begun)?.clones && !cloning.has(begun));
+  const unsure = useSyncExternalStore(hear, () => !!(written.get(begun)?.began || (git && written.get(asideOf(begun, git))?.began))), before = useSyncExternalStore(hear, () => !!written.get(begun)?.before), clonesLost = useSyncExternalStore(hear, () => !!written.get(begun)?.clones && !cloning.has(begun));
   const { pane: made = null, failed } = state, starting = state.sending || (made !== null && isOn(pc)), stands = made !== null && paneOf(pc, made) !== undefined;
   useSyncExternalStore(subscribeSettings, settingsVersion);
   // that of the last work in this folder, until somebody chose here

@@ -1729,6 +1729,59 @@ export const MENU_WAYS: Ways = {
     }
   } },
 
+  "a pull request whose start nobody answered for says so again after another one was begun, whenever its answer comes": { ...PC, async walk({ page, pc, open }) {
+    const urls = twoPulls(pc), popup = page.getByRole("dialog", { name: /^New workspace/ }), address = page.getByLabel("Repository, issue, or PR URL"), of = page.getByText(/^No answer from the PC/), start = popup.getByRole("button", { name: "Start", exact: true }), words = page.getByLabel("First message (optional)");
+    const answered = (): Promise<void> => until(async () => !await page.evaluate<boolean>("/going:/.test(sessionStorage.getItem('ovis:next-new-work') ?? '')"));
+    const starts = async (number: number): Promise<void> => {
+      const at = pc.layouts.length;
+      await see(page.getByText(new RegExp(`^Makes a worktree of b${number}`)));
+      await start.click();
+      await until(() => pc.layouts.length > at);
+    };
+    const leaves = async (): Promise<void> => { await page.keyboard.press("Escape"); await gone(popup); };
+    for (const comes of ["late, and well", "late, and lost", "lost before"] as const) {
+      const { promise, resolve } = Promise.withResolvers<string>();
+      await open("/next/pane/pay");
+      await beginsPull(page, "Number 1");
+      await picks(page, "Claude Code");
+      await words.fill("About 1");
+      if (comes === "lost before") pc.loseNext = 1; else pc.onChange = () => promise;
+      await starts(1);
+      pc.onChange = null;
+      if (comes === "lost before") { await see(of); await leaves(); } else { await page.goBack(); await gone(popup); }
+      // the other one is answered at once, and leaves nothing in the form
+      await beginsPull(page, "Number 2");
+      await words.fill("About 2");
+      await starts(2);
+      await gone(popup);
+      if (comes === "late, and well") {
+        await beginsPull(page, "Number 1");
+        await see(of);
+        await leaves();
+        resolve("pay");
+        await answered();
+        await beginsPull(page, "Number 1");
+        await see(address);
+        equal(await of.count(), 0);
+        await leaves();
+        continue;
+      }
+      if (comes === "late, and lost") { pc.loseNext = 1; resolve("pay"); }
+      await answered();
+      // also by somebody who writes its address there
+      if (comes === "lost before") {
+        await beginsPull(page, "Number 2");
+        await address.fill(urls[0]!);
+        await see(of);
+        await leaves();
+      }
+      await beginsPull(page, "Number 1");
+      await see(of);
+      deepEqual([await address.inputValue(), await words.inputValue()], [urls[0], "About 1"]);
+      await leaves();
+    }
+  } },
+
   "the pull requests of a workspace can still be read once the last pane of its PC has closed": { ...PC, async walk({ page, pc, open }) {
     pc.pulls.set("pr 484", { title: "Same key, same answer", author: "mina", state: "open", draft: false, head_ref: "same-key", base_ref: "main", checks: [] });
     await open("/next/");
