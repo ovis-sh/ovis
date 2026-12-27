@@ -851,7 +851,7 @@ export class MuxEngine {
     return this.ordinaryFlight + entry.wire <= MUX_FLIGHT.ordinary
       && (entry.traffic !== "bulk" || this.bulkFlight + entry.wire <= MUX_FLIGHT.bulk);
   }
-  private eligible(stream: MuxStream, entry: Entry): boolean {
+  private ready(stream: MuxStream, entry: Entry): boolean {
     if (stream instanceof HttpStream && this.options.role === "client"
       && entry.type !== FrameType.HTTP_OPEN && !stream.accepted && !stream.stopped) return false;
     if (stream instanceof WsStream && entry.type === FrameType.WS_DATA && !stream.accepted) return false;
@@ -871,7 +871,7 @@ export class MuxEngine {
         return false;
       }
     }
-    return this.fits(entry);
+    return true;
   }
   private ordinary(): Entry | undefined {
     const preferred = this.cycle === 4 ? "bulk" : "interactive";
@@ -881,7 +881,14 @@ export class MuxEngine {
         const index = (this.cursor[traffic] + i) % streams.length;
         const stream = streams[index];
         const entry = stream?.queue[0];
-        if (stream && entry && entry.traffic !== "control" && this.eligible(stream, entry)) {
+        if (stream && entry && entry.traffic !== "control" && this.ready(stream, entry)) {
+          if (!this.fits(entry)) {
+            // On a bulk turn save the shared room this frame still needs. Otherwise small terminal
+            // frames can spend every receipt before a full file frame fits. A full bulk window of
+            // its own must never take the interactive reserve away.
+            if (preferred === "bulk" && traffic === "bulk" && this.bulkFlight + entry.wire <= MUX_FLIGHT.bulk) return undefined;
+            continue;
+          }
           this.cursor[traffic] = (index + 1) % streams.length;
           this.cycle = (this.cycle + 1) % 5;
           stream.queue.shift();
@@ -892,35 +899,41 @@ export class MuxEngine {
     }
     return undefined;
   }
-  private select(): Entry | undefined {
+  private control(): Entry | undefined {
     const urgentIndex = this.urgent.findIndex((entry) => this.fits(entry));
     const urgent = this.urgent[urgentIndex];
     const closing = [...this.streams].find((s) => s.queue[0]?.traffic === "control" && this.fits(s.queue[0]));
     const receipt = this.receivedFrames > this.receiptSent;
-    if (this.urgentBurst < 8 || ![...this.streams].some((s) => s.queue[0] && s.queue[0].traffic !== "control" && this.eligible(s, s.queue[0]))) {
-      if (receipt) {
-        this.receiptSent = this.receivedFrames;
+    if (receipt) {
+      this.receiptSent = this.receivedFrames;
+      this.urgentBurst++;
+      return this.entry({ type: FrameType.RECEIVED, flags: 0, stream_id: 0, payload: this.receiptSent }, "control");
+    }
+    if (urgent && this.fits(urgent)) {
+      this.urgent.splice(urgentIndex, 1);
+      this.controlQueued -= urgent.bytes.length;
+      this.urgentBurst++;
+      return urgent;
+    }
+    if (closing) {
+      const entry = closing.queue.shift();
+      if (entry) {
+        this.releaseEntry(entry);
         this.urgentBurst++;
-        return this.entry({ type: FrameType.RECEIVED, flags: 0, stream_id: 0, payload: this.receiptSent }, "control");
+        return entry;
       }
-      if (urgent && this.fits(urgent)) {
-        this.urgent.splice(urgentIndex, 1);
-        this.controlQueued -= urgent.bytes.length;
-        this.urgentBurst++;
-        return urgent;
-      }
-      if (closing) {
-        const entry = closing.queue.shift();
-        if (entry) {
-          this.releaseEntry(entry);
-          this.urgentBurst++;
-          return entry;
-        }
-      }
+    }
+    return undefined;
+  }
+  private select(): Entry | undefined {
+    if (this.urgentBurst < 8) {
+      const first = this.control();
+      if (first) return first;
     }
     const ordinary = this.ordinary();
     if (ordinary) this.urgentBurst = 0;
-    return ordinary;
+    // Data may be waiting for room. Receipts and control frames still get through then.
+    return ordinary ?? (this.urgentBurst >= 8 ? this.control() : undefined);
   }
   private async pump(): Promise<void> {
     if (this.sending || this.state === "closed") return;

@@ -1097,6 +1097,37 @@ describe("scheduling and isolation", () => {
     console.log(scheduled.slice(0, 35).map((f, i) => `${i}: stream=${f.id} ${interactiveIds.includes(f.id) ? f.id === terminal.remote.id ? "terminal" : "SSE" : "download"} bytes=${f.bytes}`).join("\n"));
     console.log(`fairness: cycle=${cycle.join("")} interactive:bulk=4:1 peak_bulk_flight=${p.peaks.bulk}`);
   });
+  it("saves room for a file while two terminals spend each small receipt", async () => {
+    const p = pair();
+    const first = await socket(p, "/ws"), second = await socket(p, "/ws");
+    p.client.openHttp({ method: "GET", target: "/download", headers: [], body: "none" });
+    await p.flush();
+    const file = required(p.http[0]);
+    file.headers(200);
+    await p.flush();
+    p.hold.server = true;
+    for (let i = 0; i < 64; i++) {
+      first.remote.send(new Uint8Array(4096));
+      second.remote.send(new Uint8Array(4096));
+    }
+    await p.flush();
+    const writing = outcome(file.write(new Uint8Array(WS_CONTINUATION_CAPACITY)));
+    await p.flush();
+    const moved = () => p.held.some(({ bytes }) => decodeFrame(bytes).type === FrameType.HTTP_DATA);
+    expect(moved()).toBe(false);
+    // Eight small receipts suffice for four interactive turns and one full file frame.
+    for (let n = 0; n < 8; n++) {
+      p.server.receive(receipt(p.server.stats.acknowledged + 1n));
+      await p.flush();
+    }
+    expect(moved()).toBe(true);
+    expect(first.remote.queuedBytes + second.remote.queuedBytes).toBeGreaterThan(0);
+    expect(p.peaks.ordinary).toBeLessThanOrEqual(MUX_FLIGHT.ordinary);
+    expect(p.peaks.bulk).toBeLessThanOrEqual(MUX_FLIGHT.bulk);
+    p.server.carrierLost();
+    await writing;
+  });
+
   it("bounds urgent bursts at eight while ordinary work is ready", async () => {
     const e = endpoint("server");
     e.engine.receive(open(1));
