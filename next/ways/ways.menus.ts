@@ -264,6 +264,49 @@ async function clonesBeside(other: "pull" | "folder", all: readonly ("begins" | 
   }
 }
 
+/** Two pull requests are cloned at once, and end in each order: the first is refused, or nobody answers for its start, and the second is refused. */
+async function clonesTwo(lost: boolean, { page, pc, open }: Parameters<Ways[string]["walk"]>[0]): Promise<void> {
+  const urls = twoPulls(pc), popup = page.getByRole("dialog", { name: /^New workspace/ }), address = page.getByLabel("Repository, issue, or PR URL"), words = page.getByLabel("First message (optional)"), may = page.getByRole("combobox", { name: "Permissions" }), agent = page.getByLabel("Agent", { exact: true }), of = page.getByText(/^No answer from the PC/), there = pc.gits.get(urls[0]!)!["existing"];
+  const names = ["Claude Code", "Codex"], modes = ["plan", "readOnly"], leaves = async (): Promise<void> => { await page.keyboard.press("Escape"); await gone(popup); };
+  pc.agents = pc.agents.map((one) => one.id === "claude" || one.id === "codex" ? { ...one, first: true, permissions: [one.id === "claude" ? "plan" : "readOnly"] } : one);
+  for (const order of [[0, 1], [1, 0]]) {
+    for (const url of urls) pc.gits.set(url, { ...pc.gits.get(url)!, existing: null });
+    await open("/next/pane/pay");
+    await page.evaluate("sessionStorage.clear()");
+    await open("/next/pane/pay");
+    const overs: (() => void)[] = [];
+    for (const at of [0, 1]) {
+      pc.cloning = new Promise((done) => { overs[at] = done; });
+      await beginsPull(page, `Number ${at + 1}`);
+      await see(page.getByText(new RegExp(`Then a worktree of b${at + 1} is made`)));
+      await picks(page, names[at]!);
+      await words.fill(`About ${at + 1}`);
+      await may.selectOption(modes[at]!);
+      const cloned = pc.cloned.length;
+      await popup.getByRole("button", { name: "Clone & start", exact: true }).click();
+      await until(() => pc.cloned.length > cloned);
+      await page.goBack();
+      await gone(popup);
+    }
+    for (const at of order) {
+      const loses = lost && at === 0;
+      pc.noClone = loses ? null : "clone_denied";
+      if (loses) { pc.gits.set(urls[0]!, { ...pc.gits.get(urls[0]!)!, existing: there }); pc.loseNext = 2; }
+      const answer = page.waitForResponse(/workspace\/clone$/);
+      overs[at]!();
+      await (await answer).finished();
+      if (loses) await until(() => pc.loseNext === 0);
+      await Bun.sleep(300);
+    }
+    for (const at of [0, 1, 0]) {
+      await beginsPull(page, `Number ${at + 1}`);
+      await until(async () => await words.inputValue() === `About ${at + 1}`);
+      deepEqual([await address.inputValue(), await may.inputValue(), (await agent.innerText()).trim(), await of.count()], [urls[at], modes[at], names[at], lost && at === 0 ? 1 : 0]);
+      await leaves();
+    }
+  }
+}
+
 export const MENU_WAYS: Ways = {
   "a right click on a workspace has what can be done with it, and a group closes with its worktrees first": { ...PC, async walk({ page, pc, open }) {
     await open("/next/pane/pay");
@@ -1920,48 +1963,8 @@ export const MENU_WAYS: Ways = {
   "the end of a clone changes nothing of what was written meanwhile for another pull request, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("pull", ["begins", "refused"], tools) },
   "the end of a clone changes nothing of what was written meanwhile for work in a folder, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("folder", ["begins", "refused", "lost"], tools) },
 
-  "two pull requests that are cloned at once each keep what was written and chosen for them, whichever ends first": { ...PC, async walk({ page, pc, open }) {
-    const urls = twoPulls(pc), popup = page.getByRole("dialog", { name: /^New workspace/ }), address = page.getByLabel("Repository, issue, or PR URL"), words = page.getByLabel("First message (optional)"), may = page.getByRole("combobox", { name: "Permissions" }), agent = page.getByLabel("Agent", { exact: true }), of = page.getByText(/^No answer from the PC/), there = pc.gits.get(urls[0]!)!["existing"];
-    const names = ["Claude Code", "Codex"], modes = ["plan", "readOnly"], leaves = async (): Promise<void> => { await page.keyboard.press("Escape"); await gone(popup); };
-    pc.agents = pc.agents.map((one) => one.id === "claude" || one.id === "codex" ? { ...one, first: true, permissions: [one.id === "claude" ? "plan" : "readOnly"] } : one);
-    // the first of the two is refused, or nobody answers for its start; the second is refused
-    for (const [order, lost] of [[[0, 1], false], [[1, 0], false], [[0, 1], true], [[1, 0], true]] as const) {
-      for (const url of urls) pc.gits.set(url, { ...pc.gits.get(url)!, existing: null });
-      await open("/next/pane/pay");
-      await page.evaluate("sessionStorage.clear()");
-      await open("/next/pane/pay");
-      const overs: (() => void)[] = [];
-      for (const at of [0, 1]) {
-        pc.cloning = new Promise((done) => { overs[at] = done; });
-        await beginsPull(page, `Number ${at + 1}`);
-        await see(page.getByText(new RegExp(`Then a worktree of b${at + 1} is made`)));
-        await picks(page, names[at]!);
-        await words.fill(`About ${at + 1}`);
-        await may.selectOption(modes[at]!);
-        const cloned = pc.cloned.length;
-        await popup.getByRole("button", { name: "Clone & start", exact: true }).click();
-        await until(() => pc.cloned.length > cloned);
-        await page.goBack();
-        await gone(popup);
-      }
-      for (const at of order) {
-        const loses = lost && at === 0;
-        pc.noClone = loses ? null : "clone_denied";
-        if (loses) { pc.gits.set(urls[0]!, { ...pc.gits.get(urls[0]!)!, existing: there }); pc.loseNext = 2; }
-        const answer = page.waitForResponse(/workspace\/clone$/);
-        overs[at]!();
-        await (await answer).finished();
-        if (loses) await until(() => pc.loseNext === 0);
-        await Bun.sleep(300);
-      }
-      for (const at of [0, 1, 0]) {
-        await beginsPull(page, `Number ${at + 1}`);
-        await until(async () => await words.inputValue() === `About ${at + 1}`);
-        deepEqual([await address.inputValue(), await may.inputValue(), (await agent.innerText()).trim(), await of.count()], [urls[at], modes[at], names[at], lost && at === 0 ? 1 : 0]);
-        await leaves();
-      }
-    }
-  } },
+  "two pull requests that are cloned at once and refused each keep what was written and chosen for them, whichever ends first": { ...PC, walk: (tools) => clonesTwo(false, tools) },
+  "of two pull requests that are cloned at once only the one that got no answer says so, whichever ends first": { ...PC, walk: (tools) => clonesTwo(true, tools) },
 
   "a clone that is refused does not turn other work into its own, of which only a name was written": { ...PC, async walk({ page, pc, open }) {
     const [url] = twoPulls(pc), popup = page.getByRole("dialog", { name: /^New workspace/ }), folder = page.getByLabel("Directory", { exact: true }), name = page.getByLabel("Optional workspace label"), opens = (): Promise<void> => page.getByRole("link", { name: /^New work/ }).first().click();
