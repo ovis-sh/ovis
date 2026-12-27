@@ -52,7 +52,7 @@ const WORDS = {
     install: { ios: "このデバイスで通知を受け取るには、Ovis をホーム画面に追加してください: 共有 > ホーム画面に追加。", android: "Ovis をアプリとしてインストールすると、通知を受け取れ、専用のウィンドウで使えます: ブラウザーのメニュー > アプリをインストール。" },
     older: "Ovis は更新されましたが、このページはまだ古いバージョンです。", reload: "再読み込み",
     devices: "デバイスを接続", again: "通知をもう一度オンにする", turning: "通知をオンにしています…", alerts: "通知", news: "更新内容",
-    before: "新しい画面です。", back: "以前の画面", after: "はペインの ⋯ メニューからも開けます。", dismiss: "閉じる",
+    before: "新しい画面です。", back: "以前の画面", after: "は、右上の ⋯ メニューからも開けます。", dismiss: "閉じる",
   },
   zh: {
     open: (address: string) => `同一网络上任何能访问 ${address} 的人都可以向所有窗格输入内容：尚未设置访问 Token，也没有已配对的设备。`,
@@ -72,7 +72,7 @@ const WORDS = {
     install: { ios: "要在此设备上接收提醒，请将 Ovis 添加到主屏幕：共享 > 添加到主屏幕。", android: "将 Ovis 安装为应用，即可接收提醒并在独立窗口中使用：浏览器菜单 > 安装应用。" },
     older: "Ovis 已更新，但此页面仍是旧版本。", reload: "重新加载",
     devices: "连接设备", again: "重新开启提醒", turning: "正在开启提醒…", alerts: "提醒", news: "更新内容",
-    before: "这是新版界面。", back: "旧版界面", after: "也可以从窗格的 ⋯ 菜单打开。", dismiss: "关闭",
+    before: "这是新版界面。", back: "旧版界面", after: "也可以从右上角的 ⋯ 菜单打开。", dismiss: "关闭",
   },
   ko: {
     open: (address: string) => `같은 네트워크에서 ${address}에 닿는 사람은 누구나 모든 패널에 입력할 수 있어요. 접속 토큰도, 페어링된 기기도 아직 없어요.`,

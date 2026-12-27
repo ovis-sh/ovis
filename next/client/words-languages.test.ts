@@ -1,6 +1,6 @@
-import { Glob, Transpiler } from "bun";
 import { expect, it } from "bun:test";
 import { join } from "node:path";
+import { runInThisContext } from "node:vm";
 import { parseSync } from "vite";
 
 /**
@@ -45,7 +45,7 @@ async function sourceOf(file: string): Promise<Source> {
   }
   return source;
 }
-for (const folder of ["client", "server"]) for await (const name of new Glob("**/*.{ts,tsx,js}").scan(join(NEXT, folder))) if (!/\.test\.|\.d\.ts$|^public\//.test(name)) sources.set(join(NEXT, folder, name), await sourceOf(join(NEXT, folder, name)));
+for (const folder of ["client", "server"]) for await (const name of new Bun.Glob("**/*.{ts,tsx,js}").scan(join(NEXT, folder))) if (!/\.test\.|\.d\.ts$|^public\//.test(name)) sources.set(join(NEXT, folder, name), await sourceOf(join(NEXT, folder, name)));
 
 /** A name that stands for words, here or in the file it comes from. */
 function placeOf(source: Source, node: Node): Place | undefined {
@@ -55,7 +55,7 @@ function placeOf(source: Source, node: Node): Place | undefined {
   return found && from && [from, found];
 }
 
-const transpiler = new Transpiler({ loader: "ts" });
+const transpiler = new Bun.Transpiler({ loader: "ts" });
 const SAME = Symbol("what another file or the page gives");
 /** What is behind a piece of the text. A name of the same file is read when it is wanted; what comes from elsewhere says what it was given. */
 function valueOf([source, node]: Place): unknown {
@@ -71,8 +71,7 @@ function valueOf([source, node]: Place): unknown {
     },
   });
   const code = transpiler.transformSync(`globalThis.said = (${source.text.slice(node.start, node.end)});`).replace(/^globalThis\.said = /, "return ");
-  // eslint-disable-next-line typescript/no-implied-eval -- the sources of this very repository, piece by piece
-  return (new Function("scope", `with (scope) { ${code} }`) as (scope: object) => unknown)(scope);
+  return (runInThisContext(`(function (scope) { with (scope) { ${code} } })`) as (scope: object) => unknown)(scope);
 }
 
 const parts: Part[] = [];
