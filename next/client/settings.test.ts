@@ -605,14 +605,14 @@ it("goes on from the replies that the PC has, though another window keeps older 
   store.set("ovis:settings", JSON.stringify({ quickReplies: ["alpha"] }));
   settingsMod.refresh(false);
   settingsMod.set("quickReplies", ["hello"], { address: "", watch: false });
-  await Bun.sleep(650);
+  await advance(650);
   expect(pc.settings["quickReplies"]).toEqual(["hello"]);
   // it hears of that only later, and keeps what it was told before
   store.set("ovis:settings", JSON.stringify({ quickReplies: ["alpha"] }));
   globalThis.dispatchEvent(Object.assign(new Event("storage"), { key: "ovis:settings" }));
   expect([settingsMod.all["quickReplies"], chatMod.chatSettings.quickReplies]).toEqual([["hello"], ["hello"]]);
   settingsMod.set("quickReplies", ["hello world"]);
-  await Bun.sleep(650);
+  await advance(650);
   expect(pc.settings["quickReplies"]).toEqual(["hello world"]);
 });
 
@@ -625,14 +625,14 @@ it("goes back to the replies that another device has made meanwhile when the PC 
   takenMod.take({ quickReplies: ["alpha"] });
   // the settings were open, and have what the PC answered
   syncMod.loadPreferences({ address: "", watch: false });
-  await Bun.sleep(10);
+  await advance(10);
   settingsMod.set("quickReplies", ["mine"], { address: "", watch: false });
-  await Bun.sleep(650);
+  await advance(650);
   pc.settings = { quickReplies: ["alpha", "theirs"] };
   takenMod.take({ quickReplies: ["alpha", "theirs"] });
   expect(settingsMod.all["quickReplies"]).toEqual(["mine"]);
   refuse();
-  await Bun.sleep(50);
+  await advance(50);
   expect([settingsMod.all["quickReplies"], chatMod.chatSettings.quickReplies, syncMod.sharedValue("quickReplies"), kept("ovis:settings")["quickReplies"]]).toEqual(Array(4).fill(["alpha", "theirs"]));
 });
 
