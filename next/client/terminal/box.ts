@@ -68,7 +68,7 @@ export interface Opened {
   question: () => string | null | undefined;
   /** Nothing is above what its agent shows (`Pane.whole`). */
   whole: () => boolean;
-  /** Its agent waits with a question and heeds no wheel meanwhile (OmO). */
+  /** Its agent waits with a question. */
   asks: () => boolean;
   link: (target: Link) => void;
   /** What its agent has said last. */

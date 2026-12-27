@@ -33,6 +33,8 @@ import { HERDR_MOUSE_SCROLL_LINES } from "./wheelSteps.ts";
 
 /** The agents that answer a step of the wheel with whole rows. */
 const WHOLE_ROWS: Record<string, true | undefined> = { codex: true };
+/** The agents that read the mouse on the main screen for their questions alone, and heed no wheel meanwhile. Their status tells of a question only seconds later. */
+const MOUSE_ASKS: Record<string, true | undefined> = { omo: true };
 /** The row where an agent heeds the wheel that does not do so everywhere: Codex between its head and the line one types in. */
 const WHEEL_ROW: Record<string, typeof codexTranscriptRow | undefined> = { codex: codexTranscriptRow };
 
@@ -70,7 +72,7 @@ export interface TerminalOptions extends Look, TypingOptions {
   agent: () => string | null;
   /** nothing is above what the program shows, where the runtime keeps the old lines: a turn of the wheel goes to the program */
   whole: () => boolean;
-  /** where the runtime keeps the old lines: OmO waits with a question, for which it takes the mouse. It heeds no wheel then, and that moves the old lines */
+  /** the agent waits with a question, as its status tells: all that is known of its mouse where the runtime keeps the old lines */
   asks: () => boolean;
   /** moves the old lines where the runtime keeps them, so many rows down, or up with a minus */
   lines: (by: number) => unknown;
@@ -267,9 +269,8 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   // ── The wheel ──
   /** a step that is for the program, whatever part of the grid shows */
   let past = false;
-  // on the main screen OmO reads the mouse for its questions alone, which its status tells only seconds later
-  const omoAsks = (): boolean => term.options.scrollback > 0 ? options.agent() === "omo" && !term.isAlternate && term.mouseTrackingMode !== "none" : options.asks();
-  attachTerminalWheel(term, { current: { speed: options.wheelSpeed, get omoQuestion() { return omoAsks(); } } }, {
+  const mouseAsks = (): boolean => MOUSE_ASKS[options.agent() ?? ""] === true && (term.options.scrollback > 0 ? !term.isAlternate && term.mouseTrackingMode !== "none" : options.asks());
+  attachTerminalWheel(term, { current: { speed: options.wheelSpeed, get omoQuestion() { return mouseAsks(); } } }, {
     drag: () => false, adopted: () => false, mirrored: () => false,
     scroll: (up) => { if (term.options.scrollback > 0) term.scrollLines(-up); else options.lines(-up); },
     oneRow: (mouse) => oneRowWheel(options.agent(), term.options.scrollback > 0, term.isAlternate, mouse),

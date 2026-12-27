@@ -79,7 +79,7 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, offer }: Fa
   const asks = questionIn(pc, id)?.id ?? (pane.status === "blocked" && !onlyForPage(pane) ? undefined : null);
   question.current = () => !pane.agent ? null : pc.connection === "live" && !pcOf(pc)?.problem && Date.now() - (pc.seen ?? 0) < SILENT_MS ? asks : undefined;
   whole.current = pane.whole ?? false;
-  waits.current = pane.agent?.id === "omo" && pane.status === "blocked";
+  waits.current = pane.status === "blocked";
   watch.current = pc.watch;
   const [box, setBox] = useState<TerminalBox | null>(null), [finding, find] = useState(0), [round, anew] = useState(0);
   // herdr 1 finds it for all who look, and does nothing for who may only look
