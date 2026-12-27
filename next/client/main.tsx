@@ -13,6 +13,7 @@ import { keptUnder, STORE_MS } from "./kept.ts";
 import { keysNow, onKey, useKey } from "./keys.ts";
 import { type Later, later } from "./later.ts";
 import { letters } from "./letters.ts";
+import { follow } from "./linked.ts";
 import type { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useMarks, useNarrow } from "./parts.tsx";
@@ -332,10 +333,12 @@ async function start(): Promise<void> {
   } });
   // and a phone app that shows this page says it so, as it does to today's. Whoever hands in the way hears it themselves
   if (SERVED) window.addEventListener("ovis-select-pane", (event) => {
-    const { pane_id: pane, machine_id: pc } = (event as MessageEvent<{ pane_id: string; machine_id?: string }>).data;
+    const { pane_id: pane, machine_id: pc, workspace_id: ws } = (event as MessageEvent<{ pane_id: string; machine_id?: string; workspace_id?: string }>).data;
     event.preventDefault();
     arrive();
-    go(`${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`);
+    const path = `${HOME}${pc && pc !== "local" ? `/pc/${encodeURIComponent(pc)}` : ""}/pane/${encodeURIComponent(pane)}`;
+    go(path);
+    if (ws) lead(path, ws);
   });
   const draftsReady = Drafts.open();
   const [before, outbox, drafts, read] = await Promise.all([
@@ -352,6 +355,8 @@ async function start(): Promise<void> {
     Promise.race([themed, wait(500)]),
   ]);
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);
+  // Opening settings moves the pane into history. An access gate loads a different page and needs both pieces.
+  const query = new URLSearchParams(location.search), bookmark = query.has("settings") ? begun.slice(HOME.length) + location.search : undefined;
   drafts.follow(all.views());
 
   let live = "", knownPcs: string | null = null, leaving = false, onIcon: number | undefined, taken: object | undefined;
@@ -372,7 +377,7 @@ async function start(): Promise<void> {
     if (now !== live) { live = now; outbox.wake(); void first.then(fetchChat); }
     const waiting = inNeed(pcs);
     // today's Ovis asks who this is, and leads back here. Whoever hands in the way sees to it themselves
-    if (FIRST_HERE && SERVED && own.connection === "signed_out") unlock();
+    if (FIRST_HERE && SERVED && own.connection === "signed_out") unlock(bookmark && drawn() === begun ? bookmark : undefined);
     if (SERVED && own.connection === "update" && !leaving) {
       leaving = true;
       // nothing more can be begun here, and what was typed into a terminal goes into its line
@@ -396,14 +401,9 @@ async function start(): Promise<void> {
 
   // Install the workspace check before a shell can switch to its terminal and replace the address. The pane
   // number may have been reused. A notification that arrived during startup takes precedence over the bookmark.
-  const ws = new URLSearchParams(location.search).get("ws");
-  if (ws !== null) named ??= [begun, ws];
-  if (named) {
-    const { follow } = await withOld();
-    if (leaving) return;
-    follow(all, ...named);
-  }
-  lead = (opened, ws) => { void withOld().then(({ follow }) => { follow(all, opened, ws); }).catch(warn); };
+  const ws = query.get("ws");
+  lead = (opened, ws) => { follow(all, opened, ws); };
+  if (named) lead(...named); else if (ws !== null) lead(begun, ws);
   // the first picture does not wait for what finds out the news, which hears then all that the PCs told since somebody looks
   let told: PcView[] = [];
   const hear = (): void => { if (!document.hidden) told.push(...all.views().filter((view) => view.connection === "live" && !told.includes(view))); }, forget = (): void => { told = []; };

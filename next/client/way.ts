@@ -103,14 +103,14 @@ export const visitAt = (): string => FIRST_HERE ? way.settings?.(backHere()) ?? 
 const backHere = (): string => (screenAt(location.href).slice(HOME.length) || "/") + location.search;
 const ASKED = "ovis:next-unlock", WHILE_MS = 30_000;
 /** To today's Ovis for something that only it does, which then leads back here. */
-export const visit = (): void => location.replace(`/?${new URLSearchParams({ [TODAY]: backHere() })}`);
+export const visit = (back = backHere()): void => location.replace(`/?${new URLSearchParams({ [TODAY]: back })}`);
 /** Where it lets this device in. Not again at once: where something before the PC refuses these screens alone, it would lead back without end. */
-export function unlock(): void {
+export function unlock(back?: string): void {
   try {
     if (Date.now() - Number(sessionStorage.getItem(ASKED)) < WHILE_MS) return;
     sessionStorage.setItem(ASKED, String(Date.now()));
   } catch { /* then it is asked for each time */ }
-  visit();
+  visit(back);
 }
 /** Whoever sits here ended what let this device in: on to where it is let in again, at once and each time. */
 export const letOut = (): void => location.replace(visitAt());

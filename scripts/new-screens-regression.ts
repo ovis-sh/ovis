@@ -286,9 +286,11 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-token-", ensureClient: () 
   });
   // A page of the new settings, through the earlier access gate.
   await phone(session, false, async (page) => {
-    await letIn(page, "/?settings=alerts");
+    await letIn(page, `/?pane=${name}&ws=${workspace}&view=terminal&settings=alerts`);
     await at(page, "/next/settings/alerts");
     await page.getByRole("heading", { name: "Alerts", level: 1 }).waitFor();
+    await page.getByRole("button", { name: "Close settings" }).tap();
+    await at(page, `/next/pane/${name}/terminal`);
   });
   // what only today's screens have is there once it is let in
   await phone(session, false, async (page) => {
