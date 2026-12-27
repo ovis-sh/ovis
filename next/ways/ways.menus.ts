@@ -2766,28 +2766,18 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.layouts.map((change) => change.do), ["close_tab"]);
   } },
 
-  "a lock on another PC says that it does not hold where that is opened by itself, nor for an older page where its Ovis is older": { ...PC, async walk({ page, pc, pcs, open }) {
+  "an agent of another PC has no lock in its menu, and keeps its pin only for as long as somebody wants it": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.preferences = { agentLocks: true, lockedAgents: [] };
-    pc.put({ ...pc.entities.get("pc") as Pc, pins: [{ kind: "pane", pc: "mini", id: "flag" }], settings: projectNextSettings(pc.preferences) });
-    const mini = pcs.get("mini")!, alert = page.getByRole("alert"), here = alert.getByText("The lock does not hold where 맥미니 is opened by itself."), older = alert.getByText("맥미니 runs an older Ovis"), flag = row(page, "agent", "/pc/mini|flag");
+    pc.preferences = { agentLocks: true, lockedAgents: ["mini:flag"] };
+    pc.put({ ...pc.entities.get("pc") as Pc, pins: [{ kind: "pane", pc: "mini", id: "flag" }, { kind: "pane", id: "export" }], settings: projectNextSettings(pc.preferences) });
     await open("/next/pane/pay/chat");
     await come(page);
-    await menuOf(page, flag);
-    await entry(page, "Lock agent").click();
-    await see(here);
-    await see(older);
-    await alert.getByRole("button", { name: "Dismiss" }).click();
-    await menuOf(page, flag);
-    await entry(page, "Unlock agent").click();
-    await until(() => (pc.preferences["lockedAgents"] as string[]).length === 0);
-    mini.put({ ...mini.entities.get("pc") as Pc, locks: true });
-    await settles(page);
-    await menuOf(page, flag);
-    await entry(page, "Lock agent").click();
-    await until(() => (pc.preferences["lockedAgents"] as string[]).join() === "mini:flag");
-    await see(here);
-    equal(await older.count(), 0);
+    const here = await menuOf(page, row(page, "agent", "|export"));
+    deepEqual([here.includes("Lock agent"), here.includes("Unpin agent")], [true, true]);
+    await page.keyboard.press("Escape");
+    await gone(menu(page));
+    const there = await menuOf(page, row(page, "agent", "/pc/mini|flag"));
+    deepEqual([there.includes("Lock agent"), there.includes("Unlock agent"), there.includes("Unpin agent")], [false, false, true]);
   } },
 
   "a group of which one was locked while it was asked about loses none of its worktrees, and an agent locked meanwhile is left of several": { ...PC, async walk({ page, pc, open }) {

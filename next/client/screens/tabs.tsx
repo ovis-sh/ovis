@@ -14,7 +14,7 @@ import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import { joins } from "../moves.ts";
 import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
-import { isLocked, lock, lockedBy, weakAt } from "../locks.ts";
+import { isLocked, lock, lockedBy } from "../locks.ts";
 import type { PcView } from "../pc.ts";
 import { linkTo, orderOf, paneOf, tabsOf, workspacesOf } from "../pcs.ts";
 import { place, placings } from "../placing.ts";
@@ -173,7 +173,7 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
     const why = await import("../tab-pins-edit.ts").then(({ pinTab }) => pinTab(own, pc!, tab, on), () => t.notDone);
     if (why !== null) setFailed(why); else if (isOwn(pc!.address)) used("tab_pin");
   };
-  return { may: pc?.watch === false, change, place: move, close, ends: (tab) => asked?.tab.id === tab || going.includes(`${pc?.address}|${tab}`), pin: pc && !own.watch ? (tab, on) => void pin(tab, on) : undefined, lock: own.watch ? undefined : (pin, on) => { setFailed(null); void lock(own, pin, on).then((why) => setFailed(why ?? (on ? weakAt(pin) : null))); }, unsent, naming, name, said: <>
+  return { may: pc?.watch === false, change, place: move, close, ends: (tab) => asked?.tab.id === tab || going.includes(`${pc?.address}|${tab}`), pin: pc && !own.watch ? (tab, on) => void pin(tab, on) : undefined, lock: own.watch ? undefined : (pin, on) => { setFailed(null); void lock(own, pin, on).then(setFailed); }, unsent, naming, name, said: <>
     {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}
     {asked && sureOf && !stale && <Ask title={sureOf.title} text={/* one that came to rest meanwhile leaves the question to whoever reads it */ sureOf.told ? sureOf.text! : asked.text} yes={asked.pane === undefined ? t.closeTab : t.closePane} act={() => void end(asked.tab.id, asked.pane, !asked.told && !sureOf.told)} onClose={() => setAsked(null)} />}
   </> };

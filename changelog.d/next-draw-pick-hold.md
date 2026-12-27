@@ -12,9 +12,8 @@
 ### Fixed
 - An agent that is locked is closed from nowhere in the new screens either: no menu, key, cross or
   middle click ends its pane, tab, group or workspace, and each says why. Its menu locks a pinned agent
-  and unlocks it, and what was locked before stays locked. The lock of
-  an agent on another PC is kept by the PC whose page you locked it on: it does not hold where that
-  other PC is opened by itself, and the lock says so.
+  and unlocks it, and what was locked before stays locked. Agents on other PCs cannot be locked there
+  yet.
 - On Linux a middle click anywhere on a tab closes it and pastes nothing.
 - The question before a worktree is deleted says how many agents end with it.
 - In the app of an iPhone's home screen the title of a link's menu is not marked any more where it rises

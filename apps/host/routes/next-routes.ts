@@ -10,7 +10,6 @@ import { lanExposed } from "../services/access/access.ts";
 import { type DeviceStore, streamKeys } from "../services/access/devices.ts";
 import { decoded } from "../services/access/next-audit.ts";
 import { cameBy } from "../services/next-counts.ts";
-import { lockedAt } from "../services/next-pins.ts";
 import { sameOrigin } from "../services/access/machine-security.ts";
 import { passOn, passOnSocket } from "../services/machines/next-pcs.ts";
 import type { RelayStatus } from "../../../packages/protocol/protocol.ts";
@@ -56,7 +55,7 @@ export function nextRoutes(route: RouteRequest): RouteAnswer | Promise<RouteAnsw
     // a device of this PC is called by this PC, about every PC of the list: another one does not know whom to stop calling, who is here, nor what it counts
     // /v1/way: one that still runs a build with keep/tailcat-line would let this PC in there by a key that whoever asks has brought
     if (path === "/v1/way" || path === "/v1/alerts" || path === "/v1/here" || path === "/v1/look" || path === "/v1/mute" || path === "/v1/pin" || path === "/v1/counts" || path === "/v1/alerts/opened" || path === "/v1/notices" || !machines) return failure(404, "not_found", "Only this PC itself has that");
-    return passOn(machines, pc, path + url.search, request, permissions.readOnly, until, path === "/v1/layout" ? lockedAt(ctx.services.preferences, pc) : "");
+    return passOn(machines, pc, path + url.search, request, permissions.readOnly, until);
   }
   if (path === "/v1/notices" && request.method === "GET") return jsonResponse(notices(route), 200, { "cache-control": "no-store" });
   if (path === "/v1/counts") {

@@ -21,7 +21,7 @@ export function nextPins(kept: Kept): Pins {
   const now = (): readonly string[] => kept.get().pins ?? [];
   const all = (): Pin[] => {
     const { agentLocks, lockedAgents } = kept.get().settings, locked: readonly unknown[] = agentLocks === true && Array.isArray(lockedAgents) ? lockedAgents : [];
-    return now().flatMap((key) => { const pin = pinOf(key); return pin ? { ...pin, ...locked.includes(key) && { locked: true } } : []; });
+    return now().flatMap((key) => { const pin = pinOf(key); /* that of another PC could be ended there all the same, by who opens that one */ return pin ? { ...pin, ...pin.pc === undefined && locked.includes(key) && { locked: true } } : []; });
   };
   return {
     all,
@@ -43,9 +43,6 @@ export function nextPins(kept: Kept): Pins {
     },
   };
 }
-
-/** The panes of another PC that are locked here, as `LOCKED_THERE` (next/protocol/locked.ts) names them to it. */
-export const lockedAt = (kept: Kept, pc: string): string => nextPins(kept).all().flatMap((pin) => pin.locked && pin.kind === "pane" && pin.pc === pc ? [encodeURIComponent(pin.id)] : []).join(",");
 
 /** An agent keeps its pin, its lock and its group where herdr gives it another id. What was kept under that id was of a pane that is gone. */
 export function carryPin(kept: Kept, pc: string, from: string, to: string): void {

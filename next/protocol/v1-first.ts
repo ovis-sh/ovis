@@ -62,8 +62,6 @@ export const Pc = z.object({
   stopped: z.optional(Stopped),
   /** It looks itself whether closing something cuts anything off (`Change.resting`), which an older one does not. */
   looks: z.optional(z.literal(true)),
-  /** It ends no agent that is locked at the PC a request comes through, which an older one does. */
-  locks: z.optional(z.literal(true)),
   /** What somebody chose there for all their devices, by the names today's settings have. What nobody chose is not among it. */
   settings: z.optional(z.looseObject({})),
   /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */

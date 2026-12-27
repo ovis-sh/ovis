@@ -1,6 +1,5 @@
 import { expect, it } from "bun:test";
 import { tmpdir } from "node:os";
-import { LOCKED_THERE } from "../protocol/locked.ts";
 import { LOCKED } from "./closing.ts";
 import { createNext, type Host } from "./index.ts";
 import type { Reading, Runtime } from "./runtime.ts";
@@ -12,16 +11,14 @@ const reading = {
   panes: [pane("p1"), pane("p2")],
 } as unknown as Reading;
 
-for (const [where, pins, headers] of [["here", [{ kind: "pane", id: "p1", locked: true }], {}], ["at the PC that the request comes through", [], { [LOCKED_THERE]: "p1" }]] as const) {
-  it(`ends no agent that is locked ${where}, whatever asks for it`, async () => {
-    const done: object[] = [], next = createNext({ kind: "herdr", read: async () => reading, change: async (wanted: object) => { done.push(wanted); return null; } } as unknown as Runtime, null, {
-      usage: () => false, hidden: () => null, order: () => [], kept: [], run: () => undefined, access: () => "all", finish: () => undefined, muted: () => false, server: () => undefined, others: () => [], typed() {}, seen() {}, pins: { all: () => [...pins], pin() {} },
-    } as unknown as Host);
-    const change = async (body: object): Promise<string | undefined> => (await (await next.fetch(new Request("http://pc/v1/layout", { method: "POST", headers, body: JSON.stringify(body) })))!.json() as { error?: { message: string } }).error?.message;
-    for (const wanted of [{ do: "close", pane: "p1" }, { do: "close_tab", tab: "t1" }, { do: "close_workspace", workspace: "w1" }, { do: "delete_worktree", workspace: "w1", folder: tmpdir() }]) expect([wanted.do, await change(wanted)]).toEqual([wanted.do, LOCKED]);
-    expect(done).toEqual([]);
-    expect(await change({ do: "close", pane: "p2" })).toBeUndefined();
-    expect(done).toEqual([{ do: "close", pane: "p2" }]);
-    await next.stop();
-  });
-}
+it("ends no agent that is locked, whatever asks for it", async () => {
+  const done: object[] = [], next = createNext({ kind: "herdr", read: async () => reading, change: async (wanted: object) => { done.push(wanted); return null; } } as unknown as Runtime, null, {
+    usage: () => false, hidden: () => null, order: () => [], kept: [], run: () => undefined, access: () => "all", finish: () => undefined, muted: () => false, server: () => undefined, others: () => [], typed() {}, seen() {}, pins: { all: () => [{ kind: "pane", id: "p1", locked: true }], pin() {} },
+  } as unknown as Host);
+  const change = async (body: object): Promise<string | undefined> => (await (await next.fetch(new Request("http://pc/v1/layout", { method: "POST", body: JSON.stringify(body) })))!.json() as { error?: { message: string } }).error?.message;
+  for (const wanted of [{ do: "close", pane: "p1" }, { do: "close_tab", tab: "t1" }, { do: "close_workspace", workspace: "w1" }, { do: "delete_worktree", workspace: "w1", folder: tmpdir() }]) expect([wanted.do, await change(wanted)]).toEqual([wanted.do, LOCKED]);
+  expect(done).toEqual([]);
+  expect(await change({ do: "close", pane: "p2" })).toBeUndefined();
+  expect(done).toEqual([{ do: "close", pane: "p2" }]);
+  await next.stop();
+});

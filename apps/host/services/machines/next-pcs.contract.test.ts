@@ -3,7 +3,6 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entity, Pc, Pin } from "../../../../next/protocol/v1.ts";
-import { LOCKED } from "../../../../next/server/closing.ts";
 import { until } from "../../../../next/server/live.fixture.ts";
 import { type Machine, paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { closeTestWorkspaces } from "../../../../scripts/test-herdr.ts";
@@ -84,11 +83,6 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   // each of the two hears of it by itself
   await until(kept, ({ pins }) => !pins.some((key) => key.endsWith(`:${pane}`)));
   expect((await kept()).pins).toEqual([`${id}:${move_result.pane.pane_id}`, `local:${move_result.pane.pane_id}`]);
-
-  // what is locked here is not ended there, whoever asks for it by way of this one
-  a.app.context.services.preferences.set({ settings: { agentLocks: true, lockedAgents: [`${id}:w8:p8`] }, pins: [`${id}:w8:p8`] });
-  const refused = await ask("/v1/layout", { method: "POST", headers: { ...signedIn, "x-ovis-locked": "" }, body: JSON.stringify({ do: "close", pane: "w8:p8" }) });
-  expect([refused.status, (await refused.json() as { error: { message: string } }).error.message]).toEqual([409, LOCKED]);
 
   // what a phone does there stands in the log here, which knows the phone, and in the one there, which knows this PC
   const phone = { authorization: `Device ${a.devices.pair(a.devices.startPairing().code, "Phone", "drive")!.token}` };

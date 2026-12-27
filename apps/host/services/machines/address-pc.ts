@@ -15,7 +15,6 @@ import { lookup } from "node:dns/promises";
 import { readFileSync, unlinkSync } from "node:fs";
 import { BlockList, isIP } from "node:net";
 
-import { LOCKED_THERE } from "../../../../next/protocol/locked.ts";
 import type { AddressPcFailure } from "../../../../packages/protocol/machines.ts";
 import { MAX_LARGE_WS_MESSAGE_BYTES, REQUEST_HEADERS, RESPONSE_HEADERS } from "../../../../packages/mux/relay-mux.ts";
 import { OUTPUT_STALLED_CLOSE_CODE } from "../../../../packages/protocol/terminal-flow.ts";
@@ -51,8 +50,8 @@ export class AddressPcRefused extends Error {
   }
 }
 
-/** What the new Ovis edits files with (next/protocol/v1.ts) and what tells that PC which agents are locked (next-pcs.ts), beside what the relay carries. */
-const FORWARDED = [...REQUEST_HEADERS, "if-match", LOCKED_THERE], ANSWERED = [...RESPONSE_HEADERS, "allow"];
+/** What the new Ovis edits files with (next/protocol/v1.ts), beside what the relay carries. */
+const FORWARDED = [...REQUEST_HEADERS, "if-match"], ANSWERED = [...RESPONSE_HEADERS, "allow"];
 
 const PAIR_MS = 15_000;
 /** So much may wait for a PC that takes it slowly, or whose line is still opening, before one thing more is too much: as large as one message can be, so that a large paste is not. */

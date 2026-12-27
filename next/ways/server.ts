@@ -1013,7 +1013,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
             const showUsage = target.preferences["showUsage"];
             // as apps/host/services/next-pins.ts tells them
             const { agentLocks, lockedAgents } = target.preferences, locks = agentLocks === true && Array.isArray(lockedAgents) ? lockedAgents : [];
-            const pins = target.pinsLate ? undefined : entity.pins?.map(({ pc, kind, id }) => ({ ...pc !== undefined && { pc }, kind, id, ...kind === "pane" && locks.includes(`${pc ?? "local"}:${id}`) && { locked: true } }));
+            const pins = target.pinsLate ? undefined : entity.pins?.map(({ pc, kind, id }) => ({ ...pc !== undefined && { pc }, kind, id, ...pc === undefined && kind === "pane" && locks.includes(`local:${id}`) && { locked: true } }));
             target.put({ ...entity, ...pins && { pins }, settings: projectNextSettings(target.preferences), ...typeof showUsage === "boolean" && { usage: showUsage } });
           }
           return Response.json({ revision: target.preferencesRev, settings: target.preferences });

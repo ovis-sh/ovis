@@ -31,12 +31,12 @@ export async function mayClose(wanted: Change, runtime: Pick<Runtime, "elsewhere
   if (worst) throw new Refusal(`${WHY[worst]}.`, `cuts ${worst}`);
 }
 
-/** Refuses what would end an agent that somebody locked, at this PC or at the one that the request came through (`there`, as `LOCKED_THERE` has it): a device that asks for it may not have heard of that yet. herdr itself or a script still can. */
-export async function mayEnd(wanted: Change, list: Pick<List, "news" | "pane" | "panesOf" | "all">, pins: { all(): readonly Pin[] } | undefined, there = ""): Promise<void> {
-  if ((!there && !pins?.all().some(({ locked }) => locked)) || !/^(?:close|delete_worktree)/.test(wanted.do)) return;
+/** Refuses what would end an agent of this PC that somebody locked: a device that asks for it may not have heard of that yet. herdr itself or a script still can. */
+export async function mayEnd(wanted: Change, list: Pick<List, "news" | "pane" | "panesOf" | "all">, pins: { all(): readonly Pin[] } | undefined): Promise<void> {
+  if (!pins?.all().some(({ locked }) => locked) || !/^(?:close|delete_worktree)/.test(wanted.do)) return;
   // another may have been moved there a moment ago
   await list.news();
-  const locked = new Set([...there.split(",").map(decodeURIComponent), ...pins?.all().flatMap(({ pc, kind, id, locked }) => pc === undefined && kind === "pane" && locked ? [id] : []) ?? []]);
+  const locked = new Set(pins.all().flatMap(({ pc, kind, id, locked }) => pc === undefined && kind === "pane" && locked ? [id] : []));
   const spaces = (id: string): readonly string[] => list.all().entities.flatMap((one) => one.kind === "workspace" && one.id === id ? one.panes : []);
   const ends = wanted.do === "close" ? [wanted.pane] : wanted.do === "close_tab" ? list.panesOf(wanted.tab).map(({ id }) => id) : wanted.do === "close_workspace" || wanted.do === "delete_worktree" ? spaces(wanted.workspace) : [];
   if (ends.some((id) => locked.has(list.pane(id)?.own ?? id))) throw new Refusal(LOCKED);
