@@ -14361,6 +14361,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(again);
   } },
 
+  "the settings' page about the agents says of no failure where the PC has no integrations of agents": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const failed = page.getByText("Could not read agent integrations.");
+    pc.integrationsFail = true;
+    await open("/next/settings/agents");
+    await see(failed);
+    pc.integrationsFail = 404;
+    await page.reload();
+    await until(() => pc.came.filter((path) => path === "/api/integrations").length >= 2);
+    await see(page.getByText("Claude Code"));
+    equal(await failed.count(), 0);
+  } },
+
   "a switch of the runtime in the settings that the PC did not answer may have been done, as it says there": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.runtimeHealth = runsOn("herdr-core");
