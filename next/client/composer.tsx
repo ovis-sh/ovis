@@ -7,7 +7,7 @@ import { cardOf } from "./chat/card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import { isPicture } from "./chat/rows.ts";
 import { attach as come, drop, isReading, pass, sendOnceRead, useComing } from "./coming.ts";
-import { type Drafts, isSame, useLeft } from "./drafts.ts";
+import { askUnsent, type Drafts, isSame, useLeft } from "./drafts.ts";
 import { cameAlone, go } from "./go.ts";
 import { composes, useKey } from "./keys.ts";
 import { onceWhole } from "./once-whole.ts";
@@ -16,12 +16,13 @@ import { later } from "./later.ts";
 import { type ModelControl, ModelPill, type Part } from "./model.tsx";
 import { act, isTrouble, PASTED, type Sent, stopsWith, uuid } from "./outbox.ts";
 import { shortOf, TOOL } from "./parts.tsx";
-import { isTaken, oldPane, recall, unsentIn } from "./remember.ts";
+import { leftIn } from "./remember.ts";
 import { isHeic, numberedPictures } from "./photo.ts";
 import { chatSettings as settings, useOffers } from "./chat/settings.ts";
+import { settings as app } from "./settings.ts";
 import { fitting } from "./upload.ts";
 import { shows, use, used } from "./used.ts";
-import { fetch, isOwn, today } from "./way.ts";
+import { fetch, isOwn } from "./way.ts";
 import { t } from "./chat/words.ts";
 import "./written.css";
 
@@ -33,9 +34,6 @@ const LONG_SIGNS = 1_500, LONG_LINES = 25;
 const TWICE_MS = 1_000, WAITS_MS = 5_000;
 /** So near the limit the box says how much fits. */
 const FEW_LEFT = 200;
-
-/** How many messages of this pane the old client could not send, or does not know to have arrived. */
-const leftIn = (chat: string): number => (["pending", "queue"] as const).flatMap((name) => unsentIn(name, recall(`ovis:${name}:${oldPane(chat)}`))).length + (isTaken(`ovis:composer-draft:${oldPane(chat)}`) ? 1 : 0);
 
 /** Where a keyboard is at hand a pane is opened to write to it. */
 const typing = matchMedia("(pointer: fine) and (min-width: 769px)");
@@ -89,7 +87,7 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 max-wide:contrast-more:bg-raised max-wide:contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, front, seen, live, unsaid, earlier, drafts, draftKey, model, asked, lacks, lost, conversation, send, returned }: { address: string; pane: Pane; front: boolean; /** Its chat is on the screen. */ seen: boolean; /** Its PC is there. */ live: boolean; /** Where the earlier conversations of its folder are listed; null where that list has none of its program. */ earlier: (() => Promise<string | null>) | undefined; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; /** Why what is in the box again did not go. */ lacks: string | null; /** What did not go, and comes back into the box. */ lost: Back; conversation: () => string | null; send: (text: string, files: readonly File[], mark?: string) => Promise<void>; /** Takes that, and what a stop gave back. */ returned: (messages: Back) => void }) {
+export function Composer({ address, pane, front, seen, live, unsaid, earlier, drafts, draftKey, model, asked, lacks, lost, conversation, send, holds: holdsIn, returned }: { address: string; pane: Pane; front: boolean; /** Its chat is on the screen. */ seen: boolean; /** Its PC is there. */ live: boolean; /** Where the earlier conversations of its folder are listed; null where that list has none of its program. */ earlier: (() => Promise<string | null>) | undefined; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; /** Why what is in the box again did not go. */ lacks: string | null; /** What did not go, and comes back into the box. */ lost: Back; conversation: () => string | null; send: (text: string, files: readonly File[], mark?: string) => Promise<void>; /** What keeps a message in this conversation, as it is now, until somebody sends it from the chat; false where it could not. */ holds: () => (text: string, files: readonly File[]) => Promise<boolean>; /** Takes that, and what a stop gave back. */ returned: (messages: Back) => void }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
@@ -219,10 +217,14 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     }), asked ? 0 : 1_000);
     return () => clearTimeout(wait);
   }, [live, begunFor, asked?.question.id, card, draftKey]);
-  const submit = (): void => {
+  const keeping = useRef(false);
+  /** `holds`: it stays in the chat until somebody sends it from there. What Ovis does itself is no message, and is done at once. */
+  const submit = (holds = false): void => {
+    // what is being held stands in the box until that is done
+    if (keeping.current) return;
     if (!isMeant()) return anew();
     const field = box.current!;
-    if (composing.current) return composed(submit);
+    if (composing.current) return composed(() => submit(holds));
     if (asked) return reply(asked);
     const { files, to } = drafts.of(draftKey), many = files.length + coming.filter(({ failed }) => !failed).length;
     if (!field.value.trim() && many === 0 && carried.length === 0) return;
@@ -238,11 +240,13 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     }
     // that list is Ovis's own: the program's opens in the terminal, and no message goes in until it is closed there
     if (earlier && many === 0 && /^\/resume$/i.test(field.value.trim())) {
-      const text = field.value;
+      const text = field.value, keeps = holds ? holdsIn() : undefined;
+      if (keeps) keeping.current = true;
       // of a program or a PC that has no such list it goes on as any other
-      return void earlier().then((to) => {
+      return void earlier().finally(() => { if (keeps) keeping.current = false; }).then((to) => {
         const here = box.current;
         if (!here || here.value !== text) return;
+        if (!to && keeps) return void hold(keeps, text, [], []);
         if (!to) sayDraft(text, []);
         here.value = "";
         write("");
@@ -254,13 +258,18 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     pass(draftKey);
     setRefused(null);
     const first = waiting(field.value);
+    // pressed once more while its files are read, it does what the first press was for
+    if (reads && waits) return;
+    const keeps = holds ? holdsIn() : undefined;
     if (reads) return sendOnceRead(drafts, draftKey, () => composed(() => {
       // a comment that was written since stays for the next message
       const { text, files } = drafts.of(draftKey), along = waiting(text).filter(({ id }) => first.some((one) => one.id === id));
       if (!text.trim() && files.length === 0 && along.length === 0) return;
+      if (keeps) return void hold(keeps, text, files, along);
       sayDraft(text, files, along);
       drafts.put(draftKey, { text: "", files: [] });
-    }));
+    }), holds);
+    if (keeps) return void hold(keeps, field.value, files, first);
     sayDraft(field.value, files, first);
     field.value = "";
     write("", []);
@@ -289,6 +298,19 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   const sayDraft = (text: string, files: readonly File[], first = waiting(text)): void => {
     const shown = drafts.of(draftKey);
     say(text, files, first, isSame(shown, { text, files, to: undefined }) ? shown.mark : undefined);
+  };
+
+  /** Its words stay in the box until they are kept. */
+  const hold = async (keeps: ReturnType<typeof holdsIn>, text: string, files: readonly File[], first: ReturnType<typeof waiting>): Promise<void> => {
+    if (keeping.current) return;
+    keeping.current = true;
+    const before = drafts.of(draftKey), writes = keeps(withComments(first, text), files).catch(() => false);
+    // what is said meanwhile takes none of them along
+    went(draftKey, first, writes);
+    const kept = await writes;
+    keeping.current = false;
+    if (!kept) return setRefused(t.notHeld);
+    if (isSame(drafts.of(draftKey), before)) composed(() => drafts.put(draftKey, { text: "", files: [] }));
   };
 
   const does = working && model.known && nothing ? "stop" : nothing ? "nothing" : "send";
@@ -334,12 +356,13 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
 
   const onKeyDown = (event: KeyboardEvent): void => {
     const sends = event.key === "Enter" && !event.shiftKey && !event.altKey && (settings.enterSends || event.metaKey || event.ctrlKey);
+    const holds = event.key === "Enter" && event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey && !asked && typing.matches && app.keys["hold-message"] !== null;
     if (composes(event.nativeEvent)) {
-      if (sends && onceWhole(event.nativeEvent)) event.preventDefault();
+      if ((sends || holds) && onceWhole(event.nativeEvent)) event.preventDefault();
       return;
     }
     // held, a key does no more than its first press did: Enter that took a command from the list, or Escape that closed it
-    if (event.repeat && (sends || event.key === "Escape")) return event.preventDefault();
+    if (event.repeat && (sends || holds || event.key === "Escape")) return event.preventDefault();
     if (menu.length > 0) {
       const picks = (event.key === "Tab" && !event.shiftKey) || (event.key === "Enter" && !event.shiftKey && chosen >= 0 && menu[chosen]!.words !== draft.text.slice(word!.from, word!.to));
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -354,12 +377,12 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     if (event.key === "Escape" && working && !nothing) { event.preventDefault(); void stop(); return; }
     const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
     if (plain && (event.key === "Tab" || event.key === "ArrowRight") && suggestion && empty && !asked && event.currentTarget instanceof HTMLTextAreaElement && event.currentTarget.value === "") { event.preventDefault(); put(suggestion); return; }
-    if (!sends) return;
+    if (!sends && !holds) return;
     event.preventDefault();
     // words that a stop gave back a moment ago were not there for whoever pressed it
     if (event.timeStamp - came.current < TWICE_MS) return;
     byHand();
-    submit();
+    submit(holds);
   };
   /** Long text that is put in at once is a file, in place of what was selected; `insert` is the event that brings it. */
   const long = (insert: { preventDefault(): void }, text: string): boolean => {
@@ -428,7 +451,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
         {suggested && <button type="button" {...use("composer_suggestion")} className={chips} onClick={() => put(suggested)}><ChevronsRight size={14} className="flex-none text-accent" /><span className="truncate">{suggested}</span></button>}
         {replies.map((text, i) => <button key={i} type="button" {...use("composer_quick_reply")} className={chips} onClick={() => chip(text)}>{text}</button>)}
       </div>}
-      {many > 0 && old && <old.Left many={many} href={today(address, pane.id, "chat")} />}
+      {many > 0 && old && <old.Left many={many} look={() => askUnsent(draftKey)} />}
       {comments.length > 0 && passage && <div className="px-1 pb-2"><passage.Comments chat={draftKey} comments={comments} wait={carried.length === 0} /></div>}
       {trouble && <p className="px-3 pb-2 text-xs text-notice" role="alert">{trouble}</p>}
       {aside && <aside.Sides chat={draftKey} drafts={drafts} />}
@@ -448,7 +471,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
           <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => { byHand(); write(box.current!.value, draft.files.filter((other) => other !== file)); }}><X size={14} /></button></li>)}
           {coming.map(({ file, read, failed }, i) => <li key={`coming ${i}`} className="flex max-w-full items-center gap-1.5 rounded-md bg-hover pl-2 text-xs touch:max-w-[75%] touch:flex-none touch:only:max-w-full">{read || failed ? <FileIcon size={14} className={`flex-none ${failed ? "text-blocked" : "text-dim"}`} /> : <LoaderCircle size={14} className="flex-none animate-spin text-dim" />}<span className="truncate">{file.name}</span>
             <button type="button" className="grid size-8 flex-none place-items-center text-dim touch:size-10" aria-label={t.removeFile(file.name)} onClick={() => { byHand(); drop(draftKey, file); }}><X size={14} /></button></li>)}</ul>}
-        <p className="px-3 text-xs text-dim not-empty:pt-2" role="status">{waits ? t.goesOnceRead : unread.length > 0 && t.unread(unread.map(({ file }) => file.name).join(", "))}</p>
+        <p className="px-3 text-xs text-dim not-empty:pt-2" role="status">{waits ? waits === "held" ? t.heldOnceRead : t.goesOnceRead : unread.length > 0 && t.unread(unread.map(({ file }) => file.name).join(", "))}</p>
         {shots && <shots.Unchanged files={draft.files} />}
         <textarea ref={box} rows={1} maxLength={MOST} placeholder={suggestion && empty && !asked ? suggestion : hint} aria-label={hint} className="block max-h-[40vh] min-h-11 w-full resize-none overflow-x-hidden bg-transparent px-4 pt-4 pb-1 text-[length:max(11px,var(--chat-size))]/normal text-strong outline-none [field-sizing:content] touch:px-3 touch:pt-3 touch:pb-0 touch:text-[length:max(16px,var(--chat-size))]"
           enterKeyHint={settings.enterSends ? "send" : "enter"} autoCapitalize="sentences" role="combobox" aria-expanded={menu.length > 0} aria-controls="commands"

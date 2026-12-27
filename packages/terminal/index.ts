@@ -60,6 +60,9 @@ export type Cell = TouchCell;
 export type Range = TouchSelectionRange;
 export type Handles = TouchSelectionHandles;
 export type Colors = RendererTheme;
+export type Reads = Place;
+/** So many letters of what somebody read, and of what is before that, are kept while they are elsewhere. */
+const READING_MOST = 2_000;
 export type Link = { url: string } | { file: string };
 
 export interface Look { font: string; size: number; lineHeight: number; colors: Colors }
@@ -76,6 +79,8 @@ export interface TerminalOptions extends Look, TypingOptions {
   whole: () => boolean;
   /** the agent waits with a question, as its status tells: all that is known of its mouse where the runtime keeps the old lines */
   asks: () => boolean;
+  /** to let go of a mark copies it; else it stays there, and no move of the mouse takes it away */
+  copiesMarks: () => boolean;
   /** moves the old lines where the runtime keeps them, so many rows down, or up with a minus */
   lines: (by: number) => unknown;
   /** whether the program marks text under the mouse by itself (OpenCode, within the panel a drag begins in) */
@@ -109,6 +114,8 @@ export interface Screen {
   history: number;
   /** only the size is new: the old lines stay, and so does the place somebody reads at */
   kept?: boolean;
+  /** what somebody read here before they left (`reading`), asked for once the screen stands: they read on there */
+  reads?: () => Reads | null;
 }
 
 /** pictures the program may draw: a phone has less memory */
@@ -127,7 +134,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     off.push(() => target.removeEventListener(type, listener as EventListener, how));
   };
   let secret: string | null = null;
-  let inputs = 0, over = false, came = 0;
+  let inputs = 0, keys = 0, over = false, came = 0;
   const { predicts } = options;
   const term = new GhosttyTerminal({
     ...predicts && { predictiveEcho: predicts.mode, predictiveEchoUnderline: predicts.underline, predictionAllowed: () => secret === null && options.agent() === null && predicts.allowed() },
@@ -176,6 +183,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   const isSecret = (): boolean => { reads.now(); return secret !== null; };
   const typing = attachTyping(term, host, isSecret, { ...options, typed: (bytes, mouse, whole) => {
     inputs++;
+    if (!mouse) keys++;
     if (!mouse && !over) back();
     options.typed(bytes, mouse, whole);
     if (!mouse) term.predictTyped(new TextDecoder().decode(bytes), true);
@@ -326,6 +334,10 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     pressed = { cell: cellAt(event), click: reads && !forced && !link && !text.hasSelection() ? { ctrlKey, metaKey, altKey, shiftKey } : null };
     if (reads) Object.defineProperty(event, mac ? "altKey" : "shiftKey", { value: true });
   }, { capture: true });
+  // a program that hears of each move, as herdr 1 does, takes the mark away with the first
+  // what the browser's own menu has copied is done with, and the next Ctrl+C is the program's; not in the midst of a mark
+  on(host, "copy", () => { if (!options.copiesMarks() && !pressed) setTimeout(() => term.clearSelection()); });
+  on(host, "mousemove", (event) => { if (event.buttons === 0 && !options.copiesMarks() && text.hasSelection() && holds(event)) event.stopPropagation(); }, { capture: true });
   on(window, "blur", () => { pressed = null; });
   on(window, "mouseup", (event) => {
     const press = pressed;
@@ -473,12 +485,17 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
 
   return {
     /** Shows `screen` in place of what is there, without an empty frame between. */
-    show: (screen: Screen): Promise<void> => screen.kept ? inTurn(() => resize(screen), true) : inTurn(() => new Promise((done) => {
+    show: (screen: Screen): Promise<void> => screen.kept ? inTurn(async () => {
+      await resize(screen);
+      const read = screen.reads?.();
+      if (read) term.readOn(read);
+    }, true) : inTurn(() => new Promise((done) => {
       const { columns, rows, bytes, history } = screen;
-      let read: Place | null = null;
+      let read: Place | null = null, typed = 0;
       term.write("", () => {
-        // who was away for long gets all of it anew, and reads on where they were
+        // who was away for long gets all of it anew, and reads on where they were, unless they type meanwhile
         read = term.reads();
+        typed = keys;
         // a syllable that is being composed goes to the same program
         term.reset(true);
         typing.reset();
@@ -488,10 +505,13 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
       });
       term.write(bytes, () => {
         again = false;
-        if (read) term.readOn(read);
+        read ??= screen.reads?.() ?? null;
+        if (read && typed === keys) term.readOn(read);
         done();
       });
     })),
+    /** what somebody reads who has scrolled up; null for who follows the newest line */
+    reading: (): Reads | null => { const place = term.reads(); return place && { ...place, letters: place.letters.slice(0, READING_MOST), before: place.before.slice(-READING_MOST) }; },
     write: (bytes: Uint8Array): Promise<void> => {
       const frame = ++came;
       term.noteOutputReceived(frame, true);
