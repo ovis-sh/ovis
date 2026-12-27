@@ -64,7 +64,11 @@ export const words: SettingsWords = {
     herdrHelp: "이 앱이 실행되는 PC에 최신 herdr를 설치하고, 실행 중인 패널을 새 버전으로 옮깁니다. 패널과 에이전트는 계속 실행되고, 열려 있는 터미널은 다시 연결됩니다.",
     herdrStale: (installed, running) => `herdr ${installed}이 설치되어 있지만 실행 중인 서버는 ${running}입니다. 업데이트하면 패널이 설치된 버전으로 옮겨집니다.`,
     blocked: (reason) => BLOCKED.find(([begins]) => reason.startsWith(begins))?.[1] ?? reason,
-    update: "업데이트하고 다시 시작",
+    update: "업데이트하고 다시 시작", ready: "준비되면 설치하세요. 브리지가 잠시 다시 연결되고 herdr 세션은 계속 돕니다.", changelog: "전체 변경 내역",
+    checking: "업데이트 확인 중…", building: "의존성 설치와 빌드 중…", restarting: "브리지 다시 시작 중…",
+    changed: "이 업데이트를 고른 뒤 새 릴리스가 나와서 설치를 취소했습니다. 업데이트를 다시 확인해서 새 릴리스를 살펴보세요.",
+    restartFirst: "여기서 업데이트하려면 PC에서 Ovis를 다시 시작하세요. 지금 서버에는 표시된 릴리스만 설치하는 기능이 없습니다.",
+    countsBlocked: "이 PC에서는 환경 변수(OVIS_TELEMETRY=0, DO_NOT_TRACK)나 CI 환경 때문에 꺼져 있습니다.", sent: "사용 통계에 포함되는 항목", fields: "각 항목의 의미",
     website: "웹사이트", openSite: "ovis.sh 열기", source: "소스 코드", starGithub: "GitHub에서 Star 누르기", community: "질문과 대화", joinDiscord: "디스코드 참여",
   },
   /** What a row is for, as today's settings say it. */
@@ -167,7 +171,7 @@ export const words: SettingsWords = {
     speed: { label: "이 기기의 응답 속도" },
   },
   old: {
-    sidebar: "사이드바", fileFormat: "파일 형식", import: "가져오기", record: "키 입력", resetShortcuts: "단축키 초기화", editKeyBar: "키 바 편집", sendTest: "테스트 보내기", copy: "복사", addAccount: "계정 추가", install: "설치",
+    sidebar: "사이드바", fileFormat: "파일 형식", import: "가져오기", record: "키 입력", resetShortcuts: "단축키 초기화", editKeyBar: "키 바 편집", sendTest: "테스트 보내기", copy: "복사", install: "설치",
     offHere: "이 기기에서 꺼짐", alertsOff: "알림 꺼짐", sent: "테스트 알림을 보냈습니다. 이 기기에 알림이 도착했는지 확인하세요.", sendFailed: "테스트 알림을 보내지 못했습니다. 다시 시도하세요.", missing: "이 기기의 푸시 구독이 없습니다. 알림을 다시 켜세요.",
     gone: "이 기기의 알림 연결이 만료됐습니다.", onAgain: "알림 다시 켜기", onlyWatches: "이 기기는 보기만 할 수 있습니다.", sending: "보내는 중…",
     fileSizeHelp: "열어 본 파일의 글자 크기입니다(미리보기와 소스 모두). 여기서 정하기 전까지는 채팅 글자 크기를 따릅니다.",

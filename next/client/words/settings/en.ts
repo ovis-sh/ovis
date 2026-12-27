@@ -50,7 +50,11 @@ export const words = {
     herdrStale: (installed: string, running: string) => `herdr ${installed} is installed, but the running server is ${running}. Updating moves your panes onto the installed version.`,
     /** Why this Ovis does not update itself, as its PC says it. */
     blocked: (reason: string) => reason,
-    update: "Update and restart",
+    update: "Update and restart", ready: "Install when you are ready; the bridge briefly reconnects and herdr sessions keep running.", changelog: "Full changelog",
+    checking: "Checking for updates…", building: "Installing dependencies and building…", restarting: "Restarting the bridge…",
+    changed: "A newer release was published after you chose this update, so nothing was installed. Check again to review it.",
+    restartFirst: "Restart Ovis on this PC to update from here: the server running now cannot install exactly the release shown.",
+    countsBlocked: "Turned off on this PC by OVIS_TELEMETRY=0, DO_NOT_TRACK or a CI environment.", sent: "What is sent", fields: "What each field means",
     website: "Website", openSite: "Open ovis.sh", source: "Source code", starGithub: "Star on GitHub", community: "Questions and chat", joinDiscord: "Join Discord",
   },
   /** What a row is for, as today's settings say it. */
@@ -154,7 +158,7 @@ export const words = {
     speed: { label: "This device's speed" },
   },
   old: {
-    sidebar: "Sidebar", fileFormat: "File format", import: "Import", record: "Record", resetShortcuts: "Reset shortcuts", editKeyBar: "Edit key bar", sendTest: "Send test", copy: "Copy", addAccount: "Add account", install: "Install",
+    sidebar: "Sidebar", fileFormat: "File format", import: "Import", record: "Record", resetShortcuts: "Reset shortcuts", editKeyBar: "Edit key bar", sendTest: "Send test", copy: "Copy", install: "Install",
     offHere: "Off on this device", alertsOff: "Alerts off", sent: "Test notification sent. Check this device for the alert.", sendFailed: "Could not send the test notification. Try again.", missing: "This device's push subscription is missing. Turn alerts on again.",
     gone: "The push service retired this device's subscription. Turn alerts on again to make a new one.", onAgain: "Turn alerts on again", onlyWatches: "This device can only watch.", sending: "Sending…",
     fileSizeHelp: "The text size of a file you open, in its preview and its source. It follows the chat font size until you set one here.",

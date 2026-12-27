@@ -20,6 +20,7 @@ import { type Choice, More } from "../more.tsx";
 import { stands } from "../moves.ts";
 import icon from "../icon.png?no-inline";
 import { useAwake } from "../awake.ts";
+import { useBackMeanwhile } from "../back.ts";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy, useUpdates } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { beginsFor, faceOf, halts, isAway, isHeld, isOn, isShell, lastLooked, linkTo, linkToNew, ownOf, paneOf, tabsOf, waitingAfter, wasShell, workspacesOf } from "../pcs.ts";
@@ -86,7 +87,7 @@ export function PaneScreen(props: ScreenProps) {
     return () => clearTimeout(timer);
   }, [begins, address, at["pane"]]);
   // an agent that somebody starts there later finds them at the terminal, and leaves them there
-  useEffect(() => { if (pane && wasShell(address, pane) && pc?.connection === "live" && !covered && named(at["face"]).face !== shown) go(linkTo(pc, pane.id, shown), true, true); });
+  useEffect(() => { if (pc && pane && wasShell(pc, pane) && pc.connection === "live" && !covered && named(at["face"]).face !== shown) go(linkTo(pc, pane.id, shown), true, true); });
   useSyncExternalStore(subscribeSettings, settingsVersion);
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), updates = useUpdates(!narrow && pcs.some((one) => one.connection === "live" && !one.watch)), why = useAway(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone !== false);
@@ -135,7 +136,7 @@ export function PaneScreen(props: ScreenProps) {
     const from = link.closest<HTMLElement>("[data-box]")?.dataset["box"];
     const to = { pane: place.pane, at: of ? fixed(of, at) : at };
     change(home, (all) => {
-      const then = withOpen(all, to, { from: from === undefined ? undefined : Number(from), busy: [...busy.current], instead: link.dataset["replace"] !== undefined });
+      const then = withOpen(all, to, { from: from === undefined ? undefined : Number(from), busy: [...busy.current], instead: link.dataset["replace"] !== undefined, within: link.dataset["within"] !== undefined });
       if (from === undefined) opens(link, then.find((box) => same(box, to))?.id);
       return then;
     });
@@ -143,10 +144,11 @@ export function PaneScreen(props: ScreenProps) {
 
   /** The workspace somebody was asked about, whether to close it. */
   const [closing, setClosing] = useState<string | null>(null), close = useClose(closing !== null), menu = usePaneMenu(false);
+  useBackMeanwhile(() => setClosing(null), closing !== null && !close);
   // it asks about the workspace that is shown, and of nobody who may only watch
   if (closing !== null && (closing !== home || pc?.watch)) setClosing(null);
 
-  const changes = useChanges(pc, pc?.watch || covered || collie ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
+  const changes = useChanges(pc, pc?.watch || covered || collie ? undefined : pane, ""), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!;
   const boxed = !narrow && open.length > 0 && (loaded !== null || !noBoxes.current);
   const layout = useLayout(ownOf(pcs), pc, workspace, pane, drafts);
