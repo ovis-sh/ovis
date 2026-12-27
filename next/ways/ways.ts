@@ -10396,6 +10396,23 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await taps(60_000);
     await starts("/pane/count");
     equal(await page.evaluate("caches.open('ovis-next').then((all) => all.match('/~tapped')).then((left) => left === undefined)"), true);
+    // a device that takes long to tell of it: it leads there all the same, but nobody who has begun to do something
+    await page.addInitScript("const { match } = Cache.prototype; Cache.prototype.match = async function (what, ...more) { if (what === '/~tapped') { await new Promise((go) => { setTimeout(go, 3_000); }); globalThis.late = true; } return match.call(this, what, ...more); };");
+    await taps(1_000);
+    await starts("/pane/count");
+    await until(() => new URL(page.url()).pathname === "/pane/pay");
+    // this page has looked before the next alert is tapped
+    await open("/pane/count");
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    await until(() => page.evaluate<boolean>("globalThis.late === true"));
+    await Bun.sleep(300);
+    await taps(1_000);
+    await starts("/pane/count");
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    await page.keyboard.press("Shift");
+    await until(() => page.evaluate<boolean>("globalThis.late === true"));
+    await Bun.sleep(500);
+    equal(new URL(page.url()).pathname, "/pane/count");
   } },
 
   "a link to a terminal that was closed says that it shows another one, and what a finger holds is paler": { async walk({ page, pc, open }) {

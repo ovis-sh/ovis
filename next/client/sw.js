@@ -230,7 +230,7 @@ async function open(alert) {
   if (!window) {
     const begun = await self.clients.openWindow(there);
     // and one that stands at another place by now has looked already
-    if (begun && new URL(begun.url).pathname !== new URL(there, location.origin).pathname) begun.postMessage(said(begun));
+    if (begun && tap === taps && new URL(begun.url).pathname !== new URL(there, location.origin).pathname) begun.postMessage(said(begun));
     return;
   }
   // before it is in front, for a phone may refuse that; and after, for a page that slept did not hear it

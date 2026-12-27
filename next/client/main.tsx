@@ -13,7 +13,7 @@ import { Drafts } from "./drafts.ts";
 import { cameAlone, drawn, go, isLeaving, led, onNavigate, removed } from "./go.ts";
 import { ON_HOME } from "./home.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
-import { arrive, tellHere } from "./here.ts";
+import { arrive, isHere, tellHere } from "./here.ts";
 import { takeKey } from "./key.ts";
 import { keptUnder, STORE_MS } from "./kept.ts";
 import { keysNow, onKey, useKey } from "./keys.ts";
@@ -423,8 +423,8 @@ async function start(): Promise<void> {
     Promise.race([themed, wait(500)]),
     Promise.race([toTapped.then((open) => ({ open })), wait(1_000).then(() => undefined)]),
   ]);
-  // whoever was led somewhere meanwhile stays there
-  if (isBare && location.pathname === "/") if (alert) toAlert(alert.open); else void toTapped.then(toAlert);
+  // whoever was led somewhere meanwhile stays there, and who has touched the page before a slow cache told of the alert
+  if (isBare && location.pathname === "/") if (alert) toAlert(alert.open); else void toTapped.then((open) => { if (!isHere()) toAlert(open); });
   // the first thing that the PC is asked for is known to whom it lets in
   if (key) await useDoor.get().then(({ enter }) => enter(key)).catch((error: unknown) => { console.warn(error); });
   const all = new Pcs(before, settings.usage), begun = screenAt(location.href);

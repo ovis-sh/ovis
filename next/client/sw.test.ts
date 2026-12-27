@@ -7,7 +7,7 @@ interface Shown { title: string; body: string; tag: string; silent: boolean; act
 type Handler = (event: object) => void;
 
 /** The worker in a browser that shows what it is told, as Chrome does: one alert for each tag, which a handle from before closes too. */
-let shown: Shown[], handlers: Record<string, Handler>, pages: { url: string; visibilityState: string; focused: boolean; heard: unknown[]; postMessage(said: unknown): void; focus(): Promise<void> }[], opened: string[], begun: (typeof pages)[number] | undefined, asked: { path: string; body: Record<string, unknown> }[], answer: () => Response | Promise<Response>, told: object | null, turn: Promise<unknown>, keeping: Promise<unknown>, kept: string[], files: Map<string, Response>, speed: number;
+let shown: Shown[], handlers: Record<string, Handler>, pages: { url: string; visibilityState: string; focused: boolean; heard: unknown[]; postMessage(said: unknown): void; focus(): Promise<void> }[], opened: string[], begun: (typeof pages)[number] | Promise<(typeof pages)[number]> | undefined, asked: { path: string; body: Record<string, unknown> }[], answer: () => Response | Promise<Response>, told: object | null, turn: Promise<unknown>, keeping: Promise<unknown>, kept: string[], files: Map<string, Response>, speed: number;
 const source = await Bun.file(join(import.meta.dir, "sw.js")).text();
 
 beforeEach(() => {
@@ -99,11 +99,24 @@ it("opens the pane in the window that is there, and never in one of today's Ovis
   expect(asked).toEqual([]);
   // the phone may say which page that is, which had looked there too early
   for (const [url, heard] of [["https://pc/", 1], ["https://pc/pane/a", 0]] as const) {
-    begun = page(url);
+    const one = begun = page(url);
     await push(call("a", url));
     await tap(shown.length - 1);
-    expect([url, begun.heard.length]).toEqual([url, heard]);
+    expect([url, one.heard.length]).toEqual([url, heard]);
   }
+  // another alert is tapped before the browser hands that page over: it goes there, and is not led back
+  const { promise, resolve } = Promise.withResolvers<(typeof pages)[number]>(), late = page("https://pc/pane/b");
+  begun = promise;
+  await push(call("a", "slow"));
+  const first = tap(shown.length - 1);
+  while (opened.length < 4) await Promise.resolve();
+  pages.push(late);
+  await push(call("b", "next"));
+  await tap(shown.length - 1);
+  resolve(late);
+  await first;
+  expect(late.heard.map((said) => (said as { open: string }).open)).toEqual(["/pane/b", "/pane/b"]);
+  pages.pop();
   begun = undefined;
   [opened, shown] = [["/pane/a"], shown.slice(0, 1)];
   pages.push(page("https://pc/pane/b"));
