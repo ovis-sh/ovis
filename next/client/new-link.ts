@@ -14,14 +14,17 @@ export function linkedIn(href: string): Linked | null {
   const { search, hash } = new URL(href), behind = HOME.includes("#") ? hash.slice(hash.indexOf("?") + 1 || hash.length) : search, query = new URLSearchParams(behind);
   const names = ["cwd", "name", "agent", "first"].filter((name) => query.has(name));
   if (names.length === 0) return null;
-  const said = (name: string): string => query.get(name)?.trim() ?? "", folder = said("cwd"), agent = said("agent"), plain = (text: string): string => text.replace(HIDDEN, "");
-  const name = plain(said("name")).replace(/\p{Cc}+/gu, " ").trim(), first = plain(said("first").replace(/\r\n?/g, "\n")).replace(/[^\P{Cc}\n\t]/gu, "").trim(), knows = query.has("agent") && /^(?:[a-z0-9][a-z0-9._-]{0,39})?$/.test(agent);
+  const said = (name: string): string => query.get(name)?.trim() ?? "", folder = said("cwd"), agent = said("agent"), plain = (text: string): string => text.replace(HIDDEN, ""), wrote = said("first").replace(/\r\n?/g, "\n");
+  const name = plain(said("name")).replace(/\p{Cc}+/gu, " ").trim(), first = plain(wrote).replace(/[^\P{Cc}\n\t]/gu, "").trim(), knows = query.has("agent") && /^(?:[a-z0-9][a-z0-9._-]{0,39})?$/.test(agent);
   return {
     ...isFolder(folder) && { folder }, ...name && { name: name.slice(0, NAME) }, ...first && first.length <= MOST && { first }, ...knows && { agent: agent === "shell" ? "" : agent },
     // of a name that stands there twice the first one counts
-    left: names.some((name) => query.getAll(name).length > 1) || (folder !== "" && !isFolder(folder)) || name.length > NAME || first.length > MOST || (query.has("agent") && !knows),
+    left: names.some((name) => query.getAll(name).length > 1) || (folder !== "" && !isFolder(folder)) || name.length > NAME || first.length > MOST || name !== said("name") || first !== wrote || (query.has("agent") && !knows),
   };
 }
+
+/** The same as a link of the earlier screens has it. */
+export const saidBy = ({ folder, name, agent, first }: Linked): Record<string, string> => ({ ...folder && { cwd: folder }, ...name && { name }, ...agent !== undefined && { agent: agent || "shell" }, ...first && { first } });
 
 /** It stands in the form now: whoever loads the page again, or comes back to it, has what they made of it, and not the link once more. */
 export function linkTaken(): void { if (linkedIn(location.href)) history.replaceState(history.state, "", screenAt(location.href)); }

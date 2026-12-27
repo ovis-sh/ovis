@@ -108,7 +108,7 @@ let forPane: boolean | null = "location" in globalThis && asked(location).has("p
 
 /** The form of new work that a link asks for, after the address of its PC, with what the link says for it: the form looks at that itself (next/client/new-link.ts). As in next/client/earlier-link.ts, which may take nothing from here. A tab of no workspace is one of its own. null for another kind of thing. */
 function newWork(want: URLSearchParams): string | null {
-  const kind = want.get("new"), /* the id of a pane of herdr begins with that of its workspace */ ws = kind === "tab" ? want.get("ws") ?? /^([^:]+):/.exec(want.get("pane") ?? "")?.[1] : undefined, said = new URLSearchParams(["cwd", "name", "agent", "first"].flatMap((name) => want.getAll(name).map((value) => [name, value]))).toString();
+  const kind = want.get("new"), /* the id of a pane of herdr begins with that of its workspace */ ws = kind === "tab" ? want.get("ws") || /^([^:]+):/.exec(want.get("pane") ?? "")?.[1] : undefined, said = new URLSearchParams(["cwd", "name", "agent", "first"].flatMap((name) => want.getAll(name).map((value) => [name, value]))).toString();
   return kind === "workspace" || kind === "tab" ? `/new${ws ? `/${encodeURIComponent(ws)}` : ""}${said && `?${said}`}` : null;
 }
 
@@ -177,7 +177,7 @@ export async function goOnToNext(serverId: string, pc: Pick<Transport, "fetch">,
   const round = back(serverId) >= ROUNDS;
   // where the line broke, it is as it was
   setReady(serverId, has ? round ? null : signIn : has === undefined && underOf(serverId) !== undefined ? null : undefined);
-  const next = stays() || round || gone || stayed || document.documentElement.dataset[FAILED] ? null : nextAddress(location.href, () => has === true), picked = forPane === false;
+  const next = stays() || round || gone || stayed || document.documentElement.dataset[FAILED] ? null : nextAddress(location.href, () => has === true), picked = forPane === false && !asked(location).has("new");
   if (has !== undefined) forPane = null;
   if (next === null) return;
   if (!knowsEarlier) try { localStorage.setItem("ovis:next-told", "1"); } catch { /* nothing is told there either */ }

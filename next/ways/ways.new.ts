@@ -200,7 +200,7 @@ export const NEW_WAYS: Ways = {
     await name.press("Enter");
     await until(() => begun() === before + 2);
   } },
-  "a link for new work says what does not fit this PC, and hides nothing that somebody had written": { ...PC, async walk({ page, pc, open }) {
+  "a link for new work says what does not fit this PC, and hides nothing that somebody had written": { ...PC, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     const popup = page.getByRole("dialog", { name: /^New workspace/ }), name = field(page, "Optional workspace label"), folder = field(page, "Directory"), told = popup.getByRole("status"), begun = (): number => pc.layouts.length, before = begun();
     // an agent that takes no first message: the words of the link are not dropped in silence
@@ -230,6 +230,13 @@ export const NEW_WAYS: Ways = {
     await gone(popup);
     await open("/new?name=Theirs&first=Look");
     await see(told.filter({ hasText: "Filled in by a link." }));
+    // also after the form was closed and the page loaded again
+    await page.keyboard.press("Escape");
+    await gone(popup);
+    await page.reload();
+    await open("/new");
+    await see(popup);
+    equal(await name.inputValue(), "Theirs");
     await popup.getByRole("button", { name: "Cancel", exact: true }).click();
     await gone(popup);
     await open("/new");
@@ -240,6 +247,16 @@ export const NEW_WAYS: Ways = {
     await open("/new");
     await see(popup);
     equal(await name.inputValue(), "");
+    // whoever chooses another PC has chosen something: an Enter begins there
+    await open("/new?name=Logs");
+    await see(told.filter({ hasText: "Filled in by a link." }));
+    await popup.getByRole("group", { name: "PC", exact: true }).getByRole("button", { pressed: false }).first().click();
+    await gone(told.filter({ hasText: "Filled in by a link." }));
+    await until(async () => !(await agent(page).innerText()).startsWith("Looking"));
+    const all = (): number => [...pcs.values()].reduce((sum, one) => sum + one.layouts.length, 0), were = all();
+    await folder.focus();
+    await folder.press("Enter");
+    await until(() => all() === were + 1);
     // one for a PC that is not set up opens no form for another one
     await open("/pc/removed/new?agent=codex");
     await see(popup.getByText("This link's PC is not set up here."));

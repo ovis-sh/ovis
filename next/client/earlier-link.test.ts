@@ -32,7 +32,7 @@ it("opens the corresponding settings page, including its old names, and an empty
   expect(shows("/?new=workspace&machine=home")).toBe("/pc/home/new");
   // what a link says goes with it, also one that the earlier form wrote while a pane stood under it
   expect(shows("/?new=workspace&cwd=%2Fsrv%2Fa+b&name=Fix&agent=codex&first=Go&machine=home")).toBe("/pc/home/new?cwd=%2Fsrv%2Fa+b&name=Fix&agent=codex&first=Go");
-  expect(["/?ws=w2-shop&pane=w2%3Ap1&new=tab&agent=shell", "/?pane=w2%3Ap1&new=tab", "/?new=tab", "/?new=workspace&name=a&name=b"].map((address) => shows(address))).toEqual(["/new/w2-shop?agent=shell", "/new/w2", "/new", "/new?name=a&name=b"]);
+  expect(["/?ws=w2-shop&pane=w2%3Ap1&new=tab&agent=shell", "/?pane=w2%3Ap1&new=tab", "/?ws=&pane=w2%3Ap1&new=tab", "/?new=tab", "/?new=workspace&name=a&name=b"].map((address) => shows(address))).toEqual(["/new/w2-shop?agent=shell", "/new/w2", "/new/w2", "/new", "/new?name=a&name=b"]);
   expect(shows("/?new=workspace", { drafted: (machine, tab) => machine === "local" && tab === null })).toBeNull();
   // half of a tab is another form's
   const asked: (string | null)[] = [], half = { drafted: (_: string, tab: string | null) => { asked.push(tab); return tab !== null; } };

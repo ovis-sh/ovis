@@ -94,28 +94,38 @@ it("leaves nothing of what was thrown away, though it was refused while its form
   expect(kept().attempts).toEqual([]);
 });
 
-it("gives back what somebody had written for another folder, once they have put away what a link filled in", async () => {
-  const { fillIn, opens, throwAway, write, writtenIn } = await load();
-  write(FORM, { folder: "/a", first: "Mine" });
-  fillIn(FORM, { folder: "/b", first: "The link's" });
-  opens(FORM);
-  expect(writtenIn(FORM)).toEqual({ folder: "/b", first: "The link's" });
-  throwAway(FORM);
-  opens(FORM);
-  expect(writtenIn(FORM)).toEqual({ folder: "/a", first: "Mine" });
-  // for the same folder both stand there at once
-  fillIn(FORM, { folder: "/a", first: "The link's" });
-  opens(FORM);
-  expect(writtenIn(FORM)?.first).toBe("Mine\n\nThe link's");
+it("has what somebody had written again once a link's work is put away or begun, also after the form was closed and the page loaded anew", async () => {
+  const mine = { folder: "/a", first: "Mine" };
+  for (const link of [{ folder: "/a", first: "The link's" }, { folder: "/b", agent: "codex" }, { agent: "" }, mine]) for (const ends of ["put away", "begun"]) {
+    store.clear();
+    let page = await load();
+    page.write(FORM, mine);
+    page.fillIn(FORM, link);
+    page.opens(FORM);
+    expect(page.writtenIn(FORM)).toEqual(link);
+    // closed, opened again, and written in
+    page = await load();
+    page.opens(FORM);
+    page.write(FORM, { name: "x" });
+    if (ends === "put away") expect(page.throwAway(FORM)).toBe(true); else page.end(page.take(FORM, null), "told");
+    for (let times = 0; times < 2; times++) { page = await load(); page.opens(FORM); expect(page.writtenIn(FORM)).toEqual(mine); }
+    expect([page.ofForm(FORM), page.throwAway(FORM), page.writtenIn(FORM), page.waits(FORM)]).toEqual([[], false, undefined, false]);
+  }
 });
 
-it("has the words that somebody had written once, where Cancel puts them back and they come back by themselves too", async () => {
-  const { fillIn, opens, throwAway, write, writtenIn, ofForm } = await load();
-  const mine = { folder: "/a", first: "Mine" };
-  write(FORM, mine);
-  fillIn(FORM, { folder: "/b", first: "The link's" });
+it("begins with what a link says and not as a start before it was, whose words come back after it", async () => {
+  const { end, fillIn, opens, take, throwAway, write, writtenIn } = await load();
+  write(FORM, { folder: "/a", first: "Mine" });
+  end(take(FORM, "claude"), "refused");
+  fillIn(FORM, { folder: "/a", agent: "" });
+  opens(FORM);
+  expect(writtenIn(FORM)).toEqual({ folder: "/a", agent: "" });
+  // a second link takes the place of one that nobody has touched, and lies over one that somebody has
+  fillIn(FORM, { name: "Two" });
+  write(FORM, { first: "Theirs" });
+  fillIn(FORM, { name: "Three" });
   throwAway(FORM);
-  write(FORM, mine);
-  for (let times = 0; times < 2; times++) { opens(FORM); expect(writtenIn(FORM)).toEqual(mine); }
-  expect(ofForm(FORM)).toEqual([]);
+  expect(writtenIn(FORM)).toEqual({ name: "Two", first: "Theirs" });
+  throwAway(FORM);
+  expect(writtenIn(FORM)).toEqual({ folder: "/a", first: "Mine", agent: "claude" });
 });
