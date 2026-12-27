@@ -13126,7 +13126,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next");
     const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) });
     await see(line.getByText("Your sign-in ended. Sign in again to see every PC of your account."));
-    match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /settings=environments&section=account/);
+    match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /\/settings\/account$/);
     await page.evaluate(() => { localStorage.setItem("removed", "1"); });
     await page.reload();
     await see(line.getByText("This device was removed from your account."));
@@ -13159,7 +13159,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // a press right as a line comes is not meant for it, and a busy browser is long at drawing one
     const putAway = async (words: string): Promise<void> => { await until(async () => { await Bun.sleep(600); if (await line.getByText(words).count() > 0) await away.tap(); return await line.getByText(words).count() === 0; }); };
     await see(line.getByText("The Ovis relay needs an Ovis account"));
-    match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /settings=environments&section=account/);
+    match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /\/settings\/account$/);
     // that it will be so is another thing, and one this version does not know says nothing
     await putAway("Ovis relay");
     const soon = new Date(Date.now() + 12 * 86_400_000);

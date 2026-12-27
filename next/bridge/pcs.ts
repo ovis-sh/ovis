@@ -4,6 +4,7 @@ import { SignedOutError } from "../../packages/account/service-wire.ts";
 import { ACCOUNT_SESSION_EVENT, indexedAccountStore, watchAccountWrites } from "../../packages/account/store.ts";
 import { type AccountListing, signedInAccount } from "./lib/account/accountListing.ts";
 import { browserCandidates, browserPcOpen } from "./lib/account/browserPcOpen.ts";
+import { ACCOUNT_PCS_CHANGED_EVENT } from "./lib/account/myPcs.ts";
 import { indexedDeviceStore, SAVED_PCS_CHANGED_EVENT, watchSavedDeviceWrites } from "./lib/relay/device.ts";
 import { LISTED } from "./lib/nextKept.ts";
 import { stillReady } from "./lib/nextShell.ts";
@@ -265,7 +266,7 @@ export class PhonePcs {
     subscribeRemovals(() => void this.look());
     // somebody signed in or out, in this window or another: the PCs of the account come or go at once
     watchAccountWrites();
-    window.addEventListener(ACCOUNT_SESSION_EVENT, () => void this.look());
+    for (const event of [ACCOUNT_SESSION_EVENT, ACCOUNT_PCS_CHANGED_EVENT]) window.addEventListener(event, () => void this.look());
     const wake = (): void => {
       if (document.hidden) return;
       for (const pc of this.#pcs.values()) pc.wake();

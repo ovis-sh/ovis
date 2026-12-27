@@ -4,12 +4,10 @@ import { zh } from "./settings-devices-words-zh.ts";
 
 const EN = {
   account: {
-    title: "Account", inAccount: "This PC is in your Ovis account.", signedInWith: (p: string) => `Signed in with ${p}`, accountId: "Account ID",
-    notInAccount: "Sign in to use this PC from your phone and your other PCs.", signIn: "Sign in to Ovis", manage: "Manage account",
+    title: "Account", signIn: "Sign in to Ovis", manage: "Manage account",
     watchNote: "Account sign-in and changes require a device that can drive this PC.", loadFailed: "Could not read this PC's account status.",
-    addRequired: "This PC is no longer listed in its account. Re-add it from this PC in Other settings.",
+    addRequired: "This PC is no longer listed in its account. Add it again here.",
     gone: "This PC's account is no longer active. Move or re-add it in Other settings.", waiting: "Waiting for another device in your account to approve adding this PC.",
-    providers: { github: "GitHub", google: "Google", apple: "Apple" } as Readonly<Record<string, string>>,
   },
   devices: {
     thisPc: "This PC", hostNote: "The Host: the computer this app runs on", awayPc: (name: string) => `${name} is offline. Actions on this PC resume when it reconnects.`,
@@ -100,12 +98,10 @@ export type Words = typeof EN;
 
 const KO: Words = {
   account: {
-    title: "계정", inAccount: "이 PC는 내 Ovis 계정에 있습니다.", signedInWith: (p) => `${p}(으)로 로그인됨`, accountId: "계정 ID",
-    notInAccount: "휴대폰과 다른 PC에서 이 PC를 쓰려면 로그인하세요.", signIn: "Ovis에 로그인", manage: "계정 관리",
+    title: "계정", signIn: "Ovis에 로그인", manage: "계정 관리",
     watchNote: "계정 로그인과 관리는 이 PC를 조작할 수 있는 기기에서만 할 수 있습니다.", loadFailed: "이 PC의 계정 상태를 불러오지 못했습니다.",
-    addRequired: "이 PC가 계정 목록에서 빠졌습니다. 다른 설정에서 이 PC를 다시 추가하세요.",
+    addRequired: "이 PC가 계정 목록에서 빠졌습니다. 여기에서 다시 추가하세요.",
     gone: "이 PC의 계정이 더 이상 활성 상태가 아닙니다. 다른 설정에서 확인하세요.", waiting: "계정의 다른 기기에서 이 PC 추가 승인을 기다리는 중입니다.",
-    providers: { github: "GitHub", google: "Google", apple: "Apple" },
   },
   devices: {
     thisPc: "이 PC", hostNote: "호스트: 이 앱이 실행되는 컴퓨터", awayPc: (name) => `${name}에 연결되지 않았습니다. 다시 연결되면 이 PC의 동작을 사용할 수 있습니다.`,

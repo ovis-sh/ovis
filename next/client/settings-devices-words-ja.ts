@@ -2,12 +2,10 @@ import type { Words } from "./settings-devices-words.ts";
 
 export const ja: Words = {
   account: {
-    title: "アカウント", inAccount: "この PC はあなたの Ovis アカウントに登録されています。", signedInWith: (p) => `${p} でサインイン中`, accountId: "アカウント ID",
-    notInAccount: "サインインすると、スマートフォンやほかの PC からもこの PC を使えます。", signIn: "Ovis にサインイン", manage: "アカウント管理",
+    title: "アカウント", signIn: "Ovis にサインイン", manage: "アカウント管理",
     watchNote: "アカウントのサインインと変更は、この PC を操作できるデバイスでのみできます。", loadFailed: "この PC のアカウントの状態を読み取れませんでした。",
-    addRequired: "この PC はアカウントの一覧から外れています。「その他の設定」で、この PC から追加し直してください。",
+    addRequired: "この PC はアカウントの一覧から外れています。ここから追加し直してください。",
     gone: "この PC のアカウントは現在有効ではありません。「その他の設定」で移動するか追加し直してください。", waiting: "この PC の追加を、アカウントの別のデバイスが承認するのを待っています。",
-    providers: { github: "GitHub", google: "Google", apple: "Apple" },
   },
   devices: {
     thisPc: "この PC", hostNote: "ホスト: このアプリが動作しているコンピューター", awayPc: (name) => `${name} はオフラインです。再接続すると、この PC を操作できます。`,

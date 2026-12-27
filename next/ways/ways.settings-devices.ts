@@ -237,8 +237,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(accAlert);
     pc.dev.accountFail = false;
     await accAlert.getByRole("button", { name: "Retry" }).click();
-    await see(page.getByText("Signed in with GitHub"));
-    await see(page.getByText("acc_12345678"));
+    await see(page.getByText("This PC is in the account acc_12345678."));
 
     // Devices list + Check now + Rename + Confirm-before-remove
     await see(page.getByText("Chrome (Mac)"));

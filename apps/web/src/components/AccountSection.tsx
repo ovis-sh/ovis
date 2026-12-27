@@ -17,7 +17,8 @@ import { startDeviceSignIn, startLinkPageSignIn, type DeviceSignInProvider } fro
 import { within } from "../lib/account/join.ts";
 import { myPcs, type MyPc } from "../../../../next/bridge/lib/account/myPcs.ts";
 import { noteAccountRow } from "../lib/account/accountRowHint.ts";
-import { ownWindowSignIn, pcServiceHere, useOwnWindowRedirect } from "../lib/account/ownWindow.ts";
+import { ownWindowSignIn } from "../../../../next/bridge/lib/account/ownWindow.ts";
+import { pcServiceHere, useOwnWindowRedirect } from "../lib/account/useOwnWindow.ts";
 import { accountNow, AccountService, indexedAccountService } from "../../../../packages/account/service.ts";
 import { AccountServiceError, DEVICE_PROVIDERS, offeredProviders, sameSignIn, SignedOutError, type DeviceProvider, type OfferedProviders } from "../../../../packages/account/service-wire.ts";
 import { SignInError } from "../../../../packages/account/signin.ts";

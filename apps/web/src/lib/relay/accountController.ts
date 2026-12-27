@@ -15,7 +15,7 @@ import type { LeaveOutcome, Shown } from "../account/hostedSignIn.ts";
 import { leaveAccount } from "../account/leave.ts";
 import { watchAccountDoorbell } from "../../../../../next/bridge/lib/account/doorbell.ts";
 import { serverIdOfPath, serverScopePath } from "../../../../../next/bridge/lib/shellMode.ts";
-import { nativeSignIn, nativeSignInAvailable, SignInNotWanted } from "../account/native.ts";
+import { nativeSignIn, nativeSignInAvailable, SignInNotWanted } from "../../../../../next/bridge/lib/account/native.ts";
 import { deviceOs, thisDeviceLabel } from "../../../../../next/bridge/lib/phone.ts";
 import { currentLocale, t } from "../i18n.ts";
 import { availableFrom } from "../account/methodSettling.ts";

@@ -1,15 +1,16 @@
-import { Check, Copy, ExternalLink, Laptop, LoaderCircle, Pencil, Plug, Plus, RefreshCw, Shield, Smartphone, Trash2, Unplug, UserRound, X } from "lucide-react";
+import { Check, Copy, Laptop, LoaderCircle, Pencil, Plug, Plus, RefreshCw, Shield, Smartphone, Trash2, Unplug, UserRound, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import qrcode from "qrcode-generator";
 import { stayOn, without } from "./alerts.ts";
 import { copy } from "./copy.ts";
 import { go, removed } from "./go.ts";
-import { settingsLink, SMALL, TOOL, useNow } from "./parts.tsx";
+import { SMALL, TOOL, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { isAway, isOn, ownOf, pcOf } from "./pcs.ts";
 import { phoneAsked } from "./phone-asked.ts";
 import { LAST, recall, remember } from "./remember.ts";
 import { Rename } from "./rename.tsx";
+import { AccountCard } from "./settings-account.tsx";
 import { isStep, phoneAddress, type RelayStatus, relayText, RelayWay, TailscaleStep, useAccess } from "./settings-connect.tsx";
 import { dw } from "./settings-devices-words.ts";
 import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Fold, formatBytes, formatCountdown, INPUT, pcApi, readError, Row, Toggle, Unreached } from "./settings-parts.tsx";
@@ -61,7 +62,7 @@ function deviceLine(d: PairedDevice, watching: boolean, now: number): string {
 }
 
 /** Settings → PCs & devices (with Account card at top, matching today's SettingsDevicesPage order). */
-export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: readonly PcView[]; watchOnly: boolean; on: boolean; /** the rows of this device, which the settings keep */ load?: ReactNode; children?: ReactNode }) {
+export function DevicesSettings({ pcs, watchOnly, load, children }: { pcs: readonly PcView[]; watchOnly: boolean; /** the rows of this device, which the settings keep */ load?: ReactNode; children?: ReactNode }) {
   const own = ownOf(pcs), ownLive = own.connection === "live";
   const allPcs = pcs.filter((pc) => !pc.twin), others = allPcs.filter((pc) => pc.id !== null), now = useNow(15_000);
   const [health, setHealth] = useState<BridgeHealth | null>(null);
@@ -298,7 +299,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
   const shownSidebarCount = allPcs.filter((p) => !hidden.includes(p.id ?? "local")).length || allPcs.length;
   const ownRuntime = [pcOf(own)?.runtime === "herdr-core" ? "herdr-core" : pcOf(own)?.runtime ? "herdr TUI" : null, pcOf(own)?.version].filter(Boolean).join(" ");
   const usageEntries = allPcs.map((pc) => [pc, relayUsages[pc.id ?? "local"]] as const).filter((e): e is readonly [PcView, RelayUsage] => e[1] !== undefined);
-  const acc = account.data, accProvider = acc?.account_provider ? (dw.account.providers[acc.account_provider] ?? acc.account_provider) : null;
+  const acc = account.data;
   const confirmDialog = confirm === null ? null : confirm.kind === "device" && confirm.blocked
     ? { title: dw.devices.cannotRemove(confirm.device.label), text: confirm.error ?? dw.devices.cannotRemoveLocal, yes: undefined, said: null }
     : confirm.kind === "device" ? { title: dw.devices.removeDeviceTitle(confirm.device.label), text: confirm.device.through_account ? dw.devices.removeAccountDeviceBody : dw.devices.removeDeviceBody, yes: dw.devices.removeDeviceConfirm, said: confirm.error }
@@ -311,17 +312,11 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
   return <>
     <Unreached pc={own} gone={dw.devices.awayPc} itself={t.host} />
 
-    <Card title={dw.account.title}>
-      {watchOnly ? <Row icon={UserRound} label={dw.account.title} note={dw.account.watchNote} />
-        : account.kind === "loading" ? <Row icon={UserRound} label={dw.account.title} note={dw.devices.loading} />
-        : account.kind === "error" ? <AlertBox message={account.error ?? dw.account.loadFailed} retryLabel={dw.github.retry} onRetry={() => void loadAccount()} />
-        : acc?.account ? (
-          <Row icon={UserRound} label={accProvider ? dw.account.signedInWith(accProvider) : dw.account.inAccount}
-            note={<>{dw.account.accountId}: <code className="font-mono">{acc.account.slice(0, 12)}</code>{acc.pc_add_required ? ` · ${dw.account.addRequired}` : acc.account_gone ? ` · ${dw.account.gone}` : acc.waiting_for_add ? ` · ${dw.account.waiting}` : ""}</>}>
-            <a className={BTN} {...settingsLink(on, "environments", "account")}>{dw.account.manage}<ExternalLink size={13} aria-hidden="true" /></a>
-          </Row>
-        ) : <Row icon={UserRound} label={dw.account.title} note={dw.account.notInAccount}><a className={BTN} {...settingsLink(on, "environments", "account")}>{dw.account.signIn}<ExternalLink size={13} aria-hidden="true" /></a></Row>}
-    </Card>
+    {watchOnly ? <Card title={dw.account.title}><Row icon={UserRound} label={dw.account.title} note={dw.account.watchNote} /></Card>
+      : <AccountCard inAccount={ownLive && account.kind === "ok" ? acc?.account ?? null : undefined} changed={() => void loadAccount()}>
+        {account.kind === "error" ? <AlertBox message={account.error ?? dw.account.loadFailed} retryLabel={dw.github.retry} onRetry={() => void loadAccount()} />
+          : (acc?.pc_add_required || acc?.account_gone || acc?.waiting_for_add) && <Row label={dw.devices.thisPc} note={acc.pc_add_required ? dw.account.addRequired : acc.account_gone ? dw.account.gone : dw.account.waiting} />}
+      </AccountCard>}
 
     <Card>
       <Row label={<>{own.name || t.host} <Badge tone="accent">{dw.devices.thisPc}</Badge></>} note={ownRuntime || undefined}>

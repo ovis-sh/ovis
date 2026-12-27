@@ -2,12 +2,10 @@ import type { Words } from "./settings-devices-words.ts";
 
 export const zh: Words = {
   account: {
-    title: "账号", inAccount: "此电脑已在你的 Ovis 账号中。", signedInWith: (p) => `已使用 ${p} 登录`, accountId: "账号 ID",
-    notInAccount: "登录后，可以从手机和其他电脑使用此电脑。", signIn: "登录 Ovis", manage: "管理账号",
+    title: "账号", signIn: "登录 Ovis", manage: "管理账号",
     watchNote: "账号登录和更改只能在可以操作此电脑的设备上进行。", loadFailed: "无法读取此电脑的账号状态。",
-    addRequired: "此电脑已不在其账号的列表中。请在“其他设置”中从此电脑重新添加。",
+    addRequired: "此电脑已不在其账号的列表中。请在此处重新添加。",
     gone: "此电脑的账号已失效。请在“其他设置”中移动或重新添加。", waiting: "正在等待账号中的另一台设备批准添加此电脑。",
-    providers: { github: "GitHub", google: "Google", apple: "Apple" },
   },
   devices: {
     thisPc: "此电脑", hostNote: "主机：运行此应用的电脑", awayPc: (name) => `${name} 已离线。重新连接后即可操作此电脑。`,
