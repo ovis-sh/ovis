@@ -15755,7 +15755,7 @@ const said = (page: Page, words: string, times = 1): Promise<void> => page.locat
 
 /** Until the device has kept the page itself with all of its parts, and what it shows. While parts are missing a blank stands at the end of the kept page (next/client/sw.js). */
 async function written(page: Page): Promise<void> {
-  await until(() => page.evaluate<boolean>(`caches.open("ovis-next").then((all) => all.match("/")).then((kept) => kept?.text()).then((html) => html !== undefined && !html.endsWith(" "))`));
+  await until(() => page.evaluate<boolean>(`caches.open("ovis-next").then((all) => all.match("/~screens")).then((kept) => kept?.text()).then((html) => html !== undefined && !html.endsWith(" "))`));
   await Bun.sleep(1_200);
 }
 
