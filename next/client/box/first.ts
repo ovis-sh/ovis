@@ -28,6 +28,11 @@ export const nameOf = (path: string): string => bare(path).split(/[\\/]/).at(-1)
 /** The same for each way to write a path from this pane. */
 export const wholePath = (pane: Pane, path: string): string => WHOLE.test(path) ? path : `${pane.folder}/${path.replace(/^(?:\.\/)+/, "")}`;
 
+/** A path of Windows in the letters and slashes that all ways to write it have in common, and one in the person's own folder from there on, as far as its place tells that. */
+const common = (path: string): string => (/^[a-z]:/i.test(path) ? path.replace(/\\/g, "/").toLowerCase() : path).replace(/^(?:\/(?:home|Users)\/[^/]+|\/root|[a-z]:\/users\/[^/]+)(?=\/|$)/, "~").replace(/\/{2,}/g, "/");
+/** Whether `path` is in this `folder`, or is that itself. */
+export const isIn = (folder: string, path: string): boolean => folder !== "" && `${common(path)}/`.startsWith(`${common(folder).replace(/\/$/, "")}/`);
+
 /** The end of a box's address, as it leads to the same file from any pane and after a `cd`. */
 export function fixed(pane: Pane, at: string): string {
   const [, path, named] = /^file\/([^;]*)(.*)$/.exec(at) ?? [];

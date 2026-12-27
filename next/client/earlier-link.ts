@@ -23,8 +23,8 @@ export function arrival(search: string, { listed, drafted, inApp }: Known): stri
   const named = want.get("machine") || "local", machine = named.startsWith(OWN) ? named.slice(OWN.length) : named, pane = want.get("pane"), file = want.get("file");
   if (machine !== named && !listed(machine)) return null;
   const pc = machine === "local" ? "" : `/pc/${encodeURIComponent(machine)}`, ws = want.get("ws"), settings = want.get("settings"), create = want.get("new");
-  const read = want.get("read")?.trim();
-  if (read) return `${pc}/file/${encodeURIComponent(read)}`;
+  const read = want.get("read");
+  if (read?.trim()) return `${pc}/file/${encodeURIComponent(read)}`;
   if (create) {
     // only the earlier form can take fields from a link
     if (create !== "workspace" || settings || pane || ws || file || ["cwd", "name", "agent"].some((field) => want.has(field)) || drafted(named)) return null;

@@ -1,7 +1,7 @@
 import { ChevronLeft } from "lucide-react";
 import { useCallback, useRef } from "react";
 import { Awaited } from "../awaited.tsx";
-import { placed, WHOLE } from "../box/first.ts";
+import { isIn, placed, WHOLE } from "../box/first.ts";
 import { thingAt } from "../box/open.ts";
 import { cameFrom, go } from "../go.ts";
 import type { ScreenProps } from "../main.tsx";
@@ -19,8 +19,8 @@ import type { Pane } from "../../protocol/v1.ts";
  * last. A PC without any, and a path that begins nowhere, have one that stands for none: what may be read is the same with each.
  */
 function homeOf(pc: PcView, path: string): Pane {
-  const all = workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)), within = (folder: string): boolean => folder !== "" && `${path}/`.startsWith(`${folder.replace(/[\\/]$/, "")}/`);
-  const near = all.filter(({ folder }) => within(folder)).sort((a, b) => b.folder.length - a.folder.length), last = lastLooked([pc], false);
+  const all = workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace));
+  const near = all.filter(({ folder }) => isIn(folder, path)).sort((a, b) => b.folder.length - a.folder.length), last = lastLooked([pc], false);
   return WHOLE.test(path) ? near[0] ?? all.find(({ id }) => last !== undefined && `${last}/`.startsWith(`${linkTo(pc, id, "")}/`)) ?? all[0] ?? goneOf("") : goneOf("");
 }
 
