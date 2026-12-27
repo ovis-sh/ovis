@@ -177,7 +177,7 @@ export type Task = z.infer<typeof Task>;
 export const Chat = z.object({
   /** Whether the entries are the agent's own record or, where none agrees with the screen, the terminal's text. */
   from: word(["record", "screen", "other"], "other"),
-  /** Another one when the pane goes on with another conversation; null for the terminal's text, and for a record without entries where nobody has said anything yet. */
+  /** Another one when the pane goes on with another conversation; null for a record without entries where nobody has said anything yet, and for the terminal's text, but where the program proves which one it has begun. */
   conversation: z.nullable(id),
   /** These are the newest and take the place of all that was read before. So it is also where the pane has moved on to another conversation, or somebody went back to an earlier message. */
   fresh: z.boolean(),
@@ -460,7 +460,7 @@ const side = z.coerce.number().check(z.int(), z.gte(1), z.lte(4_000)), sharpness
  * A page may open windows, as one does for a sign-in. The newest of them stands in front of it until it closes: what is said
  * below of the page is then of that one, and what is done here is done there. What somebody presses, turns or writes is meant
  * for the one that they saw as they began it, and says which that was (`front`). It is done there, and nowhere once another one
- * stands in front; what they have begun in one goes on and ends in that.
+ * stands in front, nor is a press once another page has come there (`document`); what they have begun goes on and ends in that one.
  *
  *   viewer    as with a terminal: one whose connection was lost keeps its place for a while
  *   width, height, sharpness  the room it has. The page gets that of the window which was opened last, or used last. Any
@@ -478,6 +478,7 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           agent can do anything there or see it. `driven`: an agent has it otherwise; without that nobody does.
  *           `reason`: what that agent asks the person to do there, in words of its own, as it handed the page over.
  *           `pictured`: the address that the pictures after this word are still of, where the page has another one by now.
+ *           `document`: what they are of, by a name that is another one whenever a page has come, also the same one anew.
  *           `front`: the name of what stands in front, the page itself or a `window` that it opened. `blank`: that has drawn
  *           nothing yet, as it takes long to come, and what the last picture showed is not in front any more. `dialog`: that
  *           it or a window of it has open, and stands still in until whoever has the page answers: what a script `says` with
@@ -517,7 +518,7 @@ const PagePick = z.object({
 const PageFile = z.object({ id, from: z.string(), takes: z.optional(z.string()), many: z.optional(z.literal(true)), folder: z.optional(z.literal(true)) });
 const PageNote = z.object({ id, kind: word(["saving", "saved", "unsaved", "large", "many", "windows"], undefined), name: z.optional(z.string()), folder: z.optional(z.string()), most: z.optional(z.number()) });
 export const BrowserWord = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()), front: z.optional(z.string()), window: z.optional(z.literal(true)), dialog: z.optional(PageDialog), pick: z.optional(PagePick), file: z.optional(PageFile), note: z.optional(PageNote), blank: z.optional(z.literal(true)) })) }),
+  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), document: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()), front: z.optional(z.string()), window: z.optional(z.literal(true)), dialog: z.optional(PageDialog), pick: z.optional(PagePick), file: z.optional(PageFile), note: z.optional(PageNote), blank: z.optional(z.literal(true)) })) }),
   z.object({ type: z.literal("failed"), why: word(["browser", "full", "address", "gone", "stuck", "file", "failed"], "failed") }),
   z.object({ type: z.literal("copied"), n: z.int(), text: z.nullable(z.string()) }),
 ]);
@@ -542,7 +543,9 @@ export type BrowserWord = z.infer<typeof BrowserWord>;
  *             /v1/panes/:pane/browser/pieces has answered it; with none the page gets none
  *   read      somebody has read the `note` of that `id`
  *   pointer   the mouse, at that part of the picture from its left and its top. `buttons` are down by then; `button` went
- *             down or up, as one of so many `clicks` in a row. All of it as a browser tells it
+ *             down or up, as one of so many `clicks` in a row. All of it as a browser tells it. `document`, as one goes down:
+ *             what the picture was of, by its name in `page`. Once another page has come, neither that press nor its end does
+ *             anything there. Without it, as an older client says it, whatever is there is pressed
  *   wheel     at that part of the picture, so many pixels of the page `across` and `down`
  *   key       by its `key`, its `code` and its `number` (`keyCode`), as a browser tells them. `held` with it: without what
  *             only made another letter of it, as AltGr does. `command` is the key for shortcuts, ⌘ on a Mac and else Ctrl,
@@ -568,7 +571,7 @@ export const BrowserInput = z.discriminatedUnion("type", [
   z.object({ type: z.literal("files"), file: its, files: z.array(z.string().check(z.minLength(1), z.maxLength(4_096))).check(z.maxLength(MOST_GIVEN)) }),
   z.object({ type: z.literal("read"), note: its }),
   z.object({ type: z.literal("copy"), n: z.int(), front }),
-  z.object({ type: z.literal("pointer"), do: z.enum(["move", "down", "up"]), x: part, y: part, button: z._default(z.int().check(z.gte(0), z.lte(4)), 0), buttons: z.int().check(z.gte(0), z.lte(31)), clicks: z._default(z.int().check(z.gte(0), z.lte(1_000)), 0), held, front }),
+  z.object({ type: z.literal("pointer"), do: z.enum(["move", "down", "up"]), x: part, y: part, button: z._default(z.int().check(z.gte(0), z.lte(4)), 0), buttons: z.int().check(z.gte(0), z.lte(31)), clicks: z._default(z.int().check(z.gte(0), z.lte(1_000)), 0), held, front, document: z.optional(its) }),
   z.object({ type: z.literal("wheel"), x: part, y: part, across: far, down: far, held, front }),
   z.object({ type: z.literal("key"), do: z.enum(["down", "up"]), key: named, code: z.string().check(z.maxLength(32)), number: z.int().check(z.gte(0), z.lte(255)), held, mac: z.optional(z.literal(true)), again: z.optional(z.literal(true)), front }),
   z.object({ type: z.enum(["text", "composing"]), text: z.string().check(z.maxLength(100_000)), front }),
@@ -697,20 +700,6 @@ export const Notices = z.object({
   version: z.optional(z.object({ id, name: z.nullable(z.string()) })),
 });
 export type Notices = z.infer<typeof Notices>;
-
-/**
- * /v1/way: the way to this PC from any network, which only the app can go (next/connection). A PC that has none does not
- * have this path. GET: where it is now, one address for each relay it stands on; each is a secret and good until the
- * next answer, so the app asks again at every greeting. POST a WayKey, base64url of 32 bytes: from now on this device
- * comes in with that key too, with the rights it has, and the one it had before is out. That goes over any other way than
- * this one, and the app does it whenever it comes by another: a device that was linked to an account since is let in
- * only after that. A key belongs to one pairing and never to another one. An app that is paired anew makes a new one and
- * drops the old. 409: another device has this key, which the app keeps, as it may come in as that one again. 410: it was
- * that of a device that is gone, so the app drops it and brings a new one, once. 429: this device has brought too many.
- */
-export const Way = z.object({ addresses: z.array(z.string()) });
-export type Way = z.infer<typeof Way>;
-export const WayKey = z.object({ key: z.string().check(z.regex(/^[\w-]{42}[AEIMQUYcgkosw048]$/)) });
 
 // ── Alerts, of a device that does not show Ovis now ──────────────────────────────────────────────────────────────────
 
