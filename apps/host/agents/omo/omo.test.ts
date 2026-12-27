@@ -612,7 +612,7 @@ it("fails closed on distinct holder claims while duplicates of one claim still b
 
 it("proves the one record a pane's OmO holds, and nothing where anything about it is open", () => withTempDir("omo-held-record-", async (rawFolder) => {
   const home = realpathSync(rawFolder), cwd = process.cwd(), dir = join(home, ".omo", "agent", "sessions", omoSessionFolder(cwd));
-  const omo = { pid: process.pid, argv: ["/opt/omo"] }, held = (...more: { pid: number; argv: string[] }[]) => omoHeldRecord("/elsewhere", [omo, ...more], home), leave = (id: string) => rmSync(join(dir, "session-holders", id), { recursive: true });
+  const omo = { pid: process.pid, argv: ["/opt/omo"] }, held = (...more: { pid: number; argv: string[] }[]) => omoHeldRecord(cwd, [omo, ...more], home), leave = (id: string) => rmSync(join(dir, "session-holders", id), { recursive: true });
   const mine = writeSession(dir, "mine", cwd), other = writeSession(dir, "other", cwd);
   expect(held()).toBeUndefined();
   holdSession(dir, "mine", omo.pid, cwd);

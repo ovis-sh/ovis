@@ -350,7 +350,7 @@ export const records: Records = {
     // A paginated rollout can have a segment after the thread id. An id in a
     // parent directory or at the start of another id names no such thread.
     const paths = records.length ? records : await newest(running);
-    const matches = paths.filter((path) => basename(path).replace(/(?:_[a-f0-9-]{36})?\.jsonl$/i, "").endsWith(`-${id}`));
+    const matches = [...new Set(paths.filter((path) => basename(path).replace(/(?:_[a-f0-9-]{36})?\.jsonl$/i, "").endsWith(`-${id}`)))];
     if (matches.length > 1) return null;
     return matches[0] ?? { begun: `${(await homeOf(running.processes)).at}#${id}` };
   },

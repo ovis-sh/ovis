@@ -85,6 +85,7 @@ const readers: Readonly<Record<string, Reader>> = {
   },
   async pi(pane, running, _kind, fresh) {
     const session = await piTranscriptPath(pane, undefined, { processInfo: foreground(pane, running), confirmExtensionSession: fresh, allowFresh: true });
+    if (session === null) return null;
     return session ? "path" in session ? session.path : { begun: session.unwritten.path } : undefined;
   },
   async omp(pane, running) {
@@ -113,6 +114,7 @@ const readers: Readonly<Record<string, Reader>> = {
     if (terminal?.startedAt == null) return;
     const home = await processHermesHome(only.pid, only.argv) ?? defaultHermesHome();
     const id = hermesBreadcrumbSession(home, terminal.id, folder, terminal.startedAt);
+    if (id && running.report?.value && running.report.value !== id) return null;
     if (id) return `${hermesDbPath(home)}#${id}`;
     return;
   },
