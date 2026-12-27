@@ -29,6 +29,7 @@ function whyNot(error: unknown): Answered {
 export async function signedInAs(): Promise<string | null> { const session = await indexedAccountStore.get("session"); return session ? asOf(session) : null; }
 const asOf = ({ account, sign_in_id }: AccountSession): string => `${account} ${sign_in_id}`;
 
+type Listed = DirectoryPc & { readonly listing_id: string };
 /** The PCs that wait to be added to the account somebody is signed in to here: not those whose time ran out, nor those that were put away on this device, also in the earlier screens. */
 export async function joins(all = indexedAccountService): Promise<readonly Joining[]> {
   const session = await all.session();
@@ -38,13 +39,13 @@ export async function joins(all = indexedAccountService): Promise<readonly Joini
   if (!own.has(as)) own.set(as, await service.ownSignIn(patience()));
   const waiting = own.get(as) ? await service.listUnconfirmedPcs(patience()) : [];
   const idOf = (pc: DirectoryPc): string => unconfirmedPcNoticeKey(session.account, pc);
-  /** Whether the service lists it still as it was shown: a yes names no listing, nor does a no to a service from before listings had an id, and another one may have taken its place. */
+  /** Whether the service lists it still as it was shown: a yes may name no listing, and another one may have taken its place. */
   const stands = async (pc: DirectoryPc): Promise<boolean> => (await service.listUnconfirmedPcs(patience())).some((now) => idOf(now) === idOf(pc));
-  const add = async (pc: DirectoryPc): Promise<Answered> => {
+  const add = async (pc: Listed): Promise<Answered> => {
     if (Date.now() > addableUntil(pc)) return "expired";
     try {
       if (!await stands(pc)) return "changed";
-      await service.admitPc(pc.server_id, patience(), pc.listing_id ?? undefined);
+      await service.admitPc(pc.server_id, patience(), pc.listing_id);
       return "done";
     } catch (error) {
       const why = whyNot(error);
@@ -52,14 +53,14 @@ export async function joins(all = indexedAccountService): Promise<readonly Joini
       return why === "old_sign_in" && !await stands(pc).catch(() => true) ? "changed" : why;
     }
   };
-  const refuse = async (pc: DirectoryPc): Promise<Answered> => {
+  const refuse = async (pc: Listed): Promise<Answered> => {
     try {
-      if (!pc.listing_id && !await stands(pc)) return "changed";
-      await service.deletePc(pc.server_id, pc.listing_id ?? undefined);
+      await service.deletePc(pc.server_id, pc.listing_id);
       return "done";
     } catch (error) { return whyNot(error); }
   };
-  return waiting.filter((pc) => Date.now() <= addableUntil(pc)).flatMap((pc) => {
+  // without an id of its request a no could take away another one, so nothing is asked about it
+  return waiting.filter((pc): pc is Listed => typeof pc.listing_id === "string" && Date.now() <= addableUntil(pc)).flatMap((pc) => {
     const id = idOf(pc), { os = null, country = null, city = null } = pc.asking ?? {};
     return pcNoticeClosed(id) ? [] : [{ id, as, name: accountLabel(pc.label), os: os && ACCOUNT_OS_NAMES[os], country, city, at: Date.parse(pc.added_at), until: addableUntil(pc), add: () => add(pc), refuse: () => refuse(pc) }];
   });

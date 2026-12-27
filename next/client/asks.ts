@@ -53,7 +53,11 @@ function follow(find: () => Promise<void>, first: number, every: number): { agai
 
 /** Somebody signed in or out, in this window or another (packages/account/store.ts): what waits for another account is not shown to them, also while theirs is still asked for. */
 const SIGN_IN = "ovis:account-session";
-const changes = (): void => { void signedInAs?.().then((as) => { if (now.joining.some((one) => one.as !== as)) { tell({ joining: [] }); running[0]?.again(); } }, warn); };
+const changes = (): void => { void signedInAs?.().then((as) => {
+  // nor is a sign-in that is over of any matter to whoever has signed in since
+  const over = as !== null && now.over !== null;
+  if (over || now.joining.some((one) => one.as !== as)) { tell({ joining: [], ...over && { over: null } }); running[0]?.again(); }
+}, warn); };
 
 let running: readonly ReturnType<typeof follow>[] = [];
 function subscribe(reader: () => void): () => void {

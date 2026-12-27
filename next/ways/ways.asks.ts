@@ -5,8 +5,8 @@ import { gone, see, until, type Ways } from "./ways.ts";
 const DESKTOP = { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
 const card = (page: Page): Locator => page.getByRole("group", { name: "Waiting for your answer" });
 const button = (page: Page, name: string): Locator => card(page).getByRole("button", { name, exact: true });
-/** So long a key has to wait for it. */
-const read = async (): Promise<void> => { await Bun.sleep(1_200); };
+/** Somebody has read the card: a key has to wait for a second, which the card counts from when it is drawn, late on a busy machine. */
+export const read = (page: Page): Promise<void> => page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => { setTimeout(done, 1_100); })); }));
 const did = (page: Page): Promise<string[]> => page.evaluate("window.did");
 /** The account's PCs that wait, as `window.waiting` names them: what is answered is in `window.did`, and comes to what `window.says` has. */
 const account = async (page: Page, ...names: string[]): Promise<void> => { await page.addInitScript(`{
@@ -24,13 +24,13 @@ export const ASK_WAYS: Ways = {
     for (const words of ["Add this PC to your account?", "It calls itself “attic”.", "Asked from: Linux · Seoul, South Korea", "9 minutes left", "1 more"]) await see(card(page).getByText(words, { exact: true }));
     await see(card(page).getByText("Add it only if you started this yourself on that PC."));
     deepEqual(await did(page), []);
-    await read();
+    await read(page);
     await button(page, "Add").tap();
     await see(card(page).getByText("It calls itself “cellar”."));
     deepEqual(await did(page), ["add attic"]);
     // nor does a press beside the settings close them
     ok(await settings.isVisible());
-    await read();
+    await read(page);
     await button(page, "No").tap();
     await gone(card(page));
     deepEqual(await did(page), ["add attic", "refuse cellar"]);
@@ -42,11 +42,11 @@ export const ASK_WAYS: Ways = {
     await see(button(page, "Add"));
     await button(page, "Add").dispatchEvent("click", { detail: 1 });
     deepEqual(await did(page), []);
-    await read();
+    await read(page);
     await button(page, "Add").dispatchEvent("click", { detail: 2 });
     await Bun.sleep(100);
     deepEqual(await did(page), []);
-    await read();
+    await read(page);
     await button(page, "Add").click();
     // the next one stands where that stood
     await see(card(page).getByText("It calls itself “cellar”."));
@@ -55,7 +55,7 @@ export const ASK_WAYS: Ways = {
     for (let i = 0; i < 20; i++) { await page.keyboard.down("Enter"); await Bun.sleep(80); }
     await page.keyboard.up("Enter");
     deepEqual(await did(page), ["add attic"]);
-    await read();
+    await read(page);
     await page.keyboard.press("Enter");
     await gone(card(page));
     deepEqual(await did(page), ["add attic", "add cellar"]);
@@ -66,7 +66,7 @@ export const ASK_WAYS: Ways = {
     await open("/next");
     await see(card(page));
     await page.evaluate("window.holds = new Promise((done) => { window.go = done; }); 0");
-    await read();
+    await read(page);
     await button(page, "Add").click();
     await see(button(page, "One moment…"));
     for (const name of ["One moment…", "No", "Close"]) ok(await button(page, name).isDisabled());
@@ -95,12 +95,12 @@ export const ASK_WAYS: Ways = {
     await open("/next");
     await see(card(page));
     await page.evaluate("window.says = 'expired'");
-    await read();
+    await read(page);
     await button(page, "Add").click();
     await see(card(page).getByText("Its time ran out. To add this PC, start again there."));
     equal(await button(page, "Add").count(), 0);
     await page.evaluate("window.says = 'changed'; window.waiting = []");
-    await read();
+    await read(page);
     await button(page, "No").click();
     await gone(card(page));
   } },
@@ -111,7 +111,7 @@ export const ASK_WAYS: Ways = {
     await see(card(page));
     for (const [says, words] of [["old_sign_in", "Your sign-in is more than ten minutes old."], ["too_many", "This account has added as many PCs as it can today."], ["failed", "That did not work. Try again."]] as const) {
       await page.evaluate((says) => { Object.assign(window, { says }); }, says);
-      await read();
+      await read(page);
       await button(page, "Add").click();
       await see(card(page).getByRole("alert").getByText(words));
       equal(await card(page).getByRole("link", { name: "Sign in again" }).count(), says === "old_sign_in" ? 1 : 0);
@@ -123,7 +123,7 @@ export const ASK_WAYS: Ways = {
     await account(page, "attic");
     await open("/next");
     await see(card(page));
-    await read();
+    await read(page);
     await button(page, "Close").tap();
     await gone(card(page));
     await page.reload();
@@ -136,7 +136,7 @@ export const ASK_WAYS: Ways = {
     pc.dev.returning = { id: "nABC123CNTRL", hostname: "old-pixel", login: "me@example.com", asked_at: new Date().toISOString() };
     await open("/next");
     for (const words of ["Let this device in again?", "“old-pixel” was removed on this PC and asks to come back over Tailscale.", "Tailscale login: me@example.com", "Tailscale device: nABC123CNTRL"]) await see(card(page).getByText(words, { exact: true }));
-    await read();
+    await read(page);
     await button(page, "Allow").click();
     await gone(card(page));
     deepEqual(pc.dev.returningAnswers, ["allow nABC123CNTRL"]);
@@ -145,15 +145,15 @@ export const ASK_WAYS: Ways = {
     await page.reload();
     await see(card(page).getByText("old-ipad"));
     pc.dev.returning = { ...pc.dev.returning, hostname: "again", asked_at: new Date(Date.now() + 1).toISOString() };
-    await read();
+    await read(page);
     await button(page, "Allow").click();
     // the same device, which has asked once more since
-    await see(card(page).getByText("again"));
+    await see(card(page).getByText("“again” was removed on this PC and asks to come back over Tailscale.", { exact: true }));
     pc.dev.returning = { id: "nGHI789CNTRL", hostname: "somebody", login: null, asked_at: new Date().toISOString() };
-    await read();
+    await read(page);
     await button(page, "Allow").click();
     await see(card(page).getByText("somebody"));
-    await read();
+    await read(page);
     await button(page, "No").click();
     await until(() => pc.dev.returningAnswers.length === 2);
     deepEqual(pc.dev.returningAnswers, ["allow nABC123CNTRL", "decline nGHI789CNTRL"]);
@@ -164,7 +164,7 @@ export const ASK_WAYS: Ways = {
     await open("/next");
     await see(card(page));
     await page.evaluate("window.holds = new Promise((done) => { window.go = done; }); 0");
-    await read();
+    await read(page);
     await button(page, "Add").click();
     pc.dev.returning = { id: "nABC123CNTRL", hostname: "old-pixel", login: null, asked_at: new Date().toISOString() };
     const asked = page.waitForResponse(/tailnet-nodes$/, { timeout: 20_000 });
@@ -185,6 +185,16 @@ export const ASK_WAYS: Ways = {
     await page.evaluate("window.as = 'b 2'; window.slow = true; dispatchEvent(new Event('ovis:account-session'))");
     await gone(card(page));
     ok(await search.evaluate((field) => field === document.activeElement));
+  } },
+
+  "a sign-in that ended is told of until somebody signs in, and not to them": { ...DESKTOP, async walk({ page, open }) {
+    await account(page);
+    await page.addInitScript("{ const before = globalThis.ovisWay; globalThis.ovisWay = (near) => ({ ...before(near), signedInAs: async () => window.as ?? null, ended: async () => window.over }); window.as = undefined; window.over = { id: 'a1', removed: false }; }");
+    await open("/next");
+    const told = page.getByText("Your sign-in ended.", { exact: false });
+    await see(told);
+    await page.evaluate("window.over = new Promise(() => {}); window.as = 'b 2'; dispatchEvent(new Event('ovis:account-session'))");
+    await gone(told);
   } },
 
   "a page that was opened out of sight asks once somebody looks at it": { ...DESKTOP, async walk({ page, open }) {
