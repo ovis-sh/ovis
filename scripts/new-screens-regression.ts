@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Page } from "playwright-core";
+import type { Page, Request } from "playwright-core";
 import { ensureBuiltClient } from "./built-client.ts";
 import { withLiveBrowser, type LiveBrowserSession } from "./live-browser-harness.ts";
 
@@ -70,12 +70,16 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await session.shot(page, "new-screens-list.png");
     assert.deepEqual([...new Set(sockets)], ["/v1/events"], "today's app does not start on the way");
     assert.equal(await page.evaluate(() => sessionStorage.getItem("ovis:client")), "next");
+    const earlier: string[] = [], hears = (request: Request): void => { const { pathname } = new URL(request.url()); if (pathname.startsWith("/assets/")) earlier.push(pathname); };
+    page.on("request", hears);
     for (const [link, screen] of [/* it has no agent to chat with */ [`${old}&view=chat`, `/pane/${name}/terminal`], [`${old}&view=terminal`, `/pane/${name}/terminal`], [`/?pane=${name}`, `/pane/${name}/terminal`], /* the pane looked at last */ ["/?sidebar=shown", `/pane/${name}/terminal`], [`${old}&file=notes%2Fa.md`, `/pane/${name}/file/`], [`/next/pane/${name}/terminal`, `/pane/${name}/terminal`]]) {
       await page.goto(origin + link!);
       // the file's whole path comes into the address once the PC has told it
       if (link!.includes("&file=")) await page.waitForURL(({ pathname }) => pathname.startsWith(screen!) && pathname.endsWith("notes%2Fa.md"));
       else await at(page, screen!);
     }
+    page.off("request", hears);
+    assert.deepEqual(earlier, [], "a saved link loads nothing of today's app");
 
     await page.goto(`${origin}/?settings=environments`);
     await at(page, "/settings/devices");
