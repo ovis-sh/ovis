@@ -84,7 +84,7 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, behind: cov
   const [box, setBox] = useState<TerminalBox | null>(null), [finding, find] = useState(0), [round, anew] = useState(0);
   // herdr 1 finds it for all who look, and does nothing for who may only look
   const [shown, line] = useBox(box), { broken, ready } = shown, { types } = line, finds = keeps || types;
-  const input = line.unsure !== null ? t.checkInput : line.held !== null ? t.inputHeld : line.confirming ? t.confirmInput : "";
+  const input = line.unsure !== null ? t.checkInput : line.held !== null ? t.inputHeld : line.confirming && line.state !== "lost" ? t.confirmInput : "";
   const opening = line.state === "opening" || line.state === "live" && (!ready || !line.caught);
   const status = broken ? t.notDrawn : input || (line.state === "lost" ? t.comesBack
     : line.state === "opening" || line.state === "live" ? "" : t[line.state]);
@@ -233,7 +233,8 @@ function said({ box, line: { state, since, held, secret, unsure, caught, confirm
   if (broken) return short ? brief(t.notDrawn, null, button(t.openAgain, again, true)) : <Said><span className="min-w-0 flex-1">{t.notDrawn}</span>{button(t.openAgain, again, true)}</Said>;
   if (state === "opening" || state === "lost" || (state === "live" && !ready)) {
     const gone = Date.now() - since, typed = held ?? unsure;
-    if (gone < SAY_MS) return null;
+    // what was said of the keys before holds until then
+    if (gone < SAY_MS) return !confirming ? null : short ? brief(t.confirmInput, null) : <Said><span>{t.confirmInput}</span></Said>;
     const text = `${at.connection !== "connecting" && why || (ready ? t.comesBack : t.opensTerminal)} · ${t.seconds(Math.floor(gone / 1000))}`;
     if (short) return brief(text, typed, !isOn(at) && <Helps pc={at} look={`${SMALL} text-accent`} />);
     return <Said><span className="min-w-0 flex-1">{text}</span>{!isOn(at) && <Helps pc={at} look={`${SMALL} text-accent`} />}{typed !== null && words(typed)}</Said>;

@@ -726,6 +726,29 @@ export const TERMINAL_WAYS: Ways = {
     equal(terminal.typed, "once!x");
   } },
 
+  "that keys are not confirmed yet is said until the lost connection is, without a moment in which nothing is": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), place = page.locator("[data-notice]");
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await tap(canvas(page));
+    terminal.quiet = true;
+    terminal.dead = true;
+    pc.off = true;
+    await page.keyboard.type("x");
+    await see(place.getByText("Waiting for the PC to confirm input…", { exact: true }));
+    // each that stood there, one after the other
+    deepEqual(await page.evaluate(() => new Promise<string[]>((over) => {
+      const said: string[] = [], look = (): void => {
+        const now = document.querySelector("[data-notice]")?.textContent?.replace(/ · .*/, "") ?? "", next = now.startsWith("Waiting") ? "waits" : now === "" ? "nothing" : "lost";
+        if (said.at(-1) !== next) said.push(next);
+        if (next === "lost") over(said); else requestAnimationFrame(look);
+      };
+      look();
+    })), ["waits", "lost"]);
+  } },
+
   "what is typed while the connection is cut arrives once": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     terminal.print("$ ");
