@@ -175,7 +175,7 @@ export class Talk {
           if (found?.agent && given.agent && found.agent.id !== given.agent) return { result: "refused", why: "conversation" };
           const conversation = found?.begun ?? (found?.chat?.sure ? found.chat.conversation : null);
           if (target?.conversation) {
-            if (found && (found.program !== target.program || (conversation && conversation !== target.conversation))) return { result: "refused", why: "conversation" };
+            if (found && ((found.program && target.program && found.program !== target.program) || (conversation && conversation !== target.conversation))) return { result: "refused", why: "conversation" };
           } else if (found?.program) {
             if (target?.program !== undefined && target.program !== found.program) stands = 0;
             target = { program: found.program, conversation };

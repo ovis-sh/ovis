@@ -86,12 +86,12 @@ export class Chats {
     const isNew = !beside && isEmpty && (told == null || (typeof told === "string" && !agent.namesAtOnce)), proof = isNew ? undefined : told;
     if (isNew && (this.#known.get(pane)?.order ?? 0) < order) { this.#known.delete(pane); this.#pages.delete(pane); this.#still.delete(pane); }
     const last = beside || isNew ? undefined : this.#known.get(pane);
-    const same = last?.agent === agent.id && last.pid === pid, known = same ? last.record : undefined;
+    const same = last?.agent === agent.id && !isOther(last.pid, pid), known = same ? last.record : undefined;
     // herdr says for seconds of an agent at work that it does not know what that does, and so it does of one at rest
-    const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked" || (status === "unknown" && last?.pid === pid && last?.busy === true);
+    const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked" || (status === "unknown" && same && last.busy);
     const here = { terminal, folder: running.folder, processes: running.processes, agent, program };
     const newest = (): boolean => (this.#known.get(pane)?.order ?? 0) < order;
-    const now = { pid, agent: agent.id, mark, busy, at, order };
+    const now = { pid: pid ?? (same ? last.pid : undefined), agent: agent.id, mark, busy, at, order };
     const among = proof != null && typeof proof === "object" && "among" in proof ? proof.among : undefined;
     if (proof != null && !(typeof proof === "object" && "among" in proof)) {
       const record = typeof proof === "string" ? proof : "path" in proof ? proof.path : undefined;
@@ -233,10 +233,10 @@ export class Chats {
     // path. A prior proof still protects an unnamed action from a switch.
     if (conversation == null && !before?.proven && !check.program) return !(await this.runtime.state(pane))?.agent;
     const { agent, program, processes, chat, disputed, likely, begun, held } = await this.find(pane, said, true);
-    if (!agent || (check.program && program !== check.program)) return true;
+    if (!agent || (check.program && program && program !== check.program)) return true;
     if (conversation == null && !before?.proven && !check.program) return false;
     const current = this.#known.get(pane);
-    for (const at of [before, current]) if (at && (agent.id !== at.agent || processes[0]?.pid !== at.pid)) return true;
+    for (const at of [before, current]) if (at && (agent.id !== at.agent || isOther(at.pid, processes[0]?.pid))) return true;
     const selected = chat?.sure ? chat.conversation : begun;
     if (!conversation) {
       if (held && !check.stopping) return true;
@@ -485,6 +485,9 @@ async function planIn(path: unknown): Promise<string | null> {
 /** Everything a tool was given, its texts as they are and not as JSON has them. */
 const givenOf = (input: Detail["given"]): string => Object.entries(input).map(([key, value]) =>
   typeof value !== "string" ? `${key}: ${JSON.stringify(value, null, 1)}` : value.includes("\n") ? `${key}:\n${value}` : `${key}: ${value}`).join("\n");
+
+/** Whether another process stands in front than before. herdr-core tells of none for a moment as an agent starts, and now and then later: that is not another one. */
+const isOther = (before: number | undefined, now: number | undefined): boolean => before !== undefined && now !== undefined && before !== now;
 
 const programOf = (agent: Agent | null | undefined, pid: number | undefined): string | undefined => agent && pid !== undefined ? Bun.hash(`${agent.id} ${pid}`).toString(36) : undefined;
 

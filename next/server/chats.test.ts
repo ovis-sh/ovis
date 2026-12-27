@@ -45,6 +45,22 @@ it("knows a conversation that nobody has begun, also under what is left of anoth
   } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
+it("takes a program that is not seen for a moment for the same one, and another one for another", async () => {
+  const agent = agentOf("codex")!, original = agent.records!, words = ["Look at the login page", "It has two forms now"];
+  Object.assign(agent, { records: { of: async () => ["/tmp/a.jsonl"], mark: async () => "1", read: async () => ({ entries: words.map((text, at) => ({ type: "text" as const, id: String(at), at: null, text })), shown: words, before: null, after: "2" }) } });
+  try {
+    let pid: number | undefined;
+    const chats = new Chats({
+      kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }), history: async () => words.join("\n"),
+      running: async () => ({ folder: "/shop", processes: pid ? [{ pid, argv: ["codex"] }] : [], session: null }),
+    } as unknown as Runtime), { conversation } = await chats.read("p");
+    // it is seen, not seen again, and seen: each time what was known before is asked against what is there now
+    const left: boolean[] = [];
+    for (pid of [2 ** 30, undefined, 2 ** 30, 2 ** 30 + 1]) left.push(await chats.hasLeft("p", conversation));
+    expect(left).toEqual([false, false, false, true]);
+  } finally { Object.assign(agent, { records: original }); }
+});
+
 it("gives a conversation to the pane that goes on with it once the agent of the one before has ended, though nobody looked there since", async () => {
   const agent = agentOf("codex")!, original = agent.records!, words = ["Look at the login page", "It has two forms now"];
   Object.assign(agent, { records: { of: async () => ["/tmp/a.jsonl"], mark: async () => "1", read: async () => ({ entries: words.map((text, at) => ({ type: "text" as const, id: String(at), at: null, text })), shown: words, before: null, after: "2" }) } });
