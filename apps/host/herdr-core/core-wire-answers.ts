@@ -19,6 +19,7 @@ import { AdapterError } from "../../../packages/hc/errors.ts";
 import { decided, type HandOff, handOverAs, handOverHeld, HerdrError, UNNAMED } from "../herdr/channel.ts";
 import { layoutCalls, LayoutStore, moveBesideEdit, newLayoutId, ownsLayout, ratioEdit, readCore, RESIZE_STEP, resizeEdit, swapEdit, zoomEdit } from "../../../packages/hc/layout-ops.ts";
 import { ownTerminals } from "../../../packages/hc/own-terminals.ts";
+import { hasGit } from "../../../next/server/git.ts";
 import { checkoutFactsOf, checkoutHolding, defaultCheckoutPath, factsOf, git, gitDirIdentity, invalidateRepositoryCache, labeledWorktree, readGitDir, realPath, type Checkout, type Repository, repositoryOf, type RepositoryReads, WORKTREE_LABEL, WorktreeError, worktreeFolder, worktreeLabel } from "../../../packages/hc/worktrees.ts";
 import type { PaneInfo, PaneProcessInfo, SessionSnapshot, WorkspaceWorktreeInfo } from "../../../packages/protocol/runtime-api.ts";
 import type { WorktreeInfo } from "../../../packages/hc/worktree-info.ts";
@@ -110,7 +111,12 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
   const checkoutFactsMs = options.otherMachine ? REMOTE_CHECKOUT_FACTS_MS : CHECKOUT_FACTS_MS;
   const checkoutFactsWaitMs = options.otherMachine ? REMOTE_CHECKOUT_FACTS_WAIT_MS : CHECKOUT_FACTS_WAIT_MS;
   const askGit = (folder: string, entry: GitEntry): Promise<GitAnswer> => {
-    entry.asking = checkoutFactsOf(folder, gitReads).then(({ facts, git_dir }) => ({ facts, gitId: options.otherMachine ? null : gitDirIdentity(git_dir) }), () => null).then((answer) => {
+    const asks = async (): Promise<GitAnswer> => {
+      if (!options.otherMachine && !hasGit()) return null;
+      const { facts, git_dir } = await checkoutFactsOf(folder, gitReads);
+      return { facts, gitId: options.otherMachine ? null : gitDirIdentity(git_dir) };
+    };
+    entry.asking = asks().catch(() => null).then((answer) => {
       const changed = entry.waitedOut ? answer !== null : entry.until !== 0 && JSON.stringify(answer) !== JSON.stringify(entry.answer);
       Object.assign(entry, { until: Date.now() + checkoutFactsMs, answer, asking: null, waitedOut: false });
       if (changed) {
