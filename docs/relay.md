@@ -563,8 +563,15 @@ it, and the identity reset is refused.
    while the page is hidden waits at least 1 second, and showing the page connects at once. A
    sleep/wake clock-jump detector ([`packages/mux/relay-wake.ts`](../packages/mux/relay-wake.ts)) also closes
    half-open channels and cancels backoff on OS resume so reconnects start immediately without
-   waiting for a keepalive timeout. After an
-   attempt that waited its whole time at the relays for a PC that is away, a page on screen asks again
+   waiting for a keepalive timeout.
+
+   While the new screens are visible, the page checks for unacknowledged frames every two seconds.
+   If any are outstanding, or the connection has been quiet for twelve seconds, it asks the PC for a
+   PONG. **Check again** also probes a connection that still looks open. After one to three seconds
+   without a reply or progress it starts reconnecting. Frames or receipts still arriving give the PC
+   more time, so a big file ahead of the PONG does not by itself cost the connection.
+
+   After an attempt that waited its whole time at the relays for a PC that is away, a page on screen asks again
    after 1 second; a hidden one, and one a relay turned away because too many wait there, keep their
    growing wait. A resume waits by the same rule
    ([`next/bridge/lib/relay/transport.ts`](../next/bridge/lib/relay/transport.ts)).
