@@ -290,6 +290,13 @@ it("serves the new client's page for every path under /next, and no page for a f
   } finally { if (before === undefined) delete process.env["OVIS_APP_NAME"]; else process.env["OVIS_APP_NAME"] = before; }
 }));
 
+it("tells the new screens where the account service is, as the earlier page", () => withTempDir("new-account-", async (dir) => {
+  const site = staticSite(dir), page = "<head><title>Ovis</title></head>";
+  mkdirSync(join(dir, "next"));
+  for (const file of ["index.html", "next/index.html"]) writeFileSync(join(dir, file), page);
+  for (const path of ["/", "/settings/devices", "/callback"]) expect(await (await site(path)).text()).toContain('<meta name="ovis-pc-account-service"');
+}));
+
 it("opens the new screens at the root and wherever they stand, and the earlier page for what only that has", () => withTempDir("new-first-", async (dir) => {
   const page = (name: string): string => `<head><title>${name}</title><script src=first.js></script></head>`, site = staticSite(dir), before = process.env["OVIS_NEW_FIRST"];
   const shown = async (...addresses: string[]): Promise<string[]> => Promise.all(addresses.map(async (address) => {

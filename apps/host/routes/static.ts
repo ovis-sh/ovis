@@ -275,7 +275,7 @@ export function staticSite(named = DIST_DIR): (pathname: string, acceptEncoding?
     const earlier = pathname === "/callback" || new URLSearchParams(search).has(TODAY);
     if (!earlier && (newFirst() || !/^\/(?:index\.html)?$/.test(pathname)) && existsSync(nextPath)) {
       const name = appName(), page = await Bun.file(nextPath).text();
-      return new Response(firstPage(name ? renameShell(page, name) : page), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": REVALIDATE, ...cspHeader(origin) } });
+      return new Response(firstPage(accountShell(name ? renameShell(page, name) : page)), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": REVALIDATE, ...cspHeader(origin) } });
     }
     return new Response(await body(Bun.file(indexPath), "shell", nextPath), {
       // a sign-in's return carries its code in the address (apps/web/src/lib/account/ownWindow.ts): no cache keeps that page, and nothing may frame it
