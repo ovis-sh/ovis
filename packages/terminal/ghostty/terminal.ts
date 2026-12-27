@@ -805,15 +805,15 @@ export class GhosttyTerminal {
 
   /**
    * Takes another size, for which the runtime has painted its screen. false: it shows the same already. Else there is room for that
-   * paint now, under all that it does not show, and nothing is drawn until `paintDone`.
+   * paint now, under all that it does not show. Nothing is drawn from here until `paintDone`.
    */
   makeRoom(painted: Painted | null, cols: number, rows: number): boolean {
+    this.unpainted = true;
     this.resize(cols, rows);
     const { vt } = this;
     if (!vt || this.failed !== null) return true;
     try {
       if (screenText(ghosttyRows(vt), rows) === painted?.text) return false;
-      this.unpainted = true;
       if (painted) {
         const cell = this.pixelCell();
         clearTail(vt, painted, (rows) => vt.resize(cols, rows, cell.width, cell.height));

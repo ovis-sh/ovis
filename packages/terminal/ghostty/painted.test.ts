@@ -84,6 +84,22 @@ test("what somebody reads is found again in lines that came anew, broken at anot
   after.dispose();
 });
 
+test("among lines that are all alike, and from an empty one, somebody reads on at the same row", async () => {
+  const vt = await terminal(40, 20), at = (rows: string[]): string => `first\r\n${rows.join("\r\n")}`, alike = Array.from({ length: 300 }, () => "progress");
+  vt.write(at(alike));
+  vt.scrollFromBottom(200);
+  const row = ghosttyRows(vt).viewportY, place = placeIn(ghosttyRows(vt))!;
+  vt.write("\r\nprogress".repeat(50));
+  expect(rowOfPlace(ghosttyRows(vt), place)).toBe(row);
+  const other = await terminal(40, 20);
+  other.write(at(alike.map((line, i) => i % 4 ? "" : `${line} ${i}`)));
+  other.scrollFromBottom(200);
+  while (rowsOf(other)[ghosttyRows(other).viewportY] !== "") other.scrollFromBottom(ghosttyRows(other).baseY - ghosttyRows(other).viewportY + 1);
+  expect(rowOfPlace(ghosttyRows(other), placeIn(ghosttyRows(other))!)).toBe(ghosttyRows(other).viewportY);
+  vt.dispose();
+  other.dispose();
+});
+
 test("a full-screen program that is given another size leaves the lines under it", async () => {
   const runtime = await terminal(90, 30), all = Array.from({ length: 80 }, (_, i) => `#${i + 1}#`);
   runtime.write(`${all.join("\r\n")}\r\n$ `);

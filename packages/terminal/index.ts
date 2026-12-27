@@ -445,8 +445,10 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
         paints = term.makeRoom(painted, columns, rows);
       } finally {
         // whatever broke down, all that comes later waits for this
-        if (!paints) done();
-        else {
+        if (!paints) {
+          term.paintDone();
+          done();
+        } else {
           typing.reset();
           again = true;
           term.write(bytes, () => {

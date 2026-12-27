@@ -25,29 +25,39 @@ export async function readPaint(paint: Uint8Array, cols: number, rows: number): 
   } finally { vt.dispose(); }
 }
 
-/** The letters somebody reads from the first row that shows on, and how many there are from there to the end. */
-export interface Place { letters: string; rest: number }
+/**
+ * What somebody reads: the letters from the first row that shows on, under so many `empty` rows. `above` and `rest`: how many
+ * letters are before them, and from them to the end. `head`: those that all of it begins with.
+ */
+export interface Place { letters: string; empty: number; above: number; rest: number; head: string }
 
-const lettersOf = (screen: ScreenRows, from: number): string[] => Array.from({ length: screen.length - from }, (_, row) => rowOf(screen, from + row).replaceAll(/\s/g, ""));
+const lettersOf = (screen: ScreenRows): string[] => Array.from({ length: screen.length }, (_, row) => rowOf(screen, row).replaceAll(/\s/g, ""));
+/** So many letters tell one place from another. */
+const PART = 400;
 
 /** null for who follows the newest line. */
 export function placeIn(screen: ScreenRows): Place | null {
   if (screen.viewportY >= screen.baseY) return null;
-  const letters = lettersOf(screen, screen.viewportY).join("");
-  return { letters: letters.slice(0, 400), rest: letters.length };
+  const rows = lettersOf(screen), all = rows.join(""), above = rows.slice(0, screen.viewportY).join("").length;
+  const empty = rows.slice(screen.viewportY).findIndex(Boolean);
+  return { letters: all.slice(above, above + PART), empty: Math.max(0, empty), above, rest: all.length - above, head: all.slice(0, PART) };
 }
 
-/** The row where that stands now, though its lines are broken in other places: of several the one that is as far from the end. null where it is gone. */
-export function rowOfPlace(screen: ScreenRows, { letters, rest }: Place): number | null {
-  const rows = lettersOf(screen, 0), all = rows.join("");
+/**
+ * The row where that stands now, though its lines are broken in other places; null where it is gone. Lines that are all alike
+ * are told apart by how far they are from the beginning, or from the end where the oldest ones are gone.
+ */
+export function rowOfPlace(screen: ScreenRows, { letters, empty, above, rest, head }: Place): number | null {
+  const rows = lettersOf(screen), all = rows.join(""), wanted = all.startsWith(head) ? above : all.length - rest;
   // what is close to the end may have been drawn anew since
-  for (const many of [400, 100, 30]) {
+  for (const many of [PART, 100, 30]) {
     const part = letters.slice(0, many);
     let best = -1;
-    for (let at = part ? all.indexOf(part) : -1; at >= 0; at = all.indexOf(part, at + 1)) if (best < 0 || Math.abs(all.length - at - rest) < Math.abs(all.length - best - rest)) best = at;
+    for (let at = part ? all.indexOf(part) : -1; at >= 0; at = all.indexOf(part, at + 1)) if (best < 0 || Math.abs(at - wanted) < Math.abs(best - wanted)) best = at;
     if (best < 0) continue;
-    let end = 0;
-    return rows.findIndex((row) => (end += row.length) > best);
+    let end = 0, row = rows.findIndex((row) => (end += row.length) > best);
+    for (let left = empty; left > 0 && rows[row - 1] === ""; left--) row--;
+    return row;
   }
   return null;
 }

@@ -575,13 +575,24 @@ test("while a screen is painted anew the last frame stays, and an engine that br
   t.until(256);
   expect(t.drawn.length).toBeGreaterThan(drawn);
 
+  // nor while it takes the size, which moves the view of who has scrolled up
+  term.write("\r\nrow".repeat(40), () => { term.scrollLines(-10); });
+  t.until(320);
+  const before = t.drawn.length, resize = spyOn(term, "resize").mockImplementation(() => { term.scrollLines(-1); t.until(400); });
+  term.makeRoom(painted, 40, 6);
+  resize.mockRestore();
+  expect(t.drawn.length).toBe(before);
+  term.paintDone();
+  t.until(464);
+  expect(t.drawn.length).toBeGreaterThan(before);
+
   const breaks = spyOn(GhosttyVt.prototype, "history").mockImplementation(() => { throw new Error("trapped"); });
   let went = false;
   try {
     expect(term.makeRoom(painted, 40, 6)).toBe(true);
     expect(term.reads()).toBeNull();
     term.write("more", () => { went = true; });
-    t.until(320);
+    t.until(528);
     expect(went).toBe(true);
   } finally {
     breaks.mockRestore();
