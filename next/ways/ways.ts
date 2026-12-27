@@ -9793,23 +9793,20 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await returns();
     await until(async () => await folds.count() === 2);
     deepEqual(await folds.allTextContents(), ["Show less", "Show all 40 lines"]);
-    // the first answer comes after the one that was asked for once it had ended
-    const first = Promise.withResolvers<void>(), came = Promise.withResolvers<void>();
+    // the first answer comes after the one that was asked for once it had ended; not in Chromium, which asks one address only once at a time
+    const first = Promise.withResolvers<void>(), fetch = pc.fetch.bind(pc);
     let asked = 0;
-    await page.route(/\/chat\/runs/, async (route) => {
-      const answer = await route.fetch(), one = ++asked;
-      if (one === 1) await first.promise;
-      await route.fulfill({ response: answer });
-      if (one === 1) came.resolve();
-    });
+    pc.fetch = async (request, path, query, behind) => {
+      const answer = await fetch(request, path, query, behind);
+      if (path.endsWith("/chat/runs") && ++asked === 1) await Promise.race([first.promise, Bun.sleep(3_000)]);
+      return answer;
+    };
     await log.getByRole("button", { name: "bun test" }).click();
     await until(() => asked === 1);
     pc.details.set("runs", { given: { command: "bun test" }, answer: "all 12 pass" });
     pc.say("pay", { ...runs, ok: true });
     await see(log.getByText("all 12 pass"));
     first.resolve();
-    await came.promise;
-    await page.unroute(/\/chat\/runs/);
     await Bun.sleep(300);
     await see(log.getByText("all 12 pass"));
     pc.delayMs = 1_500;
