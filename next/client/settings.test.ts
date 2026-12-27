@@ -584,6 +584,22 @@ it("goes back to what the PC took last, and not to what stood here before that, 
   expect(settingsMod.chosen("dark")).toBe("amber");
 });
 
+it("goes on from the replies that the PC has, though another window keeps older ones on this device", async () => {
+  const pc = pcWith({ quickReplies: ["alpha"] });
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["alpha"] }));
+  settingsMod.refresh(false);
+  settingsMod.set("quickReplies", ["hello"], { address: "", watch: false });
+  await Bun.sleep(650);
+  expect(pc.settings["quickReplies"]).toEqual(["hello"]);
+  // it hears of that only later, and keeps what it was told before
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["alpha"] }));
+  globalThis.dispatchEvent(Object.assign(new Event("storage"), { key: "ovis:settings" }));
+  expect(syncMod.sharedValue("quickReplies")).toEqual(["hello"]);
+  settingsMod.set("quickReplies", ["hello world"]);
+  await Bun.sleep(650);
+  expect(pc.settings["quickReplies"]).toEqual(["hello world"]);
+});
+
 it("keeps the reply another device added while the settings of the PC were still on their way here", async () => {
   let release!: () => void;
   const held = new Promise<void>((go) => { release = go; });

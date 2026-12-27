@@ -14702,8 +14702,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await other.goto(new URL("/next/pane/pay", page.url()).href);
     await see(other.locator("[role=log]"));
     const firstBox = page.getByRole("textbox", { name: "Quick reply 1" });
+    const saved = page.waitForResponse((answer) => answer.request().method() === "PUT" && answer.url().endsWith("/api/preferences"));
     await firstBox.fill("hello");
     await until(() => (pc.preferences["quickReplies"] as string[] | undefined)?.[0] === "hello");
+    // window B hears of that late, and keeps what stood there before
+    await (await saved).finished();
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
+    await page.evaluate(() => { addEventListener("storage", () => { document.documentElement.dataset["older"] = JSON.parse(localStorage.getItem("ovis:settings")!).quickReplies[0]; }); });
+    await other.evaluate(() => localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), quickReplies: ["alpha"] })));
+    await until(() => page.evaluate(() => document.documentElement.dataset["older"] === "alpha"));
+    equal(await firstBox.inputValue(), "hello");
     const holdSecond = pc.hold(/\/api\/preferences/);
     await firstBox.fill("hello world");
     // PC echoes older "hello" (from before "hello world"); window B has nothing pending and writes it to storage
