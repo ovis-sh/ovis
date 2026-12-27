@@ -6,7 +6,7 @@ import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
 import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type HeldPages, Late, Later as Wish, type Load, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch, type Compared } from "./changes.ts";
-import { cutsOf, mayClose, mayEnd } from "./closing.ts";
+import { cutsOf, LOCKED_THERE, mayClose, mayEnd } from "./closing.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
 import { Asides } from "./aside.ts";
@@ -284,23 +284,24 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     await standsAt(folder, named);
     still();
     const { base: _, ...tab } = wanted;
-    return inOrder.change(tab, access);
+    return inOrder("").change(tab, access);
   }
 
   let changing: Promise<unknown> = Promise.resolve();
   /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts, nor for git. */
-  const inOrder: Runtime = { ...runtime, change(wanted, access) {
+  const inOrder = (lockedThere: string): Runtime => ({ ...runtime, change(wanted, access) {
     if ((wanted.do === "new_worktree" || wanted.do === "new_tab") && wanted.base) return fromBase(wanted, wanted.base, access);
     if (wanted.do === "new_worktree") return runtime.change(wanted, access);
-    if (wanted.do === "delete_worktree") return mayEnd(wanted, list, host?.pins).then(() => runtime.change(wanted, access));
-    const done = changing.then(async () => { if (access?.aborted) throw revoked(); await mayClose(wanted, runtime, list, chats, turns); await mayEnd(wanted, list, host?.pins); return runtime.change(wanted, access); });
+    if (wanted.do === "delete_worktree") return mayEnd(wanted, list, host?.pins, lockedThere).then(() => runtime.change(wanted, access));
+    const done = changing.then(async () => { if (access?.aborted) throw revoked(); await mayClose(wanted, runtime, list, chats, turns); await mayEnd(wanted, list, host?.pins, lockedThere); return runtime.change(wanted, access); });
     changing = done.catch(() => {});
     return done;
-  } };
+  } });
   async function change(request: Request, until: Until | undefined): Promise<Response> {
     const access = new AbortController(), over = until?.(() => access.abort());
     // the workspace or the tab is there, also where no agent could be started in it
-    const counted: Runtime = { ...inOrder, async change(wanted, signal) { const pane = await inOrder.change(wanted, signal), use = BY_CHANGE[wanted.do]; if (use) counts?.used(request, [use]); return pane; } };
+    const ordered = inOrder(request.headers.get(LOCKED_THERE) ?? "");
+    const counted: Runtime = { ...ordered, async change(wanted, signal) { const pane = await ordered.change(wanted, signal), use = BY_CHANGE[wanted.do]; if (use) counts?.used(request, [use]); return pane; } };
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");

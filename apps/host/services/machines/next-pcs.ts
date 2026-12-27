@@ -4,6 +4,7 @@
  * rules as for this PC itself (nextPath in ../access/auth.ts): the other PC only sees this one, which drives it.
  */
 import { LOCAL_MACHINE, pcServerId } from "../../../../packages/protocol/machines.ts";
+import { LOCKED_THERE } from "../../../../next/server/closing.ts";
 import type { Host, Until } from "../../../../next/server/index.ts";
 import type { Wired } from "../../../../next/server/terminals.ts";
 import { type OtherPc, ViewerWord } from "../../../../next/protocol/v1.ts";
@@ -47,8 +48,8 @@ export const nextHost = (machines: MachineManager | null): Pick<Host, "server" |
   },
 });
 
-/** Passes a request on to `path` (`/v1/…`, with its query) of a PC, `until` the right to it ends. `watches`: who asks may only watch, and does not hurry a PC that is off. */
-export async function passOn(machines: Pick<MachineManager, "endpoint" | "kindOf" | "stateOf" | "retryNow">, id: string, path: string, request: Request, watches: boolean, until?: Until): Promise<Response> {
+/** Passes a request on to `path` (`/v1/…`, with its query) of a PC, `until` the right to it ends. `locked`: what is locked there (`lockedAt`). `watches`: who asks may only watch, and does not hurry a PC that is off. */
+export async function passOn(machines: Pick<MachineManager, "endpoint" | "kindOf" | "stateOf" | "retryNow">, id: string, path: string, request: Request, watches: boolean, until?: Until, locked = ""): Promise<Response> {
   if (machines.kindOf(id) === undefined) return fail(404, "not_found", "There is no such PC here");
   const there = machines.endpoint(id);
   if (!there) {
@@ -57,6 +58,7 @@ export async function passOn(machines: Pick<MachineManager, "endpoint" | "kindOf
   }
   const headers = pick(request.headers, ASKED);
   headers.set("authorization", `Bearer ${there.token}`);
+  if (locked) headers.set(LOCKED_THERE, locked);
   // a stream of events and a file go on as long as somebody reads them, and a side question has a longer limit of its own there (next/server/aside.ts)
   const lasts = (request.method === "GET" ? /^\/v1\/(?:events|files|panes\/[^/]+\/writing)(?:\?|$)/ : /^\/v1\/panes\/[^/]+\/aside$/).test(path);
   const access = new AbortController(), over = until?.(() => access.abort()) ?? (() => {});

@@ -39,7 +39,7 @@ export const words: Words = {
   tab: (n) => `タブ ${n}`, newTab: "新しいタブ", moreTabs: (n) => `ほか ${n} 個のタブ`, renameTab: "タブの名前を変更", closeTab: "タブを閉じる", closePane: "ペインを閉じる", renamePane: "ペインの名前を変更", splitRight: "右に分割", splitDown: "下に分割", zoomPane: "ペインをズーム", unzoomPane: "ズームを解除", resizeSplit: "分割の幅を変更",
   tabActions: (name) => `${name} の操作`, paneActions: (name) => `${name} のペインメニュー`, notDone: "できませんでした。", maybeDone: "PC から応答がありません。それでも実行された可能性があります。",
   picked: "選択中",
-  isLocked: (name) => `${name} はロックされています。先にメニューでロックを解除してください。`, losesUnsent: "まだ送信していないものがあり、閉じると失われます。",
+  isLocked: (name) => `${name} はロックされています。先にメニューでロックを解除してください。`, lockOlder: (name) => `ロックしました。ただし ${name} の Ovis が古いため、更新していない画面からはこのエージェントを閉じられる場合があります。${name} の Ovis を更新すると防げます。`, losesUnsent: "まだ送信していないものがあり、閉じると失われます。",
   cuts: {
     works: "エージェントが作業中です。閉じると、その作業も、中で実行中のコマンドもすべて終了します。", asks: "エージェントがあなたの回答を待っています。閉じると終了します。",
     unknown: "エージェントが今何をしているか分かりません。閉じると、中で実行中のコマンドも含めて終了します。", goes_on: "エージェントが始めたものがまだ動いているか、あとで自動的に続ける予定です。閉じるとそれも終了します。",

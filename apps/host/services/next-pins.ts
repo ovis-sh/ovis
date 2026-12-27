@@ -44,6 +44,9 @@ export function nextPins(kept: Kept): Pins {
   };
 }
 
+/** The panes of another PC that are locked here, as `LOCKED_THERE` (next/server/closing.ts) names them to it. */
+export const lockedAt = (kept: Kept, pc: string): string => nextPins(kept).all().flatMap((pin) => pin.locked && pin.kind === "pane" && pin.pc === pc ? [encodeURIComponent(pin.id)] : []).join(",");
+
 /** An agent keeps its pin, its lock and its group where herdr gives it another id. What was kept under that id was of a pane that is gone. */
 export function carryPin(kept: Kept, pc: string, from: string, to: string): void {
   if (from === to) return;

@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { PanelRight, X } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { isCovered } from "../back.ts";
 import { agentAt, change as changeBoxes, withAgent } from "../box/open.ts";
@@ -22,7 +22,14 @@ import { asks, drop, isBeside, isPicked, keep, pick, pickTo, usePicks } from "./
 import { keyOf, type Place } from "./rows.tsx";
 import { Failed } from "./tabs.tsx";
 
+/** So many of them the question names. */
+const NAMED = 5;
 const keyIn = (row: Element | null | undefined): string | undefined => row?.closest<HTMLElement>("[data-row]")?.dataset["row"];
+/** Keys with a name that write something. An input method calls its own `Process`. */
+const TYPES = new Set(["Enter", "Backspace", "Delete", "Tab", "Process", "Unidentified"]);
+/** The pane beside which the agent `key` can be opened: `pane`, or the one in use of `all` that are shown; none where it is one of them. */
+const besideWhat = (key: string, all: HTMLElement | null | undefined, pane?: HTMLElement): HTMLElement | undefined =>
+  !all || all.dataset["panes"]!.split("\n").includes(key) ? undefined : pane ?? all.querySelector<HTMLElement>("[data-pane][data-in-use]") ?? undefined;
 /** The agent of a row, by its key. */
 function placeOf(pcs: readonly PcView[], key: string): Place | undefined {
   const pc = pcs.find(({ address }) => key.startsWith(`${address}|`)), pane = pc && paneOf(pc, key.slice(pc.address.length + 1)), workspace = pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id));
@@ -49,12 +56,35 @@ export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | 
   const lockedAt = (key: string): Place["pane"] | undefined => { const place = placeOf(pcs, key); return place && pinOf(place)?.locked ? place.pane : undefined; };
   /** Why one is not picked. */
   const [said, setSaid] = useState<string | null>(null);
-  const now = useRef({ can, pinOf, chosen, isGone, runAt, lockedAt });
-  now.current = { can, pinOf, chosen, isGone, runAt, lockedAt };
+  /** Opens it beside `pane`. */
+  const opens = (key: string, pane: HTMLElement): void => {
+    let full = false;
+    changeBoxes(pane.closest<HTMLElement>("[data-beside]")!.dataset["beside"]!, (boxes) => {
+      const stay = boxes.filter(({ at, run }) => { const it = agentAt(at); return !it || !isGone(it, run); }), next = withAgent(stay, key, pane.dataset["pane"]!, runAt(key));
+      full = next === stay;
+      return next;
+    });
+    setSaid(full ? words.besideFull : null);
+  };
+  const now = useRef({ can, pinOf, chosen, isGone, runAt, lockedAt, opens });
+  now.current = { can, pinOf, chosen, isGone, runAt, lockedAt, opens };
   /** Those whose rows somebody can see: a search or a folded group may have taken others away. */
   const inSight = (): Place[] => { const rows = new Set([...list.current?.querySelectorAll<HTMLElement>("[data-row]") ?? []].filter((row) => row.getClientRects().length > 0).map((row) => row.dataset["row"])); return all.filter((place) => rows.has(keyOf(place))); };
   const ask = (): boolean => { const those = inSight(); keep(those.map(keyOf)); if (those.length > 0) setAsked(true); return those.length > 0; };
   useNeedsList(asked);
+  const were = useRef(chosen);
+  // whoever goes on to another pane, or works in one, has done with what was picked before: a key that closes means that pane again
+  useEffect(() => { if (were.current !== chosen && !busy) drop(); were.current = chosen; }, [chosen, busy]);
+  useEffect(() => {
+    if (!any) return;
+    const stop = new AbortController(), works = (event: Event): void => {
+      const { target } = event;
+      if (event instanceof KeyboardEvent && (event.ctrlKey || event.metaKey || event.altKey || (event.key.length > 1 && !TYPES.has(event.key)))) return;
+      if (target instanceof Element && target.closest("[data-pane], [data-box]") && !target.closest("[role=dialog], [role=alertdialog], [role=menu]")) drop();
+    };
+    for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, works, { signal: stop.signal, capture: true });
+    return () => stop.abort();
+  }, [any]);
 
   useEffect(() => {
     const on = list.current!, stop = new AbortController(), { signal } = stop;
@@ -91,13 +121,13 @@ export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | 
       const drawn = draw(press, row, { way: "y", scrolls: row, room: row, peers: () => ({ peers: [], last: undefined }), put: () => {}, onto: {
         // over a box beside it, or a pane that is not to be changed, it is the one that is shown
         at: (x, y) => {
-          const under = document.elementsFromPoint(x, y) as HTMLElement[], all = under.find((one) => one.matches("[data-beside]"));
-          return !all || all.dataset["panes"]!.split("\n").includes(key) ? undefined : under.find((one) => one.matches("[data-pane]")) ?? all.querySelector<HTMLElement>("[data-pane][data-in-use]") ?? undefined;
+          const under = document.elementsFromPoint(x, y) as HTMLElement[];
+          return besideWhat(key, under.find((one) => one.matches("[data-beside]")), under.find((one) => one.matches("[data-pane]")));
         },
         put: (pane) => {
           // the row of a worktree is drawn in the list as well, which ends there without a change
           dispatchEvent(new PointerEvent("pointercancel"));
-          changeBoxes(pane.closest<HTMLElement>("[data-beside]")!.dataset["beside"]!, (boxes) => withAgent(boxes.filter(({ at, run }) => { const it = agentAt(at); return !it || !now.current.isGone(it, run); }), key, pane.dataset["pane"]!, now.current.runAt(key)));
+          now.current.opens(key, pane);
         },
       } });
       ends = () => { over.abort(); drawn(); };
@@ -158,10 +188,15 @@ export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | 
   };
   /** First in the menu of one that is picked. */
   const choices = (key: string): Choice[] => any && picks.has(key) ? [{ id: "close picked", icon: X, label: words.closeAgents(inSight().length), ends: true, act: () => void ask() }] : [];
-  return { choices, said: <>
+  /** For who draws nothing with a mouse. */
+  const beside = (key: string): Choice[] => {
+    const pane = besideWhat(key, document.querySelector<HTMLElement>("[data-beside]"));
+    return pane ? [{ icon: PanelRight, label: words.openBeside, act: () => opens(key, pane) }] : [];
+  };
+  return { choices, beside, said: <>
     {said !== null && <Failed why={said} onClose={() => setSaid(null)} />}
     <p className="sr-only" role="status">{any && words.pickedNow(all.length)}</p>
-    {asked && any && <Sure title={words.closeAgentsNow(all.length)} text={[words.closesAgents, works > 0 && words.workNow(works), spaces.size > 0 && words.closesSpaces(spaces.size), all.some((place) => drafts.holds(keyOf(place))) && t.losesUnsent].filter(Boolean).join(" ")}
+    {asked && any && <Sure title={all.length === 1 ? t.closeWhat(all[0]!.pane.title, "pane") : words.closeAgentsNow(all.length)} text={[all.length > 1 && words.theNames(all.slice(0, NAMED).map(({ pane }) => pane.title), all.length - NAMED), words.closesAgents, works > 0 && words.workNow(works), spaces.size > 0 && words.closesSpaces(spaces.size), all.some((place) => drafts.holds(keyOf(place))) && t.losesUnsent].filter(Boolean).join(" ")}
       yes={busy ? words.closing : words.closeAgents(all.length)} busy={busy} act={() => void close()} onClose={() => setAsked(false)} />}
   </> };
 }

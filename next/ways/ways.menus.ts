@@ -105,6 +105,8 @@ export function withTrees(pc: ScriptedPc): void {
 const make = (page: Page): Locator => page.getByRole("button", { name: "Create worktree" });
 const field = (page: Page, name: string): Locator => page.getByRole("textbox", { name, exact: true });
 
+/** The page has drawn what came of all that was done until now, and its PC has heard what it asked for by then. */
+const settles = (page: Page): Promise<unknown> => page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => fetch('/v1/load').then(done, done))))");
 /** What moves the tabs has come. */
 const movable = async (page: Page): Promise<void> => {
   await page.locator("[data-tab]").first().hover();
@@ -499,6 +501,7 @@ export const MENU_WAYS: Ways = {
     deepEqual(await menuOf(page, row(page, "workspace", "|refund")), ["Rename workspace", "Close workspace", "Delete worktree checkout…"]);
     await entry(page, "Delete worktree checkout…").click();
     await see(asks(page).getByText(`The folder at ${FOLDER} is deleted`));
+    await see(asks(page).getByText(/The agent in it ends\./));
     await asks(page).getByRole("button", { name: "Delete", exact: true }).dblclick();
     await see(asks(page).getByRole("alert"));
     equal(pc.layouts.length, 1);
@@ -539,7 +542,7 @@ export const MENU_WAYS: Ways = {
     await come(page);
     await page.locator("section.terminal .pane-canvas").first().click();
     const agent = row(page, "agent", "|export");
-    deepEqual(await menuOf(page, agent), ["Mute alerts", "Move to workspace…", "New tab with agent…", "Rename tab", "Close tab"]);
+    deepEqual(await menuOf(page, agent), ["Mute alerts", "Open beside", "Move to workspace…", "New tab with agent…", "Rename tab", "Close tab"]);
     // where it is, its name left out as that stands above
     await see(menu(page).getByText("쓰래드리퍼 · checkout-api · Tab 2", { exact: true }));
     await entry(page, "Rename tab").click();
@@ -796,7 +799,7 @@ export const MENU_WAYS: Ways = {
     const had = pc.layouts.length;
     await draw("retry", "pay", .2);
     await see(page.locator("[data-tab='retry-tab'][data-drawn]"));
-    await Bun.sleep(100);
+    await settles(page);
     equal(await page.locator("[data-line]").count(), 0);
     await page.mouse.up();
     equal(pc.layouts.length, had);
@@ -2281,7 +2284,7 @@ export const MENU_WAYS: Ways = {
     }, lit = page.locator("[data-onto]"), checkout = row(page, "workspace", "|checkout"), stock = row(page, "workspace", "|stock");
     await drawTo("export", checkout);
     await see(page.locator("[data-drawn]"));
-    await Bun.sleep(100);
+    await settles(page);
     equal(await lit.count(), 0);
     await page.mouse.move(...await middle(stock), { steps: 4 });
     await see(lit);
@@ -2294,7 +2297,7 @@ export const MENU_WAYS: Ways = {
     await see(page.locator("[data-tab='retry-tab']").getByText("Two"));
     await drawTo("retry", stock);
     await see(page.locator("[data-drawn]"));
-    await Bun.sleep(100);
+    await settles(page);
     equal(await lit.count(), 0);
     await page.mouse.up();
     deepEqual(pc.layouts, []);
@@ -2325,7 +2328,7 @@ export const MENU_WAYS: Ways = {
     // on itself it goes nowhere
     await drawTo("결제 중복 막기", 800, 400);
     await see(page.locator("[data-drawn]"));
-    await Bun.sleep(100);
+    await settles(page);
     equal(await page.locator("[data-onto]").count(), 0);
     await page.mouse.up();
     await drawTo("재고 세기", 800, 400);
@@ -2347,7 +2350,7 @@ export const MENU_WAYS: Ways = {
     const other = agent("재시도 테스트").getByRole("link");
     await other.click({ modifiers: ["Control"] });
     for (const at of [count.getByRole("combobox"), count.getByRole("button", { name: "Close", exact: true })]) for (const key of ["Control+Alt+k", "Control+Alt+w"]) { await at.focus(); await page.keyboard.press(key); }
-    await Bun.sleep(200);
+    await settles(page);
     deepEqual(pc.layouts, []);
     equal(await asks(page).count(), 0);
     await other.click({ modifiers: ["Control"] });
@@ -2449,6 +2452,7 @@ export const MENU_WAYS: Ways = {
     // the key that closes a pane closes them, and not the one that is open
     await page.keyboard.press("Control+Alt+k");
     await see(asks(page).getByText("Close 2 agents?"));
+    await see(asks(page).getByText(/^(내보내기 버튼, 재시도 테스트|재시도 테스트, 내보내기 버튼)\. Their panes close/));
     await asks(page).getByRole("button", { name: "Close 2 agents", exact: true }).click();
     await gone(asks(page));
     // each pane by itself: what came into its tab meanwhile stays
@@ -2463,7 +2467,7 @@ export const MENU_WAYS: Ways = {
     await agent("재고 세기").getByRole("link").click({ modifiers: ["Control"] });
     equal((await menuOf(page, agent("재고 세기")))[0], "Close 1 agent");
     await entry(page, "Close 1 agent").click();
-    await see(asks(page).getByText("Close 1 agent?"));
+    await see(asks(page).getByText("Close 재고 세기?"));
     await asks(page).getByRole("button", { name: "Cancel" }).click();
     await gone(asks(page));
     await search.fill("");
@@ -2524,7 +2528,8 @@ export const MENU_WAYS: Ways = {
     await see(there);
     await Promise.all([there, button("Only once", "Send")].map((one) => one.evaluate((one) => { (one as HTMLElement).click(); })));
     await until(() => pc.typed.length > 1);
-    await Bun.sleep(300);
+    for (const one of [there, button("Only once", "Send")]) await gone(one);
+    for (const one of [page, other]) await settles(one);
     equal(pc.typed.filter((text) => text.includes("Only once")).length, 1);
     await other.close();
     pc.typed.splice(1);
@@ -2561,7 +2566,7 @@ export const MENU_WAYS: Ways = {
     if (keeps) await see(button("With a file", "Send"));
     await box.fill("Not held");
     await box.press("Alt+Enter");
-    await Bun.sleep(200);
+    await settles(page);
     match(await box.inputValue(), /^Not held/);
     equal(await held("Not held").count(), 0);
   } },
@@ -2656,23 +2661,132 @@ export const MENU_WAYS: Ways = {
     await until(() => (pc.preferences["lockedAgents"] as string[]).length === 0);
   } },
 
+  "what is picked in the list is let go of by whoever works in the pane or goes to another one, and the key closes that": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.put({ ...pc.entities.get("pc") as Pc, looks: true });
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "close-pane": "ctrl+alt+k" } }))`);
+    await open("/next/pane/pay/chat");
+    await come(page);
+    const box = page.getByRole("combobox"), picked = page.locator(".agents [data-row]").filter({ hasText: "Picked" });
+    const pick = async (): Promise<void> => { await page.locator('.agents [data-row="|export"]').getByRole("link").click({ modifiers: ["Control"] }); await until(async () => await picked.count() === 1); };
+    await pick();
+    await box.click();
+    await until(async () => await picked.count() === 0);
+    await box.focus();
+    await pick();
+    await box.focus();
+    await page.keyboard.type("a");
+    await until(async () => await picked.count() === 0);
+    await box.fill("");
+    await pick();
+    await row(page, "tab", "retry-tab").getByRole("link").click();
+    await until(() => new URL(page.url()).pathname.startsWith("/next/pane/retry"));
+    await until(async () => await picked.count() === 0);
+    await page.keyboard.press("Control+Alt+k");
+    await until(async () => pc.layouts.length === 1 || await asks(page).count() === 1);
+    if (await asks(page).count() === 1) await see(asks(page).getByText("Close 재시도 테스트?"));
+    else deepEqual(pc.layouts.map((change) => change.do === "close_tab" && change.tab), ["retry-tab"]);
+  } },
+
+  "an agent is opened beside the pane from its menu by the keys too, and not beside itself": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/pane/pay/chat");
+    await come(page);
+    // one that rests is folded away
+    pc.change("count", { status: "working" });
+    const link = page.locator('.agents [data-row="|count"]').getByRole("link");
+    await until(async () => { await link.focus(); return link.evaluate((on) => on === document.activeElement); });
+    await page.keyboard.press("Shift+F10");
+    await see(menu(page));
+    await entry(page, "Open beside").press("Enter");
+    await see(page.locator("[data-box]").getByRole("region", { name: "재고 세기" }));
+    equal(await page.locator("[data-box]").count(), 1);
+    equal(new URL(page.url()).pathname, "/next/pane/pay/chat");
+    equal((await menuOf(page, row(page, "agent", "|pay"))).includes("Open beside"), false);
+    deepEqual(pc.layouts, []);
+  } },
+
+  "the middle button closes a tab wherever on it that is pressed, and pastes nowhere, and a cross that slid under a double click closes no other": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.put({ ...pc.entities.get("pc") as Pc, looks: true });
+    pc.change("export", { status: "idle", background: undefined });
+    const answer = Promise.withResolvers<null>();
+    pc.onChange = () => answer.promise;
+    await open("/next/pane/pay/chat");
+    await come(page);
+    const tab = row(page, "tab", "export-tab"), box = page.getByRole("combobox");
+    await box.fill("mine");
+    await tab.hover();
+    const pastes = page.evaluate("new Promise((done) => { addEventListener('paste', () => done(true), { once: true }); addEventListener('auxclick', () => setTimeout(() => done(false))); })");
+    await tab.locator("button[title='Close tab']").click({ button: "middle" });
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "close_tab", tab: "export-tab", resting: true }]);
+    equal(await pastes, false);
+    equal(await box.inputValue(), "mine");
+    equal(await box.evaluate((box) => box === document.activeElement), false);
+    answer.resolve(null);
+    // the open one takes no second press either
+    await row(page, "tab", "pay-tab").getByRole("button", { name: "Close tab" }).evaluate((cross) => cross.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 })));
+    await settles(page);
+    equal(pc.layouts.length, 1);
+    equal(await asks(page).count(), 0);
+  } },
+
+  "a lock that only the PC knows of keeps the agent, which says why and stands there still": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.put({ ...pc.entities.get("pc") as Pc, looks: true });
+    pc.change("export", { status: "idle", background: undefined });
+    pc.guards.add("export");
+    await open("/next/pane/pay/chat");
+    await come(page);
+    const tab = row(page, "tab", "export-tab");
+    await menuOf(page, tab);
+    await entry(page, "Close tab").click();
+    await see(page.getByRole("alert").getByText("An agent there is locked. Unlock it in its menu first."));
+    await see(tab);
+    deepEqual(pc.layouts.map((change) => change.do), ["close_tab"]);
+  } },
+
+  "a lock on another PC whose Ovis is older says what it does not keep there": { ...PC, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    pc.preferences = { agentLocks: true, lockedAgents: [] };
+    pc.put({ ...pc.entities.get("pc") as Pc, pins: [{ kind: "pane", pc: "mini", id: "flag" }], settings: projectNextSettings(pc.preferences) });
+    const mini = pcs.get("mini")!, older = page.getByRole("alert").getByText("Locked. 맥미니 runs an older Ovis"), flag = row(page, "agent", "/pc/mini|flag");
+    await open("/next/pane/pay/chat");
+    await come(page);
+    await menuOf(page, flag);
+    await entry(page, "Lock agent").click();
+    await see(older);
+    await page.getByRole("alert").getByRole("button", { name: "Dismiss" }).click();
+    await menuOf(page, flag);
+    await entry(page, "Unlock agent").click();
+    await until(() => (pc.preferences["lockedAgents"] as string[]).length === 0);
+    mini.put({ ...mini.entities.get("pc") as Pc, locks: true });
+    await settles(page);
+    await menuOf(page, flag);
+    await entry(page, "Lock agent").click();
+    await until(() => (pc.preferences["lockedAgents"] as string[]).join() === "mini:flag");
+    await settles(page);
+    equal(await older.count(), 0);
+  } },
+
   "a group of which one was locked while it was asked about loses none of its worktrees, and an agent locked meanwhile is left of several": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    const own = pc.entities.get("pc") as Pc, locks = (id: string): void => { pc.put({ ...own, pins: [{ kind: "pane", id, locked: true }] }); };
+    const own = pc.entities.get("pc") as Pc, locks = (id: string): Promise<void> => { pc.put({ ...own, pins: [{ kind: "pane", id, locked: true }] }); /* the question lies over the list */ return see(page.locator(`.agents section[aria-label="Pinned"] [data-row="|${id}"]`)); };
     await open("/next/pane/count/chat");
     await come(page);
     await menuOf(page, row(page, "workspace", "|checkout"));
     await entry(page, "Close group").click();
     await see(asks(page));
-    locks("pay");
-    await see(page.locator('.agents [data-row="|pay"]'));
-    await until(async () => { await asks(page).getByRole("button", { name: "Close group" }).click(); return await asks(page).getByText(/is locked/).count() === 1; });
+    await locks("pay");
+    await asks(page).getByRole("button", { name: "Close group" }).click();
+    await see(asks(page).getByText("결제 중복 막기 is locked. Unlock it in its menu first."));
     deepEqual(pc.layouts, []);
     await asks(page).getByRole("button", { name: "Cancel" }).click();
     await gone(asks(page));
     pc.put(own);
     // the second one is locked while the first is closed
-    pc.onChange = () => { locks("retry"); return Bun.sleep(300).then(() => null); };
+    pc.onChange = () => locks("retry").then(() => null);
     for (const id of ["export", "retry"]) await page.locator(`.agents [data-row="|${id}"]`).getByRole("link").click({ modifiers: ["Control"] });
     await menuOf(page, row(page, "agent", "|export"));
     await entry(page, "Close 2 agents").click();

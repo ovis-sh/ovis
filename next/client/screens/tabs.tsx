@@ -14,7 +14,7 @@ import type { ScreenProps } from "../main.tsx";
 import { type Choice, More } from "../more.tsx";
 import { joins } from "../moves.ts";
 import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
-import { isLocked, lock, lockedBy } from "../locks.ts";
+import { isLocked, lock, lockedBy, weakAt } from "../locks.ts";
 import type { PcView } from "../pc.ts";
 import { linkTo, orderOf, paneOf, tabsOf, workspacesOf } from "../pcs.ts";
 import { place, placings } from "../placing.ts";
@@ -173,7 +173,7 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
     const why = await import("../tab-pins-edit.ts").then(({ pinTab }) => pinTab(own, pc!, tab, on), () => t.notDone);
     if (why !== null) setFailed(why); else if (isOwn(pc!.address)) used("tab_pin");
   };
-  return { may: pc?.watch === false, change, place: move, close, ends: (tab) => asked?.tab.id === tab || going.includes(`${pc?.address}|${tab}`), pin: pc && !own.watch ? (tab, on) => void pin(tab, on) : undefined, lock: own.watch ? undefined : (pin, on) => { setFailed(null); void lock(own, pin, on).then(setFailed); }, unsent, naming, name, said: <>
+  return { may: pc?.watch === false, change, place: move, close, ends: (tab) => asked?.tab.id === tab || going.includes(`${pc?.address}|${tab}`), pin: pc && !own.watch ? (tab, on) => void pin(tab, on) : undefined, lock: own.watch ? undefined : (pin, on) => { setFailed(null); void lock(own, pin, on).then((why) => setFailed(why ?? (on ? weakAt(pin) : null))); }, unsent, naming, name, said: <>
     {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}
     {asked && sureOf && !stale && <Ask title={sureOf.title} text={/* one that came to rest meanwhile leaves the question to whoever reads it */ sureOf.told ? sureOf.text! : asked.text} yes={asked.pane === undefined ? t.closeTab : t.closePane} act={() => void end(asked.tab.id, asked.pane, !asked.told && !sureOf.told)} onClose={() => setAsked(null)} />}
   </> };
@@ -218,6 +218,13 @@ export function useWhole(asks: boolean): boolean {
   const whole = useRef(asks);
   if (asks && !whole.current && !document.querySelector("[aria-haspopup][aria-expanded=true]")) whole.current = true;
   return whole.current;
+}
+
+/** Linux pastes with the middle button as it is let go of. Here it closes, and nobody hears of a paste. */
+function pastesNot(): void {
+  const none = (event: Event): void => { event.preventDefault(); event.stopPropagation(); };
+  addEventListener("paste", none, true);
+  addEventListener("mouseup", () => setTimeout(() => removeEventListener("paste", none, true)), { once: true, capture: true });
 }
 
 /** The tabs of a workspace, one tap apart. A tab shows the pane of it that was looked at last. */
@@ -321,11 +328,12 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
           return (
             <div key={`${pc.address} ${tab.id}`} ref={joins} data-on={on || undefined} data-tab={tab.id} data-fixed={tab.fixed} data-pinned={pinned || undefined}
               data-menu={layout.may ? key : undefined}
+              onMouseDown={layout.may && !named ? (event) => { if (event.button !== 1) return; event.preventDefault(); pastesNot(); event.currentTarget.querySelector("a")!.focus({ preventScroll: true }); } : undefined}
+              // the second press of a double one could close the next tab
+              onAuxClick={layout.may && !named ? (event) => { if (event.button !== 1) return; event.preventDefault(); if (event.detail < 2) { leaves.current = { tab: tab.id, to: [...tabs.slice(index + 1), ...tabs.slice(0, index).reverse()].map(({ tab }) => tab.id) }; layout.close(tab); } } : undefined}
               className={`group relative flex h-11 max-w-56 flex-none items-center text-sm text-dim data-drawn:opacity-55 data-on:bg-tab data-on:font-semibold data-on:text-strong data-line:before:absolute data-line:before:inset-y-1 data-line:before:w-0.5 data-line:before:bg-accent data-[line=after]:before:right-0 data-[line=before]:before:left-0 wide:h-7.25 wide:rounded-sm wide:border wide:border-transparent wide:tracking-tight wide:hover:bg-row-hover wide:data-on:border-hair-strong wide:data-on:shadow-edge ${small ? "min-w-11" : `wide:min-w-30 ${named ? "" : "wide:shrink"}`}`}>
               {named ? <span className="flex w-40 px-1.5"><Naming label={t.renameTab} name={label} onName={(name) => { layout.name(null); if (name) void layout.change({ do: "name_tab", tab: tab.id, name }); }} /></span> : <>
-                <a href={linkTo(pc, front.id)} data-replace title={narrow ? undefined : label} aria-description={pinned ? t.pinned : undefined} aria-current={on ? "page" : undefined} onMouseDown={(event) => { if (event.button !== 1) event.preventDefault(); }} onDoubleClick={layout.may ? () => layout.name(key) : undefined}
-                  // the second press of a double one could close the next tab. Linux pastes with this button into what has the focus, which is this link by then
-                  onAuxClick={layout.may ? (event) => { if (event.button !== 1) return; event.preventDefault(); if (event.detail < 2) { /* Safari gives a link none for that button */ event.currentTarget.focus({ preventScroll: true }); leaves.current = { tab: tab.id, to: [...tabs.slice(index + 1), ...tabs.slice(0, index).reverse()].map(({ tab }) => tab.id) }; layout.close(tab); } } : undefined} className={`flex h-full min-w-0 flex-1 items-center gap-1 wide:gap-1.5 ${small ? "justify-center px-2" : "pl-2"}`}>
+                <a href={linkTo(pc, front.id)} data-replace title={narrow ? undefined : label} aria-description={pinned ? t.pinned : undefined} aria-current={on ? "page" : undefined} onMouseDown={(event) => { if (event.button !== 1) event.preventDefault(); }} onDoubleClick={layout.may ? () => layout.name(key) : undefined} className={`flex h-full min-w-0 flex-1 items-center gap-1 wide:gap-1.5 ${small ? "justify-center px-2" : "pl-2"}`}>
                   {agent ? <Mark agent={agent.agent} size={14} /> : (!narrow || small) && <Terminal size={14} className="flex-none" aria-hidden />}<span className={small ? "sr-only" : "truncate"}>{label}</span>
                   {panes.length > 1 && !small && <small className="flex-none text-xs font-normal text-dim tabular-nums">{ids.indexOf(front.id) + 1}/{ids.length}</small>}
                   <span className={`grid flex-none place-items-center empty:hidden ${small ? "" : "wide:ml-auto"}`}>{sign}</span>
@@ -333,7 +341,7 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
                 {choices.length > 0 && (!(narrow || small) || on) && <span className={`flex-none ${small ? "" : /* over the end of the name: a tab that got wider under the mouse would push the next one from under it */ `wide:absolute wide:inset-y-0 wide:flex wide:w-0 wide:items-center wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto ${on ? "wide:right-6.5 wide:bg-tab" : "wide:right-0 wide:rounded-sm wide:bg-chrome wide:bg-linear-to-r wide:from-row-hover wide:to-row-hover"}`}`}>{whole && layout.may ? <button type="button" data-asks className={SMALL} aria-label={t.tabActions(label)} aria-haspopup="menu" onMouseDown={(event) => event.preventDefault()}><Ellipsis size={14} /></button> : <More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} />}
                   {/* the second press of a double one could close the next tab */ locked ? !on && <Locked name={locked.title} /> : layout.may && !narrow && !on && /* for a mouse alone: for the keys and who hears the page it is in the menu beside it */ <button type="button" aria-hidden tabIndex={-1} className={SMALL} title={t.closeTab} onMouseDown={(event) => event.preventDefault()} onClick={(event) => { if (event.detail < 2) layout.close(tab); }}><X size={14} /></button>}</span>}
                 {locked && !narrow && on && !small && <Locked name={locked.title} />}
-                {layout.may && !narrow && on && !small && !locked && <button type="button" className={SMALL} aria-label={t.closeTab} title={t.closeTab} onClick={() => layout.close(tab)}><X size={14} /></button>}
+                {layout.may && !narrow && on && !small && !locked && <button type="button" className={SMALL} aria-label={t.closeTab} title={t.closeTab} onClick={(event) => { if (event.detail < 2) layout.close(tab); }}><X size={14} /></button>}
                 {!(on && layout.may) && !small && <span className="w-2 flex-none" />}
               </>}
             </div>

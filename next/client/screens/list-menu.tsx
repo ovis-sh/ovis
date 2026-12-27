@@ -125,6 +125,7 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree, write 
     const itself = isReached(pc.address), lockable = pins.find((one) => one.kind === "pane" && one.id === todays(pane)), own = pane.agent ? [...pinned("pane", todays(pane), words.pinAgent, words.unpinAgent),
       ...lockable && layout.lock && (lockable.locked || all["agentLocks"] === true) ? [{ id: "lock", icon: lockable.locked ? LockOpen : Lock, label: lockable.locked ? words.unlockAgent : words.lockAgent, act: () => layout.lock!(lockable, !lockable.locked) }] : [], ...moves, { id: "quiet", icon: pane.quiet ? Bell : BellOff, label: pane.quiet ? words.unmute : words.mute, act: () => void tell(`${itself ? pc.address : ""}/v1/mute`, "POST", { pane: todays(pane), on: !pane.quiet, ...!itself && { pc: pc.id! } } satisfies Mute) }] : [];
     const ofTab: Choice[] = tab ? [
+      ...pane.agent ? picked.beside(`${pc.address}|${pane.id}`) : [],
       ...toWorkspace(pc, layout, workspace, tab, pane.title),
       // the row of a worktree or a workspace leaves that to its tabs
       ...kind === "agent" ? [{ icon: Bot, label: t.newAgentTab, href: linkToNew(pc, workspace.id) }] : [],

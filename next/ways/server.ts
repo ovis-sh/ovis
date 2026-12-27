@@ -1,6 +1,7 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { pickSharedSettings, preferencesConflict, projectNextSettings, UPDATE_HEADER } from "../protocol/preferences.ts";
+import { LOCKED } from "../server/closing.ts";
 import { statuslineRefusal, type AgentCatalogResponse, type AgentModelsResponse, type AgentSkillsChange, type AgentSkillsResponse, type AgentTabStarted, type IntegrationsResponse, type RuntimeHealth, type RuntimeName, type StatuslineState } from "../protocol/settings-agents.ts";
 import type { Counts, Updates } from "../protocol/updates.ts";
 import type { Hub, UsageAccount, UsageReport } from "../protocol/usage.ts";
@@ -95,6 +96,8 @@ export class ScriptedPc {
   preferences: Record<string, unknown> = {};
   preferencesRev = 0;
   preferencesFail = false;
+  /** Panes that it knows to be locked, though its list has not told of it. */
+  readonly guards = new Set<string>();
   /** Its list tells of a new lock only once the way puts it there. */
   pinsLate = false;
   preferences403 = false;
@@ -467,6 +470,7 @@ export class ScriptedPc {
       await this.part(path);
       const change = Change.parse(await request.json());
       this.layouts.push(change);
+      if (this.guards.has("pane" in change ? change.pane : "tab" in change ? change.tab.replace(/-tab$/, "") : "") && change.do.startsWith("close")) return Response.json({ error: { code: "not_done", message: LOCKED } }, { status: 409 });
       if (this.cuts && "resting" in change) return Response.json({ error: { code: this.cuts, message: "Refused" } }, { status: 409 });
       if (this.refuses && change.do === "order_workspaces") return Response.json({ error: { code: this.because, message: this.refuses } }, { status: 409 });
       const made = this.onChange ? Response.json({ pane: await this.onChange(change) } satisfies Changed) : this.#layout(change);
