@@ -85,7 +85,7 @@ export class Chats {
     // to look through all that an agent has written is much work, and most panes stand still. A record may come later than what the
     // screen shows of it, so each second counts after a change, and before something is typed. A clock that was put back counts as one
     const stands = known === undefined || said || fresh || beside ? undefined : [known, state.agent, mark, status, background, JSON.stringify(running), await records.mark(known).catch(() => at), this.writes.get(known), terminal].join("\0");
-    const still = this.#still.get(pane), stood = still && still.stands === stands ? Math.min(still.from, at) : at;
+    const still = this.#still.get(pane), stood = still && still.stands === stands && still.at <= at ? still.from : at;
     if (last && still && at - stood >= STILL_MS && at - still.at < STILL_MS) {
       last.at = Math.max(last.at, at);
       return { terminal, folder: running.folder, processes: running.processes, agent, program, chat: still.chat };
@@ -124,7 +124,9 @@ export class Chats {
     if (!beside && (own || !isTaken || sameStatus) && (this.#known.get(pane)?.at ?? 0) <= at) this.#known.set(pane, { record, sure, wants: isTaken ? paths[shown] : undefined, pid, mark: awaits && !own ? "" : agrees || own || !last ? mark : last.mark, busy, at });
     else if (isTaken && last) last.sure = false;
     const chat = record ? { conversation: nameOf(record), records, record, agrees: agreed, sure } : null;
-    if (stands !== undefined && agreed && chat?.record === known) this.#still.set(pane, { stands, from: stood, at, chat: chat! }); else this.#still.delete(pane);
+    // one that looked later may be done before this one, and have doubted it
+    const kept = this.#still.get(pane), isNewest = kept === still || (kept !== undefined && kept.at <= at);
+    if (stands === undefined || !agreed || chat?.record !== known) this.#still.delete(pane); else if (isNewest) this.#still.set(pane, { stands, from: stood, at, chat: chat! });
     return { terminal, folder: running.folder, processes: running.processes, agent, program, ...!record && since !== null && { unsaid: true as const }, chat };
   }
 

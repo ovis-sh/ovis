@@ -394,11 +394,31 @@ it("knows two panes in one folder apart while both stand still, and when one goe
   expect([(await of("p"))[0], (await of("q"))[0]]).toEqual(["a", "a"]);
 }));
 
+it("does not take for certain again what a later look has doubted, as an earlier one is done after it", () => still(async ({ panes, write, later, of }) => {
+  write("a", ...LOGIN);
+  panes["p"]!.screen = shows(...LOGIN, ...INVOICE);
+  for (let i = 0; i < 25; i++) { later(1_000); expect(await of()).toEqual(["a", true]); }
+  // it has listed the records before the other one was there
+  const records = agentOf("claude")!.records!, before = await records.of({ folder: "/shop", processes: [], session: null }), begins = Promise.withResolvers<true>(), ends = Promise.withResolvers<typeof before>();
+  spyOn(records, "of").mockImplementationOnce(() => { begins.resolve(true); return ends.promise; });
+  let first: Promise<unknown>;
+  do { later(500); first = of(); } while (await Promise.race([first, begins.promise]) !== true);
+  write("b", ...LOGIN, ...INVOICE);
+  panes["q"]!.screen = panes["p"]!.screen;
+  later(500);
+  expect([await of("q"), await of("p")]).toEqual([["b", true], ["a", false]]);
+  ends.resolve(before);
+  await first;
+  later(500);
+  expect(await of()).toEqual(["a", false]);
+}));
+
 it("looks anew where the clock was put back or on", () => still(async ({ panes, write, later, looks, of }) => {
   write("a", ...LOGIN);
   panes["p"]!.screen = shows(...LOGIN);
   for (let i = 0; i < 15; i++) { later(1_000); await of(); }
-  for (const jump of [-3_600_000, 7_200_000]) {
+  // also where that is still after it had begun to stand still
+  for (const jump of [-3_600_000, -5_000, 7_200_000]) {
     looks();
     later(jump);
     expect(await of()).toEqual(["a", true]);
