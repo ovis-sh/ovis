@@ -207,8 +207,8 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
   } },
 
   "a code that a browser cannot keep is said to have been in vain": { ...PHONE, async walk({ page, pc, open }) {
-    pc.dev.signedOut = pc.dev.noCookies = true;
-    // by the PC itself: WebKit now and then asks past what a way would answer in its place
+    // said by the PC itself: once the worker has the page, what it asks for goes past a route of the browser
+    Object.assign(pc.dev, { signedOut: true, pairInVain: true });
     shows(pc, "123456");
     await open("/pane/count?pair=123456");
     await see(page.getByText("Could not confirm this browser is paired."));
