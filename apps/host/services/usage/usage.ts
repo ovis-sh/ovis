@@ -191,8 +191,8 @@ export class UsageService {
     let found: Found[];
     try { found = await provider.signIns(this.ctx); } catch { return true; }
     const now = found.find((signIn) => `${provider.id}|${signIn.source}` === source);
-    // a locked keychain is no other account (collect), unless what stands beside it names one
-    if (now && "locked" in now && (!now.account || accountKey(provider.id, now.account, now.source) === key)) return true;
+    // a locked keychain says nothing of another account (collect), and one that stays locked must not keep its row for good
+    if (now && "locked" in now) return true;
     // the workspace stands beside the token in Codex's file, so that one token can be there for another one; and a token
     // that was only renewed is told by the name too, as others sign in to the same workspace
     const place = now ? legacyKeyOf(provider.id, now) : null;
