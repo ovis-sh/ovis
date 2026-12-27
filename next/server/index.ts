@@ -33,7 +33,7 @@ import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
 import { AgentUpdatesService, type DetectedAgent } from "./updates.ts";
 import { keep, Pieces } from "./upload.ts";
-import { baseOf } from "./worktrees.ts";
+import { baseOf, standsAt } from "./worktrees.ts";
 import { asking, change as begin, conversations, installed, sweepFirsts } from "./work.ts";
 import { FarWriting, type Source as Writes, telling, Writing } from "./writing.ts";
 
@@ -263,9 +263,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   let changing: Promise<unknown> = Promise.resolve();
   /** Changes the tabs one after the other: each change finds what the last one left. None waits for an agent that another one starts, nor for git. */
   const inOrder: Runtime = { ...runtime, change(wanted, access) {
-    if (wanted.do === "new_worktree" && wanted.base) {
+    if ((wanted.do === "new_worktree" || wanted.do === "new_tab") && wanted.base) {
       const { entities } = list.all(), own = entities.find((one) => one.kind === "workspace" && one.id === wanted.workspace) as Workspace | undefined;
-      return baseOf(own?.checkout ?? own?.folder ?? entities.flatMap((one) => one.kind === "pane" && one.id === own?.panes[0] ? [one.folder] : [])[0], wanted.branch, wanted.base).then((base) => { if (access?.aborted) throw revoked(); return runtime.change({ ...wanted, ...base && { base } }, access); });
+      const folder = own?.checkout ?? own?.folder ?? entities.flatMap((one) => one.kind === "pane" && one.id === own?.panes[0] ? [one.folder] : [])[0], still = (): void => { if (access?.aborted) throw revoked(); };
+      if (wanted.do === "new_worktree") return baseOf(folder, wanted.branch, wanted.base).then((base) => { still(); return runtime.change({ ...wanted, ...base && { base } }, access); });
+      const { base, ...tab } = wanted;
+      return (folder ? standsAt(folder, base!) : Promise.resolve()).then(() => { still(); return inOrder.change(tab, access); });
     }
     if (wanted.do === "new_worktree" || wanted.do === "delete_worktree") return runtime.change(wanted, access);
     const done = changing.then(async () => { if (access?.aborted) throw revoked(); await mayClose(wanted, runtime, list, chats, turns); return runtime.change(wanted, access); });

@@ -115,7 +115,7 @@ export async function toBegin(pc: PcView, address: string, { found, dir, only }:
   try {
     const { existing, repo, repo_name, clone_url, ssh_url, fetch_ref } = found!, branch = only ? null : branchOf(found!);
     const there = openOn(pc, found!, branch);
-    if (there) return { do: "new_tab", workspace: there.id };
+    if (there) return { do: "new_tab", workspace: there.id, ...fetch_ref && { base: fetch_ref } };
     let home = existing;
     // herdr makes worktrees only from the main checkout, which may be there without being open
     const git = existing && branch ? workspacesOf(pc).find(({ id }) => id === existing.workspace_id)?.repo : undefined, main = git?.linked ? /^(.+)\/\.git$/.exec(git.id)?.[1] : undefined;
