@@ -1,5 +1,6 @@
-import { afterAll, expect, it } from "bun:test";
+import { afterAll, expect, it, spyOn } from "bun:test";
 import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../protocol/v1.ts";
@@ -243,6 +244,34 @@ it("reads of the end of a record only what is new, however many ask, and keeps n
   expect([await looks(), await looks()]).toEqual([1, 0]);
   for (let at = 0; at < 1_100; at++) await read(record(line(said("other"))));
   expect(await looks()).toBe(1);
+}, 30_000);
+
+it("reads only the end for somebody who wants what is new, while another one reads all of a very large record and after that", async () => {
+  const start = line(said("start")), wide = line(answer("none", "x".repeat(90_000))), file = record(start, ...Array.from({ length: 250 }, () => wide)), after = `${statSync(file).size}`;
+  await using handle = await open(file);
+  type Read = (this: unknown, bytes: Buffer, offset: number, size: number, at: number) => Promise<unknown>;
+  // the one of all of it has its bytes only once the others are done
+  const { promise: done, resolve: go } = Promise.withResolvers<void>(), files = Object.getPrototypeOf(handle) as { read: Read }, { read } = files;
+  const spy = spyOn(files, "read").mockImplementation(async function (this: unknown, ...from) { const got = await read.apply(this, from); if (from[2] > 20_000_000) await done; return got; }), sizes = (): number[] => spy.mock.calls.map(([, , size]) => size);
+  try {
+    const whole = records.read(file), next = line(said("new"));
+    while (!sizes().some((size) => size > 20_000_000)) await Bun.sleep(0);
+    spy.mockClear();
+    appendFileSync(file, next);
+    expect(words((await Promise.race([records.read(file, { after }), Bun.sleep(10_000)]))?.entries ?? [])).toEqual(["new"]);
+    expect(sizes().reduce((sum, size) => sum + size, 0)).toBeLessThan(5_000_000);
+    go();
+    expect(words((await whole)!.entries)).toEqual(["start"]);
+    // nor where as much came since somebody looked
+    for (const more of ["", wide.repeat(250)]) {
+      appendFileSync(file, more);
+      const { size } = statSync(file);
+      appendFileSync(file, line(said("last"), more ? JSON.parse(wide)["id"] : undefined));
+      spy.mockClear();
+      expect(words((await records.read(file, { after: `${size}` }))!.entries)).toEqual(["last"]);
+      expect(sizes().reduce((sum, size) => sum + size, 0)).toBeLessThan(5_000_000);
+    }
+  } finally { go(); spy.mockRestore(); }
 }, 30_000);
 
 it("reads only what is new also of a record that is asked for as a whole each time", async () => {

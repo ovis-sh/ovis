@@ -140,7 +140,7 @@ const printOf = (bytes: Buffer): bigint => BigInt(Bun.hash.xxHash3(bytes));
  * a line that was added. It is parsing them that takes long.
  */
 async function further(known: Near, file: FileHandle, from: number, size: number): Promise<Near | null> {
-  if (known.lines.length === 0 || known.from > from) return null;
+  if (known.lines.length === 0 || known.from > from || size - known.from >= KEPT) return null;
   const bytes = await bytesIn(file, known.from, size), old = known.end - known.from;
   if (printOf(bytes.subarray(0, old)) !== known.print) return null;
   const more = (await linesAmong(bytes, known.from, old)).map(known.taken), lines = more.length > 0 ? [...known.lines, ...more] : known.lines, end = lines.at(-1)!.end;
@@ -150,9 +150,11 @@ async function further(known: Near, file: FileHandle, from: number, size: number
 }
 /**
  * The lines from a byte to the end of a record, and those before that are kept. Several look there each second, for the list,
- * the alerts and every page, so what they tell is kept, and only what the record got since is parsed.
+ * the alerts and every page, so what they tell is kept, and only what the record got since is parsed. A read of as much
+ * as is kept of all, or more, stands by itself: nobody who wants the last lines is to wait for it, nor to look at all of it again.
  */
-async function newest(record: string, file: FileHandle, from: number, size: number, taken: Take): Promise<Near> {
+async function newest(record: string, file: FileHandle, from: number, size: number, taken: Take): Promise<Pick<Near, "from" | "lines" | "wide">> {
+  if (size - from >= KEPT) return { from, lines: (await linesIn(file, from, size)).map(taken), wide: 0 };
   const before = nears.get(record)?.near, own = { bytes: LEAST, near: (async (): Promise<Near> => {
     const known = await before?.catch(() => undefined), now = known?.taken === taken ? await further(known, file, from, size) : null;
     if (now) return now;
@@ -484,7 +486,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
     read: (record, from = {}) => reading(record, async (file, size) => {
       const begin = await beginOf(record, file, size);
       // one look at the file is one at its lines, however far back they are asked for
-      let known: Near | undefined;
+      let known: Awaited<ReturnType<typeof newest>> | undefined;
       const near = async (start: number): Promise<Line[]> => {
         if (known && known.from <= start) known.wide = Math.max(known.wide, size - start); else known = await newest(record, file, start, size, taken);
         return known.lines.filter(({ at }) => at >= start);
