@@ -107,10 +107,10 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
   "whoever signs out in one window is out in the others too, and none of them keeps the name of a pane": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.dev.authVia = "token";
-    await open("/next/pane/count");
+    await open("/pane/count");
     await until(async () => (await page.title()).includes("재고 세기"));
     const other = await page.context().newPage();
-    await other.goto(new URL("/next/settings/devices", page.url()).href);
+    await other.goto(new URL("/settings/devices", page.url()).href);
     await other.getByText("More settings").click();
     await other.getByRole("button", { name: "Sign out of this PC" }).click();
     await other.getByRole("alertdialog").getByRole("button", { name: "Sign out" }).click();
@@ -130,12 +130,12 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
   "a token that is typed at the door goes nowhere else when another window lets the browser in meanwhile": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.dev.signedOut = true;
-    await open("/next/pane/count");
+    await open("/pane/count");
     await page.getByText("Have an access token instead?").click();
     await page.getByLabel("Access token").pressSequentially("half a to");
     const other = await page.context().newPage();
     shows(pc, "123456");
-    await other.goto(new URL("/next/pane/pay?pair=123456", page.url()).href);
+    await other.goto(new URL("/pane/pay?pair=123456", page.url()).href);
     await see(other.locator(".pane"));
     const enters = page.getByRole("button", { name: "Open Ovis" });
     await see(enters);
@@ -170,7 +170,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
 
   "a token put behind the address of a page that stands is taken off it, and lets the browser in": { ...PHONE, async walk({ page, pc, open }) {
     pc.dev.signedOut = true;
-    await open("/next/pane/count");
+    await open("/pane/count");
     await see(door(page));
     await page.evaluate(() => { location.hash = "auth=another"; });
     await see(page.getByText("Token does not match."));
@@ -178,28 +178,28 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await page.evaluate((token) => { location.hash = `auth=${encodeURIComponent(token)}`; }, pc.dev.token);
     await gone(door(page));
     await see(page.locator(".pane"));
-    ok(page.url().endsWith("/next/pane/count"));
+    ok(page.url().endsWith("/pane/count"));
   } },
 
   "a link that is opened at the door leads to its own workspace, though its pane has another one's number by now": { ...PHONE, async walk({ page, pc, open }) {
     pc.dev.signedOut = true;
-    await open("/next/pane/log?ws=refund");
+    await open("/pane/log?ws=refund");
     await see(door(page));
     shows(pc, "123456");
     await page.getByRole("textbox", { name: "Pairing code" }).pressSequentially("123456");
     await page.keyboard.press("Enter");
-    await until(() => page.url().endsWith("/next/pane/refund"));
+    await until(() => page.url().endsWith("/pane/refund"));
   } },
 
   "a refusal that was heard once holds though the line breaks right after it": { ...PHONE, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    await open("/next/pane/count");
+    await open("/pane/count");
     await see(page.locator(".pane"));
     await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const got = target.result.transaction("kept").objectStore("kept").get("pc:"); got.onsuccess = () => { target.result.close(); done(got.result !== undefined); }; }; })`));
     pc.dev.signedOut = true;
     let asked = 0;
     await page.route(/\/(?:v1|api)\//, (route) => new URL(route.request().url()).pathname === "/api/health" && ++asked === 1 ? route.continue() : route.abort());
-    await open("/next/pane/count?pair=123456");
+    await open("/pane/count?pair=123456");
     await see(door(page));
     equal(await page.locator(".pane, .list").count(), 0);
   } },
@@ -207,7 +207,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
   "a code that a browser cannot keep is said to have been in vain": { ...PHONE, async walk({ page, pc, open }) {
     pc.dev.signedOut = true;
     await page.route("**/api/devices/pair", (route) => route.fulfill({ json: {} }));
-    await open("/next/pane/count?pair=123456");
+    await open("/pane/count?pair=123456");
     await see(page.getByText("Could not confirm this browser is paired."));
   } },
 
