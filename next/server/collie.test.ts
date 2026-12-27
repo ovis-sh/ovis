@@ -132,7 +132,7 @@ runs("tells an answer once that was cut off when it was whole, whether its recor
     program.ends();
     await until(() => collie.runtime.state(COLLIE).then((state) => state!.status === "done"));
     // as a page that is open has it, where what comes again takes its own place
-    const shown = new Map<string, string>(), reads = async (from = {}) => { const page = await collie.chats.read(COLLIE, from); for (const entry of page.entries) shown.set(entry.id, "text" in entry ? entry.text : entry.type); return page; };
+    const shown = new Map<string, string>(), reads = async (from = {}) => { const page = await collie.chats.read(COLLIE, from); expect(new Set(page.entries.map(({ id }) => id)).size).toBe(page.entries.length); for (const entry of page.entries) shown.set(entry.id, "text" in entry ? entry.text : entry.type); return page; };
     const { conversation, after } = await reads(), cut = ["say OK", "OK", "The answer was cut off here"];
     expect([...shown.values()]).toEqual(cut);
     // Claude ends the line itself once it goes on, and then the record has it after all
