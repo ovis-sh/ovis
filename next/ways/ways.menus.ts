@@ -873,6 +873,34 @@ export const MENU_WAYS: Ways = {
     equal(new URL(page.url()).pathname, "/next/pane/pay/chat");
   } },
 
+  "a tab that somebody chose not to close takes the keyboard nowhere when it goes later, and is asked about by the name it has": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.put({ kind: "tab", id: "retry-tab", name: null, shape: { pane: "retry" }, alone: null });
+    pc.change("retry", { agent: null, status: "idle", title: "zsh" });
+    pc.change("export", { status: "working" });
+    await open("/next/pane/pay/chat");
+    const tab = (id: string): Locator => row(page, "tab", `${id}-tab`);
+    await tab("export").getByRole("link").click({ button: "middle" });
+    await see(asks(page));
+    await asks(page).getByRole("button", { name: "Cancel" }).click();
+    await gone(asks(page));
+    await page.mouse.click(600, 300);
+    await page.evaluate("document.activeElement?.blur()");
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "retry"], tabs: ["pay-tab", "retry-tab"] });
+    pc.gone("tab:export-tab");
+    await gone(tab("export"));
+    await Bun.sleep(100);
+    equal(await page.evaluate("document.activeElement === document.body"), true);
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["retry"], tabs: ["retry-tab"] });
+    pc.gone("tab:pay-tab");
+    await open("/next/pane/retry/terminal");
+    const name = await tab("retry").getByRole("link").innerText();
+    match(name, /^Tab \d$/);
+    await menuOf(page, tab("retry"));
+    await entry(page, "Close tab").click();
+    await see(asks(page).getByText(`Close ${name}?`));
+  } },
+
   "the last pane of a workspace is asked about by the word that was pressed, and what ends something is red with its sign": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay"], tabs: ["pay-tab"] }, { kind: "tab", id: "pay-tab", name: "Payments", shape: { pane: "pay" }, alone: null });

@@ -117,7 +117,7 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
     const pinned = whole && isPinned(pc, tab) && t.closesPinned(pane !== undefined);
     const beside = whole ? tabs[at + 1] ?? tabs[at - 1] : tab;
     return {
-      tab, last, told: asks !== null, ending, title: t.closeWhat((pane === undefined ? tab.name : null) ?? paneOf(pc, ending[0]!)?.title ?? "", pane === undefined ? "tab" : "pane"), text: [pinned, last && t.closesWorkspace(workspace.name), asks, unsent(ending)].filter(Boolean).join(" ") || null,
+      tab, last, told: asks !== null, ending, title: t.closeWhat(pane === undefined ? nameOfTab(pc, tab, tabsOf(pc, workspace).indexOf(tab)) : paneOf(pc, pane)?.title ?? "", pane === undefined ? "tab" : "pane"), text: [pinned, last && t.closesWorkspace(workspace.name), asks, unsent(ending)].filter(Boolean).join(" ") || null,
       next: beside && lastOf(pc.address, panesIn(beside.shape).filter((id) => !ending.includes(id) && !isGoing(id))), // one beside it that is on its way out may stay after all, if the PC sees that something goes on there
       what: (pane === undefined || panesIn(tab.shape).length === 1 ? { do: "close_tab", tab: id } : { do: "close", pane }) satisfies Change,
     };
@@ -229,6 +229,12 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
     leaves.current = null;
     if (next !== undefined && document.activeElement === document.body) row.current!.querySelector<HTMLElement>(`[data-tab="${CSS.escape(next)}"] a`)?.focus();
   });
+  useEffect(() => {
+    // whoever does something else but to answer whether it is to be closed has done with it
+    const over = ({ target }: Event): void => { if (!(target as Element | null)?.closest?.("[role=alertdialog]")) leaves.current = null; }, stop = new AbortController();
+    for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, over, { signal: stop.signal, capture: true });
+    return () => stop.abort();
+  }, []);
   /** The tabs that are out of sight, or stand there only in part. */
   const [out, setOut] = useState(""), rest = narrow ? [] : tabs.filter(({ tab }) => out.split("\n").includes(tab.id));
   const measure = (): void => {

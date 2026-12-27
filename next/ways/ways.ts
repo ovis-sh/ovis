@@ -13787,6 +13787,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/next/pane/pay");
     await see(page.getByRole("button", { name: "New tab", exact: true }));
     equal(await page.locator(".pane > header").getByRole("link", { name: /^Changed files/ }).count(), 0);
+    // what the chat adds stands above all others where the menu is open already
+    await see(page.locator("[role=log] .row").first());
     await page.getByRole("button", { name: "More", exact: true }).tap();
     const sheet = page.getByRole("dialog", { name: "More" });
     await see(sheet);

@@ -899,8 +899,11 @@ export const THUMB_WAYS: Ways = {
     await open("/next/pane/pay/chat");
     const link = page.getByRole("log").getByRole("link", { name: "the docs" }), sheet = page.getByRole("dialog", { name: "the docs" });
     await see(link);
-    const at = await middle(link);
+    // a browser presses what a finger is lifted from, unless the page has kept it from that
+    await page.evaluate("addEventListener('touchend', (event) => { globalThis.kept = event.defaultPrevented; })");
+    const at = await middle(link), kept = (): Promise<unknown> => page.evaluate("globalThis.kept");
     await until(async () => { await fingers(page, [{ 1: at }, { 1: at }], 300); return await sheet.isVisible(); });
+    equal(await kept(), true);
     deepEqual(await parts(sheet), ["Copy link,Open link,Share link"]);
     await tap(sheet.getByRole("button", { name: "Share link" }));
     await until(() => page.evaluate("globalThis.shared === 'https://docs.test/guide'"));
@@ -909,9 +912,14 @@ export const THUMB_WAYS: Ways = {
     // one that scrolls over it, or only taps it, asks for nothing
     await fingers(page, [{ 1: at }, { 1: [at[0], at[1] - 30] }, { 1: [at[0], at[1] - 30] }], 300);
     await fingers(page, [{ 1: at }], 50);
+    equal(await kept(), false);
     await Bun.sleep(600);
     equal(await sheet.isVisible(), false);
     equal(await link.evaluate((one) => one.style.webkitUserSelect), "");
+    await until(async () => { await fingers(page, [{ 1: at }, { 1: at }], 300); return await sheet.isVisible(); });
+    await page.context().route("https://docs.test/**", (route) => route.fulfill({ contentType: "text/html", body: "<h1>Guide</h1>" }));
+    const [opened] = await Promise.all([page.waitForEvent("popup"), tap(sheet.getByRole("button", { name: "Open link" }))]);
+    await see(opened.getByRole("heading", { name: "Guide" }));
   } },
 
   "a page opened again with a menu open is one step from what was before it, also where Safari has one key for two places": { async walk({ page, pc, open }) {
