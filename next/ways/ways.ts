@@ -10215,6 +10215,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await starts(mini, { agent: "codex", permission: "readOnly", model: "gpt" });
   } },
 
+  "new work: on a phone a long name among the recent folders leaves the short ones to be read": { async walk({ page, open }) {
+    await open("/next/");
+    await page.evaluate("localStorage.setItem('ovis:recent-directories:local', JSON.stringify(['/srv/feature-payment-retry-with-the-same-key', '/srv/fix-login', '/srv/feat-refunds']))");
+    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    const recent = page.getByRole("list", { name: "Recent folders" });
+    await see(recent);
+    for (const name of ["shop", "fix-login", "feat-refunds"]) ok(await recent.getByText(name, { exact: true }).evaluate((one) => one.scrollWidth <= one.clientWidth), `${name} is cut off`);
+    ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
+  } },
+
   "new work: a new project gets its folder from a phone, a hidden folder is found, and so is every recent one": { async walk({ page, pc, open }) {
     pc.files.set("/home/me/.config/app/a.md", "");
     pc.files.set("/home/me/shop/old/a.md", "");
