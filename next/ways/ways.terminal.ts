@@ -1789,6 +1789,20 @@ export const TERMINAL_WAYS: Ways = {
     await press("a");
     await press("b");
     ok(!/Password: *[ab]/.test(await text()));
+    // what stands there goes as it is turned off, also in another tab
+    prompt("three");
+    await until(async () => (await text()).includes("three>"));
+    await press("l");
+    terminal.print("l");
+    await until(async () => (await text()).includes("three> l"));
+    await press("s");
+    ok((await text()).includes("three> ls"));
+    await page.evaluate(() => {
+      const key = "ovis:terminal-predictive-echo";
+      localStorage.setItem(key, JSON.stringify("off"));
+      dispatchEvent(new StorageEvent("storage", { key }));
+    });
+    await until(async () => !(await text()).includes("three> ls"));
   } },
 
   "two taps paste where somebody chose that, and what the keys and the field were used for is counted": { async walk({ page, pc, open }) {

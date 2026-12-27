@@ -277,6 +277,8 @@ export class TerminalBox {
     };
     box.addEventListener("mousedown", pressed, true);
     const follow = subscribeSettings(() => {
+      // drawn ahead as it was chosen before
+      this.view.unguess();
       const { wide } = settings, isOther = wide !== this.#wide, wasLent = this.#lent;
       this.#wanted = settings.size;
       // whatever else was chosen, the size somebody gave this one stays
