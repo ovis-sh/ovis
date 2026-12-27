@@ -4,7 +4,7 @@ import { SCREENS } from "../../protocol/first.ts";
 import { panesIn } from "../../protocol/shape.ts";
 import { COLLIE, type Pane } from "../../protocol/v1-first.ts";
 import { AlertButton, useAlerts } from "../alert-switch.tsx";
-import { fixed, linkToFile } from "../box/first.ts";
+import { fixed, linkToFile, nameOf } from "../box/first.ts";
 import { BOX_SIZE, BROWSER, change, placeOf, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
@@ -22,7 +22,7 @@ import icon from "../icon.png?no-inline";
 import { useAwake } from "../awake.ts";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy, useUpdates } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { faceOf, isAway, isHeld, isOn, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, tabsOf, waitingAfter, workspacesOf } from "../pcs.ts";
+import { beginsFor, faceOf, isAway, isHeld, isOn, isShell, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, tabsOf, waitingAfter, wasShell, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullFoot } from "../pull.tsx";
 import { standOf } from "../read.ts";
 import { recall, remember } from "../remember.ts";
@@ -78,7 +78,15 @@ export function PaneScreen(props: ScreenProps) {
   const address = at["pc"]!;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   /** Collie has a chat and nothing else: no terminal, no files of a project, and no workspace whose tabs could stand over it. */
-  const collie = pane?.id === COLLIE, { face: shown } = named(collie ? "" : at["face"]);
+  const collie = pane?.id === COLLIE, shown = pane && isShell(address, pane) ? "terminal" : named(collie ? "" : at["face"]).face;
+  const begins = pane?.agent === null && beginsFor(address, pane.id) > 0, [, look] = useState(0);
+  useEffect(() => {
+    if (!begins) return;
+    const timer = setTimeout(() => look((n) => n + 1), beginsFor(address, at["pane"]!) + 1);
+    return () => clearTimeout(timer);
+  }, [begins, address, at["pane"]]);
+  // an agent that somebody starts there later finds them at the terminal, and leaves them there
+  useEffect(() => { if (pane && wasShell(address, pane) && pc?.connection === "live" && !covered && named(at["face"]).face !== shown) go(linkTo(pc, pane.id, shown), true, true); });
   useSyncExternalStore(subscribeSettings, settingsVersion);
   const narrow = useNarrow(), roomy = useRoomy(), load = useLoad(!narrow && settings.pcLoad), updates = useUpdates(!narrow && pcs.some((one) => one.connection === "live" && !one.watch)), why = useAway(), alerts = useAlerts(), seen = useSyncExternalStore(read.subscribe, read.panes);
   const gone = useSyncExternalStore(drafts.subscribe, () => drafts.left(address)), left = useLeft(gone !== false);
@@ -136,16 +144,16 @@ export function PaneScreen(props: ScreenProps) {
   const changes = useChanges(pc, pc?.watch || covered || collie ? undefined : pane, false), changed = changes && "files" in changes ? changes.files.length : 0;
   const other = FACES.find(({ face }) => face !== shown)!;
   const boxed = !narrow && open.length > 0 && (loaded !== null || !noBoxes.current), waitBox = boxed && !loaded, boxAt = waitBox ? Number(recall(BOX_SIZE)) : 0;
-  const layout = useLayout(pc, workspace, pane, drafts);
+  const layout = useLayout(ownOf(pcs), pc, workspace, pane, drafts);
   const steps = useSteps(), strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} asks={menu !== null} />;
-  const toOther = pc && pane && !collie && linkTo(pc, pane.id, other.face), kind = (face: string) => face === "terminal" ? "terminal" as const : "chat" as const;
+  const toOther = pc && pane && !collie && !isShell(address, pane) && linkTo(pc, pane.id, other.face), kind = (face: string) => face === "terminal" ? "terminal" as const : "chat" as const;
   useKey("face", toOther && !covered ? () => { go(toOther, true); if (isOwn(address)) used(...viewed(kind(other.face), "shortcut", pane.agent)); } : undefined);
   /** For what opens another face: which one, and whose. */
   const views = (face: string, of = pane) => of && use(...viewed(kind(face), "header", of.agent));
   const tab = pc && workspace && tabsOf(pc, workspace).find(({ shape }) => panesIn(shape).includes(pane!.id));
-  const faceShown = (one: Pane): string => one === pane ? shown : named(faceOf(pc!, one.id)).face;
+  const faceShown = (one: Pane): string => one === pane ? shown : isShell(address, one) ? "terminal" : named(faceOf(pc!, one.id)).face;
   /** From one face of the pane one is in to the other. Where the head is narrow `turnOf` stands for it, and the tabs keep their room. */
-  const switchOf = (one: Pane) => (
+  const switchOf = (one: Pane) => !isShell(address, one) && (
     <nav {...shows("view_switch_header")} className="hidden min-w-0 gap-0.5 rounded-md bg-key p-0.5 @min-[38rem]:flex shadow-[inset_0_0_0_1px_var(--hair)]">{FACES.map(({ face, icon: Icon, label }) => { const on = face === faceShown(one); return (
       <a key={face} href={linkTo(pc!, one.id, face)} data-replace {...!on && views(face, one)} aria-current={on ? "page" : undefined} aria-label={label} title={on ? undefined : written("face", t.toFace[kind(face)])}
         className="flex h-6 min-w-0 items-center justify-center gap-1.5 rounded-sm px-3 text-xs font-semibold tracking-tight text-dim aria-[current]:bg-tab aria-[current]:text-strong aria-[current]:shadow-[inset_0_0_0_1px_var(--hair-strong)]"><Icon size={14} className="flex-none" /><span className="truncate">{label}</span></a>
@@ -153,6 +161,7 @@ export function PaneScreen(props: ScreenProps) {
   );
   /** The same in the head of each pane: one sign, of where a press leads. It is one link there and back, which keeps its place. */
   const turnOf = (one: Pane, look = SMALL, size = 14) => {
+    if (isShell(address, one)) return null;
     const { face, icon: Icon } = FACES.find(({ face }) => face !== faceShown(one))!, label = t.toFace[kind(face)], href = linkTo(pc!, one.id, face);
     const press = (event: MouseEvent): void => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -192,12 +201,12 @@ export function PaneScreen(props: ScreenProps) {
           {narrow && covered && <><span className="grid size-11 flex-none place-items-center"><img className="rounded-sm" width={22} height={22} src={icon} alt="Ovis" /></span>{pc && <span className="min-w-0 flex-1 truncate font-semibold tracking-tight text-strong">{pc.name}{workspace && <small className="ml-2 text-xs font-normal text-dim">{workspace.name}</small>}</span>}</>}
           {narrow && !covered && pane && <Mark agent={pane.agent} />}
           <div className={narrow && !covered ? "min-w-0 flex-1" : "sr-only"}>
-            <h1 className="truncate leading-tight font-semibold tracking-tight text-strong">{pane?.title ?? "Ovis"}</h1>
+            <h1 className="truncate leading-tight font-semibold tracking-tight text-strong">{pane ? narrow ? pane.agent ? pane.topic ?? pane.title : nameOf(pane.folder) || pane.title : pane.title : "Ovis"}</h1>
             {/* two agents may have one name */ narrow && !covered && pc && workspace && <p className="flex truncate text-xs/tight text-dim">{pcs.length > 1 && <><span className="max-w-1/2 flex-none truncate">{pc.name}</span><span aria-hidden className="mx-1">›</span></>}<span className="truncate">{workspace.name}</span></p>}
           </div>
           {!narrow && <div className="min-w-0 flex-1">{collie ? <span aria-hidden className="flex items-center gap-2 px-1.5 text-sm font-semibold text-strong"><Mark agent={pane.agent} size={16} />{pane.title}</span> : strip}</div>}
           {pc && pane && !collie && (narrow
-            ? FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
+            ? !isShell(address, pane) && FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
             : <>{switchOf(pane)}{turnOf(pane, `${TOOL} @min-[38rem]:hidden`, 16)}{files && <a {...files.uses} className={TOOL} href={files.href} aria-label={files.label} title={files.label}><FolderOpen size={16} /></a>}</>)}
           {roomy && <AlertButton {...alerts} />}
           {more}
@@ -214,7 +223,7 @@ export function PaneScreen(props: ScreenProps) {
       {gone && left && <left.Gone kind={gone} href={today(address, at["pane"], shown || "chat")} close={() => drafts.readLeft(address)} />}
       {pc && pane ? <div className="flex min-h-0 flex-1 wide:bg-chrome">
         <div style={waitBox ? { maxWidth: boxAt > 0 ? `clamp(25%,${boxAt}px,75%)` : "50%" } : undefined} className={`flex min-w-0 flex-1 flex-col wide:bg-chrome wide:pl-0.75 ${boxed ? "" : "wide:pr-0.75"}`}><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
-          head={!narrow && tab && !(PHONE && "pane" in tab.shape) ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} turn={turnOf(one)}
+          head={!narrow && tab && !(PHONE && "pane" in tab.shape) ? (one) => <Head pc={pc} workspace={workspace!} tab={tab} pane={one} on={one === pane} layout={layout} asks={menu !== null} turn={turnOf(one)}
             status={!one.agent || away ? null : standOf(seen, `${address}|${one.id}`, one)} /> : undefined}
           face={(one) => one.unrestored ? why ? <why.Unrestored pane={one} /> : <Awaited part={useAway} /> : <Faces {...props} pc={pc} pane={one} shown={faceShown(one)} front={one === pane && !covered} offer={one === pane ? offer : undefined} />} /></div>
         {boxed && loaded && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} busy={busy} />}
