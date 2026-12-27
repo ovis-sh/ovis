@@ -636,7 +636,14 @@ function drive(pipe: Pipe, came: Came, common: Common, first: PageView, mac: boo
     if (frameId !== targetId) return;
     loading = now;
     changed();
-    if (!now) asks();
+    if (now) return;
+    asks();
+    // Chrome may lose the only frame of a page that is there at once
+    if (document && !scrolled) {
+      scrolled = { x: 0, y: 0 };
+      crowded = true;
+      rests();
+    }
   };
   offs.push(
     pipe.on("Page.frameNavigated", ({ frame }) => {
@@ -684,7 +691,7 @@ function drive(pipe: Pipe, came: Came, common: Common, first: PageView, mac: boo
   /** the acknowledgements of those that came while another one stood in front: without them Chrome draws no fourth */
   const owed: (() => void)[] = [];
   let rest: ReturnType<typeof setTimeout> | undefined;
-  /** where the page was scrolled to in its last frame: before the first one its page has not come, and it answers nothing */
+  /** where the page was scrolled to in its last frame: before the first one, or all of its page, that has not come, and it answers nothing */
   let scrolled: { x: number; y: number } | undefined;
   /**
    * What Chrome dropped of a page that rests by now never comes by itself: shows the page as it is, unless a frame comes

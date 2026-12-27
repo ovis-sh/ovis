@@ -68,9 +68,9 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * never answered where another page comes first.
  * The script `cookie` and a list as JSON has a site give those. Several come in together or not at all, and none that is `odd`.
  * OVIS_FAKE_BROWSER: `no-sandbox` and `leaves` end it as it starts, whatever lock is there; `hangs` keeps it running when
- * it is asked to close or sent a SIGTERM; `plain` draws no page sharper than one dot to a pixel, as an older one; `brings
- * back` has pages open in it as it starts that were open in it last, beside its own empty one; a call's name ends it at that
- * call, as a crash would.
+ * it is asked to close or sent a SIGTERM; `plain` draws no page sharper than one dot to a pixel, as an older one; `loses` has
+ * no frame of a page by itself, as happens to the first one of a page that is there at once; `brings back` has pages open in it
+ * as it starts that were open in it last, beside its own empty one; a call's name ends it at that call, as a crash would.
  */
 const FAKE_BROWSER = String.raw`
 const { appendFileSync, createReadStream, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync, writeSync } = require("node:fs");
@@ -313,7 +313,7 @@ input.on("data", (chunk) => {
       arrive(page, "Back at " + past.entries[past.currentIndex].url);
     }
     if (method === "Page.stopLoading") say(page, "Page.frameStoppedLoading", { frameId: page.targetId });
-    if (method === "Page.startScreencast") { casts.set(sessionId, 0); if (!url.includes("slow")) draw(sessionId); }
+    if (method === "Page.startScreencast") { casts.set(sessionId, 0); if (!url.includes("slow") && how !== "loses") draw(sessionId); }
     if (method === "Page.screencastFrameAck" && casts.has(sessionId)) casts.set(sessionId, casts.get(sessionId) - 1);
     if (method === "Runtime.evaluate") {
       const [times, as] = params.expression.split(" ");
@@ -528,6 +528,15 @@ const sizes = (asked: FakeBrowser["asked"]) => asked("Emulation.").slice(2).map(
 /** what the screen was changed to that the first page is on */
 const screens = (asked: FakeBrowser["asked"]) => asked("Emulation.updateScreen", "browser").map(({ params }) => params);
 const screen = (devicePixelRatio: number) => ({ screenId: "screen at 1280", width: 1280 * devicePixelRatio, height: 800 * devicePixelRatio, devicePixelRatio });
+
+it.skipIf(process.platform === "win32")("asks for a picture of a page that is there and rests though no frame of it has come", () => withFakeBrowser("loses", async ({ browser, gone }) => {
+  const frames: string[] = [], page = await browser.openPage({ ...EVENTS, onFrame: (frame) => { if (frame) frames.push(drawn(frame)); } });
+  await page.go({ url: "https://example.com/" });
+  await until(() => frames.length > 0);
+  expect(frames).toEqual(["session-1"]);
+  page.close();
+  await gone();
+}));
 
 it.skipIf(process.platform === "win32")("gives the page the size of the window that shows it, on a screen as sharp as that one's, and its own again", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
   const frames: ControlFrame[] = [];
