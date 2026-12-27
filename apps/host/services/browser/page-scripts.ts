@@ -129,15 +129,15 @@ export const shapeScript = (x: number, y: number): string => `(() => {
 const MOST_OPTIONS = 1_000, MOST_LABEL = 100;
 /**
  * The field whose list or picker is open (page-fields.ts PagePick), or the frame that has the keyboard, by where it is and how
- * much larger the page shows it than it is; null where there is neither. The next scripts find it as `ovis`. A list that the
- * page draws itself is in its pictures.
+ * much larger the page shows it than it is; null where there is neither. The next scripts find it as `ovis`. A list that is
+ * drawn in the page itself is in its pictures, and stays as it is: one of the page's own, and any of which several can be chosen.
  */
 export const openFieldScript = `(() => {
   const OPEN = ":is(select, input):open";
   let at = document.activeElement;
   while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
   const field = document.querySelector(OPEN) ?? (at?.matches(OPEN) ? at : null), it = field ?? (at?.localName === "iframe" || at?.localName === "frame" ? at : null);
-  if (!it || (it.localName === "select" && getComputedStyle(it, "::picker(select)").appearance === "base-select")) return null;
+  if (!it || (it.localName === "select" && (it.multiple || getComputedStyle(it, "::picker(select)").appearance === "base-select"))) return null;
   const { x, y, width, height } = it.getBoundingClientRect();
   if (!field) {
     (globalThis.ovis ??= {}).frame = it;

@@ -477,10 +477,10 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           be left though something written there may be lost. `from`: the site it is of, "" where that has none
  *           `pick`: what the field that a person has pressed there, or a key, would open: of a `list` its `options`, each
  *           under the name of its `group` if it has one and not to be had if it is `off`, and how many `more` it has than
- *           those; else what an `input` of that type has, with its bounds. No picture shows it, so whoever has the page is
- *           to see it over them: at `x` and `y`, `width` by `height`, all as parts of the picture from its left and its top. `value`
- *           is what the field has now, and in a list the place of that option from 0 on, or "". It goes with whatever
- *           else somebody does in the page
+ *           those; else what an `input` of that type has, with its bounds. No picture shows it, as they do a list of which
+ *           several can be chosen, so whoever has the page is to see it over them: at `x` and `y`, `width` by `height`, all as
+ *           parts of the picture from its left and its top. `value` is what the field has now, and in a list the place of
+ *           that option from 0 on, or "". It goes with whatever else somebody does in the page
  *           `uses`: whether this device may use it. One that may only watch gets no picture, no dialog and no pick. While a
  *           person has the page it hears that and the `reason`, and nothing of where the page is, how it comes, or a
  *           `window` of it. `shape`: of the mouse where that was last in a page that a person has, as CSS names it

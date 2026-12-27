@@ -539,6 +539,44 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await driver.navigate(at("/"));
     return `the list was there ${took} ms after the press`;
   });
+  await check("a list of which they can choose several is in the picture as Chrome draws it, whether it opens or stands open, and they use it there: none of ours comes over it", async () => {
+    await driver.navigate(form.url);
+    await button(page, "넘겨받기").click();
+    await page.getByText("내가 쓰고 있어요").waitFor();
+    await until("a picture of its size", () => sharp(page));
+    const before = form.said.length, all: string[] = [], says = async (what: string): Promise<void> => {
+      all.push(what);
+      await until(what, () => form.said.length >= before + all.length).catch(() => undefined);
+      assert.deepEqual([form.said.slice(before), await page.getByRole("listbox", { name: "고르기" }).count()], [all, 0]);
+    };
+    /** a press on that row of the list whose first one begins there */
+    const row = async (top: number, nth: number): Promise<void> => page.mouse.click(...await on(page, 420, top + (nth + 0.5) * 24)), DAYS = 21, EXTRAS = 151;
+    await row(DAYS, 0);
+    await says("days 월요일");
+    await page.keyboard.down("Control");
+    await row(DAYS, 2);
+    await says("days 월요일 수요일");
+    await row(DAYS, 0);
+    await page.keyboard.up("Control");
+    await says("days 수요일");
+    // this one opens with what is chosen by now, and stays until it is closed
+    await page.mouse.click(...await on(page, 420, 130));
+    await row(EXTRAS, 1);
+    await says("extras 포장 카드 리본");
+    await saveEvidence(page, evidence, "live-several.png");
+    await row(EXTRAS, 0);
+    await says("extras 카드 리본");
+    // by keys as well, from there on; one that cannot be had stays as it is
+    for (const key of ["ArrowDown", "ArrowDown", "Space"]) await page.keyboard.press(key);
+    await says("extras 카드");
+    await row(EXTRAS, 3);
+    await page.keyboard.press("Escape");
+    await row(DAYS, 1);
+    await says("days 화요일");
+    await button(page, "돌려주기").click();
+    await button(page, "넘겨받기").waitFor();
+    await driver.navigate(at("/"));
+  });
   await check("the person opens a site themselves, goes back and on, and it ends with its box", async () => {
     await page.goto(screenOf(other));
     await page.getByText("아직 열린 페이지가 없어요").waitFor();
