@@ -199,7 +199,12 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
   const keep = useCallback((): boolean => {
     const box = scroller.current, now = held.current;
     if (!box) return true;
-    if (loads.current && !(left.current && now && isBusy(now.row))) { loads.current = false; if (isBack()) return false; }
+    if (loads.current && !(left.current && now && isBusy(now.row))) {
+      loads.current = false;
+      // that it could not be read may make nothing higher, and then only the scroll of somebody who goes on tells of it: they read from there. Elsewhere each change is told
+      if (HANGS && now && Math.abs(box.scrollTop - now.at) >= 1) left.current = null;
+      if (isBack()) return false;
+    }
     // as a keyboard comes, by which the box becomes lower. Not as it goes, which a finger does that reads back: that one is not to be let go
     if (now && box.clientHeight < high.current - KEYBOARD && box.clientWidth === now.width) stopRoll(box);
     high.current = box.clientHeight;
@@ -408,17 +413,19 @@ export function useReading(scroller: RefObject<HTMLElement | null>, content: Ref
     if (!held.current) fromEnd.current ??= line;
     // also at the end, where what grows goes up
     hold();
+    // what the line of a turn stands for are rows of their own
+    const turn = (within as HTMLElement).dataset["turn"], loads = (): boolean => within.isConnected && (isBusy(within) || (turn !== undefined && Array.from(content.current?.children ?? []).some((row) => turnOf(row) === turn && isBusy(row))));
     const look = (): void => {
       if (pressed.current !== press) return;
       // it is still fetched
-      if (within.isConnected && within.querySelector("[aria-busy=true]")) { requestAnimationFrame(look); return; }
+      if (loads()) { requestAnimationFrame(look); return; }
       settle();
       pressed.current = null;
       // where nothing had to go down for it, the end is followed again. And older steps of a turn come in above those that it opened
       if (restIn(box) < AT_END) hold(false); else if (held.current && readFrom(held.current.row) !== held.current.row) hold();
     };
     requestAnimationFrame(look);
-  }, [scroller, hold, settle, toEnd]);
+  }, [scroller, content, hold, settle, toEnd]);
   const seeks = useCallback((more: boolean): boolean => {
     if (left.current) left.current.since ??= Date.now();
     isBack(!more);
