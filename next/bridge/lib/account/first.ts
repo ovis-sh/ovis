@@ -11,9 +11,9 @@ import { pair, type PairFailure } from "./pair.ts";
 
 export type { RelayOffer } from "../../../../packages/mux/relay-offer.ts";
 
-export function pairHere(offer: RelayOffer, as: AccountSession | null, signal: AbortSignal, spent: () => void): Promise<PairFailure | null> {
+export function pairHere(offer: RelayOffer, as: AccountSession | null, signal: AbortSignal, spent: () => void, pause: (ms: number) => Promise<void>): Promise<PairFailure | null> {
   const direct = nativeDirectSocket();
-  return pair(offer, as, { service: indexedAccountService, accounts: indexedAccountStore, devices: indexedDeviceStore, label: thisDeviceLabel(), open: openRelayTransport, ...direct && { options: { directSocket: direct, directTailnet: nativeDirectTailnet() } } }, signal, spent);
+  return pair(offer, as, { service: indexedAccountService, accounts: indexedAccountStore, devices: indexedDeviceStore, label: thisDeviceLabel(), pause, open: openRelayTransport, ...direct && { options: { directSocket: direct, directTailnet: nativeDirectTailnet() } } }, signal, spent);
 }
 
 /** The very pairing that a PC was opened with: another page may have made a new one since. */
