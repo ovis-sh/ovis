@@ -18,7 +18,7 @@ export interface Known {
 export const isEarlier = (search: string): boolean => { const want = new URLSearchParams(search); return NAMES.some((name) => want.has(name)); };
 
 /** The workspace in which a link asks for a tab: the id of a pane of herdr begins with that of its own. */
-const homeOf = (want: URLSearchParams): string => want.get("ws") || /^([^:]+):/.exec(want.get("pane") ?? "")?.[1] ?? "";
+const homeOf = (want: URLSearchParams): string => want.get("ws") || (/^([^:]+):/.exec(want.get("pane") ?? "")?.[1] ?? "");
 /** The form of new work that a link asks for, after the address of its PC, with what the link says for it: the form looks at that itself (new-link.ts). A tab of no workspace is one of its own. null for another kind of thing. */
 function newWork(want: URLSearchParams): string | null {
   const kind = want.get("new"), ws = kind === "tab" ? homeOf(want) : "", said = new URLSearchParams(["cwd", "name", "agent", "first"].flatMap((name) => want.getAll(name).map((value) => [name, value]))).toString();
