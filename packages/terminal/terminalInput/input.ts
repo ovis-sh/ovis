@@ -308,8 +308,14 @@ export class TerminalInput {
   }
 
   public paste(text: string): void {
-    this._composition.finishReplacement();
+    this.finishText();
     this.pasteText(text);
+  }
+
+  /** What stands in the field and has not gone out goes now: the field is emptied after this. */
+  private finishText(): void {
+    this._composition.finishReplacement();
+    this._composition.flushCommits();
   }
 
   /** Text the person marked goes into the field, for the browser's menu and, on Linux, for the middle button. It was never typed. */
@@ -370,7 +376,7 @@ export class TerminalInput {
     textarea.addEventListener("blur", () => {
       this._sendTextKey();
       this._keyAwaitsKeyPress = false;
-      this._composition.finishReplacement();
+      this.finishText();
       textarea.value = "";
       if (this.host.modes().sendFocus) this.triggerData(C0.ESC + "[O");
       element.classList.remove("focus");
@@ -399,7 +405,7 @@ export class TerminalInput {
       copyMarked(ev, trimCopiedText(this.host.selectionText()));
     }, { signal });
     const onPaste = (ev: ClipboardEvent) => {
-      this._composition.finishReplacement();
+      this.finishText();
       handlePasteEvent(ev, this.pasteText);
     };
     textarea.addEventListener("paste", onPaste, { signal });
