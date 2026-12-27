@@ -5,7 +5,7 @@ import { ended, fetch, joins, type Joining, SERVED, signedInAs } from "./way.ts"
 
 /** A device that was removed on this PC and asks to come back over Tailscale, which has proven what it is and whose. */
 export interface Returning { readonly id: string; readonly hostname: string; readonly login: string | null; readonly asked_at: string }
-export interface Asks { readonly joining: readonly Joining[]; readonly returning: Returning | null; readonly over: Awaited<ReturnType<NonNullable<typeof ended>>> }
+export interface Asks { readonly joining: readonly Joining[]; /** Who is signed in since that changed while the page was open. */ readonly as?: string | null; readonly returning: Returning | null; readonly over: Awaited<ReturnType<NonNullable<typeof ended>>> }
 
 /** This PC's own window, which alone may let such a device in (apps/host/services/access/tailnet-nodes.ts). */
 const HERE = SERVED && /^(?:(?:.+\.)?localhost\.?|127\..+|\[::1\])$/.test(location.hostname), NODES = "/api/devices/tailnet-nodes";
@@ -56,7 +56,7 @@ const SIGN_IN = "ovis:account-session";
 const changes = (): void => { void signedInAs?.().then((as) => {
   // nor is a sign-in that is over of any matter to whoever has signed in since
   const over = as !== null && now.over !== null;
-  if (over || now.joining.some((one) => one.as !== as)) { tell({ joining: [], ...over && { over: null } }); running[0]?.again(); }
+  if (over || now.joining.some((one) => one.as !== as)) { tell({ joining: [], as, ...over && { over: null } }); running[0]?.again(); } else tell({ as });
 }, warn); };
 
 let running: readonly ReturnType<typeof follow>[] = [];

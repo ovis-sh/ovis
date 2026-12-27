@@ -18,7 +18,7 @@ const FIELD = 'input, textarea, select, iframe, embed, object, [contenteditable]
 
 /** One that asks, as the card shows it. `name` is that under which it is put away. */
 interface Ask {
-  readonly name: string; readonly title: string; readonly lines: readonly string[]; readonly warns?: string; readonly until?: number; readonly yes: string; readonly isPc: boolean;
+  readonly name: string; readonly title: string; readonly lines: readonly string[]; readonly warns?: string; readonly until?: number; readonly yes: string; readonly isPc: boolean; /** Whose sign-in it was shown to. */ readonly as?: string;
   readonly answer: (yes: boolean) => Promise<Answered | "locked">;
   readonly putAway: () => void;
 }
@@ -35,7 +35,7 @@ const asksOf = ({ joining, returning }: Asks): Ask[] => [
   }] : [],
   ...joining.map((pc): Ask => {
     const from = [pc.os, placeOf(pc.country, pc.city)].filter((part) => part !== null).join(" · ");
-    return { name: pc.id, title: w.addPc, isPc: true, yes: w.add, until: pc.until, warns: w.only, lines: [w.calls(pc.name), ...from ? [w.from(from)] : [], w.asked(clock(pc.at))], answer: (yes) => yes ? pc.add() : pc.refuse(), putAway: () => remember(pc.id, "1") };
+    return { name: pc.id, as: pc.as, title: w.addPc, isPc: true, yes: w.add, until: pc.until, warns: w.only, lines: [w.calls(pc.name), ...from ? [w.from(from)] : [], w.asked(clock(pc.at))], answer: (yes) => yes ? pc.add() : pc.refuse(), putAway: () => remember(pc.id, "1") };
   }),
 ];
 
@@ -44,8 +44,9 @@ const mayAnswer = (pcs: readonly PcView[]): boolean => { const own = ownOf(pcs);
 
 /** Who asks to be let in, over whatever is open, one at a time. One that is being answered stays until that is over, whoever else comes. */
 export function AsksCard({ pcs }: { pcs: readonly PcView[] }) {
-  const all = asksOf(useAsks()), [gone, setGone] = useState<readonly string[]>([]), [held, setHeld] = useState<Ask | null>(null), waiting = mayAnswer(pcs) ? all.filter(({ name }) => !gone.includes(name)) : [];
-  const ask = held ?? waiting[0], others = waiting.filter(({ name }) => name !== ask?.name).length;
+  const asks = useAsks(), all = asksOf(asks), [gone, setGone] = useState<readonly string[]>([]), [held, setHeld] = useState<Ask | null>(null), waiting = mayAnswer(pcs) ? all.filter(({ name }) => !gone.includes(name)) : [];
+  // of what somebody else was asked nothing stays, though its answer is still on its way
+  const ask = held && (held.as === undefined || asks.as === undefined || held.as === asks.as) ? held : waiting[0], others = waiting.filter(({ name }) => name !== ask?.name).length;
   return ask ? createPortal(<One key={ask.name} ask={ask} others={others} on={isOn(ownOf(pcs))} holds={(yes) => setHeld(yes ? ask : null)} done={() => setGone((names) => [...names, ask.name])} />, document.body) : null;
 }
 

@@ -187,6 +187,20 @@ export const ASK_WAYS: Ways = {
     ok(await search.evaluate((field) => field === document.activeElement));
   } },
 
+  "a card whose answer is on its way goes too as another signs in": { ...DESKTOP, async walk({ page, open }) {
+    await account(page, "attic");
+    await open("/next");
+    await see(card(page));
+    await page.evaluate("window.holds = new Promise((done) => { window.go = done; }); 0");
+    await read(page);
+    await button(page, "Add").click();
+    await see(button(page, "One moment…"));
+    await page.evaluate("window.as = 'b 2'; window.waiting = []; dispatchEvent(new Event('ovis:account-session'))");
+    await gone(card(page));
+    await page.evaluate("window.go()");
+    deepEqual(await did(page), ["add attic"]);
+  } },
+
   "a sign-in that ended is told of until somebody signs in, and not to them": { ...DESKTOP, async walk({ page, open }) {
     await account(page);
     await page.addInitScript("{ const before = globalThis.ovisWay; globalThis.ovisWay = (near) => ({ ...before(near), signedInAs: async () => window.as ?? null, ended: async () => window.over }); window.as = undefined; window.over = { id: 'a1', removed: false }; }");
@@ -195,6 +209,31 @@ export const ASK_WAYS: Ways = {
     await see(told);
     await page.evaluate("window.over = new Promise(() => {}); window.as = 'b 2'; dispatchEvent(new Event('ovis:account-session'))");
     await gone(told);
+  } },
+
+  "somebody who signs in in another window is not told there of the sign-in that ended": { ...DESKTOP, async walk({ page, open }) {
+    const keep = (on: Page, name: string, value: object): Promise<void> => on.evaluate(([name, value]) => new Promise<void>((done, fail) => {
+      const opens = indexedDB.open("ovis-account");
+      opens.onerror = () => fail(opens.error);
+      opens.onsuccess = () => {
+        const all = opens.result.transaction("account", "readwrite");
+        all.objectStore("account").put(value, name);
+        all.oncomplete = () => { opens.result.close(); done(); };
+      };
+    }), [name, value] as const);
+    await open("/next");
+    await page.waitForFunction(async () => (await indexedDB.databases()).some(({ name }) => name === "ovis-account"));
+    await keep(page, "ended_signin", { account: "a", sign_in_id: "1" });
+    await page.reload();
+    const told = page.getByText("Your sign-in ended.", { exact: false });
+    await see(told);
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    // a service that nobody answers for
+    await keep(other, "session", { service: "http://127.0.0.1:1", account: "b", provider: "github", access_token: "t", refresh_token: "r", expires_at: Date.now() + 3_600_000, sign_in_id: "2" });
+    await other.evaluate(() => { const says = new BroadcastChannel("ovis:account-store"); says.postMessage("ovis:account-session"); says.close(); });
+    await gone(told);
+    await other.close();
   } },
 
   "a page that was opened out of sight asks once somebody looks at it": { ...DESKTOP, async walk({ page, open }) {
