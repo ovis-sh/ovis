@@ -109,7 +109,8 @@ export function goOn(): boolean {
 export function openNew(): void {
   keep(device, SCREENS, null);
   setVisit(null);
-  goTo(there(), false);
+  // Back to this entry would send the browser straight to the new screens again.
+  goTo(there(), served());
 }
 
 /** The new screen that somebody came from for something, and goes back to when that is done. In the shell its page may be that of another PC. */

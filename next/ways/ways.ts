@@ -7900,6 +7900,29 @@ export const WAYS: Ways = {
     deepEqual([...(await box(page).inputValue()).split("\n"), ...pc.typed.map((typed) => typed.replace("export gets ", ""))].sort(), ["one", "three", "two"]);
   } },
 
+  "a rollback to the earlier client leaves no request to stay there on the next update": { async walk({ page, pc, open }) {
+    await open("/next/pane/export");
+    await written(page);
+    pc.old = true;
+    pc.cut();
+    await see(page.getByText("The earlier screens"));
+    const link = new URL(page.url());
+    equal(link.searchParams.get("pane"), "export");
+    equal(link.searchParams.has("today"), false);
+    equal(await page.evaluate(() => localStorage.getItem("ovis:screens")), null);
+  } },
+
+  "a closed workspace in an old link is named even if the link includes a pane": { async walk({ page, open }) {
+    await open("/next/pane/export");
+    await written(page);
+    await open("/next/?ws=w2-gone");
+    await see(page.getByText("This workspace is not open any more."));
+    equal(new URL(page.url()).pathname, "/next/");
+    await open("/next/pane/w2%3Ap1?ws=w2-gone");
+    await see(page.getByText("This workspace is not open any more."));
+    equal(new URL(page.url()).pathname, "/next/pane/export");
+  } },
+
   "a workspace bookmark with settings takes precedence over the last pane while the runtime starts": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     await open("/next/pane/export");
     await written(page);

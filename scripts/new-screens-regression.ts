@@ -244,13 +244,34 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await page.waitForLoadState("networkidle");
     await today(page, pane);
   });
-  // the PC went back to an Ovis without these screens, which answers with its page: today's at the same pane
-  await phone(session, true, async (page) => {
-    await page.route("**/v1/events*", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+  // A proxy can hide /v1 while the PC still hands out both pages. Only then does the fallback need a visit marker.
+  for (const rollback of [false, true]) await phone(session, true, async (page) => {
+    await page.route("**/v1/events*", (route) => {
+      if (rollback) process.env["OVIS_NEW_FIRST"] = "0";
+      return route.fulfill({ contentType: "text/html", body: "<!doctype html>" });
+    });
     await page.addInitScript(() => { window.WebSocket = class extends WebSocket { constructor(url: string | URL, of?: string | string[]) { if (String(url).includes("/v1/events")) throw new Error("no such socket"); super(url, of); } }; });
-    await page.goto(`${origin}/next/pane/${name}/terminal`);
+    try {
+      await page.goto(`${origin}/next/pane/${name}/terminal`);
+      await today(page, pane);
+      assert.equal(new URL(page.url()).searchParams.get("view"), "terminal");
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("ovis:next-stay")), rollback ? null : "1");
+    } finally { delete process.env["OVIS_NEW_FIRST"]; }
+    if (rollback) {
+      await page.unroute("**/v1/events*");
+      await page.reload();
+      await at(page, `/next/pane/${name}/terminal`);
+    }
+  });
+  // Switching back to the new screens replaces the entry that would immediately forward to them again.
+  await session.openPage({ contextOptions: AT_REST, url: undefined, viewport: { width: 1280, height: 860 }, timeoutMs: 15_000, checkErrors: true }, async ({ page }) => {
+    await page.goto(`${origin}/build.json`);
+    await page.goto(`${origin}${old}&today=1`);
     await today(page, pane);
-    assert.equal(new URL(page.url()).searchParams.get("view"), "terminal");
+    await page.getByRole("button", { name: "Open the new screens" }).click();
+    await isNew(page);
+    await page.goBack();
+    await at(page, "/build.json");
   });
   // whoever never saw the earlier screens hears nothing of them
   await phone(session, false, async (page) => {
