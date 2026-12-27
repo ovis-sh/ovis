@@ -10,7 +10,7 @@ import { type Choice, More } from "../more.tsx";
 import { joins } from "../moves.ts";
 import { Clear, Mark, SEARCH, SettingsLink, TOOL, useNarrow, useSigns } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { canBegin, halts, isAway, isOn, linkTo, ownOf, paneOf, panesOf as panesNow, pcAt, pcOf, pinsIn, shownOf, tabOf, todays, workspacesOf } from "../pcs.ts";
+import { canBegin, halts, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, panesOf as panesNow, pcAt, pcOf, pinsIn, shownOf, tabOf, todays, workspacesOf } from "../pcs.ts";
 import { placings } from "../placing.ts";
 import { askForPhone } from "../phone-asked.ts";
 import { PullMark } from "../pull.tsx";
@@ -20,7 +20,7 @@ import { Restarted } from "../restarted.tsx";
 import { saved, touch } from "../settings.ts";
 import sheep from "../sheep.svg?no-inline";
 import { use, used } from "../used.ts";
-import { choosePc, devicesAt, DOOR, FIRST_HERE, HOME, isOwn, leaveFor, PAGE, SERVED, today } from "../way.ts";
+import { choosePc, devicesAt, DOOR, HOME, isOwn, PAGE, today } from "../way.ts";
 import { useAway } from "../why.tsx";
 import { t } from "../words.ts";
 import { type Branch, branchNote, nameOf, onOf, pinnedFirst, treeOf, viewed } from "../workspaces.ts";
@@ -31,12 +31,6 @@ import { useHold } from "./hold.ts";
 import { Asks, Behind, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, TREE, troubleIn } from "./rows.tsx";
 import { Naming } from "./tabs.tsx";
 import { agentKey, type Held, onTree, orderIn, treeNow, type Twig, Twigs, twigsOf, Waits, workspaceKey } from "./tree.tsx";
-
-/** Whoever knows the earlier screens is told once that these are new. */
-// who has seen no pane in the earlier screens does not know them; a browser that keeps nothing cannot say, and would be told at every load
-const KNOWS_EARLIER = recall("ovis:last-viewed-pane") !== null;
-if (FIRST_HERE && !KNOWS_EARLIER) remember("ovis:next-told", "1");
-const NEW_HERE = FIRST_HERE && KNOWS_EARLIER && recall("ovis:next-told") === null;
 
 /** What a right click and a resting finger have for a row, what is left of the accounts, and the line at the foot; main.tsx fetches them after the list, also while that is folded: after an update they are gone, and that line says so. */
 export const useListMenu = later(() => import("./list-menu.tsx")), useUsage = later(() => import("../usage.tsx")), useNotice = later(() => import("../notice.tsx"));
@@ -84,6 +78,16 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
   const collies = pcs.filter((pc) => paneOf(pc, COLLIE)), collie = useCollie(collies.length > 0);
   /** Which half somebody turned to since the pane beside the list was opened: that has it turned to its own. What is looked for is in Work. */
   const [half, turnTo] = useState<{ at: string | undefined; collie: boolean } | null>(null), isCollies = collies.length > 0 && collie !== null && !word && (half && half.at === chosen ? half.collie : chosen?.endsWith(`|${COLLIE}`) === true);
+  /** Beside the list stands what the half has that somebody turns to, as they left it. A phone has the list alone. */
+  const turn = (collie: boolean): void => {
+    // what is looked for is in Work
+    if (collie) setWanted(null);
+    if (narrow) return turnTo({ at: chosen, collie });
+    const last = viewed().find((key) => collies.some((pc) => key === `${pc.address}|${COLLIE}`)), to = collie ? linkTo(pcAt(collies, last) ?? collies[0]!, COLLIE) : lastLooked(all, false);
+    // the half is that of what stands there then, also for whoever goes back
+    turnTo(to ? null : { at: chosen, collie });
+    if (to) go(to);
+  };
   // what is found is read from the top
   useLayoutEffect(() => { if (word) for (const half of list.current?.querySelectorAll(".scrolls") ?? []) half.scrollTop = 0; }, [word, list]);
   const branchesOf = (pc: PcView): Branch[] => treeOf(workspacesOf(pc).filter((workspace) => panesOf(pc, workspace).length > 0));
@@ -203,7 +207,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
         {plus}
         {hides}
       </div>
-      {collie && collies.length > 0 && <collie.Halves isCollies={isCollies} turn={(collie) => turnTo({ at: chosen, collie })} />}
+      {collie && collies.length > 0 && <collie.Halves isCollies={isCollies} turn={turn} />}
       {collie && isCollies && <collie.Collies {...{ pcs: all, collies, sent, statusOf, chosen }} />}
       <div ref={part} {...tree && over} hidden={isCollies} className="flex min-h-0 flex-1 basis-0 flex-col" style={height && agents && tree !== "alone" ? { flex: `0 1 ${height}px` } : undefined}>
         <div className={`scrolls min-h-0 flex-1 pb-2 pl-2 ${tree && held ? "[overflow-anchor:none]" : ""}`}>
@@ -247,12 +251,11 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
       {!isCollies && everyone.length > 0 && tree !== "alone" && <Edge way="down" label={t.agentsHeight} size={height} least={90} most={(room) => room - 90} resize={resize} onMove={() => { if (!isOpen(room)) fold(room, true); }} past={() => { if (isOpen(room)) fold(room, false); }}
         className="relative z-10 h-px flex-none cursor-row-resize bg-line outline-none before:absolute before:inset-x-0 before:-top-1 before:h-2 hover:bg-line-strong focus-visible:bg-accent active:bg-accent touch:before:inset-x-[calc(50%-3rem)] touch:before:-top-6 touch:before:h-8 touch:after:absolute touch:after:top-1/2 touch:after:left-1/2 touch:after:h-1 touch:after:w-8 touch:after:-translate-1/2 touch:after:rounded-full touch:after:bg-line-strong" />}
       {!isCollies && everyone.length > 0 && tree !== "alone" && <Agents places={everyone} searching={word !== ""} open={agents} turn={() => fold(room, !isOpen(room))} {...{ ...given, pinned, isOpen, fold }} />}
-      {notice && !away && <notice.Notice pc={own} pcs={all} newHere={NEW_HERE} />}
+      {notice && !away && <notice.Notice pc={own} pcs={all} />}
       <footer className="flex-none border-t border-line pb-safe">
         <div className="relative flex h-9.5 items-center pr-2 pl-1.75 touch:h-14 touch:pl-1">
           <SettingsLink size={16} on={all.some(({ connection }) => connection === "live")} />
           {/* A first start has no pane menu, and the notice for an upgrade is shown only once. */}
-          {SERVED && FIRST_HERE && (covered || !chosen || isCollies) && <a className={`${TOOL} text-dim`} aria-label={t.toEarlier} title={t.toEarlier} href={today()} onClick={(event) => { event.preventDefault(); leaveFor(event.currentTarget.href); }}><Undo2 size={16} /></a>}
           <PcButton {...{ all, pcs, on, own }} backAt={(pc) => lastOf(workspacesOf(pc).flatMap((workspace) => allOf(pc, workspace)))} />
           <div className="relative flex h-full min-w-0 flex-1 items-center justify-end">{why && <why.Connection pc={own} />}{usage && <usage.Usage pcs={all.filter(({ twin }) => !twin)} />}</div>
         </div>

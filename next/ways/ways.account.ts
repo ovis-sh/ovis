@@ -25,7 +25,7 @@ const account = async (page: Page, signedIn: boolean, ways = ["github", "google"
 export const OVIS_ACCOUNT_WAYS: Ways = {
   "somebody signs in to their account in the settings, sees its PCs and devices, and signs out": { ...DESKTOP, async walk({ page, open }) {
     await account(page, false);
-    await open("/next/settings/account");
+    await open("/settings/account");
     await see(settings(page).getByText("Sign in to use your PCs from your phone and from other PCs."));
     equal(await settings(page).getByText("Devices of the account").count(), 0);
     await button(page, "Sign in with GitHub").click();
@@ -45,7 +45,7 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
   "a sign-in with a code shows it, can be called off, and says why it did not come to an end": { async walk({ page, open }) {
     await account(page, false, ["ovis"]);
     await page.addInitScript("window.step = { page: 'https://account.ovis.sh/link', code: 'ABCD-1234' }");
-    await open("/next/settings/account");
+    await open("/settings/account");
     await button(page, "Sign in").tap();
     await see(settings(page).getByText("ABCD-1234", { exact: true }));
     equal(await settings(page).getByRole("link", { name: "Open the sign-in page" }).getAttribute("href"), "https://account.ovis.sh/link");
@@ -67,7 +67,7 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
 
   "a device and a PC leave the account only once somebody said so, and this device is not among them": { ...DESKTOP, async walk({ page, open }) {
     await account(page, true);
-    await open("/next/settings/account");
+    await open("/settings/account");
     await see(button(page, "Remove Pixel"));
     // nor one that this sign-in may not remove
     for (const name of ["Remove Laptop", "Remove Device 3"]) equal(await button(page, name).count(), 0);
@@ -89,7 +89,7 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
 
   "a removal that wants a newer sign-in says so, leaves all as it was and offers one": { ...DESKTOP, async walk({ page, open }) {
     await account(page, true);
-    await open("/next/settings/account");
+    await open("/settings/account");
     await see(button(page, "Remove attic"));
     await page.evaluate("window.says = 'old_sign_in'");
     await button(page, "Remove attic").click();
@@ -113,7 +113,7 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
 
   "a sign-in that ended on another page is gone from this one": { ...DESKTOP, async walk({ page, open }) {
     await account(page, true);
-    await open("/next/settings/account");
+    await open("/settings/account");
     await see(button(page, "Remove attic"));
     await page.evaluate("window.now = null; window.tell()");
     await see(button(page, "Sign in with GitHub"));
@@ -122,7 +122,7 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
 
   "a PC in no account is added by one press, or waits for another device, and one in another account is not": { ...DESKTOP, async walk({ page, pc, open }) {
     await account(page, true);
-    await open("/next/settings/account");
+    await open("/settings/account");
     await see(settings(page).getByText("This PC is not in your account yet."));
     await page.evaluate("window.adds = 'relay_off'");
     await button(page, "Add this PC").click();
@@ -152,7 +152,7 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
   "a device that may only watch sees no account, and a page that cannot sign in says where one can": { ...DESKTOP, async walk({ page, pc, open }) {
     await account(page, true);
     pc.watch = true;
-    await open("/next/settings/account");
+    await open("/settings/account");
     await see(settings(page).getByText("Account sign-in and changes require a device that can drive this PC."));
     equal(await settings(page).getByText("Signed in with GitHub").count(), 0);
     pc.watch = false;
@@ -163,7 +163,7 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
 
   "nothing of the account is offered before the PC has said whether this device may do more than watch": { ...DESKTOP, async walk({ page, pc, open }) {
     await account(page, true);
-    await open("/next/settings/account");
+    await open("/settings/account");
     await see(button(page, "Remove attic"));
     // it could do more the last time
     Object.assign(pc, { watch: true, silent: true });
@@ -178,7 +178,7 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
     await account(page, true);
     await page.addInitScript(`{ const before = globalThis.ovisWay, no = async () => "old_sign_in"; globalThis.ovisWay = (near) => ({ ...before(near), signedInAs: async () => "a 1",
       joins: async () => [{ id: "ovis:unconfirmed-pc:attic", as: "a 1", name: "attic", os: "Linux", country: null, city: null, at: Date.now() - 60000, until: Date.now() + 540000, add: no, refuse: no }] }); }`);
-    await open("/next");
+    await open("/");
     const card = page.getByRole("group", { name: "Waiting for your answer" });
     await see(card);
     await read(page);
