@@ -197,8 +197,26 @@ export const ASK_WAYS: Ways = {
     await see(button(page, "One moment…"));
     await page.evaluate("window.as = 'b 2'; window.waiting = []; dispatchEvent(new Event('ovis:account-session'))");
     await gone(card(page));
+    // the same request, shown to whoever has signed in anew, waits for the answer that is on its way
+    await page.evaluate("window.as = 'a 3'; window.waiting = ['attic']; dispatchEvent(new Event('ovis:account-session')); dispatchEvent(new Event('focus'))");
+    await see(card(page).getByText("It calls itself “attic”."));
+    ok(await button(page, "One moment…").isDisabled());
     await page.evaluate("window.go()");
+    await gone(card(page));
     deepEqual(await did(page), ["add attic"]);
+  } },
+
+  "a window that did not hear of another sign-in finds it once somebody comes back to it": { ...DESKTOP, async walk({ page, open }) {
+    await account(page, "attic");
+    await open("/next");
+    await see(card(page));
+    await page.evaluate("window.holds = new Promise(() => {}); 0");
+    await read(page);
+    await button(page, "Add").click();
+    await see(button(page, "One moment…"));
+    await page.evaluate("window.as = 'b 2'; window.waiting = []");
+    // whoever comes back is told anew, though not twice within five seconds
+    await until(async () => { await page.evaluate("dispatchEvent(new Event('focus'))"); return await card(page).count() === 0; });
   } },
 
   "a sign-in that ended is told of until somebody signs in, and not to them": { ...DESKTOP, async walk({ page, open }) {

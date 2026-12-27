@@ -5,7 +5,7 @@ import { ended, fetch, joins, type Joining, SERVED, signedInAs } from "./way.ts"
 
 /** A device that was removed on this PC and asks to come back over Tailscale, which has proven what it is and whose. */
 export interface Returning { readonly id: string; readonly hostname: string; readonly login: string | null; readonly asked_at: string }
-export interface Asks { readonly joining: readonly Joining[]; /** Who is signed in since that changed while the page was open. */ readonly as?: string | null; readonly returning: Returning | null; readonly over: Awaited<ReturnType<NonNullable<typeof ended>>> }
+export interface Asks { readonly joining: readonly Joining[]; /** Who is signed in, once that was read. */ readonly as?: string | null; readonly returning: Returning | null; readonly over: Awaited<ReturnType<NonNullable<typeof ended>>> }
 
 /** This PC's own window, which alone may let such a device in (apps/host/services/access/tailnet-nodes.ts). */
 const HERE = SERVED && /^(?:(?:.+\.)?localhost\.?|127\..+|\[::1\])$/.test(location.hostname), NODES = "/api/devices/tailnet-nodes";
@@ -22,7 +22,9 @@ const FIRST_MS = 2_000, ACCOUNT_MS = 120_000, AGAIN_MS = 5_000;
 /** A device gives up after two minutes. */
 const DEVICE_MS = 15_000;
 
-let now: Asks = { joining: [], returning: null, over: null };
+const NOTHING: Asks = { joining: [], returning: null, over: null };
+/** Nothing of it is kept while nobody hears who signs in. */
+let now = NOTHING;
 const readers = new Set<() => void>();
 const tell = (news: Partial<Asks>): void => { now = { ...now, ...news }; for (const reader of readers) reader(); };
 const warn = (error: unknown): void => { console.warn("Ovis: who asks to be let in was not looked for", error instanceof Error ? error.name : ""); };
@@ -53,11 +55,15 @@ function follow(find: () => Promise<void>, first: number, every: number): { agai
 
 /** Somebody signed in or out, in this window or another (packages/account/store.ts): what waits for another account is not shown to them, also while theirs is still asked for. */
 const SIGN_IN = "ovis:account-session";
-const changes = (): void => { void signedInAs?.().then((as) => {
-  // nor is a sign-in that is over of any matter to whoever has signed in since
-  const over = as !== null && now.over !== null;
-  if (over || now.joining.some((one) => one.as !== as)) { tell({ joining: [], as, ...over && { over: null } }); running[0]?.again(); } else tell({ as });
-}, warn); };
+/** Drops what was another's, and tells whether somebody else is signed in now. A window that did not hear of the change finds it here at its next look. */
+async function mine(): Promise<boolean> {
+  const as = await signedInAs?.();
+  if (as === undefined || now.as === as) return false;
+  const joining = now.joining.filter((one) => one.as === as), over = as === null ? now.over : null, isOther = now.as !== undefined || joining.length < now.joining.length || over !== now.over;
+  tell({ as, joining, over });
+  return isOther;
+}
+const changes = (): void => { mine().then((isOther) => { if (isOther) running[0]?.again(); }, warn); };
 
 let running: readonly ReturnType<typeof follow>[] = [];
 function subscribe(reader: () => void): () => void {
@@ -65,6 +71,7 @@ function subscribe(reader: () => void): () => void {
   if (readers.size === 1) addEventListener(SIGN_IN, changes);
   if (readers.size === 1) running = [
     ...joins || ended ? [follow(async () => {
+      await mine();
       try { if (joins) tell({ joining: await joins() }); } finally {
         // a sign-in may turn out to be over only as they are asked for
         if (ended) { const over = await ended(); tell(over ? { over, joining: [] } : { over }); }
@@ -74,7 +81,7 @@ function subscribe(reader: () => void): () => void {
       tell({ returning: (await nodes()).pending });
     }, 0, DEVICE_MS)] : [],
   ];
-  return () => { readers.delete(reader); if (readers.size === 0) { removeEventListener(SIGN_IN, changes); for (const each of running) each.end(); running = []; } };
+  return () => { readers.delete(reader); if (readers.size === 0) { removeEventListener(SIGN_IN, changes); for (const each of running) each.end(); running = []; now = NOTHING; } };
 }
 export const useAsks = (): Asks => useSyncExternalStore(subscribe, () => now);
 /** As after an answer: what waits now, and not only when its time has come. */

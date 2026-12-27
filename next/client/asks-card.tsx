@@ -47,11 +47,11 @@ export function AsksCard({ pcs }: { pcs: readonly PcView[] }) {
   const asks = useAsks(), all = asksOf(asks), [gone, setGone] = useState<readonly string[]>([]), [held, setHeld] = useState<Ask | null>(null), waiting = mayAnswer(pcs) ? all.filter(({ name }) => !gone.includes(name)) : [];
   // of what somebody else was asked nothing stays, though its answer is still on its way
   const ask = held && (held.as === undefined || asks.as === undefined || held.as === asks.as) ? held : waiting[0], others = waiting.filter(({ name }) => name !== ask?.name).length;
-  return ask ? createPortal(<One key={ask.name} ask={ask} others={others} on={isOn(ownOf(pcs))} holds={(yes) => setHeld(yes ? ask : null)} done={() => setGone((names) => [...names, ask.name])} />, document.body) : null;
+  return ask ? createPortal(<One key={ask.name} ask={ask} others={others} waits={held !== null && ask !== held} on={isOn(ownOf(pcs))} holds={(yes) => setHeld(yes ? ask : null)} done={() => setGone((names) => [...names, ask.name])} />, document.body) : null;
 }
 
-function One({ ask, others, on, holds, done }: { ask: Ask; others: number; on: boolean; holds: (yes: boolean) => void; done: () => void }) {
-  const [busy, setBusy] = useState(false), [why, setWhy] = useState<keyof typeof w.why | null>(null), [ended, setEnded] = useState(false);
+function One({ ask, others, waits, on, holds, done }: { ask: Ask; others: number; /** An answer that somebody gave before is still on its way: one at a time. */ waits: boolean; on: boolean; holds: (yes: boolean) => void; done: () => void }) {
+  const [answers, setAnswers] = useState(false), busy = answers || waits, [why, setWhy] = useState<keyof typeof w.why | null>(null), [ended, setEnded] = useState(false);
   useNow(5_000);
   const over = ended || (ask.until !== undefined && Date.now() > ask.until), minutes = ask.until === undefined ? 0 : Math.min(10, Math.max(1, Math.ceil((ask.until - Date.now()) / 60_000)));
   // all that somebody has to have read before they say yes, and where the buttons stand
@@ -71,14 +71,14 @@ function One({ ask, others, on, holds, done }: { ask: Ask; others: number; on: b
   useEffect(() => { if (over) setWhy(null); }, [over]);
 
   const answer = async (yes: boolean): Promise<void> => {
-    if (under.current) return;
+    if (under.current || waits) return;
     under.current = true;
-    setBusy(true);
+    setAnswers(true);
     holds(true);
     setWhy(null);
     const what = await ask.answer(yes).catch(() => "failed" as const);
     under.current = false;
-    setBusy(false);
+    setAnswers(false);
     holds(false);
     if (what === "expired") return setEnded(true);
     if (what !== "done" && what !== "changed") return setWhy(what);
