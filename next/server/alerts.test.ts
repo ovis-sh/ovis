@@ -480,6 +480,20 @@ it("tells the good end of what stopped on an error that nobody wanted to hear of
   }
 });
 
+it("tells the end of what somebody asked for beside a watch also where nobody saw it begin, seconds after the one before", async () => {
+  const ovis = await start(pane("working")), phone = await subscribe(ovis, "phone", { wishes: { questions: true, finished: "always", failed: true } }), at = Date.now();
+  put(pane("done", { since: at, backgroundCount: 1 }));
+  await pass(2);
+  put(pane("done", { since: at + 2_000, backgroundCount: 1 }));
+  await pass(2);
+  expect(phone).toHaveLength(2);
+  // one job less, and an end of the watch's own, are no such
+  put(pane("done", { since: at + 2_000, backgroundCount: 2 }));
+  put(pane("done", { since: at + 4_000, continued: true, backgroundCount: 1 }));
+  await pass(12);
+  expect(phone).toHaveLength(2);
+});
+
 it("sends one finish once to each device though the push service takes its time while a watch wakes and ends, and again only where it was refused", async () => {
   const ovis = await start(pane("working")), wishes = { questions: true, finished: "always" as const, failed: true };
   for (const name of ["one", "two"]) await subscribe(ovis, name, { wishes });
