@@ -374,6 +374,20 @@ it("sends a message of so many lines that nothing but them is on the screen, and
   expect(typed.at(-1)).toEqual({ key: "enter" });
 }, 10_000);
 
+it("gives a new agent its first message once, when its line has stood for a moment, and to whoever sends the same one what became of it", async () => {
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), line = (words: string): string => draft.replace("leftover 글", words), begun = Date.now(), given = { request: crypto.randomUUID(), text: "Go on", files: [] };
+  // what it draws first is gone again, as while it asks who is there
+  const { talk, typed } = pane("claude", (after) => after === 1 ? line("Go on") : Date.now() - begun < 150 || Date.now() - begun > 700 ? line("") : "Loading", (after) => ({ status: after > 1 ? "working" : "idle", mark: `${after}` }));
+  const over = new AbortController(), first = talk.first("p", given, over.signal), again = talk.message("p", { ...given, conversation: null });
+  await Bun.sleep(600);
+  expect(typed).toEqual([]);
+  expect([(await first).result, (await again).result, typed]).toEqual(["delivered", "delivered", [{ text: "Go on" }, { key: "enter" }]]);
+  // whose device may type no more
+  over.abort();
+  const late = pane("claude", () => line(""));
+  expect([(await late.talk.first("p", { ...given, request: crypto.randomUUID() }, over.signal)).result, late.typed]).toEqual(["refused", []]);
+}, 10_000);
+
 it("takes a command to one that is to be signed in, which the runtime calls blocked before the dialog of that comes up and while it is there", async () => {
   const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), dialog = await recorded("claude/recordings/2.1.356-trust.txt"), line = (words: string): string => draft.replace("leftover 글", words);
   const { message, typed } = pane("claude", (after) => after === 0 ? line("") : after === 1 ? line("/login") : dialog, () => ({ status: "blocked", otherwise: "done" }));
