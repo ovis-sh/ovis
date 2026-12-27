@@ -159,12 +159,10 @@ describe("what the browser loads", () => {
     const path = posix.normalize(posix.join(posix.dirname(file), specifier));
     return roleOf(path) ?? path;
   };
-  /** The one folder of the client that hands itself to the new one (next/client/way.ts), and goes with it. */
-  const HANDS_IN = `${web}/next/`, isNew = (to: string): boolean => /^next\/(?:client|protocol)\//.test(to);
   const crossings = [...MAY_IMPORT.keys()].flatMap((own) =>
     under([own], "**/*.{ts,tsx,mjs,js}").filter((file) => !/\.test\./.test(file)).flatMap((file) =>
       specifiers(file).filter(({ specifier }) => specifier.startsWith(".")).map(({ specifier, at }) => ({ own, to: leadsTo(file, specifier), at })))
-      .filter(({ to, at }) => to !== own && !(at.startsWith(HANDS_IN) && isNew(to))));
+      .filter(({ to }) => to !== own));
   const refused = (own: string, to: string): boolean => !MAY_IMPORT.get(own)?.includes(to);
   /** The imports MAY_IMPORT allows that none of `made` makes. */
   const unmade = (made: readonly { own: string; to: string }[]): string[] => {
@@ -1582,15 +1580,17 @@ describe("the browser typecheck", () => {
   it(`checks all of ${named(web)} without Bun's or Node's types, leaving out only test code`, () => {
     expect([sorted(config.include), config.files], `tsconfig.web.json checks ${named(web)} whole and names no files.`).toEqual([sorted(sources), undefined]);
     const tests = (folders: readonly string[]): string[] => folders.flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.test.tsx`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`]);
-    // the part that hands itself to the new client (next/) is checked whole too, by a project beside this one that knows both
-    const handsIn = `${web}/next`, beside = JSON.parse(read(`${posix.dirname(web)}/tsconfig.next.json`)) as { include?: unknown; exclude?: unknown; compilerOptions?: { types?: string[] } };
-    expect(sorted(config.exclude), "tsconfig.web.json leaves out only test code (tests, fixtures, fakes, test helpers) and what tsconfig.next.json checks: fix a browser file's type errors instead of excluding it.")
-      .toEqual(sorted([...tests(sources), posix.relative(posix.dirname(project), handsIn)]));
-    expect([beside.include, beside.exclude, beside.compilerOptions?.types]).toEqual([["src/next"], ["src/next/**/*.test.ts"], config.compilerOptions?.types]);
+    expect(sorted(config.exclude), "tsconfig.web.json leaves out only test code (tests, fixtures, fakes, test helpers): fix a browser file's type errors instead of excluding it.").toEqual(sorted(tests(sources)));
     expect(config.compilerOptions?.types?.filter((name) => /^(?:bun|bun-types|node)$/.test(name)), "Browser code runs without Bun and Node: keep their types out of tsconfig.web.json.").toEqual([]);
     builds(project, config.compilerOptions);
     expect(sorted(referencesOf(project, config)), `${project} reaches the packages only through their browser projects (each package's own tsconfig.web.json), built without Bun and Node: a browser import of a package file that needs them is refused (TS6307).`)
       .toEqual(sorted([VENDOR, ...PACKAGE_PROJECTS.web]));
+  });
+
+  it("checks the bridge, which gives the new client its PCs out of that code, as strictly by a project of its own", () => {
+    const own = "next/bridge/tsconfig.json", bridge = JSON.parse(read(own)) as { include?: unknown; exclude?: unknown; compilerOptions?: Record<string, unknown> };
+    expect([bridge.include, bridge.exclude, bridge.compilerOptions?.["types"]]).toEqual([["."], ["**/*.test.ts", "vite.config.ts"], config.compilerOptions?.types]);
+    builds(own, bridge.compilerOptions);
   });
 });
 
