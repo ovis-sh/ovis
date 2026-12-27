@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import { type Counts, delivered } from "./counts.ts";
 import { Questions } from "./questions.ts";
 import { Receipts } from "./receipts.ts";
 import type { Input, Runtime, State } from "./runtime.ts";
-import { madeOf, Talk } from "./talk.ts";
+import { type Held, madeOf, sameLine, Talk } from "./talk.ts";
 import { Turns } from "./turns.ts";
 
 /** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
@@ -374,6 +374,33 @@ it("sends a message of so many lines that nothing but them is on the screen, and
   expect(typed.at(-1)).toEqual({ key: "enter" });
 }, 10_000);
 
+it("gives a new agent its first message once, when its line has stood for a moment, and to whoever sends the same one what became of it", async () => {
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), line = (words: string): string => draft.replace("leftover 글", words), begun = Date.now(), given = { request: crypto.randomUUID(), text: "Go on", files: [] };
+  // what it draws first is gone again, as while it asks who is there
+  const { talk, typed } = pane("claude", (after) => after === 1 ? line("Go on") : Date.now() - begun < 150 || Date.now() - begun > 700 ? line("") : "Loading", (after) => ({ status: after > 1 ? "working" : "idle", mark: `${after}` }));
+  const over = new AbortController(), first = talk.first("p", given, over.signal), again = talk.message("p", { ...given, conversation: null });
+  await Bun.sleep(600);
+  expect(typed).toEqual([]);
+  expect([(await first).result, (await again).result, typed]).toEqual(["delivered", "delivered", [{ text: "Go on" }, { key: "enter" }]]);
+  // whose device may type no more
+  over.abort();
+  const late = pane("claude", () => line(""));
+  expect([(await late.talk.first("p", { ...given, request: crypto.randomUUID() }, over.signal)).result, late.typed]).toEqual(["refused", []]);
+  // nor while Ovis ends
+  const ends = pane("claude", () => line("")), waits = ends.talk.first("p", { ...given, request: crypto.randomUUID() }, new AbortController().signal);
+  ends.talk.end();
+  expect([(await waits).result, ends.typed]).toEqual(["refused", []]);
+  // a line that stands is there, however long the looks at it took
+  let clock = 0;
+  const slow = pane("claude", (after) => line(after === 1 ? "Go on" : ""), (after) => ({ status: after > 1 ? "working" : "idle", mark: `${after}` })), now = Date.now, time = spyOn(Date, "now").mockImplementation(() => now() + clock);
+  try {
+    const sent = slow.talk.first("p", { ...given, request: crypto.randomUUID() }, new AbortController().signal);
+    await Bun.sleep(300);
+    clock = 61_000;
+    expect((await sent).result).toBe("delivered");
+  } finally { time.mockRestore(); }
+}, 10_000);
+
 it("takes a command to one that is to be signed in, which the runtime calls blocked before the dialog of that comes up and while it is there", async () => {
   const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), dialog = await recorded("claude/recordings/2.1.356-trust.txt"), line = (words: string): string => draft.replace("leftover 글", words);
   const { message, typed } = pane("claude", (after) => after === 0 ? line("") : after === 1 ? line("/login") : dialog, () => ({ status: "blocked", otherwise: "done" }));
@@ -584,6 +611,76 @@ it("gives back slash commands put back into the line on Stop without delaying re
     const again = Date.now();
     expect(await talk.stop("p", { request: crypto.randomUUID() })).toMatchObject({ result: "delivered" });
     expect(Date.now() - again).toBeLessThan(500);
+    expect(typed.at(-1)).toEqual({ key: "enter" });
+  }
+}, 20_000);
+
+it("knows a line again that another width only wraps otherwise, and takes no other blanks in it for the same", () => {
+  const at = (columns: number, text: string): Held => ({ columns, text });
+  const wide = at(100, "Rename my file.txt to /shop/reports/2026/december.txt\n  and tell me");
+  // the program breaks a line where the next word has no room, and a long word where the row is full
+  for (const same of [wide, at(24, "Rename my file.txt to\n  /shop/reports/2026/dec\n  ember.txt\n  and tell me"), at(30, "Rename my file.txt to\n  /shop/reports/2026/december\n  .txt\n  and tell me")]) expect([same.text, sameLine(wide, same), sameLine(same, wide)]).toEqual([same.text, true, true]);
+  for (const other of [
+    at(100, "Rename myfile.txt to /shop/reports/2026/december.txt\n  and tell me"), at(100, "Rename my  file.txt to /shop/reports/2026/december.txt\n  and tell me"), at(100, "Rename my file.txt to /shop/reports/2026/december.txt and tell me"),
+    // also where its width is another one: no row was full there
+    at(24, "Rename myfile.txt to\n  /shop/reports/2026/dec\n  ember.txt\n  and tell me"), at(90, "Rename my file.txt to /shop/reports/2026/december.txt and tell me"), at(90, "Rename my file.txt to /shop/reports/2026/december.txt\n\n  and tell me"), at(90, "Rename my file.txt to /shop/reports/2026/december.txt\n  and tell us"),
+    // a line that somebody began further in, or not any more
+    at(90, "Rename my file.txt to /shop/reports/2026/december.txt\nand tell me"), at(90, "Rename my file.txt to /shop/reports/2026/december.txt\n    and tell me"),
+  ]) expect([other.text, sameLine(wide, other), sameLine(other, wide)]).toEqual([other.text, false, false]);
+  // a blank that was taken out just where the line was wrapped
+  const narrow = at(24, "Rename the old my\n  file.txt now");
+  expect(["Rename the old my file.txt now", "Rename the old myfile.txt now", "Rename the old my  file.txt now"].map((text) => [sameLine(narrow, at(100, text)), sameLine(at(100, text), narrow)])).toEqual([[true, true], [false, false], [false, false]]);
+});
+
+it("asks before it clears what a stop put back where somebody changed only blanks of it, and not where it only wraps otherwise", async () => {
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), wide = 120, words = "Rename my file.txt to its new name", now = "Rename myfile.txt to its new name", wrapped = "Rename my file.txt\n  to its new name";
+  const box = (line: string, columns = wide): string => draft.replace("leftover 글", line).replace(/─{8,}/g, "─".repeat(columns));
+  for (const [line, columns, over, result, asked] of [
+    [now, wide, undefined, "refused", now], ["Rename myfile.txt to\n  its new name", 24, undefined, "refused", now], [words, wide, undefined, "delivered", undefined], [wrapped, 24, undefined, "delivered", undefined],
+    // whoever said yes saw other words
+    [now, wide, words, "refused", now], [now, wide, now, "delivered", undefined], [wrapped, 24, words, "delivered", undefined],
+  ] as const) {
+    let left = "", cleared = false;
+    const { talk, typed } = pane("claude", (after) => {
+      if (after < 4) return after === 1 ? box(words) : after === 3 ? box(left || words, left ? columns : wide) : box("");
+      if (typed.slice(3).some((input) => "key" in input && input.key === "ctrl+u")) cleared = true;
+      const last = typed.at(-1)!;
+      return "text" in last ? box(last.text) : "key" in last && last.key === "enter" ? `❯ And this\n${box("")}` : box(cleared ? "" : left, columns);
+    }, (after) => after < 2 ? { status: "idle", mark: "1" } : after === 2 ? { status: "working", mark: "2" } : { status: "idle", mark: typed.slice(3).some((input) => "key" in input && input.key === "enter") ? "4" : "3" });
+    const stop = crypto.randomUUID(), said = { files: [], conversation: null };
+    expect((await talk.message("p", { request: crypto.randomUUID(), text: words, ...said })).result).toBe("delivered");
+    expect(await talk.stop("p", { request: stop })).toMatchObject({ result: "delivered", back: [{ text: words }] });
+    left = line;
+    const receipt = await talk.message("p", { request: crypto.randomUUID(), text: "And this", ...said, ...over === undefined ? { stop } : { over } });
+    expect([line, columns, over, receipt.result, "draft" in receipt ? receipt.draft : undefined]).toEqual([line, columns, over, result, asked]);
+    // what is asked about stands there still
+    expect(typed.length > 3).toBe(result === "delivered");
+  }
+}, 20_000);
+
+it("clears a line for whoever said yes to it as it stood when they were asked, and asks again where a blank was typed since", async () => {
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), long = "/shop/reports/2026/december.txt", cut = "Look at\n  /shop/reports/2026/dec\n  ember.txt";
+  const box = (line: string, columns = 120): string => draft.replace("leftover 글", line).replace(/─{8,}/g, "─".repeat(columns));
+  for (const [first, then, asked] of [
+    [box("alpha beta"), box("alpha beta"), ["alpha beta"]], [box("alpha beta"), box("alpha  beta"), ["alpha beta", "alpha beta"]], [box("alpha beta"), box("alpha\n  beta"), ["alpha beta", "alpha beta"]],
+    // another width wraps it otherwise: nobody is asked twice for that
+    [box(`Look at ${long}`), box(cut, 24), [`Look at ${long}`]], [box(cut, 24), box(`Look at ${long}`), ["Look at /shop/reports/2026/dec ember.txt"]],
+  ] as const) {
+    let left: string = first;
+    const { talk, typed } = pane("claude", () => {
+      const last = typed.at(-1);
+      return !last ? left : "text" in last ? box(last.text) : "key" in last && last.key === "enter" ? `❯ And this\n${box("")}` : box("");
+    }, () => ({ mark: typed.some((input) => "key" in input && input.key === "enter") ? "2" : "1" }));
+    const drafts: (string | undefined)[] = [];
+    let over: string | undefined;
+    for (let tries = 0; tries < 4; tries++) {
+      const receipt = await talk.message("p", { request: crypto.randomUUID(), text: "And this", files: [], conversation: null, over });
+      if (receipt.result !== "refused") { expect(receipt.result).toBe("delivered"); break; }
+      expect(typed).toEqual([]);
+      drafts.push(over = "draft" in receipt ? receipt.draft : undefined);
+      left = then;
+    }
+    expect([then, drafts]).toEqual([then, [...asked]]);
     expect(typed.at(-1)).toEqual({ key: "enter" });
   }
 }, 20_000);

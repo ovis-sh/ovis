@@ -32,6 +32,18 @@ async function withAlerts(page: Page): Promise<{ told: string[]; signOut: () => 
 }
 
 export const SETTINGS_DEVICES_WAYS: Ways = {
+  "closing the settings of a bookmark leaves only the pane for a later sign-in": { ...PHONE, async walk({ page, pc, open }) {
+    const came = await signIn(page);
+    await open("/next/pane/count?ws=stock&settings=terminal");
+    await see(page.getByRole("heading", { name: "Terminal", level: 1 }));
+    await page.getByRole("button", { name: "Close settings" }).tap();
+    await until(() => page.url().endsWith("/next/pane/count"));
+    pc.dev.signedOut = true;
+    pc.cut();
+    await see(page.getByText("Who is this?"));
+    deepEqual(came, ["?today=%2Fpane%2Fcount"]);
+  } },
+
   "settings devices and account manage devices, pairing codes, PCs, relay, audit, and sign out": { ...DESKTOP, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     // whoever came with the access token stays in as every device is revoked, and is out once signed out
@@ -930,9 +942,12 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     const other = await page.context().newPage(), mini = { name: "Show 맥미니 in sidebar" }, hatch = { name: "Show 호스트해치 in sidebar" }, now = (at: Page, of: { name: string }): Promise<string | null> => at.getByRole("switch", of).getAttribute("aria-checked");
     await open("/next/settings/devices");
     await other.goto(page.url());
-    for (const at of [page, other]) { await at.getByText("More settings").click(); await see(at.getByRole("switch", mini)); }
+    // these settings are there only after 3 s in WebKit, and on a busy machine after nearly 10 s: a press before that has no time left. And what is pressed stands in front, as WebKit seldom draws a page behind another one
+    for (const at of [page, other]) await see(at.getByText("More settings"));
+    for (const at of [page, other]) { await at.bringToFront(); await at.getByText("More settings").click(); await see(at.getByRole("switch", mini)); }
     await other.getByRole("switch", mini).click();
     await until(async () => await now(page, mini) === "false");
+    await page.bringToFront();
     await page.getByRole("switch", hatch).click();
     await until(async () => await now(other, hatch) === "false");
     deepEqual([await now(page, mini), await now(other, mini), await now(page, hatch)], ["false", "false", "false"]);
