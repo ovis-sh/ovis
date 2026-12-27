@@ -14,9 +14,9 @@ const LOOK_MS = 15_000, LOOK_CLOSELY_MS = 2_000, DOCS = "https://github.com/ovis
 interface Failed { code: string | null; message: string }
 /** No answer came: whether it was done, the PC alone knows. */
 const LOST: Failed = { code: null, message: t.maybeDone };
-/** Asks the PC for it; answers with what it says, or why it did not do it, by its code and in its words. */
+/** Asks the PC for it; answers with what it says, or why it did not do it, by its code and in its words. Without a code, something on the way to the PC answered, and a 504 did not wait for it. */
 const send = <T,>(url: string, body: unknown): Promise<{ said: T; why?: never } | { why: Failed }> => fetch(url, { method: "POST", headers: { "content-type": "application/json", [UPDATE_HEADER]: "1" }, body: JSON.stringify(body), signal: within(LOOK_MS) })
-  .then(async (r) => r.ok ? { said: await r.json() as T } : { why: await readError(r, t.notDone) }).catch(() => ({ why: LOST }));
+  .then(async (r) => { if (r.ok) return { said: await r.json() as T }; const why = await readError(r, t.notDone); return { why: why.code === null || r.status === 504 ? LOST : why }; }).catch(() => ({ why: LOST }));
 const Out = ({ to, children }: { to: string; children: string }) => <a className="font-medium text-accent hover:underline touch:inline-block touch:py-3" href={`${DOCS}${to}`} target="_blank" rel="noreferrer">{children}</a>;
 
 /** The Ovis of this PC, and a newer one. It starts anew under whoever works there, so it is asked for first. */

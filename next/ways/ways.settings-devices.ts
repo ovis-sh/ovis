@@ -504,12 +504,15 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     pc.gone("question:q1");
     pc.releases = { managed: true, latest_revision: "b".repeat(40), latest_version: "0.6.0", available: true, checked_at: "2026-12-27T00:00:00Z", revision_bound_install: true };
     // Playwright does not see in WebKit what the worker of the page asks for
-    await page.addInitScript("const asks = fetch; globalThis.fetch = (of, how) => { const said = asks(of, how); return String(of?.url ?? of).endsWith('/api/updates/install') ? said.then(() => { throw new TypeError('lost'); }) : said; }");
+    await page.addInitScript("const asks = fetch; let lost = 0; globalThis.fetch = (of, how) => { const said = asks(of, how); return String(of?.url ?? of).endsWith('/api/updates/install') ? said.then(() => { if (++lost === 1) throw new TypeError('lost'); return new Response('Bad Gateway', { status: 502 }); }) : said; }");
     await open("/next/settings/about");
-    await page.getByRole("button", { name: "Update and restart" }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Update and restart" }).click();
-    await see(page.getByRole("alert").getByText("It may have been done all the same"));
-    equal(pc.updateAsks.length, 1);
+    // no answer at all, and one of something on the way to the PC
+    for (const times of [1, 2]) {
+      await page.getByRole("button", { name: "Update and restart" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Update and restart" }).click();
+      await until(() => pc.updateAsks.length === times);
+      await see(page.getByRole("alert").getByText("It may have been done all the same"));
+    }
     // it failed before it had looked for releases again
     pc.releases = { ...pc.releases, phase: "error", error: "Could not reach GitHub." };
     await page.getByRole("alert").getByText("Could not reach GitHub.").waitFor({ timeout: 20_000 });
