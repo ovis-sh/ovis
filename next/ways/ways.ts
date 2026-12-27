@@ -9255,7 +9255,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await gone(card(page));
     equal(pc.typed.length, 1);
     const links = await page.evaluate<string[]>(`[...document.querySelectorAll("a[href^='/']")].map((link) => link.getAttribute("href"))`);
-    deepEqual(links.filter((link) => !/^\/(?:next\/app\/#|today)\//.test(link)), []);
+    deepEqual(links.filter((link) => !/^\/(?:app\/#|today)\//.test(link)), []);
     await page.getByRole("button", { name: "More" }).tap();
     await page.getByText("Files", { exact: true }).tap();
     await page.getByRole("link", { name: "logo.svg" }).tap();
