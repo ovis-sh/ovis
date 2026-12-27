@@ -56,6 +56,21 @@ export const ACCESS_WAYS: Ways = {
     await see(page.getByRole("alertdialog").getByText("It stays in your account and on your other PCs."));
   } },
 
+  "whoever does not sign out after all stays signed in, and the PC hears nothing of it": { ...DESKTOP, async walk({ page, pc, open }) {
+    paired(pc);
+    const sent = asked(page, "DELETE", /^\/(?:api\/auth|v1\/alerts)$/), sure = page.getByRole("alertdialog"), out = page.getByRole("button", { name: "Sign out of this PC" });
+    await open("/next/settings/devices");
+    await page.getByText("More settings").click();
+    for (const no of [() => sure.getByRole("button", { name: "Cancel" }).click(), () => page.keyboard.press("Escape")]) {
+      await out.click();
+      await has(sure.getByRole("button", { name: "Cancel" }));
+      await no();
+      await gone(sure);
+    }
+    deepEqual([sent, pc.dev.signedOut], [[], false]);
+    await see(page.getByText("Old phone"));
+  } },
+
   "a PC is removed only by a yes, once however often that is pressed, and stays with the reason where it was refused": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const sent = asked(page, "DELETE", /^\/api\/machines\//), sure = page.getByRole("alertdialog"), yes = sure.getByRole("button", { name: "Remove PC" }), remove = page.getByRole("button", { name: "Remove PC 맥미니" });
