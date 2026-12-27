@@ -887,6 +887,10 @@ export const MENU_WAYS: Ways = {
     const agent = row(page, "agent", "|export");
     await agent.hover();
     await see(agent.getByRole("img", { name: "Plan: 1 of 3 done" }));
+    // and a press on it is one on the row, whose hint says more of it
+    ok((await agent.getByRole("link").getAttribute("title"))!.split("\n").includes("Plan: 1 of 3 done · Write the test"));
+    await page.mouse.click(...await middle(agent.getByRole("img", { name: "Plan: 1 of 3 done" })));
+    await until(() => new URL(page.url()).pathname.startsWith("/next/pane/export"));
     // the name of a tab is written in the tab
     const tab = row(page, "tab", "export-tab");
     await menuOf(page, tab);

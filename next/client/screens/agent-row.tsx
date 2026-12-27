@@ -39,8 +39,8 @@ function asksOf({ pc, pane }: Place): string {
   return text.length > 300 ? `${text.slice(0, 299)}…` : text;
 }
 
-/** How far it is with its plan. */
-const Plan = ({ done, total, current }: NonNullable<Place["pane"]["plan"]>) => <small role="img" aria-label={t.planOf(done, total)} title={[t.planOf(done, total), current].filter(Boolean).join(" · ")} className={`relative z-1 flex flex-none items-center gap-1 text-dim tabular-nums ${SMALL}`}><ListChecks size={12} className={done === total ? "text-done" : "text-working"} />{done}/{total}</small>;
+/** How far it is with its plan, under the link of its row: that says the rest where a pointer rests. */
+const Plan = ({ done, total }: NonNullable<Place["pane"]["plan"]>) => <small role="img" aria-label={t.planOf(done, total)} className={`flex flex-none items-center gap-1 text-dim tabular-nums ${SMALL}`}><ListChecks size={12} className={done === total ? "text-done" : "text-working"} />{done}/{total}</small>;
 
 /** Where a row begins: at the edge, or one, two or three steps in. */
 const STEPS = ["min-h-7", "min-h-6.5 pl-8", "min-h-6.5 pl-14", "min-h-6.5 pl-20"] as const;
@@ -54,7 +54,7 @@ export function AgentRow({ rows, place, of = "agent", step = 0, helps = false, f
   const about = behind.filter((text) => text && text !== pane.title).join(" · "), time = pane.since !== undefined && status !== "unknown" && age(now - pane.since), context = shares ? pane.context : undefined, left = context && leftOf(context);
   // the link lies over all of the row, and under the button in it
   return <div data-menu={menu ?? own} data-agent={menu && pane.id} className={`group/row ${ROW} relative touch:min-h-11 ${lit ? "bg-row font-semibold text-strong" : "hover:bg-row-hover"} ${STEPS[step]}`}>
-    <a id={id} href={linkTo(pc, pane.id)} aria-labelledby={`${id} ${id}-now`} aria-current={lit ? "page" : undefined} title={[[pane.title, about, time].filter(Boolean).join(" · "), context && told?.says(context), asksOf(place)].filter(Boolean).join("\n")} className={`flex min-w-0 flex-1 items-center gap-2 rounded-md after:absolute after:inset-0 after:rounded-md [&>small]:relative [&>small]:z-1 ${lit ? "" : faint ? "text-name" : "text-text"}`}>
+    <a id={id} href={linkTo(pc, pane.id)} aria-labelledby={`${id} ${id}-now`} aria-current={lit ? "page" : undefined} title={[[pane.title, about, time].filter(Boolean).join(" · "), pane.plan && [t.planOf(pane.plan.done, pane.plan.total), pane.plan.current].filter(Boolean).join(" · "), context && told?.says(context), asksOf(place)].filter(Boolean).join("\n")} className={`flex min-w-0 flex-1 items-center gap-2 rounded-md after:absolute after:inset-0 after:rounded-md [&>small]:relative [&>small]:z-1 ${lit ? "" : faint ? "text-name" : "text-text"}`}>
       <Mark agent={pane.agent} size={step > 0 ? 14 : 16} tint="text-text" /><span className="title min-w-0 truncate leading-5">{pane.title}</span><Behind lit={lit} time={shares && !helps && time}>{!helps && about}</Behind>{children}
     </a>
     {rows.asks && own && <Asks name={pane.title} />}
