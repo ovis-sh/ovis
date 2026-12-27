@@ -254,6 +254,7 @@ export async function handleDevicesApi(request: Request, pathname: string, query
       if (d.relayStatus.blocked === "serve_only") return Response.json(d.relayStatus, { status: 409, headers: NO_STORE });
       if (d.relayKeepsName) return fail(503, "gate_unavailable", "Cannot reset the relay identity while this PC's paired device registry is unreadable.");
       d.relayNames += 1;
+      if (d.devices.some((one) => one.current && one.via_relay)) gone(own);
       d.devices = d.devices.filter((one) => !one.via_relay);
       d.accountId = d.accountProvider = null;
       d.relayStatus = { ...d.relayStatus, blocked: null, phase: d.relayStatus.phase === "off" ? "off" : "online", error: null };

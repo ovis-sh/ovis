@@ -287,6 +287,24 @@ export const ACCESS_WAYS: Ways = {
     await see(page.getByText("Old phone"));
   } },
 
+  "a device that came by the relay and resets its name from beside the PC is out itself, and sees nothing of before": { ...DESKTOP, async walk({ page, pc, open }) {
+    online(pc);
+    Object.assign(pc.dev, { authVia: "device", devices: [device(1, "Old phone"), device(2, "This browser", { via_relay: true, current: true })] });
+    const sure = page.getByRole("alertdialog");
+    for (const lost of [false, true]) {
+      Object.assign(pc.dev, { signedOut: false, devices: [device(1, "Old phone"), device(2, "This browser", { via_relay: true, current: true })] });
+      await open("/next/settings/devices");
+      await more(page);
+      await row(page, "Reset relay identity").getByRole("button", { name: "Reset" }).click();
+      // where the PC says nothing any more to one that it has let out
+      if (lost) await page.route("**/api/health?scope=bridge", (route) => route.abort());
+      await sure.getByRole("button", { name: "Reset" }).click();
+      await until(() => pc.dev.signedOut);
+      await gone(page.getByText("This browser"));
+      await gone(page.getByText("Old phone"));
+    }
+  } },
+
   "a PC that is reached by Tailscale Serve alone offers no relay, and says why": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.dev.relayStatus = { phase: "off", blocked: "serve_only", error: null, sessions: 0 };
