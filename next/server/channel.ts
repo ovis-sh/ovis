@@ -94,8 +94,8 @@ const Kept = z.object({
   from: z.optional(z.object({ file: z.number(), at: z.number(), works: z.boolean(), asks: z.array(Asked), message: z.optional(Message), words: z.nullable(z.object({ part: z.number(), text: z.string(), over: z.exactOptional(z.boolean()) })) })),
   /** The requests that were answered since, and what was said so far to one that asks several things. */
   answered: z.optional(z.array(z.string())),
-  /** Answers that were never finished, as their program ended. `place`: how long the record was then. `text`: what the record has not. `stopped`: somebody wanted it so. */
-  halves: z.optional(z.array(z.object({ run: z.string(), session: z.string(), at: z.number(), place: z.number(), text: z.string(), stopped: z.boolean() }))),
+  /** Answers that were never finished, as their program ended. `place`: how long the record was then. `text`: what the record has not. `line`: where the last line there has it after all, but no end, without which nobody reads it: Claude ends that line once it goes on. `stopped`: somebody wanted it so. */
+  halves: z.optional(z.array(z.object({ run: z.string(), session: z.string(), at: z.number(), place: z.number(), text: z.string(), line: z.optional(z.number()), stopped: z.boolean() }))),
   given: z.optional(z.object({ id: z.string(), answers: z.record(z.string(), z.string()) })),
 });
 
@@ -469,8 +469,9 @@ sh -c 'echo $$ > "$D/pid"; exec claude "$@"' claude -p --input-format stream-jso
     this.#works = false;
     this.asks = [];
     this.words = words && { ...words, text: "", over: true };
-    // on a full disk the record may lack also what is whole
-    const half = { run, at: Date.now(), place: known.length, text: hasSaid(known.toString(), this.#message.words, text) ? "" : text, stopped: this.#isStopped };
+    // on a full disk the record may lack also what is whole, or the end of its line
+    const line = known.lastIndexOf(10) + 1, has = (lines: Buffer): boolean => hasSaid(lines.toString(), this.#message.words, text);
+    const half = { run, at: Date.now(), place: known.length, text: has(known.subarray(0, line)) ? "" : text, line: has(known.subarray(line)) ? line : undefined, stopped: this.#isStopped };
     this.#keep({ from: { ...this.#whole, works: false, asks: [], words: this.words }, answered: [], ...session !== null && { halves: [...this.halves.slice(-4), { ...half, session }] } });
     this.#tell("words");
     this.#tell("state");

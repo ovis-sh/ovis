@@ -41,10 +41,11 @@ const withHalves = (records: Records, channel: Channel): Records => ({
     if (!stretch) return null;
     // where it was cut stands in one page alone, and whoever has read on from there has it
     const entries = [...stretch.entries], since = "after" in from ? Number(from.after) - 1 : Number(stretch.before ?? -1), until = "before" in from && from.before !== undefined ? Number(from.before) : Infinity;
-    for (const { run, session, at, place, text, stopped } of channel.halves) {
+    for (const { run, session, at, place, text, line, stopped } of channel.halves) {
       if (session !== basename(record, ".jsonl") || place <= since || place > until) continue;
-      const next = entries.findIndex((entry) => entry.at !== null && entry.at > at);
-      entries.splice(next < 0 ? entries.length : next, 0, ...text.trim() ? [{ type: "text" as const, id: `half.${run}`, at, text: settled(text) }] : [], { type: "note", id: `cut.${run}`, at, ...stopped ? { text: "Stopped", of: "stop" } : { text: "The answer was cut off here", of: "cut", failed: true } });
+      // called as its line in the record will be, whose words take its place once that has an end
+      const next = entries.findIndex((entry) => entry.at !== null && entry.at > at), id = line === undefined ? `half.${run}` : `${line}.0`;
+      entries.splice(next < 0 ? entries.length : next, 0, ...text.trim() && !entries.some((entry) => entry.id === id) ? [{ type: "text" as const, id, at, text: settled(text) }] : [], { type: "note", id: `cut.${run}`, at, ...stopped ? { text: "Stopped", of: "stop" } : { text: "The answer was cut off here", of: "cut", failed: true } });
     }
     return { ...stretch, entries };
   },

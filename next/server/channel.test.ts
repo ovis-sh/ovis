@@ -292,28 +292,32 @@ const event = (event: object): object => ({ type: "stream_event", event }), delt
 runs("keeps of an answer that was cut off what its record has not, though the same words stand elsewhere in that", async () => {
   const whole = 'The "whole" of it.\n', line = (type: "user" | "assistant", id: string | undefined, content: unknown): string => `${JSON.stringify({ type, message: { role: type, id, content } })}\n`;
   const text = (text: string) => [{ type: "thinking", thinking: text }, { type: "text", text }], tool = [event({ type: "message_start", message: { id: "msg_3" } }), event({ type: "content_block_start", content_block: { type: "tool_use" } })];
-  for (const { asked = "Go", said = whole, has = [], over = true, more = [], left = said } of [
+  for (const { asked = "Go", said = whole, has = [], ends = true, over = true, more = [], left = said } of [
     // it has it already, whole or as far as it came: that would stand there twice
     { has: [{ id: "msg_2", said: whole }], left: "" }, { said: "The", has: [{ id: "msg_2", said: "The" }], over: false, left: "" },
     // so also where it was at a tool by then, for which it says nothing
     { has: [{ id: "msg_2", said: whole }], more: tool, left: "" }, { more: tool },
+    // without the end of its line nobody reads it there, until that comes
+    { has: [{ id: "msg_2", said: whole }], ends: false }, { said: "OK", has: [{ id: "msg_1", said: "OK" }], ends: false },
     // the person's own words, those of an answer before it, and another part of this one
     { asked: "say OK", said: "OK" }, { asked: "OK", said: "OK", has: [{ id: "msg_1", said: "OK" }] }, { said: "msg_2", has: [{ id: "msg_1", said: "msg_2" }] }, { said: "OK", has: [{ id: "msg_2", said: "OK, I look." }] }, { said: "The", over: false, has: [{ id: "msg_1", said: whole }] },
   ]) {
     const program = there(), record = join(program.folder, "../one.jsonl");
-    writeFileSync(record, [line("user", undefined, asked), line("user", "msg_2", text(asked)), ...has.map(({ id, said }) => line("assistant", id, text(said)))].join(""));
+    const before = [line("user", undefined, asked), line("user", "msg_2", text(asked))].join(""), last = has.map(({ id, said }) => line("assistant", id, text(said))).join("");
+    writeFileSync(record, `${before}${ends ? last : last.slice(0, -1)}`);
     program.notes({ session: "one", record });
     program.says(init, event({ type: "message_start", message: { id: "msg_2" } }), event({ type: "content_block_start", content_block: { type: "text" } }), delta(said), ...over ? [event({ type: "content_block_stop" })] : [], ...more);
     // what was said there is gone for the next Ovis, but not of which message it was
-    const before = channelIn(program);
+    const first = channelIn(program);
     program.turns();
     await until(() => program.files().length === 1);
-    await before.close();
+    await first.close();
     const channel = channelIn(program);
     expect(channel.words).toEqual({ part: 1, text: said, ...over && { over } });
     program.ends();
     await until(() => channel.status === "done");
     expect(channel.halves).toMatchObject([{ place: statSync(record).size, text: left }]);
+    expect(channel.halves[0]!.line).toBe(!ends && has[0]!.id === "msg_2" ? Buffer.byteLength(before) : undefined);
   }
 }, 40_000);
 

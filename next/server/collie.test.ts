@@ -118,20 +118,30 @@ runs("shows how far an answer came whose program ended in the middle of it, wher
   }
 }, 30_000);
 
-runs("tells an answer once that was cut off when it was whole, whether its record has it by then or not", async () => {
-  const event = (event: object) => ({ type: "stream_event", event }), line = (message: { role: string; id?: string; content: unknown }, n: number): string => `${JSON.stringify({ type: message.role, uuid: `u${n}`, parentUuid: n ? `u${n - 1}` : null, sessionId: "one", timestamp: new Date(Date.UTC(2026, 11, 20, 0, n)).toISOString(), message })}\n`;
-  for (const isRecorded of [true, false]) {
+runs("tells an answer once that was cut off when it was whole, whether its record has it by then, not at all, or without the end of its line", async () => {
+  const event = (event: object) => ({ type: "stream_event", event }), line = (message: { role: string; id?: string; content: unknown }, n: number): string => `${JSON.stringify({ type: message.role, uuid: `u${n}`, parentUuid: n ? `u${n - 1}` : null, sessionId: "one", timestamp: new Date(Date.now() + (n - 1) * 1_000).toISOString(), message })}\n`;
+  for (const has of ["all", "nothing", "no end"]) {
     const program = collieFolder(), record = join(program.folder, "../one.jsonl");
     open.push(program.clear);
     appendFileSync(record, line({ role: "user", content: "say OK" }, 0));
     program.notes({ session: "one", record });
     program.says({ type: "system", subtype: "init", session_id: "one" }, event({ type: "message_start", message: { id: "msg_1" } }), event({ type: "content_block_start", content_block: { type: "text" } }), event({ type: "content_block_delta", delta: { type: "text_delta", text: "OK" } }), event({ type: "content_block_stop" }));
-    if (isRecorded) appendFileSync(record, line({ role: "assistant", id: "msg_1", content: [{ type: "text", text: "OK" }] }, 1));
+    if (has !== "nothing") appendFileSync(record, line({ role: "assistant", id: "msg_1", content: [{ type: "text", text: "OK" }] }, 1).slice(0, has === "all" ? undefined : -1));
     const collie = new Collie(runtimeOf(), program.place);
     open.push(() => collie.stop());
     program.ends();
     await until(() => collie.runtime.state(COLLIE).then((state) => state!.status === "done"));
-    expect((await collie.chats.read(COLLIE)).entries.map((entry) => "text" in entry ? entry.text : entry.type)).toEqual(["say OK", "OK", "The answer was cut off here"]);
+    // as a page that is open has it, where what comes again takes its own place
+    const shown = new Map<string, string>(), reads = async (from = {}) => { const page = await collie.chats.read(COLLIE, from); for (const entry of page.entries) shown.set(entry.id, "text" in entry ? entry.text : entry.type); return page; };
+    const { conversation, after } = await reads(), cut = ["say OK", "OK", "The answer was cut off here"];
+    expect([...shown.values()]).toEqual(cut);
+    // Claude ends the line itself once it goes on, and then the record has it after all
+    appendFileSync(record, `${has === "no end" ? "\n" : ""}${line({ role: "user", content: "Go on" }, 2)}`);
+    await reads({ conversation, after });
+    expect([...shown.values()]).toEqual([...cut, "Go on"]);
+    shown.clear();
+    await reads();
+    expect([...shown.values()]).toEqual([...cut, "Go on"]);
   }
 });
 
