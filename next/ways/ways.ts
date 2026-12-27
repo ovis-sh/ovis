@@ -8171,11 +8171,12 @@ export const WAYS: Ways = {
     // and a code in such an address is left for that one, which takes it: nothing begins here meanwhile
     const asks: string[] = [], earlier = /[?&]today=1/;
     await page.goto("about:blank");
-    page.on("request", (request) => { if (/\/(?:v1|api)\//.test(request.url())) asks.push(request.url()); });
+    page.on("request", (request) => { if (request.url().includes("/api/")) asks.push(request.url()); });
     // an answer without a page leaves the one that was to go
     await page.route(earlier, (route) => route.fulfill({ status: 204 }));
     const leaves = page.waitForRequest((request) => earlier.test(request.url()));
-    await open("/?settings=environments&section=account&pair=123456").catch(() => {});
+    // which the driver would wait for
+    open("/?settings=environments&section=account&pair=123456").catch(() => {});
     equal(new URL((await leaves).url()).searchParams.get("pair"), "123456");
     // the first that these screens do is to take the code off the address
     await until(() => page.evaluate<boolean>("document.readyState === 'complete'"));
