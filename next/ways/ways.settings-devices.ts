@@ -473,8 +473,9 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await yes.click();
     await see(page.getByRole("alert").getByText("A newer release was published after you chose this update"));
     pc.updateRefusal = null;
-    pc.releases = { ...offered, phase: "building" };
     await update.press("Enter");
+    await see(sure);
+    pc.releases = { ...offered, phase: "building" };
     await yes.press("Enter");
     await gone(sure);
     // it is off by now, and has the keyboard all the same
@@ -516,6 +517,28 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     // it failed before it had looked for releases again
     pc.releases = { ...pc.releases, phase: "error", error: "Could not reach GitHub." };
     await page.getByRole("alert").getByText("Could not reach GitHub.").waitFor({ timeout: 20_000 });
+  } },
+
+  "the counts stand as the last press left them, though the answer to an earlier one comes after it": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.telemetryEnabled = false;
+    // the first answer waits until it is let go
+    await page.addInitScript("const asks = fetch; let first = true; globalThis.fetch = async (of, how) => { const said = await asks(of, how); if (first && how?.method === 'POST' && String(of?.url ?? of).endsWith('/api/telemetry')) { first = false; await new Promise((go) => { globalThis.letGo = go; }); } return said; }");
+    await open("/next/settings/about");
+    const counts = page.getByRole("switch", { name: "Send anonymous usage counts" }), search = page.getByRole("searchbox", { name: "Search settings" });
+    await counts.click();
+    await until(() => pc.telemetryEnabled);
+    await search.fill("usage counts");
+    const found = page.getByRole("region", { name: "Search results" }).getByRole("switch", { name: "Send anonymous usage counts" });
+    await until(async () => await found.getAttribute("aria-checked") === "true");
+    await found.click();
+    await until(async () => await found.getAttribute("aria-checked") === "false");
+    await page.evaluate("letGo()");
+    await search.fill("");
+    await gone(found);
+    await until(() => counts.isEnabled());
+    equal(await counts.getAttribute("aria-checked"), "false");
+    equal(pc.telemetryEnabled, false);
   } },
 
   "the counts stand the same on their page and in the search over it, also where they cannot be read again": { ...DESKTOP, async walk({ page, pc, open }) {

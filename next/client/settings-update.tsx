@@ -68,12 +68,12 @@ export function VersionRow({ own: { address }, watchOnly }: { own: PcView; watch
 
 /** Whether anonymous counts go out from this PC, and all that is in them. */
 export function CountsRow({ own: { address }, watchOnly }: { own: PcView; watchOnly: boolean }) {
-  const w = useContext(Words)!, url = `${address}/api/telemetry`, { told: now, read, put } = useTold<Counts>(url), [saving, setSaving] = useState(false), [failed, setFailed] = useState<string | null>(null);
+  const w = useContext(Words)!, url = `${address}/api/telemetry`, { told: now, read, change } = useTold<Counts>(url), [saving, setSaving] = useState(false), [failed, setFailed] = useState<string | null>(null);
   if (!now) return null;
   const turn = async (enabled: boolean): Promise<void> => {
     setSaving(true);
-    const answer = await send<Counts>(url, { enabled });
-    if (answer.why) await read(); else put(answer.said);
+    const tell = change(), answer = await send<Counts>(url, { enabled });
+    if (answer.why) await read(); else tell(answer.said);
     setFailed(answer.why?.message ?? null); setSaving(false);
   };
   const { enabled, blocked_by_env: blocked, next, active, counts, settings_use: changed } = now;
