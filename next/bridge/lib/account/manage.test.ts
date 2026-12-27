@@ -5,7 +5,7 @@ import { deriveServerId } from "../../../../packages/crypto/relay-server-proof.t
 import { AccountService } from "../../../../packages/account/service.ts";
 import { type AccountSession, type AccountStore, memoryAccountStore, memoryLock, newKey, type SignInKey } from "../../../../packages/account/store.ts";
 import { signInFor } from "./heldSignIn.ts";
-import { addPc, blockAccountDevice, signsHere, takeAdded, type Waiting } from "./manage.ts";
+import { addPc, blockAccountDevice, readAnew, signsHere, takeAdded, type Waiting } from "./manage.ts";
 
 const ACCOUNT = "acct_owner", ORIGIN = "https://account.ovis.sh", MINUTE = 60_000;
 const { publicKey } = generateKeyPair(), PC = deriveServerId(publicKey);
@@ -128,7 +128,7 @@ it("ends the wait where its time is over and takes the request back, so that the
 it("ends the wait where another signs in, or another PC answers, and presses nothing for them", async () => {
   const waiting = await asks(), elsewhere = pc({ server_id: "e".repeat(32) }), here = pc();
   expect(await taken(waiting, elsewhere)).toBe("stopped");
-  await store.set("session", { ...session, account: "acct_other", sign_in_id: "c".repeat(32) });
+  await store.set("session", { ...session, account: "acct_other", sign_in_id: "c".repeat(32), refresh_token: "another" });
   expect(await taken(waiting, here)).toBe("stopped");
   for (const { asked } of [elsewhere, here]) expect(asked.some((one) => one.startsWith("/api/account/one-press"))).toBe(false);
 });
@@ -159,4 +159,47 @@ it("renews a sign-in for the same account alone, and only while that one is stil
   await store.set("session", undefined);
   expect(await signInFor(store, from, async () => late, signal, fake.fetch)).toBeNull();
   expect(await store.get("session")).toBeUndefined();
+});
+
+it("presses nothing for a request whose time ran out while the account was read", async () => {
+  const waiting = await asks(), { ask, asked } = pc(), real = Date.now;
+  try {
+    expect(await taken(waiting, { asked, ask: async (path, body) => { const answer = await ask(path, body); if (asked.filter((one) => one === "/api/relay").length === 2) Date.now = () => waiting.until + 1; return answer; } })).toBe("expired");
+  } finally { Date.now = real; }
+  expect(asked.some((one) => one.startsWith("/api/account/one-press"))).toBe(false);
+});
+
+it("does not wait past its time for a service that does not answer", async () => {
+  const waiting = await asks();
+  service = new AccountService({ store, fetch: async () => { throw new TypeError("offline"); }, lock: memoryLock(), now: () => now });
+  expect(await taken({ ...waiting, until: now - 1 })).toBe("expired");
+});
+
+it("waits for a yes that was said before the page had looked for its request", async () => {
+  await signIn(true);
+  const { ask } = pc();
+  service = new AccountService({ store, lock: memoryLock(), now: () => now, fetch: async (input, init) => {
+    const answer = await fake.fetch(input, init);
+    if (new URL(input instanceof Request ? input.url : input).pathname.endsWith("/admit")) for (const one of fake.pcs(ACCOUNT)) Object.assign(one, { listed_by_device: false, admitted_at: new Date(now).toISOString() });
+    return answer;
+  } });
+  expect(await addPc(mine(), session, "linux", ask)).toMatchObject({ id: PC });
+});
+
+it("keeps the word of a device's removal where a new sign-in was called off", async () => {
+  await store.set("generation", "g1");
+  const removed = { service: ORIGIN, account: ACCOUNT, provider: "github", sign_in_id: "a".repeat(32) } as never, came = await made(ACCOUNT), under = new AbortController();
+  await store.set("removed_signin", removed);
+  await signInFor(store, undefined, async (held) => { await AccountService.storeSignIn(held, came); under.abort(); return came; }, under.signal, fake.fetch);
+  expect(await store.get("removed_signin")).toEqual(removed);
+});
+
+it("has every PC that is reached read the account anew, also through another one, and none that only watches or is away", async () => {
+  const asked: string[] = [], machine = (id: string, more: object = {}): object => ({ id, state: "connected", ...more });
+  await readAnew(async (target) => {
+    asked.push(target);
+    if (target === "/api/machines") return Response.json({ machines: [machine("local"), machine("b"), machine("c", { view_only: true }), machine("d", { state: "disconnected" })] });
+    throw new TypeError("offline");
+  });
+  expect(asked.sort()).toEqual(["/api/account/status?fresh=1&reason=disconnect", "/api/machines", "/api/machines/b/account/status?fresh=1&reason=disconnect"]);
 });

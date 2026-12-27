@@ -13,6 +13,7 @@ import type { OpenOtherPc, OtherPcCandidate, OtherPcTransport } from "./lib/rela
 import { PC_RECHECK_MS } from "./lib/relay/pcHub.ts";
 import { pcRefusal } from "./lib/relay/pcRefusals.ts";
 import { asEventStream } from "./lib/relay/relayStreams.ts";
+import { SIGN_IN_KEY_REGISTERED_EVENT } from "./lib/account/signInKey.ts";
 import { readRemovals, subscribeRemovals } from "./lib/relay/removedPcs.ts";
 import { revokeResourceUrl } from "./lib/relay/resources.ts";
 import { RelayUnreachableError } from "./lib/relay/channel.ts";
@@ -255,6 +256,9 @@ export class PhonePcs {
   /** Of two looks at this device's records the older one may be read last, and says nothing any more then. */
   #looks = 0;
   #looked = 0;
+  /** As with these: of two answers of the account the one that was asked for first says nothing after the other. */
+  #asks = 0;
+  #answered = 0;
   #again: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly shown: Shown<string | null>, private readonly told: (serverId: string) => void, private readonly from: { devices: Pick<typeof indexedDeviceStore, "list">; accounts: Pick<typeof indexedAccountStore, "get">; account: () => Pick<ReturnType<typeof signedInAccount>, "list"> } = RECORDS, private readonly otherwise: () => ReadonlySet<string> = () => new Set()) {
@@ -270,8 +274,8 @@ export class PhonePcs {
     // somebody signed in or out, in this window or another: the PCs of the account come or go at once
     watchAccountWrites();
     window.addEventListener(ACCOUNT_SESSION_EVENT, () => void this.look());
-    // one came to the account or left it here: what it said last is over
-    window.addEventListener(ACCOUNT_PCS_CHANGED_EVENT, () => void this.#ask());
+    // one came to the account or left it here, or this device may only now see them: what it said last is over
+    for (const event of [ACCOUNT_PCS_CHANGED_EVENT, SIGN_IN_KEY_REGISTERED_EVENT]) window.addEventListener(event, () => void this.#ask());
     const wake = (): void => {
       if (document.hidden) return;
       for (const pc of this.#pcs.values()) pc.wake();
@@ -292,14 +296,18 @@ export class PhonePcs {
     if (!this.#pcs.has(serverId)) await (this.#sought ?? this.#seek());
     return this.#pcs.get(serverId);
   };
-  /** Has each of them do as it is asked at `target`, as far as it is reached within `ms`: nobody waits for one that is off. */
-  async tellAll(target: string, ms: number): Promise<void> { await this.#known; await Promise.allSettled([...this.#pcs.values()].map((pc) => pc.fetch(target, { signal: AbortSignal.timeout(ms) }))); }
+  /** Does `act` with each of them, as far as it goes. */
+  async each(act: (fetch: PhonePc["fetch"]) => Promise<void>): Promise<void> { await this.#known; await Promise.allSettled([...this.#pcs.values()].map((pc) => act((target, init) => pc.fetch(target, init)))); }
   #seek(): Promise<void> { return this.#sought = Promise.race([this.#ask(), sleep(ACCOUNT_MS)]); }
 
   async #ask(): Promise<void> {
     this.#read = Date.now();
+    const ask = ++this.#asks;
     try {
       const listing = await this.#account.list("directory", "remote");
+      // one that was asked for before may have a PC in it that has left since
+      if (ask < this.#answered) return;
+      this.#answered = ask;
       // there is none for a sign-in that is over: another one may have its own by now
       if (listing || this.#signIn === null) remember(LISTED, listing && toKeep(listing));
       // just after a sign-in the account does not know this device yet: it is asked again as soon as somebody looks

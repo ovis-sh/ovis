@@ -1,5 +1,5 @@
 import { AccountService } from "../../../../packages/account/service.ts";
-import { sameSignIn } from "../../../../packages/account/service-wire.ts";
+import { type Fetch, sameSignIn } from "../../../../packages/account/service-wire.ts";
 import type { AccountSession, AccountStore } from "../../../../packages/account/store.ts";
 
 /**
@@ -14,7 +14,7 @@ export function holdingSessionStore(store: AccountStore): AccountStore {
     updateMany: (names, change) => store.updateMany(names, (current) => {
       const next = change(current);
       // nor is what the page says of the one that ended here put away for a sign-in that may still be called off
-      return { ...next, session: "session" in current ? current.session : undefined, ..."ended_signin" in current && { ended_signin: current.ended_signin } };
+      return { ...next, session: "session" in current ? current.session : undefined, ..."ended_signin" in current && { ended_signin: current.ended_signin }, ..."removed_signin" in current && { removed_signin: current.removed_signin } };
     }),
   };
 }
@@ -32,7 +32,7 @@ export async function installSignInAgain(store: AccountStore, from: AccountSessi
  * this device is as it was when somebody pressed: signed in as `from`, whose place it takes for the same account alone, or
  * not at all. One that is not kept ends at the service too. "other" is another account's.
  */
-export async function signInFor(store: AccountStore, from: AccountSession | undefined, run: (held: AccountStore) => Promise<AccountSession>, signal: AbortSignal, fetch?: typeof globalThis.fetch): Promise<AccountSession | "other" | null> {
+export async function signInFor(store: AccountStore, from: AccountSession | undefined, run: (held: AccountStore) => Promise<AccountSession>, signal: AbortSignal, fetch?: Fetch): Promise<AccountSession | "other" | null> {
   const made = await run(holdingSessionStore(store)), isOther = from !== undefined && made.account !== from.account;
   const kept = !isOther && (from ? await installSignInAgain(store, from, made, () => !signal.aborted)
     : await AccountService.storeSignIn(store, made, { wanted: (current) => !signal.aborted && current === undefined }));

@@ -125,8 +125,11 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
     await button(page, "Add this PC").click();
     await see(settings(page).getByText("Say yes on another device of your account to add this PC."));
     ok(await button(page, "Add this PC").isDisabled());
+    // however often the PC says something meanwhile
+    const says = setInterval(() => { pc.dev.accountId = null; void page.evaluate("window.tell()").catch(() => {}); }, 1_000);
     await page.evaluate("window.taken = 'declined'");
     await see(settings(page).getByRole("alert").getByText("Another device of your account said no."));
+    clearInterval(says);
     await page.evaluate("window.taken = 'waits'");
     await button(page, "Add this PC").click();
     await see(settings(page).getByText("Say yes on another device of your account to add this PC."));
@@ -150,6 +153,16 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
     await page.addInitScript("{ const before = globalThis.ovisWay; globalThis.ovisWay = (near) => ({ ...before(near), account: async () => null }); }");
     await page.reload();
     await see(settings(page).getByText("This page cannot sign in."));
+  } },
+
+  "nothing of the account is offered before the PC has said whether this device may do more than watch": { ...DESKTOP, async walk({ page, pc, open }) {
+    await account(page, true);
+    Object.assign(pc, { watch: true, silent: true });
+    await open("/next/settings/account");
+    await see(settings(page).getByRole("heading", { name: "Account", exact: true }).first());
+    await Bun.sleep(1_500);
+    equal(await settings(page).getByText("Signed in with GitHub").count(), 0);
+    equal(await button(page, "Remove attic").count(), 0);
   } },
 
   "an answer that wants a newer sign-in leads to one, though somebody is signed in": { ...DESKTOP, async walk({ page, open }) {

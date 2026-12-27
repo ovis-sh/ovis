@@ -4,14 +4,13 @@ import { startDeviceSignIn, startLinkPageSignIn } from "../../packages/account/d
 import { ACCOUNT_SESSION_EVENT, ACCOUNT_PROVIDERS, type AccountProvider, type AccountSession, type AccountStore, indexedAccountStore, watchAccountWrites } from "../../packages/account/store.ts";
 import { beginSignIn, SignInError } from "../../packages/account/signin.ts";
 import { ACCOUNT_OS_NAMES, accountLabel } from "../../packages/protocol/account-asker.ts";
-import { drivenHere, LOCAL_MACHINE, type Machine, machinePath } from "../../packages/protocol/machines.ts";
 import type { Account, AccountRefusal, SignedIn, SignInEnd } from "../client/way.ts";
 import { signInFor } from "./lib/account/heldSignIn.ts";
-import { addPc, blockAccountDevice, signsHere, takeAdded } from "./lib/account/manage.ts";
+import { addPc, blockAccountDevice, readAnew, signsHere, takeAdded } from "./lib/account/manage.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT, accountSilentSince } from "./lib/account/myPcs.ts";
 import { nativeSignIn, nativeSignInAvailable } from "./lib/account/native.ts";
 import { ownWindowRedirect, ownWindowSignIn } from "./lib/account/ownWindow.ts";
-import { trySignInKey } from "./lib/account/signInKey.ts";
+import { SIGN_IN_KEY_REGISTERED_EVENT, trySignInKey } from "./lib/account/signInKey.ts";
 import { reserveTab } from "./lib/externalLink.ts";
 import { inNativeApp } from "./lib/nativeApp.ts";
 import { deviceOs, thisDeviceLabel } from "./lib/phone.ts";
@@ -23,7 +22,9 @@ const os = () => deviceOs(navigator.userAgent, navigator.maxTouchPoints);
 /** Only what kind of fault it was: what a service says may have more in it. */
 const warn = (what: string, error: unknown): void => { console.warn(`Ovis: ${what}`, error instanceof AccountServiceError ? error.code : error instanceof Error ? error.name : ""); };
 
+class CameBackError extends Error {}
 function refusal(error: unknown): AccountRefusal {
+  if (error instanceof CameBackError) return "came_back";
   if (error instanceof SignedOutError) return "signed_out";
   if (error instanceof AccountServiceUnreachableError) return "unreachable";
   switch (error instanceof AccountServiceError ? error.code : "") {
@@ -41,21 +42,16 @@ async function tried(what: string, act: () => Promise<unknown>): Promise<Account
 const changed = (): void => { window.dispatchEvent(new Event(ACCOUNT_PCS_CHANGED_EVENT)); };
 
 /** A request to the PC that has served this page, from its own window. */
-const ask = (path: string, body?: object): Promise<Response> => fetch(path, body ? { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify(body) } : { cache: "no-store" });
+const ask = (path: string, body?: object): Promise<Response> => fetch(path, body ? { signal: patience(), method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify(body) } : { signal: patience(), cache: "no-store" });
 
-/** Every PC that is reached reads the account now, so that a device which was removed is out at once; the others do so within five minutes. */
-const READS = "account/status?fresh=1&reason=disconnect", READS_MS = 8_000;
-async function pcsRead(): Promise<void> {
-  const signal = AbortSignal.timeout(READS_MS), read = (id: string): Promise<Response> => fetch(machinePath(id, READS), { signal, cache: "no-store" });
-  await Promise.allSettled([read(LOCAL_MACHINE), fetch("/api/machines", { signal, cache: "no-store" }).then((answer) => answer.json() as Promise<{ machines?: Machine[] }>)
-    .then(({ machines = [] }) => Promise.allSettled(machines.filter((pc) => pc.id !== LOCAL_MACHINE && pc.state === "connected" && drivenHere(pc)).map((pc) => read(pc.id))))]);
-}
+/** Has `act` done with each PC that this device reaches by itself. */
+type EachPc = (act: (fetch: (target: string, init?: RequestInit) => Promise<Response>) => Promise<void>) => Promise<void>;
 
-/** All that is done from here is done for `session`, whoever signs in after it. `tellAll` reaches the PCs that this device reaches by itself. */
-async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: boolean, tellAll: TellAll): Promise<SignedIn> {
+/** All that is done from here is done for `session`, whoever signs in after it. */
+async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: boolean, eachPc: EachPc): Promise<SignedIn> {
   const service = indexedAccountService.forSignIn(session), own = service.ownSignIn(patience()).catch(() => false);
   /** Whether this sign-in may remove something: not one made with a code, nor one by a way that was only just added to the account. */
-  const removes = async (): Promise<boolean> => { const [isOwn, ways] = await Promise.all([own, service.identities().catch(() => null)]); return isOwn && !ways?.identities.some(({ provider, deniable_until: until }) => provider === session.provider && until !== undefined && Date.parse(until) > Date.now()); };
+  const removes = async (): Promise<boolean> => { const [isOwn, ways] = await Promise.all([own, service.identities().catch(() => null)]); return isOwn && ways !== null && !ways.identities.some(({ provider, deniable_until: until }) => provider === session.provider && until !== undefined && Date.parse(until) > Date.now()); };
   return {
     provider: session.provider, account: session.account,
     devices: async () => {
@@ -66,7 +62,8 @@ async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: b
         id: row.key, name: row.label, no: row.no, os: row.os && ACCOUNT_OS_NAMES[row.os], lastUse: row.lastUse, current: row.current,
         ...signs && !row.current ? { remove: () => tried("the device was not removed", async () => {
           await blockAccountDevice(service, session.account, row, signs);
-          for (const told of [...hosted ? [] : [pcsRead()], tellAll(`/api/${READS}`, READS_MS)]) told.catch((error: unknown) => { warn("a PC was not told of it", error); });
+          // nobody waits for one that is off
+          for (const told of [...hosted ? [] : [readAnew((target, init) => fetch(target, init))], eachPc(readAnew)]) told.catch((error: unknown) => { warn("a PC was not told of it", error); });
         }) } : {},
       }));
     },
@@ -79,8 +76,12 @@ async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: b
         const mayGo = waits ? isOwn && typeof listing === "string" : may && accountSilentSince(seen ?? pc.added_at, now);
         return { id, name: tailedName(accountLabel(label) || id.slice(0, 8), tails.get(id)), seen: seen === null ? null : Date.parse(seen), waits,
           ...mayGo ? { remove: () => tried("the PC was not removed", async () => {
-            try { await service.deletePc(id, waits ? listing! : undefined); } catch (error) { if (!listingChanged(error)) throw error; }
-            changed();
+            try {
+              // it may have come back, or come anew, since it was shown
+              const now = waits ? pc : (await service.listAllPcs(patience())).find((one) => one.server_id === id);
+              if (now && !waits && (now.listing_id !== listing || !accountSilentSince(now.last_seen_at ?? now.added_at, accountNow()))) throw new CameBackError();
+              if (now) await service.deletePc(id, waits ? listing! : undefined);
+            } catch (error) { if (!listingChanged(error)) throw error; } finally { changed(); }
           }) } : {} };
       });
     },
@@ -102,9 +103,8 @@ function ended(error: unknown, signal: AbortSignal): SignInEnd {
   return error instanceof TypeError || (error instanceof AccountServiceError && error.status >= 500) ? "unreachable" : "failed";
 }
 
-type TellAll = (target: string, ms: number) => Promise<void>;
 /** The account as this page may use it: null where it cannot sign in, as a page that a PC hands out without https. */
-export async function account(tellAll: TellAll = async () => {}): Promise<Account | null> {
+export async function account(eachPc: EachPc = async () => {}): Promise<Account | null> {
   const hosted = shellMode() === "relay", app = hosted && inNativeApp() && nativeSignInAvailable();
   const service = hosted ? shellAccountServiceOf(document, location.origin, inNativeApp()) : inNativeApp() ? null : pcAccountServiceOf(document, isSecureContext);
   if (service === null) return null;
@@ -113,11 +113,11 @@ export async function account(tellAll: TellAll = async () => {}): Promise<Accoun
   const offered = await offeredProviders(service, accountProvidersOf(document)), byCode = !hosted && redirect === null;
   return {
     ways: !byCode ? offered.providers : offered.page.length > 0 ? ["ovis"] : offered.device,
-    who: async () => { const session = await indexedAccountService.session(); return session ? signedIn(session, hosted, "own_window" in health, tellAll) : null; },
+    who: async () => { const session = await indexedAccountService.session(); return session ? signedIn(session, hosted, "own_window" in health, eachPc) : null; },
     follow: (heard) => {
       const stop = watchAccountWrites();
-      addEventListener(ACCOUNT_SESSION_EVENT, heard);
-      return () => { stop(); removeEventListener(ACCOUNT_SESSION_EVENT, heard); };
+      for (const event of [ACCOUNT_SESSION_EVENT, SIGN_IN_KEY_REGISTERED_EVENT]) addEventListener(event, heard);
+      return () => { stop(); for (const event of [ACCOUNT_SESSION_EVENT, SIGN_IN_KEY_REGISTERED_EVENT]) removeEventListener(event, heard); };
     },
     signIn: async (way, signal, shows) => {
       const provider = ACCOUNT_PROVIDERS.find((one) => one === way) as AccountProvider | undefined;
@@ -149,7 +149,8 @@ export async function account(tellAll: TellAll = async () => {}): Promise<Accoun
         const made = await keeps((held) => app ? nativeSignIn(provider, { store: held, service, wanted: () => !signal.aborted })
           : ownWindowSignIn(provider, { service, store: held, redirect: redirect!, signal, tab, blocked: (page) => shows({ page, code: null }) }));
         if (typeof made === "string") return made;
-        await trySignInKey(store, indexedAccountService, made, thisDeviceLabel());
+        // it is done, and nothing is left to be called off: `follow` hears of the key
+        trySignInKey(store, indexedAccountService, made, thisDeviceLabel()).catch((error: unknown) => { warn("this device's key was not registered", error); });
         return "done";
       } catch (error) { return ended(error, signal); }
     },

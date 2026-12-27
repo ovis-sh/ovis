@@ -4,9 +4,10 @@ import { newRecordId, signSafetyRecord } from "../../../../packages/crypto/accou
 import { ownPcProof } from "../../../../packages/account/pcProof.ts";
 import type { RegisteredDevice } from "../../../../packages/account/registeredDevices.ts";
 import { accountNow, type AccountService } from "../../../../packages/account/service.ts";
-import { AccountServiceError, NEW_PC_MS, sameSignIn } from "../../../../packages/account/service-wire.ts";
+import { AccountServiceError, type DirectoryPc, NEW_PC_MS, sameSignIn } from "../../../../packages/account/service-wire.ts";
 import type { AccountSession, AccountStore, SignInKey } from "../../../../packages/account/store.ts";
 import type { AccountOs } from "../../../../packages/protocol/account-asker.ts";
+import { drivenHere, LOCAL_MACHINE, type Machine, machinePath } from "../../../../packages/protocol/machines.ts";
 import { tailedName } from "../pcNames.ts";
 
 /** Whether `key` is this very sign-in's, confirmed, and what the account's list has as this device: only such a one signs a removal. */
@@ -28,6 +29,10 @@ export type Added = "done" | "relay_off" | "refused" | Waiting;
 export interface Waiting { readonly id: string; readonly listing: string | undefined; readonly until: number }
 interface Relay { readonly phase?: string; readonly server_id?: string | null; readonly public_key?: string | null; readonly relay?: string; readonly name?: string | null }
 
+const patience = (): AbortSignal => AbortSignal.timeout(15_000);
+/** Until when another device may say yes to a request. */
+const askedUntil = ({ asking_until: until, invited_at: invited, added_at: added }: DirectoryPc): number => typeof until === "string" ? Date.parse(until) : Date.parse(invited ?? added) + NEW_PC_MS;
+
 /**
  * Brings the PC that serves this page into the account, with one press in its own window: it is listed by its relay key and its
  * own proof, admitted by the service, and then takes the service's word itself (docs/account.md, "Adding a PC").
@@ -37,8 +42,13 @@ export async function addPc(service: AccountService, session: AccountSession, os
   if (relay.phase === "off") return "relay_off";
   const { server_id: id, public_key: key, relay: way } = relay;
   if (!id || !key || !way) return "refused";
-  const all = await service.listAllPcs(), listed = all.find((pc) => pc.server_id === id), others = new Set(all.filter((pc) => pc.server_id !== id && !pc.unconfirmed).map(({ label }) => label.toLowerCase()));
+  let all = await service.listAllPcs(patience());
+  const over = all.find((pc) => pc.server_id === id && pc.unconfirmed && accountNow() > askedUntil(pc));
+  // its time stays with it, so it goes, and a new one is made
+  if (over) { await service.deletePc(id, over.listing_id ?? undefined); all = all.filter((pc) => pc !== over); }
+  const listed = all.find((pc) => pc.server_id === id), others = new Set(all.filter((pc) => pc.server_id !== id && !pc.unconfirmed).map(({ label }) => label.toLowerCase()));
   const fresh = listed && !listed.completed_at && Date.now() - Date.parse(listed.invited_at ?? listed.added_at) < NEW_PC_MS;
+  let mine = listed?.listing_id;
   if (!fresh) {
     // a request that ran out is made again in its place; a service from before that has to be told to forget it
     const again = listed && !listed.completed_at ? await service.refreshPc(id, listed.listing_id ?? undefined) : null;
@@ -47,17 +57,18 @@ export async function addPc(service: AccountService, session: AccountSession, os
     if (again !== "refreshed") {
       const name = (relay.name || id.slice(0, 8)).slice(0, 48), label = others.has(name.toLowerCase()) ? tailedName(name.slice(0, 41), id.slice(0, 4)) : name;
       const proof = await ownPcProof(id, async (path) => { const answer = await ask(path, {}); if (!answer.ok) throw new Error(`${path}: ${answer.status}`); return answer.json(); });
-      await service.putPc(id, { label, public_key: Array.from(importPublicKey(key), (byte) => byte.toString(16).padStart(2, "0")).join(""), relay: way, ...os && { os }, ...proof }, undefined, undefined, { prove: true });
+      mine = (await service.putPc(id, { label, public_key: Array.from(importPublicKey(key), (byte) => byte.toString(16).padStart(2, "0")).join(""), relay: way, ...os && { os }, ...proof }, patience(), undefined, { prove: true }))?.listing_id;
     }
   }
   const { account, provider } = session;
   // the PC takes the word of this account's service alone
   if (!(await ask("/api/account/relay-account", { account, provider })).ok) return "refused";
-  try { await service.admitPc(id); }
+  try { await service.admitPc(id, patience()); }
   catch (error) {
     if (!(error instanceof AccountServiceError && error.code === "own_sign_in_required")) throw error;
-    const mine = (await service.listUnconfirmedPcs()).find((pc) => pc.server_id === id);
-    return mine ? { id, listing: mine.listing_id ?? undefined, until: typeof mine.asking_until === "string" ? Date.parse(mine.asking_until) : Date.parse(mine.invited_at ?? mine.added_at) + NEW_PC_MS } : "refused";
+    // another device may have said yes by now already, and another request may have come
+    const now = (await service.listAllPcs(patience())).find((pc) => pc.server_id === id && (pc.listing_id ?? undefined) === (mine ?? undefined));
+    return now ? { id, listing: now.listing_id ?? undefined, until: now.unconfirmed ? askedUntil(now) : accountNow() + NEW_PC_MS } : "refused";
   }
   return (await ask("/api/account/one-press", { account })).ok ? "done" : "refused";
 }
@@ -67,23 +78,40 @@ export async function addPc(service: AccountService, session: AccountSession, os
  * on the PC that asked and for that request: `stopped` where one of them is another by now, `declined` where the account has it no more.
  */
 export async function takeAdded(service: AccountService, store: AccountStore, session: AccountSession, waiting: Waiting, ask: (path: string, body?: object) => Promise<Response>): Promise<"done" | "waits" | "expired" | "declined" | "stopped" | "refused"> {
-  const isStill = async (): Promise<boolean> => { const now = await store.get("session"); return now !== undefined && sameSignIn(now, session); };
-  if (!await isStill() || (await (await ask("/api/relay")).json() as Relay).server_id !== waiting.id) return "stopped";
+  const isOver = (): boolean => accountNow() > waiting.until, now = async (): Promise<"stopped" | null> => {
+    const [held, relay] = await Promise.all([store.get("session"), ask("/api/relay").then((answer) => answer.json() as Promise<Relay>)]);
+    return held !== undefined && held.account === session.account && sameSignIn(held, session) && relay.server_id === waiting.id ? null : "stopped";
+  };
+  /** The next press makes a new one, which only this sign-in can make room for. */
   const expires = async (): Promise<"expired"> => {
-    // its time stays with it, so it is taken back here for the next press to make a new one
-    if (waiting.listing !== undefined) await service.deletePc(waiting.id, waiting.listing).catch((error: unknown) => { if (!(error instanceof AccountServiceError)) throw error; });
+    const gone = service.deletePc(waiting.id, waiting.listing).catch((error: unknown) => { console.warn("Ovis: the request that ran out stays in the account", error instanceof Error ? error.name : ""); });
+    await Promise.race([gone, new Promise((done) => { setTimeout(done, 5_000); })]);
     return "expired";
   };
-  if (accountNow() > waiting.until) return expires();
-  const listed = (await service.listAllPcs()).find((pc) => pc.server_id === waiting.id);
-  if (!listed || (waiting.listing !== undefined && listed.listing_id != null && listed.listing_id !== waiting.listing)) return "declined";
-  if (!await isStill()) return "stopped";
+  // nothing that does not answer keeps it past its time
+  if (isOver()) return expires();
+  if (await now()) return "stopped";
+  const listed = (await service.listAllPcs(patience())).find((pc) => pc.server_id === waiting.id);
+  if (!listed || (listed.listing_id ?? undefined) !== waiting.listing) return "declined";
+  // all of it once more, right before it counts
+  if (await now()) return "stopped";
+  if (isOver()) return expires();
   const answer = await ask("/api/account/one-press", { account: session.account });
   if (answer.ok) return "done";
   switch ((await answer.json().catch(() => null) as { error?: { code?: string } } | null)?.error?.code) {
     case "no_admission": case "account_unavailable": return "waits";
     case "listing_expired": return expires();
     case "in_account": return (await (await ask("/api/account/status")).json() as { account?: unknown }).account === session.account ? "done" : "stopped";
-    default: return "refused";
+    case undefined: default: return "refused";
   }
+}
+
+/** Has the PC behind `ask`, and all that it passes on, read the account now, so that a device which was removed is out at once; the others do so within five minutes. */
+export async function readAnew(ask: (target: string, init: RequestInit) => Promise<Response>): Promise<void> {
+  const init: RequestInit = { signal: AbortSignal.timeout(8_000), cache: "no-store" }, read = (id: string): Promise<Response> => ask(machinePath(id, "account/status?fresh=1&reason=disconnect"), init);
+  const others = async (): Promise<unknown> => {
+    const { machines = [] } = await (await ask("/api/machines", init)).json() as { machines?: Machine[] };
+    return Promise.allSettled(machines.filter((pc) => pc.id !== LOCAL_MACHINE && pc.state === "connected" && drivenHere(pc)).map((pc) => read(pc.id)));
+  };
+  await Promise.allSettled([read(LOCAL_MACHINE), others()]);
 }

@@ -289,3 +289,18 @@ it("asks the account anew once a PC came to it or left it on this page", async (
   for (let i = 0; i < 200 && shown.list().length > 1; i += 1) await Promise.resolve();
   expect(shown.list().length).toBe(1);
 });
+
+it("takes no list that was asked for before a later one that is there already", async () => {
+  jest.useFakeTimers();
+  const session = { account: "me", sign_in_id: "i1" }, join = { relay: "wss://relay.test", server_public_key: "k" }, asks: PromiseWithResolvers<never>[] = [];
+  const listing = (...pcs: object[]): never => ({ account: "me", browserSignInId: "i1", pcs }) as never, turns = async (): Promise<void> => { for (let i = 0; i < 100; i += 1) await Promise.resolve(); };
+  const shown = new Shown(ME), pcs = new PhonePcs(shown, () => {}, { devices: { list: async () => [] }, accounts: { get: (async () => session) as never }, account: () => ({ list: () => { const one = Promise.withResolvers<never>(); asks.push(one); return one.promise; } }) });
+  void pcs.find(OTHER);
+  await turns();
+  window.dispatchEvent(new Event("ovis:account-pcs-changed"));
+  asks.at(-1)!.resolve(listing());
+  await turns();
+  asks[0]!.resolve(listing({ server_id: OTHER, name: "Studio", joined: true, accountOpen: true, join }));
+  await turns();
+  expect([asks.length, shown.list().length]).toEqual([2, 1]);
+});
