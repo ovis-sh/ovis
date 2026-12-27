@@ -6,13 +6,17 @@ import { isLined } from "./paths.ts";
 
 /** Whether the text that is read now has a footnote of that name. */
 let isNote = (_id: string): boolean => false;
-/** So deep quotes and lists stand in each other; what is in deeper ones stands there as it was written. The stack ends somewhere else on each device, and what goes past it takes the whole text with it. */
+/** So deep quotes and lists stand in each other. One with deeper ones in it stands there as it was written, all of it: in the innermost there would be room for one letter in a line. The stack ends somewhere else on each device, and what goes past it takes the whole text with it. */
 const DEEPEST = 200;
-let deep = 0;
-function within<T>(reads: () => T): T | undefined {
-  if (deep >= DEEPEST) return undefined;
+let deep = 0, isDeeper = false;
+function within<T extends Tokens.Blockquote | Tokens.List>(reads: () => T | undefined): T | undefined {
+  if (deep >= DEEPEST) { isDeeper = true; return undefined; }
+  if (deep === 0) isDeeper = false;
   deep += 1;
-  try { return reads(); } finally { deep -= 1; }
+  let token: T | undefined;
+  try { token = reads(); } finally { deep -= 1; }
+  // no type of the reader's own: what draws it shows what it does not know as it was written
+  return token && deep === 0 && isDeeper ? { type: "unread", raw: token.raw } as unknown as T : token;
 }
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
 export const reader = new Marked(cjkFriendly(), { breaks: true, extensions: [...footnotes, ...formulas], tokenizer: {

@@ -1,3 +1,3 @@
 ### Fixed
-- In the new screens a file or an answer with thousands of quotes or lists in each other is read down
-  to 200 levels, and what is deeper stands there as it was written. Safari could report an error for it.
+- In the new screens quotes or lists that stand more than 200 deep in each other are shown as they were
+  written, with the rest of the file or the answer around them. Safari could report an error for them.
