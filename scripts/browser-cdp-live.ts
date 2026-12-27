@@ -320,9 +320,10 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
   await check("a window waits until a second tool is ready there too, and one that this closes before it runs leaves the page going", async () => {
     assert.ok(site !== null && cdp !== null);
     const its = site, second = await plainTool(cdp), closes = async () => { await second.call("Target.closeTarget", { targetId: (await second.window()).targetInfo!.targetId }); second.forgets(); };
-    const asked = its.context().waitForEvent("dialog"), opened = failure(its.click("#terms")), { sessionId } = await second.window();
-    // fixed wait: Playwright says long before that it is ready, and the window would ask by then
-    await Bun.sleep(1_000);
+    let asks = false;
+    const asked = its.context().waitForEvent("dialog").finally(() => { asks = true; }), opened = failure(its.click("#terms")), { sessionId } = await second.window();
+    // Playwright is ready long before that
+    for (const till = Date.now() + 1_000; Date.now() < till; await Bun.sleep(20)) assert.ok(!asks, "the window ran before the second tool was ready there");
     for (const method of ["Page.enable", "Runtime.runIfWaitingForDebugger"]) await second.call(method, {}, sessionId);
     await second.hears((one) => one.method === "Page.javascriptDialogOpening" && one.sessionId === sessionId);
     await (await asked).accept();
