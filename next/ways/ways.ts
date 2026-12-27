@@ -6548,6 +6548,107 @@ export const WAYS: Ways = {
     deepEqual([await rows(), await leftBelow(page.getByRole("log")) < 1], [marked, true]);
   } },
 
+  "a long answer beside the conversation is read to its end in its own card, and one can go on asking there": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const card = page.getByRole("region", { name: "Side question" }), long = (name: string): string => Array.from({ length: 40 }, (_, i) => `${name} ${i}. ${"More words of it. ".repeat(4)}`).join("\n\n");
+    const ends = async (last: string): Promise<void> => {
+      await card.getByRole("button", { name: "Show more" }).tap();
+      await card.evaluate((box) => { box.scrollTop = box.scrollHeight; });
+      await until(() => card.getByText(last).evaluate((line) => { const { top, bottom } = line.getBoundingClientRect(), box = line.closest("section")!.getBoundingClientRect(); return top >= box.top && bottom <= box.bottom; }));
+    };
+    pc.aside = { answer: long("First") };
+    await write(page, "/btw How is it?");
+    await ends("First 39.");
+    pc.aside = { answer: long("Second") };
+    await card.getByRole("textbox", { name: "Ask a follow-up…" }).fill("And then?");
+    await page.keyboard.press("Enter");
+    await ends("Second 39.");
+    deepEqual(pc.asides.map(({ question, before }) => [question, before.map(({ question }) => question)]), [["How is it?", []], ["And then?", ["How is it?"]]]);
+    await card.getByRole("textbox", { name: "Ask a follow-up…" }).tap();
+    ok((await card.boundingBox())!.height <= page.viewportSize()!.height / 2 + 1);
+    await card.evaluate((box) => { box.scrollTop = 0; });
+    await card.getByRole("button", { name: "Close" }).tap();
+    await gone(card);
+  } },
+
+  "what stands before the lines of a list has its room, also with three figures and with large letters": { size: { width: 390, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ chatFontSize: 24, chatFontFamily: "monospace" })); });
+    pc.another("pay", talk({ type: "user", text: "3. third\n7. seventh" }, { type: "text", text: "98. before\n99. as it was\n100. after\n\n1. [ ] to do\n2. [x] done" }));
+    await open();
+    await see(page.getByText("as it was"));
+    // a sign is no part of the page's text: as wide as the same words in the same letters
+    const room = await page.getByRole("log").locator("ol > li").evaluateAll((lines) => lines.map((line) => {
+      const { fontFamily, fontSize, fontWeight } = getComputedStyle(line, "::marker"), ink = document.createElement("canvas").getContext("2d")!, list = line.parentElement!, chat = line.closest("[role=log]")!.getBoundingClientRect();
+      ink.font = `${fontWeight} ${fontSize} ${fontFamily}`;
+      return { value: (line as HTMLLIElement).value, left: line.getBoundingClientRect().left - ink.measureText(`${(line as HTMLLIElement).value || 1}. `).width - Math.max(chat.left, list.closest(".me")?.getBoundingClientRect().left ?? 0) };
+    }));
+    ok(room.length >= 7 && room.every(({ left }) => left >= 0), JSON.stringify(room));
+    deepEqual(room.slice(0, 5).map(({ value }) => value), [3, 7, 98, 99, 100]);
+    // a phone draws the chosen 24 px larger still
+    ok(await page.getByText("as it was").evaluate((words) => parseFloat(getComputedStyle(words).fontSize)) >= 24);
+  } },
+
+  "a formula in a block of its own language is drawn as one, in the colour of the words around it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", talk({ type: "text", text: "So it is:\n\n```math\n\\sum_{i=1}^{n} i\n```\n\nAnd no more." }));
+    await open();
+    const formula = page.getByRole("log").locator(".katex-display .katex");
+    await see(formula);
+    equal(await page.getByRole("log").locator("figure").count(), 0);
+    equal(await formula.evaluate((one) => getComputedStyle(one).color), await page.getByText("And no more.").evaluate((one) => getComputedStyle(one).color));
+  } },
+
+  "a diagram fetches nothing that its words name, whatever its first line asks for, and takes the colours of another theme": { async walk({ page, pc, open }) {
+    const away: string[] = [];
+    page.on("request", (request) => { if (request.url().includes("away.example")) away.push(request.url()); });
+    pc.gone("question:q1");
+    const loose = '%%{init: {"securityLevel": "loose", "theme": "forest", "themeVariables": {"mainBkg": "#123456", "primaryColor": "#123456"}, "htmlLabels": true, "flowchart": {"htmlLabels": true}, "dompurifyConfig": {"FORBID_TAGS": [], "ADD_TAGS": ["iframe", "video", "audio", "img"]}}}%%';
+    const tags = ["<video src='https://away.example/v.mp4' autoplay></video>", "<audio src='https://away.example/a.mp3' autoplay></audio>", "<iframe src='https://away.example/i'></iframe>", "<img src='https://away.example/p.png'>"].join("");
+    pc.another("pay", talk({ type: "text", text: [`flowchart TD\n  a["${tags}one"] --> b`, `classDiagram\n  class A["${tags}two"]`, `stateDiagram-v2\n  s1: ${tags}three`].map((code) => `\`\`\`mermaid\n${loose}\n${code}\n\`\`\``).concat('```mermaid\n%%{init: {"securityLevel": "sandbox"}}%%\nflowchart TD\n  c --> d\n```').join("\n\n") }));
+    await open();
+    const drawn = page.locator(".says img");
+    // the last one asks for a page of its own: that would be no picture, and it stayed code
+    await until(async () => await drawn.count() === 4);
+    deepEqual(away, []);
+    // nor has it the colours that they ask for: it could not be read on the ground of this page
+    for (const one of await drawn.all()) ok(!/#123456|#cde498/i.test(decodeURIComponent((await one.getAttribute("src"))!)), "a diagram has the colours of its first line");
+    // but for its number, another one each time, and the colour of the whole, which it is given once it is drawn
+    const sources = (): Promise<string[]> => drawn.evaluateAll((all) => all.map((one) => decodeURIComponent((one as HTMLImageElement).src).replace(/diagram-\d+/g, "").replace(/ color="[^"]*"/, ""))), before = await sources();
+    await page.evaluate(() => { const { dataset } = document.documentElement; dataset["theme"] = dataset["theme"] === "light" ? "dark" : "light"; });
+    await until(async () => { const now = await sources(); return now.length === before.length && now.every((one, i) => one !== before[i]); });
+    deepEqual(away, []);
+  } },
+
+  "one line of a tool that never ends is folded, opened by a press, and copied whole": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const line = Array.from({ length: 3_000 }, (_, i) => `value${i}`).join(" ");
+    pc.another("pay", talk({ type: "user", text: "Show me" }, { type: "tool", name: "Bash", summary: "cat data.json", ok: true }, { type: "text", text: "There it is." }));
+    pc.details.set("e1", { given: { command: "cat data.json" }, answer: line });
+    await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { globalThis.taken = text; } } })");
+    await open();
+    const log = page.getByRole("log"), said = log.locator("pre", { hasText: "value0 " }), long = async (): Promise<number> => (await said.textContent())!.length;
+    await log.getByRole("button", { name: "cat data.json" }).tap();
+    await see(said);
+    ok(await long() < 7_000, String(await long()));
+    const all = log.getByRole("button", { name: /^Show all/ });
+    await show(all);
+    await all.tap();
+    await until(async () => await long() >= line.length);
+    await said.locator("xpath=..").getByRole("button", { name: "Copy" }).first().click();
+    await until(async () => await page.evaluate("globalThis.taken") === line);
+  } },
+
+  "a finger that draws a chat on past its first line loads no page anew": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    await see(box(page));
+    // a browser on a phone takes such a stroke for its own wherever no part on the way says that it ends there, and what is not kept would be lost
+    const ends = await page.locator(".chat .scroller").evaluate((box) => { const all: string[] = []; for (let one: Element | null = box; one; one = one.parentElement) if (one === box || one === document.body) all.push(getComputedStyle(one).overscrollBehaviorY); return all; });
+    ok(ends.length === 2 && ends.every((one) => one === "contain" || one === "none"), JSON.stringify(ends));
+  } },
+
   "an address in code can be pressed, also across its colours, and the code is copied as it is": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const code = "// see https://example.com/guide에서\nconst at = 'https://example.com/a?b=1';\nopen(`https://${host}/`);";
@@ -14141,19 +14242,89 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.getByRole("button", { name: "Alerts on this device" }).count(), 0);
   } },
 
+  "what goes on by itself in a page that nobody sees is told once: by one sound and by one alert": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const context = page.context(), title = "Watch the build", agent = { id: "agy", name: "Antigravity" };
+    pc.gone("question:q1");
+    await context.addInitScript(played);
+    await context.addInitScript(alone, false);
+    await page.clock.install();
+    pc.change("retry", { agent, title, status: "working", since: Date.now() - 120_000 });
+    await elsewhere(page, open);
+    await until(async () => await page.evaluate("localStorage.getItem('ovis:next-alerts')") === "push");
+    await wakes(page);
+    let step = 0;
+    /** `retry` is so, and the page has heard of it. */
+    const comes = async (to: Page, change: Parameters<ScriptedPc["change"]>[1]): Promise<void> => {
+      pc.change("retry", { since: Date.now(), ...change });
+      pc.change("count", { title: `Step ${++step}` });
+      await see(to.getByRole("heading", { name: `Step ${step}`, exact: true }));
+    };
+    const shown = (): Promise<string[]> => page.evaluate("navigator.serviceWorker.getRegistration('/').then((one) => one.getNotifications()).then((all) => all.map(({ title }) => title))");
+    const hide = (to: Page, hidden: boolean): Promise<void> => to.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    // a sound waits a second for what other windows say, and no longer knows of it a minute later: one step over both would leave it out
+    const pass = async (ms: number): Promise<void> => { for (const step of [2_000, ms - 2_000]) { await Bun.sleep(300); await page.clock.fastForward(step); } await Bun.sleep(300); };
+    await until(async () => (await shown()).length === 0);
+    await hide(page, true);
+    await comes(page, { status: "done" });
+    await pass(5_000);
+    deepEqual(await heard(page), [880, 660]);
+    // it goes on before the alert was due: nobody has been told, and its next end is the one to tell
+    await comes(page, { status: "working" });
+    await pass(61_000);
+    deepEqual(await shown(), []);
+    await comes(page, { status: "done", continued: true });
+    await pass(61_000);
+    deepEqual(await shown(), [title]);
+    for (let turn = 0; turn < 2; turn++) {
+      await comes(page, { status: "working" });
+      await until(async () => (await shown()).length === 0);
+      await comes(page, { status: "done", continued: true });
+      await pass(61_000);
+      deepEqual(await shown(), []);
+    }
+    deepEqual(await heard(page), [880, 660]);
+    // what somebody asks for next is told anew
+    await comes(page, { status: "working", continued: undefined });
+    await comes(page, { status: "done" });
+    await pass(61_000);
+    deepEqual([await shown(), await heard(page)], [[title], [880, 660, 880, 660]]);
+  } },
+
+  "where a push told of a finish that nobody saw, the page says nothing of what goes on by itself after that, but of an error": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(alone, true);
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ alertDone: "always" }))`);
+    pc.change("export", { status: "working", since: Date.now() });
+    pc.change("retry", { agent: { id: "agy", name: "Antigravity" }, title: "Watch the build", status: "working", since: Date.now() - 120_000 });
+    await elsewhere(page, open);
+    let step = 0;
+    const comes = async (change: Parameters<ScriptedPc["change"]>[1]): Promise<void> => {
+      pc.change("retry", { since: Date.now(), ...change });
+      pc.change("count", { title: `Step ${++step}` });
+      await see(page.getByRole("heading", { name: `Step ${step}`, exact: true }));
+    };
+    const hide = (hidden: boolean): Promise<void> => page.evaluate(`Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange"));`);
+    await comes({ status: "working", since: Date.now() - 120_000 });
+    await hide(true);
+    await comes({ status: "done" });
+    await hide(false);
+    await comes({ status: "working" });
+    await comes({ status: "done", continued: true });
+    // the first thing that is told is the next one: any before it would stand there first, for some seconds
+    pc.change("export", { status: "done", since: Date.now() });
+    await see(note(page));
+    ok((await note(page).innerText()).includes("내보내기 버튼"));
+    pc.change("export", { status: "working", since: Date.now() });
+    await gone(note(page));
+    pc.change("retry", { failed: true });
+    await see(note(page).getByText("Stopped on an error"));
+    // the browser never said that no push can come, or this has shown nothing
+    equal(await page.evaluate("localStorage.getItem('ovis:next-alerts')"), null);
+  } },
+
   "a page that is open shows its alerts by itself where no push brings them, and takes them back": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
     const mini = pcs.get("mini")!, context = page.context();
-    await context.addInitScript(() => {
-      let up: { title: string; body: string; tag: string; data: object; close(): void }[] = [{ title: "of a page that is gone", body: "", tag: "alone |gone", data: {}, close: () => { up = up.slice(1); } }];
-      Object.assign(globalThis, { Notification: class { static permission = "granted"; static requestPermission = () => Promise.resolve("granted"); }, PushManager: class {} });
-      const one = { scope: "", active: { postMessage() {} }, update: () => Promise.resolve(),
-        // as in Brave until somebody allows it there, which says so after the list has asked how it is with the alerts
-        pushManager: { getSubscription: () => Promise.resolve(null), subscribe: () => new Promise((_, no) => { setTimeout(() => no(new DOMException("Registration failed", "AbortError")), 1_000); }) },
-        getNotifications: ({ tag }: { tag?: string } = {}) => Promise.resolve(up.filter((shown) => tag === undefined || shown.tag === tag)),
-        showNotification: (title: string, given: { body: string; tag: string; data: object }) => { const shown = { title, ...given, close: () => { up = up.filter((other) => other !== shown); } }; up = [...up.filter(({ tag }) => tag !== given.tag), shown]; return Promise.resolve(); },
-      };
-      for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
-    });
+    await context.addInitScript(alone, false);
     await page.clock.install();
     // what the list asked at first, before that was known, is answered last
     const { promise: isKnown, resolve: answer } = Promise.withResolvers<void>();
@@ -16168,6 +16339,18 @@ async function beside(page: Page): Promise<void> {
 }
 /** Presses a key until the page may sound: a press before what sounds is there, as on a busy machine, does nothing. */
 const wakes = (page: Page): Promise<void> => until(async () => { await page.keyboard.press("Shift"); return page.evaluate<boolean>("globalThis.woken === true"); });
+/** Runs in a page before its own scripts: what it shows as an alert is kept, and no push comes, or with `pushes` it may. */
+function alone(pushes: boolean): void {
+  let up: { title: string; body: string; tag: string; data: object; close(): void }[] = [{ title: "of a page that is gone", body: "", tag: "alone |gone", data: {}, close: () => { up = up.slice(1); } }];
+  Object.assign(globalThis, { Notification: class { static permission = "granted"; static requestPermission = () => Promise.resolve("granted"); }, PushManager: class {} });
+  const one = { scope: "", active: { postMessage() {} }, update: () => Promise.resolve(),
+    // as in Brave until somebody allows it there, which says so after the list has asked how it is with the alerts
+    pushManager: { getSubscription: () => Promise.resolve(null), subscribe: () => new Promise((_, no) => { if (!pushes) setTimeout(() => no(new DOMException("Registration failed", "AbortError")), 1_000); }) },
+    getNotifications: ({ tag }: { tag?: string } = {}) => Promise.resolve(up.filter((shown) => tag === undefined || shown.tag === tag)),
+    showNotification: (title: string, given: { body: string; tag: string; data: object }) => { const shown = { title, ...given, close: () => { up = up.filter((other) => other !== shown); } }; up = [...up.filter(({ tag }) => tag !== given.tag), shown]; return Promise.resolve(); },
+  };
+  for (const name of ["getRegistration", "register"]) Object.defineProperty(navigator.serviceWorker, name, { value: () => Promise.resolve(one) });
+}
 /** Runs in a page before its own scripts: sounds are on, and what would be played is written down instead. */
 function played(): void {
   localStorage.setItem("ovis:settings", JSON.stringify({ alertSound: true, alertDone: "always" }));
