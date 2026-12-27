@@ -8,7 +8,16 @@ const WORDS = {
 }[language];
 const STANDS_MS = 2_500;
 
-let line: HTMLElement | undefined, timer: ReturnType<typeof setTimeout>;
+let line: HTMLElement | undefined, timer: ReturnType<typeof setTimeout>, hidden: HTMLElement | undefined;
+
+/** On a phone what is told takes the place of the title of the page for that moment, as over it neither could be read. */
+function standIn(said: HTMLElement): void {
+  if (hidden) hidden.style.visibility = "";
+  hidden = matchMedia("(max-width: 768px)").matches ? [...document.querySelectorAll<HTMLElement>("[data-title]")].findLast((one) => one.checkVisibility({ visibilityProperty: true })) : undefined;
+  const at = hidden?.getBoundingClientRect();
+  Object.assign(said.style, at ? { inset: `${at.top + at.height / 2}px auto auto ${at.left}px`, margin: "0", translate: "0 -50%", maxWidth: `max(${at.width}px, 12rem)` } : { inset: "", margin: "", translate: "", maxWidth: "" });
+  if (hidden) hidden.style.visibility = "hidden";
+}
 
 /** Says it over whatever is open, for a moment. The line stands there without a word before: a screen reader reads what is said in it, and not what comes with it. */
 export function tell(what: keyof typeof WORDS): void {
@@ -18,7 +27,8 @@ export function tell(what: keyof typeof WORDS): void {
   clearTimeout(timer);
   said.textContent = "";
   timer = setTimeout(() => {
+    standIn(said);
     said.textContent = WORDS[what];
-    timer = setTimeout(() => { said.textContent = ""; }, STANDS_MS);
+    timer = setTimeout(() => { said.textContent = ""; if (hidden) hidden.style.visibility = ""; hidden = undefined; }, STANDS_MS);
   }, 50);
 }
