@@ -632,9 +632,11 @@ export const NEW_WAYS: Ways = {
     await see(page.getByText("This is no address of a repository, an issue or a pull request."));
     await address.fill("acme/web#7");
     await see(page.getByText(/gh on this PC is not signed in.*only the repository is opened/));
-    // it stays for whoever goes to sign in
+    // no address is written down, as any may hold a secret: a page that is loaded anew has none
+    ok(!(await page.evaluate<string>("JSON.stringify({ ...sessionStorage })")).includes("acme/web"));
     await page.reload();
-    equal(await address.inputValue(), "acme/web#7");
+    await tap(page.getByRole("button", { name: "Git / Issue / PR", exact: true }));
+    equal(await address.inputValue(), "");
     await address.fill("acme/web");
     await see(begin);
     await field(page, "Clone into").fill("~/work/web");
@@ -661,6 +663,20 @@ export const NEW_WAYS: Ways = {
     await see(page.getByRole("dialog", { name: /^New workspace/ }));
     ok(!/s3cret|alice/.test(await held()));
     equal(pc.gitsAsked.some((asked) => /s3cret/.test(asked)), false);
+    // whatever of an address stands in the field of the folder
+    for (const [typed, rest] of [["ssh://alice:s3cret", "@"], ["ssh://forge.test/acme?token=s3cret", ""]] as const) {
+      await field(page, "Directory").fill("");
+      await field(page, "Directory").pressSequentially(typed);
+      ok(!/s3cret/.test(await page.evaluate<string>("JSON.stringify({ ...sessionStorage })")), typed);
+      if (!rest) continue;
+      await page.keyboard.type(rest);
+      await refuses();
+      await page.reload();
+      await see(field(page, "Directory"));
+      ok(!/s3cret|alice/.test(await held()));
+    }
+    await page.reload();
+    ok(!/s3cret/.test(await held()));
     // one that signs in with a key has no secret in it
     await page.getByRole("button", { name: "Git / Issue / PR", exact: true }).click();
     await address.fill("git@github.com:acme/app.git");

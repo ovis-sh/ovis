@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Workspace } from "../protocol/v1.ts";
@@ -94,6 +94,9 @@ it("begins several pull requests at once, each at its own commit, and leaves no 
   const numbers = Array.from({ length: 12 }, (_, at) => at + 1);
   for (const number of numbers) { git("forge", "commit", "-q", "--allow-empty", "-m", `pull ${number}`); git("forge", "update-ref", `refs/pull/${number}/head`, "HEAD"); }
   const wanted = numbers.map((number) => said("forge", "rev-parse", `refs/pull/${number}/head`));
+  // whoever else fetches reads that
+  writeFileSync(join(shop, ".git/FETCH_HEAD"), "another's");
   expect(await Promise.all(numbers.map((number) => baseOf(shop, `fix/${number}`, `refs/pull/${number}/head`)))).toEqual(wanted);
+  expect(readFileSync(join(shop, ".git/FETCH_HEAD"), "utf8")).toBe("another's");
   expect(said("shop", "for-each-ref", "--format=%(refname)").split("\n").sort()).toEqual(["refs/heads/main", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
 }, 20_000);

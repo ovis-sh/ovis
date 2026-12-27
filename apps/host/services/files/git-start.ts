@@ -4,7 +4,7 @@
  */
 import { existsSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 
 import { gitEnvironment } from "../../../../packages/hc/worktrees.ts";
 import type {
@@ -492,6 +492,8 @@ function calledReally(path: string): string {
   catch { const above = dirname(path); return above === path ? path : join(calledReally(above), basename(path)); }
 }
 
+const isWithin = (folder: string, path: string): boolean => path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
+
 export async function cloneRepository(req: WorkspaceCloneRequest): Promise<WorkspaceCloneResponse> {
   const httpsUrl = req.clone_url.trim();
   const sshUrl = typeof req.ssh_url === "string" && req.ssh_url.trim() ? req.ssh_url.trim() : null;
@@ -502,7 +504,8 @@ export async function cloneRepository(req: WorkspaceCloneRequest): Promise<Works
   if (!absTarget) throw new GitStartError("invalid_target_dir", "Choose a valid destination folder on this PC.", 400);
 
   const key = calledReally(absTarget);
-  if (cloning.has(key)) throw new GitStartError("clone_running", "A clone into that folder is running already.", 409);
+  // also in one that is being filled, or around it: git empties the folder of a clone that fails, with all that lies in it
+  if ([...cloning].some((one) => one === key || isWithin(one, key) || isWithin(key, one))) throw new GitStartError("clone_running", "A clone into that folder, or one in it or around it, is running already.", 409);
 
   // If destination already exists: allow reusing ONLY if it's already a checkout of the same remote!
   if (existsSync(absTarget)) {

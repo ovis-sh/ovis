@@ -80,11 +80,11 @@ const PULLED = /^refs\/(?:pull|merge-requests)\/\d{1,10}\/head$/, FETCH_MS = 40_
 /** The commit a new branch is to begin at, fetched where `base` names a pull request; any other base is for git to know. */
 export async function baseOf(folder: string | undefined, branch: string, base: string | undefined): Promise<string | undefined> {
   if (!folder || !base || !PULLED.test(base)) return base;
-  // FETCH_HEAD is that of whichever fetch ended last
+  // FETCH_HEAD is that of whichever fetch ended last, and others read it
   const ref = `refs/ovis/start/${crypto.randomUUID()}`;
   let commit: string;
   try {
-    await git(folder, ["fetch", "--quiet", "--no-tags", "origin", `+${base}:${ref}`], FETCH_MS);
+    await git(folder, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", `+${base}:${ref}`], FETCH_MS);
     commit = (await git(folder, ["rev-parse", "--verify", ref], LISTS_MS)).trim();
   } finally { await git(folder, ["update-ref", "-d", ref], LISTS_MS).catch(() => {}); }
   const own = await git(folder, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], LISTS_MS).then((one) => one.trim(), () => null);

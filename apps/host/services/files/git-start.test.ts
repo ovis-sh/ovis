@@ -99,10 +99,13 @@ describe("a clone", () => {
       process.env["GIT_CONFIG_GLOBAL"] = join(root, "gitconfig");
       const clone = (repo: string, target_dir: string) => cloneRepository({ clone_url: `https://forge.test/acme/${repo}.git`, ssh_url: null, target_dir }).then(({ path }) => path, (error: { code: string }) => error.code);
       const first = clone("shop", target);
-      while (!existsSync(target)) await Bun.sleep(5);
+      const deadline = Date.now() + 10_000;
+      while (!existsSync(target)) { if (Date.now() > deadline) throw new Error("the clone did not begin"); await Bun.sleep(5); }
       // the same folder by another name too
       symlinkSync(join(root, "work"), join(root, "link"));
       expect(await Promise.race([Promise.all([clone("shop", target), clone("none", target), clone("shop", join(root, "link/shop"))]), Bun.sleep(5_000)])).toEqual(["clone_running", "clone_running", "clone_running"]);
+      // git empties the folder of a clone that fails, with all that lies in it
+      expect(await Promise.race([Promise.all([clone("shop", join(target, "inner")), clone("shop", join(root, "work"))]), Bun.sleep(5_000)])).toEqual(["clone_running", "clone_running"]);
       writeFileSync(goes, "");
       expect(await first).toBe(target);
       expect(existsSync(join(target, ".git/HEAD"))).toBe(true);
