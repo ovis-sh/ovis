@@ -443,11 +443,11 @@ export const PAGE_WAYS: Ways = {
     pc.off = true;
     pc.cut();
     await see(page.getByText(/Reconnecting|Not connected|Cannot reach|Connection lost|Offline/).first());
-    const stands = (): Promise<unknown[]> => linesOf(page).evaluate((box) => [box.dataset["was"], box.scrollTop]);
-    equal(JSON.stringify(await stands()), JSON.stringify(["here", place]));
+    const stands = (): Promise<unknown[]> => inBox.locator("pre.lines").evaluate((box) => [box.dataset["was"], box.scrollTop, box.textContent]);
+    equal(JSON.stringify(await stands()), JSON.stringify(["here", place, pc.files.get(path)]));
     pc.off = false;
     await see(page.getByText("Connected", { exact: true }).first());
-    equal(JSON.stringify(await stands()), JSON.stringify(["here", place]));
+    equal(JSON.stringify(await stands()), JSON.stringify(["here", place, pc.files.get(path)]));
     equal(await inBox.getByRole("alert").count(), 0);
   } },
 
@@ -474,16 +474,25 @@ export const PAGE_WAYS: Ways = {
     pc.files.set(path, "first line\n\n  third, set in\n\n\nlast line\n");
     await open(fileAt(path));
     await see(page.locator('[data-n="6"]'));
-    const copied = (from: number, to: number, end: number): Promise<string> => linesOf(page).evaluate((box, [from, to, end]) => {
-      const first = (n: number): Text => { const all = document.createTreeWalker(box.querySelector(`[data-n="${n}"]`)!, 4); return all.nextNode() as Text; }, range = document.createRange();
-      range.setStart(first(from!), from === 1 ? 6 : 0);
-      range.setEnd(first(to!), end!);
-      getSelection()!.removeAllRanges();
-      getSelection()!.addRange(range);
-      const event = new ClipboardEvent("copy", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
-      box.dispatchEvent(event);
-      return event.clipboardData!.getData("text/plain") || getSelection()!.toString();
-    }, [from, to, end]);
+    // what is pasted from it stands in a field of the page
+    await page.evaluate(() => { const field = document.createElement("textarea"); field.id = "pasted"; field.style.cssText = "position:fixed;top:0;left:0;z-index:9999"; document.body.append(field); });
+    const copied = async (from: number, to: number, end: number): Promise<string> => {
+      await linesOf(page).evaluate((box, [from, to, end]) => {
+        const first = (n: number): Text => { const all = document.createTreeWalker(box.querySelector(`[data-n="${n}"]`)!, 4); return all.nextNode() as Text; }, range = document.createRange();
+        range.setStart(first(from!), from === 1 ? 6 : 0);
+        range.setEnd(first(to!), end!);
+        box.focus();
+        getSelection()!.removeAllRanges();
+        getSelection()!.addRange(range);
+      }, [from, to, end]);
+      await page.keyboard.press("ControlOrMeta+c");
+      const field = page.locator("#pasted");
+      await field.fill("");
+      await field.focus();
+      await page.keyboard.press("ControlOrMeta+v");
+      await until(async () => await field.inputValue() !== "");
+      return field.inputValue();
+    };
     equal(await copied(1, 6, 4), "line\n\n  third, set in\n\n\nlast");
     equal(await copied(3, 3, 7), "  third");
   } },
@@ -496,6 +505,7 @@ export const PAGE_WAYS: Ways = {
     await until(() => pc.sent.get("/home/me/shop/empty.ts") === 1);
     await gone(page.getByText("Opening…"));
     equal(await page.locator("[data-box]").getByRole("alert").count(), 0);
+    equal((await page.locator("[data-box]:not([hidden]) pre.lines").innerText()).trim(), "");
     // it can be written in as any other
     await page.locator("[data-box]").getByRole("button", { name: "Edit" }).click();
     await page.locator("[data-box]").getByRole("textbox", { name: "empty.ts" }).fill("const first = 1;");
