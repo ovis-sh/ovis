@@ -21,8 +21,8 @@ async function read(url: string): Promise<void> {
   if (held.get(url) === one && one.turn === mine) settle(url, (before) => value === null ? { ...before, failed: true } : { value, failed: false });
 }
 
-/** What a PC says at `url`, the same wherever it is shown: the search of the settings shows a card beside its page. `failed`: it was not read the last time. `put`: what the PC answered to a change. */
-export function useTold<T>(url: string | null): { readonly told: T | null; readonly failed: boolean; readonly read: () => Promise<void>; readonly put: (value: T) => void } {
+/** What a PC says at `url`, the same wherever it is shown: the search of the settings shows a card beside its page. `failed`: it was not read the last time. `put`: what the PC answered to a change. `reached`: without it nobody asks, and what was told stays. */
+export function useTold<T>(url: string | null, reached = true): { readonly told: T | null; readonly failed: boolean; readonly read: () => Promise<void>; readonly put: (value: T) => void } {
   const subscribe = useCallback((changed: () => void) => {
     if (url === null) return () => {};
     const one = held.get(url) ?? { told: NONE, turn: 0, readers: new Set() };
@@ -30,6 +30,6 @@ export function useTold<T>(url: string | null): { readonly told: T | null; reado
     return () => { one.readers.delete(changed); if (one.readers.size === 0) held.delete(url); };
   }, [url]);
   const { value, failed } = useSyncExternalStore(subscribe, () => url === null ? NONE : held.get(url)?.told ?? NONE), again = useCallback(async () => { if (url !== null) await read(url); }, [url]);
-  useEffect(() => { void again(); }, [again]);
+  useEffect(() => { if (reached) void again(); }, [again, reached]);
   return { told: value as T | null, failed, read: again, put: useCallback((now: T) => { if (url !== null) settle(url, () => ({ value: now, failed: false })); }, [url]) };
 }
