@@ -3925,6 +3925,8 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => page.url().includes("/pane/pay"));
     await page.mouse.move(...at);
     await see(right.locator(".xterm-cursor-pointer"));
+    // what the other pane or the pointer over the link asked for is not counted
+    asked.length = 0;
     await page.mouse.click(...at);
     await see(box);
     ok(asked.length > 0, "the file is asked for by another way than the one that is counted here");
