@@ -9,7 +9,7 @@ import { timeOf } from "./chat/foot.tsx";
 import { t as chat } from "./chat/words.ts";
 import { ROW } from "./box/frame.tsx";
 import { t as files } from "./box/words.ts";
-import { AddressFields, calledBy, gitWords, toBegin, useAddress, wordsFor } from "./git-address.tsx";
+import { AddressFields, calledBy, gitWords, holdsSecret, mayKeep, toBegin, useAddress, wordsFor } from "./git-address.tsx";
 import { closeOver, go } from "./go.ts";
 import { assign, goneIn, groupIn, keepGroup } from "./group-edit.ts";
 import { groupsNow, machineOf } from "./groups.ts";
@@ -166,7 +166,7 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
   const known = recent(pc);
   const /* herdr gives the number of a workspace again */ begun = `${pc.address}|${workspace?.id ?? ""}|${workspace?.name ?? ""}`, usual = workspace ? workFolder(pc, workspace) : known[0] ?? "~", [folder, pickFolder] = useState(() => (workspace?.folder === undefined && written.get(begun)?.folder) || usual), [browsing, setBrowsing] = useState(false), [every, showEvery] = useState(false), [pressed, setPressed] = useState(false), [meant, setMeant] = useState<string | null>(null);
   /** Begins at an address and not in a folder; null for a folder. */
-  const [git, setGit] = useState(() => workspace ? null : written.get(begun)?.git ?? null), at = useAddress(pc, git), inFolder = git === null ? folder : "";
+  const [git, setGit] = useState(() => workspace ? null : written.get(begun)?.git ?? null), [refused, refuse] = useState(false), at = useAddress(pc, git), inFolder = git === null ? folder : "";
   const [anew] = useState(() => !askedSince.has(pc.address));
   useEffect(() => { askedSince.add(pc.address); }, []);
   // work begun now would begin beside the folder somebody just gives a name
@@ -287,7 +287,7 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
     if ("failed" in to) { at.again(); return setState(to); }
     await start({ ...to, ...name.trim() && { name: name.trim() }, ...chosen && { start: chosen } });
   };
-  const beginsAt = (address: string | null): void => { setGit(address); write(begun, { git: address || undefined }); setBrowsing(false); unname(() => null); setState({}); };
+  const beginsAt = (written: string | null): void => { const secret = written !== null && holdsSecret(written), address = secret ? "" : written; refuse(secret); setGit(address); write(begun, { git: address && mayKeep(address) ? address : undefined }); setBrowsing(false); unname(() => null); setState({}); };
   // it says what the work is about until somebody writes something else, and is no draft
   const filled = useRef(""), about = git === null ? "" : wordsFor(at);
   useEffect(() => {
@@ -323,9 +323,9 @@ function Form({ place, pcs, pc, own, workspace, earlier, tree: wants, setTree, o
           {workspace && where}
           {!tree && !earlier && who}
           {source}
-          {git !== null ? <AddressFields pc={pc} value={git} onChange={beginsAt} field={FIELD} choice={`${CHOICE} rounded-md`} at={at} /> : asks ? <Field label={WORDS.folder}>
+          {git !== null ? <AddressFields refused={refused} pc={pc} value={git} onChange={beginsAt} field={FIELD} choice={`${CHOICE} rounded-md`} at={at} /> : asks ? <Field label={WORDS.folder}>
             <div className="flex gap-2">
-              <input ref={path} onBlur={showEnd} className={`${FIELD} font-mono`} value={folder} aria-label={WORDS.folder} required onChange={({ target }) => { if (!workspace && /^(?:https?:\/\/|git@)/i.test(target.value.trim())) beginsAt(target.value.trim()); else setFolder(target.value); }} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} />
+              <input ref={path} onBlur={showEnd} className={`${FIELD} font-mono`} value={folder} aria-label={WORDS.folder} required onChange={({ target }) => { if (!workspace && (holdsSecret(target.value) || /^(?:https?:\/\/|git@)/i.test(target.value.trim()))) beginsAt(target.value.trim()); else setFolder(target.value); }} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} />
               <button type="button" className={`${CHOICE} flex-none rounded-md`} aria-pressed={browsing} onClick={() => { setBrowsing(!browsing); unname(() => null); }}><FolderOpen size={16} />{WORDS.browse}</button>
             </div>
             {browsing && <Browse {...{ pc, naming, setNaming, making, unname }} at={folder} onPick={setFolder} onDone={(shown) => { if (shown !== folder) setFolder(shown); setBrowsing(false); unname(() => null); }} />}

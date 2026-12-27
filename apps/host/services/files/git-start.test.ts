@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testGitEnv } from "../../../../scripts/test-git.ts";
 import { asAnotherAccounts } from "./git-refusal.fixture.ts";
-import { cloneRefusal, listOpenPullRequests, normalizeRemoteKey, parseGitTarget, type OpenWorkspaceContext } from "./git-start.ts";
+import { cloneRefusal, cloneRepository, listOpenPullRequests, normalizeRemoteKey, parseGitTarget, type OpenWorkspaceContext } from "./git-start.ts";
 
 describe("parseGitTarget", () => {
   it("parses GitHub shorthand owner/repo", () => {
@@ -76,6 +76,44 @@ describe("a clone that git refuses", () => {
     expect(refusal("remote: Repository not found.", "fatal: repository 'https://github.com/acme/none/' not found")[0]).toBe("clone_denied");
     expect(refusal("error: 5 bytes of body are still expected", "fatal: early EOF")).toEqual(["clone_failed", "fatal: early EOF"]);
   });
+});
+
+describe("a clone", () => {
+  it("does not call a folder of this PC that may not be written a repository without rights", () => {
+    const code = (line: string) => cloneRefusal(`Cloning into '/srv/shop'...\n${line}\n`).code;
+    expect(code("fatal: could not create work tree dir '/srv/shop': Permission denied")).toBe("clone_failed");
+    expect(code("error: unable to create file a.ts: Permission denied")).toBe("clone_failed");
+    expect(code("git@github.com: Permission denied (publickey).")).toBe("clone_denied");
+  });
+
+  it("runs once for a folder, and one that fails takes away only what it made", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ovis-clone-"))), forge = join(root, "forge"), goes = join(root, "goes"), target = join(root, "work/shop"), before = process.env["GIT_CONFIG_GLOBAL"];
+    try {
+      const git = (...args: string[]): void => { if (Bun.spawnSync(["git", "-C", forge, ...args], { env: testGitEnv() }).exitCode !== 0) throw new Error(`git ${args.join(" ")} failed`); };
+      mkdirSync(forge);
+      git("init", "-q", "-b", "main");
+      git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one");
+      // it answers once `goes` is there, and has only acme/shop
+      writeFileSync(join(root, "ssh"), `#!/bin/sh\nfor last; do :; done\nwhile [ ! -e '${goes}' ]; do sleep 0.05; done\ncase "$last" in *acme/shop*) exec git upload-pack '${forge}';; esac\necho 'ERROR: Repository not found.' >&2; exit 1\n`, { mode: 0o755 });
+      writeFileSync(join(root, "gitconfig"), `[core]\n\tsshCommand = ${join(root, "ssh")}\n[url "git@forge.test:"]\n\tinsteadOf = https://forge.test/\n`);
+      process.env["GIT_CONFIG_GLOBAL"] = join(root, "gitconfig");
+      const clone = (repo: string, target_dir: string) => cloneRepository({ clone_url: `https://forge.test/acme/${repo}.git`, ssh_url: null, target_dir }).then(({ path }) => path, (error: { code: string }) => error.code);
+      const first = clone("shop", target);
+      while (!existsSync(target)) await Bun.sleep(5);
+      // the same folder by another name too
+      symlinkSync(join(root, "work"), join(root, "link"));
+      expect(await Promise.race([Promise.all([clone("shop", target), clone("none", target), clone("shop", join(root, "link/shop"))]), Bun.sleep(5_000)])).toEqual(["clone_running", "clone_running", "clone_running"]);
+      writeFileSync(goes, "");
+      expect(await first).toBe(target);
+      expect(existsSync(join(target, ".git/HEAD"))).toBe(true);
+      expect(await clone("shop", target)).toBe(target);
+      // of one that failed nothing is left, and what was there before stays
+      expect([await clone("none", join(root, "work/none")), existsSync(join(root, "work/none")), await clone("none", target), existsSync(join(target, ".git/HEAD"))]).toEqual(["clone_denied", false, "target_exists", true]);
+    } finally {
+      if (before === undefined) delete process.env["GIT_CONFIG_GLOBAL"]; else process.env["GIT_CONFIG_GLOBAL"] = before;
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 20_000);
 });
 
 describe("open pull requests on a PC without gh (#7535)", () => {

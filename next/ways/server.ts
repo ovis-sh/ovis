@@ -124,6 +124,7 @@ export class ScriptedPc {
   alertTryFails: { status: number; code: string } | null = null;
   /** By what somebody writes as the address of a repository, an issue or a pull request, what is there; and what was cloned, once `cloning` is over, unless `noClone` says why not. */
   readonly gits = new Map<string, Record<string, unknown>>();
+  readonly gitsAsked: string[] = [];
   readonly cloned: unknown[] = [];
   cloning: Promise<void> = Promise.resolve();
   noClone: string | null = null;
@@ -805,7 +806,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       const [, gitPc = "local", gitSub] = /^\/api\/(?:machines\/([^/]+)\/)?workspace\/(git-resolve|clone)$/.exec(pathname) ?? [], ofGit = gitSub && pcs().get(gitPc === "local" ? "" : gitPc);
       if (ofGit) {
         const asked = await request.json() as { input: string; target_dir: string }, no = (code: string, status: number): Response => Response.json({ error: { code, message: code } }, { status });
-        if (gitSub === "git-resolve") { const found = ofGit.gits.get(asked.input); return found ? Response.json(found) : no("invalid_git_target", 400); }
+        if (gitSub === "git-resolve") { ofGit.gitsAsked.push(asked.input); const found = ofGit.gits.get(asked.input); return found ? Response.json(found) : no("invalid_git_target", 400); }
         ofGit.cloned.push(asked);
         await ofGit.cloning;
         return ofGit.noClone ? no(ofGit.noClone, 422) : Response.json({ path: asked.target_dir.replace("~", "/home/me"), cloned_via: "https" });

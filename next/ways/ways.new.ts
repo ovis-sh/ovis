@@ -606,7 +606,8 @@ export const NEW_WAYS: Ways = {
     await until(() => pc.layouts.length > at);
     const { start, ...tree } = pc.layouts.at(-1) as { start: { agent: string; first: { text: string } } };
     deepEqual([tree, start.agent, start.first.text], [{ do: "new_worktree", workspace: "checkout", branch: "fix/cart", base: "refs/pull/42/head" }, "claude", "Finish it"]);
-    await until(() => path(page).startsWith("/next/pane/"));
+    // what was begun comes back with a page that is loaded before its message has gone
+    await until(async () => path(page).startsWith("/next/pane/") && !await page.evaluate<boolean>("/going:/.test(sessionStorage.getItem('ovis:next-new-work') ?? '')"));
     // whose branch is open already gets a tab there: git makes no second checkout of it
     withTrees(pc);
     pc.put({ ...pc.entities.get("workspace:refund") as Workspace, branch: "fix/cart" }, { ...pc.entities.get("workspace:checkout") as Workspace, repo: { id: "/home/me/shop/.git", linked: false } });
@@ -627,7 +628,7 @@ export const NEW_WAYS: Ways = {
     await tap(page.getByRole("button", { name: "Git / Issue / PR", exact: true }));
     const address = field(page, "Repository, issue, or PR URL"), begin = page.getByRole("button", { name: "Clone & start", exact: true });
     ok((await address.boundingBox())!.height >= 44);
-    await address.fill("nonsense here");
+    await address.fill("not/an/address");
     await see(page.getByText("This is no address of a repository, an issue or a pull request."));
     await address.fill("acme/web#7");
     await see(page.getByText(/gh on this PC is not signed in.*only the repository is opened/));
@@ -642,5 +643,27 @@ export const NEW_WAYS: Ways = {
     const { do: what, folder } = pc.layouts.at(-1) as { do: string; folder: string };
     deepEqual([what, folder], ["new_workspace", "/home/me/work/web"]);
     await until(() => path(page).startsWith("/next/pane/"));
+  } },
+
+  "the address of a repository that holds a name and a password is refused at once, and nothing of it stays": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/new");
+    const address = field(page, "Repository, issue, or PR URL"), held = (): Promise<string> => page.evaluate<string>("JSON.stringify([{ ...sessionStorage }, { ...localStorage }, document.body.innerHTML, [...document.querySelectorAll('input, textarea')].map((one) => one.value)])");
+    const refuses = async (): Promise<void> => { await see(page.getByText("An address with a name or a password in it is not taken.", { exact: false })); equal(await address.inputValue(), ""); ok(!/s3cret|alice/.test(await held())); };
+    await field(page, "Directory").fill("https://alice:s3cret@github.com/acme/app");
+    await refuses();
+    // nor while it is typed, before its @ tells what it is
+    await address.pressSequentially("https://alice:s3cret");
+    ok(!/s3cret/.test(await page.evaluate<string>("JSON.stringify({ ...sessionStorage })")));
+    await address.pressSequentially("@");
+    await refuses();
+    await page.reload();
+    await see(page.getByRole("dialog", { name: /^New workspace/ }));
+    ok(!/s3cret|alice/.test(await held()));
+    equal(pc.gitsAsked.some((asked) => /s3cret/.test(asked)), false);
+    // one that signs in with a key has no secret in it
+    await page.getByRole("button", { name: "Git / Issue / PR", exact: true }).click();
+    await address.fill("git@github.com:acme/app.git");
+    equal(await address.inputValue(), "git@github.com:acme/app.git");
   } },
 };

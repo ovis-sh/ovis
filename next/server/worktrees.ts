@@ -80,8 +80,14 @@ const PULLED = /^refs\/(?:pull|merge-requests)\/\d{1,10}\/head$/, FETCH_MS = 40_
 /** The commit a new branch is to begin at, fetched where `base` names a pull request; any other base is for git to know. */
 export async function baseOf(folder: string | undefined, branch: string, base: string | undefined): Promise<string | undefined> {
   if (!folder || !base || !PULLED.test(base)) return base;
-  await git(folder, ["fetch", "--quiet", "--no-tags", "origin", base], FETCH_MS);
-  const commit = (await git(folder, ["rev-parse", "FETCH_HEAD"], LISTS_MS)).trim(), own = await git(folder, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], LISTS_MS).then((one) => one.trim(), () => null);
+  // FETCH_HEAD is that of whichever fetch ended last
+  const ref = `refs/ovis/start/${crypto.randomUUID()}`;
+  let commit: string;
+  try {
+    await git(folder, ["fetch", "--quiet", "--no-tags", "origin", `+${base}:${ref}`], FETCH_MS);
+    commit = (await git(folder, ["rev-parse", "--verify", ref], LISTS_MS)).trim();
+  } finally { await git(folder, ["update-ref", "-d", ref], LISTS_MS).catch(() => {}); }
+  const own = await git(folder, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], LISTS_MS).then((one) => one.trim(), () => null);
   // a branch of that name is checked out as it is, and may be about something else
   const within = (one: string, other: string): Promise<boolean> => git(folder, ["merge-base", "--is-ancestor", one, other], LISTS_MS).then(() => true, () => false);
   if (own && !await within(own, commit) && !await within(commit, own)) throw new Refusal(`There is already another branch called ${branch} here`);

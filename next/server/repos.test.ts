@@ -83,3 +83,17 @@ it("begins a branch at the pull request its base names, and not at another branc
   git("shop", "commit", "-q", "--allow-empty", "-m", "mine");
   expect(await of("main")).toBe("There is already another branch called main here");
 });
+
+it("begins several pull requests at once, each at its own commit, and leaves no ref of them", async () => {
+  using here = made();
+  const { root, git } = here, shop = join(root, "shop"), said = (folder: string, ...args: string[]): string => Bun.spawnSync(["git", "-C", join(root, folder), ...args]).stdout.toString().trim();
+  mkdirSync(join(root, "forge"));
+  git("forge", "init", "-q", "-b", "main");
+  git("forge", "commit", "-q", "--allow-empty", "-m", "one");
+  git("forge", "clone", "-q", ".", "../shop");
+  const numbers = Array.from({ length: 12 }, (_, at) => at + 1);
+  for (const number of numbers) { git("forge", "commit", "-q", "--allow-empty", "-m", `pull ${number}`); git("forge", "update-ref", `refs/pull/${number}/head`, "HEAD"); }
+  const wanted = numbers.map((number) => said("forge", "rev-parse", `refs/pull/${number}/head`));
+  expect(await Promise.all(numbers.map((number) => baseOf(shop, `fix/${number}`, `refs/pull/${number}/head`)))).toEqual(wanted);
+  expect(said("shop", "for-each-ref", "--format=%(refname)").split("\n").sort()).toEqual(["refs/heads/main", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+}, 20_000);
