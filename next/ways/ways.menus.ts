@@ -1472,6 +1472,52 @@ export const MENU_WAYS: Ways = {
     }
   } },
 
+  "a pull request that begins in a worktree is not said to have been started where that was another one before it": { ...PC, async walk({ page, pc, open }) {
+    const urls = [1, 2].map((number) => `https://github.com/me/shop/pull/${number}`), item = { repo: "me/shop", repo_name: "shop", host: "github", base_ref: "main", state: "open", draft: false, author: "mina", checks_state: "none", checks_label: "", review_decision: null, pane_id: null, workspace_id: null, repo_workspace_id: null };
+    pc.agents = pc.agents.map((one) => one.id === "claude" ? { ...one, first: true } : one);
+    pc.pulls.set("prs", { items: urls.map((url, at) => ({ ...item, url, number: at + 1, title: `Number ${at + 1}`, head_ref: `b${at + 1}` })), repos_checked: 1, cli_warning: null });
+    urls.forEach((url, at) => pc.gits.set(url, { kind: "pr", host: "github", host_name: "github.com", repo: "me/shop", repo_name: "shop", clone_url: "https://github.com/me/shop.git", ssh_url: null, suggested_dir: "~/work/shop", existing: { workspace_id: "checkout", label: "checkout-api", cwd: "~/shop" }, number: at + 1, title: `Number ${at + 1}`, url, branch: `b${at + 1}`, base_branch: "main", fetch_ref: `refs/pull/${at + 1}/head`, author: "mina", checks_state: "none", cli_warning: null }));
+    await open("/next/pane/pay");
+    const popup = page.getByRole("dialog", { name: /^New workspace/ }), address = page.getByLabel("Repository, issue, or PR URL"), first = page.getByLabel("First message (optional)"), of = page.getByText(/^No answer from the PC/), before = page.getByText(/^The start before this one got no answer/), start = popup.getByRole("button", { name: "Start", exact: true });
+    const begins = async (title: string): Promise<void> => {
+      await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Pull requests" }).click();
+      await page.getByRole("listitem").filter({ hasText: title }).getByRole("button", { name: "Start in worktree", exact: true }).click();
+      await see(address);
+    };
+    await begins("Number 1");
+    await picks(page, "Claude Code");
+    await see(page.getByText(/^Makes a worktree of b1/));
+    await first.fill("Mine");
+    pc.loseNext = 1;
+    await start.click();
+    await see(of);
+    await page.keyboard.press("Escape");
+    await gone(popup);
+    // the same one is that one
+    await begins("Number 1");
+    await see(of);
+    await page.keyboard.press("Escape");
+    await gone(popup);
+    // of another it is said that it was before this, and what was typed is there still
+    await begins("Number 2");
+    await see(before);
+    equal(await of.count(), 0);
+    deepEqual([await address.inputValue(), await first.inputValue()], [urls[1], "Mine"]);
+    await see(page.getByText(/^Makes a worktree of b2/));
+    const at = pc.layouts.length;
+    await start.click();
+    await until(() => pc.layouts.length > at);
+    equal((pc.layouts.at(-1) as { branch?: string }).branch, "b2");
+    await gone(popup);
+    // and whoever began was told: nothing of it comes back, also with a page that is loaded anew
+    await until(async () => !await page.evaluate<boolean>("/going:/.test(sessionStorage.getItem('ovis:next-new-work') ?? '')"));
+    await open("/next/new");
+    await see(start);
+    equal(await before.count() + await of.count(), 0);
+    equal(await first.count() ? await first.inputValue() : "", "");
+  } },
+
   "the pull requests of a workspace can still be read once the last pane of its PC has closed": { ...PC, async walk({ page, pc, open }) {
     pc.pulls.set("pr 484", { title: "Same key, same answer", author: "mina", state: "open", draft: false, head_ref: "same-key", base_ref: "main", checks: [] });
     await open("/next/");
