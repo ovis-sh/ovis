@@ -131,6 +131,8 @@ export const KEPT_WAYS: Ways = {
     await strip.click();
     await see(limits);
     await limits.getByRole("button", { name: "Refresh" }).focus();
+    // it was held in truth: a worker that has the page may go past a route
+    equal(await page.locator(".terminal").count(), 0);
     go();
     await see(page.locator(".terminal").first());
     equal(await limits.isVisible(), true);
