@@ -2892,6 +2892,7 @@ export const MENU_WAYS: Ways = {
     await menuOf(page, row(page, "agent", "|export"));
     await entry(page, "Unlock agent").click();
     await until(() => (pc.preferences["lockedAgents"] as string[]).join() === "local:retry");
+    equal((pc.entities.get("pc") as Pc).pins?.some(({ locked }) => locked), false);
     await until(async () => await tab.getByRole("img", { name: /is locked/ }).count() === 0);
     deepEqual([pc.lockings, pc.layouts], [[], []]);
   } },

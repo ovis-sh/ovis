@@ -6,6 +6,7 @@ import { HerdrLifetime } from "../herdr-host/herdr-lifetime.ts";
 import { finishHerdrIdentity, herdrLifetime } from "../panes/finishes.ts";
 import { forgetPaneTranscriptState } from "../panes/transcript-state.ts";
 import type { OrderSequence } from "../platform/order-sequence.ts";
+import { capabilities } from "../runtime/capabilities.ts";
 
 /** What a request ends, by herdr's own ids. `group`: with the workspaces of its worktrees. */
 export interface Ending { panes: readonly string[]; places: readonly string[] }
@@ -50,8 +51,9 @@ export class SessionManager {
         : await paneGet(target.paneId).then(({ pane_id }) => pane_id, (error: unknown) => { if (error instanceof HerdrError && error.code === "pane_not_found") return undefined; throw error; });
       const ends = panes.filter((pane) => "paneId" in target ? pane.pane_id === paneId : "tabId" in target ? pane.tab_id === target.tabId : pane.workspace_id === target.workspaceId);
       const home = "workspaceId" in target ? target.workspaceId : ends[0]?.workspace_id, own = workspaces.find(({ workspace_id }) => workspace_id === home)?.worktree;
-      // with all that a repository's own workspace has, a herdr that was set to ask nothing (confirm_close) ends the workspaces of its worktrees too
-      const isAll = "workspaceId" in target ? target.group || own?.is_linked_worktree === false : own?.is_linked_worktree === false && panes.every((pane) => pane.workspace_id !== home || ends.includes(pane));
+      // with all that a repository's own workspace has, a herdr that was set to ask nothing (confirm_close) ends the workspaces of its worktrees too; herdr-core does not
+      const cascades = own?.is_linked_worktree === false && capabilities().attach !== "hc";
+      const isAll = "workspaceId" in target ? target.group || cascades : cascades && panes.every((pane) => pane.workspace_id !== home || ends.includes(pane));
       const group = own && isAll ? workspaces.filter(({ worktree }) => worktree?.repo_key === own.repo_key).map(({ workspace_id }) => workspace_id) : [];
       return {
         panes: panes.filter((pane) => ends.includes(pane) || group.includes(pane.workspace_id)).map(({ pane_id }) => pane_id),

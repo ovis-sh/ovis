@@ -1044,7 +1044,10 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
           const entity = target.entities.get("pc") as Pc | undefined;
           if (entity) {
             const showUsage = target.preferences["showUsage"];
-            target.put({ ...entity, settings: projectNextSettings(target.preferences), ...typeof showUsage === "boolean" && { usage: showUsage } });
+            // as an older PC tells them, which keeps the locks with its settings
+            const { agentLocks, lockedAgents } = target.preferences, locks = agentLocks === true && Array.isArray(lockedAgents) ? lockedAgents : [];
+            const pins = entity.locks ? undefined : entity.pins?.map(({ pc, kind, id }) => ({ ...pc !== undefined && { pc }, kind, id, ...pc === undefined && kind === "pane" && locks.includes(`local:${id}`) && { locked: true } }));
+            target.put({ ...entity, ...pins && { pins }, settings: projectNextSettings(target.preferences), ...typeof showUsage === "boolean" && { usage: showUsage } });
           }
           return Response.json({ revision: target.preferencesRev, settings: target.preferences });
         }

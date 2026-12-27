@@ -2,6 +2,7 @@ import { expect, it, spyOn } from "bun:test";
 import type { SessionSnapshot } from "../../../packages/protocol/protocol.ts";
 import * as herdr from "../herdr/client.ts";
 import { herdrLifetime } from "../panes/finishes.ts";
+import * as caps from "../runtime/capabilities.ts";
 import { SessionManager } from "./session-manager.ts";
 
 const roster: SessionSnapshot = {
@@ -107,5 +108,12 @@ it("looks at all that ends with what is closed, before it closes it", async () =
     expect(await ends({ paneId: "w1:p1" })).toEqual({ panes: ["w1:p1", "w2:p1"], places: ["w1", "w2"] });
     expect(await ends({ tabId: "t1" })).toEqual({ panes: ["w1:p1", "w2:p1"], places: ["t1", "w1", "w2"] });
     for (const close of closes) expect(close).not.toHaveBeenCalled();
+    // herdr-core ends what is named and nothing with it, but for a group that is asked for
+    const core = spyOn(caps, "capabilities").mockReturnValue({ ...caps.capabilities(), attach: "hc" });
+    try {
+      expect(await ends({ paneId: "w1:p1" })).toEqual({ panes: ["w1:p1"], places: [] });
+      expect(await ends({ workspaceId: "w1", group: false })).toEqual({ panes: ["w1:p1"], places: ["w1"] });
+      expect(await ends({ workspaceId: "w1", group: true })).toEqual({ panes: ["w1:p1", "w2:p1"], places: ["w1", "w1", "w2"] });
+    } finally { core.mockRestore(); }
   } finally { for (const spy of [read, get, ...closes]) spy.mockRestore(); }
 });

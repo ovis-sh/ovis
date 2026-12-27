@@ -33,7 +33,7 @@ export function isLocked(pc: PcView, pane: Pane): boolean {
 /** Whether that PC keeps locks. An older one would end the agent all the same. */
 export const keepsLocks = (pc: PcView): boolean => pcOf(pc)?.locks === true;
 /** The pin of an agent that such an older one tells to be locked, as it is by today's Ovis: that keeps it with the settings. */
-const oldLock = (pc: PcView, pane: Pane): Pin | undefined => pinsIn(pcs).find(({ on, kind, id, locked }) => locked && on === pc && kind === "pane" && id === todays(pane));
+const oldLock = (pc: PcView, pane: Pane): Pin | undefined => pinsIn(pcs).find(({ on, kind, id, locked }) => locked && (on === pc || (pc.twin === true && on.server === pc.server)) && kind === "pane" && id === todays(pane));
 async function letGo({ pc, id }: Pin): Promise<string | null> {
   const key = `${pc ?? "local"}:${id}`;
   return editShared(ownOf(pcs), ["agentLocks", "lockedAgents"], ({ lockedAgents: all }) => Array.isArray(all) && all.includes(key) ? { lockedAgents: all.filter((one) => one !== key) } : null);

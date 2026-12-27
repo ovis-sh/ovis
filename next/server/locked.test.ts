@@ -112,6 +112,7 @@ it("ends nothing while nobody knows which agents are locked", async () => {
   await using here = pc(() => ["p1"]);
   const folder = join(here.folder, "next-locks");
   // no folder stands there, but something that cannot be read as one
+  rmSync(folder, { recursive: true, force: true });
   writeFileSync(folder, "");
   await here.again();
   expect([await here.told(), await here.lock("p2")]).toEqual([[], 500]);
@@ -204,6 +205,33 @@ it("gives up a lock of today's Ovis whose agent is gone for good, and asks for n
   await here.again();
   here.now.shows = read(pane("p9", "new"));
   expect([await here.change({ do: "close_tab", tab: "p9-tab" }), await here.told(), asked]).toEqual([undefined, [], 1]);
+});
+
+it("goes on after a restart with what it had not yet taken over of today's Ovis", async () => {
+  await using here = pc(() => ["p1", "p3"]);
+  // the runtime leaves p3 out, and Ovis is started anew before it is there
+  expect(await here.told()).toEqual(["p1"]);
+  await here.again();
+  const all = here.now.shows;
+  here.now.shows = read(pane("p1", "a"), pane("p2", "b"), pane("p3", "c"));
+  expect([await here.change({ do: "close", pane: "p3" }), await here.told()]).toEqual([LOCKED, ["p1", "p3"]]);
+  here.now.shows = all;
+});
+
+it("knows after a restart where one stood that is locked and missing, and only there", async () => {
+  await using here = pc();
+  await here.told();
+  await here.lock("p1");
+  await here.again();
+  here.now.shows = { ...read(pane("p2", "b")), tabs: [{ kind: "tab", id: "p1-tab", name: null, shape: { pane: "p2" }, alone: null }, { kind: "tab", id: "t", name: null, shape: { pane: "p2" }, alone: null }] } as unknown as Reading;
+  expect([await here.change({ do: "close_tab", tab: "p1-tab" }), await here.change({ do: "close_tab", tab: "t" })]).toEqual([UNREAD, undefined]);
+});
+
+it("keeps the others where a new lock makes the folder again that somebody deleted", async () => {
+  await using here = pc();
+  await here.lock("p1");
+  rmSync(join(here.folder, "next-locks"), { recursive: true });
+  expect([await here.lock("p2"), await here.told(), await here.change({ do: "close", pane: "p1" })]).toEqual([204, ["p1", "p2"], LOCKED]);
 });
 
 it("lets go of an agent whose lock somebody deleted with all others", async () => {

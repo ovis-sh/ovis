@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Pane } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
@@ -14,10 +14,13 @@ const nameOf = (term: string): string => encodeURIComponent(term).replaceAll("*"
 /** A runtime that has just been started may leave terminals out for a moment. One that is missing for so long is gone. */
 const GONE_MS = 60_000;
 
+/** Begins the file of a pane that today's Ovis had locked, by its id, until a reading tells its terminal. No terminal has a space in the name of its file. */
+const WAITS = "before ";
+
 /**
  * The agents of this PC that somebody locked: no Ovis ends one. A lock is kept by the terminal, so that it goes along to
- * another tab or workspace, and is over once that terminal is: no other gets its name. Each is an empty file of its own in
- * `folder`, so that two servers with one state folder take none from each other.
+ * another tab or workspace, and is over once that terminal is: no other gets its name. Each is a file of its own in
+ * `folder`, so that two servers with one state folder take none from each other. In it stands where the terminal was.
  */
 export class Locks {
   #names: ReadonlySet<string> = new Set();
@@ -27,24 +30,22 @@ export class Locks {
   #here = new Map<string, string>();
   /** By the name of its file, where each terminal stood last, and since when it is missing. */
   #stood = new Map<string, { place: Place; missing?: number }>();
-  /** The panes that today's Ovis had locked, by its ids, until a reading tells their terminals, and since when all others are there. */
-  #before: readonly string[] = [];
+  /** Those that were missing for too long, and are not looked for again. */
+  #gone = new Set<string>();
+  /** Since when a reading had panes in it. */
   #began: number | null = null;
-  /** The folder stands there, by this server or by another one: what today's Ovis had locked is asked for no more. */
-  #isThere = false;
 
-  /** `before` is asked once in the life of a PC: as long as there is no `folder`. */
+  /** `before`: the panes that today's Ovis had locked, by its ids. It is asked once in the life of a PC: as long as there is no `folder`. */
   constructor(private readonly folder: string | null, before: () => readonly string[] = () => []) {
-    this.#isThere = this.#read();
-    if (!this.#isThere) this.#before = before();
+    if (!this.#read()) this.#fill(before().map((id) => WAITS + encodeURIComponent(id)));
   }
 
   /** Asked before something ends: another server may have locked one since the last reading. */
-  get none(): boolean { this.#read(); return this.#names.size === 0 && this.#before.length === 0 && !this.#isUnsure; }
+  get none(): boolean { this.#read(); return this.#names.size === 0 && !this.#isUnsure; }
   /** Whether that one is locked, for who is told of it. */
   has({ id, own }: Pick<Pane, "id" | "own">): boolean {
     const term = this.#here.get(id);
-    return this.#before.includes(own ?? id) || (term !== undefined && this.#names.has(nameOf(term)));
+    return this.#names.has(WAITS + encodeURIComponent(own ?? id)) || (term !== undefined && this.#names.has(nameOf(term)));
   }
   /** The same for who ends it. The error says that nobody knows. */
   guards(pane: Pick<Pane, "id" | "own">): boolean {
@@ -52,7 +53,7 @@ export class Locks {
     return this.has(pane);
   }
   /** Whether a locked one stood in that tab or workspace that the runtime left out just now; or may stand there, as nothing has told yet where one is that today's Ovis had locked. */
-  misses(place: string): boolean { return (place !== "" && this.#before.length > 0) || [...this.#stood].some(([name, { place: stood, missing }]) => missing !== undefined && stood.includes(place) && this.#names.has(name)); }
+  misses(place: string): boolean { return (place !== "" && [...this.#names].some((name) => name.startsWith(WAITS))) || [...this.#stood].some(([name, { place: stood, missing }]) => missing !== undefined && stood.includes(place) && this.#names.has(name)); }
 
   /** The error says why it is not kept: then it is as it was. */
   set({ id }: Pick<Pane, "id">, on: boolean): void {
@@ -64,22 +65,23 @@ export class Locks {
   /** Panes there are, as the runtime just said, and where each stands. */
   reads(panes: readonly At[], placeOf: (pane: string) => Place = () => []): void {
     const now = Date.now(), named = new Set<string>();
-    // another server on the same folder has taken those over by now, and somebody may have let go of one since
-    if (this.#read() && !this.#isThere) { this.#isThere = true; this.#before = []; }
+    this.#read();
     for (const pane of panes) {
-      const term = termOf(pane), name = nameOf(term), id = pane.own ?? pane.id;
+      const term = termOf(pane), name = nameOf(term), before = WAITS + encodeURIComponent(pane.own ?? pane.id), place = placeOf(pane.id), stood = this.#stood.get(name)?.place;
       this.#here.set(pane.id, term);
-      this.#stood.set(name, { place: placeOf(pane.id) });
+      this.#stood.set(name, { place });
       named.add(name);
       // where it cannot be written down now the next reading tries again
-      if (this.#before.includes(id)) try { this.#put(name, true); this.#before = this.#before.filter((one) => one !== id); } catch (error) { console.warn("The lock of an agent could not be kept:", error); }
+      if (this.#names.has(before)) try { this.#put(name, true); this.#put(before, false); } catch (error) { console.warn("The lock of an agent could not be kept:", error); }
+      else if (this.#names.has(name) && stood?.join() !== place.join()) this.#places(name);
     }
-    for (const [name, stood] of this.#stood) if (!named.has(name)) { stood.missing ??= now; if (now - stood.missing > GONE_MS) this.#stood.delete(name); }
     if (panes.length > 0) this.#began ??= now;
+    if (this.#began === null) return;
+    // a server that has just started knows from the file where one stood that is missing
+    for (const name of this.#names) if (!name.startsWith(WAITS) && !named.has(name) && !this.#stood.has(name) && !this.#gone.has(name)) this.#stood.set(name, { place: this.#placeIn(name) });
+    for (const [name, stood] of this.#stood) if (!named.has(name)) { stood.missing ??= now; if (now - stood.missing > GONE_MS) { this.#stood.delete(name); this.#gone.add(name); } }
     // an id is given again, and that one was never locked
-    if (this.#began !== null && now - this.#began > GONE_MS && !this.#isUnsure) this.#before = [];
-    // or they would be asked for anew at the next start
-    if (this.#began !== null && this.#before.length === 0 && !this.#isThere && !this.#failed) try { this.#make(); } catch (error) { this.#failed = true; console.warn("The locks of the agents could not be kept:", error); }
+    if (now - this.#began > GONE_MS && !this.#isUnsure) for (const name of [...this.#names]) if (name.startsWith(WAITS)) try { this.#put(name, false); } catch (error) { console.warn("The lock of an agent that is gone could not be dropped:", error); }
   }
 
   /** false where there is no folder. What was known stays. */
@@ -93,15 +95,37 @@ export class Locks {
     return true;
   }
 
-  #failed = false;
-  #make(): void { if (this.folder) mkdirSync(this.folder, { recursive: true, mode: 0o700 }); this.#isThere = true; }
+  /** Makes the folder with all of these in it at once: another server that finds it takes it for whole. */
+  #fill(names: readonly string[]): void {
+    this.#names = new Set(names);
+    if (!this.folder) return;
+    const made = `${this.folder}.${process.pid}`;
+    try {
+      mkdirSync(made, { recursive: true, mode: 0o700 });
+      for (const name of names) this.#write(join(made, name), name);
+      renameSync(made, this.folder);
+    } catch (error) {
+      rmSync(made, { recursive: true, force: true });
+      // the other one was first
+      if (!this.#read()) console.warn("The locks of the agents could not be kept:", error);
+    }
+  }
+
+  #write(file: string, name: string, flag = "w"): void { writeFileSync(file, JSON.stringify(this.#stood.get(name)?.place ?? []), { mode: 0o600, flag }); }
+  /** Where it stands now, for a server that starts later. One that another server has just let go of is not made again. */
+  #places(name: string): void { if (this.folder) try { this.#write(join(this.folder, name), name, "r+"); } catch { /* it was let go of, or stands there as before */ } }
+  #placeIn(name: string): Place {
+    try { const place: unknown = JSON.parse(readFileSync(join(this.folder!, name), "utf8")); return Array.isArray(place) ? place.filter((id) => typeof id === "string") : []; } catch { return []; }
+  }
 
   #put(name: string, on: boolean): void {
     if (this.folder) {
-      if (on) { this.#make(); writeFileSync(join(this.folder, name), "", { mode: 0o600 }); } else rmSync(join(this.folder, name), { force: true });
+      // somebody deleted it: what was known is written again with the new one
+      if (on && !this.#read()) this.#fill([...this.#names]);
+      if (on) this.#write(join(this.folder, name), name); else rmSync(join(this.folder, name), { force: true });
       this.#read();
     }
-    // also where somebody deleted the folder, and what was known stays
+    // also where the folder is gone, and what was known stays
     const next = new Set(this.#names);
     if (on) next.add(name); else next.delete(name);
     this.#names = next;

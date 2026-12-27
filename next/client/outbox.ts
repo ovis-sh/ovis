@@ -163,7 +163,8 @@ export class Outbox {
     }
     this.#work();
     // what comes behind it does not wait for a store that gives no answer; where that took it from there after all, it goes then
-    if (done === undefined && await all && mine) {
+    // unless somebody took the message back meanwhile
+    if (done === undefined && await all && mine && !this.#forgotten.has(sent.request)) {
       this.#items = [...this.#items, sent];
       this.#tell();
       this.#work();
