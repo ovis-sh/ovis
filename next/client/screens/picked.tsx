@@ -8,6 +8,7 @@ import { go } from "../go.ts";
 import { useKey } from "../keys.ts";
 import { change } from "../layout.ts";
 import { useNeedsList } from "../list-live.ts";
+import { asSettled } from "../locks.ts";
 import type { Choice } from "../more.tsx";
 import type { PcView } from "../pc.ts";
 import { halts, isOn, linkTo, ownOf, paneOf, panesOf, pinsIn, todays, workspacesOf } from "../pcs.ts";
@@ -42,7 +43,7 @@ function placeOf(pcs: readonly PcView[], key: string): Place | undefined {
  */
 export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | null>, chosen: string | undefined, drafts: Drafts) {
   const picks = usePicks(), [asked, setAsked] = useState(false), [busy, setBusy] = useState(false);
-  const pins = pinsIn(pcs).filter(({ kind }) => kind === "pane"), pinOf = ({ pc, pane }: Place) => pins.find(({ on, id }) => on === pc && id === todays(pane));
+  const pins = pinsIn(pcs).filter(({ kind }) => kind === "pane").map(asSettled), pinOf = ({ pc, pane }: Place) => pins.find(({ on, id }) => on === pc && id === todays(pane));
   const can = (key: string): Place | undefined => { const place = placeOf(pcs, key); return place && isOn(place.pc) && !place.pc.watch && !pinOf(place)?.locked ? place : undefined; };
   const all = [...picks].flatMap(([key, run]) => { const place = can(key); return place && !isAnother(place.pc, run) ? [place] : []; }), any = all.length > 0;
   // one that cannot be closed from here any more is not picked any more, for everybody to see
@@ -72,9 +73,14 @@ export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | 
   const inSight = (): Place[] => { const rows = new Set([...list.current?.querySelectorAll<HTMLElement>("[data-row]") ?? []].filter((row) => row.getClientRects().length > 0).map((row) => row.dataset["row"])); return all.filter((place) => rows.has(keyOf(place))); };
   const ask = (): boolean => { const those = inSight(); keep(those.map(keyOf)); if (those.length > 0) setAsked(true); return those.length > 0; };
   useNeedsList(asked);
-  const were = useRef(chosen);
+  const were = useRef(chosen), /** Where the end of those that were closed leads by itself. */ leads = useRef<string | null>(null);
   // whoever goes on to another pane, or works in one, has done with what was picked before: a key that closes means that pane again
-  useEffect(() => { if (were.current !== chosen && !busy) drop(); were.current = chosen; }, [chosen, busy]);
+  useEffect(() => {
+    if (were.current === chosen) return;
+    if (!busy && leads.current !== (chosen ?? "")) drop();
+    were.current = chosen;
+    leads.current = null;
+  }, [chosen, busy]);
   useEffect(() => {
     if (!any) return;
     const stop = new AbortController(), works = (event: Event): void => {
@@ -182,8 +188,9 @@ export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | 
     if (left.length === 0) drop(); else setSaid([words.notAllClosed, why].filter(Boolean).join(" "));
     // whoever looked at one of them goes to what is left beside it
     if (!here || left.includes(keyOf(here)) || now.current.chosen !== before) return;
-    const gone = new Set(all.map(keyOf)), stays = (workspace: Place["workspace"]): string | undefined => lastOf(here.pc.address, workspace.panes.filter((id) => paneOf(here.pc, id) && !gone.has(`${here.pc.address}|${id}`)));
+    const gone = new Set(all.map(keyOf).filter((key) => !left.includes(key))), stays = (workspace: Place["workspace"]): string | undefined => lastOf(here.pc.address, workspace.panes.filter((id) => paneOf(here.pc, id) && !gone.has(`${here.pc.address}|${id}`)));
     const next = [here.workspace, ...workspacesOf(here.pc)].map(stays).find((id) => id !== undefined);
+    leads.current = next === undefined ? "" : `${here.pc.address}|${next}`;
     go(next === undefined ? `${HOME}/` : linkTo(here.pc, next), true);
   };
   /** First in the menu of one that is picked. */

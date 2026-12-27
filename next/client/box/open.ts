@@ -128,7 +128,7 @@ export function change(workspace: string, how: (all: readonly Open[]) => readonl
   for (const key of [KEPT, KEPT_AGENTS]) {
     const those = (boxes: readonly Open[]): readonly Open[] => boxes.filter(({ at }) => (agentAt(at) !== undefined) === (key === KEPT_AGENTS)), had = those(before), own = those(after);
     // another tab may have written the others since, and those of other workspaces
-    if (had.length === own.length && own.every((box, i) => box === had[i])) continue;
+    if (had.length === own.length && own.every((box, i) => box === had[i] && (key === KEPT || after.indexOf(box) === before.indexOf(box)))) continue;
     const all = written(key);
     all.delete(workspace);
     if (own.length > 0) all.set(workspace, key === KEPT ? own : own.map((box) => ({ ...box, nth: after.indexOf(box) })));

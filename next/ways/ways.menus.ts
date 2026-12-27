@@ -2807,4 +2807,22 @@ export const MENU_WAYS: Ways = {
     await see(page.getByRole("alert").getByText("Some were not closed. 재시도 테스트 is locked. Unlock it in its menu first."));
     deepEqual(pc.layouts, [{ do: "close", pane: "export" }]);
   } },
+
+  "one of several that its PC did not close stays picked, and whoever looked at the others is led to it": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, panes: ["export", "retry"], tabs: ["export-tab", "retry-tab"] });
+    pc.gone("pane:pay", "tab:pay-tab");
+    pc.guards.add("retry");
+    pc.onChange = () => { pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, panes: ["retry"], tabs: ["retry-tab"] }); pc.gone("pane:export", "tab:export-tab"); return null; };
+    await open("/next/pane/export/chat");
+    await come(page);
+    for (const id of ["export", "retry"]) await page.locator(`.agents [data-row="|${id}"]`).getByRole("link").click({ modifiers: ["Control"] });
+    await menuOf(page, row(page, "agent", "|export"));
+    await entry(page, "Close 2 agents").click();
+    await asks(page).getByRole("button", { name: "Close 2 agents", exact: true }).click();
+    await see(page.getByRole("alert").getByText(/^Some were not closed\./));
+    await until(() => new URL(page.url()).pathname.startsWith("/next/pane/retry"));
+    await settles(page);
+    equal((await menuOf(page, row(page, "agent", "|retry")))[0], "Close 1 agent");
+  } },
 };

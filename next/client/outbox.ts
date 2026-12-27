@@ -150,15 +150,23 @@ export class Outbox {
   async release(held: string, isFree: (kept: unknown) => boolean, address: string, pane: string, what: Sent["what"]): Promise<void> {
     const sent = this.#begin(address, pane, what, uuid());
     let mine = false;
-    const done = await atOnce([held], (now) => { mine = isFree(now.get(held)); return new Map<string, unknown>(mine ? [[held, undefined], [`sent:${sent.request}`, sent]] : []); });
-    if (!done || !mine) return;
+    // it has its place before whatever is said meanwhile, which waits for it
+    this.#writing.add(sent.request);
     this.#items = [...this.#items, sent];
     this.#tell();
+    const done = await atOnce([held], (now) => { mine = isFree(now.get(held)); return new Map<string, unknown>(mine ? [[held, undefined], [`sent:${sent.request}`, sent]] : []); });
+    this.#writing.delete(sent.request);
+    if (!done || !mine) {
+      this.#items = this.#items.filter((one) => one !== sent);
+      this.#tell();
+    }
     this.#work();
   }
 
   /** It is over once the message cannot go with this page any more: it is written down, or where it cannot be, settled. */
-  send(address: string, pane: string, what: Sent["what"], /** Of one that its PC has already. */ request = uuid()): Promise<void> {
+  send(address: string, pane: string, what: Sent["what"], /** Of one that its PC has already, or that another window may send as well. */ request = uuid()): Promise<void> {
+    // the other window was first
+    if (this.#items.some((sent) => sent.request === request)) return Promise.resolve();
     const sent = this.#begin(address, pane, what, request);
     this.#items = [...this.#items, sent];
     this.#tell();

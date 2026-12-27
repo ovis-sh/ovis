@@ -5,7 +5,7 @@ import type { Open } from "./open.ts";
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })) });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
 const { withBack, withNext } = await import("./back.ts");
-const { agentAt, frontOf, placeOf, tabsIn, withAgent, withOpen } = await import("./open.ts");
+const { agentAt, change, frontOf, placeOf, tabsIn, withAgent, withOpen } = await import("./open.ts");
 
 const at = (name: string) => ({ pane: "p", at: `file/${name}` });
 const shown = (all: readonly Open[]) => all.map((box) => box.at);
@@ -59,6 +59,16 @@ test("three agents stand beside a pane at most, each once, and beside the pane w
   expect(names(withBack(again, 3))).toEqual(["a", "d", "c"]);
   expect(names(withBack(put(three, "d"), 3, () => false))).toEqual(["a", "b", "d"]);
   expect(agentAt(withAgent([], "/pc/mini|w1:p2", "p")[0]!.at)).toEqual({ address: "/pc/mini", pane: "w1:p2" });
+});
+
+test("an agent keeps its place among the boxes over a reload, also once one before it was closed", async () => {
+  const kept = new Map<string, string>(), stores = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); }, removeItem: (key: string) => { kept.delete(key); } } });
+  try {
+    change("w", () => [{ ...at("a"), id: 1, was: [] }, ...withAgent([], "|b", "p").map((box) => ({ ...box, id: 2 })), { ...at("c"), id: 3, was: [] }]);
+    change("w", (all) => all.filter(({ id }) => id !== 1));
+    expect(JSON.parse(kept.get("ovis:next-boxes-agents")!)).toMatchObject([["w", [{ nth: 0 }]]]);
+  } finally { if (stores) Object.defineProperty(globalThis, "localStorage", stores); else Reflect.deleteProperty(globalThis, "localStorage"); }
 });
 
 test("a page takes the place of the page before it, and one that is pinned keeps its own", () => {

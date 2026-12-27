@@ -47,11 +47,12 @@ export function draw(press: PointerEvent, one: HTMLElement, { way, scrolls, room
     // also over the page of somebody else, in a box beside the pane
     scrolls.setPointerCapture(press.pointerId);
     // whatever becomes of it, what is pressed is not opened as well
-    const none = (click: Event): void => { click.preventDefault(); click.stopPropagation(); }, pressed = (): void => removeEventListener("click", none, true);
-    addEventListener("click", none, true);
-    for (const over of ["pointerup", "pointercancel"]) addEventListener(over, () => setTimeout(pressed), { once: true, capture: true });
-    // where the window lost it nobody hears of that release
-    addEventListener("pointerdown", pressed, { once: true, capture: true });
+    const until = new AbortController(), last = { signal: until.signal, capture: true };
+    addEventListener("click", (click) => { click.preventDefault(); click.stopPropagation(); }, last);
+    for (const over of ["pointerup", "pointercancel"]) addEventListener(over, () => setTimeout(() => until.abort()), last);
+    // where the window lost it nobody hears of that release: the next press is one again, by a key too
+    addEventListener("pointerdown", () => until.abort(), last);
+    window.addEventListener("keydown", ({ key }) => { if (key === "Enter") until.abort(); }, last);
     look();
   }, held);
   window.addEventListener("pointerup", () => {

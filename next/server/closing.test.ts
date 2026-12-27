@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Pane } from "../protocol/v1.ts";
 import { Chats } from "./chats.ts";
-import { cutsOf, LOCKED, mayClose, mayEnd } from "./closing.ts";
+import { cutsOf, LOCKED, mayClose, mayEnd, UNREAD } from "./closing.ts";
 import type { Runtime } from "./runtime.ts";
 import { Turns } from "./turns.ts";
 
@@ -21,6 +21,10 @@ it("ends no locked agent, by its pane, its tab, its workspace or its worktree, b
   for (const wanted of [{ do: "close", pane: "a" }, { do: "close_workspace", workspace: "free" }, { do: "name_tab", tab: "t", name: "x" }] as const) await mayEnd(wanted, list, { all: () => pins });
   // that of another PC with the same id is not it
   await mayEnd({ do: "close", pane: "moved" }, list, { all: () => [{ ...pins[0]!, pc: "mini" }] });
+  // where the terminals could not be read nobody can say which ones end
+  expect(await why(mayEnd({ do: "close_tab", tab: "t" }, { ...list, panesOf: () => [], isStale: true }, { all: () => pins }))).toBe(UNREAD);
+  // one that is closed only at rest was looked at a moment ago, and nothing is read between that and its end
+  await mayEnd({ do: "close", pane: "a", resting: true }, { ...list, news: () => Promise.reject(new Error("read again")) }, { all: () => pins });
   // one that came into the tab since the list was read
   const late = [pane("a", "idle")];
   expect(await why(mayEnd({ do: "close_tab", tab: "t" }, { ...list, ...listOf(late), panesOf: () => [...late], news: async () => { late.push(panes[1]!); } }, { all: () => pins }))).toBe(LOCKED);
