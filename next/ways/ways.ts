@@ -10024,8 +10024,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const [claude, ...others] = pc.agents;
     pc.agents = [{ ...claude!, first: true }, ...others];
     // no answer comes for it until the page is left
-    let held = true;
-    await page.route(/\/v1\/panes\/[^/]+\/message/, async (route) => { await until(() => !held); await route.continue().catch(() => {}); });
+    const held = Promise.withResolvers<void>();
+    await page.route(/\/v1\/panes\/[^/]+\/message/, async (route) => { await held.promise; await route.continue().catch(() => {}); });
     await page.clock.install();
     await open("/next/new");
     await picks(page, "Claude Code");
@@ -10036,7 +10036,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByText("Fix the login"));
     await page.clock.fastForward("01:00");
     await see(page.getByText("Fix the login"));
-    held = false;
+    held.resolve();
     pc.change(pane, { agent: null, title: "sh" });
     await open(`/next/pane/${encodeURIComponent(pane)}/terminal`);
     const line = page.getByRole("status").filter({ hasText: "It was started with: Fix the login" });
