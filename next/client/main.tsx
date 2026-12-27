@@ -16,7 +16,7 @@ import type { News } from "./news.ts";
 import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useMarks, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
-import { besideOf, canBegin, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
+import { besideOf, canBegin, hasBegun, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { useArrange } from "./screens/agents.tsx";
 import { BoxScreen } from "./screens/box.tsx";
@@ -313,6 +313,7 @@ async function start(): Promise<void> {
     if (told && told !== taken) { taken = told; import("./taken.ts").then(({ take }) => { if (told === taken) take(told); }, () => { taken = undefined; }).catch((error: unknown) => { console.warn(error); }); }
     read.follow(pcs);
     drafts.follow(pcs);
+    hasBegun(pcs);
     shows?.(pcs);
     const active = pcs.filter(({ twin }) => !twin).map(({ address }) => address), known = own.connection === "live" ? [...active].sort().join("\0") : null;
     if (known !== knownPcs) { knownPcs = known; outbox.know(known === null ? null : new Set(active)); }

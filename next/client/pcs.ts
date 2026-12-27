@@ -176,15 +176,21 @@ export const stoppedIn = (pc: PcView): Stopped["panes"] => pc.watch || !isOn(pc)
 
 /** The face each pane was looked at with last, since the page was opened. Another one is somebody's choice, and kept where the old client keeps it. */
 const faces = new Map<string, string>(), CHOSEN = "ovis:view:";
-/** Where this page began an agent that the list does not show yet, and where it has shown one. */
-const begun = new Set<string>(), talked = new Set<string>();
-export const beginsIn = (address: string, pane: string): void => { begun.add(`${address}|${pane}`); };
+/** Where this page began an agent that the list does not show yet, and until when that is waited for; and where it has shown one. */
+const begun = new Map<string, number>(), talked = new Set<string>(), BEGINS_MS = 10_000;
+export const beginsIn = (address: string, pane: string): void => { begun.set(`${address}|${pane}`, Date.now() + BEGINS_MS); };
+/** So long an agent that was begun there may still come. */
+export const beginsFor = (address: string, pane: string): number => Math.max(0, (begun.get(`${address}|${pane}`) ?? 0) - Date.now());
+/** Where one has come nobody waits for it any more, whichever pane is looked at: it may end before somebody is back. */
+export function hasBegun(pcs: readonly PcView[]): void {
+  for (const key of begun.keys()) { const pc = pcAt(pcs, key); if (pc && paneOf(pc, key.slice(pc.address.length + 1))?.agent) begun.delete(key); }
+}
 /** A chat needs somebody to talk with: a pane that has no agent is a terminal, whatever face its address names. */
-export const isShell = (address: string, { id, agent }: Pane): boolean => agent === null && !begun.has(`${address}|${id}`);
+export const isShell = (address: string, { id, agent }: Pane): boolean => agent === null && beginsFor(address, id) === 0;
 /** Whether it was one all along. Where an agent ended its chat is there again with the next one; in a shell the terminal stays when somebody starts one. */
 export function wasShell(address: string, pane: Pane): boolean {
   const key = `${address}|${pane.id}`;
-  if (pane.agent) { talked.add(key); begun.delete(key); }
+  if (pane.agent) talked.add(key);
   return isShell(address, pane) && !talked.has(key);
 }
 export function seenWith(address: string, pane: string, face: string): void {

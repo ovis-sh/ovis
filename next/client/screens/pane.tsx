@@ -22,7 +22,7 @@ import icon from "../icon.png?no-inline";
 import { useAwake } from "../awake.ts";
 import { Mark, SMALL, TOOL, useNarrow, useRoomy, useUpdates } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { faceOf, isAway, isHeld, isOn, isShell, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, tabsOf, waitingAfter, wasShell, workspacesOf } from "../pcs.ts";
+import { beginsFor, faceOf, isAway, isHeld, isOn, isShell, lastLooked, linkTo, linkToNew, needs, ownOf, paneOf, tabsOf, waitingAfter, wasShell, workspacesOf } from "../pcs.ts";
 import { pullChoices, PullFoot } from "../pull.tsx";
 import { standOf } from "../read.ts";
 import { recall, remember } from "../remember.ts";
@@ -78,6 +78,12 @@ export function PaneScreen(props: ScreenProps) {
   const address = at["pc"]!;
   const pc = pcs.find((pc) => pc.address === address), pane = pc && paneOf(pc, at["pane"]!);
   const shown = pane && isShell(address, pane) ? "terminal" : named(at["face"]).face;
+  const begins = pane?.agent === null && beginsFor(address, pane.id) > 0, [, look] = useState(0);
+  useEffect(() => {
+    if (!begins) return;
+    const timer = setTimeout(() => look((n) => n + 1), beginsFor(address, at["pane"]!) + 1);
+    return () => clearTimeout(timer);
+  }, [begins, address, at["pane"]]);
   // an agent that somebody starts there later finds them at the terminal, and leaves them there
   useEffect(() => { if (pane && wasShell(address, pane) && pc?.connection === "live" && !covered && named(at["face"]).face !== shown) go(linkTo(pc, pane.id, shown), true, true); });
   useSyncExternalStore(subscribeSettings, settingsVersion);
