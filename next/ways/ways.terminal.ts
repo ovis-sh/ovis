@@ -2594,7 +2594,8 @@ export const TERMINAL_WAYS: Ways = {
     // on a phone each has room, or its lines are folded for it
     const sizes = device === "a PC" ? [[90, 30], [45, 30], [30, 12], [120, 40], [60, 20]] as const : [[48, 34], [45, 30], [30, 12], [50, 35], [40, 20]] as const;
     terminal.grid = { columns: 40, rows: 20 };
-    terminal.print(`${Array.from({ length: 150 }, (_, i) => `${line(i + 1).trimEnd()}\r\n`).join("")}$ `);
+    // as herdr-core tells who comes: each row by itself, also of a line that takes two
+    terminal.print(`${Array.from({ length: 150 }, (_, i) => line(i + 1).trimEnd().match(/.{1,40}/g)!.map((row) => `${row}\r\n`).join("")).join("")}$ `);
     await open("/next/pc/mini/pane/flag/terminal");
     await shows(page, "line 150 of 150");
     /** The first line that shows from its beginning. */
@@ -2635,6 +2636,13 @@ export const TERMINAL_WAYS: Ways = {
     // what is printed meanwhile takes nobody away, and all is there once and in its order
     terminal.print("line 151 of 150\r\n$ ");
     ok(Math.abs(await rests() - read) <= 1);
+    // nor does a connection that was away for so long that all comes anew
+    const { opened } = terminal;
+    terminal.cut();
+    await until(() => terminal.opened > opened);
+    await Bun.sleep(300);
+    await until(async () => Math.abs(await first() - read) <= 1);
+    ok(await newest.isVisible());
     await until(async () => { await up(200); return await first() === 1; });
     await newest.click();
     await shows(page, "line 151 of 150");
@@ -2676,6 +2684,34 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.wheel(0, 100);
     await until(() => now.behind === 0);
     await gone(newest);
+
+    // who types while a step is still on its way is at the newest line in the end
+    const fetch = pc.fetch.bind(pc), step = Promise.withResolvers<void>(), away = Promise.withResolvers<void>();
+    pc.onFind = () => { now.behind = 0; return { total: 0, at: null, behind: 0 }; };
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/lines")) { step.resolve(); await away.promise; } return fetch(request, path, query, behind); };
+    await page.mouse.wheel(0, -100);
+    await step.promise;
+    await page.mouse.wheel(0, -100);
+    await canvas(page).click();
+    await page.keyboard.type("y");
+    away.resolve();
+    await until(() => pc.finds.at(-1)?.text === null && now.behind === 0);
+    await Bun.sleep(200);
+    equal(now.behind, 0);
+    await gone(newest);
+  } },
+
+  "while OmO waits with a question that took the mouse, a finger moves the old lines": { async walk({ page, pc, pcs, open }) {
+    const mini = pcs.get("mini")!, terminal = mini.terminal("flag");
+    mini.change("flag", { agent: { ...(pc.entities.get("pane:pay") as Pane).agent!, id: "omo", name: "OmO" } });
+    terminal.grid = { columns: 40, rows: 20 };
+    terminal.print(`${Array.from({ length: 150 }, (_, i) => `line ${i + 1} of 150\r\n`).join("")}${MOUSE}$ `);
+    await open("/next/pc/mini/pane/flag/terminal");
+    await shows(page, "line 150 of 150");
+    const { x, y, width, height } = (await canvas(page).boundingBox())!, at = x + width / 2, from = y + height / 4;
+    await fingers(page, Array.from({ length: 12 }, (_, i) => ({ 1: [at, from + 15 * i] })));
+    await see(page.getByRole("button", { name: "To the newest" }));
+    ok(!/\p{Cc}\[<6[45];/u.test(terminal.typed));
   } },
 
   "where herdr keeps the old lines it finds them, and shows them": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

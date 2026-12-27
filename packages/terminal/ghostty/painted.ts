@@ -25,6 +25,33 @@ export async function readPaint(paint: Uint8Array, cols: number, rows: number): 
   } finally { vt.dispose(); }
 }
 
+/** The letters somebody reads from the first row that shows on, and how many there are from there to the end. */
+export interface Place { letters: string; rest: number }
+
+const lettersOf = (screen: ScreenRows, from: number): string[] => Array.from({ length: screen.length - from }, (_, row) => rowOf(screen, from + row).replaceAll(/\s/g, ""));
+
+/** null for who follows the newest line. */
+export function placeIn(screen: ScreenRows): Place | null {
+  if (screen.viewportY >= screen.baseY) return null;
+  const letters = lettersOf(screen, screen.viewportY).join("");
+  return { letters: letters.slice(0, 400), rest: letters.length };
+}
+
+/** The row where that stands now, though its lines are broken in other places: of several the one that is as far from the end. null where it is gone. */
+export function rowOfPlace(screen: ScreenRows, { letters, rest }: Place): number | null {
+  const rows = lettersOf(screen, 0), all = rows.join("");
+  // what is close to the end may have been drawn anew since
+  for (const many of [400, 100, 30]) {
+    const part = letters.slice(0, many);
+    let best = -1;
+    for (let at = part ? all.indexOf(part) : -1; at >= 0; at = all.indexOf(part, at + 1)) if (best < 0 || Math.abs(all.length - at - rest) < Math.abs(all.length - best - rest)) best = at;
+    if (best < 0) continue;
+    let end = 0;
+    return rows.findIndex((row) => (end += row.length) > best);
+  }
+  return null;
+}
+
 /**
  * Makes room for a paint of the main screen: what it shows is taken away from the end of what stands here, and all before
  * that is above the screen. Both hold the same text, broken in other places, so its letters tell where that is.
@@ -38,7 +65,11 @@ export function clearTail(vt: GhosttyVt, { letters, empty }: Painted, resize: (r
   // the letters of this row that are not in the paint
   let column = 0;
   const line = screen.getLine(row);
-  for (let own = -left; line && own > 0; column++) own -= lettersIn(line.getCell(column)?.getChars() ?? "");
+  for (let own = -left; line && own > 0;) {
+    const cell = line.getCell(column);
+    own -= lettersIn(cell?.getChars() ?? "");
+    column += cell?.getWidth() || 1;
+  }
   // a taller screen takes rows back that are above it
   if (row < screen.baseY) {
     resize(rows + screen.baseY - row);

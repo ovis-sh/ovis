@@ -6,7 +6,7 @@ import { unwrapAgentRows } from "./agentCopy.ts";
 import { codexTranscriptRow } from "./codexTranscript.ts";
 import { hyperlinkProvider } from "./ghostty/hyperlinks.ts";
 import type { RendererTheme } from "./ghostty/renderer.ts";
-import { readPaint, screenText } from "./ghostty/painted.ts";
+import { type Place, readPaint } from "./ghostty/painted.ts";
 import { SettledCursor } from "./ghostty/settledCursor.ts";
 import { GhosttyTerminal, TERMINAL_FAILED_EVENT, type TerminalFailure } from "./ghostty/terminal.ts";
 import { layoutScroll } from "./layoutScroll.ts";
@@ -439,16 +439,23 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
   const resize = async ({ columns, rows, bytes }: Screen): Promise<void> => {
     const painted = await readPaint(bytes, columns, rows).catch(() => null);
     await new Promise<void>((done) => term.write("", () => {
-      term.clearSelection();
-      term.resize(columns, rows);
-      if (screenText(text.active(), rows) === painted?.text) return done();
-      if (painted) term.clearTail(painted);
-      typing.reset();
-      again = true;
-      term.write(bytes, () => {
-        again = false;
-        done();
-      });
+      let paints = true;
+      try {
+        term.clearSelection();
+        paints = term.makeRoom(painted, columns, rows);
+      } finally {
+        // whatever broke down, all that comes later waits for this
+        if (!paints) done();
+        else {
+          typing.reset();
+          again = true;
+          term.write(bytes, () => {
+            again = false;
+            term.paintDone();
+            done();
+          });
+        }
+      }
     }));
   };
 
@@ -456,7 +463,10 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
     /** Shows `screen` in place of what is there, without an empty frame between. */
     show: (screen: Screen): Promise<void> => screen.kept ? inTurn(() => resize(screen), true) : inTurn(() => new Promise((done) => {
       const { columns, rows, bytes, history } = screen;
+      let read: Place | null = null;
       term.write("", () => {
+        // who was away for long gets all of it anew, and reads on where they were
+        read = term.reads();
         // a syllable that is being composed goes to the same program
         term.reset(true);
         typing.reset();
@@ -466,6 +476,7 @@ export function openTerminal(host: HTMLElement, options: TerminalOptions) {
       });
       term.write(bytes, () => {
         again = false;
+        if (read) term.readOn(read);
         done();
       });
     })),

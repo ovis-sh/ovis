@@ -114,7 +114,7 @@ export class Finder {
   }
 
   /** The runtime shows the newest lines again. */
-  toEnd(): void { void this.#ask({ text: null, to: "down", from: null, columns: this.view.columns }); }
+  async toEnd(): Promise<void> { await this.#ask({ text: null, to: "down", from: null, columns: this.view.columns }); }
 
   #ask(asked: Find): Promise<Found | null> {
     const { signal } = this.#over;

@@ -174,9 +174,10 @@ export class TerminalBox {
   #up = 0;
   /** It went there to show what was found, and goes back at once. */
   #jumped = false;
-  /** So many rows it is still to go, and whether something goes there. */
+  /** So many rows it is still to go, whether something goes there, and whether somebody has gone back to the newest line meanwhile. */
   #by = 0;
   #moves = false;
+  #returns = false;
   #marking = false;
   #said: readonly string[] = [];
   /** What it says now, on its way; null once that is here. */
@@ -371,7 +372,9 @@ export class TerminalBox {
     this.#touch?.stop();
     this.#long?.drop();
     this.view.toEnd();
-    if (this.#finder.drop() || this.#jumped) return this.#finder.toEnd();
+    const finds = this.#finder.drop();
+    if (this.#moves) return this.#return();
+    if (finds || this.#jumped) return void this.#finder.toEnd();
     const { left, top, width, height } = this.box.getBoundingClientRect(), at = { clientX: left + width / 2, clientY: top + height / 2 };
     for (let left = this.#up; left > 0; left--) this.view.wheel(1, at);
     this.#up = 0;
@@ -403,11 +406,20 @@ export class TerminalBox {
       const by = this.#by;
       this.#by = 0;
       const said = await askLines(this.opened.lines, { by }, AbortSignal.timeout(LINES_MS));
+      if (this.#returns) {
+        // the step that was on its way has moved the lines all the same
+        this.#returns = false;
+        await this.#finder.toEnd();
+      } else if (said) this.#behind(said.behind);
       // what was turned while nobody answered is not made up for later
-      if (said) this.#behind(said.behind); else this.#by = 0;
+      else this.#by = 0;
     }
     this.#moves = false;
   };
+  #return(): void {
+    this.#by = 0;
+    this.#returns = this.#moves;
+  }
   /** Goes to the next place of `text`, up from what shows or from the last one, or down. */
   find(text: string, to: "up" | "down"): void { void this.#finder.go(text, to); }
   unfind(): void { this.#finder.end(); }
@@ -553,7 +565,7 @@ export class TerminalBox {
     const [, turned, page] = this.opened.keeps ? [] : WHEEL.exec(said) ?? [];
     if (turned || page) this.#up = Math.max(0, this.#up + (turned === "4" || page === "5" ? 1 : -1) * (page ? Math.ceil(this.view.rows / (this.view.oneRow ? 1 : HERDR_MOUSE_SCROLL_LINES)) : 1));
     // who types is taken to the newest line by the runtime too
-    else if (bytes[0] !== 0x1b) { this.#up = 0; this.#jumped = false; }
+    else if (bytes[0] !== 0x1b) { this.#up = 0; this.#jumped = false; this.#return(); }
     this.#look();
   }
 

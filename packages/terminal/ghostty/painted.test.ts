@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { clearTail, readPaint, screenText } from "./painted.ts";
+import { clearTail, placeIn, readPaint, rowOfPlace, screenText } from "./painted.ts";
 import { ghosttyRows } from "./screenRows.ts";
 import { GhosttyVt } from "./vt.ts";
 
@@ -45,6 +45,43 @@ for (const [what, line] of Object.entries(LINES)) test(`a terminal that is given
   }
   runtime.dispose();
   viewer.dispose();
+});
+
+test("lines that fit in each size stand row for row as they do in the runtime, empty ones and blanks too", async () => {
+  const runtime = await terminal(90, 30), viewer = await terminal(90, 30);
+  runtime.write(`${Array.from({ length: 150 }, (_, i) => i % 5 < 2 ? "" : `  #${i}#   a  b`).join("\r\n")}\r\n$ `);
+  viewer.write(paintOf(runtime, true));
+  // the paint of an attachment leaves an empty row over the screen
+  const own = (vt: GhosttyVt): string[] => rowsOf(vt).slice(0, 100);
+  for (const [cols, rows] of [[53, 37], [200, 120], [40, 12], [118, 35]] as const) {
+    runtime.resize(cols, rows, 8, 16);
+    await turn(viewer, paintOf(runtime), cols, rows);
+    expect(own(viewer)).toEqual(own(runtime));
+  }
+  runtime.dispose();
+  viewer.dispose();
+});
+
+test("a wide letter where the old lines end is cut from the screen whole and stays above it whole", async () => {
+  const viewer = await terminal(40, 6), line = `${"a".repeat(58)}한${"b".repeat(200)}`;
+  viewer.write(line.match(/.{1,40}/g)!.join("\r\n"));
+  await turn(viewer, `\x1b[H\x1b[2J${"b".repeat(60)}\r\n${"b".repeat(60)}\r\n${"b".repeat(60)}\r\n${"b".repeat(20)}`, 60, 4);
+  expect(rowsOf(viewer).join("")).toBe(line);
+  viewer.dispose();
+});
+
+test("what somebody reads is found again in lines that came anew, broken at another width and with more behind them", async () => {
+  const lines = Array.from({ length: 300 }, (_, i) => `#${i}# the quick brown fox jumps over the lazy dog and on`), before = await terminal(40, 20), after = await terminal(70, 30);
+  before.write(lines.join("\r\n"));
+  expect(placeIn(ghosttyRows(before))).toBeNull();
+  before.scrollFromBottom(200);
+  const first = rowsOf(before)[ghosttyRows(before).viewportY]!, place = placeIn(ghosttyRows(before))!;
+  after.write([...lines, ...lines.slice(0, 30)].join("\r\n"));
+  expect(rowsOf(after)[rowOfPlace(ghosttyRows(after), place)!]).toContain(first.trim());
+  after.write("\x1bc");
+  expect(rowOfPlace(ghosttyRows(after), place)).toBeNull();
+  before.dispose();
+  after.dispose();
 });
 
 test("a full-screen program that is given another size leaves the lines under it", async () => {
