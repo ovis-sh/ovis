@@ -27,8 +27,9 @@ function homeOf(pc: PcView, path: string): Pane {
 /** The path, and the line behind it, in such an address. */
 export const fileIn = (at: string): string => decodeURIComponent(thingAt(at).slice("file/".length));
 
-/** A file in a page of its own, as a link of the earlier client names one (earlier-link.ts): by its PC and its path alone. */
-export function FilePage({ pcs, at, path: own, covered }: ScreenProps) {
+/** A file in a page of its own, as a link of the earlier client names one (earlier-link.ts): by its PC and its path alone. Each has a pane of its own to go back to. */
+export const FilePage = (given: ScreenProps) => <Page key={`${given.at["pc"]}|${placed(fileIn(given.path.slice(given.at["pc"]!.length + 1))).path}`} {...given} />;
+function Page({ pcs, at, path: own, covered }: ScreenProps) {
   // as a box is named, with what a text called the file behind it
   const pc = pcs.find(({ address }) => address === at["pc"]), boxes = useBoxes(), file = own.slice(at["pc"]!.length + 1), { path } = placed(fileIn(file)), held = useRef<string>(undefined);
   // as long as that pane is there it stays the same one, wherever it goes

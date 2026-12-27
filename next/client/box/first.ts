@@ -28,10 +28,15 @@ export const nameOf = (path: string): string => bare(path).split(/[\\/]/).at(-1)
 /** The same for each way to write a path from this pane. */
 export const wholePath = (pane: Pane, path: string): string => WHOLE.test(path) ? path : `${pane.folder}/${path.replace(/^(?:\.\/)+/, "")}`;
 
-/** A path of Windows in the letters and slashes that all ways to write it have in common, and one in the person's own folder from there on, as far as its place tells that. */
-const common = (path: string): string => (/^[a-z]:/i.test(path) ? path.replace(/\\/g, "/").toLowerCase() : path).replace(/^(?:\/(?:home|Users)\/[^/]+|\/root|[a-z]:\/users\/[^/]+)(?=\/|$)/, "~").replace(/\/{2,}/g, "/");
+/** One path of Windows is written in many ways: with either slash, and in small or large letters. */
+const isWindows = (path: string): boolean => /^(?:[a-z]:|\\\\|~\\)/i.test(path);
+/** A way to write a path that all of them have in common, and of one in the person's own folder from there on, as far as its place tells that. */
+const common = (path: string, windows: boolean): string => (windows ? path.replace(/\\/g, "/").toLowerCase() : path).replace(/^(?:\/(?:home|Users)\/[^/]+|\/root|[a-z]:\/users\/[^/]+)(?=\/|$)/, "~").replace(/(?!^)\/{2,}/g, "/");
 /** Whether `path` is in this `folder`, or is that itself. */
-export const isIn = (folder: string, path: string): boolean => folder !== "" && `${common(path)}/`.startsWith(`${common(folder).replace(/\/$/, "")}/`);
+export function isIn(folder: string, path: string): boolean {
+  const windows = isWindows(folder) || isWindows(path);
+  return folder !== "" && `${common(path, windows)}/`.startsWith(`${common(folder, windows).replace(/\/$/, "")}/`);
+}
 
 /** The end of a box's address, as it leads to the same file from any pane and after a `cd`. */
 export function fixed(pane: Pane, at: string): string {

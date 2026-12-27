@@ -71,6 +71,19 @@ export const FILE_WAYS: Ways = {
     await until(() => /^\/pane\/[^/]+(?:\/terminal)?$/.test(path()));
     const { folder } = pc.entities.get(`pane:${path().split("/")[2]!}`) as Pane;
     ok(`${SHOP}/`.startsWith(`${folder}/`), folder);
+    // a link to a file of another folder leads back from there to the pane of that one
+    const [far, near] = [...pc.entities.values()].filter((one): one is Pane => one.kind === "pane");
+    pc.change(far!.id, { folder: "/srv/far" });
+    pc.change(near!.id, { folder: SHOP });
+    pc.files.set("/srv/far/there.md", "# Far\n\n[home](/home/me/shop/docs/b.md)");
+    await open("/?read=%2Fsrv%2Ffar%2Fthere.md&machine=local");
+    const leads = (): Promise<string | null> => page.getByRole("link", { name: "Back", exact: true }).getAttribute("href");
+    await see(page.getByRole("heading", { name: "Far" }));
+    ok((await leads())!.startsWith(`/pane/${encodeURIComponent(far!.id)}`));
+    // that one is asked for through a pane of its own folder, in which it can be edited
+    const [asked] = await Promise.all([page.waitForRequest((request) => request.url().includes("/v1/files?") && request.url().includes("b.md")), page.getByRole("link", { name: "home" }).click()]);
+    equal((pc.entities.get(`pane:${new URL(asked.url()).searchParams.get("pane")}`) as Pane).folder, SHOP);
+    await see(page.getByRole("heading", { name: "Second" }));
     // one that is not there says so
     await open("/?read=%2Fnowhere%2Fa.md&machine=local");
     await see(page.getByText("There is no such file."));
