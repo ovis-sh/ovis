@@ -524,7 +524,9 @@ export const PAGE_WAYS: Ways = {
     // the page still answers, and the file is there as it was written
     await inBox.getByRole("radio", { name: "Source" }).or(inBox.getByRole("button", { name: "Source" })).first().click();
     await see(page.locator('[data-n="5"]'));
-    equal(await page.locator('[data-n="5"]').innerText().then((text) => text.trim()), "after it");
+    // brought into sight first: WebKit gives no text of a line that it has not drawn yet
+    await page.locator('[data-n="5"]').scrollIntoViewIfNeeded();
+    await until(async () => (await page.locator('[data-n="5"]').innerText()).trim() === "after it");
     ok(await page.getByRole("link", { name: /내보내기 버튼/ }).count() > 0);
     equal(broken.length, 0, broken[0]);
   } },
