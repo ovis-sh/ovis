@@ -1658,6 +1658,24 @@ export const WAYS: Ways = {
       await andThen(`Behind the picture, ${deaf}`);
       deepEqual(pc.typed.slice(before), ["pay gets [Image #1]  Image 1: /shop/.ovis/alone.png", `pay gets Behind the picture, ${deaf}`]);
     }
+    // and with a quote before it, which stands for the earlier screens in a way of its own
+    const before = pc.typed.length, picks = (): Promise<void> => page.locator("input[type=file]").setInputFiles({ name: "alone.png", mimeType: "image/png", buffer: Buffer.from("12345") });
+    await other.reload();
+    await box(page).fill("> A passage\n\n");
+    await picks();
+    await until(async () => await box(other).inputValue() === "> A passage\n\n[Image #1] " && await other.locator("form li").count() === 1);
+    await other.evaluate("globalThis.deaf = true");
+    await sends(page);
+    await until(() => pc.typed.length === before + 1);
+    await box(other).press("ControlOrMeta+Enter");
+    await andThen("Behind the quote");
+    equal(pc.typed.length, before + 2);
+    // the earlier screens send the words alone: the picture is here still
+    await other.reload();
+    await picks();
+    await until(async () => await box(page).inputValue() === "[Image #1] ");
+    await other.evaluate("localStorage.removeItem('ovis:composer-draft:pay')");
+    await until(async () => await box(page).inputValue() === "" && (await page.locator("form li").allTextContents()).join() === "alone.png");
   } },
 
   "with two windows open a file goes over the line once, and where the one that sends it is closed the other goes on": { on: "chromium", async walk({ page, pc, open }) {

@@ -263,8 +263,8 @@ export class Drafts {
     // a moment later, so that it is over by then
     if (until !== null && until > this.#until) { this.#until = until; setTimeout(() => { this.#again(); }, until + LEASE_MS - Date.now() + 50); }
     const all = [text, there].filter(Boolean).join(pane.endsWith(LINE) ? " " : "\n\n");
-    // somebody else wrote there since: a picture without its label goes as any other file. Where no words are left they were sent or taken away, and it with them: the store may only tell of that later
-    const stands = standing(all, pictures), isGone = place !== null && to === undefined && !all, loose = isGone ? [] : [...pictures ?? []].flatMap(([n, file]) => stands.has(n) ? [] : [file]);
+    // somebody else wrote there since: a picture without its label goes as any other file. Where a window of these screens sent the words or took them away it went with them, though the store may only tell of that later
+    const stands = standing(all, pictures), isGone = place !== null && to === undefined && !all && recall(LABELS + place) === null, loose = isGone ? [] : [...pictures ?? []].flatMap(([n, file]) => stands.has(n) ? [] : [file]);
     return all || files.length + loose.length > 0 ? { text: all, files: loose.length > 0 ? [...loose, ...files] : files, pictures: stands, ...to !== undefined ? { to } : { mark: place === null ? undefined : recall(MARK + pane) ?? undefined } } : NONE;
   }
   #again(): void {
