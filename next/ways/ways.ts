@@ -12998,6 +12998,52 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(await heard(page, other), [660, 880]);
   } },
 
+  "nothing sounds before somebody touched the page, and two agents that ask at the same moment sound once": { async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await page.context().addInitScript(played);
+    await open("/next/");
+    await see(page.getByText("landing"));
+    asks(pcs.get("mini")!, "flag");
+    await until(async () => (await page.title()).startsWith("(1)"));
+    await Bun.sleep(1_500);
+    // there is not even anything made yet that could sound
+    deepEqual([await heard(page), await page.evaluate("globalThis.woken === true")], [[], false]);
+    pcs.get("mini")!.gone("question:flag?");
+    pcs.get("mini")!.change("flag", { status: "working" });
+    await wakes(page);
+    asks(pcs.get("mini")!, "flag", { id: "again" });
+    asks(pc, "export");
+    await until(async () => (await heard(page)).length > 0);
+    await Bun.sleep(2_000);
+    deepEqual(await heard(page), [660, 880]);
+  } },
+
+  "an agent whose alerts are muted makes no sound as it asks, one of the same name on another PC does, and the muted one again with the next question after it is heard again": { async walk({ page, pc, pcs, open }) {
+    const mini = pcs.get("mini")!, name = "Same name";
+    pc.gone("question:q1");
+    await page.context().addInitScript(played);
+    await open("/next/");
+    await see(page.getByText("landing"));
+    pc.change("export", { title: name, quiet: true, status: "working" });
+    mini.change("flag", { title: name, status: "working" });
+    await wakes(page);
+    asks(pc, "export");
+    await Bun.sleep(2_000);
+    deepEqual(await heard(page), []);
+    asks(mini, "flag");
+    await until(async () => (await heard(page)).length === 2);
+    // to hear it again tells nothing of what it has asked already
+    pc.change("export", { quiet: false });
+    await Bun.sleep(2_000);
+    deepEqual(await heard(page), [660, 880]);
+    pc.gone("question:export?");
+    pc.change("export", { status: "working" });
+    await Bun.sleep(300);
+    asks(pc, "export", { id: "next" });
+    await until(async () => (await heard(page)).length === 4);
+  } },
+
   "a window that was open before sounds were turned on in another one sounds after the next press": { async walk({ page, pcs, open }) {
     const context = page.context();
     await context.addInitScript(played);

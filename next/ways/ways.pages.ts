@@ -233,6 +233,21 @@ async function tries({ page, pc, open }: Way, scripts: typeof BACK): Promise<voi
 }
 
 export const PAGE_WAYS: Ways = {
+  "a box that is closed closes nothing on the PC, and its agent works on": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.files.set("/home/me/shop/open.ts", "const open = 1;\n");
+    await open(`/next/pane/pay/file/${encodeURIComponent("/home/me/shop/open.ts")}`);
+    const inBox = page.locator("[data-box]:not([hidden])");
+    await see(page.locator('[data-n="1"]'));
+    const asked: string[] = [];
+    page.on("request", (request) => { if (request.method() !== "GET") asked.push(`${request.method()} ${new URL(request.url()).pathname}`); });
+    await inBox.getByRole("button", { name: "Close", exact: true }).click();
+    await until(async () => await inBox.count() === 0);
+    await Bun.sleep(500);
+    deepEqual([pc.layouts.length, asked.filter((one) => !/\/v1\/(?:here|counts|look|panes\/pay\/seen)$/.test(one)), (pc.entities.get("pane:pay") as { status: string }).status], [0, [], "working"]);
+  } },
+
   "an HTML file opens as the page it is, without its scripts until somebody runs them": { size: { width: 360, height: 740 }, async walk(way) {
     has(way.pc, WRITTEN, WHOLE);
     await way.open(AT);
