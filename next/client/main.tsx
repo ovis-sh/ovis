@@ -248,9 +248,9 @@ const KEYBOARD = "ovis:next-keyboard";
 const WAS_TURNED = "ovis:next-turned";
 /** So much of the page the box gets where nobody has written on this iPhone yet, held upright and sideways. Upright less than any keyboard seen has left: a gap over the keys is better than a box behind them. Sideways the line of the PC's load stands lowest, and in less room than this it would lie over the words. */
 const LEFT = { upright: .45, sideways: .27 };
-function keptKeyboards(): [number, number][] {
+function keptKeyboards(of: () => string | null): [number, number][] {
   try {
-    const all = JSON.parse(recall(KEYBOARD) ?? "[]") as [number, number][];
+    const all = JSON.parse(of() ?? "[]") as [number, number][];
     return all.filter(([width, height]) => typeof width === "number" && height >= LEAST_PX);
   } catch { return []; /* what is there is not from here */ }
 }
@@ -262,8 +262,8 @@ function followKeyboard(): void {
   // an iPad has keys of its own more often, and nobody has seen it tell of a wrong height
   const inApp = (navigator as { standalone?: boolean }).standalone === true && navigator.userAgent.includes("iPhone");
   let free = view.height, wide = document.documentElement.clientWidth, turned = inApp && wasTurned(), stands: ReturnType<typeof setTimeout> | undefined;
-  /** How high the page was at the most, by its width, and what a keyboard left of that. */
-  const most = new Map<number, number>(), left = new Map(keptKeyboards());
+  /** How high the page was at the most, by its width, and what a keyboard left of that: since the app was started, and before, when it may have been another one. */
+  const most = new Map<number, number>(), left = new Map(keptKeyboards(() => sessionStorage.getItem(KEYBOARD))), before = new Map(keptKeyboards(() => recall(KEYBOARD)));
   const fit = (): void => {
     if (view.scale > 1.01) return;
     const { style, clientWidth, clientHeight } = document.documentElement, told = view.height, isOne = told >= LEAST_PX, writes = document.activeElement?.matches("input, textarea, [contenteditable]") === true;
@@ -276,12 +276,20 @@ function followKeyboard(): void {
     }
     // once an iPhone was turned, the app of its home screen is told a wrong height at each one that opens, until it is started anew: less than nothing, or only the bar over the keys. No other number there says it right
     const isWrong = !isOne || (turned && writes && !isOpen && told < whole);
-    const height = !isWrong ? told : (writes ? left.get(clientWidth) ?? (turned ? Math.round(whole * (isSideways ? LEFT.sideways : LEFT.upright)) : undefined) : undefined) ?? (isOne ? told : clientWidth === wide ? free : clientHeight);
+    // of one from before and a guess the lower one: a gap over the keys, and no box behind them
+    const guess = Math.min(before.get(clientWidth) ?? Infinity, turned ? Math.round(whole * (isSideways ? LEFT.sideways : LEFT.upright)) : Infinity);
+    const height = !isWrong ? told : (writes ? left.get(clientWidth) ?? (guess < Infinity ? guess : undefined) : undefined) ?? (isOne ? told : clientWidth === wide ? free : clientHeight);
     clearTimeout(stands);
     // at once where it is the first one or lower than that, as somebody may turn it right away. On the way of a turn it tells of higher ones: such a one has to stand first
     if (isOpen && !isWrong && told !== left.get(clientWidth)) {
-      const known = (): void => { left.set(clientWidth, told); if (inApp) remember(KEYBOARD, JSON.stringify([...left])); };
-      if (told < (left.get(clientWidth) ?? Infinity)) known(); else stands = setTimeout(known, STANDS_MS);
+      const known = (): void => {
+        left.set(clientWidth, told);
+        before.set(clientWidth, told);
+        if (!inApp) return;
+        remember(KEYBOARD, JSON.stringify([...before]));
+        try { sessionStorage.setItem(KEYBOARD, JSON.stringify([...left])); } catch { /* until the page is loaded anew */ }
+      };
+      if (told <= (left.get(clientWidth) ?? before.get(clientWidth) ?? Infinity)) known(); else stands = setTimeout(known, STANDS_MS);
     }
     style.setProperty("--height", `${height}px`);
     // an iPhone says that the bar at the lower edge takes its room under the keyboard too. In the app of its home screen the page itself gets lower with what is seen of it, as a window does that somebody makes smaller

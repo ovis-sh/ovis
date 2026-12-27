@@ -650,7 +650,7 @@ export const THUMB_WAYS: Ways = {
     await tells(874, 110);
     await tells(874, 334);
     equal(await high(), 110);
-    // what is known of it holds in the app that is started anew, where all that is told is right until the next turn
+    // in the app that is started anew all that is told is right until the next turn. The keyboard may be another one by then: what was kept of it, 416, is too high for one that leaves 380, so the lower guess goes before it
     await page.evaluate(() => { sessionStorage.clear(); });
     await page.reload();
     await see(field);
@@ -658,15 +658,23 @@ export const THUMB_WAYS: Ways = {
     await leaves();
     await tells(874, 402);
     await tells(402, 812);
-    await opens(402, 812, [744, 744, 416]);
-    // the keyboard is another one by now, or its letters are larger: the first right height that stands takes the place of what was kept from another visit, a higher one as well
-    for (const now of [380, 440]) {
-      await page.reload();
-      await see(field);
+    await opens(402, 812, [744, 744, 365], [874, -62, 365]);
+    // each right height that stands takes the place of the one before, a higher one as well
+    for (const now of [380, 440, 340]) {
       await opens(402, 812, [now, now, now]);
       await Bun.sleep(400);
       await opens(402, 812, [744, 744, now]);
+      await page.reload();
+      await see(field);
+      await opens(402, 812, [744, 744, now]);
     }
+    await page.evaluate(() => { sessionStorage.clear(); });
+    await page.reload();
+    await see(field);
+    await tells(402, 812);
+    await tells(874, 402);
+    // a kept one that is lower than the guess goes before that
+    await opens(402, 812, [744, 744, 340]);
   } },
 
   "a finger that reads back in a chat, or taps on it, puts the phone's keyboard away, and what was written stays": { async walk({ page, pc, open }) {
