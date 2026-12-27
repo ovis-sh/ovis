@@ -235,6 +235,12 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
     leaves.current = null;
     if (next !== undefined && document.activeElement === document.body) row.current!.querySelector<HTMLElement>(`[data-tab="${CSS.escape(next)}"] a`)?.focus();
   });
+  useEffect(() => {
+    // whoever does something else meanwhile, but to answer what is asked, is not brought back
+    const over = ({ target }: Event): void => { if (!(target as Element | null)?.closest?.("[role=alertdialog]")) leaves.current = null; }, stop = new AbortController();
+    for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, over, { signal: stop.signal, capture: true });
+    return () => stop.abort();
+  }, []);
   /** The tabs that are out of sight, or stand there only in part. */
   const [out, setOut] = useState(""), rest = narrow ? [] : tabs.filter(({ tab }) => out.split("\n").includes(tab.id));
   const measure = (): void => {

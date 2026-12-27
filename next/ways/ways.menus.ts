@@ -382,6 +382,12 @@ export const MENU_WAYS: Ways = {
     pc.put(own);
     pc.gone("workspace:again");
     await until(async () => !await has());
+    // and where only git knows that the others are its worktrees
+    const trees = ["stock", "refund"].map((id) => pc.entities.get(`workspace:${id}`) as Workspace);
+    pc.put(...trees.map((tree) => ({ ...tree, repo: { id: tree.repo!.id, linked: true } })));
+    await until(has);
+    pc.put(...trees);
+    await until(async () => !await has());
     pc.put({ ...pc.entities.get("pc") as Pc, runtime: "herdr-core" });
     await until(async () => { const has = (await menuOf(page, checkout)).join(); await page.keyboard.press("Escape"); await gone(menu(page)); return has === "Rename workspace,Close group,Close workspace,Collapse"; });
     await closesAlone(page, pc, async (name) => { await menuOf(page, checkout); await entry(page, name).click(); });
@@ -910,6 +916,23 @@ export const MENU_WAYS: Ways = {
     equal(new URL(page.url()).pathname, "/next/pane/pay/chat");
   } },
 
+  "whoever does something else while a tab closes is not brought back to the tabs": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.put({ ...pc.entities.get("pc") as Pc, looks: true });
+    pc.change("export", { status: "idle", background: undefined });
+    const answer = Promise.withResolvers<void>(), tab = row(page, "tab", "export-tab");
+    pc.onChange = () => answer.promise.then(() => { pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "retry"], tabs: ["pay-tab", "retry-tab"] }); return null; });
+    await open("/next/pane/pay/chat");
+    await tab.getByRole("link").click({ button: "middle" });
+    await until(() => pc.layouts.length === 1);
+    await page.getByRole("button", { name: "Hide workspace list" }).click();
+    await page.evaluate("document.activeElement?.blur()");
+    answer.resolve();
+    await gone(tab);
+    await Bun.sleep(100);
+    equal(await page.locator("[data-tab] a").evaluateAll((links) => links.includes(document.activeElement as HTMLAnchorElement)), false);
+  } },
+
   "a tab that somebody chose not to close takes the keyboard nowhere when it goes later, and is asked about by the name it has": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.put({ kind: "tab", id: "retry-tab", name: null, shape: { pane: "retry" }, alone: null });
@@ -930,8 +953,9 @@ export const MENU_WAYS: Ways = {
     pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["retry"], tabs: ["retry-tab"] });
     pc.gone("tab:pay-tab");
     await open("/next/pane/retry/terminal");
-    const name = await tab("retry").getByRole("link").innerText();
-    match(name, /^Tab \d$/);
+    // what was kept of before has it as the third one still
+    const name = "Tab 1";
+    await see(tab("retry").getByText(name, { exact: true }));
     await menuOf(page, tab("retry"));
     await entry(page, "Close tab").click();
     await see(asks(page).getByText(`Close ${name}?`));
@@ -970,7 +994,8 @@ export const MENU_WAYS: Ways = {
     await come(page);
     await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
     await has(menu(page));
-    await see(entry(page, "Changed files 3"));
+    // each of them comes in its own time
+    for (const late of ["Changed files 3", "To my message above"]) await see(entry(page, late));
     const rows = (await menu(page).getByRole("menuitem").locator("span:first-of-type").allInnerTexts()).filter((name) => name && !/^(?:Back to the earlier|Open in the old)/.test(name));
     deepEqual(rows, ["Open the next one that waits", "Search conversation", "Changed files 3", "Pull requests", "Copy link", "To my message above", "Web page", "New tab with agent…"]);
     await page.keyboard.press("Escape");
