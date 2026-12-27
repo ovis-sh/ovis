@@ -174,6 +174,8 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(door(page));
     await page.evaluate(() => { location.hash = "auth=another"; });
     await see(page.getByText("Token does not match."));
+    // the keyboard of a phone opens for the field that the reason stands under
+    ok(await page.getByLabel("Access token").evaluate((field) => field === document.activeElement));
     ok(page.url().endsWith("/pane/count"));
     await page.evaluate((token) => { location.hash = `auth=${encodeURIComponent(token)}`; }, pc.dev.token);
     await gone(door(page));
