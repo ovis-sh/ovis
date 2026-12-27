@@ -211,6 +211,7 @@ const BASE: Record<string, string> = {
   "The health check failed": "状態確認に失敗しました",
   "Start herdr on this PC, or check HERDR_SOCKET.": "この PC で herdr を起動するか、HERDR_SOCKET を確認してください。",
   "That PC removed this PC's access. Add it again with a new pairing link.": "相手の PC がこの PC のアクセスを取り消しました。新しいペアリングリンクで追加し直してください。",
+  "That PC no longer accepts this one. Remove it here and add it again with a new code from that PC.": "その PC はこの PC を受け付けなくなりました。ここで削除してから、その PC で作った新しいコードで追加し直してください。",
   "The other PC's answer was larger than this app accepts": "別の PC の応答が、このアプリで受け取れるサイズを超えています",
   "The other PC's answer could not be read": "別の PC の応答を読み取れませんでした",
   "Can't add a PC right now. Try again in a moment.": "今は PC を追加できません。しばらくしてからもう一度お試しください。",

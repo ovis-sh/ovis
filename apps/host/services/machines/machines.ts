@@ -587,7 +587,8 @@ export class MachineManager {
     void this.reconnect(runtime);
   }
   private async reconnect(runtime: Runtime): Promise<void> {
-    if (this.stopped || !runtime.machine.enabled) return;
+    // a PC that a build of main before 0.6 reached over keep/tailcat-line: it stays in the list, and nothing leads there
+    if (this.stopped || !runtime.machine.enabled || runtime.machine.address?.endsWith(".tunnel.invalid")) return;
     this.disconnect(runtime);
     runtime.triedAt = this.now();
     runtime.machine.state = "reconnecting"; this.emit();
@@ -805,8 +806,6 @@ export class MachineManager {
     const generation = runtime.generation;
     // the PC is added only once its registration is on disk: a save that fails leaves no PC, connection or token behind
     try {
-      runtime.forward = openAddressPcForward(origin, deviceToken, (error) => this.lost(runtime, generation, error));
-      runtime.endpoint = runtime.forward.endpoint;
       this.machines.set(id, runtime);
       saveAddressPcToken(tokenPath, deviceToken); this.persist();
     } catch (error) {
@@ -816,7 +815,12 @@ export class MachineManager {
       throw new Error(`This PC could not be saved (${error instanceof Error ? error.message : String(error)}). That PC already lists it under Phone & devices as ${pcLabel()}: revoke it there.`, { cause: error });
     }
     this.emit();
-    try { await this.observe(runtime); this.emit(); } catch (e) { this.lost(runtime, generation, e); }
+    // it has let this one in: whatever is in the way now is tried again
+    try {
+      runtime.forward = openAddressPcForward(origin, deviceToken, (error) => this.lost(runtime, generation, error));
+      runtime.endpoint = runtime.forward.endpoint;
+      await this.observe(runtime); this.emit();
+    } catch (e) { this.lost(runtime, generation, e); }
     return runtime.machine;
   }
 
