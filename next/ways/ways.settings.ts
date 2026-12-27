@@ -89,6 +89,23 @@ export const SETTINGS_WAYS: Ways = {
     ok(await page.evaluate(() => document.activeElement!.closest("section")?.querySelector("h2")?.textContent === "Quick replies"));
   } },
 
+  "nothing that somebody does is told once the counts are off, also after the page was loaded again": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/settings/about");
+    await until(() => pc.told.length > 0);
+    // as after the switch: the PC says from when on it counts, and that is never
+    pc.counting = { untold: false, since: null };
+    await page.reload();
+    const from = pc.told.length;
+    await until(() => pc.told.length > from);
+    await sheet(page).getByRole("link", { name: "Appearance" }).click();
+    await sheet(page).getByRole("link", { name: "Chat", exact: true }).click();
+    await page.reload();
+    await until(() => pc.told.length > from + 1);
+    // the first word of a page only asks whether anything is counted
+    deepEqual(pc.told.slice(from).flatMap(({ used, shown }) => [...used ?? [], ...shown ?? []]), []);
+  } },
+
   "the search of the settings finds what is folded away of an agent": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const agent = (id: string, name: string) => ({ id, name, detect: { binaries: [id] }, sign_in: null, install: null, no_install: null, min_version: null, state: { installed: true, binary: `/usr/local/bin/${id}`, on_path: true, version: "1.0.0", version_error: null, meets_min_version: true } });
