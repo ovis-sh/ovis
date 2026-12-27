@@ -113,10 +113,10 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
   const loadDevices = useCallback(async (check = false): Promise<PairedDevice[] | null> => {
     if (!ownLive) return null;
     const which = ++asked.current.begun, isOld = (): boolean => which < asked.current.shown;
-    /** Tells it, and nothing from before it takes its place. A check was pressed for, and tells it in any case. */
+    /** Tells it, and nothing from before it takes its place, but where there is no list yet any is better. A check was pressed for, and tells it in any case. */
     const failed = (message: string): null => {
       if (!check && isOld()) return null;
-      asked.current.shown = Math.max(asked.current.shown, which);
+      if (knownIds.current !== null) asked.current.shown = Math.max(asked.current.shown, which);
       setDevError(message); setDevices((c) => c ?? []);
       return null;
     };

@@ -241,6 +241,25 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await gone(page.getByRole("alert"));
   } },
 
+  "the first list of the devices shows, though the one asked for after a cut could not be read": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.devices = [{ id: "0000000000000002", label: "Old phone", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: false }];
+    const { promise: takes, resolve: goes } = Promise.withResolvers<void>();
+    pc.dev.listTakes = takes;
+    const first = page.waitForRequest((request) => request.url().endsWith("/api/devices"));
+    await open("/next/settings/environments");
+    await first;
+    // it is on its way as the line is lost, and the page asks again once that is back
+    const second = page.waitForResponse((answer) => answer.url().endsWith("/api/devices") && answer.status() === 503);
+    pc.dev.devicesFail = true;
+    pc.cut();
+    await second;
+    await see(page.getByRole("alert"));
+    goes();
+    await see(page.getByText("Old phone"));
+    await gone(page.getByRole("alert"));
+  } },
+
   "devices that were all revoked are not told as paired anew by a check from before": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.dev.authVia = "token";
