@@ -348,8 +348,8 @@ export type Worktrees = z.infer<typeof Worktrees>;
 export const Agents = z.object({ takes: z.optional(z.literal(true)), agents: z.array(z.object({ id, name: z.string(), permissions: z.optional(z.array(id)), efforts: z.optional(z.array(id)), models: z.optional(z.literal(true)), first: z.optional(z.literal(true)) })) });
 export type Agents = z.infer<typeof Agents>;
 
-/** `GET /v1/conversations?folder=`: the earlier conversations of a folder, the newest first. `pane`: where it is open now. */
-export const Conversation = z.object({ agent: z.object({ id, name: z.string() }), resume: Resume, title: z.string(), at: z.number(), pane: z.nullable(id) });
+/** `GET /v1/conversations?folder=`: the earlier conversations of a folder, the newest first. `first`: what a person said first in it, where its title says something else and that is known. `pane`: where it is open now. */
+export const Conversation = z.object({ agent: z.object({ id, name: z.string() }), resume: Resume, title: z.string(), first: z.optional(z.string()), at: z.number(), pane: z.nullable(id) });
 export const Conversations = z.object({ conversations: z.array(Conversation) });
 export type Conversations = z.infer<typeof Conversations>;
 
@@ -481,11 +481,12 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           be left though something written there may be lost. `from`: the site it is of, "" where that has none
  *           `pick`: what the field that a person has pressed there, or a key, would open: of a `list` its `options`, each
  *           under the name of its `group` if it has one and not to be had if it is `off`, and how many `more` it has than
- *           those; else what an `input` of that type has, with its bounds. No picture shows it, so whoever has the page is
- *           to see it over them: at `x` and `y`, `width` by `height`, all as parts of the picture from its left and its top. `value`
- *           is what the field has now, and in a list the place of that option from 0 on, or "". It goes with whatever
- *           else somebody does in the page. `file`: what a field asks for in a page that a person has, on the site it is `from`: of the
- *           kinds that it `takes`, as `accept` names them for an `input`, or of any; as `many` as there are, or one; or a whole
+ *           those; else what an `input` of that type has, with its bounds. No picture shows it, as they do a list of which
+ *           several can be chosen, so whoever has the page is to see it over them: at `x` and `y`, `width` by `height`, all as
+ *           parts of the picture from its left and its top. `value` is what the field has now, and in a list the place of
+ *           that option from 0 on, or "". It goes with whatever else somebody does in the page
+ *           `file`: what a field asks for in a page that a person has, on the site it is `from`: of the kinds that it
+ *           `takes`, as `accept` names them for an `input`, or of any; as `many` as there are, or one; or a whole
  *           `folder`. It goes with whatever else they do there, and the field gets none then
  *           `note`: what it did last that no picture shows. It is `saving` the file of that `name`; has `saved` it in that `folder` of
  *           the PC, under a name beside its own where there was one; or has not: it was `unsaved`, or too `large`, or too `many`

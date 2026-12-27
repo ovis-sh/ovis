@@ -21,15 +21,14 @@ function connection() {
   const waiting = new Map<number, (message: Message) => void>();
   const windows: PageWindow[] = [];
   const page: ControlledPage = fakePage("http://localhost:5173/", () => undefined, { targetId: "page-1", wire: fake.wire, windows: () => windows, front: () => windows.at(-1) ?? page });
-  /** the page opens a window, which `closed` counts the closes of */
+  /** the page opens a window, which `closed` counts the closes of and which waits until it is `ready`, if the tool wants that */
   const opens = (targetId: string) => {
     const wired = fakeWire(targetId, targetId), its: { closed: number; gone: boolean } = { closed: 0, gone: false };
     // it has no address before its page has come
     const info = async () => { if (its.gone) throw new Error("No target with given id found"); return { ...await wired.wire.info(), title: "", url: "", openerId: "page-1", openerFrameId: "frame-1", canAccessOpener: true }; };
     const window: PageWindow = fakePage("https://accounts.example/", () => undefined, { targetId, wire: { ...wired.wire, info }, close: () => { its.closed += 1; windows.splice(windows.indexOf(window), 1); } });
     windows.push(window);
-    agent.came(window);
-    return { ...wired, its };
+    return { ...wired, its, ready: agent.came(window) };
   };
   const agent = new AgentCdp(page, {
     did: (kind, extra) => { did.push({ kind, ...extra }); },
@@ -174,7 +173,7 @@ describe("the windows that the page opens", () => {
     await settled();
     expect(events().slice(2)).toEqual([
       { method: "Target.targetCreated", params: { targetInfo: INFO } },
-      { method: "Target.attachedToTarget", params: { sessionId: attached[0], targetInfo: INFO, waitingForDebugger: false } },
+      { method: "Target.attachedToTarget", params: { sessionId: attached[0], targetInfo: INFO, waitingForDebugger: true } },
     ]);
     expect((await call("Target.getTargets")).result).toMatchObject({ targetInfos: [{ targetId: "page-1", canAccessOpener: false }, INFO] });
     expect((await call("Target.getTargetInfo", { targetId: "window-1" })).result).toEqual({ targetInfo: INFO });
@@ -189,6 +188,56 @@ describe("the windows that the page opens", () => {
     // both are let go of again
     await later.call("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true });
     expect(later.events().slice(3).map(({ method, params }) => [method, params!["targetId"]])).toEqual(["page-1", "window-1", "window-2"].map((id) => ["Target.detachedFromTarget", id]));
+  });
+
+  it("wait for a tool that wants them to, until it has them run or can no more", async () => {
+    const auto = (waitForDebuggerOnStart: boolean, autoAttach = true) => ["Target.setAutoAttach", { autoAttach, waitForDebuggerOnStart, flatten: true }] as const;
+    const { fake, agent, call, events, opens } = connection(), over: string[] = [];
+    const comes = async (targetId: string, tool = { opens, over }) => {
+      const window = tool.opens(targetId);
+      void window.ready?.then(() => { tool.over.push(targetId); });
+      await settled();
+      return window;
+    };
+    const waits = () => events().filter(({ method }) => method === "Target.attachedToTarget").map(({ params }) => params!["waitingForDebugger"]);
+    await call(...auto(false));
+    expect((await comes("window-1")).ready).toBeUndefined();
+    await call(...auto(true));
+    // it is asked for the next ones
+    expect(over).toEqual([]);
+    const second = await comes("window-2");
+    for (const id of ["window-3", "window-4", "window-5"]) await comes(id);
+    expect([waits(), over]).toEqual([[false, false, true, true, true, true], []]);
+    // another window's word is that one's alone, and so is each end
+    const on = (targetId: string) => session(events(), targetId);
+    await call("Runtime.runIfWaitingForDebugger", {}, on("window-1"));
+    await call("Page.enable", {}, on("window-2"));
+    expect(over).toEqual([]);
+    await call("Runtime.runIfWaitingForDebugger", {}, on("window-2"));
+    expect(second.forwarded.map(({ method }) => method)).toEqual(["Page.enable", "Runtime.runIfWaitingForDebugger"]);
+    await call("Target.detachFromTarget", { sessionId: on("window-3") });
+    fake.event({ method: "Target.detachedFromTarget", params: { sessionId: on("window-4"), targetId: "window-4" } });
+    await settled();
+    expect(over).toEqual(["window-2", "window-3", "window-4"]);
+    await call(...auto(false, false));
+    expect(over.at(-1)).toBe("window-5");
+    await call(...auto(true));
+    await comes("window-6");
+    agent.pause();
+    await settled();
+    expect([over.at(-1), (await comes("window-7")).ready]).toEqual(["window-6", undefined]);
+
+    // one that the tool cannot have, and a tool that goes
+    const other = { ...connection(), over: [] as string[] };
+    await other.call(...auto(true));
+    const lost = other.opens("window-1");
+    lost.its.gone = true;
+    await lost.ready;
+    await comes("window-2", other);
+    expect(other.over).toEqual([]);
+    other.agent.close();
+    await settled();
+    expect(other.over).toEqual(["window-2"]);
   });
 
   it("stand in front of the page: what is behind takes no input and goes nowhere, but what began there ends", async () => {

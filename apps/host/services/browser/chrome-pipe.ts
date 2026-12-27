@@ -11,7 +11,7 @@ export type CdpReply = { readonly result: Record<string, unknown> } | { readonly
 
 export const CALL_WAIT_MS = 30_000;
 /** How long an agent's own call waits (agent-cdp.ts): its tool sets its own waits, which may be longer than this server's. */
-const AGENT_CALL_WAIT_MS = 10 * 60_000;
+export const AGENT_CALL_WAIT_MS = 10 * 60_000;
 
 interface Message { id?: number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { code?: number; message: string; data?: unknown }; sessionId?: string }
 type Listener = (params: Record<string, unknown>) => void;
@@ -79,8 +79,8 @@ export class Pipe {
   }
 
   /** A call to the browser, or with `sessionId` to that page. */
-  call(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown>> {
-    return new Promise((resolve, reject) => this.send(method, params, sessionId, CALL_WAIT_MS, (message) => {
+  call(method: string, params: Record<string, unknown> = {}, sessionId?: string, waitMs = CALL_WAIT_MS): Promise<Record<string, unknown>> {
+    return new Promise((resolve, reject) => this.send(method, params, sessionId, waitMs, (message) => {
       if (message.error) reject(new Error(message.error.message));
       else resolve(message.result ?? {});
     }));

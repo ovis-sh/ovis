@@ -2,7 +2,7 @@ import { Chat, Detail, entriesIn, type Entry, type Runs, type Task } from "../..
 import { fetch } from "../way.ts";
 import { caughtUp, isLate, keep, kept, keptUnder } from "../kept.ts";
 import { within } from "../outbox.ts";
-import { askedAhead, chatAt } from "./ahead.ts";
+import { askedAhead, chatAt, keptAs } from "./ahead.ts";
 import type { Words } from "../writing.ts";
 
 /** What is known of a pane's conversation. */
@@ -57,7 +57,7 @@ export interface Apart {
  */
 const KEPT_ENTRIES = 50, KEPT_ABOVE = 20, KEPT_LEFT = 2_000, KEPT_CHATS = 20;
 const leftKey = (key: string): string => `${key}|left`;
-interface Kept { at?: number; form?: number; view: ChatView }
+export interface Kept { at?: number; form?: number; view: ChatView }
 type LeftOf = (conversation: string | null) => string | boolean | undefined;
 /** A chat as this page showed it last, with the names of its entries and what its agent wrote. */
 interface Lately { view: ChatView; names: Map<string, string>; words: Words | undefined; cuts: Map<string, string | null>; keptFrom: { id: string | null; apart: string | null }; isLeft?: LeftOf | undefined; at: number }
@@ -81,6 +81,8 @@ export class ChatReader {
   /** How many times it was asked what is new, and which of these the PC answered last. */
   #asked = 0;
   #told = 0;
+  /** The reading that has not begun yet. */
+  #waiting: Promise<void> | undefined;
   /** When the PC last told this view; 0 before anything of it came from a PC or the store. */
   #at = 0;
   /** It tells nothing any more, for longer than a moment. */
@@ -134,7 +136,8 @@ export class ChatReader {
       }
       this.#show(keepAll ? here.view : endOf(here.view));
     }
-    const before = here ? undefined : kept<Kept>(this.#key).then(async (end) => {
+    const ahead = askedAhead(this.at);
+    const before = here ? undefined : (ahead?.kept ?? kept<Kept>(this.#key)).then(async (end) => {
       const keepAll = end && isLeft?.(end.view.conversation), left = keepAll ? await kept<Kept>(leftKey(this.#key)) : undefined;
       // that may be of an earlier conversation
       const hasLeft = left?.view.conversation === end?.view.conversation, before = hasLeft ? left : end;
@@ -150,11 +153,10 @@ export class ChatReader {
         this.#keptFrom.apart = view.apart?.entries[0]?.id ?? null;
       }
     }).catch(() => {});
-    const ahead = askedAhead(this.at);
     if (!ahead) return;
     let over = false;
     // what the device kept has more, and is only carried on
-    const early = Promise.all([ahead, before]).then(([said]) => {
+    const early = Promise.all([ahead.told, before]).then(([said]) => {
       const chat = Chat.safeParse(said).data;
       if (chat && !over && !this.#view) {
         this.#at = Date.now();
@@ -164,7 +166,7 @@ export class ChatReader {
       }
     });
     // the first reading brings what was said since, and waits for this, but not on a line that was cut meanwhile
-    this.#last = Promise.race([early, new Promise((done) => { setTimeout(done, AHEAD_MS); })]).then(() => { over = true; });
+    this.#last = Promise.race([early, new Promise((done) => { setTimeout(done, AHEAD_MS); })]).catch((error: unknown) => { console.warn(error); }).then(() => { over = true; });
   }
 
   /** The conversation; null until something of it is known. */
@@ -235,17 +237,19 @@ export class ChatReader {
     return { type: "text", id: `writing ${++parts}`, at: Infinity, text: now.text };
   }
 
-  /** Reads what is new. */
+  /** Reads what is new. Who asks while a reading waits for its turn shares that one: it begins later, and brings what they ask for too. */
   read(): Promise<void> {
-    const which = ++this.#asked;
-    return this.#turn(async () => {
-      const now = this.#view;
-      let chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {}), since: readonly Entry[] = [];
-      // another program goes on with the same conversation: what the last one ran says nothing of it
-      if (!chat.fresh && chat.program !== now?.program) {
-        since = chat.entries;
-        chat = { ...await this.#ask({}), fresh: true };
-      }
+    const first = ++this.#asked;
+    return this.#waiting ??= this.#turn(async () => {
+      this.#waiting = undefined;
+      const which = this.#asked, now = this.#view, began = Date.now();
+      const news = async (): Promise<{ chat: Chat; since: readonly Entry[] }> => {
+        const chat = await this.#ask(now?.conversation && now.after !== null ? { conversation: now.conversation, after: now.after } : {});
+        // another program goes on with the same conversation: what the last one ran says nothing of it
+        return chat.fresh || chat.program === now?.program ? { chat, since: [] } : { chat: { ...await this.#ask({}), fresh: true }, since: chat.entries };
+      };
+      // where several ask, one failure is not the end for all of them, but a PC that says nothing is not waited for twice
+      const { chat, since } = await news().catch((error: unknown) => { if (which === first || Date.now() - began >= PATIENCE_MS) throw error; return news(); });
       this.#told = which;
       this.#isCut = false;
       this.#at = Date.now();
@@ -330,11 +334,12 @@ export class ChatReader {
     return { from, conversation, entries, before, after, runs: { ...same, over: undefined, ...runs }, program, waits, queue, now, later, task, round: (this.#view?.round ?? 0) + 1 };
   }
 
-  get #key(): string { return `chat:${this.address}|${this.pane}`; }
+  get #key(): string { return keptAs(this.address, this.pane); }
 
   #turn(ask: () => Promise<void>): Promise<void> {
     const turn = this.#last.then(ask).catch((error: unknown) => { console.warn(error); this.#fail(true); });
-    this.#last = turn;
+    // whoever listens may throw: the next one has its turn all the same
+    this.#last = turn.catch(() => {});
     return turn;
   }
 

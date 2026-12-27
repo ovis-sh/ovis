@@ -7,7 +7,7 @@ export const words = {
   nextTerminal: "A terminal opened after a change takes it.", default: "Default", reset: "Reset", off: "Off",
   search: "Search settings", found: "Search results", noneFound: "No settings match.", openPage: (page: string) => `Open ${page}`, restore: "Restore defaults", more: "More settings", changed: (n: number) => `${n} changed`,
   groups: { appearance: "Appearance", chat: "Chat", terminal: "Terminal", alerts: "Alerts", shortcuts: "Shortcuts", agents: "Agents", permissions: "Permissions", models: "Models", usage: "Usage", runtime: "Runtime", devices: "PCs & devices", github: "GitHub", experimental: "Experimental", about: "About" },
-  sections: { typography: "Typography", conversation: "Conversation", composer: "Composer", quickReplies: "Quick replies", files: "Files", keyBar: "Key bar", alertsFrom: "Alerts from", agents: "Agents", connections: "Connections", thisDevice: "This device" },
+  sections: { typography: "Typography", conversation: "Conversation", composer: "Composer", quickReplies: "Quick replies", files: "Files", alertsFrom: "Alerts from", agents: "Agents", connections: "Connections", thisDevice: "This device" },
   themes: { amber: "Amber", charcoal: "Charcoal", codex: "Codex", catppuccin: "Catppuccin", "catppuccin-latte": "Catppuccin Latte", "tokyo-night": "Tokyo Night", "tokyo-night-day": "Tokyo Night Day" },
   appearance: {
     theme: "Theme", dark: "Dark", light: "Light", system: "System", darkTheme: "Dark theme", lightTheme: "Light theme", before: "Earlier themes", after: "Later themes", showDark: "Show dark themes", showLight: "Show light themes",
@@ -34,6 +34,9 @@ export const words = {
     longDone: "Long turn finished", anyDone: "Any turn finished", workers: "Task for another agent finished", error: "Stopped on an error", sound: "Play sounds", fromPc: (name: string) => `Alerts from ${name}`,
   },
   shortcuts: {
+    pressing: "Press keys…", press: "Press the new shortcut, or Escape to cancel.", recordFor: (name: string) => `Record shortcut for ${name}`, taken: "Already assigned", saveAnyway: "Save anyway",
+    chord: "Hold Ctrl or Alt, with or without Shift, and press a key.", chordMac: "Hold ⌘, Ctrl or ⌥, with or without Shift, and press a key.", key: "That key cannot be a shortcut.", reserved: "Your browser or operating system keeps that shortcut.",
+    terminal: (keys: string) => `${keys} is a terminal key: shells, editors and agents use it. Once saved, it no longer reaches the pane.`, browser: (keys: string) => `Your browser or operating system may intercept ${keys}.`,
     names: {
       waiting: "Open next waiting pane", search: "Command palette", face: "Switch chat / terminal", quote: "Quote it in your message", find: "Find in terminal", mine: "Jump to my message",
       write: "Focus pane input", up: "Scroll pane up", down: "Scroll pane down", list: "Toggle sidebar", begin: "New workspace", settings: "Settings", tabBefore: "Previous tab", tabAfter: "Next tab",
@@ -42,7 +45,12 @@ export const words = {
     },
   },
   about: {
-    version: "Ovis", running: (v: string) => `Running ${v}`, versionHelp: "The version of Ovis running on this PC. Update and restart installs the release shown and then restarts Ovis.", latest: "Up to date.", newer: (v: string) => `Version ${v} is available.`, check: "Check for updates", update: "Update and restart",
+    version: "Ovis", running: (v: string) => `Running ${v}`, versionHelp: "The version of Ovis running on this PC. Update and restart installs the release shown and then restarts Ovis.", latest: "Up to date.", newer: (v: string) => `Version ${v} is available.`, check: "Check for updates", updateHerdr: "Update herdr", updatingHerdr: "Updating herdr…", herdrFailed: "herdr could not be updated, and it printed nothing to say why.",
+    herdrHelp: "Installs the newest herdr on the PC this app runs on and moves its running panes onto it. Panes and agents keep running, and open terminals reconnect.",
+    herdrStale: (installed: string, running: string) => `herdr ${installed} is installed, but the running server is ${running}. Updating moves your panes onto the installed version.`,
+    /** Why this Ovis does not update itself, as its PC says it. */
+    blocked: (reason: string) => reason,
+    update: "Update and restart",
     website: "Website", openSite: "Open ovis.sh", source: "Source code", starGithub: "Star on GitHub", community: "Questions and chat", joinDiscord: "Join Discord",
   },
   /** What a row is for, as today's settings say it. */
@@ -62,7 +70,7 @@ export const words = {
     returnNewLine: "On, Return starts a new line on this device and the Send button sends. Off, Return sends the message.",
     enterSends: "On, Enter sends the message on this device and Shift+Enter starts a new line. Off, Enter starts a new line and Ctrl+Enter (⌘+Enter on a Mac) sends.",
     longPaste: "On this device, paste 1,500 or more characters or 25 or more lines as a text file. Paste as text puts it back in the message box.",
-    showReplies: "Shows the replies listed here as one-tap buttons above the message box, on every device. A tap sends the reply as if you typed it: it waits its turn while the agent works, and answers a question the agent is asking.",
+    showReplies: "Shows the replies listed here as one-tap buttons above the message box, on every device. A tap sends the reply as if you typed it: it waits its turn while the agent works. While the agent asks a question, or something is written in the box, the buttons are not there.",
     wrapCode: "On this device, a long line in the file viewer and in diffs continues on the next line. When off, it runs past the edge and scrolls sideways.",
     inputMode: "How you type into a terminal pane on this device: Direct typing sends each key straight to the terminal, and Input line puts a text box under it, where a line is written first and then sent.",
     displayMode: "How a terminal pane fits this screen: Fit to screen resizes the terminal to this screen's width, Wrap to screen keeps the PC's width and wraps long lines to fit, and Original width keeps the PC's width to pan sideways.",
@@ -86,6 +94,31 @@ export const words = {
     pcLoad: "The selected PC's CPU, memory and fullest disk in the status bar, on this device only.",
     composerButtons: "Optional buttons for the message box, each off until you turn it on. Paste and send sends the text copied on this device as a message; Artifacts lists the pages a Claude Code session published.",
     suggestion: "Suggestion offers the prompt the agent suggests next.",
+  },
+  /** The editor of the key bar, with the words that today's has. */
+  themeFile: {
+    list: "Imported themes", remove: (name: string) => `Remove theme ${name}`, imported: (name: string) => `Imported ${name}.`, unread: "That file could not be read. Try again.",
+    refused: {
+      "bad-color": (key: string) => `${key} in that file is not a color. Colors are written #rrggbb.`,
+      "too-large": () => "That file is too large to be a theme.",
+      "not-a-theme": () => "No theme was found in that file. It needs Base16 colors, base00 to base0F.",
+      "not-json": () => "That file is not valid JSON. Look for a trailing comma or a comment.",
+      "two-sides": () => "That file holds more than one side. A YAML scheme is one side: write a dark and a light side as one JSON file.",
+      "no-colors": () => "That theme has no background (base00) and text (base05) color.",
+      full: (count: string) => `${count} themes are imported already. Remove one first.`,
+    },
+  },
+  keyBar: {
+    back: "Back to settings", basic: "Basic keys", functions: "Function keys", mine: "My keys", newKey: "New key", textKey: "Text key", combination: "Custom combination",
+    text: "Text to type", enter: "Press Enter after it", modifiers: "Combination modifiers", base: "Base key", single: "Single character", character: "Character", enterOne: "Enter one character.",
+    again: "Start the sequence again", then: "Then another key", name: "Key name (optional)", already: "Already added", addText: "Add text key", addCombination: "Add combination",
+    fullMine: "My keys is full. Delete one first.", fullMineNew: "My keys is full. Delete a key to make a new one.", fullBar: "The key bar is full.",
+    pinned: "The keyboard key stays at the left end.", hint: "Drag a key onto the bar, or tap it.", walk: "Arrow keys choose a key, Shift with an arrow moves it, and Delete takes it off the bar.",
+    left: (name: string) => `Move ${name} left`, right: (name: string) => `Move ${name} right`, remove: (name: string) => `Remove ${name}`, forget: (name: string) => `Delete the key ${name}`,
+    undo: "Undo", restore: "Restore defaults", preview: "Key bar preview", drop: "Drop here to take it off the bar",
+    names: { arrows: "Arrow pad", replies: "Quick replies", history: "History", direct: "Input line", paste: "Paste", attach: "Attach files", send: "Send", keyboard: "Keyboard",
+      ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", Escape: "Escape", BackTab: "Shift Tab", Backspace: "Backspace", Delete: "Delete", Insert: "Insert", PageUp: "Page up", PageDown: "Page down",
+      "ctrl-c": "Control C", "ctrl-d": "Control D", "ctrl-z": "Control Z", pipe: "Pipe", tilde: "Tilde", slash: "Slash", "-": "Minus" } as Readonly<Record<string, string>>,
   },
   /** The rows of today's settings that the new screens do not obey, always obey in one way, or leave to today's. */
   rows: {
@@ -127,8 +160,8 @@ export const words = {
       help: "Color draws each agent's logo in its brand colors; Mono draws them without color. The choice applies on every device.",
       options: { color: "Color", mono: "Mono" } },
     statusSigns: { label: "Status indicators",
-      help: "How an agent's state is marked in the sidebar and on tabs, on this device. In the sidebar, Classic leaves a ready agent unmarked, while Dots and Symbols mark every state, as herdr's own terminal app does.",
-      options: { classic: "Classic", dots: "Dots", symbols: "Symbols" } },
+      help: "How an agent's state is marked in the list and on tabs, on this device. Classic leaves a ready agent unmarked. Earlier Ovis marks an agent at work with a dot that slowly dims and brightens, and is Classic otherwise. Dots and Symbols mark every state, as herdr's terminal app does. Herdr app marks them as that app does: while the list of agents shows, the rows of workspaces have no mark.",
+      options: { classic: "Classic", earlier: "Earlier Ovis", herdr: "Herdr app", dots: "Dots", symbols: "Symbols" } },
     working: { label: "Working indicator",
       help: "How an active turn shows it is working in Chat, on this device. Wool uses a bouncy cloud-like fleece puff; Spark uses a turning sunburst; Minimal shows only the text, with nothing moving; Dot keeps the quiet blinking dot.",
       options: { wool: "Wool", spark: "Spark", minimal: "Minimal", dot: "Dot" } },
@@ -161,6 +194,8 @@ export const words = {
       options: { lean: "Lean", full: "Basic", custom: "Custom" } },
     keyBar: { label: "Key bar",
       help: "The row of terminal keys (Esc, Tab, Ctrl, arrows) shown with a terminal pane on a touch screen or a narrow window. Edit key bar chooses its keys and their order, for this device." },
+    chatKeys: { label: "Keys over the keyboard in Chat",
+      help: "While you type in Chat, a row of Esc, Tab, arrows and Enter sits over the keyboard, to pick from an agent's menu or stop it without going to the terminal." },
     herdrWindow: { label: "herdr window",
       help: "For when you also use herdr's own window on this PC. Separate keeps a pane attached to Ovis, at its size here, when you leave Ovis; Use alongside gives a pane you are not using back to herdr after a short delay; Follow its focus does that and also shows in Ovis the pane you select in herdr.",
       options: { separate: "Separate", alongside: "Use alongside", follow: "Follow its focus" } },
@@ -183,6 +218,7 @@ export const words = {
     reuseNote: "The site in that tab can see and navigate this Ovis tab.", commandsShort: "Commands", updatesShort: "+ Updates", inApp: "In the app",
     sampleHead: "Sample reply", sampleText: "A reply with **bold**, *italic* and `inline code`.", sampleItem: "A list item", sampleOther: "Another item", sampleQuote: "A quoted note",
     offHere: "Off on this device", alertsOff: "Alerts off", sent: "Test notification sent. Check this device for the alert.", sendFailed: "Could not send the test notification. Try again.", missing: "This device's push subscription is missing. Turn alerts on again.",
+    gone: "The push service retired this device's subscription. Turn alerts on again to make a new one.", onAgain: "Turn alerts on again", onlyWatches: "This device can only watch.", sending: "Sending…",
     fileSizeHelp: "The text size of a file you open, in its preview and its source. It follows the chat font size until you set one here.",
     webLinksPhone: "Where a web address opens when you press it. Only a page the pane's PC serves on its own localhost, such as a dev server, opens in the app: any other site opens in a new tab.",
     telemetry: "Send anonymous usage counts",

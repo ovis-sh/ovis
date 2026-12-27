@@ -1,4 +1,5 @@
 import { expect, it } from "bun:test";
+import { LOW } from "./turning.ts";
 
 const read = (file: string): Promise<string> => Bun.file(new URL(file, import.meta.url)).text(), HEX = "#[0-9a-f]{6}(?:[0-9a-f]{2})?";
 const [codex, others, styles, brought, kinds] = await Promise.all(["./themes.css", "./palettes.css", "./written.css", "./own-theme.css", "./kinds.ts"].map(read)) as [string, string, string, string, string], blocks = [...(codex + others).matchAll(/^(:root|\[data-theme.*\]) \{([^}]*--code:[^}]*)\}/gm)];
@@ -46,16 +47,54 @@ it("shows the sign of every kind of file on the page, on code and in a message, 
   expect(faint).toEqual([]);
 });
 
+/** How far two colours are from each other on the wheel, in degrees. */
+function turnBetween(one: Colour, other: Colour): number {
+  const [a, b] = [one, other].map(([r, g, b]) => Math.atan2(Math.sqrt(3) * (g! - b!), 2 * r! - g! - b!) * 180 / Math.PI), far = Math.abs(a! - b!);
+  return Math.min(far, 360 - far);
+}
+
 it("sees that an agent works wherever its ring stands, reads the words in that colour, and tells it from a question and from what is done, in every theme", () => {
-  /** Where a colour is on the wheel, in degrees. */
-  const hue = ([r, g, b]: Colour): number => Math.atan2(Math.sqrt(3) * (g! - b!), 2 * r! - g! - b!) * 180 / Math.PI;
   const wrong = themes.flatMap(({ of, colours }) => {
     const its = (name: string): string => colours.get(name)!, page = parts(its("panel")), list = over(its("chrome"), page), own = parts(its("working"));
     // the list with its rows, the closed list, the head of a pane, the tabs, and the chip below a chat, which says it in words too
     const grounds: [place: string, ground: Colour, least: number][] = [["list", list, 4.5], ...["row", "row-hover", "hover", "tab"].map((name): [string, Colour, number] => [name, over(its(name), list), 3]),
       ["head", page, 3], ["bg", parts(its("bg")), 3], ["pill", over(its("pill"), over(its("box"), page)), 3], ["chip", over(its("working-soft"), over(its("box"), page)), 4.5], ["chip on the page", over(its("working-soft"), page), 4.5]];
     return [...grounds.filter(([, ground, least]) => apart(own, ground) < least).map(([place]) => `${of} ${place}`),
-      ...["blocked", "done"].filter((other) => Math.abs(hue(own) - hue(parts(its(other)))) < 25).map((other) => `${of}: as ${other}`)];
+      ...["blocked", "done"].filter((other) => turnBetween(own, parts(its(other))) < 25).map((other) => `${of}: as ${other}`)];
+  });
+  expect(wrong).toEqual([]);
+});
+
+it("tells work in the background from an agent at work by its colour, wherever the sign stands, in every theme", () => {
+  const wrong = themes.flatMap(({ of, colours }) => {
+    const its = (name: string): string => colours.get(name)!, page = parts(its("panel")), list = over(its("chrome"), page), own = parts(its("behind"));
+    const grounds: [place: string, ground: Colour][] = [["list", list], ...["row", "row-hover", "hover", "tab"].map((name): [string, Colour] => [name, over(its(name), list)]), ["head", page], ["bg", parts(its("bg"))], ["pill", over(its("pill"), over(its("box"), page))]];
+    return [...grounds.filter(([, ground]) => apart(own, ground) < 3).map(([place]) => `${of} ${place}`), ...["working", "blocked", "done"].filter((other) => turnBetween(own, parts(its(other))) < 25).map((other) => `${of}: as ${other}`)];
+  });
+  expect(wrong).toEqual([]);
+});
+
+it("reads what the signs of the Herdr app say, and tells its points from the ground, wherever they stand, in every theme", () => {
+  const wrong = themes.flatMap(({ of, colours }) => {
+    const its = (name: string): string => colours.get(name)!, page = parts(its("panel")), list = over(its("chrome"), page);
+    const grounds: [place: string, ground: Colour][] = [["list", list], ...["row", "row-hover", "hover", "tab"].map((name): [string, Colour] => [name, over(its(name), list)]), ["head", page], ["bg", parts(its("bg"))]];
+    return [...grounds.flatMap(([place, ground]) => apart(parts(its("faint")), ground) < 3 ? [`${of} ${place}: at rest`] : []),
+      // it has a ground of its own on all of these (ALERTS in parts.tsx)
+      ...its("panel").length !== 7 || apart(parts(its("blocked")), over(its("blocked-soft"), page)) < 4.5 ? [`${of}: needs you`] : [],
+      // the heading over what is done
+      ...apart(parts(its("behind")), list) < 4.5 ? [`${of}: done`] : []];
+  });
+  expect(wrong).toEqual([]);
+});
+
+it("sees the point of an agent at work in \"Earlier Ovis\" also while it is dim, and tells it from the ring of work in the background, whose middle is the ground, in every theme", () => {
+  const wrong = themes.flatMap(({ of, colours }) => {
+    const its = (name: string): string => colours.get(name)!, page = parts(its("panel")), list = over(its("chrome"), page), box = over(its("box"), page), own = parts(its("behind"));
+    const grounds: [place: string, ground: Colour][] = [["list", list], ...["row", "row-hover", "hover", "tab"].map((name): [string, Colour] => [name, over(its(name), list)]), ["head", page], ["bg", parts(its("bg"))], ["chip", over(its("working-soft"), box)], ["chip on the page", over(its("working-soft"), page)]];
+    return grounds.flatMap(([place, ground]) => {
+      const full = apart(own, ground), dim = apart(ground.map((part, i) => part + LOW * (own[i]! - part)), ground);
+      return full < 3 || dim < 2 ? [`${of} ${place}: ${full.toFixed(2)}, dim ${dim.toFixed(2)}`] : [];
+    });
   });
   expect(wrong).toEqual([]);
 });

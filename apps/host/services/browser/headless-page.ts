@@ -31,7 +31,7 @@ import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { CONTROL_VIEWPORT, type ControlFrame, type PageDialog, type PageFile } from "../../../../packages/protocol/browser-control.ts";
-import { CALL_WAIT_MS, type CdpEvent, type CdpReply, Pipe } from "./chrome-pipe.ts";
+import { AGENT_CALL_WAIT_MS, CALL_WAIT_MS, type CdpEvent, type CdpReply, Pipe } from "./chrome-pipe.ts";
 import { DialogOpen, dialogOf, Dialogs } from "./page-dialogs.ts";
 import { Downloads, downloadsFolder, type Saves } from "./page-downloads.ts";
 import { openField, type OpenField } from "./page-fields.ts";
@@ -128,8 +128,8 @@ export interface PageEvents {
   readonly onFrame: (frame: ControlFrame | null, at?: string) => void;
   /** its address, its title or its way changed, another one stands in front, a dialog has opened or closed, a field asks for a file or does no more, or there is another note */
   readonly onChange?: (() => void) | undefined;
-  /** the page opened a window */
-  readonly onWindow?: ((window: PageWindow) => void) | undefined;
+  /** The page opened a window. Whoever is to see it begin returns what is over once they are ready: it runs only then, or after SETS_UP_MS. */
+  readonly onWindow?: ((window: PageWindow) => Promise<unknown> | undefined) | undefined;
   /** the page or its browser ended without being closed */
   readonly onExit: () => void;
 }
@@ -164,7 +164,8 @@ const MOST_REST_MS = 8 * REST_MS;
 const MOST_WINDOWS = 5;
 /** So long a window that names no opener is waited for, once a page has asked for one (a busy PC: 32 ms). */
 const ASKED_MS = 2_000;
-
+/** So long a window stands still at most for a tool that is to see it begin, and with it the page that opened it if they know each other. */
+const SETS_UP_MS = 5_000;
 /** So many dots a frame has at most, for which a very large window is less sharp: a device's connection takes no message over 3 MiB. */
 const MOST_DOTS = 4_000_000;
 /** How long after a page has shown something new the browser is asked for its title and its way: they may be others with it. */
@@ -244,7 +245,7 @@ function sizeOf(data: string): [number, number] | null {
 const OWN_VIEW: PageView = { ...CONTROL_VIEWPORT, sharpness: 1 };
 
 /** A page of the browser with a session of this server on it. It stands still until that has it run, and with it the page that opens it. */
-interface Came { readonly targetId: string; readonly sessionId: string; readonly openerId?: string | undefined }
+interface Came { readonly targetId: string; readonly sessionId: string; readonly openerId?: string | undefined; /** it cannot reach that one, as one that a link opens */ readonly apart?: boolean | undefined }
 
 /** A window that nobody is to have. Closed before it runs, it would leave the page that opens it standing still for good. */
 function refuse(pipe: Pipe, { targetId, sessionId }: Came): void {
@@ -431,7 +432,7 @@ async function startBrowser(profile: string, saves: string, holds: () => () => v
     // each page waits as it comes until it has a session here: one whose first script asks something (`alert`) would never answer to it
     pipe.on("Target.attachedToTarget", ({ sessionId, targetInfo, waitingForDebugger }) => {
       if (waitingForDebugger !== true) return;
-      const { targetId, openerId } = targetInfo as { targetId: string; openerId?: string }, page = { targetId, sessionId: sessionId as string, openerId };
+      const { targetId, openerId, canAccessOpener } = targetInfo as { targetId: string; openerId?: string; canAccessOpener?: boolean }, page = { targetId, sessionId: sessionId as string, openerId, apart: !canAccessOpener };
       came.set(targetId, page);
       if (openerId !== undefined || making.size === 0) comes(page);
       else void Promise.allSettled([...making]).then(() => comes(page));
@@ -454,8 +455,8 @@ interface Common { readonly screen: string | undefined; ratio: number; sharp: bo
 
 /** A window as its page has it. */
 interface Driven extends PageWindow {
-  /** over once it runs */
-  readonly runs: Promise<unknown>;
+  /** has it run, once `ready` is over if there is something to wait for; over once it does */
+  runs(ready?: Promise<unknown>): Promise<void>;
   view(view: PageView): Promise<void>;
   /** It comes in front, and has that size there. */
   shows(view: PageView): void;
@@ -482,7 +483,7 @@ interface Hears extends Pick<PageEvents, "onFrame" | "onChange"> {
 export class IsFile extends Error {}
 
 /** Lets a page that came run, in front and in the size `first`, and does there what is asked. It tells what it looks like and where it is for as long as it stands in front. */
-function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first: PageView, mac: boolean, { onFrame, onChange, onAsk, onDownload, onAct, onClose }: Hears): Driven {
+function drive(pipe: Pipe, { targetId, sessionId, apart }: Came, common: Common, first: PageView, mac: boolean, { onFrame, onChange, onAsk, onDownload, onAct, onClose }: Hears): Driven {
   const { dialogs } = common;
   const files = new PageFiles(pipe, targetId, (params, on) => does("DOM.setFileInputFiles", params, CALL_WAIT_MS, on), () => changed());
   const frames = new Frames(pipe, targetId, sessionId, (on) => [...files.hears(on), pipe.on("Page.downloadWillBegin", onDownload, on)]);
@@ -550,15 +551,18 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
   };
   /** the dots of its screen that Chrome counts for one of the page, where it takes a point */
   const dots = (): number => view.sharpness / common.ratio;
-  /** a picture as `asked` would have it by its turn, and how large the page is in it. One that a dialog comes in the way of ends with that: its turn lasts so long */
-  const taken = (asked: () => Record<string, unknown> | Promise<Record<string, unknown>>) => said(() => inTurn(async () => {
-    if (dialogs.first()) throw new DialogOpen();
-    const { width, height } = view, picture = await answered(call("Page.captureScreenshot", await asked()));
-    if (picture) return { data: picture["data"] as string, width, height };
-    // Chrome does not set the page back then either
-    setView();
-    throw new Error("another page came");
-  }));
+  /** a picture as `asked` would have it by its turn, and how large the page is in it. One that a dialog comes in the way of ends with that: its turn lasts so long. One that `waits` comes once the dialog is closed, as Chrome has it */
+  const taken = (asked: () => Record<string, unknown> | Promise<Record<string, unknown>>, waits = false) => {
+    const takes = () => inTurn(async () => {
+      if (dialogs.first() && !waits) throw new DialogOpen();
+      const { width, height } = view, params = await asked(), picture = await answered(pipe.call("Page.captureScreenshot", params, sessionId, dialogs.first() ? AGENT_CALL_WAIT_MS : CALL_WAIT_MS));
+      if (picture) return { data: picture["data"] as string, width, height };
+      // Chrome does not set the page back then either
+      setView();
+      throw new Error("another page came");
+    });
+    return waits ? takes() : said(takes);
+  };
   let url = "about:blank";
   let title = "";
   let document = "";
@@ -708,12 +712,12 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
     new Promise<{ x: number; y: number }>((resolve) => { setTimeout(() => resolve(scrolled ?? { x: 0, y: 0 }), SAYS_MS); }),
   ]);
   /** A picture as an agent asks for it, of one pixel to each of the page's where a window has it sharper: what it sees there is where it clicks. */
-  const seen = (params: Record<string, unknown>) => taken(async () => {
+  const seen = (params: Record<string, unknown>, waits?: boolean) => taken(async () => {
     const { width, height, sharpness } = view;
     if (sharpness === 1) return params;
     const clip = params["clip"] as Record<string, unknown> | undefined ?? { ...await place(), width, height };
     return { ...params, clip: { ...clip, scale: (typeof clip["scale"] === "number" ? clip["scale"] : 1) / sharpness } };
-  });
+  }, waits);
   const wire: PageWire = {
     targetId,
     attach: (begins) => new Promise((resolve, reject) => {
@@ -737,16 +741,22 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
         answer({ result: {} });
         return () => undefined;
       }
-      if (method !== "Page.captureScreenshot" || !tools.has(session)) return pipe.forward(method, inDots(method, params, dots()), session, answer);
+      const answers = method === "Page.handleJavaScriptDialog";
+      if (!answers && (method !== "Page.captureScreenshot" || !tools.has(session))) return pipe.forward(method, inDots(method, params, dots()), session, answer);
       // heard to its end though nobody waits for it any more
       let waits = true;
       const hear = (reply: CdpReply): void => { if (waits) answer(reply); };
+      if (answers) {
+        const over = dialogs.answering(targetId);
+        if (over) pipe.forward(method, params, session, (reply) => { over("result" in reply); hear(reply); });
+        // in Chrome's own words
+        else hear({ error: { code: -32602, message: "No dialog is showing" } });
       // one on the tool's own session leaves the page no size but Chrome's own, one on this server's leaves it the window's
-      if (wanted === OWN_VIEW) pipe.forward(method, params, session, (reply) => {
+      } else if (wanted === OWN_VIEW) pipe.forward(method, params, session, (reply) => {
         hear(reply);
         if (view !== OWN_VIEW) void inTurn(setView);
       });
-      else void seen(params).then(({ data }) => hear({ result: { data } }), ({ message }: Error) => hear({ error: { code: -32000, message } }));
+      else void seen(params, true).then(({ data }) => hear({ result: { data } }), ({ message }: Error) => hear({ error: { code: -32000, message } }));
       return () => { waits = false; };
     },
     stopLoading: () => ask("Page.stopLoading"),
@@ -764,14 +774,29 @@ function drive(pipe: Pipe, { targetId, sessionId }: Came, common: Common, first:
     const { done } = await inTurn(() => setView(next));
     await done;
   };
-  // all of it at once: whoever opened it stands still until it runs, and it has its size and is heard from its first script on
+  // all of it before it runs, for which whoever opened it stands still: it has its size and is heard from its first script on
   const begins = [call("Emulation.setFocusEmulationEnabled", { enabled: true })];
   setView();
-  begins.push(call("Page.startScreencast", FRAME), call("Runtime.runIfWaitingForDebugger"));
+  begins.push(call("Page.startScreencast", FRAME));
+  // it may be closed before it runs
+  for (const one of begins) one.catch(() => undefined);
   return {
     targetId,
     wire,
-    runs: Promise.all(begins),
+    async runs(ready) {
+      const run = (): Promise<unknown> => call("Runtime.runIfWaitingForDebugger");
+      if (ready) {
+        // Chrome answers nobody in a window apart before its page has come, which may ask something at once: it goes there, and stands still before its first script
+        if (apart) {
+          const comes = run();
+          ask("Page.waitForDebugger");
+          await comes.catch(() => undefined);
+        }
+        const { promise: late, resolve } = Promise.withResolvers<void>(), timer = setTimeout(resolve, SETS_UP_MS);
+        await Promise.race([ready, late]).finally(() => clearTimeout(timer));
+      }
+      await Promise.all([...begins, run()]);
+    },
     url: () => url,
     title: () => title,
     document: () => document,
@@ -915,10 +940,9 @@ async function openTab(running: Running, { onFrame, onChange, onWindow, onExit }
           return refuse(pipe, window);
         }
         const opened = keeps(window, () => goes(window.targetId));
-        // it may be closed before it runs
-        opened.runs.catch(() => undefined);
+        // before it comes in front, for which Chrome takes some milliseconds: one that was opened with Ctrl is on its way already. It may be closed before it runs
+        opened.runs(onWindow?.(opened)).catch(() => undefined);
         turns();
-        onWindow?.(opened);
       },
     };
     const keeps = (page: Came, onClose: () => void): Driven => {
@@ -957,7 +981,7 @@ async function openTab(running: Running, { onFrame, onChange, onWindow, onExit }
     offs.push(pipe.on("Target.targetDestroyed", ended), pipe.on("Target.targetCrashed", ended));
     running.tabs.add(tab);
     offs.push(() => running.tabs.delete(tab));
-    await main.runs;
+    await main.runs();
     running.exits.add(exit);
     const page: ControlledPage = {
       ...main,

@@ -319,7 +319,10 @@ export class BrowserControls {
           this.changed(panelId);
         },
         onChange: () => { if (this.controls.get(panelId) === control) this.changed(panelId); },
-        onWindow: (window) => { for (const tool of control.cdp.values()) tool.came(window); },
+        onWindow: (window) => {
+          const sets = [...control.cdp.values()].flatMap((tool) => tool.came(window) ?? []);
+          return sets.length > 0 ? Promise.all(sets) : undefined;
+        },
         // the page or its browser crashed or was killed: there is no page left to drive
         onExit: () => this.end(control),
       }, { fresh });
