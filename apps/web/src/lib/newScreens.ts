@@ -7,8 +7,8 @@
  * Which of the two a device opens is kept on that device and not on the PC: it is a matter of the screen and of the hands
  * in front of it, and whoever goes back to today's on a desk has not asked for that on their phone.
  */
-import { LANGUAGE_SETTINGS, resolveLanguage } from "./i18n/language.ts";
-import { inNativeApp } from "./nativeApp.ts";
+import { LANGUAGE_SETTINGS, resolveLanguage } from "../../../../next/bridge/lib/i18n/language.ts";
+import { inNativeApp } from "../../../../next/bridge/lib/nativeApp.ts";
 import { SHOWN } from "./nextKept.ts";
 import { goTo, inBuild, NEW_PAGE, newHere, nextAddress, nextHome } from "./nextShell.ts";
 import { SETTINGS_STORAGE_KEY } from "./settingsKey.ts";
@@ -37,7 +37,7 @@ const device = (): Storage => localStorage, tab = (): Storage => sessionStorage;
 export function spoken(settings: string | null, languages?: readonly string[]): boolean {
   let set: unknown = null;
   try { set = (JSON.parse(settings ?? "null") as { language?: unknown } | null)?.language; } catch { /* as the browser has it */ }
-  return ["en", "ko"].includes(resolveLanguage(LANGUAGE_SETTINGS.find((one) => one === set) ?? "system", languages));
+  return ["en", "ko", "ja", "zh"].includes(resolveLanguage(LANGUAGE_SETTINGS.find((one) => one === set) ?? "system", languages));
 }
 const chosen = (): boolean => kept(device, SCREENS) === "today" || !spoken(kept(device, SETTINGS_STORAGE_KEY));
 /** The new screens are the ones that open on this device, and today's are there for what only they have. */
@@ -106,10 +106,12 @@ export function goOn(): boolean {
 }
 
 /** Somebody pressed for the new screens: at the pane that is shown, and from now on. */
-export function openNew(): void {
+export function openNew(replace = (url: string): void => goTo(url, true)): void {
   keep(device, SCREENS, null);
   setVisit(null);
-  goTo(there(), false);
+  // Replace only an entry that would send Back straight to the new screens again.
+  const forwards = served() && !chosen() ? newAddress(location) : null;
+  if (forwards) replace(forwards); else goTo(there(), false);
 }
 
 /** The new screen that somebody came from for something, and goes back to when that is done. In the shell its page may be that of another PC. */
