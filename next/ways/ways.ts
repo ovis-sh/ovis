@@ -7894,6 +7894,13 @@ export const WAYS: Ways = {
     equal(await page.getByRole("link", { name: "Back to the earlier screens" }).count(), first ? 1 : 0);
     for (const [step, heading] of [["Install an agent", "Agents"], ["Connect your phone", "PCs & devices"]] as const) {
       await page.getByRole("link", { name: step }).click();
+      if (step === "Connect your phone") {
+        // the window for it is open already, over the page it belongs to
+        const connect = page.getByRole("dialog", { name: "Add a connection" });
+        await see(connect);
+        await page.keyboard.press("Escape");
+        await gone(connect);
+      }
       await see(settings.getByRole("heading", { name: heading, level: 1 }));
       await page.keyboard.press("Escape");
       await gone(settings);
@@ -11247,6 +11254,24 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(pc.typed.at(-1), "start pay");
     await see(page.getByRole("combobox", { name: "Message Claude…" }));
     equal(new URL(page.url()).pathname, "/next/pane/pay");
+  } },
+
+  "what a restart stopped in one of two panes is said in that pane, and only of another PC which one it was": { size: { width: 1300, height: 900 }, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const stop = (where: ScriptedPc, pane: string): void => { where.change(pane, { agent: null, status: "unknown" }); where.put({ ...where.entities.get("pc") as Pc, stopped: { restart: "r1", panes: [{ pane, agent: { id: "claude", name: "Claude Code" }, at: Date.now() - 60_000 }] } }); };
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export"], tabs: ["both-tab"] }, { kind: "tab", id: "both-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    stop(pc, "export");
+    await open("/next/pane/pay");
+    // also while somebody is in the other one
+    const said = page.getByText(/^Claude Code ran here until the restart/), choose = page.getByRole("button", { name: "Choose…" }), rows = page.getByRole("list", { name: "Stopped agent sessions" }).getByRole("listitem");
+    await see(said);
+    const [box, pane, other] = await Promise.all([said.boundingBox(), page.locator("section[data-menu='pane:export']").boundingBox(), page.locator("section[data-menu='pane:pay']").boundingBox()]);
+    ok(box!.x >= pane!.x && box!.x + box!.width <= pane!.x + pane!.width && box!.y > pane!.y && other!.y === pane!.y);
+    await choose.click();
+    ok(!(await rows.first().innerText()).includes("쓰래드리퍼"));
+    const mini = pcs.get("mini")!, there = [...mini.entities.values()].find((one): one is Pane => one.kind === "pane" && one.agent !== null)!;
+    stop(mini, there.id);
+    await until(async () => await rows.count() === 2 && (await rows.allInnerTexts()).some((row) => row.startsWith("맥미니 · ")));
   } },
 
   "new work says where it starts, also when only one PC of several can be reached": { async walk({ page, pcs, open }) {
