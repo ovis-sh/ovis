@@ -1976,6 +1976,48 @@ export const WAYS: Ways = {
     equal(pc.typed[1], "pay gets 다시");
   } },
 
+  "on Android one Enter sends the message with the Korean syllable that is still open in it, and leaves none in the box": { on: "chromium", async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { localStorage.setItem("ovis:enter-sends", "true"); });
+    await open();
+    await box(page).focus();
+    await asGboard(page, "안녕", "글");
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay gets 안녕글"]);
+    equal(await box(page).inputValue(), "");
+    // to a question it answers
+    pc.put({ ...push("q3"), options: [], write: true });
+    const words = card(page).getByRole("textbox");
+    await see(words);
+    await Bun.sleep(1_000);
+    await words.focus();
+    await asGboard(page, "다", "시");
+    await until(() => pc.typed.length === 2);
+    equal(pc.typed[1], "pay answers q3: 다시");
+  } },
+
+  "on Android one Enter opens what the list finds, and makes a folder, with a Korean syllable still open": { on: "chromium", async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/new");
+    await tap(page.getByRole("button", { name: "Browse", exact: true }));
+    const find = page.getByRole("searchbox", { name: "Filter folders" }), name = page.getByRole("textbox", { name: "New folder" });
+    // the one that looks for a folder begins no work
+    await find.focus();
+    await asGboard(page, "없", "음");
+    await Bun.sleep(500);
+    deepEqual(pc.layouts, []);
+    equal(await find.inputValue(), "없음");
+    await find.press("Escape");
+    await tap(page.getByRole("button", { name: "New folder" }));
+    await name.focus();
+    await asGboard(page, "사", "진");
+    await gone(name);
+    await open("/next");
+    await page.getByRole("searchbox", { name: "Search" }).focus();
+    await asGboard(page, "재", "고");
+    await page.waitForURL("**/next/pane/count");
+  } },
+
   "chips, the menu behind a slash, files and stop": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle", suggestion: "run the load test" });
@@ -15419,6 +15461,16 @@ export const enters = (field: Locator, how: { isComposing?: true; keyCode?: numb
   if (ended) field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
   return field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...how }));
 }, [how, ended] as const);
+
+/** Writes in the field that has the keyboard and presses Enter once as Gboard does it: `last` is still open then, and is written for good right behind the key. */
+export async function asGboard(page: Page, words: string, last: string): Promise<void> {
+  const keys = await page.context().newCDPSession(page);
+  await page.keyboard.insertText(words);
+  await keys.send("Input.imeSetComposition", { text: last, selectionStart: last.length, selectionEnd: last.length });
+  await page.keyboard.down("Enter");
+  await keys.send("Input.insertText", { text: last });
+  await page.keyboard.up("Enter");
+}
 
 /** Opens a pane at rest, and waits until what is there already is no news. */
 async function elsewhere(page: Page, open: Way["open"]): Promise<void> {

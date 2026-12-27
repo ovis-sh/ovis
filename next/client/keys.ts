@@ -83,6 +83,26 @@ const ENDS_MS = 100;
 export const composes = ({ isComposing, keyCode, key, target, timeStamp }: KeyboardEvent): boolean =>
   isComposing || (keyCode === 229 && (key !== "Enter" || (ended !== null && ended.field === target && timeStamp - ended.at < ENDS_MS)));
 
+/** So long after its Enter such a keyboard has ended the syllable; Gboard takes some 15 ms. */
+const WHOLE_MS = 300;
+/**
+ * The keyboard of an Android phone gives Enter to the page with a syllable still open, and ends that right behind it. What empties
+ * the field before then finds the syllable in it once more. So the key comes again once the word stands there whole; whether it does.
+ */
+export function onceWhole({ isComposing, keyCode, key, target: field, repeat, ctrlKey, metaKey, shiftKey, altKey }: KeyboardEvent): boolean {
+  if (key !== "Enter" || !isComposing || keyCode !== 13 || !(field instanceof HTMLElement)) return false;
+  if (repeat) return true;
+  const over = new AbortController(), again = (): void => {
+    if (over.signal.aborted) return;
+    over.abort();
+    // behind what the page does with the last letters; who has gone elsewhere since is not brought back by it
+    setTimeout(() => { if (document.activeElement === field) field.dispatchEvent(new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true, ctrlKey, metaKey, shiftKey, altKey })); });
+  };
+  field.addEventListener("compositionend", again, { signal: over.signal });
+  setTimeout(again, WHOLE_MS);
+  return true;
+}
+
 /** With such a key somebody marks what they wrote, up to where there is nothing more to mark. A terminal's own field has nothing to mark. */
 function marks({ key, code, target }: KeyboardEvent): boolean {
   const named = key === "Process" ? code : key;
@@ -126,6 +146,8 @@ export function onKey(event: KeyboardEvent): void {
   // the Enter that an input method took for a syllable or a character sends no form with what is written by then. The keyboard of an
   // Android phone leaves it to the page with its own number, 13, also with a syllable open: what that sends stands there whole
   if (event.key === "Enter" && event.keyCode === 229 && composes(event) && event.target instanceof HTMLInputElement) event.preventDefault();
+  // a form it sends by itself; to a field without one it is none while it composes
+  if (event.target instanceof HTMLInputElement && !event.target.form) onceWhole(event);
   if (choosing.now) return;
   const key = keyIn(event), act = key && acts.get(key);
   // what somebody chose is not typed into a program either while there is nothing for it to do. Only the one that quotes goes on to it: without marked words it is the program's, as in today's screens
