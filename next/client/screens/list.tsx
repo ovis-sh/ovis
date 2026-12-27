@@ -181,7 +181,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide }: 
             // not before the key is let go: held, it would go on in a terminal and stop what works there
             onKeyUp={({ key, currentTarget }) => { if (key === "Escape" && wanted === null && !narrow) { currentTarget.blur(); before.current?.focus(); } }} />
           {keys && !wanted && tree !== "alone" && <kbd aria-hidden className={`flex-none font-sans touch:hidden ${SMALL}`}>{keys}</kbd>}
-          {wanted && <Clear act={() => { setWanted(""); field.current?.focus(); }} />}
+          {wanted && <Clear act={() => { field.current?.focus(); setWanted(""); }} />}
         </label>
         {tree === "alone" && <><Waits places={everyone.filter((place) => groupOf(place) === "blocked")} /><Arrange order={orderIn(tree, order)} arrange={(change) => { reorder({ ...order, ...change }); free(); }} /></>}
         {plus}

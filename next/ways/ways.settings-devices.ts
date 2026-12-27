@@ -449,6 +449,44 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     equal(await update.isDisabled(), false);
   } },
 
+  "an update of herdr that no answer came for is uncertain only until the PC says how it ended": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.herdrUpdate = { phase: "idle", output: null };
+    // Playwright does not see in WebKit what the worker of the page asks for
+    await page.addInitScript("const asks = fetch; globalThis.fetch = (of, how) => how?.method === 'POST' && String(of?.url ?? of).endsWith('/api/herdr/update') ? Promise.reject(new TypeError('lost')) : asks(of, how)");
+    await open("/next/settings/about");
+    const unsure = page.getByRole("alert").getByText("It may have been done all the same");
+    await page.getByRole("button", { name: "Update herdr" }).click();
+    await see(unsure);
+    pc.herdrUpdate = { phase: "error", output: "no space left on device", finished_at: "2026-12-27T00:00:00.000Z" };
+    await page.getByRole("alert").getByText("no space left on device").waitFor({ timeout: 20_000 });
+    equal(await unsure.count(), 0);
+  } },
+
+  "whoever says yes to a question of the settings has the keyboard again where they asked": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/settings/permissions");
+    const asks = page.getByRole("button", { name: /^Skip confirmations for every agent/ }), question = page.getByRole("alertdialog");
+    for (const answer of ["Cancel", "Apply"]) {
+      await asks.focus();
+      await page.keyboard.press("Enter");
+      await question.getByRole("button", { name: answer }).press("Enter");
+      await gone(question);
+      await until(() => asks.evaluate((one) => one === document.activeElement));
+    }
+  } },
+
+  "the button that empties the search of the list does so also once the field has lost the keyboard": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/next/");
+    const field = page.getByRole("searchbox", { name: "Search" }).first();
+    await field.fill("retry");
+    await field.evaluate((one: HTMLElement) => one.blur());
+    await page.getByRole("button", { name: "Clear search" }).click();
+    await until(async () => await field.inputValue() === "");
+    await gone(page.getByRole("button", { name: "Clear search" }));
+  } },
+
   "the settings name the PCs whose usage could not be read, and count what was changed of the devices": { ...DESKTOP, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     pcs.get("mini")!.off = true;

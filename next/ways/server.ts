@@ -100,7 +100,7 @@ export class ScriptedPc {
   /** It is updated by whoever started it, and names its version nowhere but in its health. */
   unmanaged = false;
   /** The herdr of this PC as the host tells of it; null where it cannot be updated from here. */
-  herdrUpdate: { phase: "idle" | "updating" | "error"; output: string | null } | null = null;
+  herdrUpdate: { phase: "idle" | "updating" | "error"; output: string | null; finished_at?: string } | null = null;
   tailscale: "missing" | "stopped" | "running" = "running";
   /** Host-typed settings page answers and refusals for Agents, Models, Usage and Runtime. */
   catalog: AgentCatalogResponse | null = null;
