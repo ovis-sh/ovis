@@ -32,3 +32,13 @@ it("looks for the ends of a hundred thousand tags at once, and not anew for each
   expect(partsOf(seen as never, 100)).toHaveLength(200_000);
   expect(looks).toBeLessThan(2_000_000);
 });
+
+it("reads quotes and lists in each other so deep and no deeper, and loses none of the words", () => {
+  const depth = (tokens: readonly Token[]): number => { let most = 0; const left = tokens.map((token): [Token, number] => [token, 0]); for (let next = left.pop(); next; next = left.pop()) { const [token, at] = next, { type, tokens = [], items = [] } = token as Token & { tokens?: Token[]; items?: Token[] }, now = at + Number(type === "blockquote" || type === "list"); most = Math.max(most, now); left.push(...[...tokens, ...items].map((one): [Token, number] => [one, now])); } return most; };
+  for (const sign of [">", "- ", "1. ", "> - "]) {
+    const text = `${sign.repeat(20_000)}at the bottom\n\nafter it`, tokens = tokensOf(text);
+    expect([sign, depth(tokens), tokens.map(({ raw }) => raw).join(""), tokens.at(-1)!.raw]).toEqual([sign, 200, text, "after it"]);
+    // the next text begins at the top again
+    expect(depth(tokensOf(`${sign.repeat(20)}x`))).toBe(sign === "> - " ? 40 : 20);
+  }
+});

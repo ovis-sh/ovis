@@ -6,12 +6,22 @@ import { isLined } from "./paths.ts";
 
 /** Whether the text that is read now has a footnote of that name. */
 let isNote = (_id: string): boolean => false;
+/** So deep quotes and lists stand in each other; what is in deeper ones stands there as it was written. The stack ends somewhere else on each device, and what goes past it takes the whole text with it. */
+const DEEPEST = 200;
+let deep = 0;
+function within<T>(reads: () => T): T | undefined {
+  if (deep >= DEEPEST) return undefined;
+  deep += 1;
+  try { return reads(); } finally { deep -= 1; }
+}
 /** Reads the text only; what is shown is made here from what it read, so nothing an agent writes becomes HTML. */
 export const reader = new Marked(cjkFriendly(), { breaks: true, extensions: [...footnotes, ...formulas], tokenizer: {
   // `src/__tests__/a.ts` keeps its lines: `all` has what stood before the rest of it too
   emStrong: (rest, all) => rest.startsWith("_") && isLined(all.slice(0, all.length - rest.length), rest) ? undefined : false,
   // and with Windows the sign before them, `src\__tests__\a.ts`
   escape: (rest) => /^\\__\w{1,40}?__\\/.test(rest) ? undefined : false,
+  blockquote(src) { return within(() => Tokenizer.prototype.blockquote.call(this as Tokenizer, src)); },
+  list(src) { return within(() => Tokenizer.prototype.list.call(this as Tokenizer, src)); },
   // only two strike out: with one, Korean and Japanese write from where to where ("3~6개를 300~800줄")
   del: (from) => from.startsWith("~~") ? false : undefined,
   // a footnote right behind an address is none of it
