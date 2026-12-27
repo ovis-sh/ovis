@@ -1,5 +1,7 @@
 import { language } from "../words.ts";
 import { t as all } from "./words.ts";
+import { ja } from "./browser-words-ja.ts";
+import { zh } from "./browser-words-zh.ts";
 
 /** What a page did, on which PC. */
 interface Did { name: string; folder: string; most: number; pc: string }
@@ -33,7 +35,7 @@ const en = {
     gone: "The page was closed.", stuck: "The page does not answer, so nothing more is sent to it just now.", file: "The page did not get that file. Check that it is there and that Ovis may open it.", failed: "That did not work. Try again.",
   },
 };
-type Words = typeof en;
+export type Words = typeof en;
 
 /** Whether a name ends in a consonant as Korean says it, which the word behind it goes by: of the agents' English names hardly one does. */
 const closes = (name: string): boolean => { const last = name.charCodeAt(name.length - 1) - 0xac00; return last >= 0 && last < 11_172 ? last % 28 > 0 : /(?:cline|copilot)$/i.test(name); };
@@ -68,4 +70,4 @@ const ko: Words = {
   },
 };
 
-export const t = { ...all, ...language === "ko" ? ko : en };
+export const t = { ...all, ...language === "ko" ? ko : language === "ja" ? ja : language === "zh" ? zh : en };
