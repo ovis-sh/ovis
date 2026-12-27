@@ -24,6 +24,8 @@ export interface PcDevicesState {
   readonly token: string;
   /** The browser is let in no more: it signed out, or what let it in was revoked. */
   signedOut: boolean;
+  /** The browser keeps no cookie: it is out as before once it was let in. */
+  noCookies: boolean;
   signOutFail: boolean;
   /** One device was paired once: the gate stays closed, whatever became of it. */
   gateClosed: boolean;
@@ -81,7 +83,7 @@ export interface PcDevicesState {
 
 export function createDevicesState(): PcDevicesState {
   return {
-    authVia: "local", authBearer: false, ownWindow: true, tokenConfigured: false, token: "a token/of the PC", signedOut: false, signOutFail: false, gateClosed: false, machineProfile: false,
+    authVia: "local", authBearer: false, ownWindow: true, tokenConfigured: false, token: "a token/of the PC", signedOut: false, noCookies: false, signOutFail: false, gateClosed: false, machineProfile: false,
     accountId: null, accountProvider: null, accountAddRequired: false, accountGone: false, accountWaiting: false, accountStrict: null, accountFail: false,
     devices: [], devicesFail: false, deviceMutateFail: false, revokeFail: false, revokeAllLocalOnly: false, deviceChecks: 0, deviceLists: 0, checkTakes: Promise.resolve(), checkComes: Promise.resolve(), listTakes: Promise.resolve(),
     pendingCode: null, pairCancels: [], usesAtOnce: null, pairTtlMs: 600_000, pairFail: false, pairRefused: false, pairRateLimited: false, pairCounter: 0, relayApprover: true,
@@ -277,6 +279,7 @@ export async function handleDevicesApi(request: Request, pathname: string, query
       if (!b || typeof b.code !== "string") return fail(400, "missing_code", "code is required");
       if (!d.pendingCode || d.pendingCode.code !== b.code || d.pendingCode.expiresAt <= Date.now()) return fail(401, "invalid_code", "the code is wrong, spent or expired; start a new pairing on the PC");
       if (d.pairRefused) return fail(503, "device_store_unavailable", "Device store unavailable");
+      if (d.noCookies) { d.pendingCode = null; return new Response(null, { status: 204 }); }
       d.pendingCode = null; d.authVia = "device"; d.gateClosed = true; d.signedOut = false;
       const id = String(d.devices.length + 1).padStart(16, "a");
       d.devices = [...d.devices.map((x) => ({ ...x, current: false })), { id, label: typeof b.label === "string" && b.label.trim() ? b.label.trim() : "Browser", role: "drive", created_at: new Date().toISOString(), last_seen_at: new Date().toISOString(), current: true }];
