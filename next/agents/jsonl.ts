@@ -402,6 +402,8 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
     }
     return { item };
   });
+  /** By record, how large it was and what was said first in it. */
+  const firsts = new Map<string, { size: number; first: string | null }>();
   /** By record, how far it was followed: whoever asks meanwhile waits, as the lines come once and in their order. */
   const followed = new Map<string, Promise<Followed>>();
   const follow = async (file: FileHandle, size: number, last: Followed | undefined, far: boolean): Promise<Followed> => {
@@ -452,6 +454,18 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
         if (read(null).entries.length >= PAGE) return read(await begun(file, begin, own, from));
       }
     }),
+    first: (record) => reading(record, async (file, size) => {
+      // somebody may go back to before it at any later line
+      if (size > WIDE) return null;
+      const known = firsts.get(record);
+      if (known?.size === size) return known.first;
+      const lines = standing(await linesIn(file, await beginOf(record, file, size), size), place, Infinity)!;
+      // a command that somebody began with says nothing of what it is about
+      const said = stretch(lines, tell, null, size, null).entries.find((entry) => entry.type === "user" && /^\s*[^\s/!]/.test(entry.text)), first = said && "text" in said ? titled(said.text) : null;
+      if (firsts.size > FOLLOWED) firsts.clear();
+      firsts.set(record, { size, first });
+      return first;
+    }),
     detail: async (record, entry) => {
       const { item, answer } = await found(record, entry);
       return item?.type === "call" ? { given: item.input, answer: answer?.text ?? null } : null;
@@ -467,19 +481,17 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       for (let first = WINDOW; ; first *= 4) {
         const head = await linesIn(file, 0, Math.min(size, first)), tail = size > first ? await linesIn(file, Math.max(first, size - WINDOW), size) : [];
         const lines = [...head, ...tail].map(({ value }) => value), known = await about(record, lines);
-        const said = (lines: Json[]): string[] => lines.flatMap(tell).flatMap((item) => item.type === "user" ? typedByCore(item.text)?.[0]!.text ?? item.text : []);
+        const said = known && !known.title ? lines.flatMap(tell).flatMap((item) => item.type === "user" ? typedByCore(item.text)?.[0]!.text ?? item.text : []) : [];
         // a command that somebody began with says nothing of what it is about
-        const plain = (words: string[]): string | undefined => words.find((text) => !/^[/!]/.test(text)), all = known && !known.title ? said(lines) : [];
-        const named = known && (known.title || plain(all)), title = named || all[0], began = known ? said(head.map(({ value }) => value)) : [], spoken = plain(began);
-        // also of one with a name it is said how it began
-        if (known && title && ((named && began.length > 0) || first >= Math.min(size, WIDE))) return { ...known, title: titled(title), ...spoken && { first: titled(spoken) }, at: (await file.stat()).mtimeMs };
+        const named = known && (known.title || said.find((text) => !/^[/!]/.test(text))), title = named || said[0];
+        if (known && title && (named || first >= Math.min(size, WIDE))) return { ...known, title: titled(title), at: (await file.stat()).mtimeMs };
         if (first >= Math.min(size, WIDE)) return null;
       }
     }),
   };
 }
 
-export type Named = Omit<About, "title" | "first" | "at"> & { title?: string | null | undefined };
+export type Named = Omit<About, "title" | "at"> & { title?: string | null | undefined };
 
 /** What a program put between tags of its own. */
 export const unescaped = (text: string): string => text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");

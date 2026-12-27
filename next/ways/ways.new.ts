@@ -415,7 +415,8 @@ export const NEW_WAYS: Ways = {
   "whoever comes back from adding an agent finds it there, and the PC and all that was chosen for this launch": { size: { width: 390, height: 844 }, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     const [address, other] = [...pcs].find(([at]) => at !== "")!, claude = pc.agents.find(({ id }) => id === "claude")!;
-    other.agents = [{ ...claude, first: true, permissions: ["acceptEdits", "plan"], efforts: ["low", "high"] }];
+    other.agents = [{ ...claude, first: true, permissions: ["acceptEdits", "plan"], efforts: ["low", "high"], models: true }];
+    other.offers.set("claude", { models: [{ id: "opus", name: "Opus 5.6", efforts: ["low", "high"], usual: "high" }] });
     await open("/next/new");
     const name = page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: (other.entities.get("pc") as { name: string }).name, exact: true });
     await tap(name);
@@ -423,6 +424,8 @@ export const NEW_WAYS: Ways = {
     await field(page, "First message (optional)").fill("Fix the login");
     const may = page.getByRole("combobox", { name: "Permissions" });
     await may.selectOption("plan");
+    const effort = page.getByRole("combobox", { name: "Effort" });
+    await effort.selectOption("low");
     await tap(agent(page));
     await tap(page.getByRole("option", { name: "Add another agent…" }));
     await until(() => path(page) === "/next/settings/agents");
@@ -435,25 +438,82 @@ export const NEW_WAYS: Ways = {
     ok(pc.came.some((one) => one.includes(address) && one.endsWith("/v1/agents?fresh=1")), pc.came.join());
     await tap(agent(page));
     await see(page.getByRole("option", { name: "Pi", exact: true }));
-    // it was for that way only
     await page.keyboard.press("Escape");
     await gone(page.getByRole("option"));
-    await tap(page.getByRole("button", { name: "Close", exact: true }));
-    await gone(may);
-    await open("/next/new");
-    await tap(name);
-    await see(may);
-    equal(await may.inputValue(), "");
-    // and not for whoever leaves the settings for the list
-    await may.selectOption("plan");
+    // the draft is as it was also where the page was loaded anew, in the settings or in the form, and where it was closed
+    const stands = async (): Promise<void> => {
+      await until(async () => await may.count() === 1 && await may.inputValue() === "plan");
+      equal(await name.getAttribute("aria-pressed"), "true");
+      equal(await effort.inputValue(), "low");
+      equal(await field(page, "First message (optional)").inputValue(), "Fix the login");
+    };
     await tap(agent(page));
     await tap(page.getByRole("option", { name: "Add another agent…" }));
     await until(() => path(page) === "/next/settings/agents");
-    await page.evaluate("(() => { const a = document.body.appendChild(document.createElement('a')); a.href = '/next/'; a.click(); a.remove(); })()");
-    await until(() => path(page) === "/next/");
-    await tap(page.getByRole("link", { name: "New work · 쓰래드리퍼" }));
+    await page.reload();
+    await see(page.getByRole("dialog"));
+    pc.came.length = 0;
+    await page.goBack();
+    await stands();
+    ok(pc.came.some((one) => one.endsWith("/v1/agents?fresh=1")), pc.came.join());
+    await page.reload();
+    await stands();
+    await tap(page.getByRole("button", { name: "Close", exact: true }));
+    await gone(may);
+    await open("/next/new");
+    await stands();
+    // only who throws it away is without it
+    await tap(page.getByRole("button", { name: "Cancel", exact: true }));
+    await gone(may);
+    await open("/next/new");
+    await see(agent(page));
+    equal(await name.getAttribute("aria-pressed"), "false");
     await tap(name);
     await see(may);
     equal(await may.inputValue(), "");
+    // and it begins as it was, after another page too
+    await field(page, "First message (optional)").fill("Fix the login");
+    await may.selectOption("plan");
+    await effort.selectOption("low");
+    await page.reload();
+    await stands();
+    await tap(page.getByRole("button", { name: "Start", exact: true }));
+    await until(() => other.typed.some((one) => one.includes('"permission":"plan"') && one.includes('"effort":"low"') && one.includes("Fix the login")));
+  } },
+
+  "the folder that is seen is the one that is used, and there is a way out of one that cannot be read": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // an answer that comes though nobody waits for it any more
+    await page.addInitScript(`(() => { const ask = window.fetch; window.fetch = (url, init) => String(url?.url ?? url).includes("late-one") ? new Promise((go) => setTimeout(go, 1500)).then(() => { window.late = true; return ask(typeof url === "string" ? url : url.url, { ...init, signal: undefined }); }) : ask(url, init); })()`);
+    // the home folder, as a PC says where it is
+    pc.files.set("/~/shop/a.ts", "a");
+    pc.files.set("/home/me/late-one/inside/a.ts", "a");
+    await open("/next/new");
+    const folder = field(page, "Directory"), use = page.getByRole("button", { name: "Use this folder" }), one = (name: string): Locator => page.getByRole("button", { name, exact: true });
+    await folder.fill("");
+    await tap(one("Browse"));
+    await see(one("shop"));
+    await tap(use);
+    await gone(use);
+    ok(/^\/.*~$/.test(await folder.inputValue()), await folder.inputValue());
+    ok(await one("Start").isEnabled());
+    // the first look finds nothing, nor what it would be in
+    await folder.fill("/nowhere/at/all");
+    await tap(one("Browse"));
+    await see(page.getByText("There is no such file."));
+    await tap(one("Folder above"));
+    await until(async () => await folder.inputValue() === "/nowhere/at");
+    await tap(one("Home folder"));
+    await until(async () => await folder.inputValue() === "~");
+    await folder.fill("/home/me/late-one");
+    await Bun.sleep(400);
+    await folder.fill("/home/me/shop");
+    await see(one("src"));
+    await until(() => page.evaluate<boolean>("window.late === true"));
+    await Bun.sleep(400);
+    ok(await one("src").isEnabled());
+    equal(await one("inside").count(), 0);
+    await tap(use);
+    equal(await folder.inputValue(), "/home/me/shop");
   } },
 };
