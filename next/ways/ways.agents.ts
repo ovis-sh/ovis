@@ -107,6 +107,17 @@ async function omoEffort({ page, pc, open }: Way): Promise<void> {
   await check("high");
   await page.reload();
   await check("high");
+  await sheet.getByRole("radio", { name: "high" }).click();
+  await gone(sheet);
+  // The other provider has the same name. Its record changes before the terminal draws its level.
+  const model = { id: "other/stub-large", name: "stub-large" };
+  pc.runs.set("pay", { model });
+  pc.change("pay", { chat: "switched" });
+  await see(pill.locator('[title="other/stub-large"]'));
+  await gone(pill.getByText("high", { exact: true }));
+  pc.runs.set("pay", { model, effort: "medium" });
+  pc.change("pay", { chat: "redrawn" });
+  await see(pill.getByText("medium", { exact: true }));
   deepEqual(pc.typed, ["pay takes high"]);
 }
 
