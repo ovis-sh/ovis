@@ -93,7 +93,8 @@ async function ready({ page, pc }: Way, language: string): Promise<void> {
 }
 
 export const ROOM_WAYS: Ways = Object.fromEntries(LANGUAGES.flatMap((language): [string, Ways[string]][] => [
-  [`the words of the app have room on a phone and on a folded one, ${language}`, { async walk(way) { await ready(way, language); const faults: string[] = []; for (const width of [390, 344]) { await way.page.setViewportSize({ width, height: 844 }); faults.push(...await look(way, width, language)); } deepEqual(faults, []); } }],
+  // one width each: a busy runner takes half a minute for two
+  ...([["a phone", 390], ["a folded phone", 344]] as const).map(([what, width]): [string, Ways[string]] => [`the words of the app have room on ${what}, ${language}`, { size: { width, height: 844 }, async walk(way) { await ready(way, language); deepEqual(await look(way, width, language), []); } }]),
   [`the words of the app have room on a PC, ${language}`, { size: { width: 1440, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk(way) { await ready(way, language); deepEqual(await look(way, 1440, language), []); } }],
 ]).concat([["the end of a long folder stays in sight on a phone as its field gets narrower", { async walk({ page, pc, open }) {
   pc.gone("question:q1");
