@@ -48,8 +48,12 @@ export function begin(): void {
 
 /** The new screen that somebody came from for something, and goes back to when that is done. In the shell its page may be that of another PC. */
 function cameFrom(): string | null {
-  // the address may have been made by anybody: only a place on this PC, as `//` and `/\` name another one
-  if (served()) { const to = visit(); return to !== null && /^\/(?![/\\])/.test(to) ? to : null; }
+  if (served()) {
+    const to = visit();
+    if (!to?.startsWith("/")) return null;
+    // anybody may have made the address that this comes from, and a browser reads more than `//` as another site: what it makes of it counts
+    try { const { origin, pathname, search, hash } = new URL(to, location.href); return origin === location.origin && !pathname.startsWith("//") ? pathname + search + hash : null; } catch { return null; }
+  }
   const to = inBuild() ? visit() : null;
   return to !== null && NEW_PAGE.test(to) ? to : null;
 }
