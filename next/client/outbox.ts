@@ -390,7 +390,8 @@ export class Outbox {
 const stops = new Map<string, Promise<string | undefined>>();
 /**
  * The last of them, for a page that is loaded again: the words are still in its box then. Its PC takes it once, so an old one does nothing.
- * It is of this tab alone: another may not have taken those words into its box yet, and is asked before they go from the line.
+ * No other tab that is open hears of it: it may not have taken those words into its box yet, and is asked before they go from the line.
+ * One that is duplicated later has it too, and is as a page that is loaded again.
  */
 const STOP = "ovis:next-stop";
 function lastStop(chat: string): string | undefined {
