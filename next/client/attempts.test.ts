@@ -113,6 +113,22 @@ it("has what somebody had written again once a link's work is put away or begun,
   }
 });
 
+it("knows the work of a link still once it was begun and came to nothing, so that a worktree planned before it stays", async () => {
+  for (const came of ["refused", "unsure"] as const) for (const mine of [null, { first: "Mine" }]) {
+    store.clear();
+    let page = await load();
+    page.write(FORM, mine);
+    page.fillIn(FORM, { name: "Theirs" });
+    page.end(page.take(FORM, null), came);
+    page = await load();
+    page.opens(FORM);
+    expect([page.throwAway(FORM), page.writtenIn(FORM)]).toEqual([true, mine ?? undefined]);
+    // and what comes after it is their own
+    page.write(FORM, { name: "Next" });
+    expect([page.throwAway(FORM), page.writtenIn(FORM)]).toEqual([false, undefined]);
+  }
+});
+
 it("begins with what a link says and not as a start before it was, whose words come back after it", async () => {
   const { end, fillIn, opens, take, throwAway, write, writtenIn } = await load();
   write(FORM, { folder: "/a", first: "Mine" });

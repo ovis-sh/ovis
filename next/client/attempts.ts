@@ -72,9 +72,9 @@ function uncover(form: string): void {
   if (was) written.set(form, was);
   if (under.get(form)?.wrote.length) under.get(form)!.said = undefined; else under.delete(form);
 }
-/** Also what is on its way with the same work: it does not come back when the PC refuses that. True where that was a link's: what somebody had written before it is there again. */
+/** Also what is on its way with the same work: it does not come back when the PC refuses that. True where a link had filled the form in, also one that was begun and refused since: what somebody had written before it is there again. */
 export function throwAway(form: string): boolean {
-  const isLink = under.get(form)?.said !== undefined;
+  const isLink = under.has(form);
   for (const [id, one] of attempts) if (one.form === form && one.of === subject(written.get(form))) if (one.state === "refused") attempts.delete(id); else one.wrote = null;
   written.delete(form);
   uncover(form);
