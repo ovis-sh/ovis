@@ -18,7 +18,7 @@ export interface Sent {
     | { kind: "answer"; conversation?: string | undefined; question: Question; options: string[]; text: string | null }
     /** `after`: the newest entry of the chat when it was written, or of one that was not here yet, when it was typed, as its PC tells. Its own entry comes later than that one. */
     /** `over`: the words in the line of the terminal that this one takes the place of. */
-    | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null; over?: string | undefined; /** The agent was started with it: its record says whether it heard it. */ begun?: true | undefined };
+    | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null; over?: string | undefined; /** The agent was started with it: its record says whether it heard it. */ begun?: true | undefined; /** That of its PC as it was written. */ run?: string | undefined };
   /** `waiting`: for a connection. `expired`: found none in time and is not sent by itself. `missing`: a message that was delivered, and that the record goes on without. The others are the PC's words. */
   state: "sending" | "waiting" | "expired" | "missing" | "delivered" | "gone" | "refused" | "unclear";
   /** It may have arrived already, though no answer to it did: a connection can end between the two. */
@@ -154,13 +154,21 @@ export class Outbox {
     this.#writing.add(sent.request);
     this.#items = [...this.#items, sent];
     this.#tell();
-    const done = await atOnce([held], (now) => { mine = isFree(now.get(held)); return new Map<string, unknown>(mine ? [[held, undefined], [`sent:${sent.request}`, sent]] : []); });
+    const all = atOnce([held], (now) => { mine = isFree(now.get(held)); return new Map<string, unknown>(mine ? [[held, undefined], [`sent:${sent.request}`, sent]] : []); });
+    const done = await inTime(all);
     this.#writing.delete(sent.request);
     if (!done || !mine) {
       this.#items = this.#items.filter((one) => one !== sent);
       this.#tell();
     }
     this.#work();
+    // what comes behind it does not wait for a store that gives no answer; where that took it from there after all, it goes then
+    // unless somebody took the message back meanwhile
+    if (done === undefined && await all && mine && !this.#forgotten.has(sent.request)) {
+      this.#items = [...this.#items, sent];
+      this.#tell();
+      this.#work();
+    }
   }
 
   /** It is over once the message cannot go with this page any more: it is written down, or where it cannot be, settled. */
@@ -470,7 +478,7 @@ async function ask({ request, address, pane, what }: Sent, open: () => boolean, 
   if (!open() || !await goes()) { never(); return null; }
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
     ? { request, conversation: what.conversation, question: what.question.id, options: what.options, text: what.text, screen: what.question.screen?.id, over: what.question.given }
-    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path, n }) => n === undefined ? path : `Image ${n}: ${path}`), over: what.over, stop });
+    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path, n }) => n === undefined ? path : `Image ${n}: ${path}`), over: what.over, stop, run: what.run });
   if (!receipt) never();
   return receipt;
 }
