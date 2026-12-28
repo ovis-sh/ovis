@@ -132,8 +132,8 @@ function lastOpen(id: string): string | undefined {
 }
 
 const ITSELF = /^(?:localhost$|127\.|\[::1\]$)/;
-/** The way to a PC whose Ovis is too old for these screens: its own page, at the address that somebody typed for it, or in words where it has none that opens in this browser. An app brings the earlier screens along (`earlier`). */
-export function Older({ pc: { id, address }, earlier = today(address) }: { pc: PcView; earlier?: string }) {
+/** The way to a PC whose Ovis is too old for these screens: its own page, at the address that somebody typed for it, or in words where it has none that opens in this browser. An app brings the earlier screens along (`earlier`). `opens`: what that page is to show, as its address has it. */
+export function Older({ pc: { id, address }, earlier = today(address), opens }: { pc: PcView; earlier?: string; opens?: URLSearchParams }) {
   const look = "flex-none py-1 text-accent touch:py-3", [at, setAt] = useState<string | null>();
   // asked for only where such a PC is shown: an address goes to nobody else, and stays on no disk
   useEffect(() => {
@@ -146,7 +146,7 @@ export function Older({ pc: { id, address }, earlier = today(address) }: { pc: P
   if (!SERVED) return <a className={look} href={earlier}>{t.openInOld}</a>;
   // one of the PC itself leads elsewhere on any other device
   if (at === undefined) return null;
-  return at && (!ITSELF.test(new URL(at).hostname) || ITSELF.test(location.hostname)) ? <a className={look} href={at} target="_blank" rel="noreferrer">{words.opensItself}</a> : <span>{words.opensThere}</span>;
+  return at && (!ITSELF.test(new URL(at).hostname) || ITSELF.test(location.hostname)) ? <a className={look} href={opens ? new URL(`/?${opens}`, at).href : at} target="_blank" rel="noreferrer">{words.opensItself}</a> : <span>{words.opensThere}</span>;
 }
 
 /** Below the name of another PC: why its rows may not be what it shows now, and what can be done about it from here. */
