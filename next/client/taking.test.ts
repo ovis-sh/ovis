@@ -59,3 +59,25 @@ it("asks no more by itself for a part that an update has taken away", async () =
   for (let i = 0; i < 50; i++) { await passes(2_000); says(one); }
   expect([now.asked, now.looked]).toEqual([1, 1]);
 });
+
+it("takes in nothing more of a PC that says nothing any more, whether the part is on its way or waited for, and asks anew once it does", async () => {
+  const { now, says } = part(), one = { word: "one" };
+  says(one);
+  await passes(0);
+  says(undefined);
+  now.comes = true;
+  await passes(60_000);
+  expect([now.took, now.asked]).toEqual([[], 1]);
+  // on its way as the PC falls silent
+  says(one);
+  says(undefined);
+  await passes(60_000);
+  expect([now.took, now.asked]).toEqual([[], 2]);
+  says(one);
+  await passes(0);
+  // what was taken in is not taken in again after a short cut
+  says(undefined);
+  says(one);
+  await passes(60_000);
+  expect([now.took, now.asked]).toEqual([["one"], 3]);
+});

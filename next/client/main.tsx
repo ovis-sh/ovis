@@ -443,7 +443,7 @@ async function start(): Promise<void> {
     followPc(own);
     // until it answers there is only what it said the last time
     const told = own.connection === "live" ? pcOf(own)?.settings : undefined;
-    if (told) takes(told);
+    takes(told);
     read.follow(pcs);
     drafts.follow(pcs);
     followLocks(pcs);
