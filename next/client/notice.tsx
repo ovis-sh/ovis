@@ -5,15 +5,17 @@ import { alertTrouble, TURNED, turnOn, turnOnAnew, turnsHere } from "./alerts.ts
 import { install, installedNow, offerNow, onOffer } from "./install-app.ts";
 import { useAsks } from "./asks.ts";
 import { useMeant } from "./card.tsx";
-import { settingsLink, TOOL } from "./parts.tsx";
+import { TOOL } from "./parts.tsx";
 import { whyNone } from "./no-alerts.ts";
 import { newerPage, pageIsThere } from "./page.ts";
 import type { PcView } from "./pc.ts";
 import { pcOf, shownOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { saved } from "./settings.ts";
+import { settingsLink } from "./settings-link.ts";
 import { ACCOUNT, APP, devicesAt, fetch, HOME, PAGE, SERVED } from "./way.ts";
-import { clock, language, t } from "./words.ts";
+import { clock } from "./times.ts";
+import { language, t } from "./words.ts";
 
 const WORDS = {
   en: {
