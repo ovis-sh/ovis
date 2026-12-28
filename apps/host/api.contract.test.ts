@@ -2215,7 +2215,6 @@ describe("workspace and discovery endpoints", () => {
         expect(existsSync(join(checkout, "notes.md"))).toBeTrue();
       }
       await herdrRpc("pane.close", { pane_id: moved.move_result.pane.pane_id });
-      while ((await sessionSnapshot()).panes.some(({ pane_id }) => pane_id === moved.move_result.pane.pane_id)) await Bun.sleep(50);
       expect((await remove(true)).status).toBe(200);
       expect(existsSync(checkout)).toBeFalse();
     } finally {
