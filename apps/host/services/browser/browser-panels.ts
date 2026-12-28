@@ -208,7 +208,7 @@ export class BrowserPanels {
     const snapshot = await this.currentSnapshot();
     const requested = snapshot?.panes.find(({ pane_id }) => pane_id === paneId);
     const owner = panel.owners.find(({ pane_id }) => pane_id === paneId);
-    if (requested === undefined || owner === undefined || requested.agent !== undefined && requested.agent !== null || !this.sameOwnerRoster(owner, requested, snapshot)) return undefined;
+    if (requested === undefined || owner === undefined || (requested.agent ?? undefined) !== undefined || !this.sameOwnerRoster(owner, requested, snapshot)) return undefined;
     return this.openerOf(panelId, snapshot, owner.tab_id)?.pane.pane_id;
   }
 
