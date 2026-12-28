@@ -30,7 +30,9 @@ import { PullsHere } from "./pull.tsx";
 import { besideOf, canBegin, hasBegun, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { useArrange } from "./screens/agents.tsx";
+import { nameOf, placed } from "./box/first.ts";
 import { BoxScreen } from "./screens/box.tsx";
+import { fileIn, FilePage } from "./screens/file-page.tsx";
 import { List, useListMenu, useNotice, useUsage } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
@@ -53,6 +55,7 @@ export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string
 /** Every screen beside the list and the path it stands at, after the address of its PC. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
   ["/pane/:pane/file/:path", BoxScreen], ["/pane/:pane/web/:page", BoxScreen], ["/pane/:pane/helper/:task", BoxScreen], ["/pane/:pane/changes", BoxScreen], ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen],
+  ["/file/:path", FilePage],
 ];
 /** Where new work begins, which lies over the screen as the settings do. */
 const NEW = ["/new", "/new/:workspace", "/new/:workspace/:for"];
@@ -205,12 +208,19 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
   useFollow(looked === undefined ? undefined : of, at["pane"], drafts);
   const news = useNews();
   useEffect(() => { looks = looked; news?.look(looked); });
-  const needs = inNeed(views), title = here && of && at["pane"] !== undefined && paneOf(of, at["pane"])?.title;
+  const needs = inNeed(views), title = here && of && (at["path"] !== undefined && at["pane"] === undefined ? nameOf(placed(fileIn(path.slice(of.address.length + 1))).path) : at["pane"] !== undefined && paneOf(of, at["pane"])?.title);
   useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);
   useEffect(stands, []);
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
+  // another choice of what panes open in puts the one under the settings on it too
+  const opensIn = useSyncExternalStore(subscribeSettings, () => settings.opensWith), [openedIn, setOpenedIn] = useState(opensIn), turns = openedIn !== opensIn && set !== undefined && here?.Screen === PaneScreen;
+  useLayoutEffect(() => {
+    if (openedIn === opensIn) return;
+    setOpenedIn(opensIn);
+    if (turns && of) go(linkTo(of, at["pane"]!), true);
+  });
   // before the list is drawn, whose link to this pane leads to the face one sees
-  if (shown?.Screen === PaneScreen && !(of && at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
+  if (!turns && shown?.Screen === PaneScreen && !(of && at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
   const list = (hide?: () => void) => <Held as="list"><PullsHere pcs={pcs}><List {...given} chosen={chosen} hide={hide} /></PullsHere></Held>;
   const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><PullsHere pcs={pcs}><shown.Screen {...given} /></PullsHere></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
@@ -526,7 +536,7 @@ if (/Macintosh/.test(userAgent) && /Version\/[\d.]+ Safari\//.test(userAgent) &&
 void first.then(async () => {
   await withOld().catch(() => {});
   if (!navigator.serviceWorker?.controller) await wait(3_000);
-  await import("./count.tsx").catch(() => {});
+  await later(() => import("./count.tsx")).get().catch(() => {});
   for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice, useMarks]) await part.get().catch(part.want);
 });
 // it keeps this page for a time without a connection, but none that broke; after the fonts, lest they share a slow line

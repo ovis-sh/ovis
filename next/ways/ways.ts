@@ -1225,6 +1225,179 @@ export const WAYS: Ways = {
     equal(await late.getByRole("button", { name: "Send as a message" }).count(), 0);
   } },
 
+  "what is ticked and what is written on a card go in one answer, and the ticks of a question one left are there on coming back to it": { async walk({ page, pc, open }) {
+    const first = inWords({ write: true, many: true, place: "1/2" }), second = inWords({ id: "q2", text: "Which first?", write: true, many: true, place: "2/2", back: "left" });
+    pc.put(first);
+    pc.onAnswer = ({ id }, { back }) => { pc.gone(`question:${id}`); if (id === "q1") pc.put(second); else if (back) pc.put({ ...first, given: { options: ["1", "3"], text: "and the invoices" } }); };
+    await open();
+    await tap(option(page, 1));
+    await option(page, 3).tap();
+    await card(page).getByRole("textbox").fill("and the invoices");
+    await card(page).getByRole("button", { name: "Send answer (2)" }).tap();
+    await see(card(page).getByText("Which first?"));
+    deepEqual(pc.typed, ["pay answers q1: 1 3 and the invoices"]);
+    await tap(option(page, 2));
+    await card(page).getByRole("button", { name: "Back" }).tap();
+    await see(card(page).getByText("Which parts?"));
+    equal(await card(page).getByRole("textbox").inputValue(), "and the invoices");
+    await tap(card(page).getByRole("button", { name: "Send answer (2)" }));
+    await see(card(page).getByText("Which first?"));
+    deepEqual(await card(page).locator(".option").evaluateAll((all) => all.map((one) => one.getAttribute("aria-pressed"))), ["false", "true", "false"]);
+    deepEqual(pc.typed.slice(1), ["pay answers q2: back", "pay answers q1: 1 3 and the invoices"]);
+  } },
+
+  "a question that need not be answered is gone past with nothing chosen, and one that has to be is not": { async walk({ page, pc, open }) {
+    const button = (name: string): Locator => card(page).getByRole("button", { name, exact: true }), asks = (id: string, more: Partial<Question>): void => { pc.gone(...[...pc.entities.keys()].filter((key) => key.startsWith("question:"))); pc.put(inWords({ id, text: `Which of ${id}?`, write: true, ...more })); };
+    asks("many", { many: true, optional: true });
+    await open();
+    await tap(option(page, 1));
+    await see(button("Send answer (1)"));
+    await option(page, 1).tap();
+    await tap(button("Skip question"));
+    await see(page.locator(".answered", { hasText: "Skipped · Which of many?" }));
+    asks("one", { optional: true });
+    await see(button("Skip question"));
+    // words are an answer again
+    await card(page).getByRole("textbox").fill("neither");
+    await see(button("Send answer"));
+    await card(page).getByRole("textbox").fill("");
+    await tap(button("Skip question"));
+    await until(() => pc.typed.length === 2);
+    deepEqual(pc.typed, ["pay answers many: ", "pay answers one: "]);
+    // who has come back to an answer keeps it, and an Ovis that says nothing of it takes no empty one
+    asks("given", { optional: true, given: { options: ["2"], text: null } });
+    await see(card(page).getByText("Which of given?"));
+    equal(await button("Skip question").count(), 0);
+    asks("own", { optional: true, given: { options: [], text: "the small one" } });
+    await see(card(page).getByText("Which of own?"));
+    await card(page).getByRole("textbox").fill("");
+    await Bun.sleep(1_000);
+    equal(await button("Skip question").count(), 0);
+    asks("older", { many: true });
+    await see(card(page).getByText("Which of older?"));
+    await Bun.sleep(1_000);
+    equal(await button("Send answer").getAttribute("aria-disabled"), "true");
+    equal(await button("Skip question").count(), 0);
+  } },
+
+  "of two PCs that ask the very same, what is ticked for the one is not for the other": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs, open }) {
+    pc.put(inWords({ many: true }));
+    pcs.get("mini")!.put({ ...inWords({ many: true }), pane: "flag" });
+    await open();
+    await tap(option(page, 2));
+    equal(await option(page, 2).getAttribute("aria-pressed"), "true");
+    await page.locator("a[href='/pc/mini/pane/flag']").first().tap();
+    await until(() => new URL(page.url()).pathname === "/pc/mini/pane/flag");
+    await ready(option(page, 1));
+    equal(await card(page).locator(".option[aria-pressed=true]").count(), 0);
+    await page.goBack();
+    await until(async () => await option(page, 2).getAttribute("aria-pressed") === "true");
+  } },
+
+  "an answer that nobody can vouch for is said to be so, on the card and for what was typed in the message box": { async walk({ page, pc, open }) {
+    for (const [id, how] of [["q1", async () => { await tap(option(page, 1)); }], ["q2", async () => { await ready(option(page, 1)); await box(page).fill("1"); await page.getByRole("button", { name: "Send", exact: true }).tap(); }]] as const) {
+      pc.next = (request) => ({ request, result: "unclear" });
+      // what allows something is not answered from the box
+      pc.put(id === "q1" ? push(id) : inWords({ id }));
+      if (id === "q1") await open();
+      await how();
+      await see(card(page).getByRole("status").getByText("Typed, but nothing shows that it was taken. Look at the terminal."));
+      equal(await box(page).inputValue(), "");
+      pc.gone(`question:${id}`);
+      // the question has gone and it is still not known
+      await see(page.locator(".answered").getByText("Typed, but nothing shows that it was taken. Look at the terminal."));
+      await page.locator(".answered").getByRole("button", { name: "Dismiss" }).tap();
+      await gone(page.locator(".answered"));
+    }
+    deepEqual(pc.typed, []);
+  } },
+
+  "an answer that comes back late and in vain leaves the next question and all that was written since as they are": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.put(inWords({ write: true }));
+    const comes = pc.hold(/^pay\/answer$/), sent = page.waitForRequest(/\/panes\/pay\/answer$/);
+    await open();
+    const own = card(page).getByRole("textbox");
+    await ready(option(page, 1));
+    await own.fill("the small one");
+    await own.press("Enter");
+    await sent;
+    await box(page).fill("and look at the invoices");
+    // meanwhile somebody has answered in the terminal, and the agent asks on: there is no moment without a question
+    pc.put(inWords({ id: "q2", text: "Which first?", write: true }));
+    pc.gone("question:q1");
+    await see(card(page).getByText("Which first?"));
+    equal(await own.inputValue(), "");
+    await own.fill("the second");
+    comes();
+    const late = page.locator(".answered", { hasText: "Too late" });
+    await see(late.getByText("the small one"));
+    deepEqual([await own.inputValue(), await box(page).inputValue(), await own.evaluate((field) => field === document.activeElement), pc.typed], ["the second", "and look at the invoices", true, []]);
+    await ready(option(page, 1));
+    await own.press("Enter");
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay answers q2: the second"]);
+  } },
+
+  "whoever comes back to a chat with a question sees no message box without it, nor one that was answered in the terminal": { async walk({ page, pc, open }) {
+    pc.terminal("pay").print("$ ");
+    // what stood in each picture of the page, once that was drawn
+    await page.addInitScript(() => {
+      const seen: string[] = [], { port1: drawn, port2: next } = new MessageChannel(), is = (what: string): boolean => (document.querySelector(what)?.getClientRects().length ?? 0) > 0;
+      Object.assign(globalThis, { seen });
+      drawn.onmessage = () => { if (is(".composer textarea")) seen.push(is("section.card") ? "question" : "none"); requestAnimationFrame(() => { next.postMessage(0); }); };
+      next.postMessage(0);
+    });
+    const goes = (name: string): Promise<void> => tap(page.getByRole("link", { name, exact: true })), anew = (): Promise<unknown> => page.evaluate("seen.length = 0"), seen = async (): Promise<string[]> => [...new Set(await page.evaluate<string[]>("seen"))];
+    await open();
+    await see(card(page));
+    await goes("Terminal");
+    await gone(card(page));
+    await anew();
+    await goes("Chat");
+    await ready(option(page, 1));
+    deepEqual(await seen(), ["question"]);
+    await anew();
+    // its stream ends, and what is told next comes with the one after it
+    pc.cut();
+    pc.change("pay", { title: "After the cut" });
+    await until(async () => (await page.getByRole("heading", { level: 1 }).first().textContent()) === "After the cut");
+    await ready(option(page, 1));
+    await Bun.sleep(500);
+    deepEqual(await seen(), ["question"]);
+    await goes("Terminal");
+    await gone(card(page));
+    pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    await until(async () => !/^\(\d/.test(await page.title()));
+    await anew();
+    await goes("Chat");
+    await see(box(page));
+    await Bun.sleep(500);
+    deepEqual(await seen(), ["none"]);
+  } },
+
+  "a question that takes the place of a long one is read from its top, is as large as the chat, and a tap on its answer calls up no keyboard": { async walk({ page, pc, open }) {
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", '{"chatFontSize":21}'); });
+    const long = (id: string, text: string): Question => inWords({ id, text: `${text}\n\n${Array.from({ length: 60 }, (_, i) => `${i + 1}. A line of what is asked`).join("\n")}` });
+    pc.put(long("q1", "Which parts?"));
+    await open();
+    await ready(option(page, 1));
+    const scrolls = (): Promise<number[]> => card(page).evaluate((one) => [one, ...one.querySelectorAll("*")].filter((box) => box.scrollHeight > box.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(box).overflowY)).map((box) => box.scrollTop));
+    await card(page).evaluate((one) => { for (const box of [one, ...one.querySelectorAll("*")]) box.scrollTop = box.scrollHeight; });
+    ok((await scrolls()).some((at) => at > 100), "nothing of it scrolls");
+    const size = (what: Locator): Promise<string> => what.evaluate((one) => getComputedStyle(one).fontSize);
+    equal(await size(card(page).getByText("Which parts?")), await size(page.getByRole("log").locator("p").last()));
+    // there is no moment without a question
+    pc.put(long("q2", "Which first?"));
+    pc.gone("question:q1");
+    await see(card(page).getByText("Which first?"));
+    ok((await scrolls()).length > 0 && (await scrolls()).every((at) => at === 0), "the next one does not begin at its top");
+    await tap(option(page, 1));
+    await gone(card(page));
+    equal(await box(page).evaluate((field) => field === document.activeElement), false);
+    deepEqual(pc.typed, ["pay answers q2: 1"]);
+  } },
+
   "a message begun before the question is no answer to it, nor an answer a message once the question is gone": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
@@ -1484,6 +1657,42 @@ export const WAYS: Ways = {
     await again.tap();
     await see(card(page));
     await see(box(page));
+  } },
+
+  "what is opened later is drawn with its style from its first moment on, however late that comes, and a press waits for it": { async walk({ page, pc, open }) {
+    const comes = pc.hold(/\/rest-/);
+    // in each frame: whether the settings are there, and all of the style
+    await page.addInitScript(() => {
+      const seen = Object.assign(globalThis, { bare: 0, styled: 0 }), look = (): void => {
+        if (document.querySelector("[role=dialog][aria-label=Settings] nav")) seen[document.adoptedStyleSheets.some(({ cssRules }) => cssRules.length > 700) ? "styled" : "bare"] += 1;
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await open("/");
+    await see(page.getByText("cli-tools").first());
+    await page.getByRole("link", { name: "Settings" }).first().tap();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await see(settings.getByText("Opening…"));
+    await Bun.sleep(600);
+    equal(await settings.locator("nav").count(), 0);
+    comes();
+    await see(settings.locator("nav").getByText("Appearance"));
+    await until(() => page.evaluate("styled > 0"));
+    equal(await page.evaluate("bare"), 0);
+    equal(pc.typed.length, 0);
+  } },
+
+  "the style of what is opened later says that it is missing once an update took it away, and comes with the new page": { async walk({ page, pc, open }) {
+    pc.lacks = /\/rest-/;
+    await open("/");
+    await see(page.getByText("cli-tools").first());
+    await page.getByRole("link", { name: "Settings" }).first().tap();
+    const again = page.getByRole("alert").getByRole("button", { name: "Try again" });
+    await see(again);
+    page.once("framenavigated", () => { pc.lacks = null; });
+    await again.tap();
+    await see(page.getByRole("dialog", { name: "Settings" }).getByText("Appearance").first());
   } },
 
   "what draws a terminal is asked for as somebody begins to press what leads to one, and no word in the chat moves meanwhile": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
@@ -4425,6 +4634,89 @@ export const WAYS: Ways = {
     equal(await pill.count(), 0);
   } },
 
+  "what panes open in is chosen for all of them, also those that somebody had looked at another way": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    for (const pane of ["pay", "export", "retry"]) pc.terminal(pane).print("$ ");
+    const goes = (path: string): Promise<unknown> => page.evaluate((path) => { history.pushState(null, "", path); dispatchEvent(new PopStateEvent("popstate")); }, path);
+    const leads = (pane: string): Promise<string[]> => page.locator(`a[href$='/pane/${pane}'], a[href$='/pane/${pane}/terminal']`).evaluateAll((all) => [...new Set(all.map((a) => new URL((a as HTMLAnchorElement).href).pathname))]);
+    await open("/pane/pay/chat");
+    for (const path of ["/pane/pay/terminal", "/pane/export/chat", "/pane/export/terminal", "/pane/retry/chat"]) {
+      await goes(path);
+      await until(() => page.url().endsWith(path));
+      await Bun.sleep(200);
+    }
+    for (const pane of ["pay", "export"]) await until(async () => JSON.stringify(await leads(pane)) === JSON.stringify([`/pane/${pane}/terminal`]));
+    await goes("/settings/chat");
+    await page.getByRole("radiogroup", { name: "Panes open in" }).getByRole("radio", { name: "Chat", exact: true }).click();
+    await goes("/pane/retry/chat");
+    for (const pane of ["pay", "export"]) await until(async () => JSON.stringify(await leads(pane)) === JSON.stringify([`/pane/${pane}`]));
+    // one that is switched after that stays as it was left
+    await goes("/pane/export/terminal");
+    await Bun.sleep(200);
+    await goes("/pane/retry/chat");
+    await until(async () => JSON.stringify(await leads("export")) === JSON.stringify(["/pane/export/terminal"]));
+  } },
+
+  "another choice of what panes open in turns the one under the settings too, and one that was opened by its address stays while nobody chooses": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.terminal("pay").print("$ ");
+    const goes = (path: string): Promise<unknown> => page.locator(`a[href="${path}"]`).first().click(), choice = page.getByRole("radiogroup", { name: "Panes open in" });
+    await open("/pane/pay/terminal");
+    await see(page.locator("section.terminal"));
+    await goes("/settings");
+    // the pages of the settings stand over it, and it stays as it was opened, also once the page is loaded again there
+    await page.getByRole("dialog").getByRole("link", { name: "Chat", exact: true }).click();
+    await see(choice);
+    await page.reload();
+    await see(choice);
+    await page.keyboard.press("Escape");
+    await see(page.locator("section.terminal"));
+    await goes("/settings");
+    await page.getByRole("dialog").getByRole("link", { name: "Chat", exact: true }).click();
+    await choice.getByRole("radio", { name: "Chat", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await gone(choice);
+    await see(box(page));
+    equal(new URL(page.url()).pathname, "/pane/pay");
+  } },
+
+  "what is copied or commented on past the end of a reply is its words alone too, and the time by itself can still be copied": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", talk({ type: "user", text: "Why twice?" }, { type: "text", text: "It was the retry.\n\nIt is mended.", ends: true }));
+    await open();
+    await see(page.getByText("It is mended."));
+    await see(page.locator(".foot time").last());
+    const mark = (from: string): Promise<void> => page.evaluate(`(() => { const all = document.createTreeWalker(document.querySelector(".scroller"), NodeFilter.SHOW_TEXT), texts = []; while (all.nextNode()) texts.push(all.currentNode); const last = texts.at(-1); document.activeElement.blur(); const from = ${JSON.stringify(from)} ? texts.find((one) => one.data.includes(${JSON.stringify(from)})) : last; getSelection().setBaseAndExtent(from, 0, last, last.length); })()`);
+    // what the browser would take. It does not: other ways share its clipboard
+    await page.evaluate(`addEventListener("copy", (event) => { globalThis.took = getSelection().toString(); event.preventDefault(); })`);
+    const copied = async (): Promise<string> => {
+      await page.evaluate("globalThis.took = undefined");
+      await page.keyboard.press("ControlOrMeta+c");
+      await until(() => page.evaluate<boolean>("globalThis.took !== undefined"));
+      return (await page.evaluate<string>("globalThis.took")).replace(/\s+/g, " ").trim();
+    };
+    await mark("retry");
+    equal(await copied(), "It was the retry. It is mended.");
+    await mark("");
+    ok(/^(?:yesterday at )?\d+:\d+ [AP]M$/.test(await copied()));
+    await mark("retry");
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    equal((await page.getByRole("form").locator("blockquote").innerText()).replace(/\s+/g, " ").trim(), "It was the retry. It is mended.");
+  } },
+
+  "a mark that goes on past the end of a reply quotes the words of the reply alone": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.another("pay", talk({ type: "user", text: "Why twice?" }, { type: "text", text: "It was the retry.", ends: true }));
+    await open();
+    await see(page.getByText("It was the retry."));
+    const quote = page.getByRole("button", { name: "Quote", exact: true });
+    // down over the time that stands under it, as a mouse is drawn to have all of it
+    await until(async () => { await page.evaluate(`(() => { const all = document.createTreeWalker(document.querySelector(".scroller"), NodeFilter.SHOW_TEXT), texts = []; while (all.nextNode()) texts.push(all.currentNode); const from = texts.find((one) => one.data.includes("retry")), last = texts.at(-1); getSelection().setBaseAndExtent(from, 0, last, last.length); })()`); await Bun.sleep(100); return quote.isVisible(); });
+    ok(/\d+:\d+ [AP]M/.test(await page.evaluate<string>("getSelection().toString()")), "the mark ends within the reply");
+    await tap(quote);
+    equal(await box(page).inputValue(), "> It was the retry.\n\n");
+  } },
+
   "what is selected in a reply is quoted, or commented on for the next message": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.another("pay", talk({ type: "user", text: "왜 두 번?" }, { type: "text", text: "원인은 재시도였습니다.\n\n한 번 더 보냅니다." }, { type: "text", text: "고쳤습니다." }));
@@ -6531,7 +6823,7 @@ export const WAYS: Ways = {
     await see(page.locator(".chat").getByText("Working…"));
   } },
 
-  "from when a watch wakes the agent until its first step nothing but that it works is seen": { async walk({ page, pc, open }) {
+  "from when a watch wakes the agent until its first step nothing but that it works is seen": { noon: true, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
     pc.chats.set("pay", talk({ type: "user", text: "Watch the build" }, { type: "text", text: "I wait for it.", ends: true }));
@@ -11965,7 +12257,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // five in English that nobody chose stand in every record of today's client
     await see(page.getByRole("button", { name: "계속", exact: true }));
     // the next page has them from the first thing it draws, also while the PC is away
-    await page.addInitScript(`new MutationObserver((_, seen) => { if (document.getElementById("root")?.firstChild) { const { lang, dataset } = document.documentElement; window.first = [lang, dataset.theme, dataset.palette].join(" "); seen.disconnect(); } }).observe(document, { childList: true, subtree: true })`);
+    await page.addInitScript(`new MutationObserver((_, seen) => { if (document.querySelector("#root > :not(.boot)")) { const { lang, dataset } = document.documentElement; window.first = [lang, dataset.theme, dataset.palette].join(" "); seen.disconnect(); } }).observe(document, { childList: true, subtree: true })`);
     await page.reload();
     await see(page.getByRole("button", { name: "계속", exact: true }));
     equal(await page.evaluate("window.first"), "ko light catppuccin");
@@ -13428,6 +13720,27 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await box(page).inputValue(), "half a sentence");
   } },
 
+  "the buttons for Collie's conversations stand with Collie alone, one PC knows nothing of another's, and no answer is no failure": { size: { width: 1280, height: 700 }, async walk({ page, pc, pcs, open }) {
+    const anew = page.getByRole("button", { name: "New conversation", exact: true }), mini = pcs.get("mini")!;
+    for (const one of [pc, mini]) one.put({ ...[...one.entities.values()].find((entity): entity is Pane => entity.kind === "pane")!, id: "collie", agent: { id: "collie", name: "Collie" }, status: "idle", title: "Collie", topic: undefined, earlier: [] });
+    // each is held until its connection is lost
+    await page.addInitScript("const asks = fetch; globalThis.fetch = (of, how) => String(of?.url ?? of).endsWith('/panes/collie/conversation') ? new Promise((_, lose) => { globalThis.lose = () => lose(new TypeError('lost')); }) : asks(of, how);");
+    await open("/pane/collie");
+    await anew.click();
+    await until(() => anew.isDisabled());
+    await page.getByRole("link", { name: /^Talk to Collie on 맥미니/ }).click();
+    await until(() => anew.isEnabled());
+    await page.evaluate("lose()");
+    await Bun.sleep(500);
+    equal(await page.getByText("No answer from the PC").count(), 0);
+    await anew.click();
+    await until(() => anew.isDisabled());
+    await page.evaluate("lose()");
+    await see(page.getByText("No answer from the PC"));
+    await page.getByRole("button", { name: "Work", exact: true }).click();
+    await until(async () => !page.url().includes("collie") && await anew.count() === 0);
+  } },
+
   "a screen reader says each question, the end of the answer and what other agents ask or finish once, and no step on the way": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
@@ -14649,6 +14962,20 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.reload();
     await see(page.getByRole("heading", { name: "재고 세기" }));
     equal(await bell.count(), 0);
+  } },
+
+  "the phone apps, which cover a page until its .boot is gone, uncover this one once something is drawn": { async walk({ page, open }) {
+    const asked = Promise.withResolvers<void>(), held = Promise.withResolvers<void>();
+    await page.route(/\/assets\/index-[^/]*\.js$/, async (route) => { asked.resolve(); await held.promise; await route.continue(); });
+    // as MainActivity.java and HerdrBridgeViewController.swift ask
+    const cover = page.locator("#root > .boot"), opened = open("/");
+    await asked.promise;
+    // the script is asked for before the page is read to its end
+    await cover.waitFor({ state: "attached" });
+    held.resolve();
+    await opened;
+    await see(page.getByRole("link", { name: /^landing/ }));
+    equal(await cover.count(), 0);
   } },
 
   "a PC's own page in the phone app leads to the native alert switch": { async walk({ page, open }) {
@@ -15923,8 +16250,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => (pc.preferences["quickReplies"] as string[] | undefined)?.[0] === "hello");
     // window B hears of that late, and keeps what stood there before
     await until(() => page.evaluate(() => "saved" in document.documentElement.dataset));
-    await page.evaluate(() => { addEventListener("storage", () => { document.documentElement.dataset["older"] = JSON.parse(localStorage.getItem("ovis:settings")!).quickReplies[0]; }); });
-    await other.evaluate(() => localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), quickReplies: ["alpha"] })));
+    // what it was told, and not what stands there by then: the PC may have given window B the newer one again
+    await page.evaluate(() => { addEventListener("storage", (event) => { const { key, newValue } = event as StorageEvent; if (key === "ovis:settings" && JSON.parse(newValue!).quickReplies?.[0] === "alpha") document.documentElement.dataset["older"] = "alpha"; }); });
+    // spelled otherwise than what may stand there still, as nobody is told of the same
+    await other.evaluate(() => localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), quickReplies: ["alpha"] }, null, 1)));
     await until(() => page.evaluate(() => document.documentElement.dataset["older"] === "alpha"));
     equal(await firstBox.inputValue(), "hello");
     const holdSecond = pc.hold(/\/api\/preferences/);
