@@ -40,11 +40,16 @@ export function styleParts(css: string, code: string): { first: string; rest: st
   const text = code.replace(/\\(["'`])/g, "$1"), words = new Set(text.split(/[\s"'`${}\\]+/)), known = new Map<string, boolean>();
   // one with a sign at which the text is cut is looked for in all of it
   const has = (name: string): boolean => { const had = known.get(name) ?? (/[\s"'`${}\\]/.test(name) ? text.includes(name) : words.has(name)); known.set(name, had); return had; };
+  /** Of a rule that has others within it nobody looks which: it stays. */
+  const isFirst = (one: string): boolean => {
+    const at = one.indexOf("{"), head = one.slice(0, at);
+    return at < 0 || head.trimStart().startsWith("@") || one.includes("{", at + 1) || selectorsOf(head).some((selector) => classesOf(selector).every(has));
+  };
   // a letter's file or a movement that is told twice would begin anew: these stand in the first part alone
   let once = "", first = "";
   const later: [at: number, piece: string][] = [];
-  const add = (piece: string, isFirst: boolean): void => {
-    if (isFirst) { first += piece; return; }
+  const add = (piece: string, stays: boolean): void => {
+    if (stays) { first += piece; return; }
     const last = later.at(-1);
     if (last?.[0] === first.length) last[1] += piece; else later.push([first.length, piece]);
   };
@@ -56,14 +61,14 @@ export function styleParts(css: string, code: string): { first: string; rest: st
         const inner = one.slice(at + 1, -1), wrapped = (piece: string): string => within(`${head}{${piece}}`);
         if (!isWanted(inner)) { add(one, false); continue; }
         add(`${head}{`, true); sort(inner, wrapped); add("}", true);
-      } else add(one, at < 0 || head.trimStart().startsWith("@") || selectorsOf(head).some((selector) => classesOf(selector).every(has)));
+      } else add(one, isFirst(one));
     }
   };
   /** Whether something in it is of the first part, as what is told once always is. */
   const isWanted = (text: string): boolean => statements(text).some((one) => {
     const at = one.indexOf("{"), head = one.slice(0, at);
     if (/^\s*@(?:media|supports|container|layer)\b/.test(one) && at >= 0) return isWanted(one.slice(at + 1, -1));
-    return at < 0 || head.trimStart().startsWith("@") || selectorsOf(head).some((selector) => classesOf(selector).every(has));
+    return isFirst(one);
   });
   sort(css);
   return { first: once + first, rest: `/*${JSON.stringify([once.length, ...later.flatMap(([at, piece]) => [at, piece.length])])}*/${later.map(([, piece]) => piece).join("")}` };
