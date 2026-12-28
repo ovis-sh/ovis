@@ -8,6 +8,7 @@ const holds = async (): Promise<boolean> => (await indexedDeviceStore.list()).le
 /**
  * As long as this page is open, the browser is asked to keep the pairings and the sign-in of this device once there are any, and no longer
  * once the last of them was taken away (keptStorage.ts). True where it had some and has cleared them by itself. No browser clears what a phone app keeps.
+ * An app on the Home Screen of an iPhone begins with the cookies of Safari, the mark among them, and without what is saved there: that is a new one.
  */
 export async function lasts(): Promise<boolean> {
   if (inNativeApp()) return false;
@@ -20,7 +21,7 @@ export async function lasts(): Promise<boolean> {
     held = now;
   };
   await look();
-  const cleared = !held && mark.before();
+  const cleared = !held && mark.before() && !("standalone" in navigator && navigator.standalone === true);
   watchAccountWrites();
   watchSavedDeviceWrites();
   for (const event of [ACCOUNT_SESSION_EVENT, SAVED_PCS_CHANGED_EVENT]) addEventListener(event, () => { look().catch((error: unknown) => { console.warn("Ovis: what this browser saved could not be read", error); }); });

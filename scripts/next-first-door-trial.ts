@@ -364,8 +364,13 @@ try {
     await button(iphone.page, "Connect").waitFor();
     assert.equal(await iphone.page.getByText(stays, { exact: true }).count(), count);
     if (count) await shot(iphone.page, "stays-paired");
+    // iOS gives a new app on the Home Screen the cookies of Safari, and nothing else of what was saved there
+    await iphone.context.addCookies([{ name: "ovis-kept", value: "1", url: APP, secure: true }]);
+    await iphone.page.goto(`${APP}/`);
+    await button(iphone.page, "Sign in with GitHub").waitFor();
+    assert.equal(await iphone.page.getByText("This browser no longer has your Ovis sign-in or pairings").count(), count, "nothing was cleared in an app that is new");
   }
-  note("in a tab of Safari on an iPhone the question to pair says how the pairing stays, and not in the app on the Home Screen");
+  note("in a tab of Safari on an iPhone the question to pair says how the pairing stays, and not in the app on the Home Screen, which is not told of a clearing either");
 
   if (old) {
     const kept = await device({ viewport: { width: 1300, height: 900 }, isMobile: false, hasTouch: false }), offer = await desk.offer();
