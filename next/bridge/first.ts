@@ -79,7 +79,14 @@ async function comesBack(signal: AbortSignal): Promise<void> {
     if (signal.aborted) return;
     warn("the sign-in did not finish", error);
     // the service may have added it all the same: the account says which there are
-    if (pending?.link) { notAdded = refusal(error); manages = true; return; }
+    if (pending?.link) {
+      const now = await who().catch(() => null);
+      // whoever signed in here meanwhile did not ask for it
+      if (now && (now.account !== pending.link.account || now.sign_in_id !== pending.link.sign_in_id)) return;
+      notAdded = refusal(error);
+      manages = true;
+      return;
+    }
     ended = (error as { code?: unknown } | null)?.code === "denied" ? "denied" : (error as { code?: unknown } | null)?.code === "expired" ? "expired" : "failed";
   }
 }

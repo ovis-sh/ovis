@@ -49,9 +49,9 @@ export function SignInWays({ of, done, again = false }: { of: Account; done: () 
 }
 
 /** The account somebody is signed in to on this device: in and out, its devices and PCs, and the PC of this page. `inAccount`: which account that PC is in, null for none, undefined where nobody knows or may change it. `load`: the account as this page has it. */
-export function AccountCard({ inAccount, changed: onChange, load = accountPage, children }: { inAccount: string | null | undefined; changed: () => void; load?: (() => Promise<Account | null>) | undefined; children?: ReactNode }) {
-  const [of, setOf] = useState<Account | null>(), [who, setWho] = useState<SignedIn | null>(), [lists, setLists] = useState<Lists | "failed" | null>(null), [isOlder, setOlder] = useState(false), [ends, setEnds] = useState<Ends | null>(null), [ways, setWays] = useState<SignInWaysNow | null>(null), [said, setSaid] = useState<Pick<Asks, "done" | "other"> & { /** The sign-in it was done for. */ was: string | undefined } | null>(null), by = useRef<string>(undefined);
-  const [why, setWhy] = useState<Why | null>(null), [asks, setAsks] = useState<Asks | null>(null), [busy, setBusy] = useState(false), [adds, setAdds] = useState<"busy" | Waits | null>(null), wanted = useAsks().again, told = useRef(onChange), looks = useRef(0), shown = useRef<string>(undefined);
+export function AccountCard({ inAccount, changed: onChange, load = accountPage, told: toTell = null, children }: { inAccount: string | null | undefined; changed: () => void; load?: (() => Promise<Account | null>) | undefined; /** Why something was not done before this page came. */ told?: AccountRefusal | null; children?: ReactNode }) {
+  const [of, setOf] = useState<Account | null>(), [who, setWho] = useState<SignedIn | null>(), [lists, setLists] = useState<Lists | "failed" | null>(null), [isOlder, setOlder] = useState(false), [ends, setEnds] = useState<Ends | null>(null), [ways, setWays] = useState<SignInWaysNow | null>(null), [said, setSaid] = useState<Pick<Asks, "done" | "other"> & { /** The sign-in it was done for. */ was: string | undefined } | null>(null), by = useRef<string | null>(undefined);
+  const [why, setWhy] = useState<Why | null>(toTell), [asks, setAsks] = useState<Asks | null>(null), [busy, setBusy] = useState(false), [adds, setAdds] = useState<"busy" | Waits | null>(null), wanted = useAsks().again, told = useRef(onChange), looks = useRef(0), shown = useRef<string>(undefined);
 
   // the same one through every news of the PC, which may come more often than somebody is asked about
   useEffect(() => { told.current = onChange; });
@@ -65,7 +65,8 @@ export function AccountCard({ inAccount, changed: onChange, load = accountPage, 
       // what was shown of one account is not shown of the next
       if (shown.current !== now?.account) { shown.current = now?.account; setLists(null); setAdds(null); }
       // what one sign-in was asked, may do or was refused is nothing to the next
-      if (by.current !== now?.as) { by.current = now?.as; setAsks(null); setEnds(null); setWays(null); if (now) setWhy(null); }
+      const as = now?.as ?? null;
+      if (by.current !== as) { if (by.current !== undefined && now) setWhy(null); by.current = as; setAsks(null); setEnds(null); setWays(null); }
       setWho(now);
       if (!now) return;
       // what may be ended stands also where the lists cannot be read
@@ -115,8 +116,8 @@ export function AccountCard({ inAccount, changed: onChange, load = accountPage, 
     const was = by.current, refused = await asks.act().catch((): AccountRefusal => "failed");
     setBusy(false); setAsks(null);
     // why it was refused is nothing to whoever signed in here meanwhile
-    if (by.current === was || by.current === undefined) setWhy(refused);
-    if (refused === null && asks.done) { setSaid({ ...asks, was }); changed(); }
+    if (by.current === was || by.current === null) setWhy(refused);
+    if (refused === null && asks.done) { setSaid({ ...asks, was: was ?? undefined }); changed(); }
     void look();
   };
   const addWay = async (add: () => Promise<"done" | "leaves" | AccountRefusal | null>): Promise<void> => {
@@ -126,7 +127,7 @@ export function AccountCard({ inAccount, changed: onChange, load = accountPage, 
     // the page is on its way to the provider's own
     if (came === "leaves") return;
     setBusy(false);
-    if (came !== "done" && (by.current === was || by.current === undefined)) setWhy(came);
+    if (came !== "done" && (by.current === was || by.current === null)) setWhy(came);
     void look();
   };
   const taken = ({ id, name, remove }: { id: string; name: string; remove?: () => Promise<AccountRefusal | null> }, text: string): ReactNode => remove && <button key={id} type="button" className={BTN_DANGER} aria-label={w.removeOne(name)} onClick={() => setAsks({ title: w.removeTitle(name), text, yes: w.remove, act: remove })}>{w.remove}</button>;
