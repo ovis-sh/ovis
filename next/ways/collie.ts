@@ -554,7 +554,7 @@ const WAYS: Way[] = [
     const shot = async (name: string): Promise<void> => { if (SHOTS) { await Bun.sleep(700); await page.screenshot({ path: join(SHOTS, `22-${name}.png`) }); } };
     step("Collie is opened"); await openCollie(walk);
     step("it is to remember something"); await write(page, "우리 강아지 이름은 보리야. 기억해 줘 [note]"); await see(words(page, "강아지 이름과 병원 날짜를 적어 두었습니다."), "what claude says then");
-    await see(did, "the card of what it did"); await see(noted.filter({ hasText: "우리 집 강아지 이름은 보리 · 다음 주 목요일 예방접종" }), "the card of what it noted"); await shot("pc");
+    await see(did.filter({ has: page.locator("b", { hasText: /^폴더 보기$/ }) }).filter({ has: page.locator("small", { hasText: /^명령 1개$/ }) }), "the card of what it did, by its purpose, and counted below"); await see(noted.filter({ hasText: "우리 집 강아지 이름은 보리 · 다음 주 목요일 예방접종" }), "the card of what it noted"); await shot("pc");
     step("both are opened"); await noted.click(); await see(main(page).getByRole("listitem").filter({ hasText: /^다음 주 목요일 예방접종$/ }), "what was noted, line by line"); await did.click(); const ran = main(page).getByRole("button", { name: /^실행함/ }); await see(ran, "the steps of the card");
     const top = async (one: Locator): Promise<number> => (await one.boundingBox())!.y; same("The steps stand between their card and the note", await top(did) < await top(ran) && await top(ran) < await top(noted), true); await shot("open");
     step("the page is loaded anew, on a phone"); await page.setViewportSize({ width: 390, height: 844 }); await page.reload(); await see(noted, "the card of what it noted, again"); await shot("phone");

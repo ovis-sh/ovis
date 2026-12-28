@@ -25,17 +25,19 @@ export function notedBy({ given, answer }: Pick<Detail, "given" | "answer">): { 
 }
 
 const SIGN = "grid size-8.5 flex-none place-items-center rounded-md bg-key";
+/** On a phone it has the room of two lines below its title from the beginning, as they may come late. */
 function Card({ sign, title, under, word, open, onOpen }: { sign: ReactNode; title: string; /** Null for no such line; one that is still to come has its room. */ under: string | null; word: string; open: boolean; onOpen: () => void }) {
-  return <button type="button" aria-expanded={open} onClick={onOpen} className="my-1.5 flex w-full items-center gap-3 rounded-lg bg-raised px-3 py-2.5 text-left hover:bg-row-hover">
+  return <button type="button" aria-expanded={open} onClick={onOpen} className={`my-1.5 flex w-full items-center gap-3 rounded-lg bg-raised px-3 py-2.5 text-left hover:bg-row-hover ${under === null ? "" : "max-wide:min-h-18"}`}>
     {sign}
-    <span className="min-w-0 flex-1"><b className="block text-sm font-semibold wrap-anywhere text-strong">{title}</b>{under !== null && <small className="line-clamp-1 text-xs wrap-anywhere text-dim">{under}</small>}</span>
+    <span className="min-w-0 flex-1"><b className="line-clamp-2 text-sm font-semibold wrap-anywhere text-strong">{title}</b>{under !== null && <small className="line-clamp-1 text-xs wrap-anywhere text-dim max-wide:line-clamp-2">{under}</small>}</span>
     <span className="flex flex-none items-center gap-1 text-xs text-dim">{word}<ChevronDown size={14} className={open ? "rotate-180" : ""} /></span>
   </button>;
 }
 
-/** What some steps came to, as Ovis counts them. `about`: what the Collie itself said that each was for. */
-export function Done({ what, about, open, onOpen }: { what: readonly string[]; about: readonly string[]; open: boolean; onOpen: () => void }) {
-  return <Card sign={<i className={`${SIGN} text-dim`}><SquareCheck size={16} /></i>} title={what.join(" · ")} under={[...new Set(about)].join(" · ") || null} word={WORDS.did} open={open} onOpen={onOpen} />;
+/** Some steps, by what the Collie said that they were for, and below that as Ovis counts them: how it went stands there alone. Where it said nothing they are told by their number, and one by what it was. */
+export function Done({ what, purposes, lone, open, onOpen }: { what: readonly string[]; purposes: readonly string[]; lone: string | null; open: boolean; onOpen: () => void }) {
+  const counted = what.join(" · "), purpose = [...new Set(purposes)].join(" · ");
+  return <Card sign={<i className={`${SIGN} text-dim`}><SquareCheck size={16} /></i>} title={purpose || counted} under={purpose ? counted : lone} word={WORDS.did} open={open} onOpen={onOpen} />;
 }
 
 /** What it noted, by the lines themselves. */

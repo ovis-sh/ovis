@@ -221,7 +221,7 @@ function useCarded(tools: readonly Tool[], isAway: boolean, more: readonly strin
   if (home === null || cards === null || !isAway || tools.some(({ ok }) => ok === null)) return null;
   const notes = tools.filter((tool) => isNoted(tool, home)), rest = tools.filter((tool) => !notes.includes(tool)), what = [...rest.length > 0 ? counted(rest) : [], ...more];
   return {
-    done: (what.length > 0 || notes.length === 0 || open) && <cards.Done what={what.length > 0 ? what : [t.worked]} about={rest.filter(({ says }) => says || rest.length === 1).map(({ summary }) => summary)} open={open} onOpen={onOpen} />,
+    done: (what.length > 0 || notes.length === 0 || open) && <cards.Done what={what.length > 0 ? what : [t.worked]} purposes={rest.filter(({ says }) => says).map(({ summary }) => summary)} lone={rest.length === 1 ? rest[0]!.summary : null} open={open} onOpen={onOpen} />,
     notes: notes.map((tool) => <cards.Noted key={tool.id} tool={tool} reader={reader} />),
   };
 }

@@ -171,7 +171,7 @@ async function hands(use: string): Promise<string> {
   put({ type: "control_request", request_id, request: { subtype: "mcp_message", server_name: "ovis", message: { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "hand_on", arguments: HANDS.input, _meta: { "claudecode/toolUseId": use, progressToken: 2 } } } } });
   return promise;
 }
-const LOOKS = { name: "Bash", input: { command: "ls -la /usr", description: "See the folder" }, description: "See the folder" };
+const LOOKS = { name: "Bash", input: { command: "ls -la /usr", description: "폴더 보기" }, description: "폴더 보기" };
 const reads = (which: string) => ({ name: "WebFetch", input: { url: `https://${which}.example/`, prompt: "read" }, description: `https://${which}.example/` });
 const CHOICE = { name: "AskUserQuestion", description: "", input: { questions: [
   { question: "무슨 색으로 할까요?", header: "색", multiSelect: false, options: [{ label: "빨강", description: "눈에 잘 띄어요" }, { label: "파랑", description: "차분해요" }] },
