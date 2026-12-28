@@ -11,6 +11,7 @@ import { BTN_PRIMARY } from "./buttons.ts";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
 import { cameAlone, drawn, go, isLeaving, led, onNavigate, removed } from "./go.ts";
+import "./app-offer.ts";
 import { ON_HOME } from "./home.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, isHere, tellHere } from "./here.ts";
@@ -44,6 +45,7 @@ import { LAST, OUT, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followPc, followTheme, settings, subscribeSettings } from "./settings.ts";
 import { soon } from "./soon.ts";
+import { firstSeen, opens } from "./timings.ts";
 import { HOME, leadsIn, pcIn, screenAt, SERVED, shows } from "./way.ts";
 import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
@@ -168,6 +170,9 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
     // from here on it stands there as one that somebody chose
     if (!came || missing || pc?.connection === "live") opened.current = undefined;
   });
+  useLayoutEffect(() => { opens(pane === undefined ? null : key); }, [key, pane]);
+  const reaches = views.some(({ connection }) => connection === "live") ? true : views.every(({ connection }) => connection !== "connecting") ? false : null;
+  useEffect(() => { if (reaches !== null) firstSeen(reaches); }, [reaches]);
   useLayoutEffect(() => {
     if (leads) return;
     if (!gone) {
@@ -514,7 +519,8 @@ async function start(): Promise<void> {
   look();
   // the bell is not to say that they come where the last one was refused
   const ask = (): void => { if (SERVED && !document.hidden) alertTrouble().catch(warn); };
-  void stayOn().catch(warn).then(ask);
+  // where the PC did not hand out this page, whoever did looks after them once somebody has seen what they came for
+  if (SERVED) void stayOn().catch(warn).then(ask);
   document.addEventListener("visibilitychange", ask);
   const app = <App all={all} useNews={useNews} outbox={outbox} drafts={drafts} read={read} workspaceLink={ws !== null} />;
   root.render(<StrictMode><Held as="page">{SERVED ? <Inside all={all}>{app}</Inside> : app}</Held></StrictMode>);

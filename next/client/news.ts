@@ -95,8 +95,10 @@ export class News {
     if (!item.pane) return false;
     const { id } = item.pane;
     if (placeOf(item) === this.#looked || (item.ends && this.#before?.place === placeOf(item) && Date.now() - this.#before.at < LEFT_MS)) return true;
-    const views = this.pcs.latest(), looked = views.find(({ address }) => this.#looked === `${address}|${id}`);
-    return looked?.server !== undefined && isOn(looked) && looked.server === views.find(({ address }) => address === item.address)?.server;
+    const views = this.pcs.latest(), looked = views.find(({ address }) => this.#looked?.startsWith(`${address}|`)), pane = looked && this.#looked!.slice(looked.address.length + 1);
+    // Collie shows what those that it handed work to ask, in its own chat, and not that one ended
+    if (!looked || (pane !== id && (item.ends || !paneOf(looked, pane!)?.hands?.some((one) => one.pane === id)))) return false;
+    return looked.address === item.address || (looked.server !== undefined && isOn(looked) && looked.server === views.find(({ address }) => address === item.address)?.server);
   }
   /** Whether nothing waits there any more, as far as its PC says: one that is away for a while says nothing of it. */
   isOver(item: Item): boolean {
