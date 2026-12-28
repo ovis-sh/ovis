@@ -221,7 +221,7 @@ async function start(): Promise<void> {
       return [{ id: server, name: name || server.slice(0, 8), ...saved && { forget: async () => { const isGone = await forgetHere(server, saved); await pcs.look(); return isGone; } } }];
     }),
     // the list may be last time's, before it is known which of them this device was paired with
-    follow: (changed) => { shown.follow(changed); void pcs.known.then(changed); },
+    follow: (changed) => { shown.follow(changed); pcs.followPairings(changed); },
     isOn, visit, pair, open,
     ...platform && { store: STORE_PAGES[platform] },
     ...hasNativePlugin(SCANNER) && { scan },
