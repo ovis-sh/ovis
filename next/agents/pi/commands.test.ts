@@ -33,10 +33,10 @@ it("offers what the settings name besides, and what lies in a trusted project up
     // one that is forced comes back
     expect(await offered({ skills: ["-skills/taken", "+skills/taken"] })).toEqual(["skill:loose", "skill:own", "skill:taken"]);
     expect(await offered({}, { [shop]: true })).toEqual(["skill:loose", "skill:near", "skill:own", "skill:shared", "skill:taken", "skill:top"]);
-    // a pattern may be one for the whole disk
-    const since = performance.now();
-    expect(await offered({ skills: ["/**/nothing-is-called-so-*"] })).toContain("skill:own");
-    expect(performance.now() - since).toBeLessThan(5_000);
+    // a pattern may go any way down, or be one for the whole disk: that ends by itself
+    write("deep/a/b/c/far/SKILL.md", "---\ndescription: Written here\n---\n");
+    expect(await offered({ skills: ["../deep/**/far"] })).toEqual(["skill:far", "skill:loose", "skill:own", "skill:taken"]);
+    expect(await offered({ skills: ["/**/nothing-is-called-so-*"] })).toEqual(["skill:loose", "skill:own", "skill:taken"]);
   } finally {
     if (before === undefined) delete process.env["PI_CODING_AGENT_DIR"]; else process.env["PI_CODING_AGENT_DIR"] = before;
     rmSync(root, { recursive: true });

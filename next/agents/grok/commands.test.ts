@@ -23,10 +23,11 @@ async function withHome(walk: (at: { home: string; put: (file: string, text: str
 
 it("offers no skill that somebody has it ignore, and those of the folders its settings name", () => withHome(async ({ home, put, skill, offered }) => {
   for (const at of [".grok/skills/shown", ".grok/skills/hidden", ".claude/skills/left/deep", "more/listed", "single", "outside/one"]) skill(at);
+  put("notes/by-hand.md", "---\nname: noted\ndescription: Written here\n---\n"); put("notes/other.md", "---\nname: other\ndescription: Written here\n---\n");
   for (const kind of ["grok", "claude", "cursor"]) put(`.${kind}/commands/of-${kind}.md`, "---\ndescription: Written here\n---\n");
   expect(await offered()).toEqual(["deep", "hidden", "of-claude", "of-grok", "shown"]);
-  put(".grok/config.toml", `[skills]\npaths = [${[join(home, "more"), "~/single/SKILL.md", "outside", 3].map((one) => JSON.stringify(one)).join(", ")}]\nignore = [${JSON.stringify(join(home, ".grok", "skills", "hidden"))}, "~/.claude/skills/left"]\n`);
-  expect(await offered()).toEqual(["listed", "of-claude", "of-grok", "shown", "single"]);
+  put(".grok/config.toml", `[skills]\npaths = [${[join(home, "more"), "~/single/SKILL.md", "~/notes/by-hand.md", "outside", 3].map((one) => JSON.stringify(one)).join(", ")}]\nignore = [${JSON.stringify(join(home, ".grok", "skills", "hidden"))}, "~/.claude/skills/left"]\n`);
+  expect(await offered()).toEqual(["listed", "noted", "of-claude", "of-grok", "shown", "single"]);
 }));
 
 it("offers the skills of plugins by the plugin they are of", () => withHome(async ({ home, put, skill, offered }) => {

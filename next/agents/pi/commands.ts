@@ -1,7 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { Command } from "../agent.ts";
-import { files, json, listed, type Looks, own, skillAt, skills, upwards } from "../commands.ts";
+import { files, json, listed, type Looks, matching, own, skillAt, skills, upwards } from "../commands.ts";
 import { homedir } from "../homes.ts";
 
 const home = (): string => process.env["PI_CODING_AGENT_DIR"] || join(homedir(), ".pi", "agent");
@@ -9,25 +9,16 @@ const home = (): string => process.env["PI_CODING_AGENT_DIR"] || join(homedir(),
 /** The skills in `roots`, in folders or as files, each behind `skill:`, as pi and what is built on it call them. */
 export const skillsOf = async (roots: readonly string[], off?: Exclude<Looks["off"], ReadonlySet<string>>): Promise<Command[]> =>
   called((await Promise.all(roots.map(async (root) => {
+    // a folder that is a skill itself is looked into no further
     const itself = await skillAt(root, { named: true, ...off && { off } });
     return itself.length > 0 ? itself : [...await skills(root, { deep: 4, named: true, ...off && { off } }), ...await files(root, { deep: 1, named: true, off: (file) => basename(file) === "SKILL.md" || off?.(file) === true })];
   }))).flat());
 const called = (all: readonly Command[]): Command[] => all.map((skill) => ({ ...skill, name: `skill:${skill.name}` }));
 
-/** So long, and so many places, a pattern in the settings may take: it may be one for the whole disk. */
-const PATTERN_MS = 1_000, PLACES = 500;
-/** The patterns that are still looked for: one that finds nothing cannot be stopped, and is not begun once more beside itself. */
-const sought = new Set<string>();
 /** The places that an entry of the settings means. */
 async function meant(entry: string): Promise<string[]> {
   const at = resolve(home(), entry.replace(/^~(?=\/|$)/, () => homedir()));
-  if (!/[*?[{]/.test(entry)) return [at];
-  const found: string[] = [], look = async (): Promise<void> => { for await (const one of new Bun.Glob(entry).scan({ cwd: home(), absolute: true, onlyFiles: false })) if (found.push(one) >= PLACES) break; };
-  const key = `${home()}\n${entry}`;
-  if (sought.has(key)) return [];
-  sought.add(key);
-  await Promise.race([look().catch(() => {}).finally(() => sought.delete(key)), Bun.sleep(PATTERN_MS)]);
-  return found.slice(0, PLACES);
+  return /[*?[{]/.test(entry) ? matching(at) : [at];
 }
 /** The skills that the settings name besides: a folder of them, one of them, or a file. */
 async function besides(entries: readonly string[], off?: (folder: string) => boolean): Promise<Command[]> {

@@ -29,7 +29,9 @@ export async function commands(folder: string, processes: Running["processes"] =
   const all: From[] = [
     ...project.flatMap((at, up) => kinds.flatMap((kind) => both(join(at, kind), up > 0 && up === project.length - 1 ? "repo" : "local"))),
     ...both(home, "user"), ...kinds.slice(1).flatMap((kind) => both(join(person, kind), "user")),
-    ...places(settings.paths).flatMap((at) => [{ scope: "user", commands: skillAt(basename(at) === "SKILL.md" ? dirname(at) : at, { named: true, off }) }, { scope: "user", commands: skills(at, looks) }]),
+    ...places(settings.paths).flatMap((at) => [
+      basename(at) === "SKILL.md" ? skillAt(dirname(at), { named: true, off }) : at.endsWith(".md") ? files(dirname(at), { deep: 1, named: true, off: (file) => file !== at || off(file) }) : skillAt(at, { named: true, off }), skills(at, looks),
+    ].map((commands) => ({ scope: "user", commands }))),
     ...both(join(home, "bundled"), "bundled"),
     ...inPlugins.flat().map((at) => plugin(at, basename(at))),
     ...Object.entries(Object(plugins) as Record<string, unknown>).flatMap(([name, those]) => (Array.isArray(those) ? those : []).flatMap((one: { installPath?: unknown } | null) => typeof one?.installPath === "string" ? [plugin(one.installPath, name.split("@")[0]!)] : [])),

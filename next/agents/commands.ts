@@ -82,6 +82,27 @@ export async function skills(root: string, { deep = 1, named = false, told = nam
   return found;
 }
 
+/** What a pattern of whole paths means, among so many names at most: it may be one for the whole disk. */
+export async function matching(pattern: string): Promise<string[]> {
+  const parts = pattern.split(/[\\/]/), first = parts.findIndex((part) => /[*?[{]/.test(part)), glob = new Bun.Glob(pattern.replaceAll("\\", "/")), found: string[] = [], seen = new Set<string>(), room = { left: NAMES };
+  // one that goes any way down is followed until the names are used up
+  const deep = pattern.includes("**") ? Infinity : parts.length - first;
+  let at = [parts.slice(0, first).join("/") || "/"];
+  for (let depth = 0; depth < deep && at.length > 0 && room.left > 0; depth++) {
+    const next: string[] = [];
+    for (const folder of at) {
+      const place = await realpath(folder).catch(() => null);
+      if (place === null || seen.has(place)) continue;
+      seen.add(place);
+      const { folders, files } = await inside(folder, room);
+      found.push(...[...new Set([...folders, ...files])].filter((one) => glob.match(one.replaceAll("\\", "/"))));
+      next.push(...folders);
+    }
+    at = next;
+  }
+  return found;
+}
+
 /** The skill that lies in this very folder. */
 export const skillAt = (folder: string, { off, ...looks }: Pick<Looks, "named" | "told"> & { off?: (folder: string) => boolean } = {}): Promise<Command[]> => skills(dirname(folder), { ...looks, off: (at) => at !== folder || off?.(at) === true });
 
