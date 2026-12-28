@@ -207,7 +207,7 @@ export const NEW_WAYS: Ways = {
     await see(page.locator("section.terminal, .composer").first());
     for (const [link, path] of [
       [`/?machine=shell-pc-${id}&ws=w1&pane=pay&view=terminal`, `/pc/${id}/pane/pay/terminal`], ["/?machine=nobody&pane=pay", "/pc/nobody/pane/pay"], ["/pc/nobody/pane/pay/chat", "/pc/nobody/pane/pay/chat"],
-      ["/pc/nobody/file/%2Fsrv%2Fnotes.md", "/pc/nobody/file/%2Fsrv%2Fnotes.md"], ["/?machine=nobody&ws=w1", "/pc/nobody/"], ["/pc/nobody/", "/pc/nobody/"], ["/pc/nobody", "/pc/nobody"],
+      ["/pc/nobody/file/%2Fsrv%2Fnotes.md", "/pc/nobody/file/%2Fsrv%2Fnotes.md"], ["/?machine=nobody&ws=w1", "/pc/nobody/"], ["/pc/nobody/", "/pc/nobody/"], ["/pc/nobody", "/pc/nobody"], [`/?machine=shell-pc-${id}`, `/pc/${id}/`],
       ["/?machine=nobody&new=workspace&cwd=%2Fsrv", "/pc/nobody/new"], ["/pc/nobody/new", "/pc/nobody/new"],
     ] as const) {
       await open(link);
@@ -223,6 +223,18 @@ export const NEW_WAYS: Ways = {
     await open("/pc/nobody/pane/pay");
     await last.click();
     await until(() => new URL(page.url()).pathname.startsWith("/pane/export"));
+    // nor does a phone, whose list would lie over it, and from which one goes back to that
+    await page.setViewportSize({ width: 390, height: 800 });
+    for (const link of ["/pc/nobody/", "/pc/nobody/pane/pay", "/?machine=nobody&ws=w1"]) {
+      await open(link);
+      await see(says);
+      // nothing lies over it
+      await until(() => says.evaluate((says) => { const { left, top, width, height } = says.getBoundingClientRect(); return says.contains(document.elementFromPoint(left + width / 2, top + height / 2)); }));
+      equal(await page.locator("section.terminal, .composer").count(), 0);
+    }
+    await page.locator("a.back").click();
+    await until(() => new URL(page.url()).pathname === "/");
+    await page.setViewportSize({ width: 1280, height: 800 });
     // the first page, which names no PC, says nothing of the kind
     await open("/");
     await until(() => new URL(page.url()).pathname.startsWith("/pane/"));

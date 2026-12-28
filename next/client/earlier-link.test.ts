@@ -12,7 +12,7 @@ it("knows the new screen of every link of today's that one can show", () => {
     "/?pane=w1%3Ap2&view=chat&file=notes%2Fa%20b.md",
     "/?ws=w1-shop", "/?machine=desk&pane=w1%3Ap2", "/?ws=w1-shop&pane=w1%3Ap2&settings=alerts",
   ].map((address) => shows(address))).toEqual([
-    "/", "/", "/", "/",
+    "/", "/", "/", "/pc/hatch/",
     "/pane/w1%3Ap2?ws=w1", "/pc/build%20box/pane/w1%3Ap2/terminal?ws=w1-shop", "/pane/w1%3Ap2",
     "/pane/w1%3Ap2/file/notes%2Fa%20b.md",
     "/?ws=w1-shop", "/pc/desk/pane/w1%3Ap2?ws=", "/pane/w1%3Ap2?ws=w1-shop&settings=alerts",
