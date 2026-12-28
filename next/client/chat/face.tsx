@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { t as notices } from "../card-words.ts";
 import { Broken } from "../broken.tsx";
 import { type Back, Composer } from "../composer.tsx";
 import { COLLIE, type Pane } from "../../protocol/v1-first.ts";
@@ -145,18 +146,23 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
     all.push(drafts.of(draftKey));
     drafts.put(draftKey, all.reduce((before, next) => joined(before, next)));
   };
-  // every window on this chat sees that its PC refused one, and they have one box: the first takes it. `puts` does it at once, without harm to what is being composed there
+  // every window on this chat sees that its PC did not take one, and they have one box: the first takes it. `puts` does it at once, without harm to what is being composed there
   const recovers = async (requests: readonly string[], puts: (then: () => void) => void): Promise<void> => {
     // the last first, as each goes before what is there
     for (const request of requests.toReversed()) await outbox.take(request, () => {
-      const { what, why } = outbox.items().find((item) => item.request === request) ?? {};
+      const { what, why, noEnter } = outbox.items().find((item) => item.request === request) ?? {};
       if (what?.kind !== "message") return false;
-      puts(() => { if (why) setLacks(t.why[why]); drafts.put(draftKey, joined(asDraft(what), drafts.of(draftKey))); });
+      puts(() => { if (why || noEnter) setLacks(why ? t.why[why] : notices.messageUnclear); drafts.put(draftKey, joined(asDraft(what), drafts.of(draftKey))); });
       return true;
     }, true);
   };
-  // Keep a refused first message in the box, ahead of anything written since.
-  const [lacks, setLacks] = useState<string | null>(null), lost = sent.some((one) => one.what.kind === "message" && isOpen(one)) ? [] : sent.flatMap(({ request, what, state, why }) => what.kind === "message" && state === "refused" && (why === "not_installed" || why === "signed_out" || why === "linked" || (what.begun && (why === "conversation" || why === "no_agent"))) ? [request] : []);
+  // A late receipt can belong to a different conversation or a previous run with the same pane id.
+  const [lacks, setLacks] = useState<string | null>(null), lost = sent.some((one) => one.what.kind === "message" && isOpen(one)) ? [] : sent.flatMap(({ request, what, state, why, noEnter }) => {
+    if (what.kind !== "message") return [];
+    const refused = state === "refused" && (why === "not_installed" || why === "signed_out" || why === "linked" || (what.begun && (why === "conversation" || why === "no_agent")));
+    const stopped = state === "unclear" && noEnter && connected && what.run === run && what.conversation === conversation;
+    return refused || stopped ? [request] : [];
+  });
   const opened = useOpened((pane.handed ?? pane.page) !== undefined), hands = useHands((pane.hands ?? []).length > 0);
   const last = question && answerTo(sent, address, question), taken = last?.state === "delivered" ? last.request : undefined;
   // one that was taken before the question came up: somebody has come back to it since
