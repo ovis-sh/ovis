@@ -257,23 +257,49 @@ it("knows whether a command was left running whose end it does not tell", async 
   expect([await after(waits), await after(waits + call("b", "wait", { cell_id: "3" }, "").replace(/Chunk ID: 1/, "Script completed"))]).toEqual([true, false]);
 });
 
-it("takes all of a long rollout for its newest page, and reads all of it again for each command more: the fault that 257 found", async () => {
-  const file = join(folder, "long.jsonl"), step = (n: number): string => [{ type: "function_call", call_id: `c${n}`, name: "exec_command", arguments: '{"cmd":"ls"}' }, { type: "function_call_output", call_id: `c${n}`, output: "x".repeat(9_000) }].map((payload) => `${JSON.stringify({ type: "response_item", payload })}\n`).join("");
-  writeFileSync(file, Array.from({ length: 2_000 }, (_, n) => step(n)).join(""));
+it("reads for its newest page the end of a long rollout and what its turn began with, and little more for each command more", async () => {
+  const patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n-one\n+two\n*** End Patch", wide = "x".repeat(9_000), lined = (payload: object, type = "response_item"): string => `${JSON.stringify({ type, payload })}\n`;
+  // each tenth is a script with a patch in it, which is told as two calls and its answer as two; of the others each answer is told under that second name too, which no call has
+  const step = (n: number): string => n % 10
+    ? lined({ type: "function_call", call_id: `c${n}`, name: "exec_command", arguments: '{"cmd":"ls"}' }) + lined({ type: "function_call_output", call_id: `c${n}`, output: wide })
+    : lined({ type: "custom_tool_call", call_id: `c${n}`, name: "exec", input: `await tools.apply_patch(${JSON.stringify(patch)});\nawait tools.exec_command({ cmd: "npm test" });` }) + lined({ type: "custom_tool_call_output", call_id: `c${n}`, output: `Script completed\nWall time 0.4 seconds\nOutput:\n${wide}` });
+  const steps = (first: number, many: number): string => Array.from({ length: many }, (_, n) => step(first + n)).join(""), calls = (many: number): number => many + Math.ceil(many / 10);
+  const asks = (text: string): string => lined({ model: "gpt-6.3-astra", effort: "high" }, "turn_context") + lined({ type: "message", role: "user", content: [{ type: "input_text", text }] });
+  // 18 MB: a turn of 1,700 commands, and one of 300 that goes on
+  const file = join(folder, "long.jsonl");
+  writeFileSync(file, asks("Build the till") + steps(0, 1_700) + asks("Now the tax") + steps(1_700, 300));
   await using handle = await open(file);
   const spy = spyOn(Object.getPrototypeOf(handle) as { read(bytes: Buffer, offset: number, size: number, at: number): Promise<unknown> }, "read");
-  /** A look at its newest page: how many entries that has, whether it is all of the rollout, and how many bytes were read for it. */
-  const looked = async (): Promise<{ entries: number; whole: boolean; read: number }> => {
+  /** A look at its newest page: whether that is a part of the rollout of no more than some entries, the first of its words, its model, and how many megabytes were read for it. */
+  const looked = async (): Promise<{ page: boolean; began: string | undefined; model: string | undefined; megabytes: number }> => {
     spy.mockClear();
-    const { entries, before } = (await records.read(file))!;
-    return { entries: entries.length, whole: before === null, read: spy.mock.calls.reduce((sum, [, , size]) => sum + size, 0) };
+    const { entries, before, shown, runs } = (await records.read(file))!;
+    return { page: before !== null && entries.length >= 40 && entries.length < 200, began: shown[0], model: runs?.model?.id, megabytes: Math.ceil(spy.mock.calls.reduce((sum, [, , size]) => sum + size, 0) / 1e6) };
   };
   try {
-    // 18 MB of 2,000 commands. Each answer is told under a second name too, which no call has: so no page is ever closed
-    const first = await looked(), size = 18_000_000;
-    expect([first.entries, first.whole, first.read > size]).toEqual([2_000, true, true]);
+    // the page's megabyte, and once the five that lead back to where the turn began
+    expect(await looked()).toEqual({ page: true, began: "Now the tax", model: "gpt-6.3-astra", megabytes: 7 });
     appendFileSync(file, step(2_000));
-    const next = await looked();
-    expect([next.entries, next.whole, next.read > size]).toEqual([2_001, true, true]);
+    expect(await looked()).toEqual({ page: true, began: "Now the tax", model: "gpt-6.3-astra", megabytes: 2 });
+    // a turn that began since, and whose beginning the page has left
+    appendFileSync(file, asks("And the ledger") + steps(2_001, 130));
+    expect(await looked()).toEqual({ page: true, began: "And the ledger", model: "gpt-6.3-astra", megabytes: 4 });
+    // page by page it is every message and every call still, each once, in its order and with its answer: no page parts the two
+    const all: { id: string; type: string; ok?: boolean | null }[] = [];
+    for (let before: string | null | undefined; before !== null;) {
+      const page: { entries: { id: string; type: string }[]; before: string | null } = (await records.read(file, before === undefined ? {} : { before }))!;
+      all.unshift(...page.entries);
+      before = page.before;
+    }
+    const tools = all.filter(({ type }) => type === "tool");
+    expect([all.length - tools.length, tools.length, new Set(all.map(({ id }) => id)).size, all.every(({ id }, at) => at === 0 || Number(all[at - 1]!.id) < Number(id)), tools.every(({ ok }) => ok === true)]).toEqual([3, calls(2_131), all.length, true, true]);
+    // of a record that was written anew it is what that one's turn began with, however far back and whatever the pieces it is looked for in
+    writeFileSync(file, asks("Another talk") + steps(0, 300));
+    expect(await looked()).toMatchObject({ page: true, began: "Another talk" });
+    for (const many of [130, 180, 700, 1_500, 2_200]) {
+      writeFileSync(file, asks("Before it") + steps(0, 50) + lined({ type: "task_started", collaboration_mode_kind: "plan" }, "event_msg") + asks(`After ${many}`) + steps(50, many));
+      expect([many, await looked()]).toMatchObject([many, { page: true, began: `After ${many}`, model: "gpt-6.3-astra" }]);
+      expect((await records.read(file))!.runs).toMatchObject({ plans: true, effort: "high" });
+    }
   } finally { spy.mockRestore(); }
 }, 30_000);
