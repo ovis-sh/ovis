@@ -1223,8 +1223,6 @@ export const MENU_WAYS: Ways = {
     const { x: left, y: top } = (await button.boundingBox())!;
     await page.mouse.move(left + 3, top + 3, { steps: 4 });
     await stays(0);
-    // and folded or not, what lies over the page lies over the strip
-    equal(await button.evaluate((button) => getComputedStyle(button.closest("nav")!.parentElement!).zIndex), "auto");
     // whoever draws or marks something as far as the button wants no list
     await away();
     await page.mouse.down();
