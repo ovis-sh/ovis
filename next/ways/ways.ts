@@ -4987,6 +4987,39 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "wait");
   } },
 
+  "what is read further up goes along with the message box as that grows, and is where it was once the box is empty; whoever is at the end stays there": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"Words to read. ".repeat(i % 6 * 4)}` }))));
+    await open();
+    const log = page.getByRole("log"), last = log.getByText(/^Line 59\./), read = log.getByText(/^Line 30\./), top = async (one: Locator): Promise<number> => Math.round((await one.boundingBox())!.y), high = async (): Promise<number> => (await box(page).boundingBox())!.height;
+    const settles = (): Promise<unknown> => page.evaluate("new Promise((done) => { let n = 0; const next = () => { if (++n > 15) done(); else requestAnimationFrame(next); }; next(); })");
+    const rows = Array.from({ length: 9 }, (_, i) => `row ${i}`).join("\n");
+    await see(last);
+    await settles();
+    const low = await high();
+    /** Writes that and takes it away again; `stands` looks each time. */
+    const grows = async (stands: () => Promise<void>): Promise<void> => {
+      for (const text of [rows, "one row", rows, ""]) {
+        await box(page).fill(text);
+        await until(async () => text === rows ? await high() > low + 100 : await high() < low + 20);
+        await settles();
+        await stands();
+      }
+    };
+    /** So far its lower end stands above the message box; less than none is behind it. */
+    const over = (one: Locator): Promise<number> => one.evaluate((one) => one.closest(".scroller")!.getBoundingClientRect().bottom - one.getBoundingClientRect().bottom), end = await over(last);
+    ok(end >= 0, `the last words stand ${end} px over the box`);
+    await grows(async () => { const now = await over(last); ok(Math.abs(now - end) <= 2, `the last words stood ${end} px over the box, and stand ${now}`); });
+    await show(read);
+    await settles();
+    // as with a keyboard: what stands right above the box is not to go behind it
+    const before = await over(read), first = await top(read);
+    await grows(async () => { const now = await over(read); ok(Math.abs(now - before) <= 2, `it stood ${before} px over the box, and stands ${now}`); });
+    const now = await top(read);
+    ok(Math.abs(now - first) <= 2, `it stood at ${first}, and is back at ${now}`);
+  } },
+
   "one tap too many neither stops who was just asked nor sends what a stop gave back": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
@@ -10077,6 +10110,16 @@ export const WAYS: Ways = {
       await page.reload();
       equal(await colour(), wanted);
     }
+    // what cannot be read is as nothing, and what can beside it counts
+    for (const [kept, scheme, wanted] of [
+      [{ settings: "{not json" }, "light", light], [{ settings: "[", themes: "{" }, "dark", dark], [{ settings: '{"theme":"light","lightTheme":"nope"}' }, "dark", light],
+      [{ settings: "{not json", themes: '{"lightTheme":"tokyo-night"}' }, "light", "of tokyo-night"], [{ settings: '{"theme":"light","lightTheme":"tokyo-night"}', themes: "{not json" }, "dark", "of tokyo-night"],
+    ] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.evaluate((kept) => { localStorage.clear(); for (const [name, value] of Object.entries(kept)) localStorage.setItem(`ovis:${name}`, value); }, kept);
+      await page.reload();
+      equal(await colour(), wanted === "of tokyo-night" ? dark : wanted, JSON.stringify(kept));
+    }
   } },
 
   "whoever asks for more contrast writes on plain ground, not on frosted glass": { async walk({ page, open }) {
@@ -12475,6 +12518,38 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/new");
     await see(name);
     equal(await name.inputValue(), "");
+  } },
+
+  "an alert that is tapped over the settings, or over a file that a link opened, leads to its pane and stays there, and Back leads to what was before": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const at = (): string => new URL(page.url()).pathname, frames = (): Promise<unknown> => page.evaluate("new Promise((done) => { let n = 0; const next = () => { if (++n > 20) done(); else requestAnimationFrame(next); }; next(); })");
+    // as the worker tells the page that is there
+    const taps = (to: string): Promise<unknown> => page.evaluate((open) => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { open } })), to);
+    const settings = page.getByRole("dialog", { name: "Settings", exact: true }), file = page.getByRole("heading", { name: "README.md" }), told = page.getByRole("heading", { name: "내보내기" });
+    await open("/pane/count");
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    await page.evaluate("history.pushState(null, '', '/settings/appearance'); dispatchEvent(new PopStateEvent('popstate'))");
+    await see(settings);
+    await taps("/pane/export");
+    await see(told);
+    await gone(settings);
+    // the step that closes the settings may land a moment later
+    await frames();
+    equal(at(), "/pane/export");
+    equal(await settings.count(), 0);
+    const link = `/pane/pay/file/${encodeURIComponent("/home/me/shop/README.md")}`;
+    await open(link);
+    await see(file);
+    await taps("/pane/export");
+    await see(told);
+    await gone(file);
+    await page.goBack();
+    await see(file);
+    equal(at(), link);
+    await page.goForward();
+    await see(told);
+    await frames();
+    deepEqual([at(), await file.count()], ["/pane/export", 0]);
   } },
 
   "an app that was ended comes to the pane of the alert that opened it, once and only just after that": { async walk({ page, pc, open }) {
