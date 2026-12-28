@@ -67,7 +67,7 @@ export interface Layout {
 
 /** `own`: the PC the page belongs to, which keeps the pins of the tabs. */
 export function useLayout(own: PcView, pc: PcView | undefined, workspace: Workspace | undefined, shown: Pane | undefined, drafts: Drafts): Layout {
-  const [made, setMade] = useState<{ pane: string; from: string } | null>(null), [named, setNamed] = useState<{ key: string; /** In which workspace of which PC. */ in: string } | null>(null);
+  const [made, setMade] = useState<{ pane: string; from: string } | null>(null), [naming, name] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null), [asked, setAsked] = useState<{ tab: Tab; pane: string | undefined; ending: string; text: string; /** It says what an agent does there: the PC need not look once more. */ told: boolean; /** What was looked at then. */ on: string | undefined } | null>(null);
   /** What is being closed, tabs and panes, by its PC: it does not count for what is left. */
   const [going, setGoing] = useState<readonly string[]>([]), ahead = useAhead();
@@ -91,8 +91,6 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
   /** What is looked at: two PCs may count their panes alike, and one that begins anew counts them from the first again. */
   const run = pc && runOf(pc), at = shown && `${pc?.address}|${run}|${shown.id}`, now = useRef(at), stands = `${pc?.address}|${run}|${workspace?.id}`, there = useRef(stands), open = useRef(false);
   there.current = stands;
-  const naming = named?.in === stands ? named.key : null, name = (key: string | null): void => setNamed(key === null ? null : { key, in: stands });
-  useEffect(() => { setNamed((named) => named?.in === stands ? named : null); }, [stands]);
   open.current = asked !== null;
   useEffect(() => { now.current = at; setAsked((asked) => asked?.on === at ? asked : null); }, [pc?.address, run, shown?.id]);
 
