@@ -1,4 +1,4 @@
-import { quoted } from "./chat/comments.ts";
+import { quoted } from "./chat/quoted.ts";
 
 /** A thread of a review that nobody has resolved, by its first comment (packages/protocol/pull-request.ts). */
 export interface Thread { path: string; line: number | null; outdated: boolean; author: string | null; body: string; comments: number; url: string | null }
