@@ -613,7 +613,7 @@ export class TerminalConnection {
   #send(typed: Typed): void {
     typed.went = true;
     // as it is now: an agent that comes later makes no password a message
-    typed.unsafe = (this.#entered && !this.pane.hasAgent()) || this.pane.hides();
+    typed.unsafe ||= (this.#entered && !this.pane.hasAgent()) || this.pane.hides();
     if (atEnter([typed])[1].length > 0) this.#entered = true;
     if (!isMouse(typed.bytes)) this.#waitForInput();
     this.#socket?.send(typed.bytes);

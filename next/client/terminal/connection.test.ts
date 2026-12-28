@@ -484,6 +484,24 @@ it("tells of what went into a dead line of a shell that something did, and keeps
     goesOn = null;
   }
 
+  // nor where it goes out once more and an agent is there by then
+  [slow, up] = [null, true];
+  opens();
+  await there();
+  press(["claude", "\r"]);
+  await Bun.sleep(1);
+  slow = [];
+  press(["hunter2"]);
+  agent = true;
+  slow = [];
+  sockets.at(-1)!.cut();
+  await there();
+  await Bun.sleep(5);
+  expect([line.close((text) => { told.push(text); }), told]).toEqual(["", []]);
+  sockets.at(-1)!.cut();
+  expect(told.splice(0)).toEqual([null]);
+  agent = false;
+
   // an agent that comes there meanwhile makes no message of it
   [slow, up] = [null, true];
   opens();
