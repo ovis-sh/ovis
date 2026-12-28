@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Ellipsis, Eye, EyeOff, FilePlus, FileText, Folder as FolderIcon, FolderOpen, FolderPlus, House, Link, RefreshCw, Search, Undo2, X } from "lucide-react";
-import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Folder } from "../../protocol/v1.ts";
 import { copyTold } from "../copy.ts";
 import { composes } from "../keys.ts";
@@ -7,9 +7,12 @@ import { More } from "../more.tsx";
 import { Clear, SEARCH, TOOL, useNarrow } from "../parts.tsx";
 import { language, since } from "../words.ts";
 import { t } from "./words.ts";
+import { along, firstRow } from "./along.ts";
+import { oneWay } from "./first.ts";
 import { type Face, Faces, next } from "./faces.tsx";
 import { alike, editOf, folderOf, linkToFile, lostBy, lostNow, madeNow, MOST_NAMED, make, nameOf, sizeOf } from "./files.ts";
-import { type BoxProps, Frame, ROW } from "./frame.tsx";
+import { type BoxProps, Frame, OpenFiles, ROW } from "./frame.tsx";
+import { FileSign } from "./kinds.tsx";
 import { wasOpened } from "./open.ts";
 import { useChanges } from "./use-changes.ts";
 import { useNamed } from "./use-named.ts";
@@ -93,7 +96,9 @@ export function FolderBox({ pc, pane, path, ends, folder, takes, reads, again }:
       <input ref={field} type="search" value={view.words} aria-label={t.findFile} placeholder={t.findFile} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="go" className={`min-w-0 flex-1 bg-transparent text-sm text-text outline-none touch:text-field ${SEARCH}`}
         onChange={({ target }) => { entered.current = ""; setNaming(null); change({ words: target.value }); }}
         onKeyDown={(event) => {
-          if (composes(event.nativeEvent) || !(words || documents)) return;
+          if (composes(event.nativeEvent)) return;
+          if (event.key === "ArrowDown" && !(words || documents)) { event.preventDefault(); firstRow(list.current!)?.focus(); }
+          if (!(words || documents)) return;
           const known = found.current?.dataset["of"] === words, first = known ? found.current!.querySelector("a") : null;
           if (event.key === "Enter") { if (known) first?.click(); else entered.current = words; }
           if (event.key === "ArrowDown" && first) { event.preventDefault(); first.focus(); }
@@ -110,7 +115,7 @@ export function FolderBox({ pc, pane, path, ends, folder, takes, reads, again }:
       change({ open: [...now.current.open.filter((one) => !way.includes(one)), ...way] });
       again();
     }} />}
-    <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-2 py-2 pb-safe" onScroll={({ currentTarget }) => leave({ top: currentTarget.scrollTop })}><div>
+    <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-safe-2 py-2 pb-safe" onKeyDown={along} onScroll={({ currentTarget }) => leave({ top: currentTarget.scrollTop })}><div>
       {words || documents ? <Found key={`${hidden} ${documents}`} documents={documents} reads={reads} pc={pc} pane={pane} folder={folder} words={words} hidden={hidden} list={found} entered={entered} markOf={markOf} /> : <>
         <div className="flex">{above && <a data-within className={`${ROW} pl-2 text-dim`} href={linkToFile(pc, pane.id, above)}><FolderIcon size={16} className="flex-none" />{t.folderAbove}</a>}
           <a data-within className={`${TOOL} ml-auto size-7 text-dim touch:size-11`} href={linkToFile(pc, pane.id, "~")} aria-label={t.homeFolder} title={t.homeFolder}><House size={16} /></a></div>
@@ -125,7 +130,7 @@ const Line = ({ depth = 0, children }: { depth?: number; children: ReactNode }) 
 
 /** What has `words` in its name below the folder, the likeliest first; of its `documents` all that have them in their path. `entered`: the words that Enter was pressed for before this was known. */
 function Found({ pc, pane, folder, words, documents, reads, hidden, list, entered, markOf }: Pick<BoxProps, "pc" | "pane"> & { markOf: Tree["markOf"]; folder: Folder; words: string; documents: boolean; reads: number; hidden: boolean; list: RefObject<HTMLUListElement | null>; entered: RefObject<string> }) {
-  const found = useNamed(pc, pane.id, folder.path, words, !hidden, documents, folder, reads);
+  const open = useStands(), found = useNamed(pc, pane.id, folder.path, words, !hidden, documents, folder, reads);
   useEffect(() => {
     if (!words || found?.of !== words || entered.current !== words) return;
     entered.current = "";
@@ -135,7 +140,7 @@ function Found({ pc, pane, folder, words, documents, reads, hidden, list, entere
   const { of } = found, files = typeof found.files === "string" ? [] : found.files;
   return <>
     {files.length === 0 && <Line>{typeof found.files === "string" ? why(lostNow(pc, found.files)) : documents && !words ? t.noDocuments : t.noneNamed}</Line>}
-    <ul ref={list} data-of={of}>{files.map((path) => <li key={path}><a className={`${ROW} pl-2`} href={linkToFile(pc, pane.id, joined(folder.path, path))} title={path}><FileText size={16} className="flex-none text-dim" /><span className="min-w-0 truncate">{nameOf(path)}</span><small className="min-w-0 shrink-[9999] truncate text-xs text-dim">{folderOf(path)}</small>{found.changed?.has(path) && <time className="ml-auto flex-none text-xs text-dim" dateTime={new Date(found.changed.get(path)!).toISOString()} title={new Date(found.changed.get(path)!).toLocaleString(language)}>{since(found.changed.get(path)!, Date.now())}</time>}<Dot mark={markOf(joined(folder.path, path))} /></a></li>)}</ul>
+    <ul ref={list} data-of={of}>{files.map((path) => <li key={path}><a className={`${ROW} ${OPEN} pl-2`} href={linkToFile(pc, pane.id, joined(folder.path, path))} title={path} {...open(joined(folder.path, path))}><FileSign name={nameOf(path)} /><span className="min-w-0 truncate">{nameOf(path)}</span><small className="min-w-0 shrink-[9999] truncate text-xs text-dim">{folderOf(path)}</small>{found.changed?.has(path) && <time className="ml-auto flex-none text-xs text-dim" dateTime={new Date(found.changed.get(path)!).toISOString()} title={new Date(found.changed.get(path)!).toLocaleString(language)}>{since(found.changed.get(path)!, Date.now())}</time>}<Dot mark={markOf(joined(folder.path, path))} /></a></li>)}</ul>
     {found.first !== undefined && <Line>{t.firstDocuments(found.first)}</Line>}
     {!documents && files.length >= MOST_NAMED && <Line>{t.bestNamed(MOST_NAMED)}</Line>}
   </>;
@@ -174,14 +179,21 @@ function NewOne({ pc, pane, ends: { editing }, folder, what, into, onEnd }: BoxP
   </form>;
 }
 
+/** A file that stands open beside is told from the others, and the one in sight from those. */
+const OPEN = "data-open:text-strong aria-[current]:bg-row aria-[current]:font-medium";
+function useStands(): (path: string) => { "data-open"?: ""; "aria-current"?: true } {
+  const all = useContext(OpenFiles);
+  return (path) => { const inSight = all.size > 0 ? all.get(oneWay(path)) : undefined; return inSight === undefined ? {} : { "data-open": "", ...inSight && { "aria-current": true } }; };
+}
+
 type Tree = Pick<BoxProps, "pc" | "pane"> & { open: readonly string[]; hidden: boolean; reads: number; turn: (path: string) => void; depth: number; markOf: ReturnType<typeof useMarks>; tell: () => void };
 
 function Entries({ folder: { path, entries, cut }, ...tree }: Tree & { folder: Folder }) {
-  const { pc, pane, hidden, depth, markOf } = tree, shown = hidden ? entries : entries.filter(({ name }) => !name.startsWith("."));
+  const { pc, pane, hidden, depth, markOf } = tree, stands = useStands(), shown = hidden ? entries : entries.filter(({ name }) => !name.startsWith("."));
   if (shown.length === 0 && !cut) return <Line depth={depth}>{entries.length > 0 ? t.onlyHidden : t.emptyFolder}</Line>;
   return <ul>{shown.map(({ name, folder, size }) => {
     const whole = joined(path, name);
-    return <li key={name}>{folder ? <Branch {...tree} path={whole} /> : <a className={ROW} style={{ paddingLeft: `${.5 + depth}rem` }} href={linkToFile(pc, pane.id, whole)}><i className="w-3.5 flex-none" /><FileText size={16} className="flex-none text-dim" /><span className="truncate">{name}</span><small className="ml-auto flex-none text-xs text-dim wide:hidden">{sizeOf(size)}</small><Dot mark={markOf(whole)} /></a>}</li>;
+    return <li key={name}>{folder ? <Branch {...tree} path={whole} /> : <a className={`${ROW} ${OPEN}`} style={{ paddingLeft: `${.5 + depth}rem` }} href={linkToFile(pc, pane.id, whole)} {...stands(whole)}><i className="w-3.5 flex-none" /><FileSign name={name} /><span className="truncate">{name}</span><small className="ml-auto flex-none text-xs text-dim wide:hidden">{sizeOf(size)}</small><Dot mark={markOf(whole)} /></a>}</li>;
   })}{cut && <li><Line depth={depth}>{t.andMore}</Line></li>}</ul>;
 }
 
