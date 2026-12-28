@@ -13610,6 +13610,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/pane/pay/changes");
     await page.getByRole("button", { name: "src/routes/payments.ts", exact: true }).click();
     await see(page.getByText("Pick a line to add a note."));
+    // the words stand there before the lines do
+    await see(lines.locator("[data-n]"));
     const texts = await lines.locator("[data-n]").allTextContents();
     await lines.focus();
     await until(() => lines.evaluate((lines) => lines === document.activeElement));
