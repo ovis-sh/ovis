@@ -17,7 +17,7 @@ export const words = {
   },
   chat: {
     defaultView: "Panes open in", auto: "Auto", chat: "Chat", terminal: "Terminal", thinking: "Show thinking", hidden: "Hidden", folded: "Folded", expanded: "Expanded",
-    width: "Chat width", narrow: "Narrow", wide: "Wide", full: "Full", keepScreenOn: "Keep screen on", enterSends: "Enter sends", returnNewLine: "Return inserts a new line",
+    width: "Chat width", handed: "Show delegated tasks", narrow: "Narrow", wide: "Wide", full: "Full", keepScreenOn: "Keep screen on", enterSends: "Enter sends", returnNewLine: "Return inserts a new line",
     composerButtons: "Composer buttons", artifacts: "Artifacts (Claude Code)", suggestion: "Suggestion", longPaste: "Attach long pastes", showReplies: "Show above the message box",
     addReply: "Add reply", restoreReplies: "Restore defaults", reply: (n: number) => `Quick reply ${n}`, removeReply: (n: number) => `Remove quick reply ${n}`, wrapCode: "Wrap long lines",
   },
@@ -31,7 +31,7 @@ export const words = {
   },
   alerts: {
     device: "Alerts on this device", turnOn: "Turn on alerts", turnOff: "Turn off", httpsOnly: "Push alerts need HTTPS or localhost, and on iPhone the home-screen app.",
-    denied: "Allow notifications in your browser settings, then try again.", deniedPhone: "Allow notifications for Ovis in the phone's Settings, then try again.", when: "Alert me when", question: "Needs input", permission: "Needs permission",
+    denied: "Allow notifications in your browser settings, then try again.", deniedPhone: "Allow notifications for Ovis in the phone's Settings, then try again.", updateApp: "Update the Ovis app to get alerts.", when: "Alert me when", question: "Needs input", permission: "Needs permission",
     longDone: "Long turn finished", anyDone: "Any turn finished", workers: "Task for another agent finished", error: "Stopped on an error", sound: "Play sounds", fromPc: (name: string) => `Alerts from ${name}`,
   },
   shortcuts: {
@@ -71,6 +71,7 @@ export const words = {
     language: "The language of the app. System follows each browser's language; a language chosen here applies on every device.",
     defaultView: "Whether a pane first shows its chat or its terminal, on this device. Auto opens an agent pane in Chat on a touch screen and in Terminal otherwise; a shell pane always opens in Terminal. A pane you switch yourself stays as you left it; changing this choice puts every pane back on it.",
     thinking: "The agent's reasoning in the chat: left out, folded to one line, or open. Hidden or shown applies on every device; folded or open is this device's own.",
+    handed: "Tasks this agent hands to agents in other panes, or gets from them, in the list at the message box.",
     chatWidth: "How wide the conversation and the message box may run on a large screen. A pane narrower than that is not affected.",
     keepScreenOn: "Keeps this device's screen from turning off while a terminal or chat pane is open and the app is in front.",
     returnNewLine: "On, Return starts a new line on this device and the Send button sends. Off, Return sends the message.",
