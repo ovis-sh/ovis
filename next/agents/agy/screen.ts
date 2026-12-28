@@ -126,19 +126,21 @@ const MODE = /^(?:Auto|Accept-edits|Plan|Best-of-N) mode: /;
 const SIGN = /^[>!](?: |$)/;
 /**
  * Where the line stands, between two rules as wide as the pane: its first row, and the one behind its last. What goes on besides,
- * as commands in the background or a swarm, stands under it in parts of indented rows, each with a rule of its own, whatever
- * they say. `away`: the pointer is at one of those, which then has the sign and the keys. Anything else down there lies over the line.
+ * as commands in the background or a swarm, stands under it in parts of indented rows (`more`), each with a rule of its own,
+ * whatever they say. `away`: the pointer is at one of those, which then has the sign and the keys. Anything else down there lies over the line.
  */
-function place(lines: readonly string[]): { from: number; end: number; away: boolean } | null {
+function place(lines: readonly string[]): { from: number; end: number; more: boolean; away: boolean } | null {
   const last = lines.findLastIndex((line) => /^─{8,}$/.test(line)), under = lines.slice(last + 1).filter(Boolean);
   if (last < 0 || under.length === 0 || under.length > 3 || areKeys(under[0]!, Bun.stringWidth(lines[last]!))) return null;
   // the rule over what somebody said is a little shorter
-  const rules = lines.flatMap((line, at) => line === lines[last] ? [at] : []), parts = rules.slice(1).map((end, at) => ({ from: rules[at]! + 1, end }));
+  const rules = lines.flatMap((line, at) => line === lines[last] ? [at] : []), parts = rules.slice(1).map((end, at) => lines.slice(rules[at]! + 1, end));
+  const isMore = (rows: readonly string[]): boolean => rows.length > 0 && rows.every((line) => /^(?: +|> )\S/.test(line));
   let away = false;
-  for (let part = parts.pop(); part; part = parts.pop()) {
-    const { from, end } = part, above = parts.at(-1), rows = lines.slice(from, end);
-    if (SIGN.test(lines[from]!) && !(above && SIGN.test(lines[above.from]!))) return { from, end, away };
-    if (rows.length === 0 || !rows.every((line) => /^(?: +|> )\S/.test(line))) return null;
+  for (let at = parts.length - 1; at >= 0; at--) {
+    const rows = parts[at]!, over = parts.slice(0, at).findLast((rows) => !isMore(rows) || SIGN.test(rows[0]!));
+    // one with the pointer at it has a line over it, and is never empty
+    if (SIGN.test(rows[0]!) && (rows[0]!.length === 1 || !SIGN.test(over?.[0] ?? ""))) return { from: rules[at]! + 1, end: rules[at + 1]!, more: at < parts.length - 1, away };
+    if (!isMore(rows)) return null;
     away ||= rows.some((line) => line.startsWith(">"));
   }
   return null;
@@ -169,4 +171,5 @@ export function written(screen: Screen): string | null {
   return isMode ? "" : words;
 }
 
-export const unsaid = (terminal: string): string | null => written(terminal) === null ? null : unsaidUnder(terminal, /^(?: *[▄▀]+)* *Antigravity CLI \d[\d.]*$/, /^ *(?:>(?! *\/)(?: |$)|[✦●■] )/);
+/** Where something goes on under the line, somebody has asked for that. */
+export const unsaid = (terminal: string): string | null => written(terminal) === null || place(linesOf(terminal))!.more ? null : unsaidUnder(terminal, /^(?: *[▄▀]+)* *Antigravity CLI \d[\d.]*$/, /^ *(?:>(?! *\/)(?: |$)|[✦●■] )/);
