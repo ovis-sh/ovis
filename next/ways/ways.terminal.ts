@@ -1286,6 +1286,64 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => pc.typed.length === 1);
   } },
 
+  "what is dictated while the line is lost, or as it is lost, goes in once as it was corrected last, and into no terminal that somebody goes to meanwhile": { on: "webkit", size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const mine = pc.terminal("log"), theirs = pc.terminal("count"), heard = ["thi", "this", "this is", "this is a test", "This is a test."];
+    mine.print("$ mine");
+    theirs.print("$ theirs");
+    /** As Safari gives what it hears: each time in the place of what it gave before, with no word of a composition. */
+    const hears = (words: readonly string[], withKey: boolean, had = 0): Promise<number> => page.evaluate(async ({ words, withKey, had }) => {
+      const field = document.activeElement as HTMLTextAreaElement, from = field.value.length - had;
+      for (const data of words) {
+        field.setSelectionRange(from, field.value.length);
+        field.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, composed: true, cancelable: true, inputType: "insertReplacementText", data }));
+        field.setRangeText(data, from, field.value.length, "end");
+        field.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertReplacementText", data }));
+        if (withKey) for (const name of ["keydown", "keyup"]) field.dispatchEvent(new KeyboardEvent(name, { bubbles: true, cancelable: true, key: "Unidentified", keyCode: 229 }));
+        await new Promise((done) => { requestAnimationFrame(done); });
+      }
+      return field.value.length - from;
+    }, { words, withKey, had });
+    const ready = async (words: string): Promise<void> => { await shows(page, words); await canvas(page).click(); await until(() => typing(page)); }, whole = heard.at(-1)!;
+    await open("/pane/log/terminal");
+    // it may be corrected until another key comes, so it waits for that where it is seen, also over a line that is lost and back
+    for (const [withKey, during, before, key] of [[false, false, "", "a"], [true, false, "ab", "Enter"], [false, true, "", "Enter"], [true, true, "", "a"]] as const) {
+      const order = `${withKey} ${during} ${before} ${key}`;
+      await ready("mine");
+      mine.typed = "";
+      const { opened } = mine, had = during ? await hears(heard.slice(0, 2), withKey) : 0;
+      pc.off = true;
+      pc.cut();
+      await Bun.sleep(300);
+      if (before) await page.keyboard.type(before);
+      await hears(during ? heard.slice(2) : heard, withKey, had);
+      await see(page.getByText(whole).first());
+      equal(`${order} ${mine.typed}`, `${order} `);
+      pc.off = false;
+      await until(() => mine.opened > opened, 20_000);
+      await until(() => mine.typed === before);
+      await Bun.sleep(700);
+      equal(`${order} ${mine.typed}`, `${order} ${before}`);
+      await see(page.getByText(whole).first());
+      await page.keyboard.press(key);
+      const all = `${before}${whole}${key === "Enter" ? "\r" : key}`;
+      await until(() => mine.typed.length >= all.length);
+      await Bun.sleep(700);
+      deepEqual([order, mine.typed], [order, all]);
+      equal(await page.getByRole("button", { name: "Type it now" }).count(), 0);
+    }
+    // somebody goes on in the middle of a sentence: what was heard so far stays with the terminal it was said to
+    await ready("mine");
+    mine.typed = "";
+    await hears(heard.slice(0, 3), false);
+    await page.evaluate(() => { history.pushState(null, "", "/pane/count/terminal"); dispatchEvent(new PopStateEvent("popstate")); });
+    await ready("theirs");
+    await page.keyboard.press("x");
+    await until(() => theirs.typed.length > 0);
+    await Bun.sleep(700);
+    deepEqual([mine.typed, theirs.typed], [heard[2], "x"]);
+  } },
+
   "a terminal whose engine breaks down is drawn anew, or says that it cannot be": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), breaks = (restarting: boolean): Promise<void> => page.locator(".pane-terminal").evaluate((host, restarting) => {
       const event = new Event("ovis-terminal-failed");
