@@ -302,8 +302,8 @@ const endsIn = (lines: readonly Line[], tell: (line: Json) => Told[]): boolean =
 interface Earlier { told: readonly Told[]; whole: boolean }
 const NOTHING: Earlier = { told: [], whole: true };
 
-/** Each kind of word on what an agent runs. */
-const KINDS: { readonly [Kind in keyof Required<Runs>]: true } = { model: true, effort: true, context: true, plans: true, over: true };
+/** Each kind of word on what an agent runs that a record has: a `recap` in it is an entry, and else only the screen has one. */
+const KINDS: { readonly [Kind in Exclude<keyof Runs, "recap">]-?: true } = { model: true, effort: true, context: true, plans: true, over: true };
 /**
  * What lines of a record say that its newest page tells too, or that it is known by: the latest word of each kind on what the agent
  * runs, the last of their lines that a screen shows, each with where its line stands, and when a person wrote last, undefined
