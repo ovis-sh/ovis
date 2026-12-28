@@ -87,7 +87,8 @@ export async function matching(pattern: string): Promise<string[]> {
   const parts = pattern.split(/[\\/]/), first = parts.findIndex((part) => /[*?[{]/.test(part)), glob = new Bun.Glob(pattern.replaceAll("\\", "/")), found: string[] = [], seen = new Set<string>(), room = { left: NAMES };
   // one that goes any way down is followed until the names are used up
   const deep = pattern.includes("**") ? Infinity : parts.length - first;
-  let at = [parts.slice(0, first).join("/") || "/"];
+  // a drive of Windows by its letter alone is the folder one is in there, and not its top
+  let at = [`${parts.slice(0, first).join("/")}${first === 1 ? "/" : ""}`];
   for (let depth = 0; depth < deep && at.length > 0 && room.left > 0; depth++) {
     const next: string[] = [];
     for (const folder of at) {
