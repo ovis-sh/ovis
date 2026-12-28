@@ -19,8 +19,8 @@ const theme = (text: string, name?: string): CustomTheme => {
 const both = theme(EXAMPLE);
 
 test("settings keep the list, and a record without one has none", () => {
-  const custom = withTheme(NO_CUSTOM_THEMES, both, "dark")!;
-  for (const list of [custom, withTheme(NO_CUSTOM_THEMES, both, "light")!, withoutTheme(custom, both.id), NO_CUSTOM_THEMES]) expect(JSON.stringify(sanitizeSettings({ customThemes: list }).customThemes)).toBe(JSON.stringify(list));
+  const custom = withTheme(NO_CUSTOM_THEMES, both, "dark")!, other = theme(JSON.stringify({ name: "Other", base00: "#ffffff", base05: "#202020" }));
+  for (const list of [custom, { themes: [both, other], dark: both.id, light: other.id }, withTheme(NO_CUSTOM_THEMES, both, "light")!, withoutTheme(custom, both.id), NO_CUSTOM_THEMES]) expect(JSON.stringify(sanitizeSettings({ customThemes: list }).customThemes)).toBe(JSON.stringify(list));
   expect(sanitizeSettings({ ...DEFAULT_SETTINGS, customThemes: custom }).customThemes).toEqual(custom);
   expect(sanitizeSettings({}).customThemes).toBe(NO_CUSTOM_THEMES);
   expect(DEFAULT_SETTINGS.customThemes).toBe(NO_CUSTOM_THEMES);
