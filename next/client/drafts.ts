@@ -103,7 +103,8 @@ export class Drafts {
     this.#own = own;
     this.#gone = recall(GONE) ?? "";
     onKept((key) => {
-      if (!key.startsWith("draft:")) return;
+      // while the store is waited for all that is heard is read at the end of that (`open`): what is here by then would be taken for written here
+      if (!key.startsWith("draft:") || this.#early) return;
       void this.#fetch(key.slice("draft:".length));
     });
     // the words, and those that the old client has under way, from another tab of either client, or since this page was put aside
