@@ -2682,6 +2682,25 @@ export const MENU_WAYS: Ways = {
     deepEqual({ head_oid, base_ref, method, number, repo }, { head_oid: "b".repeat(40), base_ref: "main", method: "squash", number: 482, repo: "me/shop" });
   } },
 
+  "a pull request of a PC behind this one is merged by that one, and where not all threads could be read nobody is told that none is open": { ...PC, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const mini = pcs.get("mini")!, url = "https://github.com/me/tools/pull/9";
+    mini.put({ ...mini.entities.get("workspace:cli") as Workspace, pulls: [{ number: 9, url, title: "Retry", state: "open" }] });
+    mini.pulls.set("pr 9", { number: 9, title: "Retry", author: null, url, state: "open", draft: false, head_ref: "retry", base_ref: "main", head_oid: "c".repeat(40), merge_state: "clean", merge_queue: false, mergeable: true, merge_method: "merge", threads: [], threads_truncated: true, checks: [] });
+    await open("/pane/pay/chat");
+    await come(page);
+    await row(page, "workspace", "/pc/mini|cli").locator("small").click();
+    const one = page.getByRole("dialog", { name: "Pull request #9" }), sure = page.getByRole("alertdialog"), unread = "Not all review threads could be read; some may be open.";
+    await see(one.getByText(unread));
+    equal(await one.getByText("No open review threads.").count(), 0);
+    await one.getByRole("button", { name: "Merge pull request" }).click();
+    await see(sure.getByRole("alert").getByText(unread));
+    await page.waitForTimeout(400);
+    await sure.getByRole("button", { name: "Merge pull request" }).click();
+    await see(one.getByText("Merged.", { exact: true }));
+    deepEqual([mini.merged.length, pc.merged.length], [1, 0]);
+  } },
+
   "the question whether to merge is of what the window shows, though that is read again before it comes or behind it": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const view = { number: 482, title: "Refund button for paid orders", author: "mina", url: "https://github.com/me/shop/pull/482", state: "open", draft: false, head_ref: "refund-page", base_ref: "main", head_oid: "a".repeat(40), merge_state: "clean", merge_queue: false, mergeable: true, merge_method: "squash", threads: [], threads_truncated: false, checks: [] };

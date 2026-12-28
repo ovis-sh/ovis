@@ -23,7 +23,7 @@ const isSame = (one: Stands, other: Stands): boolean => one.head_oid === other.h
 /** What of it is not in order by then, which GitHub lets pass: whoever is asked is told. */
 function amiss({ checks = [], threads = [], threads_truncated: more }: Stands): string[] {
   const many = (state: string): number => checks.filter((check) => check.state === state).length, failing = many("fail"), running = many("pending");
-  return [...failing > 0 ? [pw.failing(failing)] : [], ...running > 0 ? [pw.running(running)] : [], ...threads.length > 0 ? [pw.open(`${threads.length}${more ? "+" : ""}`)] : []];
+  return [...failing > 0 ? [pw.failing(failing)] : [], ...running > 0 ? [pw.running(running)] : [], ...threads.length > 0 ? [pw.open(`${threads.length}${more ? "+" : ""}`)] : more ? [pw.unread] : []];
 }
 
 /**
@@ -60,7 +60,7 @@ export function Merge({ pc, number, repo, asks, view, anew, look }: { pc: PcView
     setSaid(null);
     let failed: string | null = null;
     try {
-      const answer = await fetch(at, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...from, number, repo, head_oid, base_ref, method }), signal: within(90_000) });
+      const answer = await fetch(at, { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ ...from, number, repo, head_oid, base_ref, method }), signal: within(90_000) });
       if (!answer.ok) { const { code, message } = await readError(answer, pw.refused); failed = code === "pull_request_changed" ? pw.changed : code === "merge_queue" ? pw.not.queue : message; }
     } catch { failed = t.maybeDone; }
     going.current = false;

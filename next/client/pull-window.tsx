@@ -191,8 +191,8 @@ function Detail({ pc, one, asks, to, times, again, onState }: { pc: PcView; one:
       <Heading count={read.checks.length > 0 && w.counts(many("fail"), many("pending"), many("pass"))}>{w.checks}</Heading>
       {read.checks.length === 0 ? <p className="px-2 py-2 text-sm text-dim">{w.noChecks}</p> : <ul className={LIST}>{read.checks.map((check, i) => <CheckRow key={`${check.workflow}/${check.name} ${check.job_id ?? i}`} pc={pc} check={check} number={one.number} to={read.threads ? to : null} times={times} first={i === 0} log={(job) => `workspace/pr/log?${query({ job_id: job, host })}`} />)}</ul>}
       {read.threads && <><Heading count={read.threads.length > 0 && read.threads.length}>{pw.threads}</Heading>
-        {read.threads.length === 0 ? <p className="px-2 py-2 text-sm text-dim">{pw.noThreads}</p> : <ul className={LIST}>{read.threads.map((thread, i) => <ThreadRow key={thread.url ?? i} {...{ thread, to }} number={one.number} />)}</ul>}
-        {read.threads_truncated && <p className="px-2 py-2 text-xs text-dim">{pw.first(read.threads.length)}</p>}</>}
+        {read.threads.length === 0 ? <p className="px-2 py-2 text-sm text-dim">{read.threads_truncated ? pw.unread : pw.noThreads}</p> : <ul className={LIST}>{read.threads.map((thread, i) => <ThreadRow key={thread.url ?? i} {...{ thread, to }} number={one.number} />)}</ul>}
+        {read.threads_truncated && read.threads.length > 0 && <p className="px-2 py-2 text-xs text-dim">{pw.first(read.threads.length)}</p>}</>}
       {read.head_oid !== undefined && !pc.watch && <Merge {...{ pc, repo, asks }} number={one.number} view={read} look={again} anew={async () => {
         const answer = await fetch(pcApi(pc, `workspace/pr?${query({ pr_number: String(one.number), refresh: "1" })}`), { cache: "no-store", signal: within(PATIENCE_MS) });
         return answer.ok ? await answer.json() as Stands : null;

@@ -685,6 +685,8 @@ export class ScriptedPc {
     if (ofPulls) {
       ofPulls.pullsAsked.push(pullSub + search);
       if (pullSub === "pr/merge") {
+        // as a PC does with what is asked of one behind it (apps/host/routes/machine-api.ts)
+        if (pullPc !== "local" && request.headers.get("x-herdr-machine") !== "1") return Response.json({ error: { code: "invalid_machine_request", message: "Use PC controls from this app" } }, { status: 403 });
         ofPulls.merged.push(await request.json());
         await ofPulls.merging;
         return ofPulls.noMerge ? Response.json({ error: ofPulls.noMerge }, { status: 409 }) : Response.json({ ok: true });
