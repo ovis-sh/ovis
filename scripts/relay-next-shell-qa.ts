@@ -116,10 +116,12 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
         else if (handed) assert.ok(await handed, `${name} was shown, and not handed over as a file`);
         else {
           const frame = (): ReturnType<Page["frames"]>[number] | undefined => page.frames().find((one) => one.url().includes(encodeURIComponent(name)));
-          await until(`${name} never came`, async () => { stays(); return await frame()?.evaluate(() => document.readyState === "complete").catch(() => false) ?? false; });
-          // said by the frame itself: whatever began in it before is heard before this
-          await frame()!.evaluate(() => { top!.postMessage({ harm: "last" }, "*"); });
-          await until(`${name} is not heard at all`, async () => (await heard()).includes("last"));
+          // said by the frame itself once it is there: whatever began in it before is heard before this. The page may draw its frame anew meanwhile
+          await until(`${name} never came`, async () => {
+            stays();
+            await frame()?.evaluate(() => { if (document.readyState === "complete") top!.postMessage({ harm: "last" }, "*"); }).catch(() => {});
+            return (await heard()).includes("last");
+          });
         }
         assert.deepEqual((await heard()).filter((one) => one !== "last"), [], `${name} ran its scripts`);
         stays();
