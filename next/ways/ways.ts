@@ -13633,6 +13633,41 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     runs("third");
     await open("/pane/pay");
     await isLeft("for the second one");
+    // two tabs write for two runs: neither takes the place of the other
+    await begins("for the third run, long");
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await until(async () => await other.getByRole("textbox", { name: "Note" }).inputValue().catch(() => "") === "for the third run, long");
+    runs("fourth");
+    await until(async () => await note.count() === 0 && await other.getByRole("textbox", { name: "Note" }).count() === 0);
+    await begins("for the fourth one");
+    const left = (): Promise<string[]> => page.evaluate(() => Object.entries(localStorage).flatMap(([key, kept]) => key.startsWith("ovis:unsent:") ? [(JSON.parse(kept as string) as { text: string }).text.split("\n").at(-1)!] : []).sort());
+    await until(async () => (await left()).length === 3);
+    await Bun.sleep(500);
+    deepEqual(await left(), ["for the agent of before", "for the second one", "for the third run, long"]);
+    await other.close();
+    // one that an Ovis of before had kept, which says no run, is still there after the update
+    await page.evaluate(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const all = target.result.transaction("kept", "readwrite"), kept = all.objectStore("kept");
+      const asked = kept.get("note:|pay|run fourth");
+      asked.onsuccess = () => { kept.put({ ...asked.result, text: "from the Ovis of before" }, "note:|pay"); kept.delete("note:|pay|run fourth"); };
+      all.oncomplete = () => { target.result.close(); done(); };
+    }; })`);
+    await page.reload();
+    await file.tap();
+    await until(async () => await note.inputValue().catch(() => "") === "from the Ovis of before");
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await gone(note);
+    // it is gone for good, and what had been kept of it before does not bring it back
+    const notes = (): Promise<number> => page.evaluate<number>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const asked = target.result.transaction("kept").objectStore("kept").count(IDBKeyRange.bound("note:", "note:~")); asked.onsuccess = () => { target.result.close(); done(asked.result); }; }; })`);
+    await until(async () => await notes() === 0);
+    await Bun.sleep(500);
+    equal(await notes(), 0);
+    await page.reload();
+    await file.tap();
+    await see(line);
+    await Bun.sleep(500);
+    equal(await note.count(), 0);
     // one of now stays as it is
     await begins("for the third one");
     await page.reload();

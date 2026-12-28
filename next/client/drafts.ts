@@ -186,18 +186,17 @@ export class Drafts {
         }
       }
       this.#again();
-      if (sure && (old.size > 0 || !fits(address, run) || !keptRun(address, RUNTIME))) this.#settle(address, old, (pane) => was && paneOf(was.pc, pane)?.title);
+      if (sure && (old.size > 0 || (was && was.run !== run) || !fits(address, run) || !keptRun(address, RUNTIME))) this.#settle(address, old, (pane) => was && paneOf(was.pc, pane)?.title);
     }
   }
   /** What was written in an earlier run leaves the panes at `address`: `old`, by `idOf`. What nothing can take stays on this device's disk, and is tried `again`. */
   #settle(address: string, old: Map<string, Own>, title: (pane: string) => string | undefined, again = false): void {
-    import("./earlier.ts").then(async ({ inWords, notesBefore, settle }) => {
+    import("./earlier.ts").then(async ({ inWords, settle }) => {
       const texts = await Promise.all([...old].map(async ([id, own]) => {
         const [pane = "", ran] = id.split(RAN), line = pane.endsWith(LINE);
         return { pane: pane.slice(address.length + 1).replace(/\|(?:line|card)$/, ""), text: { kind: line ? "line" as const : "message" as const, text: await inWords(own) }, ran, left: () => { old.delete(id); this.#save(id); } };
       }));
-      const notes = await notesBefore(address, this.#runs.get(address)!.run);
-      const { left, were, all } = await settle(address, () => this.#runs.get(address)!, [...texts, ...notes], title);
+      const { left, were, all } = await settle(address, () => this.#runs.get(address)!, texts, title);
       // of those that were there before, this page has said so by the second time
       if (left > 0 || (were > 0 && !again)) this.#left.add(address);
       this.#tell();

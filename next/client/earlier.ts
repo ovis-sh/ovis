@@ -1,12 +1,13 @@
 import { looksLikeKey } from "../../packages/terminal/index.ts";
 import type { Pc } from "../protocol/v1.ts";
 import { commentsIn, withComments } from "./chat/comments.ts";
-import { keptUnder, write } from "./kept.ts";
+import { keptUnder, STORE_MS, write } from "./kept.ts";
 import { asDraft, type Pictures, withNames } from "./labels.ts";
 import { PASTED, type Sent, uuid } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { oldName, recall, remember, unsentIn } from "./remember.ts";
-import { keptRun, RUN, RUNTIME } from "./run.ts";
+import { keptRun, noteOf, RUN, RUNTIME } from "./run.ts";
+import { soon } from "./soon.ts";
 import { known, written } from "./whose.ts";
 
 /** Texts leave their panes for the old client's "Recover unsent text", in its words. */
@@ -34,13 +35,17 @@ const MARKS = [...["sending", "command", "thread"].map((mark) => `ovis:composer-
 export const inWords = async ({ text = "", files, pictures }: { text?: string; files: readonly File[]; pictures?: Pictures | undefined }): Promise<string> =>
   [text ? withNames(text, pictures) : Array.from(pictures?.values() ?? [], ({ name }) => `[${name}]`).join(" "), ...await Promise.all(files.map(async (file) => PASTED.test(file.name) ? await file.text().catch(() => `[${file.name}]`) : `[${file.name}]`))].filter(Boolean).join("\n\n");
 
-/** The notes on changed lines that were begun for panes at `address` in another run than `run` (box/line-notes.tsx): each with the line it is about, and for an agent alone. */
-export async function notesBefore(address: string, run: string): Promise<{ pane: string; text: Text; ran: string; left: () => void }[]> {
-  const prefix = `note:${address}|`, all = await keptUnder<{ quote: string; text: string; run?: string }>(prefix);
-  return [...all].flatMap(([pane, { quote, text, run: ran }]) => ran === undefined || ran === run ? [] : [{
-    pane, ran, text: { kind: "message" as const, text: text.trim() ? withComments([{ id: "", quote, comment: text }], "") : "", agent_only: true as const },
-    left: () => { void write(prefix + pane, undefined, (now) => (now as { run?: string } | undefined)?.run === ran); },
-  }]);
+/** The notes on changed lines (box/line-notes.tsx) that were begun for panes at `address` in another run than `run`: each with the line it is about, for an agent alone. undefined where the store does not say so in time. */
+async function notesBefore(address: string, run: string): Promise<{ pane: string; text: Text; ran: string; left: () => void }[] | undefined> {
+  const prefix = noteOf(address, ""), all = await soon(keptUnder<{ quote: string; text: string }>(prefix), STORE_MS, "store");
+  return all && [...all].flatMap(([key, { quote, text }]) => {
+    const [pane = "", ran] = key.split("|run ");
+    return ran === undefined || ran === run ? [] : [{
+      pane, ran, text: { kind: "message" as const, text: text.trim() ? withComments([{ id: "", quote, comment: text }], "") : "", agent_only: true as const },
+      // a tab that has not heard of the new run yet may have written on
+      left: () => { void write(prefix + key, undefined, (now) => (now as { text: string } | undefined)?.text === text); },
+    }];
+  });
 }
 
 /**
@@ -56,9 +61,10 @@ export const settle = async (
   title: (pane: string) => string | undefined,
   runtime?: string,
 ): Promise<ReturnType<typeof leavePanes>> => {
-  const act = (): ReturnType<typeof leavePanes> => {
-    const now = typeof run === "function" ? run() : { run, runtime };
-    return leavePanes(address, now.run, own, title, now.runtime ?? (now.pc?.entities.get("pc") as Pc | undefined)?.runtime);
+  const act = async (): Promise<ReturnType<typeof leavePanes>> => {
+    const now = typeof run === "function" ? run() : { run, runtime }, notes = await notesBefore(address, now.run);
+    const done = leavePanes(address, now.run, [...own, ...notes ?? []], title, now.runtime ?? (now.pc?.entities.get("pc") as Pc | undefined)?.runtime);
+    return { ...done, all: done.all && notes !== undefined };
   };
   await known();
   // the tabs of this client hear of it at once, and what one has written another is to see
