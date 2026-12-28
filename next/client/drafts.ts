@@ -96,6 +96,11 @@ export class Drafts {
   #saved: Promise<boolean> = Promise.resolve(true);
   /** While the store has not said yet what it has: what was noted, as it is shown until then, by `idOf`. */
   #early: Map<string, { own: Own | undefined; note: Note }> | null = null;
+  /** What others have kept since then, by `idOf`. Its files are put together with what is written here once the store has answered, and are not shown before: they would be taken for chosen here. */
+  #since = new Map<string, Own>();
+  #aside: Promise<void>[] = [];
+  /** The counts of what this window has kept since then: that is no news to it. */
+  #mine = new Set<number>();
   /** What this window noted last of each, by `idOf`, until the store has that. */
   #noted = new Map<string, string>();
 
@@ -103,9 +108,9 @@ export class Drafts {
     this.#own = own;
     this.#gone = recall(GONE) ?? "";
     onKept((key) => {
-      // while the store is waited for all that is heard is read at the end of that (`open`): what is here by then would be taken for written here
-      if (!key.startsWith("draft:") || this.#early) return;
-      void this.#fetch(key.slice("draft:".length));
+      if (!key.startsWith("draft:")) return;
+      const id = key.slice("draft:".length);
+      if (this.#early) this.#aside.push(this.#lookAside(id)); else void this.#fetch(id);
     });
     // the words, and those that the old client has under way, from another tab of either client, or since this page was put aside
     window.addEventListener("storage", ({ key, newValue }) => {
@@ -127,6 +132,7 @@ export class Drafts {
     const heard = new Set<string>(), quiet = onKept((key) => { if (key.startsWith("draft:")) heard.add(key.slice("draft:".length)); });
     // read before this page notes any of its own
     const notes = noted(), all = keptUnder<Own>("draft:").then((all) => { lay(all, notes); return all; }), clean = forgetOld(), here = await soon(all, STORE_MS, "store"), drafts = new Drafts(here ?? new Map());
+    if (!here) drafts.#early = new Map();
     // nobody has the drafts before
     await clean;
     // what another window wrote meanwhile. The rest stay noted until somebody writes there: that window may be about to keep a file with them
@@ -144,9 +150,12 @@ export class Drafts {
       return reads;
     };
     // as they stand by now: nobody told this page of what another window noted while it waited for the store
-    if (!here) { drafts.#early = new Map(); for (const { id } of noted()) void drafts.#hear(id); }
+    if (!here) for (const { id } of noted()) void drafts.#hear(id);
     // nobody is to write on in what is no longer so
-    if (here) await soon(Promise.all(settle()), STORE_MS, "store"); else void all.then((all) => {
+    if (here) await soon(Promise.all(settle()), STORE_MS, "store"); else void all.then(async (read) => {
+      // more may be told of while that is waited for
+      for (let i = 0; i < drafts.#aside.length; i += 1) await drafts.#aside[i];
+      const all = new Map([...read, ...drafts.#since]);
       for (const [id, was] of all) {
         // it is shown already, and what was written since goes on from there: the store adds the files alone
         const early = drafts.#early?.get(id);
@@ -345,6 +354,7 @@ export class Drafts {
     const own = this.#own.get(id), n = Math.max(Date.now(), (own?.n ?? 0) + 1, (noted(id)[0]?.n ?? 0) + 1);
     const kept: Own | undefined = !own ? undefined : !own.secret ? { ...own, n } : own.files.length > 0 || own.pictures?.size ? { files: own.files, pictures: own.pictures, set: own.set, to: own.to, n } : undefined;
     if (own) this.#own.set(id, { ...own, n });
+    if (this.#early) this.#mine.add(n);
     const { raw, done } = note(id, n, kept && { text: kept.text, to: kept.to, ...kept.set !== undefined && { set: kept.set, named: kept.text && withNames(kept.text, kept.pictures) } }), saving = write(`draft:${id}`, kept);
     this.#noted.set(id, raw);
     this.#saved = saving;
@@ -355,6 +365,18 @@ export class Drafts {
     });
     // nobody waits for others while this one is late
     void inTime(saving);
+  }
+  async #lookAside(id: string): Promise<void> {
+    const now = await kept<Own>(`draft:${id}`);
+    if (!now || this.#mine.has(now.n ?? 0)) return;
+    this.#since.set(id, now);
+    // its words are shown at once, as from a note, which may have gone before this window saw it
+    const own = this.#own.get(id), { n = 0, text, to, set, pictures } = now;
+    if (!this.#early || own !== this.#early.get(id)?.own || n <= (own?.n ?? 0)) return;
+    const note: Note = { raw: "", id, n, is: { text, to, ...set !== undefined && { set, named: text && withNames(text, pictures) } } };
+    lay(this.#own, [note]);
+    this.#early.set(id, { own: this.#own.get(id), note });
+    this.#again();
   }
   /** Another window has kept something of it. */
   #fetch(id: string): Promise<void> {

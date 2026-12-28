@@ -3127,6 +3127,40 @@ export const WAYS: Ways = {
     ok((await box(opens).inputValue()).endsWith("like this!"));
   } },
 
+  "a file that another window chooses while one waits for the store is not lost where somebody writes on in that one": { on: "chromium", async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await unknownRun(page);
+    await open("/pane/pay");
+    await see(box(page));
+    const pick = (name: string): Promise<void> => page.locator("input[type=file]").setInputFiles({ name, mimeType: "application/pdf", buffer: Buffer.from("12345") });
+    const kept = (): Promise<void> => until(async () => !await page.evaluate<boolean>("Object.keys(localStorage).some((key) => key.startsWith('ovis:next-draft-words:'))"));
+    await box(page).fill("Both of them");
+    await pick("first.pdf");
+    await see(page.locator(".composer").getByText("first.pdf"));
+    await kept();
+    const opens = await page.context().newPage(), holdsUp = await page.context().newPage(), names = async (): Promise<string[]> => ((await opens.locator("form li").allTextContents()).join().match(/\w+\.pdf/g) ?? []).sort();
+    await opens.addInitScript(COMES_LATER);
+    await opens.goto(page.url(), { waitUntil: "commit" });
+    await until(() => opens.evaluate<boolean>("globalThis.hasRead === true"));
+    await see(box(opens));
+    // the words come with the note, and the store has the file a moment later
+    await blocks(holdsUp);
+    await pick("second.pdf");
+    await see(page.locator(".composer").getByText("second.pdf"));
+    await until(async () => await box(opens).inputValue() === "Both of them");
+    await letsGo(holdsUp);
+    await kept();
+    await until(() => opens.evaluate<boolean>("globalThis.told === true"));
+    await box(opens).press("End");
+    await opens.keyboard.type("!");
+    await opens.evaluate("goesOn()");
+    await until(async () => (await names()).length >= 2);
+    await storeSaid(opens);
+    await until(() => opens.evaluate<boolean>("globalThis.reading === 0"));
+    deepEqual(await names(), ["first.pdf", "second.pdf"]);
+    equal(await box(opens).inputValue(), "Both of them!");
+  } },
+
   "a window that has shown what another one noted does not go back to the older words as the store answers late": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await unknownRun(page);
