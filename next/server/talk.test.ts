@@ -1,4 +1,4 @@
-import { expect, it, spyOn } from "bun:test";
+import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,11 +14,11 @@ import { Turns } from "./turns.ts";
 /** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
 /** No process has it: what one was given would tell where its records are. */
 const NOBODY = 2 ** 30;
-function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({}), history?: (typed: number) => string, takes: { key: number; look: number; /** A runtime that has other calls before this one. */ waits?: () => void } = { key: 0, look: 0 }) {
+function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({}), history?: (typed: number) => string, takes: { key: number; look: number; /** A runtime that has other calls before this one. */ waits?: () => void; /** The terminal in the pane at each reading, null where nobody can see it. */ term?: () => string | null } = { key: 0, look: 0 }) {
   const typed: Input[] = [], written: string[] = [];
   const none = (): never => { throw new Error("Nobody asks for this"); };
   const runtime: Runtime = {
-    kind: "herdr", read: none, history: history ? async () => history(typed.length) : none, running: history ? async () => ({ folder: "/none", processes: [{ pid: NOBODY, argv: [agent] }], session: null }) : none, open: none, change: none, watched: none, seen: none, screen: async () => { const shown = screen(typed.length); await Bun.sleep(takes.look); return shown; },
+    kind: "herdr", read: takes.term ? async () => { const term = takes.term!(); if (term === null) throw new Error("herdr is not there"); return { panes: [{ id: "p", term }] } as unknown as Awaited<ReturnType<Runtime["read"]>>; } : none, history: history ? async () => history(typed.length) : none, running: history ? async () => ({ folder: "/none", processes: [{ pid: NOBODY, argv: [agent] }], session: null }) : none, open: none, change: none, watched: none, seen: none, screen: async () => { const shown = screen(typed.length); await Bun.sleep(takes.look); return shown; },
     state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input, access) => { takes.waits?.(); await Bun.sleep(takes.key); access?.throwIfAborted(); typed.push(input); },
   };
   const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns(), (pane) => { written.push(pane); });
@@ -132,6 +132,36 @@ it("presses no key to stop an agent whose turn ends while its conversation is lo
   using _left = spyOn(Chats.prototype, "hasLeft").mockImplementation(async () => { looked = true; return false; });
   const { stop, typed, written } = pane("opencode", () => "", () => ({ status: looked ? "idle" : "working" }));
   expect([await stop(), looked, typed, written]).toEqual(["delivered", true, [], []]);
+});
+
+it("stops OpenCode also as it forgets the keys of a stop before, which would leave it with one of two", async () => {
+  // a clock of its own, which only a wait moves on
+  let now = 1_790_000_000_000;
+  using _slept = spyOn(Bun, "sleep").mockImplementation(async (ms) => { now += Number(ms); setSystemTime(now); });
+  try {
+    // the first of the two would go in just before it forgets those of the first stop, and the other one just after; also where another stop came between
+    for (const between of [[], [2_500]]) {
+      setSystemTime(now += 60_000);
+      const presses: number[] = [], start = now;
+      let turn = 0;
+      // it counts them, each sets that to none 5 s later, and the second one stops it
+      const works = (): boolean => {
+        let count = 0, since = 0;
+        for (const at of presses.slice(turn)) {
+          if (presses.some((before) => before + 5_000 > since && before + 5_000 <= at)) count = 0;
+          if (++count === 2) return false;
+          since = at;
+        }
+        return true;
+      };
+      const { stop, typed } = pane("opencode", () => "", () => ({ status: works() ? "working" : "idle" }), undefined, { key: 0, look: 0, waits: () => { presses.push(Date.now()); } });
+      for (const [nth, at] of [0, ...between, 4_970].entries()) {
+        turn = presses.length;
+        setSystemTime(now = Math.max(now, start + at));
+        expect([between, nth, await stop(), typed.length]).toEqual([between, nth, "delivered", 2 * nth + 2]);
+      }
+    }
+  } finally { setSystemTime(); }
 });
 
 it("presses no key to stop an agent whose turn is over while its command goes on", async () => {
@@ -446,6 +476,15 @@ it("gives a new agent its first message once, when its line has stood for a mome
     clock = 61_000;
     expect((await sent).result).toBe("delivered");
   } finally { time.mockRestore(); }
+}, 10_000);
+
+it("gives work that is meant for one terminal to no other one that has its pane by now, and waits where nobody can see which it is", async () => {
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), line = (words: string): string => draft.replace("leftover 글", words), terms = async (...seen: (string | null)[]) => {
+    const { talk, typed } = pane("claude", (after) => line(after === 1 ? "Go on" : ""), (after) => ({ status: after > 1 ? "working" : "idle", mark: `${after}` }), () => "", { key: 0, look: 0, term: () => seen.length > 1 ? seen.shift()! : seen[0]! });
+    const { result } = await talk.first("p", { request: crypto.randomUUID(), text: "Go on", files: [], agent: "claude", term: "one" }, new AbortController().signal);
+    return [result, typed.length];
+  };
+  expect(await Promise.all([terms("one", "one", "two"), terms("one", null, "one")])).toEqual([["refused", 0], ["delivered", 2]]);
 }, 10_000);
 
 it("takes a command to one that is to be signed in, which the runtime calls blocked before the dialog of that comes up and while it is there", async () => {
@@ -777,14 +816,16 @@ it("types nothing more once the runtime is started anew while a message goes in"
 
 it("gives the first message of a new agent to none that has its pane's id after the runtime was started anew", async () => {
   const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));
-  const walk = async (anewAt: number): Promise<[unknown, Input[]]> => {
+  const walk = async (anewAt: number, meant?: string): Promise<[unknown, Input[]]> => {
     const typed: Input[] = [];
     let looks = 0, words = "", run = "first";
     const runtime = { kind: "herdr", screen: async () => { looks += 1; if (looks === anewAt) run = "second"; return words ? draft!.replace("leftover 글", words) : idle!; }, history: async () => "", running: async () => ({ folder: "/none", processes: [{ pid: NOBODY, argv: ["codex"] }], session: null }), state: async () => ({ agent: "codex", status: typed.length > 1 ? "working" : "idle", mark: String(typed.length), since: null }), type: async (_: string, input: Input, _access: unknown, still?: () => void) => { still?.(); typed.push(input); words = "text" in input ? input.text : ""; } } as unknown as Runtime;
     const chats = new Chats(runtime), talk = new Talk(runtime, new Questions(runtime, chats), chats, new Receipts(null), new Turns(), () => {}, () => run);
-    const { result, ...more } = await talk.first("p", { request: crypto.randomUUID(), text: "Go on", files: [] }, new AbortController().signal);
+    const { result, ...more } = await talk.first("p", { request: crypto.randomUUID(), text: "Go on", files: [], run: meant }, new AbortController().signal);
     return [[result, "why" in more && more.why], typed];
   };
+  // work that waited while its agent asked something first is held to the run that it was handed on in
+  expect(await walk(Infinity, "the one before")).toEqual([["refused", "conversation"], []]);
   // at the first look for its line, and at the last one before it is typed
   for (const anewAt of [1, 5]) expect([anewAt, await walk(anewAt)]).toEqual([anewAt, [["refused", "conversation"], []]]);
   expect(await walk(Infinity)).toEqual([["delivered", false], [{ text: "Go on" }, { key: "enter" }]]);

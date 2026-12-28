@@ -160,12 +160,13 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     pc.dev.signedOut = true;
     pc.cut();
     await gone(page.locator(".pane"));
+    // the door is on its way, and held
+    await until(() => asked > 0);
     shows(pc, "123456");
     ok(await page.evaluate(() => fetch("/api/devices/pair", { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ code: "123456" }) }).then((answer) => answer.ok)));
     const enters = page.getByRole("button", { name: "Open Ovis" });
     await see(enters);
     equal(await page.locator(".pane").count(), 0);
-    ok(asked > 0, "the door has another name now, so nothing is shown");
     come();
     await enters.click();
     await see(page.locator(".pane"));
@@ -1399,5 +1400,27 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(says);
     equal(await sheet.getByRole("alert").count(), 1);
     equal(await sheet.getByRole("img").count() + await sheet.locator("output").count(), 0);
+  } },
+
+  "a name that is typed for a device is there again after an alert closed the settings": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.devices = [
+      { id: "0000000000000001", label: "Chrome (Mac)", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: true },
+      { id: "0000000000000002", label: "Ovis app (iPhone)", role: "drive", created_at: "2026-12-21T00:00:00Z", last_seen_at: new Date().toISOString(), current: false },
+    ];
+    await open("/settings/devices");
+    await page.getByRole("button", { name: "Rename Ovis app (iPhone)" }).click();
+    const field = page.getByRole("textbox", { name: "Device name" }), goes = (path: string): Promise<unknown> => page.evaluate((path) => { history.pushState(null, "", path); dispatchEvent(new PopStateEvent("popstate")); }, path);
+    await field.fill("Work iPh");
+    await goes("/pane/pay");
+    await gone(field);
+    await goes("/settings/devices");
+    await until(async () => await field.inputValue() === "Work iPh");
+    // and not once it was let go of
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await goes("/pane/pay");
+    await goes("/settings/devices");
+    await see(page.getByRole("button", { name: "Rename Ovis app (iPhone)" }));
+    equal(await field.count(), 0);
   } },
 };
