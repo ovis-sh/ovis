@@ -236,11 +236,14 @@ export const FILE_WAYS: Ways = {
     await row(10).click();
     await until(async () => await now() === "Part 10");
     // read anew with other headings, nobody is at the one of that number any more
-    pc.files.set(`${SHOP}/docs/plan.md`, `# Begun\n\n${"Words before it. ".repeat(20)}\n\n${pc.files.get(`${SHOP}/docs/plan.md`)}`);
+    pc.files.set(`${SHOP}/docs/plan.md`, `${Array.from({ length: 8 }, (_, i) => i ? `## New ${i}` : "# Begun").join("\n\n")}\n\n${pc.files.get(`${SHOP}/docs/plan.md`)}`);
     await page.getByRole("button", { name: "More" }).last().click();
     await page.getByText("Load again", { exact: true }).click();
     await see(list.getByRole("button", { name: "Begun", exact: true }));
-    await until(async () => await now() !== "Part 9");
+    // the one that somebody reads: the last that has come up to the edge
+    const read = (): Promise<string> => page.locator("article").evaluate((text) => { const { top } = text.parentElement!.getBoundingClientRect(); return [...text.querySelectorAll("[data-at]")].filter((one) => one.getBoundingClientRect().top - top <= 32).at(-1)?.textContent ?? ""; });
+    await until(async () => await now() !== "" && await now() === await read());
+    ok(await now() !== "Part 2", "that is the one of the number that was pressed");
     await page.getByRole("button", { name: "Contents", exact: true }).click();
     await gone(list);
     // in a narrow window it is the menu, as it was
