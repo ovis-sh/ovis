@@ -992,18 +992,21 @@ export const MENU_WAYS: Ways = {
     await until(async () => await strip.getByRole("button", { name: /more tabs$/ }).getAttribute("aria-haspopup") !== null && await isIn());
     // as WebKit does while what stands beside the row is made anew
     const isMoved = (): Promise<void> => strip.evaluate((strip) => new Promise((done) => {
-      const beside = strip.querySelector("[data-rest]")!;
+      const beside = strip.querySelector("[data-rest]")!, row = strip.firstElementChild!;
+      // the page hears of it first, however late that is
+      row.addEventListener("scroll", () => setTimeout(done), { once: true });
       beside.append("");
-      strip.firstElementChild!.scrollLeft -= 77;
-      setTimeout(done, 200);
+      row.scrollLeft -= 77;
     }));
+    /** What somebody did to the row is a while ago for the page too, which counts frames. */
+    const rests = (): Promise<void> => page.evaluate(() => new Promise((done) => { setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done()))), 300); }));
     await isMoved();
     ok(await isIn());
     await on.hover();
     const left = (): Promise<number> => strip.evaluate((strip) => Math.round(strip.firstElementChild!.scrollLeft)), end = await left();
     await page.mouse.wheel(0, -300);
     await until(async () => await left() === end - 300);
-    await Bun.sleep(300);
+    await rests();
     await isMoved();
     equal(await left(), end - 300);
     ok(!await isIn());
@@ -1015,7 +1018,7 @@ export const MENU_WAYS: Ways = {
     await page.mouse.down();
     await page.mouse.move(x + 20, y, { steps: 4 });
     await see(strip.locator("[data-drawn]"));
-    await Bun.sleep(300);
+    await rests();
     const from = await left();
     await isMoved();
     equal(await left(), from - 77);

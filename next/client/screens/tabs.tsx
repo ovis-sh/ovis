@@ -205,8 +205,14 @@ export function Naming({ label, name, most = 200, onName }: { label: string; nam
 /** What a tab is called, by itself after the agent in it. */
 export const nameOfTab = (pc: PcView, tab: Tab, place: number, agent = panesIn(tab.shape).map((id) => paneOf(pc, id)).find((pane) => pane?.agent)): string => tab.name ?? agent?.title ?? t.tab(place + 1);
 
-/** So long after a change beside the row a browser may tell that it moved it. */
+/** So long after a change beside the row a browser may tell that it moved it, and longer where it is busy: it tells before it draws. */
 const BESIDE_MS = 150;
+/** Whether something was a short while ago: until that time is over and two frames were drawn since. */
+function lately(): { now: () => void; is: () => boolean } {
+  let count = 0;
+  const over = (): void => { count--; };
+  return { now: () => { count++; setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(over)), BESIDE_MS); }, is: () => count > 0 };
+}
 
 const PRESSING = ["blocked", "working", "done"] as const;
 
@@ -281,13 +287,12 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
     });
     sizes.observe(on);
     // where what stands beside the row is made anew, Safari lays the row out once without it, which moves it back by as much: nobody did that
-    let made = -Infinity, moved = -Infinity;
-    const beside = new MutationObserver((changes) => { if (changes.some(({ target }) => !on.contains(target))) made = performance.now(); });
+    const made = lately(), moved = lately();
+    const beside = new MutationObserver((changes) => { if (changes.some(({ target }) => !on.contains(target))) made.now(); });
     beside.observe(on.parentElement!, { childList: true, subtree: true });
-    for (const kind of ["wheel", "touchmove", "pointerdown", "keydown"]) on.addEventListener(kind, () => { moved = performance.now(); }, { signal, passive: true });
+    for (const kind of ["wheel", "touchmove", "pointerdown", "keydown"]) on.addEventListener(kind, moved.now, { signal, passive: true });
     on.addEventListener("scroll", () => {
-      const now = performance.now();
-      if (on.scrollLeft < at.current && now - made < BESIDE_MS && now - moved > BESIDE_MS && !on.querySelector("[data-drawn]")) on.scrollLeft = at.current;
+      if (on.scrollLeft < at.current && made.is() && !moved.is() && !on.querySelector("[data-drawn]")) on.scrollLeft = at.current;
       at.current = on.scrollLeft;
       const open = on.querySelector("[data-on]")?.getBoundingClientRect(), { left, right } = on.getBoundingClientRect();
       if (open && on.clientWidth === width) looks.current = open.left < left - 2 || open.right > right + 2;

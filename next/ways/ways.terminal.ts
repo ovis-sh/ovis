@@ -324,8 +324,8 @@ export const TERMINAL_WAYS: Ways = {
     };
     const up = async (): Promise<void> => {
       if (device === "a PC") { await canvas(page).hover(); for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -100); }
-      // one who has just come back may be there before the old lines are
-      else await until(async () => { await face(page).locator(".ghostty-text").evaluate((box) => { box.scrollTop -= 40 * box.querySelector(".ghostty-row")!.getBoundingClientRect().height; }); await Bun.sleep(100); return await newest.isVisible(); });
+      // one who has just come back may be there before the old lines are, or before any row
+      else await until(async () => { await face(page).locator(".ghostty-text").evaluate((box) => { box.scrollTop -= 40 * (box.querySelector(".ghostty-row")?.getBoundingClientRect().height ?? 0); }); await Bun.sleep(100); return await newest.isVisible(); });
       await see(newest);
     };
     const away = async (meanwhile = async (): Promise<void> => {}): Promise<void> => {
