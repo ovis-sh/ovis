@@ -30,9 +30,9 @@ export async function stayRegistered(serverId: string | null, pc: Transport): Pr
   setTransport(pc);
   // an app asks its phone first whether it may
   await refreshNotificationState();
-  const on = areOn(), alerts = wishes();
-  if (serverId !== null) await registerPendingPush(serverId, indexedPendingPush, alerts, on);
-  if (on) { await ensurePushSubscription(alerts); return; }
+  if (serverId !== null) await registerPendingPush(serverId, indexedPendingPush, wishes(), areOn());
+  // read anew: somebody may have turned them on or off meanwhile, and that stands
+  if (areOn()) { await ensurePushSubscription(wishes()); return; }
   // turned off on the page of another PC, which could not tell this one
   await end();
 }
