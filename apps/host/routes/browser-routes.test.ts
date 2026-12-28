@@ -294,7 +294,7 @@ it("opens no page in the person's own Chrome for a call that was given up while 
     await asked.promise;
     gives.abort();
     yes.resolve("their Chrome");
-    expect([code(await late), opened]).toEqual(["503 browser_control_unavailable", ["Ovis's"]]);
+    expect([code(await late), opened]).toEqual(["501 browser_control_unavailable", ["Ovis's"]]);
     expect(code(await call(`${at}/act`, { action: { kind: "click", x: 1, y: 1 } }, { [KEY_HEADER]: key as string }))).toBe("200 ok");
     controls.stop();
   }));

@@ -273,7 +273,7 @@ describe("where a page may go", () => {
 
   const KEY = { key: "a", code: "KeyA", windowsVirtualKeyCode: 65 }, AT = { x: 1, y: 1 }, LEFT = { ...AT, button: "left", buttons: 1, clickCount: 1 };
   /** what is done to the page that somebody sees, and what only goes on with that */
-  const DONE = [["Input.insertText", { text: "a password" }], ["Input.imeSetComposition", { text: "a pass", selectionStart: 6, selectionEnd: 6 }], ["Input.dispatchKeyEvent", { type: "rawKeyDown", ...KEY }], ["Input.dispatchMouseEvent", { type: "mousePressed", ...LEFT }], ["Page.handleJavaScriptDialog", { accept: true }]] as const;
+  const DONE = [["Input.insertText", { text: "a password" }], ["Input.imeSetComposition", { text: "a pass", selectionStart: 6, selectionEnd: 6 }], ["Input.dispatchKeyEvent", { type: "rawKeyDown", ...KEY }], ["Input.dispatchMouseEvent", { type: "mousePressed", ...LEFT }], ["Page.handleJavaScriptDialog", { accept: true }], ["Page.reload", {}]] as const;
   const GOES_ON = [["Input.dispatchKeyEvent", { type: "keyUp", ...KEY }], ["Input.dispatchMouseEvent", { type: "mouseReleased", ...LEFT }], ["Input.dispatchMouseEvent", { type: "mouseMoved", ...AT }], ["Runtime.evaluate", { expression: whereScript }]] as const;
   /** a page whose agent has seen a site in it. `slow`: of that one it is known only once `known` is */
   const seen = async () => {
@@ -752,6 +752,15 @@ describe("the window of its pages", () => {
     expect([closed(), await made]).toEqual([["made-2", "keeper"], "it did"]);
     // and none comes after that
     await expect(stand.opens()).rejects.toThrow("its window was closed there");
+  });
+
+  test("closes with a tab in it that is not held yet, and nothing of that is left to be looked for", async () => {
+    const stand = await new Stand().begins();
+    stand.answers = ({ method }) => method === "Fetch.enable" ? undefined : { result: {} };
+    const made = stand.opens().then(() => "it did", ({ message }: Error) => message);
+    await settles();
+    await stand.gate.closes();
+    expect([await made, [...stand.standing.made.keys()], stand.kept.at(-1)]).toEqual(["Detached while handling command.", [], [undefined]]);
   });
 
   test("is there still where it could not be closed", async () => {
