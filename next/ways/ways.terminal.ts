@@ -1436,6 +1436,12 @@ export const TERMINAL_WAYS: Ways = {
     await see(own.locator("kbd", { hasText: /^ctrl\+a$/ }));
     await see(own.locator("kbd", { hasText: /^prefix\+\|$/ }));
     await see(own.locator("kbd", { hasText: /^prefix\+1\.\.9$/ }));
+    // changed there while the settings stand open: they are told as somebody comes back to the page
+    pc.herdrKeys = boundTo(["ctrl+q"], { split_vertical: ["prefix+u"] });
+    await page.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+    await see(own.locator("kbd", { hasText: /^ctrl\+q$/ }));
+    await see(own.locator("kbd", { hasText: /^prefix\+u$/ }));
+    equal(await own.locator("kbd", { hasText: /^ctrl\+a$/ }).count(), 0);
     equal(await page.evaluate(() => (JSON.parse(localStorage.getItem("ovis:settings")!) as { herdrPrefixKeys?: boolean }).herdrPrefixKeys), true);
     // an Ovis from before
     pc.herdrKeys = null;
@@ -3262,11 +3268,15 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x - 120, y, { steps: 6 });
+    // the last of the moves may not be drawn yet as the mouse has made it
+    const line = async (): Promise<number> => { const { x, width } = (await page.getByRole("separator", { name: "Resize split" }).boundingBox())!; return x + width / 2; }, isThere = async (): Promise<boolean> => Math.abs(await line() - (x - 120)) < 3;
+    await until(isThere);
     const { width } = (await left.boundingBox())!;
     await page.mouse.up();
     await until(() => pc.layouts.length > 0);
     await Bun.sleep(300);
     equal(pc.layouts.length, 1);
+    ok(await isThere());
     ok(Math.abs((await left.boundingBox())!.width - width) < 3);
     // who may only watch has nothing to press there
     pc.watch = true;
@@ -3878,6 +3888,82 @@ export const TERMINAL_WAYS: Ways = {
     written.resolve("lined");
     await until(() => page.evaluate("document.activeElement?.closest('.terminal') && document.activeElement.value === 'ls -la\\nset '"));
     equal(pc.terminal("lined").typed, "");
+  } },
+
+  "what is no keyboard is not taken for one while somebody types: two fingers that draw the page larger, its zoom, and a window that is shorter for a moment": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), isUp = (): Promise<boolean> => page.evaluate(() => document.documentElement.hasAttribute("data-keyboard"));
+    const shows = (height: number, scale: number): Promise<void> => page.evaluate(([height, scale]) => {
+      for (const [name, value] of [["height", height], ["scale", scale]] as const) Object.defineProperty(visualViewport, name, { configurable: true, get: () => value });
+      visualViewport!.dispatchEvent(new Event("resize"));
+    }, [height, scale] as const);
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await tap(canvas(page));
+    await until(() => typing(page));
+    await page.waitForTimeout(300);
+    const sizes = [...terminal.sizes];
+    // a real one is known, and goes
+    await keyboard(page, true);
+    ok(await isUp());
+    await keyboard(page, false);
+    ok(!await isUp());
+    await shows(844 / 2, 2);
+    ok(!await isUp(), "two fingers are taken for it");
+    await shows(844, 1);
+    // an iPad does so for a moment as a key of a keyboard of its own is pressed
+    await shows(500, 1);
+    await shows(844, 1);
+    ok(!await isUp(), "a moment is taken for it");
+    await page.waitForTimeout(300);
+    deepEqual(terminal.sizes, sizes);
+    ok(await typing(page), "the keyboard went elsewhere");
+    // the page drawn half as large again has as much less room both ways
+    await page.evaluate(() => { for (const name of ["height", "scale"]) delete (visualViewport as unknown as Record<string, unknown>)[name]; });
+    await page.setViewportSize({ width: 260, height: 563 });
+    await page.waitForTimeout(300);
+    ok(!await isUp(), "a zoom is taken for it");
+  } },
+
+  "a terminal of a light theme is light to its edges, and dark once the theme is": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const grid = canvas(page);
+    /** How light the picture is, from 0 to 255, at the left and the right edge of the terminal and in its empty middle. */
+    const light = async (): Promise<number[]> => {
+      const { x, y, width, height } = (await grid.boundingBox())!, picture = (await page.screenshot({ clip: { x, y, width, height } })).toString("base64");
+      return page.evaluate(async (picture) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${picture}`;
+        await image.decode();
+        const { width, height } = image, drawn = Object.assign(document.createElement("canvas"), { width, height }).getContext("2d")!;
+        drawn.drawImage(image, 0, 0);
+        return [2, width >> 1, width - 3].map((x) => { const [red, green, blue] = drawn.getImageData(x, height >> 1, 1, 1).data; return Math.round((red! * 2 + green! * 7 + blue!) / 10); });
+      }, picture);
+    };
+    await chosen(page, { settings: { theme: "light" } });
+    pc.terminal("pay").print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    equal(await page.evaluate("document.documentElement.dataset.theme"), "light");
+    await until(async () => (await light()).every((one) => one > 200));
+    await page.evaluate("document.documentElement.dataset.theme = 'dark'");
+    await until(async () => (await light()).every((one) => one < 80));
+  } },
+
+  "on a phone the terminal that comes after a closed one calls no keyboard": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { defaultView: "terminal" } });
+    pc.gone("question:q1");
+    for (const pane of ["pay", "export", "retry"]) pc.terminal(pane).print(`$ ${pane}`);
+    await open("/pane/export/terminal");
+    await shows(page, "$ export");
+    equal(await typing(page), false);
+    // also one that has it for a moment calls the keyboard
+    await page.evaluate("globalThis.called = []; addEventListener('focusin', ({ target }) => { if (target.matches('textarea, input')) called.push(target.className || target.tagName); }, true)");
+    pc.ends("export");
+    await until(() => !page.url().includes("/pane/export") && page.url().includes("/pane/"));
+    // the next one stands, and has shown what it says
+    await until(async () => /\$ (?:pay|retry)/.test(await face(page).textContent() ?? ""));
+    await page.waitForTimeout(300);
+    deepEqual(await page.evaluate("called"), []);
+    equal(await page.evaluate("document.activeElement?.matches('textarea, input') ?? false"), false);
   } },
 
   "from a tab that is new, and from the one beside a closed one, a phone's own back leads to the list": { async walk({ page, pc, open }) {
@@ -5483,6 +5569,27 @@ export const TERMINAL_WAYS: Ways = {
     await taken(2);
     equal(pc.reached.filter(({ read }) => read).length, asked);
   } },
+  "where the PC has nothing any more of the lines of a long mark in a terminal, what shows of it is copied, and never nothing": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const { all, now, taken } = await oldLines(page, pc), told = pc.onReach!;
+    await open(TERMINAL);
+    await shows(page, "row 199");
+    const screen = (await face(page).locator(".xterm-screen").boundingBox())!, x = screen.x + 4.2 * screen.width / 60, asked = pc.reached.length;
+    await page.mouse.move(x, screen.y + 15.5 * screen.height / 20);
+    await page.mouse.down();
+    await until(() => pc.reached.length > asked);
+    await page.mouse.move(x, screen.y - 30);
+    await until(() => now.behind >= 5);
+    // its program has cleared the old lines before they were read
+    let empty = 0;
+    pc.onReach = (lines) => { if (lines.read) empty += 1; return { ...told(lines), ...lines.read && { text: "" } }; };
+    await page.mouse.up();
+    const copied = (await taken(1)).split("\n");
+    ok(empty > 0, "the PC was asked for no line");
+    ok(copied.length > 5 && copied.every((line) => line === "row" || all.includes(line)), JSON.stringify(copied));
+    await page.waitForTimeout(500);
+    equal(await page.evaluate("taken.length"), 1);
+  } },
+
   "a mark over the edge of a terminal is copied as it stands in the end, on a slow line and while the program prints, and says where it is only a part": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     const { all, now, taken, print, draw } = await oldLines(page, pc);
     await open(TERMINAL);

@@ -41,7 +41,7 @@ export interface Entrance {
   /** The PC of the address, which is opened at once. */ readonly here: string | null;
   /** The PC that a link or a QR code wants to pair with. Nothing is done before somebody says so. */ readonly asked: () => { readonly name: string; /** null for one that is opened by its address. */ readonly id: string | null; readonly wantsAccount: boolean } | null;
   readonly drop: () => void;
-  /** `forget`: of one that this device was paired with. False where that is another pairing by now. */ readonly pcs: () => readonly { readonly id: string; readonly name: string; readonly forget?: () => Promise<boolean> }[]; readonly follow: (changed: () => void) => void;
+  /** `forget`: of one that this device was paired with. False where that is another pairing by now. */ readonly pcs: () => readonly { readonly id: string; readonly name: string; /** The beginning of its id, where another one is called the same. */ readonly tail?: string | undefined; readonly forget?: () => Promise<boolean> }[]; readonly follow: (changed: () => void) => void;
   /** Whether that PC answers just now, without anything of it being opened; null where nobody can tell. */ readonly isOn: (id: string, signal: AbortSignal) => Promise<boolean | null>;
   /** Each leads on, or says why not. `as` is the sign-in that the card named, or null for none. */
   readonly visit: (id: string, signal: AbortSignal) => Promise<Ended>; readonly pair: (as: string | null, signal: AbortSignal) => Promise<Ended>; readonly open: (text: string, signal: AbortSignal) => Promise<Ended>;
@@ -49,10 +49,28 @@ export interface Entrance {
   /** Reads a QR code by the app's own camera. */ readonly scan?: (says: string) => Promise<string | null>;
 }
 
+/** The window itself scrolls nowhere (style.css), so each of these pages does: on a small phone, or one on its side, it is longer than that. */
+const PAGE = "h-full overflow-y-auto bg-panel text-sm text-text";
 const FIELD = "h-11 w-full min-w-0 rounded-md border border-edge bg-input px-3 text-field text-strong shadow-sunk", NOTE = "text-xs/normal text-dim wrap-anywhere", HEAD = "text-lg font-semibold text-strong wrap-anywhere";
 
 /** So long the PCs of the account may take to come after a sign-in. */
 const SHUT_MS = 8_000;
+
+/** A keyboard makes the page itself lower (the apps, Android) or lies over it (Safari): these pages end above it either way, and what somebody writes in is brought there, which no browser does in a box that scrolls by itself. No bar of a browser takes as much as the lowest keyboard, and a phone that is being turned may tell of less than a line. */
+function endsAboveKeyboard(): void {
+  const view = window.visualViewport, { documentElement: page } = document;
+  let before = view?.height ?? 0;
+  const fit = (): void => {
+    if (!view) return;
+    // to look closer makes what is seen lower too, and is no keyboard
+    const tall = view.height * view.scale, room = page.clientHeight - tall > 120 && tall >= 48 ? tall : 0;
+    if (room) { page.style.setProperty("--height", `${room}px`); window.scrollTo(0, 0); } else page.style.removeProperty("--height");
+    if (tall < before - 1 && document.activeElement?.matches("input")) document.activeElement.scrollIntoView({ block: "center" });
+    before = tall;
+  };
+  view?.addEventListener("resize", fit);
+  view?.addEventListener("scroll", fit);
+}
 
 function First({ to }: { to: Entrance }) {
   const [account, setAccount] = useState<Account | null>(), { again: renews } = useAsks(), [who, setWho] = useState<SignedIn | null>(), [pcs, setPcs] = useState(to.pcs), [asked, setAsked] = useState(to.asked);
@@ -112,7 +130,7 @@ function First({ to }: { to: Entrance }) {
   const on = useOn(pcs.map(({ id }) => id), to.isOn, asked !== null || blocked !== null || busy !== null);
   const { isMeant } = useMeant(asked && `${asked.id ?? asked.name} ${asked.wantsAccount ? who?.as : ""}`);
 
-  const frame = (inside: ReactNode) => <main className="flex min-h-full bg-panel p-4 pt-safe pb-safe text-sm text-text"><div className="m-auto flex w-full max-w-100 flex-col gap-5 rounded-xl border border-hair bg-frame p-6 shadow-edge"><img src="/icons/icon-192.png?v=sheep2" alt="" width="44" height="44" className="rounded-md" />{inside}</div><AsksCard pcs={null} /></main>;
+  const frame = (inside: ReactNode) => <main className={PAGE}><div className="flex min-h-full p-4 pt-safe pb-safe"><div className="m-auto flex w-full max-w-100 flex-col gap-5 rounded-xl border border-hair bg-frame p-6 shadow-edge"><img src="/icons/icon-192.png?v=sheep2" alt="" width="44" height="44" className="rounded-md" />{inside}</div></div><AsksCard pcs={null} /></main>;
   const said = <>{to.ended && accountWords.ends[to.ended] && <p role="alert" className="text-xs/normal text-blocked wrap-anywhere">{accountWords.ends[to.ended]}</p>}{why && <p role="alert" className="text-xs/normal text-blocked wrap-anywhere">{w.why[why]}</p>}{why === "app_older" && to.store && <a className={BTN_PRIMARY} href={to.store} target="_blank" rel="noreferrer">{w.store}</a>}</>;
   const signIn = account && <div className="-mx-4 -my-3"><SignInWays of={account} again={who != null} done={signedIn} /></div>;
 
@@ -124,10 +142,10 @@ function First({ to }: { to: Entrance }) {
       <div className="flex flex-wrap justify-end gap-2"><button type="button" className={BTN} onClick={() => { to.drop(); setAsked(null); setBlocked(null); }}>{w.others}</button><button type="button" className={BTN_PRIMARY} onClick={blocked.again}>{t.tryAgain}</button></div>
     </>);
   }
-  if (manages && account) return <main className="flex min-h-full justify-center bg-panel px-4 pt-safe pb-safe text-sm text-text"><div className="flex w-full max-w-140 flex-col gap-5 py-4">
+  if (manages && account) return <main className={PAGE}><div className="flex min-h-full justify-center px-4 pt-safe pb-safe"><div className="flex w-full max-w-140 flex-col gap-5 py-4">
     <div className="flex items-center gap-2"><button type="button" className={BTN} onClick={() => { setManages(false); setNotAdded(null); look(); }}><ArrowLeft size={16} aria-hidden="true" />{t.back}</button><h1 className={HEAD}>{accountWords.title}</h1></div>
     <AccountCard inAccount={undefined} changed={look} load={manage} told={notAdded} />
-  </div><AsksCard pcs={null} /></main>;
+  </div></div><AsksCard pcs={null} /></main>;
   if (asked) {
     const wants = asked.wantsAccount && !who, again = why === "sign_in";
     return frame(<>
@@ -158,7 +176,7 @@ function First({ to }: { to: Entrance }) {
     {cleared && pcs.length === 0 && who === null && <p role="status" className={NOTE}>{w.cleared}</p>}
     {said}
     {to.here && why && <button type="button" className={BTN_PRIMARY} disabled={busy !== null} onClick={() => void run(to.here!, (signal) => to.visit(to.here!, signal))}>{t.tryAgain}</button>}
-    {pcs.length > 0 && <ul className="flex flex-col gap-2">{pcs.map(({ id, name, forget }) => <li key={id} className="flex gap-2"><div className="relative min-w-0 flex-1"><button type="button" className={`${BTN} w-full justify-start pr-24`} disabled={busy !== null} onClick={() => void run(id, (signal) => to.visit(id, signal))}><Laptop size={16} aria-hidden="true" /><span className="min-w-0 truncate">{name}</span></button><span role="status" className="pointer-events-none absolute inset-y-0 right-3 flex items-center gap-1.5 text-xs text-dim">{busy === id ? t.connection.connecting : on.has(id) && <><i aria-hidden="true" className={`size-2 rounded-full ${on.get(id) ? "bg-done" : "bg-faint"}`} />{on.get(id) ? w.on : w.off}</>}</span></div>{forget && <button type="button" className={`${BTN} flex-none`} aria-label={w.forgetOne(name)} title={w.forgetOne(name)} disabled={busy !== null} onClick={() => setForgets({ name, forget, busy: false })}><X size={16} aria-hidden="true" /></button>}</li>)}</ul>}
+    {pcs.length > 0 && <ul className="flex flex-col gap-2">{pcs.map(({ id, name, tail, forget }) => { const whole = tail ? `${name} · ${tail}` : name; return <li key={id} className="flex gap-2"><div className="relative min-w-0 flex-1"><button type="button" className={`${BTN} w-full justify-start pr-24`} disabled={busy !== null} onClick={() => void run(id, (signal) => to.visit(id, signal))}><Laptop size={16} aria-hidden="true" /><span className="min-w-0 truncate">{name}</span>{tail && <span className="flex-none text-dim"> · {tail}</span>}</button><span role="status" className="pointer-events-none absolute inset-y-0 right-3 flex items-center gap-1.5 text-xs text-dim">{busy === id ? t.connection.connecting : on.has(id) && <><i aria-hidden="true" className={`size-2 rounded-full ${on.get(id) ? "bg-done" : "bg-faint"}`} />{on.get(id) ? w.on : w.off}</>}</span></div>{forget && <button type="button" className={`${BTN} flex-none`} aria-label={w.forgetOne(whole)} title={w.forgetOne(whole)} disabled={busy !== null} onClick={() => setForgets({ name: whole, forget, busy: false })}><X size={16} aria-hidden="true" /></button>}</li>; })}</ul>}
     {account && who !== undefined && <section className="flex flex-col gap-2 border-t border-hair pt-4">
       {who ? <div className="flex flex-wrap items-center gap-x-2 gap-y-3"><p className="min-w-0 flex-[1_1_100%]">{accountWords.signedIn(PROVIDERS[who.provider] ?? who.provider)}{none && <span className={`block ${NOTE}`}>{w[none]}</span>}</p><button type="button" className={BTN} onClick={() => setManages(true)}>{accountWords.manage}</button><button type="button" className={BTN} onClick={() => { who.signOut().catch(() => { setWhy("failed"); }); }}>{accountWords.signOut}</button></div>
         : <p>{w.account}</p>}
@@ -177,6 +195,7 @@ function First({ to }: { to: Entrance }) {
 export async function showFirst(to: Entrance): Promise<void> {
   document.documentElement.lang = language;
   void followTheme();
+  endsAboveKeyboard();
   await learn();
   createRoot(document.getElementById("root")!).render(<StrictMode><First to={to} /></StrictMode>);
 }

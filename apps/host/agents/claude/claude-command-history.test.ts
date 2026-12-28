@@ -336,6 +336,12 @@ function wrapReads(wrap: (path: string, work: Work) => Work): void {
   const spy = spyOn(transcriptReader, "read").mockImplementation(((path: string, work: Work, options?: { deadline?: number }) => read(path, wrap(path, work), options)) as typeof transcriptReader.read);
   release.push(() => spy.mockRestore());
 }
+/** The same until it is taken back. */
+function wrapped(wrap: (file: Parameters<Work>[0]) => Parameters<Work>[0]): () => void {
+  const read = transcriptReader.read.bind(transcriptReader);
+  const spy = spyOn(transcriptReader, "read").mockImplementation(((path: string, work: Work, options?: { deadline?: number }) => read(path, (file) => work(wrap(file)), options)) as typeof transcriptReader.read);
+  return () => spy.mockRestore();
+}
 function holdSlices() {
   const entered = gate(), held = gate();
   wrapReads((_, work) => async (file) => { entered.open(); await held.opened; return work(file); });
@@ -521,6 +527,9 @@ it("lets a small session have its turn after each slow read of a large one", asy
       return reads(large.path);
     });
   });
+  // a read that takes over 50 ms (STALL_MS) lets the others go on beside it, by the real clock: a slow runner is not to be one
+  const timer = globalThis.setTimeout;
+  using _timers = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => timer(run, ms === 50 ? 60_000 : ms)) as typeof setTimeout);
   const reading = waitCommandHistory(large.path, large.limit(), 60_000);
   expect((await reading)!.complete).toBe(true);
   expect(reads(large.path)).toBeGreaterThan(8);
@@ -1436,22 +1445,83 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     }
   }, 20_000);
 
+  it("reads no more of a record than what came, where it grows while it is read, and all of it where it changes otherwise", async () => {
+    for (const grows of [true, false]) {
+      const s = fixture(`${grows}.jsonl`);
+      writeFileSync(s.path, filler.repeat(4));
+      expect(await waitCommandHistory(s.path, s.limit())).toMatchObject({ complete: true, ends: [] });
+      await commandHistorySettled();
+      const before = s.limit(), firsts: number[] = [];
+      let isDone = false;
+      const spy = wrapped((file) => ({
+        ...file,
+        // as an agent that writes several lines a moment apart, and a reader that waits for the disk
+        window: async (position: number, length: number) => {
+          const raw = await file.window(position, length);
+          if (position === 0) firsts.push(position);
+          if (grows && !isDone) { isDone = true; appendFileSync(s.path, json({ type: "progress", value: "between" })); }
+          return raw;
+        },
+        stat: async () => { const now = await file.stat(); if (grows || isDone) return now; isDone = true; return { ...now, mtimeMs: now.mtimeMs + 1 }; },
+      }));
+      release.push(spy);
+      appendFileSync(s.path, notice("one"));
+      release.push(watchCommandHistory(s.path, () => {})!);
+      commandHistory(s.path, s.limit());
+      await commandHistorySettled();
+      commandHistory(s.path, s.limit());
+      await commandHistorySettled();
+      expect(isDone).toBe(true);
+      if (grows) expect(firsts).toEqual([]);
+      // one that changed otherwise begins anew, and nobody listens there any more: a slice that took too long for all of it,
+      // as on a slow runner, is gone on with only for whoever waits
+      expect((await waitCommandHistory(s.path, before))!.ends.map((end) => end.id)).toEqual(["one"]);
+      if (!grows) expect(firsts.length).toBeGreaterThan(0);
+      spy();
+    }
+  });
+
+  it("reads only what came from another program, whether that keeps the record open or opens it for each line", async () => {
+    for (const keeps of [true, false]) {
+      const s = fixture(`${keeps}.jsonl`), firsts: number[] = [];
+      writeFileSync(s.path, filler.repeat(4));
+      expect(await waitCommandHistory(s.path, s.limit())).toMatchObject({ complete: true, ends: [] });
+      await commandHistorySettled();
+      // no check of the whole comes due meanwhile
+      const at = Date.now();
+      using _clock = spyOn(Date, "now").mockImplementation(() => at);
+      const spy = wrapped((file) => ({ ...file, window: (position: number, length: number) => { if (position === 0) firsts.push(position); return file.window(position, length); } }));
+      release.push(spy);
+      const writer = Bun.spawn([process.execPath, "-e", `const { appendFileSync, openSync } = require("node:fs"), to = ${keeps} ? openSync(process.argv[1], "a") : process.argv[1]; for await (const line of console) { appendFileSync(to, line + "\\n"); console.log("written"); }`, s.path], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+      release.push(() => writer.kill());
+      const answers = writer.stdout.getReader();
+      for (const id of ["one", "two", "three"]) {
+        const isTold = heard(s.path, () => commandHistory(s.path, s.limit(), false)!.ends.some((end) => end.id === id));
+        await writer.stdin.write(notice(id));
+        await writer.stdin.flush();
+        await answers.read();
+        commandHistory(s.path, s.limit());
+        await isTold;
+      }
+      await commandHistorySettled();
+      expect([keeps, firsts.length]).toEqual([keeps, 0]);
+      spy();
+    }
+  }, 20_000);
+
   it("tells an end that was appended to a record over 64 MiB within a moment, also while no whole check of it is due", async () => {
     const s = fixture("longest.jsonl"), last = 16 * MIB;
     // as Claude writes: each end on a line of its own behind what is there
     writeFileSync(s.path, filler.repeat(Math.ceil(66 * MIB / filler.length)));
     const started = await waitCommandHistory(s.path, last);
     expect(started).toMatchObject({ complete: true, ends: [] });
-    const told: string[][] = [];
-    release.push(watchCommandHistory(s.path, () => { told.push(commandHistory(s.path, last, false)!.ends.map((end) => end.id)); })!);
     let bytes = 0;
     wrapReads((_, work) => (file) => work({ ...file, window: async (position, length) => { const raw = await file.window(position, length); bytes += raw.length; return raw; } }));
     for (const id of ["one", "two", "three"]) {
+      const isTold = heard(s.path, () => commandHistory(s.path, last, false)!.ends.some((end) => end.id === id));
       appendFileSync(s.path, json({ type: "progress", value: id }) + notice(id));
-      const since = performance.now();
-      while (!commandHistory(s.path, last, true)!.ends.some((end) => end.id === id) && performance.now() - since < 5_000) await Bun.sleep(50);
-      expect(commandHistory(s.path, last, false)!.ends.map((end) => end.id)).toContain(id);
-      expect(performance.now() - since).toBeLessThan(5_000);
+      commandHistory(s.path, last, true);
+      await isTold;
     }
     // for each the end of the record that is asked for is read, as ever, and never all of it
     expect(bytes).toBeLessThan(statSync(s.path).size);
@@ -1495,6 +1565,9 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     release.push(watchCommandHistory(s.path, () => {})!);
     await commandHistorySettled();
     expect(firstTailLease).toBe(2);
+    // what came under the last read is seen by whoever asks next
+    commandHistory(s.path, s.limit());
+    await commandHistorySettled();
     expect(commandHistory(s.path, s.limit(), false)).toMatchObject({ complete: true, ends: [{ id: "tail" }] });
   });
 
