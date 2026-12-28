@@ -28,6 +28,7 @@ import { Mark, matching, shortOf, TOOL } from "./parts.tsx";
 import { isSaid, type PcView } from "./pc.ts";
 import { agentsFace, beginsIn, isOn, linkTo, linkToNew, ownOf, paneOf, pcOf, panesOf, shownOf, workspacesOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
+import { countOf } from "./run.ts";
 import { saved, settingsVersion, subscribeSettings, touch } from "./settings.ts";
 import { startsWith } from "./starts.ts";
 import { fetch, HOME, isOwn, NARROW, screenAt, SERVED } from "./way.ts";
@@ -191,7 +192,7 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
   // the one that was started last may not be on this PC, and then it is a plain terminal, as in today's Ovis; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
-  const [state, setState] = useState<{ sending?: true; /** What is done just now, where that takes several. */ step?: string; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; /** The start that what was typed since is for. */ as?: string | undefined; failed?: string; /** The pane that stands open though nothing was started in it: once more would make a second one. */ open?: string | undefined; /** What that was made for. */ made?: Change; maybe?: Change }>({});
+  const [state, setState] = useState<{ sending?: true; /** What is done just now, where that takes several. */ step?: string; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; /** The start that what was typed since is for. */ as?: string | undefined; failed?: string; /** The pane that stands open though nothing was started in it: once more would make a second one. */ open?: string | undefined; /** The count its id is of. */ run?: string | undefined; /** What that was made for. */ made?: Change; maybe?: Change }>({});
   /** What was begun here before may have been: whoever begins now is told so first, also in a form that was opened anew. */
   const unsure = useSyncExternalStore(hear, () => ofForm(begun).some((one) => isOut(one) && one.of === subject(writtenIn(begun)))), before = useSyncExternalStore(hear, () => ofForm(begun).some((one) => isOut(one) && !one.told));
   /** Somebody waits in it for the answer, and so writes nothing else there. */
@@ -227,6 +228,9 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
     const link = linkTo(pc, made!, state.agent ? agentsFace() : undefined);
     go(link, true, state.as !== undefined && ahead?.leadTo(`${pc.address}/v1/panes/${encodeURIComponent(made!)}`, state.as, screenAt(link)) === false, undefined, true);
   });
+  // a runtime that was started anew may have given its id to another one
+  const count = countOf(pc), isOver = state.open !== undefined && state.run !== undefined && count !== undefined && count !== state.run;
+  useLayoutEffect(() => { if (isOver) setState({}); }, [isOver]);
   // whoever waits for the answer sees it, as in today's Ovis: only Back leads away before
   useLayoutEffect(() => { setBusy(starting); return () => setBusy(false); }, [starting]);
   // one that ended at once is never told of
@@ -311,7 +315,7 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
     // but for what was written since, by somebody who came back meanwhile
     const kept = "pane" in outcome && draftOf(begun);
     if (kept && change.do === "new_worktree" && git === null) { if (kept.branch.trim() === change.branch) keepDraft(begun, null); } else if (kept && kept === drafted) keepDraft(begun, { ...kept, agent: undefined });
-    setState("unsure" in outcome ? { maybe: change } : "failed" in outcome ? { failed: treeWords.whyNot[outcome.code ?? ""] ?? outcome.failed, ...outcome.open !== undefined && { open: outcome.open, made: change }, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined, as });
+    setState("unsure" in outcome ? { maybe: change } : "failed" in outcome ? { failed: treeWords.whyNot[outcome.code ?? ""] ?? outcome.failed, ...outcome.open !== undefined && { open: outcome.open, run: countOf(pc), made: change }, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined, as });
   };
   const begin = (chosen: Start | undefined): void => void start({ ...from && tree ? { do: "new_worktree", workspace: from.id, branch: planned.branch.trim(), ...planned.base.trim() && { base: planned.base.trim() } } : workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...(tree ? treeName(planned) : name).trim() ? { name: (tree ? treeName(planned) : name).trim() } : {}, ...chosen ? { start: chosen } : {} });
 
@@ -354,7 +358,7 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
       pressedStart.current = false;
       // one that is there is opened from its row, and not with Enter in the field of the folder
       if (tree === "open" || (tree && !from)) return;
-      if (state.open !== undefined) return setState({ pane: state.open });
+      if (state.open !== undefined) return isOver ? undefined : setState({ pane: state.open });
       if (maybe) return void start(maybe);
       remember(AGENT, agent!);
       (git === null ? begin : beginAt)(agent ? { agent, ...allowed, ...runs, ...hears && first.trim() && { first: { request: uuid(), text: first.trimEnd() } } } : undefined);
@@ -382,7 +386,7 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
           {tree !== "open" && !earlier && <>
             {(groups || one?.permissions) && <div className={PAIR}>
               {groups && <Field label={WORDS.group} hint={WORDS.whereGrouped}>
-                <select className={FIELD} aria-label={WORDS.group} value={group ?? ""} onChange={({ target }) => { const name = target.value || null; setGrouped(name); write(begun, { group: { name } }); }}>
+                <select className={FIELD} aria-label={WORDS.group} value={group ?? ""} onChange={({ target }) => { const name = target.value || null; setGrouped(name); setState({}); write(begun, { group: { name } }); }}>
                   <option value="">{t.noGroup}</option>{groups.names.map((name) => <option key={name} value={name}>{name}</option>)}
                 </select>
               </Field>}
@@ -414,7 +418,7 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
       <p className="flex-none px-5 pb-3 text-sm text-dim empty:hidden" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : state.step ?? WORDS.starting : failed || unsure ? <span className="text-blocked">{failed ?? WORDS.maybeStarted}</span> : !isOn(pc) ? t.connection[pc.connection] : unmade ? WORDS.nameFirst : tree && !from ? treeWords.notNow : before && WORDS.startedBefore}</p>
       <footer className="flex flex-none justify-end gap-2 border-t border-hair bg-well px-5 py-3">
         <button type="button" className={`${BUTTON} hover:bg-hover`} disabled={starting} onClick={() => { if (!throwAway(begun)) keepDraft(begun, null); keepChosen(place, null); closeOver(); }}>{t.cancel}</button>
-        {tree !== "open" && (!earlier || maybe || state.open !== undefined) && <button type="submit" onClick={({ detail, currentTarget }) => { pressedStart.current = detail > 0 || document.activeElement === currentTarget; }} className={`${BUTTON} min-w-22 bg-primary text-on-primary`} disabled={starting || !live || long || /* its settings are not known yet */ own.connection === "connecting" || unmade || (!folder && asks) || (git !== null && !at.found) || agent === null || (tree === "make" && !(from && planned.branch.trim()))}>{state.open !== undefined ? WORDS.openThat : maybe ? WORDS.startAnyway : tree ? treeWords.create : at.found && !at.found.existing ? gitWords.start : WORDS.start}</button>}
+        {tree !== "open" && (!earlier || maybe || state.open !== undefined) && <button type="submit" onClick={({ detail, currentTarget }) => { pressedStart.current = detail > 0 || document.activeElement === currentTarget; }} className={`${BUTTON} min-w-22 bg-primary text-on-primary`} disabled={starting || !live || (state.open === undefined && (long || /* its settings are not known yet */ own.connection === "connecting" || unmade || (!folder && asks) || (git !== null && !at.found) || agent === null || (tree === "make" && !(from && planned.branch.trim()))))}>{state.open !== undefined ? WORDS.openThat : maybe ? WORDS.startAnyway : tree ? treeWords.create : at.found && !at.found.existing ? gitWords.start : WORDS.start}</button>}
       </footer>
     </form>
   );

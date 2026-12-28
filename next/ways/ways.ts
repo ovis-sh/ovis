@@ -13610,6 +13610,50 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.locator('html[data-theme="dark"][data-palette="codex"]'));
   } },
 
+  "new work whose agent could not be started lets go of the terminal that stands open once herdr was started anew or another group is chosen, and a long first message keeps nobody from it": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const run = (run: string): void => pc.put({ ...pc.entities.get("pc") as Pc, run });
+    run("first");
+    pc.agents = pc.agents.map((one) => one.id === "codex" ? { ...one, first: true } : one);
+    const made: object[] = [], fetch = pc.fetch.bind(pc);
+    pc.fetch = async (request, path, query, behind) => {
+      if (path !== "/v1/layout") return fetch(request, path, query, behind);
+      made.push(await request.json());
+      return Response.json({ error: { code: "not_done", message: "The new terminal is open, but nothing was started in it: its shell shows no prompt yet", pane: "made" } }, { status: 409 });
+    };
+    // as the PC keeps them for every device
+    const groups = { agentNamedGroups: true, agentGroupNames: ["One", "Two"] };
+    pc.preferencesRev++;
+    Object.assign(pc.preferences, groups);
+    pc.put({ ...pc.entities.get("pc") as Pc, settings: groups });
+    await open("/new");
+    const start = page.getByRole("button", { name: "Start", exact: true }), opens = page.getByRole("button", { name: "Open terminal", exact: true });
+    await see(start);
+    await picks(page, "Codex");
+    await start.click();
+    await see(opens);
+    // its id may be another one's by now
+    run("second");
+    await see(start);
+    equal(await opens.count(), 0);
+    await start.click();
+    await see(opens);
+    // what is chosen there is for another start, as with every other field
+    await page.getByRole("combobox", { name: "Group" }).selectOption("Two");
+    await see(start);
+    await start.click();
+    await see(opens);
+    // an earlier conversation from the same form, with a message in it that would be too long for a start
+    await page.getByRole("textbox", { name: "First message (optional)", exact: true }).fill("a".repeat(20_001));
+    await until(() => start.isDisabled());
+    await page.getByRole("button", { name: "Go on with an earlier conversation" }).click();
+    const before = made.length;
+    await page.getByRole("button", { name: /환불 메일 문구/ }).click();
+    await see(opens);
+    equal(await opens.isDisabled(), false);
+    equal(made.length, before + 1);
+  } },
+
   "new work whose agent could not be started leads to the terminal that is open for it, keeps its first message, and makes no second one": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.agents = pc.agents.map((one) => one.id === "codex" ? { ...one, first: true } : one);
