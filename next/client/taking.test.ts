@@ -6,8 +6,8 @@ afterEach(() => { jest.useRealTimers(); });
 
 /** A part that comes, or not, as `comes` says; what was taken in, and how often it was asked for. */
 function part() {
-  const now = { comes: false, gone: false, asked: 0, took: [] as string[] };
-  const says = taking<{ word: string }>(async () => { now.asked += 1; if (!now.comes) throw new Error("It did not come"); return { take: ({ word }) => { now.took.push(word); } }; }, async () => now.gone);
+  const now = { comes: false, gone: false, asked: 0, looked: 0, took: [] as string[] };
+  const says = taking<{ word: string }>(async () => { now.asked += 1; if (!now.comes) throw new Error("It did not come"); return { take: ({ word }) => { now.took.push(word); } }; }, async () => { now.looked += 1; return now.gone; });
   return { now, says };
 }
 /** So much time goes by, and what waits for nothing but its turn is done. */
@@ -38,14 +38,15 @@ it("takes in the last word alone, whatever was asked for in vain before", async 
   expect(now.took).toEqual(["two"]);
 });
 
-it("asks at once with the next word, also the same one", async () => {
+it("asks at once with another word, and for the same one no sooner however often it is told", async () => {
   const { now, says } = part(), one = { word: "one" };
   says(one);
-  await passes(0);
+  for (let i = 0; i < 50; i++) { await passes(10); says(one); }
+  expect([now.asked, now.looked]).toEqual([1, 1]);
   now.comes = true;
-  says(one);
+  says({ word: "two" });
   await passes(0);
-  expect([now.took, now.asked]).toEqual([["one"], 2]);
+  expect([now.took, now.asked]).toEqual([["two"], 2]);
   await passes(60_000);
   expect(now.asked).toBe(2);
 });
@@ -53,7 +54,8 @@ it("asks at once with the next word, also the same one", async () => {
 it("asks no more by itself for a part that an update has taken away", async () => {
   const { now, says } = part();
   now.gone = true;
-  says({ word: "one" });
-  await passes(120_000);
-  expect(now.asked).toBe(1);
+  const one = { word: "one" };
+  says(one);
+  for (let i = 0; i < 50; i++) { await passes(2_000); says(one); }
+  expect([now.asked, now.looked]).toEqual([1, 1]);
 });
