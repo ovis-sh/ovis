@@ -3,7 +3,7 @@ import { type ReactNode, useState } from "react";
 import { Awaited } from "../awaited.tsx";
 import { useBesideIt } from "../handed.ts";
 import { later } from "../later.ts";
-import { pcOf, showsPages, usesPages } from "../pcs.ts";
+import { pcOf, showsPages } from "../pcs.ts";
 import { touch } from "../settings.ts";
 import { SERVED } from "../way.ts";
 import { t } from "./words.ts";
@@ -36,7 +36,7 @@ export function WebBox({ at, ...given }: BoxProps & { at: string }) {
   if (asks) return showsPages(pc) ? <BrowserBox {...given} empty={asks} /> : <Frame icon={Globe} name={name} {...ends}>{asks}</Frame>;
   const page = near ? reached(at, location) : null;
   // the browser of the PC reaches it, where no page of the agent's is in its place
-  const inBrowser = usesPages(pc) && !beside && !pane.page?.driven && <button type="button" className="mx-auto mt-3 block text-accent" onClick={() => { wanted.set(`${pc.address}|${pane.id}`, at); ends.show(BROWSER); }}>{t.inBrowserOf(pc.name)}</button>;
+  const inBrowser = showsPages(pc) && !beside && !pane.page?.driven && <button type="button" className="mx-auto mt-3 block text-accent" onClick={() => { wanted.set(`${pc.address}|${pane.id}`, at); ends.show(BROWSER); }}>{t.inBrowserOf(pc.name)}</button>;
   const alone = page && <a href={page.url} target="_blank" rel="noreferrer" className="text-accent">{t.openAlone}</a>;
   return <Frame icon={Globe} name={name} {...ends} tools={page && <>
     {page.framed && <button type="button" className={TOOL} aria-label={t.reload} title={t.reload} onClick={() => setLoads(loads + 1)}><RotateCw size={16} /></button>}

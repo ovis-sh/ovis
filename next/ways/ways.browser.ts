@@ -1097,13 +1097,60 @@ export const BROWSER_WAYS: Ways = {
     deepEqual(await at(spot.x, spot.y), moved);
     await drags([[60, y], [100, y], [180, y]], [[340, y], [300, y], [200, y]]);
     ok(Math.abs((await at(0, 0)).width - 390) < 4);
-    browser.put({ taken: true, reason: REASON });
-    await see(page.getByText(quoted));
-    await see(page.getByText(AT_COMPUTER));
-    // where all of it is seen the same finger leads back to the chat
+    // where all of it is seen one finger leads back to the chat
     await drags([[100, 300], [160, 300], [220, 300]]);
     await until(() => new URL(page.url()).pathname === "/pane/pay");
     deepEqual([browser.did, browser.rooms], [[], []]);
+  } },
+
+  "a web page beside a chat: on a phone somebody takes it over, presses, scrolls and writes with their fingers, and gives it back": { size: { width: 390, height: 760 }, device: { platform: "iPhone", touch: 5 }, async walk({ page, pc, open }) {
+    const browser = await atWork(page, pc);
+    pc.put({ ...pc.entities.get("pc") as Pc, browses: true, glances: true });
+    browser.put({ front: "page", document: "d1", wide: 1280 });
+    browser.draw(await shot(page, { width: 1280, height: 800 }));
+    await open("/pane/pay/web/-");
+    await see(picture(page));
+    await button(page, "Take over").tap();
+    await see(page.getByText("You have this page"));
+    const did = (type: string): object[] => browser.did.filter((one) => one.type === type), { x, y, width, height } = (await picture(page).boundingBox())!, keys = button(page, "Keyboard");
+    // a tap presses what is there, and brings no keyboard
+    await page.touchscreen.tap(x + width / 4, y + height / 2);
+    await until(() => did("pointer").some((one) => "do" in one && one.do === "up"));
+    const [press] = browser.did.filter((one) => one.type === "pointer" && one.do === "down");
+    ok(press?.type === "pointer" && Math.abs(press.x - .25) < .01 && Math.abs(press.y - .5) < .02 && press.document === "d1");
+    equal(await field(page).evaluate((field) => field === field.ownerDocument.activeElement), false);
+    // one that goes up turns the page, as far as it went there
+    const drag = (...all: number[]): Promise<void> => picture(page).evaluate((canvas, all) => {
+      const says = (type: string, y: number): void => void canvas.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: "touch", clientX: 200, clientY: y, bubbles: true }));
+      says("pointerdown", all[0]!);
+      for (const y of all.slice(1)) says("pointermove", y);
+      says("pointerup", all.at(-1)!);
+    }, all);
+    await drag(y + 200, y + 150, y + 100);
+    await until(() => did("wheel").length > 0);
+    const down = browser.did.reduce((sum, one) => one.type === "wheel" ? sum + one.down : sum, 0);
+    ok(Math.abs(down - 100 * 1280 / width) < 2, `${down}`);
+    // and across it does not lead away from what they do there
+    equal(new URL(page.url()).pathname, "/pane/pay/web/-");
+    await keys.tap();
+    await typesThere(page);
+    await page.keyboard.type("hi");
+    await until(() => browser.did.filter((one) => one.type === "key" && one.do === "down").map((one) => "key" in one ? one.key : "").join("") === "hi");
+    // the keyboard of an Android phone tells of no key, but of what became of the field
+    await field(page).evaluate((field) => { (field as HTMLTextAreaElement).value = ""; field.dispatchEvent(new InputEvent("input", { inputType: "deleteContentBackward", bubbles: true })); });
+    await until(() => browser.did.some((one) => one.type === "key" && one.do === "down" && one.key === "Backspace"));
+    await keys.tap();
+    await until(async () => await field(page).evaluate((field) => field !== field.ownerDocument.activeElement));
+    browser.put({ pick: { id: "p1", kind: "list", x: .1, y: .1, width: .1, height: .03, value: "0", options: [{ label: "One" }, { label: "Two" }] } });
+    const two = page.getByRole("option", { name: "Two" });
+    ok((await two.boundingBox())!.height >= 44);
+    await two.tap();
+    await until(() => browser.did.some((one) => one.type === "pick" && one.value === "1"));
+    equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    await button(page, "Give back").tap();
+    await see(page.getByText("Claude Code is using it"));
+    // it had the size that it has all the while
+    deepEqual(browser.rooms, []);
   } },
 
   "a web page beside a chat: who may only watch reads what an agent asks for there, and is sent nowhere for it": { ...PC, async walk({ page, pc, open }) {

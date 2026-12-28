@@ -22,6 +22,8 @@ export interface Hands {
   tooLong: () => void;
   /** How many pixels of the page go into one of its picture. */
   scale: () => number;
+  /** It is used with a finger, whose press brings no keyboard: that covers half of the page, and is asked for. */
+  finger: boolean;
 }
 
 /** Hangul, of which Safari on a Mac does not say while it is written: the last of it may become another syllable with the next key. */
@@ -48,12 +50,15 @@ const heldOf = ({ altKey, ctrlKey, metaKey, shiftKey }: MouseEvent | KeyboardEve
  * Takes the mouse over `canvas`, which shows a page of the PC, and the keys of `field`, which nobody sees: an input method
  * needs one to write in, and the browser one to paste into. The page is told all of it as this browser would tell it.
  */
-export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, seen, ask, leave, copy, tooLong, scale }: Hands): () => void {
+export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, seen, ask, leave, copy, tooLong, scale, finger }: Hands): () => void {
   const over = new AbortController(), { signal } = over;
   const on = <K extends keyof HTMLElementEventMap>(target: EventTarget, type: K, hear: (event: HTMLElementEventMap[K]) => void): void => { target.addEventListener(type, hear as EventListener, { signal, passive: false }); };
 
   /** Says what they begin there, for what they see: where that is nothing there is nothing to press, nor to write in. A press alone is for that page and no other: somebody types on while the next one comes. */
   const begin = (word: Extract<BrowserInput, { type: "pointer" | "wheel" | "key" | "text" | "composing" }>, at = seen()): boolean => at !== null && say({ ...word, front: at.front, ...word.type === "pointer" && { document: at.document } });
+  /** The keyboard of an Android phone says only what became of the field: where that is empty nothing is taken away. So there is always something in it. */
+  const EMPTY = finger ? " " : "";
+  const empties = (): void => { field.value = EMPTY; has = EMPTY.length; };
   /** What the page shows as still being written, and how much of what stands in the field it has for good. */
   let open = "", has = 0;
   /** What they saw as they began the word that is being written. */
@@ -80,11 +85,11 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
   const settle = (): void => {
     if (open) put(open);
     began = undefined;
-    if (composes) done = true; else { field.value = ""; has = 0; }
+    if (composes) done = true; else empties();
   };
   on(field, "compositionstart", () => { if (open) put(open); began = undefined; composes = true; done = false; });
   on(field, "compositionupdate", ({ data }) => { if (!done) write(data); });
-  on(field, "compositionend", ({ data }) => { composes = false; if (!done) if (data) put(data); else write(""); });
+  on(field, "compositionend", ({ data }) => { composes = false; if (!done) if (data) put(data); else write(""); if (finger) empties(); });
   on(field, "beforeinput", (event) => {
     // the Enter that ended a word
     if (!/^insert(?:LineBreak|Paragraph)$/.test(event.inputType)) return;
@@ -97,6 +102,10 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
     const { inputType, isComposing } = event as InputEvent, { value } = field;
     // of that its own events tell
     if (composes || isComposing || inputType.includes("Composition")) { has = value.length; return; }
+    if (finger && value.length < has) {
+      for (let gone = has - value.length; gone > 0; gone--) { press({ key: "Backspace", code: "Backspace", number: 8 }); release("Backspace", []); }
+      return empties();
+    }
     const rest = value.slice(has), stays = inputType === "insertReplacementText" ? rest : MAC && SYLLABLE.exec(rest)?.[0] || "", goes = rest.slice(0, rest.length - stays.length);
     if (goes) put(goes);
     has = Math.min(has, value.length) + goes.length;
@@ -199,7 +208,7 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
     if (elsewhere && event.detail > 1) return;
     const { left, top } = field.offsetParent!.getBoundingClientRect();
     Object.assign(field.style, { left: `${event.clientX - left}px`, top: `${event.clientY - top}px` });
-    field.focus({ preventScroll: true });
+    if (!finger) field.focus({ preventScroll: true });
     if (event.button > 2) ask({ type: event.button === 3 ? "back" : "forward" }); else goDown(event);
   });
   on(window, "mousemove", (event) => {
@@ -219,5 +228,6 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
     const by = [1, LINE_PX, innerHeight][event.deltaMode]! * scale(), far = (delta: number): number => Math.max(-FAR_PX, Math.min(FAR_PX, delta * by));
     if (begin({ type: "wheel", ...at(event), across: far(event.deltaX), down: far(event.deltaY), held: heldOf(event) })) event.preventDefault();
   });
+  empties();
   return () => { letGo(); over.abort(); };
 }

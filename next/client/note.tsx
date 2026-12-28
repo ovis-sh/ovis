@@ -10,7 +10,7 @@ import { type Item, type News, waits } from "./news.ts";
 import { answerTo, isOpen, isTrouble, type Outbox, type Sent } from "./outbox.ts";
 import { Mark, TOOL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
-import { linkTo, usesPages, workspacesOf } from "./pcs.ts";
+import { linkTo, showsPages, workspacesOf } from "./pcs.ts";
 import { say } from "./spoken.tsx";
 import { shows, used, wasShown } from "./used.ts";
 import { HOME, isOwn } from "./way.ts";
@@ -44,8 +44,8 @@ function One({ item: { key, address, pane, question }, sent, news, outbox, place
   item: Item; sent: Sent | undefined; news: News; outbox: Outbox; place: RefObject<HTMLDivElement | null>; pc: PcView | undefined; many: boolean; others: number;
 }) {
   const said = sent && saidOf(sent), trouble = sent && isTrouble(sent) ? sent : undefined, asks = waits({ question, pane });
-  /** The way into the page that waits for them, on a device where that can be done. */
-  const page = !question && pane.handed && pc && usesPages(pc) ? linkTo(pc, pane.id, BROWSER) : undefined;
+  /** The way into the page that waits for them, on a device that shows it. */
+  const page = !question && pane.handed && pc && showsPages(pc) ? linkTo(pc, pane.id, BROWSER) : undefined;
   const box = useRef<HTMLElement>(null), words = useRef<HTMLDivElement>(null);
   const { form, whole } = useFit(place, box, words, question ? askedIn(question) : pane.handed?.reason ?? null, said);
   const { fresh, begins, isMeant } = useRead(JSON.stringify([question && askedIn(question), form, whole, trouble?.request]));

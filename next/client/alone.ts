@@ -1,7 +1,7 @@
 import { alertsNow } from "./alerts.ts";
 import { type Item, type News, waits } from "./news.ts";
 import type { PcView } from "./pc.ts";
-import { type Pcs, usesPages } from "./pcs.ts";
+import { type Pcs, showsPages } from "./pcs.ts";
 import { language, t } from "./words.ts";
 import { worker } from "./worker.ts";
 
@@ -62,7 +62,7 @@ export function begin(news: News, pcs: Pcs): void {
 }
 
 async function show({ key, address, pane, question }: Item, tag: string, of: PcView | undefined): Promise<void> {
-  const pc = /^\/pc\/(.+)$/.exec(address)?.[1], title = pane.title || pane.agent?.name || "Ovis", handed = question ? undefined : pane.handed, page = handed && of && usesPages(of);
+  const pc = /^\/pc\/(.+)$/.exec(address)?.[1], title = pane.title || pane.agent?.name || "Ovis", handed = question ? undefined : pane.handed, page = handed && of && showsPages(of);
   const words = question ? [question.text, question.about].filter(Boolean).join("\n") || WORDS.asks : handed ? [`“${handed.reason}”`, !page && !of?.watch && t.atComputer].filter(Boolean).join("\n") : pane.said ?? WORDS[pane.failed ? "failed" : "done"];
   await (await workerNow()).showNotification(pc === undefined || !of?.name ? title : `${of.name} · ${title}`, {
     icon: "/icons/icon-192.png?v=sheep2", badge: "/icons/badge-96.png?v=sheep2", tag, renotify: true, body: words.length > MOST ? `${words.slice(0, MOST)}…` : words,

@@ -19,12 +19,19 @@ export function held({ by, x, y }: View, page: Size, box: Size): View {
   return { by, x: free >= 0 ? free / 2 - left : Math.min(-left, Math.max(free - left, x)), y: Math.min(0, Math.max(below, y)) };
 }
 
+/** What lies over the page and takes its own fingers. */
+const OVER = "button, input, form, [role=listbox], [role=dialog], [role=alertdialog]";
+
 /** The page of an agent on a phone: all of it, until a finger moves it or two make it larger. Its size there is nobody's business but this one's. */
 export class Near {
   #parts: { box: HTMLElement; page: HTMLElement } | null = null;
   #view = WHOLE;
 
-  constructor(private readonly back: () => void) {}
+  constructor(private readonly given: {
+    /** To the chat. */ back: () => void;
+    /** Whether what fingers do is meant for the page: then one that has nothing to move here turns that. */ uses: () => boolean;
+    turns: (at: Point, across: number, down: number) => void;
+  }) {}
 
   get by(): number { return this.#view.by; }
 
@@ -35,9 +42,9 @@ export class Near {
     /** Where one finger began that may go back, and whether it has moved anything. */
     let from: Point | null = null, goes = false;
     hears("pointerdown", ({ pointerId, clientX: x, clientY: y, target }) => {
-      if ((target as Element).closest("button")) return;
+      if ((target as Element).closest(OVER)) return;
       fingers.set(pointerId, { x, y });
-      from = fingers.size === 1 && this.#view.by === 1 ? { x, y } : null;
+      from = fingers.size === 1 && this.#view.by === 1 && !this.given.uses() ? { x, y } : null;
       goes = fingers.size > 1;
     });
     hears("pointermove", ({ pointerId, clientX: x, clientY: y }) => {
@@ -51,13 +58,15 @@ export class Near {
       from = null;
       const { across, down, by, at } = drags(fingers, pointerId, { x, y })!, { left, top } = box.getBoundingClientRect(), view = this.#view;
       const next = Math.max(1, Math.min(NEAREST, view.by * by)), real = next / view.by, middle = { x: at.x - left - (room.width - size.width) / 2, y: at.y - top };
-      this.#draws(held({ by: next, x: middle.x - (middle.x - view.x) * real + across, y: middle.y - (middle.y - view.y) * real + down }, size, room));
+      const to = { by: next, x: middle.x - (middle.x - view.x) * real + across, y: middle.y - (middle.y - view.y) * real + down }, stands = held(to, size, room);
+      this.#draws(stands);
+      if (fingers.size === 1 && this.given.uses()) this.given.turns({ x, y }, to.x - stands.x, to.y - stands.y);
     });
     for (const type of ["pointerup", "pointercancel"] as const) hears(type, ({ pointerId, clientX: x, clientY: y }) => {
       if (!fingers.delete(pointerId) || !from) return;
       const across = x - from.x, leads = type === "pointerup" && across > BACK && across > 2 * Math.abs(y - from.y);
       from = null;
-      if (leads) this.back();
+      if (leads) this.given.back();
       else this.#draws(this.#view);
     });
     return () => { over.abort(); this.#parts = null; };
