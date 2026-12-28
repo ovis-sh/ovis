@@ -48,7 +48,7 @@ export function SignInWays({ of, done, again = false }: { of: Account; done: () 
 
 /** The account somebody is signed in to on this device: in and out, its devices and PCs, and the PC of this page. `inAccount`: which account that PC is in, null for none, undefined where nobody knows or may change it. `load`: the account as this page has it. */
 export function AccountCard({ inAccount, changed: onChange, load = accountPage, children }: { inAccount: string | null | undefined; changed: () => void; load?: (() => Promise<Account | null>) | undefined; children?: ReactNode }) {
-  const [of, setOf] = useState<Account | null>(), [who, setWho] = useState<SignedIn | null>(), [lists, setLists] = useState<Lists | "failed" | null>(null), [isOlder, setOlder] = useState(false), [ends, setEnds] = useState<Ends | null>(null), [said, setSaid] = useState<Pick<Asks, "done" | "other"> | null>(null), by = useRef<string>(undefined);
+  const [of, setOf] = useState<Account | null>(), [who, setWho] = useState<SignedIn | null>(), [lists, setLists] = useState<Lists | "failed" | null>(null), [isOlder, setOlder] = useState(false), [ends, setEnds] = useState<Ends | null>(null), [said, setSaid] = useState<Pick<Asks, "done" | "other"> & { /** The sign-in it was done for. */ was: string | undefined } | null>(null), by = useRef<string>(undefined);
   const [why, setWhy] = useState<Why | null>(null), [asks, setAsks] = useState<Asks | null>(null), [busy, setBusy] = useState(false), [adds, setAdds] = useState<"busy" | Waits | null>(null), wanted = useAsks().again, told = useRef(onChange), looks = useRef(0), shown = useRef<string>(undefined);
 
   // the same one through every news of the PC, which may come more often than somebody is asked about
@@ -109,9 +109,11 @@ export function AccountCard({ inAccount, changed: onChange, load = accountPage, 
   const run = async (): Promise<void> => {
     if (!asks || busy) return;
     setBusy(true); setSaid(null);
-    const refused = await asks.act().catch((): AccountRefusal => "failed");
-    setBusy(false); setAsks(null); setWhy(refused);
-    if (refused === null && asks.done) { setSaid(asks); changed(); }
+    const was = by.current, refused = await asks.act().catch((): AccountRefusal => "failed");
+    setBusy(false); setAsks(null);
+    // why it was refused is nothing to whoever signed in here meanwhile
+    if (by.current === was || by.current === undefined) setWhy(refused);
+    if (refused === null && asks.done) { setSaid({ ...asks, was }); changed(); }
     void look();
   };
   const taken = ({ id, name, remove }: { id: string; name: string; remove?: () => Promise<AccountRefusal | null> }, text: string): ReactNode => remove && <button key={id} type="button" className={BTN_DANGER} aria-label={w.removeOne(name)} onClick={() => setAsks({ title: w.removeTitle(name), text, yes: w.remove, act: remove })}>{w.remove}</button>;
@@ -125,7 +127,7 @@ export function AccountCard({ inAccount, changed: onChange, load = accountPage, 
         : <Row icon={UserRound} label={w.title} note={w.out} />}
       {inAccount && <Row label={!who ? w.isIn(inAccount.slice(0, 12)) : inAccount === who.account ? w.mine : w.other} />}
       {who?.addThisPc && inAccount === null && <Row label={w.addThis} note={adds !== null && adds !== "busy" ? w.waits : undefined}><button type="button" className={BTN_PRIMARY} disabled={adds !== null} onClick={() => void add()}>{adds === "busy" ? w.adding : w.add}</button></Row>}
-      {said && <p role="status" className="px-4 py-2 text-xs text-text">{who ? said.other : said.done}</p>}
+      {said && (!who || who.as === said.was || said.other) && <p role="status" className="px-4 py-2 text-xs text-text">{who && who.as !== said.was ? said.other : said.done}</p>}
       {why && <p role="alert" className="px-4 py-2 text-xs text-blocked">{why === "relay_off" ? w.relayOff : w.why[why]}</p>}
       {(!who || again) && <SignInWays of={of} again={again} done={() => { setWhy(null); setSaid(null); wantSignIn(false); void look(); }} />}
     </Card>
@@ -141,7 +143,7 @@ export function AccountCard({ inAccount, changed: onChange, load = accountPage, 
     </>)}
     {who && ends && ends !== "later" && <Card>
       {ends === "elsewhere" ? <Row label={w.erase} note={w.elsewhere} /> : <Found text={[w.everywhere, w.erase]}><div className="flex flex-wrap gap-2 px-4 py-3">
-        <button type="button" className={BTN} onClick={() => setAsks({ title: w.everywhereTitle, text: w.everywhereText, yes: w.everywhere, act: ends.signOutEverywhere, done: w.everywhereDone, other: w.everywhereDone })}>{w.everywhere}</button>
+        <button type="button" className={BTN} onClick={() => setAsks({ title: w.everywhereTitle, text: w.everywhereText, yes: w.everywhere, act: ends.signOutEverywhere, done: w.everywhereDone })}>{w.everywhere}</button>
         <button type="button" className={BTN_DANGER} onClick={() => setAsks({ title: w.eraseTitle, text: w.eraseText, yes: w.erase, act: ends.deleteAccount, done: w.eraseDone, other: w.eraseOther })}>{w.erase}</button>
       </div></Found>}
     </Card>}

@@ -13,6 +13,7 @@ import { ownWindowRedirect, ownWindowSignIn } from "./lib/account/ownWindow.ts";
 import { SIGN_IN_KEY_REGISTERED_EVENT, trySignInKey } from "./lib/account/signInKey.ts";
 import { reserveTab } from "./lib/externalLink.ts";
 import { asOf } from "./joins.ts";
+import { forgetLater } from "./lib/account/leftovers.ts";
 import { inNativeApp } from "./lib/nativeApp.ts";
 import { deviceOs, thisDeviceLabel } from "./lib/phone.ts";
 import { nameTails, tailedName } from "./lib/pcNames.ts";
@@ -101,7 +102,7 @@ async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: b
       if (ways && !isSettled(session.provider, ways, accountNow())) return "later";
       return {
         signOutEverywhere: () => tried("not every device was signed out", () => service.signOutEverywhere()),
-        deleteAccount: () => tried("the account was not deleted", async () => { await deleteAccount(service, store, session); changed(); }),
+        deleteAccount: () => tried("the account was not deleted", async () => { await deleteAccount(service, store, session, forgetLater); changed(); }),
       };
     },
     ...!isOwnWindow ? {} : { addThisPc: async () => {

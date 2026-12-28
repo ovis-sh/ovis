@@ -14,7 +14,7 @@ const account = async (page: Page, signedIn: boolean, ways = ["github", "google"
     devices: async () => window.devices.map(({ fixed, ...one }) => ({ ...one, ...one.current || fixed ? {} : { remove: async () => { window.did.push("device " + one.name + " of " + account); if (window.says === null) window.devices = window.devices.filter(({ id }) => id !== one.id); return window.says; } } })),
     pcs: async () => window.pcs.map((one) => ({ ...one, remove: async () => { window.did.push("pc " + one.name); if (window.says === null) window.pcs = window.pcs.filter(({ id }) => id !== one.id); return window.says; } })),
     signOut: async () => { window.did.push("out of " + account); if (window.now === account) window.now = null; tell(); },
-    ends: async () => window.may === "yes" ? { signOutEverywhere: async () => { window.did.push("every sign-in of " + account); if (window.says === null) { window.now = null; tell(); } return window.says; }, deleteAccount: async () => { window.did.push("delete " + account); await window.holds; if (window.says === null) { if (window.now === account) window.now = null; tell(); } return window.says; } } : window.may,
+    ends: async () => window.may === "yes" ? { signOutEverywhere: async () => { window.did.push("every sign-in of " + account); if (window.says === null) { window.now = null; tell(); } return window.says; }, deleteAccount: async () => { window.did.push("delete " + account); await window.holds; if (window.says === null) { if (window.now === account) window.now = null; tell(); } setTimeout(() => { window.answered = (window.answered ?? 0) + 1; }); return window.says; } } : window.may,
     addThisPc: async () => { window.did.push("add"); return window.adds === "waits" ? { taken: async () => window.taken } : window.adds; } });
   Object.assign(window, { did: [], says: null, adds: "done", taken: "waits", may: "yes", now: ${signedIn} ? "acct_one_of_mine" : null, tell,
     devices: [{ id: "k1", name: "Laptop", no: 1, os: "Linux", lastUse: "2026-12-27", current: true }, { id: "k2", name: "Pixel", no: 2, os: "Android", lastUse: null, current: false }, { id: "k3", name: "", no: 3, os: null, lastUse: "2026-12-01", current: false, fixed: true }],
@@ -309,5 +309,24 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
     await page.evaluate("window.lets()");
     await see(settings(page).getByText("The previous account was deleted. You're now signed in to another account."));
     await see(button(page, "Sign out"));
+    // and why the one of before was refused is nothing to them, nor that every device of that account was signed out
+    await page.evaluate("window.now = 'acct_one_of_mine'; tell(); window.says = 'renews'; window.holds = new Promise((done) => { window.lets = done; }); void 0");
+    await see(settings(page).getByText("Account ID: acct_one_of_"));
+    await button(page, "Delete account").click();
+    await sure.getByRole("button", { name: "Delete account" }).click();
+    await until(async () => (await did(page)).length === 2);
+    await other();
+    await see(settings(page).getByText("Account ID: acct_of_anot"));
+    await page.evaluate("window.lets()");
+    await until(() => page.evaluate<boolean>("window.answered === 2"));
+    equal(await settings(page).getByRole("alert").count(), 0);
+    await page.evaluate("window.now = 'acct_one_of_mine'; window.says = null; tell()");
+    await see(settings(page).getByText("Account ID: acct_one_of_"));
+    await button(page, "Sign out every device").click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Sign out every device" }).click();
+    await see(settings(page).getByText("Every device was signed out."));
+    await other();
+    await see(settings(page).getByText("Account ID: acct_of_anot"));
+    equal(await settings(page).getByText("Every device was signed out.").count(), 0);
   } },
 };
