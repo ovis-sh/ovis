@@ -384,7 +384,7 @@ const WAYS: Way[] = [
     const { page, step } = walk, anew = page.getByRole("button", { name: "새 대화", exact: true }), heard = (text: string) => words(page, `들은 말은 이것입니다: ${text}`);
     step("Collie is opened"); await openCollie(walk);
     await see(anew, "the button for a new conversation");
-    same("Nothing to go back to is offered yet", await page.getByRole("button", { name: "이전 대화", exact: true }).count(), 0);
+    await page.getByRole("button", { name: "이전 대화", exact: true }).click(); await see(page.getByText("아직 없어요", { exact: true }), "that there is nothing to go back to yet"); await page.keyboard.press("Escape"); await gone(page.getByText("아직 없어요", { exact: true }), "that word");
     step("the first message"); await answersStill(walk, "앞의 대화");
     step("a new conversation"); await anew.click(); await gone(heard("앞의 대화"), "the conversation before");
     step("its first message"); await answersStill(walk, "뒤의 대화");
@@ -547,6 +547,19 @@ const WAYS: Way[] = [
     const { page, step } = walk;
     step("Collie is opened"); await openCollie(walk);
     step("it is told something"); await write(page, "안녕"); await see(words(page, "코덱스가 들은 말: 안녕"), "what Codex says", 40_000);
+  } },
+
+  { name: "22 what Collie did and what it noted stand as cards in its chat, also after the page is loaded anew and on a phone", async walk(walk) {
+    const { page, step } = walk, did = main(page).getByRole("button", { name: /한 일$/ }), noted = main(page).getByRole("button", { name: /^기억에 적어 둠/ });
+    const shot = async (name: string): Promise<void> => { if (SHOTS) { await Bun.sleep(700); await page.screenshot({ path: join(SHOTS, `22-${name}.png`) }); } };
+    step("Collie is opened"); await openCollie(walk);
+    step("it is to remember something"); await write(page, "우리 강아지 이름은 보리야. 기억해 줘 [note]"); await see(words(page, "강아지 이름과 병원 날짜를 적어 두었습니다."), "what claude says then");
+    await see(did, "the card of what it did"); await see(noted.filter({ hasText: "우리 집 강아지 이름은 보리 · 다음 주 목요일 예방접종" }), "the card of what it noted"); await shot("pc");
+    step("both are opened"); await noted.click(); await see(main(page).getByRole("listitem").filter({ hasText: /^다음 주 목요일 예방접종$/ }), "what was noted, line by line"); await did.click(); const ran = main(page).getByRole("button", { name: /^실행함/ }); await see(ran, "the steps of the card");
+    const top = async (one: Locator): Promise<number> => (await one.boundingBox())!.y; same("The steps stand between their card and the note", await top(did) < await top(ran) && await top(ran) < await top(noted), true); await shot("open");
+    step("the page is loaded anew, on a phone"); await page.setViewportSize({ width: 390, height: 844 }); await page.reload(); await see(noted, "the card of what it noted, again"); await shot("phone");
+    step("it says something, and does nothing but note"); await write(page, "산책은 저녁 여덟 시야 [only]"); await see(words(page, "산책 시간을 적어 두었습니다."), "what claude says then");
+    await page.reload(); await see(noted.filter({ hasText: "산책은 저녁 여덟 시" }), "the card of the second note"); await did.last().click(); await see(words(page, "먼저 적어 둘게요."), "what it had said on the way"); await see(noted.filter({ hasText: "산책은 저녁 여덟 시" }), "the note, still there beside that");
   } },
 
   { name: "11 the terminal it runs in is seen neither in Work nor in today's screens, also not for a moment", async walk(walk) {

@@ -14,6 +14,8 @@ import { promisify } from "node:util";
  * ends once ~/die is there, [choose] asks two things of its own, [first] says what it was told first. What it hears and does goes
  * into ~/stand-in.jsonl.
  *
+ * [note] looks at a folder and notes two things.
+ *
  * [hand] hands work to another agent with the tool that Ovis offers. That one is this stand-in too, begun in a terminal with its work
  * as the last word: it is at it until ~/work-done is there, says two drafts are made, and stays.
  */
@@ -211,6 +213,16 @@ async function answer(text: string, over: AbortSignal): Promise<void> {
     const may = await ask(over, [REMOVES]);
     if (!may) return;
     said = may[0] ? "허락을 받아 지웠습니다." : "허락하지 않아 그대로 두었습니다.";
+  } else if (does("note")) {
+    const memory = join(process.cwd(), "MEMORY.md"), may = await ask(over, [LOOKS, { name: "Edit", input: { file_path: memory, old_string: "", new_string: "- 우리 집 강아지 이름은 보리\n- 다음 주 목요일 예방접종\n" }, description: "" }]);
+    if (!may) return;
+    said = "강아지 이름과 병원 날짜를 적어 두었습니다.";
+  } else if (does("only")) {
+    // it says something, notes one thing, and says its last words
+    if (!await say("먼저 적어 둘게요.", over)) return;
+    const may = await ask(over, [{ name: "Edit", input: { file_path: join(process.cwd(), "MEMORY.md"), old_string: "", new_string: "- 산책은 저녁 여덟 시\n" }, description: "" }]);
+    if (!may) return;
+    said = "산책 시간을 적어 두었습니다.";
   } else if (does("look")) {
     const may = await ask(over, [LOOKS]);
     if (!may) return;
