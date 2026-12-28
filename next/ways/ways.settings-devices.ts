@@ -2,7 +2,7 @@ import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Pc } from "../protocol/v1.ts";
 import type { ScriptedPc } from "./server.ts";
-import { gone, see, until, type Ways } from "./ways.ts";
+import { blocks, gone, letsGo, see, until, type Ways } from "./ways.ts";
 
 const DESKTOP = { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
 const PHONE = { size: { width: 390, height: 844 } } as const;
@@ -70,6 +70,41 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(page.locator(".pane"));
     ok(page.url().endsWith("/pane/count"));
     equal(pc.dev.devices.length, 1);
+  } },
+
+  "a code or a token in a place of the history from before the update lets a browser in as somebody goes back to it, and leaves the address": { ...PHONE, async walk({ page, pc, open }) {
+    for (const [from, to] of [["/next/pane/pay?pair=123456", "/pane/pay"], [`/next/#auth=${encodeURIComponent(pc.dev.token)}`, "/"]] as const) {
+      pc.dev.signedOut = true;
+      shows(pc, "123456");
+      await open("/pane/count");
+      await see(page.getByRole("button", { name: "Open Ovis" }).or(page.getByText("Have an access token instead?")).first());
+      await page.evaluate((from) => { history.replaceState(null, "", from); history.pushState(null, "", "/pane/count"); }, from);
+      await page.goBack();
+      await until(() => !pc.dev.signedOut);
+      await until(() => { const { pathname, search, hash } = new URL(page.url()); return pathname + search + hash === to; }).catch(() => equal(page.url(), to, from));
+    }
+  } },
+
+  "a code that somebody goes back to while the page still starts lets the browser in too": { ...PHONE, async walk({ page, pc, open }) {
+    pc.dev.signedOut = true;
+    shows(pc, "123456");
+    await open("/pane/count");
+    const door = page.getByText("Have an access token instead?");
+    await see(door);
+    await page.evaluate(() => { history.replaceState(null, "", "/next/pane/pay?pair=123456"); history.pushState(null, "", "/pane/count"); });
+    // what this device keeps is slow to come, and the door waits for it
+    const other = await page.context().newPage();
+    await blocks(other);
+    await page.addInitScript("{ const add = window.addEventListener; window.addEventListener = function (kind, ...how) { if (kind === 'popstate') window.hears = true; return add.call(window, kind, ...how); }; }");
+    await page.reload({ waitUntil: "commit" });
+    await until(() => page.evaluate<boolean>("window.hears === true"));
+    equal(await door.count(), 0);
+    await page.evaluate("history.back()");
+    await until(() => new URL(page.url()).pathname === "/pane/pay");
+    equal(await door.count(), 0);
+    await letsGo(other);
+    await until(() => !pc.dev.signedOut);
+    await until(() => !page.url().includes("pair"));
   } },
 
   "the code of a QR code and the token of a bookmark let a browser in at once, and stay out of the address": { ...PHONE, async walk({ page, pc, open }) {
@@ -160,12 +195,13 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     pc.dev.signedOut = true;
     pc.cut();
     await gone(page.locator(".pane"));
+    // the door is on its way, and held
+    await until(() => asked > 0);
     shows(pc, "123456");
     ok(await page.evaluate(() => fetch("/api/devices/pair", { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ code: "123456" }) }).then((answer) => answer.ok)));
     const enters = page.getByRole("button", { name: "Open Ovis" });
     await see(enters);
     equal(await page.locator(".pane").count(), 0);
-    ok(asked > 0, "the door has another name now, so nothing is shown");
     come();
     await enters.click();
     await see(page.locator(".pane"));
@@ -1399,5 +1435,27 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(says);
     equal(await sheet.getByRole("alert").count(), 1);
     equal(await sheet.getByRole("img").count() + await sheet.locator("output").count(), 0);
+  } },
+
+  "a name that is typed for a device is there again after an alert closed the settings": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.devices = [
+      { id: "0000000000000001", label: "Chrome (Mac)", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: true },
+      { id: "0000000000000002", label: "Ovis app (iPhone)", role: "drive", created_at: "2026-12-21T00:00:00Z", last_seen_at: new Date().toISOString(), current: false },
+    ];
+    await open("/settings/devices");
+    await page.getByRole("button", { name: "Rename Ovis app (iPhone)" }).click();
+    const field = page.getByRole("textbox", { name: "Device name" }), goes = (path: string): Promise<unknown> => page.evaluate((path) => { history.pushState(null, "", path); dispatchEvent(new PopStateEvent("popstate")); }, path);
+    await field.fill("Work iPh");
+    await goes("/pane/pay");
+    await gone(field);
+    await goes("/settings/devices");
+    await until(async () => await field.inputValue() === "Work iPh");
+    // and not once it was let go of
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await goes("/pane/pay");
+    await goes("/settings/devices");
+    await see(page.getByRole("button", { name: "Rename Ovis app (iPhone)" }));
+    equal(await field.count(), 0);
   } },
 };

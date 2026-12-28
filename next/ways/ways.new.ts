@@ -1,5 +1,5 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
-import type { Locator, Page, Request } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import type { Pc, Workspace } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
 import { box, gone, leftBelow, openList, picks, see, tap, until, type Ways } from "./ways.ts";
@@ -268,19 +268,11 @@ export const NEW_WAYS: Ways = {
     await folder.press("Enter");
     await until(() => all() === were + 1);
   } },
-  "a link for a new tab opens it in the workspace it names, unless one is half written in the earlier screens": { ...PC, async walk({ page, pc, open }) {
+  "a link for a new tab opens it in the workspace it names": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const begun = (): number => pc.layouts.length, before = begun();
     await open("/");
-    // what somebody wrote for a tab in the earlier screens is there, and not behind the link's form
     const { id, name: called } = [...pc.entities.values()].find((one) => one.kind === "workspace") as Workspace;
-    const draft = `ovis:new-session-draft:\nlocal\ntab:${id}`, asked: string[] = [], hears = (request: Request): void => { if (request.isNavigationRequest()) asked.push(new URL(request.url()).search); };
-    await page.evaluate((draft) => sessionStorage.setItem(draft, "{}"), draft);
-    page.on("request", hears);
-    await open(`/?new=tab&ws=${encodeURIComponent(id)}-shop&name=Logs`);
-    await until(() => asked.some((search) => search.includes("today=1")));
-    page.off("request", hears);
-    await page.evaluate((draft) => sessionStorage.removeItem(draft), draft);
     // a tab in the workspace it names, by its number and its name
     await open(`/new/${encodeURIComponent(id)}?name=Logs&agent=shell`);
     await see(page.getByRole("dialog", { name: `New tab \u00b7 ${called}` }));
@@ -529,6 +521,20 @@ export const NEW_WAYS: Ways = {
     equal(await popup.getByRole("button", { name: /^Start/ }).count(), 0);
     await tap(mail);
     await until(() => pc.typed.some((one) => one.includes('"resume":"a2b4"')));
+  } },
+
+  "the earlier sessions are those of one agent for who picks it": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/new/checkout/earlier");
+    const popup = page.getByRole("dialog", { name: /^Earlier sessions/ }), rows = popup.locator("li");
+    await see(rows.first());
+    equal(await rows.count(), 3);
+    await popup.getByRole("button", { name: "Codex", exact: true }).tap();
+    equal(await rows.count(), 1);
+    await see(rows.getByText("환불 메일 문구"));
+    await popup.getByRole("button", { name: "All", exact: true }).tap();
+    equal(await rows.count(), 3);
+    equal(pc.typed.length, 0);
   } },
 
   "whoever looks for a folder on a phone sees the end of a long path, finds one by its name and takes it": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {

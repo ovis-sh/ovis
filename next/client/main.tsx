@@ -11,6 +11,7 @@ import { BTN_PRIMARY } from "./buttons.ts";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
 import { cameAlone, drawn, go, isLeaving, led, onNavigate, removed } from "./go.ts";
+import "./app-offer.ts";
 import { ON_HOME } from "./home.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, isHere, tellHere } from "./here.ts";
@@ -44,6 +45,7 @@ import { LAST, OUT, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followPc, followTheme, settings, subscribeSettings } from "./settings.ts";
 import { soon } from "./soon.ts";
+import { firstSeen, opens } from "./timings.ts";
 import { HOME, leadsIn, pcIn, screenAt, SERVED, shows } from "./way.ts";
 import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
@@ -168,6 +170,9 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
     // from here on it stands there as one that somebody chose
     if (!came || missing || pc?.connection === "live") opened.current = undefined;
   });
+  useLayoutEffect(() => { opens(pane === undefined ? null : key); }, [key, pane]);
+  const reaches = views.some(({ connection }) => connection === "live") ? true : views.every(({ connection }) => connection !== "connecting") ? false : null;
+  useEffect(() => { if (reaches !== null) firstSeen(reaches); }, [reaches]);
   useLayoutEffect(() => {
     if (leads) return;
     if (!gone) {
@@ -380,9 +385,11 @@ function Inside({ all, children }: { all: Pcs; children: ReactNode }) {
     addEventListener(OUT, shuts);
     window.addEventListener("storage", told);
     window.addEventListener("hashchange", brought);
+    // one that somebody went back to before this stood here (arrival.ts)
+    brought();
     return () => { ended(); removeEventListener(OUT, shuts); window.removeEventListener("storage", told); window.removeEventListener("hashchange", brought); };
   }, [all]);
-  return !shut ? children : part && !fresh ? <part.Door key={tried} open={open} asked={asked} wake={() => all.wake(true)} enters={() => setOut(false)} /> 
+  return !shut ? children : part && !fresh ? <part.Door key={tried} open={open} asked={asked} wake={() => all.wake(true)} enters={() => setOut(false)} />
     // the door is on its way still, or does not come: nobody is led in by that either
     : open && !fresh ? <p className="p-8"><button type="button" className={BTN_PRIMARY} onClick={() => setOut(false)}>{t.openOvis}</button></p>
     : <p className="p-8 text-dim">{t.connection.connecting}</p>;
@@ -475,7 +482,7 @@ async function start(): Promise<void> {
       leaving = true;
       // nothing more can be begun here, and what was typed into a terminal goes into its line
       root.render(<p className="p-8 text-dim">{t.connection.connecting}</p>);
-      withOld().then(({ leave }) => leave(outbox, drafts)).catch(() => { location.replace("/"); });
+      withOld().then(({ leave }) => leave(outbox, drafts)).then((left) => { if (!left) throw new Error("This PC hands out these screens, and what they ask it for does not arrive (/v1)."); }).catch((error: unknown) => { console.error(error); root.render(<Broke as="page" error={error} />); });
     }
     // the icon of the installed app says the same. Other windows write it too: one that has no list yet does not
     if (waiting !== onIcon && (now || onIcon !== undefined)) {

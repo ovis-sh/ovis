@@ -3,6 +3,7 @@ import { atOnce, inTime, keep, keptUnder, onKept, STORE_MS, write } from "./kept
 import { recall, remember } from "./remember.ts";
 import { soon } from "./soon.ts";
 import { fetch, isElsewhere, isReached } from "./way.ts";
+import { accepted } from "./timings.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
 export interface Attached { name: string; file: File; path?: string | undefined; /** Of a picture: its number in the words (labels.ts). */ n?: number }
@@ -38,6 +39,8 @@ export interface Sent {
   /** Its files are there and its words went after them, maybe from another tab: from then on nobody can take it back. */
   went?: true;
   why?: Extract<Receipt, { result: "refused" }>["why"];
+  /** The PC stopped before Enter, so the draft must be restored without retrying it. */
+  noEnter?: true | undefined;
   /** The words that stood in that line, where a message can take their place. */
   draft?: string | undefined;
   /** Of a message: its conversation and the entry it was there, once the record had it. Somebody may take it back there later. */
@@ -327,10 +330,18 @@ export class Outbox {
       const note = `${request}|${uuid()}`;
       // an error says nothing of whether it arrived, but for one without any network
       let never = navigator.onLine === false;
+      const since = performance.now();
       const receipt = await ask(sent, open, gone, () => { never = true; }, far, () => this.#goes(sent, note), async () => this.#own.has(request) ? stopOf(`${sent.address}|${sent.pane}`) : sent.stop).catch(() => null);
       // it was not done now, but another try may have been
       if (receipt?.result === "refused" && receipt.why === "failed" && await this.#never(sent, note)) return this.#settle(request, { state: "unclear" });
-      if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : receipt.result === "delivered" ? { opened: receipt.opened } : {}, ..."place" in receipt && receipt.place && what.kind === "message" && { what: { ...what, ...receipt.place } } });
+      if (receipt?.result === "delivered" && what.kind === "message") accepted(since);
+      if (receipt) return this.#settle(request, {
+        state: receipt.result,
+        ...receipt.result === "refused" && { why: receipt.why, draft: receipt.draft },
+        ...receipt.result === "delivered" && { opened: receipt.opened },
+        ...receipt.result === "unclear" && receipt.noEnter && { noEnter: true },
+        ..."place" in receipt && receipt.place && what.kind === "message" && { what: { ...what, ...receipt.place } },
+      });
       // a note that is new to this page may be of a try that another tab has on its way right now, of which that one will tell
       const unsure = !never || (await this.#never(sent, note) && this.#open(request)?.unsure);
       if (!open()) return;

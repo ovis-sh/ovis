@@ -1,5 +1,6 @@
 import type { Press } from "../agents/agent.ts";
 import { effortsNow } from "../protocol/models.ts";
+import { asWords, mayRun, whoRuns } from "../agents/index.ts";
 import { type AllowsChange, type Answer, type ConversationChange, KEYS, type Message, type ModelChange, type Receipt, type Stop } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import type { Begins } from "./counts.ts";
@@ -12,6 +13,8 @@ import type { Turns } from "./turns.ts";
 const ANSWER_MS = 10_000, DRAWN_MS = 1_000, TAKEN_MS = 3_000, LOOK_MS = 30;
 /** So long a new agent gets until its line for messages is there, how often that is looked for, and for so many looks in a row it stands: one that starts draws more than once. */
 const STARTS_MS = 60_000, STARTED_MS = 200, STANDS = 3;
+/** So long a message waits where nobody knows which run of the runtime is there, as right after one has ended: whoever sent it hears of it well before they give up. */
+const KNOWN_MS = 10_000;
 /** So long after a stop an agent may take to put into its line what it had not begun on. */
 const BACK_MS = 500;
 /** A view of a command's own comes within this time, and has no line for so many looks in a row: a program that draws itself anew has it back sooner. */
@@ -49,7 +52,7 @@ const draftIn = (look: Look): string | undefined => line(look) === "draft" ? loo
 /** What it says, wrapped or not: without blanks, the lines of boxes, and what a terminal draws in its own way. */
 const squeezed = (text: string): string => Bun.stripANSI(text).normalize("NFC").replace(/[^\p{L}\p{N}!-~]+/gu, "");
 /** What somebody sent. */
-interface Said { request: string; text: string }
+interface Said { request: string; text: string; /** As somebody wrote it, where it went in otherwise. */ written?: string }
 /** Where that went, as its receipt tells it. */
 type Place = Extract<Receipt, { result: "delivered" }>["place"];
 /** Its words without what parts them: a line wraps them as it likes. */
@@ -104,9 +107,9 @@ function shown(screen: string, words: string, taken = false): number[] {
   return [head(words), tail(words), /\[(?:paste|image)/i].map((part) => all.split(part).length)
     .concat(letters === null ? [] : [mine.slice(0, 40), mine.slice(-40)].map((part) => letters.split(part).length));
 }
-/** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. Behind a "!" that is not of `words` the agent runs them as a command. */
+/** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. Behind a "!" of the program's the agent runs them as a command, which no message is. */
 function rows(screen: string, words: string): [hold: number, begin: number] {
-  const first = squeezed(words.split("\n").find(squeezed) ?? "").slice(0, 10), folded = /^\s*!|!\[(?:paste|image)/i.test(words) ? /!?\[(?:paste|image)/i : /\[(?:paste|image)/i;
+  const first = squeezed(words.split("\n").find(squeezed) ?? "").slice(0, 10), folded = /!\[(?:paste|image)/i.test(words) ? /!?\[(?:paste|image)/i : /\[(?:paste|image)/i;
   const before = Bun.stripANSI(screen).split("\n").map(squeezed).flatMap((row) => {
     const at = [row.indexOf(first), row.search(folded)].filter((found) => found >= 0);
     return at.length ? [row.slice(0, Math.min(...at))] : [];
@@ -166,11 +169,12 @@ export class Talk {
   /**
    * The first message of a new agent whose command could not take it: as any other, once its line is there. Whoever sends the
    * same one waits for this. Where the agent asks something first, as whether to trust the folder, it is not sent. Until then
-   * others may type there, as for the answer to that.
+   * others may type there, as for the answer to that. `term`: the terminal it is meant for, as the id of a pane can be given to
+   * another one while this waits. From its line on it is pinned by its program.
    */
-  first(pane: string, given: Message & { agent?: string | undefined }, access: AbortSignal, begins?: Begins): Promise<Receipt> {
-    // its pane was made a moment ago, in this one
-    const run = this.run();
+  first(pane: string, given: Message & { agent?: string | undefined; term?: string | undefined }, access: AbortSignal, begins?: Begins): Promise<Receipt> {
+    // its pane was made a moment ago, in this one, where nobody says in which
+    const run = given.run ?? this.run();
     return this.receipts.once(given.request, async () => {
       let target: { program: string | undefined; conversation: string | null } | undefined;
       try {
@@ -192,7 +196,9 @@ export class Talk {
           const look = await this.questions.look(pane).catch(() => null);
           if (look?.question) return { result: "refused", why: "question" };
           if (look?.agent && given.agent && look.agent.id !== given.agent) return { result: "refused", why: "conversation" };
-          const ready = look && (!found || look.agent === found.agent) && (!target?.conversation || conversation === target.conversation);
+          const terms = given.term === undefined ? undefined : await this.runtime.read().then(({ panes }) => panes.filter(({ id }) => id === pane).map(({ term }) => term), () => null);
+          if (terms && !terms.includes(given.term!)) return { result: "refused", why: "conversation" };
+          const ready = look && terms !== null && (!found || look.agent === found.agent) && (!target?.conversation || conversation === target.conversation);
           stands = ready && !look.early && line(look) ? stands + 1 : 0;
           if (stands >= STANDS && !target && look?.agent) target = { program: found?.program, conversation };
           if (stands < STANDS && Date.now() > end) return { result: "refused", why: !found?.program ? "no_agent" : target?.conversation && !conversation ? "conversation" : "no_input" };
@@ -345,12 +351,11 @@ export class Talk {
     const { request, conversation, text, files } = given;
     let typed = false, place: Place;
     try {
+      if (!await this.#isKnown(given.run, access)) return { result: "refused", why: "failed" };
       if (this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
       let before = await this.#look(pane);
       // each file on a line of its own: its path, which every agent reads, as this one takes it in by itself
-      const said = [text.trimEnd(), ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + (before?.agent?.names?.(path) ?? path)))].filter(Boolean).join("\n");
-      // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
-      const words = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(said) ? `${said} ` : said;
+      const said = (own = text.trimEnd()): string => [own, ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + (before?.agent?.names?.(path) ?? path)))].filter(Boolean).join("\n");
       // an agent that draws itself anew has no line for a moment
       if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
       if (before && !before.question && conversation !== undefined) {
@@ -363,7 +368,7 @@ export class Talk {
       const hasLeft = async (said = ""): Promise<boolean> => conversation !== undefined && await this.chats.hasLeft(pane, into, said, { program: firstProgram });
       // nor is anything of theirs taken out of another one's line
       if ((given.over !== undefined || given.stop) && await hasLeft()) return { result: "refused", why: "conversation" };
-      if (before && said) before = await this.#free(pane, before, given, access);
+      if (before && said()) before = await this.#free(pane, before, given, access);
       if (!before) return { result: "refused", why: "no_agent" };
       if (atRest && !before.question) {
         before = await this.#still(pane, before);
@@ -376,7 +381,14 @@ export class Talk {
         if (draft !== undefined) this.#asked.set(pane, { draft, line: heldIn(before) });
         return { result: "refused", why: "draft", draft };
       }
-      if (held === null || !said) return { result: "refused", why: held === null ? "no_input" : "failed" };
+      // as the agent takes it that is there now: the first look may not have known which one that is
+      // herdr-core knows by what the agent itself reports
+      const agentNow = agent && /^\s*!/.test(text) && this.runtime.kind === "herdr" ? whoRuns(agent, (await this.runtime.running(pane)).processes.map(({ argv }) => argv)) : agent;
+      const written = said(), told = said(asWords(agentNow, text.trimEnd()));
+      // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
+      const words = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(told) ? `${told} ` : told;
+      if (held === null || !told) return { result: "refused", why: held === null ? "no_input" : "failed" };
+      if (mayRun(agentNow, text)) return { result: "refused", why: "command" };
 
       if (await hasLeft() || this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
       access?.throwIfAborted();
@@ -384,7 +396,8 @@ export class Talk {
       this.writes(pane);
       const command = words.startsWith("/"), prev = this.#said.get(pane);
       const sameTurn = prev !== undefined && (!rests(state) || (prev.before !== null && prev.before === state.mark));
-      const note = { before: sameTurn ? prev.before : null, at: sameTurn ? prev.at : 0, items: [...sameTurn ? prev.items : [], { request, text: words }] };
+      const prior = sameTurn ? prev.items : [];
+      const note = { before: sameTurn ? prev.before : null, at: sameTurn ? prev.at : 0, items: [...prior, { request, text: words, ...told !== written && { written } }] };
       this.#said.set(pane, note);
       this.#put.delete(pane);
       this.chats.sent.set(pane, { text: words, at: Date.now() });
@@ -408,12 +421,26 @@ export class Talk {
         return holds === null ? tail(words) !== "" && squeezed(now.screen).endsWith(tail(words)) : held === undefined;
       };
       if (held === undefined) await Bun.sleep(PASTE_MS);
-      const ready = (now: Look | null): boolean => now !== null && !now.question && !now.early && stands(now);
-      if (!(await this.#see(pane, ready, 1)).seen) return { result: "unclear", place };
-      // with words in the line nobody goes to another conversation, so one that came up while they went in shows by now. A dialog may
-      // too, and would take the Enter for an answer. Each of the two looks takes time in which the other may change: so both twice, the screen last
-      const isStill = async (): Promise<boolean> => !await hasLeft(words) && (conversation === undefined || ready(await this.questions.look(pane)));
-      if (!await isStill() || !await isStill()) return { result: "unclear" };
+      const ready = (now: Look | null): boolean => now !== null && now.agent === agent && !now.question && !now.early && stands(now);
+      // A retry would paste twice where the program cannot tell us that its line still holds the first paste.
+      const stopped = async (now: Look | null): Promise<Result> => {
+        const restore = held !== undefined && now?.agent === agent && !this.#isAnother(given.run) &&
+          (!into || !await hasLeft(words)) && (now !== null && (stands(now) || (now.state.mark === state.mark && !more(shown(now.screen, words), old))));
+        return { result: "unclear", place, ...restore && { noEnter: true } };
+      };
+      const pasted = await this.#see(pane, ready, 1);
+      if (!pasted.seen) return await stopped(pasted.look);
+      // Its record has the words as they were written, without what made words of a "!".
+      // An identical paste may push the first one off screen and a quick turn may leave the mark unchanged.
+      const confirm = into && !command && old.some((count) => count > 1)
+        ? await this.chats.confirmation(pane, into, written, prior.map(({ text, written = text }) => written.trim())).catch(() => undefined) : undefined;
+      // A conversation can change while the screen is read, or a dialog can appear during the lookup. Check both twice, the screen last.
+      for (let at = 0; at < 2; at++) {
+        if (await hasLeft(words)) return { result: "unclear", place };
+        if (conversation === undefined) break;
+        const now = await this.questions.look(pane);
+        if (!ready(now)) return await stopped(now);
+      }
       await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access, given.run);
 
       let empty = 0;
@@ -429,7 +456,7 @@ export class Talk {
         // a command may leave nothing, or open something in place of the line; what the agent asks there is not its doing, unless it was called blocked before
         return command && (left === null ? status !== "blocked" || mark === state.mark : empty >= STAYS_EMPTY);
       });
-      if (!seen) return { result: "unclear", place };
+      if (!seen && !(confirm && empty >= 2 && after?.agent === agent && !this.#isAnother(given.run) && await confirm())) return { result: "unclear", place };
       if (!command) {
         const current = this.#said.get(pane);
         if (current) { current.before = rests(state) && after?.state.mark === state.mark ? state.mark : null; current.at = Date.now(); }
@@ -608,7 +635,7 @@ export class Talk {
       const { look: after } = await this.#see(pane, (now) => now !== null && line(now) === "draft", 2, BACK_MS), put = after && draftIn(after), back = put && madeOf(put, said.items);
       if (!back) return { result: "delivered" };
       this.#put.set(pane, { stop: request, line: heldIn(after) });
-      return { result: "delivered", back };
+      return { result: "delivered", back: back.map(({ request, text, written = text }) => ({ request, text: written })) };
     } catch {
       return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
     }
@@ -658,8 +685,13 @@ export class Talk {
 
   /** Whether the runtime was started anew since `run`: the pane that was meant is gone, and another one may have its id. */
   #isAnother(run: string | undefined): boolean { return run !== undefined && (this.run() ?? run) !== run; }
-  /** For the runtime to call right before a key goes in, as each look before that takes time. */
-  #staysIn(run: string | undefined): () => void { return () => { if (this.#isAnother(run)) throw new Anew(); }; }
+  /** Waits until it is known which run is there now, for what was written in `run`; false where that stays unknown. */
+  async #isKnown(run: string | undefined, access?: AbortSignal): Promise<boolean> {
+    for (const end = Date.now() + KNOWN_MS; run !== undefined && this.run() === undefined; await Bun.sleep(STARTED_MS)) if (Date.now() > end || access?.aborted || this.#ended) return false;
+    return true;
+  }
+  /** For the runtime to call right before a key goes in, as each look before that takes time. One that nobody knows by then may be another one. */
+  #staysIn(run: string | undefined): () => void { return () => { if (run !== undefined && this.run() !== run) throw new Anew(); }; }
 
   /** Types at once; false where the access ended while this waited for the runtime, or that was started anew, and nothing was typed. */
   async #begin(pane: string, input: Input, access?: AbortSignal, run?: string): Promise<boolean> {
