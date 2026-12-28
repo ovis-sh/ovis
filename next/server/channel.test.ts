@@ -1,7 +1,7 @@
 import { afterEach, expect, it, setSystemTime, spyOn } from "bun:test";
 import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Channel, type Place } from "./channel.ts";
+import { Channel, type Place, strangers } from "./channel.ts";
 import { born, collieFolder, runtimeFor, runtimeOf, until } from "./collie.fixture.ts";
 import { HAND_ON } from "./hands.ts";
 import type { Runtime } from "./runtime.ts";
@@ -119,6 +119,25 @@ runs("begins a new conversation at once where the program ends before anybody sa
   expect(JSON.parse(readFileSync(join(program.folder, "session.json"), "utf8"))).toMatchObject({ title: "next" });
 }, 30_000);
 
+runs("begins a new conversation where the terminal of the lost one closes by itself just as it is to be closed", async () => {
+  const program = there(), runtime = runtimeFor(program);
+  program.ends();
+  program.notes({ run: undefined, session: "one", title: "The one before", back: true });
+  let starts = 0;
+  const channel = channelIn(program, { ...runtime, async change(change, ...more) {
+    const done = await runtime.change(change, ...more);
+    if (change.do === "close_workspace") throw new Error("There is no such workspace");
+    return done;
+  }, type: async (...given) => {
+    if (++starts > 1) return runtime.type(...given);
+    const gone = Bun.spawn(["true"]);
+    await gone.exited;
+    writeFileSync(join(program.run(), "err"), "No conversation found with session ID: one\n");
+    writeFileSync(join(program.run(), "pid"), `${gone.pid}\n`);
+  } });
+  expect([await channel.say("next"), starts]).toEqual(["all", 2]);
+}, 30_000);
+
 runs("takes no program for one that has ended because nobody can tell when it began", async () => {
   const program = there(), runtime = runtimeFor(program);
   program.ends();
@@ -135,6 +154,12 @@ runs("takes no program for one that has ended because nobody can tell when it be
   expect([starts, channel.session]).toEqual([1, "one"]);
 }, 30_000);
 
+it("closes the home of every other Collie by its name, also of one that is not made yet, and never its own", () => {
+  const isShut = (home: string, path: string): boolean => strangers("/p/ovis-collies", home).some((pattern) => new Bun.Glob(`${pattern}/**`).match(path)), own = "/p/ovis-collies/collie-1a2b3c4d";
+  for (const other of ["1a2b3c4e", "0a2b3c4d", "ffffffff", "1a2b4c4d"]) expect([isShut(own, `/p/ovis-collies/collie-${other}/MEMORY.md`), isShut("/p/ovis-collie", `/p/ovis-collies/collie-${other}/MEMORY.md`)]).toEqual([true, true]);
+  expect([isShut(own, `${own}/MEMORY.md`), isShut("/p/ovis-collie", "/p/ovis-collie/MEMORY.md")]).toEqual([false, false]);
+});
+
 runs("asks before it hands anything on while news is still on its way, also where the person writes meanwhile", async () => {
   const program = there(), gate = Promise.withResolvers<void>();
   program.ends();
@@ -146,6 +171,28 @@ runs("asks before it hands anything on while news is still on its way, also wher
   program.says(program.asks("a", HAND_ON, { name: "Shop", agent: "codex", work: "Mend it" }), program.asks("b", "Bash", { command: "rm a" }));
   expect(await program.hears(1)).toMatchObject([{ response: { request_id: "b", response: { behavior: "allow" } } }]);
   expect(channel.asks.map(({ id }) => id)).toEqual(["a"]);
+}, 20_000);
+
+runs("tells what came of a call to no other program that has begun meanwhile", async () => {
+  const program = there(), begun = Promise.withResolvers<void>(), gate = Promise.withResolvers<string>(), work = { name: "Shop", agent: "codex", work: "Mend it" };
+  program.ends();
+  program.notes({ run: undefined, allows: "all" });
+  const channel = channelIn(program, runtimeFor(program));
+  channel.calls = () => { begun.resolve(); return gate.promise; };
+  expect(await channel.say("One")).toBe("all");
+  await program.hears(1);
+  program.says(program.asks("a", HAND_ON, work));
+  await program.hears(1);
+  program.says({ type: "control_request", request_id: "call", request: { subtype: "mcp_message", server_name: "ovis", message: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hand_on", arguments: work, _meta: { "claudecode/toolUseId": "use-a" } } } } });
+  await begun.promise;
+  program.ends();
+  await until(() => channel.status !== "working");
+  expect(await channel.say("Two")).toBe("all");
+  gate.resolve("Shop has begun");
+  await gate.promise;
+  await Bun.sleep(0);
+  expect(await channel.say("Three")).toBe("all");
+  expect(await program.hears(2)).toMatchObject([{ message: { content: "Two" } }, { message: { content: "Three" } }]);
 }, 20_000);
 
 runs("takes back a start with Stop: nothing is said, and neither the program nor its terminal is left", async () => {

@@ -96,13 +96,286 @@ export const FILE_WAYS: Ways = {
   } },
   "a file with many headings has a list of them, and a press goes there": { size: { width: 360, height: 780 }, walk: contents },
   "a file with many headings has a list of them, and a press goes there, also on a PC": { ...PC, walk: contents },
-  "a link to a file in a tab of its own leads to the old client where the PC has an Ovis from before these screens": { async walk({ page, pcs, open }) {
+  "the documents come with the one that was written last first, and say when": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    for (const [name, ago] of [["docs/a-plan.md", 3 * 86_400_000], ["docs/report.md", 10 * 60_000], ["docs/z.md", 0]] as const) { pc.files.set(`${SHOP}/${name}`, "# One"); pc.written.set(`${SHOP}/${name}`, Date.now() - ago); }
+    await open("/pane/pay/terminal");
+    await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
+    const box = page.locator("[data-box]"), rows = box.locator("li a").filter({ hasText: /^(?:z|report|a-plan)\.md/ });
+    await box.getByRole("button", { name: "Documents", exact: true }).click();
+    await until(async () => JSON.stringify((await rows.allInnerTexts()).map((row) => row.split("\n")[0])) === JSON.stringify(["z.md", "report.md", "a-plan.md"]));
+    // a long name leaves room for it, on a phone too
+    pc.files.set(`${SHOP}/docs/${"long-".repeat(20)}.md`, "# One");
+    await page.setViewportSize({ width: 360, height: 780 });
+    await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
+    await page.getByRole("button", { name: "Documents", exact: true }).click();
+    await see(page.locator("li a", { hasText: "long-" }));
+    for (const time of await page.locator("li time").all()) { const at = (await time.boundingBox())!; ok(at.x + at.width <= 360, `a time ends at ${at.x + at.width}`); }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
+    await box.getByRole("button", { name: "Documents", exact: true }).click();
+    await see(box.locator("time").first());
+    ok(/10m/.test(await rows.nth(1).innerText()) && /3d/.test(await rows.nth(2).innerText()), (await rows.allInnerTexts()).join(" | "));
+  } },
+  "a document opens to be read in a tab of its own, and as it was written by its other row": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/docs/a.md`, "# Guide\n\nWords");
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/a.md`)}`);
+    const box = page.locator("[data-box]"), press = async (name: string): Promise<Page> => { await box.getByRole("button", { name: "More" }).click(); const [tab] = await Promise.all([page.context().waitForEvent("page"), page.getByText(name, { exact: true }).click()]); return tab; };
+    await see(box.getByRole("heading", { name: "Guide" }));
+    const own = await press("Open in a tab of its own");
+    await see(own.getByRole("heading", { name: "Guide" }));
+    equal(decodeURIComponent(new URL(own.url()).pathname), `/file/${SHOP}/docs/a.md`);
+    await own.close();
+    const raw = await press("Open raw file");
+    await until(async () => (await raw.locator("body").innerText()).startsWith("# Guide"));
+    await raw.close();
+    // one that is too long to be read here has both rows still
+    pc.files.set(`${SHOP}/docs/long.md`, "words of it\n".repeat(30_000));
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/long.md`)}`);
+    await see(box.getByText("words of it").first());
+    const long = await press("Open in a tab of its own");
+    await until(() => decodeURIComponent(new URL(long.url()).pathname) === `/file/${SHOP}/docs/long.md`);
+    await long.close();
+    await (await press("Open raw file")).close();
+  } },
+  "the app that somebody installed copies the link to any file, where a tab would be another window": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/docs/a.md`, "# Guide");
+    pc.files.set(`${SHOP}/logo.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>');
+    await page.addInitScript(() => {
+      const real = matchMedia.bind(globalThis);
+      globalThis.matchMedia = (query) => query === "(display-mode: tabbed)" ? Object.defineProperty(real(query), "matches", { value: true }) : real(query);
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { (globalThis as { took?: string }).took = text; } } });
+    });
+    const box = page.locator("[data-box]:not([hidden])");
+    // Ovis cannot show it
+    pc.files.set(`${SHOP}/shop.zip`, "PK");
+    for (const name of ["docs/a.md", "logo.svg", "shop.zip"]) {
+      await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/${name}`)}`);
+      await see(name.endsWith(".md") ? box.getByRole("heading", { name: "Guide" }) : name.endsWith(".svg") ? box.getByRole("img", { name: "logo.svg" }) : box.getByText("Ovis cannot show this file."));
+      await box.getByRole("button", { name: "More" }).click();
+      equal(await page.getByText("Open in a tab of its own", { exact: true }).count(), 0);
+      await page.getByText("Copy link", { exact: true }).click();
+      await until(async () => await page.evaluate(() => (globalThis as { took?: string }).took) === `${new URL(page.url()).origin}/file/${encodeURIComponent(`${SHOP}/${name}`)}`);
+    }
+  } },
+  "a file goes on the whole page and back beside its pane, and opens there where somebody chose that": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/docs/a.md`, "# Guide\n\nSee [the next one](b.md).");
+    pc.files.set(`${SHOP}/docs/b.md`, "# Second");
+    const box = page.locator("[data-box]"), path = (): string => decodeURIComponent(new URL(page.url()).pathname);
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/a.md`)}`);
+    await box.getByRole("button", { name: "More" }).click();
+    await page.getByText("Show on the whole page", { exact: true }).click();
+    await until(() => path() === `/file/${SHOP}/docs/a.md`);
+    await see(page.getByRole("heading", { name: "Guide" }));
+    equal(await box.count(), 0);
+    await page.goBack();
+    // where a box is as narrow as may be its cross is in reach still
+    await page.setViewportSize({ width: 900, height: 700 });
+    await see(box.getByRole("heading", { name: "Guide" }));
+    const cross = (await box.getByRole("button", { name: "Close", exact: true }).boundingBox())!;
+    ok(cross.x + cross.width <= 900, `the cross ends at ${cross.x + cross.width}`);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goForward();
+    await see(page.getByRole("heading", { name: "Guide" }));
+    await page.getByRole("button", { name: "Show beside the pane" }).click();
+    await see(box.getByRole("heading", { name: "Guide" }));
+    // others work in that folder too: it is the one that was in front before
+    ok(path().startsWith("/pane/pay"), path());
+    // what the old client wrote for everybody is no choice, its own key is
+    await page.evaluate(() => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), fileOpen: "popup" })); });
+    await page.reload();
+    await box.getByRole("link", { name: "the next one" }).click();
+    await see(box.getByRole("heading", { name: "Second" }));
+    await open("/settings/chat?at=file-viewer");
+    await page.getByRole("radio", { name: "On the whole page" }).or(page.getByRole("button", { name: "On the whole page" })).first().click();
+    equal(await page.evaluate(() => localStorage.getItem("ovis:file-open")), '"popup"');
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/a.md`)}`);
+    await until(() => path() === `/file/${SHOP}/docs/a.md`);
+    await page.getByRole("link", { name: "the next one" }).click();
+    await until(() => path().startsWith(`/file/${SHOP}/docs/b.md`));
+  } },
+  "what was closed last opens again by its key, and from the menu of the files": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/docs/a.md`, "# Guide");
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "reopen-panel": "ctrl+alt+r" } }))`);
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/a.md`)}`);
+    const box = page.locator("[data-box]"), guide = box.getByRole("heading", { name: "Guide" }), shut = async (): Promise<void> => { await box.filter({ has: page.getByRole("heading", { name: "Guide" }) }).getByRole("button", { name: "Close", exact: true }).click(); await gone(guide); };
+    await see(guide);
+    await shut();
+    await page.keyboard.press("Control+Alt+KeyR");
+    await see(guide);
+    await shut();
+    await page.getByRole("link", { name: "Files", exact: true }).first().click();
+    await box.getByRole("button", { name: "More" }).click();
+    await page.getByText("Reopen what was closed last", { exact: true }).click();
+    await see(guide);
+    // from the page of another file it opens beside the pane that somebody came from: one step back, and that page is one on
+    pc.files.set(`${SHOP}/docs/b.md`, "# Second");
+    await shut();
+    await page.evaluate(() => { (globalThis as { stays?: boolean }).stays = true; });
+    await page.evaluate((to) => { const link = document.createElement("a"); link.href = to; document.querySelector("main")!.append(link); link.click(); link.remove(); }, `/file/${encodeURIComponent(`${SHOP}/docs/b.md`)}`);
+    await see(page.getByRole("heading", { name: "Second" }));
+    // a link to it is one of these screens: the page is not loaded anew
+    equal(await page.evaluate(() => (globalThis as { stays?: boolean }).stays), true);
+    await page.keyboard.press("Control+Alt+KeyR");
+    await see(guide);
+    await page.goForward();
+    await see(page.getByRole("heading", { name: "Second" }));
+  } },
+
+  "the headings of a document stand beside it where there is room, and the one somebody reads is marked": { size: { width: 1600, height: 800 }, async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/docs/plan.md`, Array.from({ length: 12 }, (_, i) => `${i % 3 ? "###" : "##"} Part ${i}\n\n${"Words of it. ".repeat(120)}`).join("\n\n"));
+    await open(`/file/${encodeURIComponent(`${SHOP}/docs/plan.md`)}`);
+    const list = page.getByRole("navigation", { name: "Contents" }), row = (n: number) => list.getByRole("button", { name: `Part ${n}`, exact: true }), now = async (): Promise<string> => (await list.locator("[aria-current]").allInnerTexts()).join();
+    await until(async () => await now() === "Part 0");
+    await row(4).click();
+    await until(async () => await now() === "Part 4");
+    const top = async (): Promise<number> => (await page.getByRole("heading", { name: "Part 4", exact: true }).boundingBox())!.y;
+    await until(async () => await top() < 100);
+    await page.locator("article").evaluate((text) => { text.parentElement!.scrollTop += 1_400; });
+    await until(async () => !["Part 0", "Part 4", ""].includes(await now()));
+    // the last one cannot come up to the edge, and is the one all the same
+    await row(10).click();
+    await until(async () => await now() === "Part 10");
+    // read anew with one more heading, nobody is at the one of the number that was pressed any more: in a short text nothing else moves
+    pc.files.set(`${SHOP}/docs/short.md`, "## One\n\n## Two\n\n## Three");
+    await open(`/file/${encodeURIComponent(`${SHOP}/docs/short.md`)}`);
+    await list.getByRole("button", { name: "Three", exact: true }).click();
+    await until(async () => await now() === "Three");
+    pc.files.set(`${SHOP}/docs/short.md`, "# Begun\n\n## One\n\n## Two\n\n## Three");
+    await page.getByRole("button", { name: "More" }).last().click();
+    await page.getByText("Load again", { exact: true }).click();
+    await until(async () => await now() === "Begun");
+    await open(`/file/${encodeURIComponent(`${SHOP}/docs/plan.md`)}`);
+    await until(async () => await now() === "Part 0");
+    await page.getByRole("button", { name: "Contents", exact: true }).click();
+    await gone(list);
+    // in a narrow window it is the menu, as it was
+    await page.setViewportSize({ width: 900, height: 800 });
+    const menu = page.getByRole("button", { name: "Contents", exact: true });
+    await until(async () => await menu.getAttribute("aria-haspopup") !== null);
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Part 2", exact: true }).click();
+    await until(async () => (await page.getByRole("heading", { name: "Part 2", exact: true }).boundingBox())!.y < 100);
+  } },
+  "the files of a folder are gone through by the keys of a tree": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/tree/deep/b.ts`, "b"); pc.files.set(`${SHOP}/tree/zz.ts`, "z");
+    await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
+    const src = page.locator("[data-box]").getByRole("button", { name: "tree", exact: true }), at = async (): Promise<string> => page.evaluate(() => document.activeElement?.querySelector("span")?.textContent ?? ""), press = (key: string): Promise<void> => page.keyboard.press(key);
+    await see(src);
+    await page.getByRole("searchbox", { name: "Find a file by its name" }).click();
+    await press("ArrowDown");
+    const first = await at();
+    ok(first !== "", "a row has the keyboard");
+    await src.focus();
+    await press("ArrowRight");
+    await see(page.getByRole("button", { name: "deep", exact: true }));
+    equal(await at(), "tree");
+    await press("ArrowRight");
+    equal(await at(), "deep");
+    await press("ArrowDown");
+    equal(await at(), "zz.ts");
+    await press("ArrowLeft");
+    equal(await at(), "tree");
+    await press("ArrowLeft");
+    await gone(page.getByRole("button", { name: "deep", exact: true }));
+    equal(await at(), "tree");
+    await press("Home");
+    equal(await at(), first);
+    await press("End");
+    const last = await at();
+    ok(last !== first);
+    await press("ArrowDown");
+    equal(await at(), last);
+    // Enter opens it, and so does the space bar the next one
+    await press("Enter");
+    await see(page.locator(`[data-box]:not([hidden]) section[aria-label="${last}"]`));
+    await page.getByRole("button", { name: "shop", exact: true }).click();
+    await src.focus();
+    await press("ArrowRight");
+    await see(page.getByRole("link", { name: /^zz\.ts/ }));
+    await page.getByRole("link", { name: /^zz\.ts/ }).focus();
+    await press("Space");
+    await see(page.locator('[data-box]:not([hidden]) section[aria-label="zz.ts"]'));
+  } },
+  "a branch is compared with the one somebody names, and long lines of nothing new fold to one": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const file = pc.changes!.files[1]!, all = pc.changes = { ...pc.changes!, files: [file] }, lines = ["one", "two", "three", "-four", "+FOUR", "five", "six", "seven"];
+    pc.branches = ["main", "origin/next"];
+    pc.compared.set("branch", { ...all, main: "main" });
+    pc.compared.set("branch origin/next", { ...all, main: "origin/next" });
+    pc.patches.set(file.path, `@@ -1,7 +1,7 @@\n${lines.map((line) => /^[-+]/.test(line) ? line : ` ${line}`).join("\n")}\n`);
+    await open("/pane/pay/changes");
+    const box = page.locator("[data-box]"), one = box.getByText("two", { exact: true });
+    await see(one);
+    await box.getByRole("button", { name: "One line around each change" }).click();
+    await gone(one);
+    await see(box.getByText("three", { exact: true }));
+    // whoever looks for words finds them all the same
+    await box.getByRole("button", { name: "Find in these lines" }).click();
+    await page.keyboard.type("two");
+    await see(box.getByText("1 of 1"));
+    await page.keyboard.press("Escape");
+    await box.getByRole("button", { name: "Branch", exact: true }).click();
+    await see(box.getByText("Compared with main"));
+    await box.getByRole("combobox", { name: "Compare with branch" }).fill("origin/next");
+    await see(box.getByText("Compared with origin/next"));
+    // an older PC knows the main one alone
+    pc.branches = null;
+    await page.reload();
+    await box.getByRole("button", { name: "Branch", exact: true }).click();
+    await see(box.getByText("Compared with main"));
+    equal(await box.getByRole("combobox", { name: "Compare with branch" }).count(), 0);
+  } },
+
+  "the list of files has a sign for each kind, and tells which stand open and which one is in sight": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    for (const name of ["one.md", "two.md"]) pc.files.set(`${SHOP}/docs/${name}`, `# ${name}`);
+    pc.files.set(`${SHOP}/logo.svg`, "<svg/>"); pc.files.set(`${SHOP}/.env.local`, "A=1");
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/one.md`)}`);
+    await see(page.locator("[data-box]").getByRole("heading", { name: "one.md" }));
+    const at = (name: string) => page.locator("[data-box]:not([hidden]) li a", { hasText: name }).first();
+    await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
+    await page.getByRole("button", { name: "Keep it here" }).last().click();
+    await see(at("logo.svg"));
+    // which one each has is told in kinds.test.ts
+    equal(new Set(await Promise.all(["logo.svg", "package.json", "README.md"].map((name) => at(name).locator("svg").first().innerHTML()))).size, 3);
+    await page.getByRole("button", { name: "docs", exact: true }).click();
+    await until(async () => await at("one.md").getAttribute("aria-current") === "true");
+    equal(await at("two.md").getAttribute("data-open"), null);
+    await at("two.md").click();
+    await until(async () => await at("two.md").getAttribute("aria-current") === "true");
+    deepEqual([await at("one.md").getAttribute("aria-current"), await at("one.md").getAttribute("data-open")], [null, ""]);
+    // however its path is written, and at whichever line
+    await open(`/pane/pay/file/${encodeURIComponent("~/shop/src/../README.md#L1")}`);
+    await until(async () => await at("README.md").getAttribute("aria-current") === "true");
+    // the same file for another pane stands there twice: it is in sight in whichever of the two is
+    await open(`/pane/export/file/${encodeURIComponent(`${SHOP}/README.md`)}`);
+    await until(async () => await page.getByRole("navigation", { name: "Open files" }).getByRole("button", { name: "README.md", exact: true }).count() === 2);
+    for (const nth of [0, 1]) { await page.getByRole("navigation", { name: "Open files" }).getByRole("button", { name: "README.md", exact: true }).nth(nth).click(); await until(async () => await at("README.md").getAttribute("aria-current") === "true"); }
+  } },
+  "a text that is too long for its colours says so": { async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/long.ts`, "const a = 1;\n".repeat(6_000)); pc.files.set(`${SHOP}/short.ts`, "const a = 1;\n");
+    const said = page.getByText("This is too long to be shown in colours."), go = async (name: string, words: string): Promise<void> => { await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/${name}`)}`); await see(page.getByText(words).first()); };
+    await go("long.ts", "const a = 1;");
+    await see(said);
+    await go("short.ts", "const");
+    await see(page.locator(".c-kwd").first());
+    equal(await said.count(), 0);
+  } },
+
+  "a link to a file in a tab of its own leads to the page of its PC where that has an Ovis from before these screens, and says where it opens where there is none": { async walk({ page, pc, pcs, open }) {
     pcs.get("hatch")!.old = true;
+    pc.dev.addresses = { hatch: "https://hatch.example" };
+    const asked: string[] = [], link = page.getByRole("main").getByRole("link", { name: "Open its own page" });
+    await page.context().route("https://hatch.example/**", (route) => { asked.push(route.request().url()); return route.fulfill({ contentType: "text/html", body: "<title>Hatch itself</title>" }); });
     await open("/?read=%2Fsrv%2Fa%20b.md%23L3&machine=hatch");
-    const link = page.getByRole("main").getByRole("link", { name: "Open in the old Ovis" });
-    await see(link);
-    const { searchParams } = new URL((await link.getAttribute("href"))!, page.url());
-    deepEqual(["machine", "read", "today"].map((name) => searchParams.get(name)), ["hatch", "/srv/a b.md#L3", "1"]);
+    const [there] = await Promise.all([page.context().waitForEvent("page"), link.tap()]);
+    await until(async () => await there.title() === "Hatch itself");
+    const { origin, pathname, searchParams } = new URL(there.url());
+    deepEqual([origin, pathname, [...searchParams]], ["https://hatch.example", "/", [["read", "/srv/a b.md#L3"]]]);
+    equal(asked.length, 1);
+    await there.close();
+    pc.dev.addresses = {};
+    await page.reload();
+    await see(page.getByRole("main").getByText("Until then it opens on that PC itself, or at app.ovis.sh and in the app where you added it."));
+    equal(await link.count(), 0);
   } },
 
   "a long Markdown file is drawn part by part, all of it and in its order": { async walk({ page, pc, open }) {

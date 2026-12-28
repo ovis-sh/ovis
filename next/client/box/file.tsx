@@ -1,4 +1,4 @@
-import { Copy, Download, Ellipsis, ExternalLink, FileText, Folder, Link, Pencil, RotateCw, TableOfContents, WrapText } from "lucide-react";
+import { Code, Copy, Download, Ellipsis, ExternalLink, FileText, Folder, Link, Maximize2, Pencil, RotateCw, TableOfContents, WrapText } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { copyTold } from "../copy.ts";
 import { BoxAddress } from "../chat/linked.tsx";
@@ -12,15 +12,18 @@ import { type Choice, More, usePressed } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { soon } from "../soon.ts";
-import { address, download, openAlone } from "../way.ts";
+import { inOwnWindow } from "../home.ts";
+import { address, download, HOME, openAlone } from "../way.ts";
 import { t } from "./words.ts";
 import { about, addressOf, atFile, editOf, folderOf, madeNow, lostBy, lostNow, nameOf, pictureOf, placed, save, shortOf, urlOf, wholePath } from "./files.ts";
+import { Contents } from "./contents.tsx";
 import { FolderBox } from "./folder.tsx";
 import { type BoxProps, Frame, Note, PART_OF_SWITCH, ROW, Switch, TOOL } from "./frame.tsx";
 import { type Opened, read } from "./read.ts";
 import { headingsOf, useParts, useReading } from "./reading.ts";
 import { Source } from "./source.tsx";
 import { Typed } from "./typed.tsx";
+import { useRoom } from "./use-room.ts";
 import { useOpened } from "./use-opened.ts";
 
 type Text = Extract<Opened, { kind: "text" }>;
@@ -111,7 +114,7 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
   const opening = !opened || opened.kind === "text" || meant !== undefined || (none?.files?.length && edit === undefined);
   const copy = (): void => { if (picture.current) void copyPicture(picture.current).then((done) => say(done ? more.pictureCopied : more.pictureNotCopied)); };
   const fetched = "act" in whole ? <button type="button" className="text-accent" onClick={whole.act}>{t.download}</button> : <a className="text-accent" href={whole.href} download>{t.download}</a>;
-  return <Frame icon={FileText} name={name} {...about(pane, path, opened && "size" in opened ? opened.size : undefined)} said={said} {...ends} onPointerDown={opening ? press : undefined} tools={shown !== null && <>{opened?.kind === "image" && COPIES && <button type="button" className={TOOL} aria-label={more.copyPicture} title={more.copyPicture} onClick={copy}><Copy size={16} /></button>}<Tools pane={pane} path={path} whole={whole} again={again} choices={opened?.kind === "other" || !openAlone ? [] : [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone?.(shown) }]} /></>}>
+  return <Frame icon={FileText} name={name} {...about(pane, path, opened && "size" in opened ? opened.size : undefined)} said={said} {...ends} onPointerDown={opening ? press : undefined} tools={shown !== null && <>{opened?.kind === "image" && COPIES && <button type="button" className={TOOL} aria-label={more.copyPicture} title={more.copyPicture} onClick={copy}><Copy size={16} /></button>}<Tools large={ends.large} pane={pane} path={path} whole={whole} again={again} choices={opened?.kind === "other" && !inOwnWindow() ? [] : alone(pc, pane, path, null, shown)} /></>}>
     {opening ? <Note>{t.opening}</Note>
       : among.length > 0 ? <div className="min-h-0 flex-1 overflow-y-auto px-safe-2 py-3">
         <p className="px-2 pb-2 text-sm text-dim wrap-anywhere">{t.severalNamed(name, path.endsWith("/"))}</p>
@@ -126,11 +129,18 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
   </Frame>;
 }
 
+/** A tab of its own for a file, at `url`; the app that somebody installed would open another window of it, and copies the address of its page in place of that, which is the same whichever way the PC is reached. */
+const alone = (pc: BoxProps["pc"], pane: BoxProps["pane"], path: string, line: number | null, url: string | null): readonly Choice[] => {
+  const own = `${HOME}${pc.address}/${atFile(wholePath(pane, path), line)}`;
+  return !openAlone ? [] : inOwnWindow() ? [{ icon: Link, label: t.copyLink, act: () => void copyTold(new URL(own, location.href).href, "link") }]
+    : [{ icon: ExternalLink, label: t.openAlone, act: () => { if (url === null) window.open(own, "_blank", "noopener"); else openAlone?.(url); } }];
+};
+
 interface Given extends BoxProps { path: string; again: () => void }
 
-function Tools({ pane, path, whole, again, choices }: Omit<Given, "ends" | "pc"> & { whole: ReturnType<typeof useDownload>["whole"]; choices: readonly Choice[] }) {
+function Tools({ pane, path, whole, again, large, choices }: Omit<Given, "ends" | "pc"> & Pick<BoxProps["ends"], "large"> & { whole: ReturnType<typeof useDownload>["whole"]; choices: readonly Choice[] }) {
   return <More label={t.more} head={path} look={TOOL} trigger={<Ellipsis size={18} />} choices={[
-    ...choices, { icon: Link, label: t.copyPath, act: () => void copyTold(wholePath(pane, path), "path") }, { icon: RotateCw, label: t.reload, act: again }, { icon: Download, label: t.download, ...whole },
+    ...large ? [{ icon: Maximize2, label: t.large, act: large }] : [], ...choices, { icon: Link, label: t.copyPath, act: () => void copyTold(wholePath(pane, path), "path") }, { icon: RotateCw, label: t.reload, act: again }, { icon: Download, label: t.download, ...whole },
   ]} />;
 }
 
@@ -147,20 +157,27 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
   // whoever asks for it once more after it was given up waits for it
   const [givenUp, setGivenUp] = useState(false), scroller = useRef<HTMLDivElement>(null);
   const tokens = useReading(read && !isPage ? opened.text : null, givenUp, () => { setGivenUp(true); setRead(false); }), headings = useMemo(() => tokens ? headingsOf(tokens) : [], [tokens]), isReady = !tagged || html !== null || failed, { drawing, goTo } = useParts(isReady ? tokens : null, scroller);
+  // where there is room they stand beside it, until somebody puts them away
+  const split = useRef<HTMLDivElement>(null), hasRoom = useRoom(split, 760, read && tokens !== null), [listed, setListed] = useState(true);
   // a link in it is from where the file stands
   const from = useCallback((named: string): string => addressOf(pc, pane.id, named, folderOf(path), ends.linkFor), [pc.address, pane.id, path, ends.linkFor]);
   const picture = useCallback((named: string): string | null => pictureOf(pc.address, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
+  // also one that is too long to be read here has its page, and its raw file beside that
+  const raw = urlOf(pc.address, pane.id, path, { v: opened.tag }), isDocument = /\.(?:md|markdown|html?)$/i.test(path);
   return <Frame icon={FileText} name={nameOf(path)} {...about(pane, path, opened.size)} said={said} {...ends} tools={<>
     {reads && <Switch label={nameOf(path)}>{[true, false].map((as) => <button key={String(as)} type="button" className={PART_OF_SWITCH} aria-pressed={read === as} onClick={() => setRead(as)}>{!as ? t.source : isPage ? t.page : t.reading}</button>)}</Switch>}
-    {headings.length > 1 && <More label={t.contents} trigger={<TableOfContents size={16} />} choices={headings.map(({ at, depth, text }) => ({ id: String(at), icon: DEPTHS[depth]!, label: text, act: () => goTo(at) }))} />}
+    {headings.length > 1 && hasRoom && <button type="button" className={`${TOOL} aria-expanded:text-accent`} aria-label={t.contents} title={t.contents} aria-expanded={listed} onClick={() => setListed(!listed)}><TableOfContents size={16} /></button>}
+    {headings.length > 1 && !hasRoom && <More label={t.contents} trigger={<TableOfContents size={16} />} choices={headings.map(({ at, depth, text }) => ({ id: String(at), icon: DEPTHS[depth]!, label: text, act: () => goTo(at) }))} />}
     {opened.editable && <button type="button" className={TOOL} aria-label={t.edit} title={t.edit} onClick={onEdit}><Pencil size={16} /></button>}
-    <Tools pane={pane} path={path} whole={whole} again={() => { again(); setTries(tries + 1); }} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], ...opened.of ? [] : [{ icon: Copy, label: t.copyAll, act: () => void copyTold(opened.text, "text") }], ...openAlone ? [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone?.(urlOf(pc.address, pane.id, path, { v: opened.tag })) }] : []]} />
+    <Tools large={ends.large} pane={pane} path={path} whole={whole} again={() => { again(); setTries(tries + 1); }} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], ...opened.of ? [] : [{ icon: Copy, label: t.copyAll, act: () => void copyTold(opened.text, "text") }], ...alone(pc, pane, path, line, isDocument ? null : raw),
+      ...isDocument && openAlone && !inOwnWindow() ? [{ icon: Code, label: t.openRaw, act: () => openAlone?.(raw) }] : []]} />
   </>}>
     {opened.of && !(read && isPage) && <p className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.onlyBeginning(...opened.of)}</p>}
     {givenUp && !read && <p role="status" className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.longToRead}</p>}
     {read && isPage ? page ? <page.Page key={`${pc.address} ${pane.id} ${path} ${tries}`} {...{ pc, pane, path }} text={opened.text} cut={!!opened.of} /> : <Awaited part={usePage} />
       : read && !tokens ? <Note>{t.opening}</Note>
-      : read ? <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain"><article className="says of-file mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><PictureAddress.Provider value={picture}><Html.Provider value={html?.withHtml ?? asWritten}>{isReady ? <Drawn {...drawing} /> : <Awaited part={useHtml} />}</Html.Provider></PictureAddress.Provider></BoxAddress.Provider></article></div>
+      : read ? <div ref={split} className="flex min-h-0 flex-1"><div ref={scroller} className="min-w-0 flex-1 overflow-y-auto overscroll-contain"><article className="says of-file mx-auto max-w-184 px-safe-4 py-4"><BoxAddress.Provider value={from}><PictureAddress.Provider value={picture}><Html.Provider value={html?.withHtml ?? asWritten}>{isReady ? <Drawn {...drawing} /> : <Awaited part={useHtml} />}</Html.Provider></PictureAddress.Provider></BoxAddress.Provider></article></div>
+        {headings.length > 1 && hasRoom && listed && <Contents headings={headings} scroller={scroller} drawn={drawing} goTo={goTo} />}</div>
       : <Source path={path} text={opened.text} wrap={wrap} line={line} part={!!opened.of} />}
   </Frame>;
 }

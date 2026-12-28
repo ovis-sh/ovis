@@ -18,7 +18,7 @@ export type Answered = "done" | "changed" | "expired" | "old_sign_in" | "other_s
 export interface Joining { readonly id: string; /** Whose account it waits for: the sign-in as `Way.signedInAs` names it. */ readonly as: string; readonly name: string; readonly os: string | null; readonly country: string | null; readonly city: string | null; readonly at: number; readonly until: number; readonly add: () => Promise<Answered>; readonly refuse: () => Promise<Answered> }
 
 /** Why something of the account was not done. `new_way_in`: the way somebody signed in by was only just added to it. */
-export type AccountRefusal = "signed_out" | "unreachable" | "old_sign_in" | "other_sign_in" | "new_way_in" | "too_many" | "came_back" | "failed";
+export type AccountRefusal = "signed_out" | "unreachable" | "old_sign_in" | "other_sign_in" | "new_way_in" | "too_many" | "came_back" | "renews" | "failed";
 export type SignInEnd = "done" | "leaves" | "cancelled" | "denied" | "expired" | "unreachable" | "other" | "failed";
 type Removes = { readonly remove?: () => Promise<AccountRefusal | null> };
 /** One without `remove` cannot be removed from here. */
@@ -30,6 +30,8 @@ export interface SignedIn {
   /** null: the service does not tell. */
   readonly devices: () => Promise<readonly AccountDevice[] | null>; readonly pcs: () => Promise<readonly AccountPc[]>;
   readonly signOut: () => Promise<void>;
+  /** What ends more than this sign-in, each only once somebody has said yes to it. `elsewhere`: not by a sign-in made with a code; `later`: not yet by a way of signing in that was only just added. */
+  readonly ends: () => Promise<{ readonly signOutEverywhere: () => Promise<AccountRefusal | null>; readonly deleteAccount: () => Promise<AccountRefusal | null> } | "elsewhere" | "later">;
   /** Brings the PC of this page into the account. Where another device has to say yes, `taken` asks whether one has, for this very request. Not where no PC has served the page. */
   readonly addThisPc?: () => Promise<"done" | "relay_off" | "refused" | AccountRefusal | { readonly taken: () => Promise<"done" | "waits" | "expired" | "declined" | "stopped" | "refused"> }>;
 }
@@ -105,6 +107,8 @@ export interface Way {
   openAlone?: (url: string) => void;
   /** The address of a pane in today's Ovis; without one, of today's list with that PC in it, and without a PC of today's Ovis as it was left. */
   today: (pc?: string, pane?: string, view?: string) => string;
+  /** The address where a PC that this device does not reach is tried again and says why. Without it that is the page of the PCs and devices. */
+  why?: (pc: string) => string;
   /** The address of the earlier settings, at one of their pages and a `section` of that; without a page, of today's Ovis itself for something that only it does. Closing them leads to the screen `back`, which is what stands after `home`. Without it these screens do not come before today's in the app. */
   settings?: (back: string, page?: string, section?: string) => string;
 }
@@ -148,7 +152,7 @@ export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, o
 /** Where these screens stood on the page of a PC before they came first. */
 export const FORMER = "/next";
 /** Whether `href`, as a link has it, leads to one of these screens and not to a file or to today's. */
-export const leadsIn = (href: string): boolean => HOME ? href.startsWith(`${HOME}/`) : /^\/(?:pc\/[^/?#]+\/)*(?:(?:pane|settings|new)(?=[/?#]|$)|(?=#|$))(?!.*[?&]today=)/.test(href);
+export const leadsIn = (href: string): boolean => HOME ? href.startsWith(`${HOME}/`) : /^\/(?:pc\/[^/?#]+\/)*(?:(?:pane|file|settings|new)(?=[/?#]|$)|(?=#|$))(?!.*[?&]today=)/.test(href);
 /** A visit to the earlier settings. Where these screens come first, closing them leads back to the one that is open now. */
 export const settingsAt = (page = "menu", section?: string): string => {
   const at = { settings: page, ...section && { section } };
@@ -158,6 +162,8 @@ export const settingsAt = (page = "menu", section?: string): string => {
 export const ACCOUNT = `${HOME}/settings/account`;
 /** The PCs and the devices. In an app, which brings its own PCs, only today's settings have all of that. */
 export const devicesAt = (): string => SERVED ? `${HOME}/settings/devices` : settingsAt("environments");
+/** Where it is said why the PC at `address` lets this device in no more, or is not reached for a reason of its own. */
+export const whyAt = (address: string): string => way.why?.(address) ?? devicesAt();
 /** Today's Ovis for one thing that only it asks, by a card of its own, and not from then on: another window opens as before. */
 export const visitAt = (): string => FIRST_HERE ? way.settings?.(backHere()) ?? `/?${new URLSearchParams({ [TODAY]: backHere() })}` : today();
 const backHere = (): string => (screenAt(location.href).slice(HOME.length) || "/") + location.search;

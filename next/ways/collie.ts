@@ -86,6 +86,8 @@ async function answersStill({ page }: Walk, text: string): Promise<void> {
 /** That the words written are still in the box, and why they did not go is said; answers all that is said. */
 async function notSent({ page }: Walk, text: string, says: RegExp, not: RegExp): Promise<void> {
   const said = await until(async () => { const all = (await page.locator("body").innerText()).split("\n").filter((line) => /claude|클로드/i.test(line) || says.test(line)); return all.some((line) => says.test(line)) || all.some((line) => not.test(line)) ? all.join(" | ") : ""; }, "a sentence that says why the message did not go", 30_000).catch((error: Error) => error);
+  // until they are back in the box they stand in the chat: whichever window is first takes them from there
+  await until(async () => await box(page).inputValue() === text, "the words in the box", 5_000).catch(() => undefined);
   const kept = await box(page).inputValue({ timeout: 2_000 }).catch(() => null);
   if (kept !== text) throw new Error(`The words written are ${kept === null ? "gone, and the box too" : `not in the box any more: ${JSON.stringify(kept)}`}. ${said instanceof Error ? said.message : `Said: ${said}`}`);
   if (said instanceof Error) throw said;
@@ -409,6 +411,72 @@ const WAYS: Way[] = [
     same("Conversations by the name of the one that is gone", await page.getByRole("menuitem", { name: /^앞의 대화/ }).count(), 0);
   } },
 
+  { name: "19 a second Collie has a name, a memory and a conversation of its own, also after a restart, and is put away with its notes left", async walk(walk) {
+    const { page, ovis, step } = walk, list = page.locator(".list"), dogs = (name: string): Locator => list.getByRole("link", { name: new RegExp(name) }), shot = async (name: string): Promise<void> => { if (SHOTS) { await Bun.sleep(600); await page.screenshot({ path: join(SHOTS, `19-${name}.png`) }); } };
+    step("Collie is opened"); await openCollie(walk);
+    step("the first one is told something"); await answersStill(walk, "첫째에게");
+    step("a new one is made"); await page.getByRole("button", { name: "새 콜리", exact: true }).click();
+    const made = page.getByRole("dialog", { name: "새 콜리" });
+    await made.getByRole("button", { name: "가계부 정리" }).click(); same("The name that was chosen", await made.getByLabel("이름").inputValue(), "가계부 정리"); await made.getByLabel("회색").check({ force: true });
+    await made.getByLabel("이름").fill("홈페이지 담당"); await made.getByLabel("맡길 일").fill("가게 홈페이지와 메뉴판을 돌봐요");
+    await shot("new-pc");
+    await made.getByRole("button", { name: "만들기" }).click();
+    await see(main(page).locator("header").getByText("홈페이지 담당"), "its name over its chat");
+    step("it is told something else"); await answersStill(walk, "둘째에게");
+    same("What the first one was told stands there", await words(page, /첫째에게/).count(), 0);
+    const homes = join(ovis.home, "ovis-collies"), [id] = readdirSync(homes);
+    same("What it knows of itself", readFileSync(join(homes, id!, "ABOUT.md"), "utf8").includes("가게 홈페이지와 메뉴판을 돌봐요"), true);
+    step("it asks, and somebody goes to the first one"); await write(page, "build 폴더를 지워 줘 [ask]");
+    await see(dogs("홈페이지 담당").getByText("Delete the build folder"), "what it asks, in the list");
+    await shot("asks-pc");
+    step("a phone has the list alone"); await page.setViewportSize({ width: 390, height: 844 }); await page.goto(`${ovis.url}/`); await page.getByRole("button", { name: "콜리", exact: true }).click();
+    await see(dogs("홈페이지 담당").getByText("Delete the build folder"), "what it asks, in the list of a phone"); await shot("asks-phone");
+    await page.getByRole("button", { name: "새 콜리", exact: true }).click(); await see(made.getByLabel("이름"), "the window on a phone"); await shot("new-phone");
+    await page.keyboard.press("Escape"); await gone(made, "the window");
+    await page.setViewportSize({ width: 1280, height: 800 }); await page.goto(`${ovis.url}/pane/${id}`);
+    await dogs("콜리").first().waitFor();
+    await list.locator("a[href$='/pane/collie']").click();
+    await see(words(page, "들은 말은 이것입니다: 첫째에게"), "the conversation of the first one");
+    same("The card of the other one stands there", await card(page).count(), 0);
+    step("Ovis is started again"); await ovis.restart(); await page.reload();
+    await dogs("홈페이지 담당").click();
+    await (await asked(walk, "rm -r build"))(YES);
+    await see(words(page, "허락을 받아 지웠습니다."), "what it says after Yes");
+    step("it gets another name"); await main(page).getByRole("button", { name: "더 보기", exact: true }).click(); await page.getByRole("menuitem", { name: "이름, 맡길 일, 얼굴" }).click();
+    const change = page.getByRole("dialog", { name: "이름, 맡길 일, 얼굴" });
+    await change.getByLabel("이름").fill("가게 담당"); await change.getByRole("button", { name: "저장" }).click();
+    await see(dogs("가게 담당"), "its other name in the list");
+    step("it is put away"); await main(page).getByRole("button", { name: "더 보기", exact: true }).click(); await page.getByRole("menuitem", { name: "치우기…" }).click();
+    const sure = page.getByRole("alertdialog"); await see(sure.getByText(join("ovis-collies", id!)), "where its notes stay"); await Bun.sleep(700);
+    await sure.getByRole("button", { name: "치우기", exact: true }).click();
+    await gone(dogs("가게 담당"), "the one that was put away");
+    same("Its notes are still there", existsSync(join(homes, id!, "MEMORY.md")), true);
+    step("the first one goes on"); await list.locator("a[href$='/pane/collie']").click(); await answersStill(walk, "아직 있지?");
+  } },
+
+  { name: "19b a new Collie whose answer was lost with the connection is made once, and what one waits for is not the other's", async walk(walk) {
+    const { page, ovis, step } = walk, list = page.locator(".list"), anew = list.getByText("새 콜리", { exact: true }), made = page.getByRole("dialog", { name: "새 콜리" }), homes = join(ovis.home, "ovis-collies");
+    // what goes through that in WebKit nobody here holds back
+    await page.addInitScript("delete Navigator.prototype.serviceWorker");
+    step("Collie is opened"); await openCollie(walk); await answersStill(walk, "첫째에게");
+    step("a new one is made, and the answer is lost"); await anew.click(); await made.getByLabel("이름").fill("홈페이지 담당");
+    let isLost = false;
+    await page.route(/\/v1\/collies$/, async (route) => { if (route.request().method() !== "POST" || isLost) return route.continue(); isLost = true; await route.fetch(); await route.abort(); });
+    await made.getByRole("button", { name: "만들기" }).click(); await see(made.getByRole("alert"), "that nobody knows whether it was made");
+    step("the PC is away for a moment"); await page.context().setOffline(true); await ovis.restart(); await gone(anew, "the button of a PC that is away", 60_000); await page.context().setOffline(false); await see(anew, "the PC again", 40_000);
+    same("What was written in the window", await made.getByLabel("이름").inputValue({ timeout: 2_000 }), "홈페이지 담당");
+    step("the same is pressed again"); await made.getByRole("button", { name: "만들기" }).click(); await see(main(page).locator("header").getByText("홈페이지 담당"), "its name over its chat", 30_000);
+    same("How many were made", readdirSync(homes).length, 1);
+    step("the first one begins a new conversation, which takes long"); await list.locator("a[href$='/pane/collie']").click(); await see(words(page, "들은 말은 이것입니다: 첫째에게"), "the conversation of the first one");
+    const begins = main(page).getByRole("button", { name: "새 대화", exact: true }), over = Promise.withResolvers<void>();
+    await page.route(/\/v1\/panes\/collie\/conversation$/, async (route) => { await over.promise; await route.abort(); });
+    await begins.click(); await until(async () => await begins.isDisabled(), "the first one is at it");
+    step("somebody goes to the other one"); await list.getByRole("link", { name: /홈페이지 담당/ }).click(); await see(main(page).locator("header").getByText("홈페이지 담당"), "the other one");
+    same("Whether the other one can begin a new conversation", await begins.isEnabled(), true);
+    over.resolve(); await Bun.sleep(1_000);
+    same("What is said of the first one there", await main(page).locator("header p[role=status]").allInnerTexts().then((all) => all.filter(Boolean)), []);
+  } },
+
   { name: "11 the terminal it runs in is seen neither in Work nor in today's screens, also not for a moment", async walk(walk) {
     const { page, ovis, file, heard, step } = walk;
     step("a terminal of Work is there"); await ovis.terminal("가게");
@@ -565,6 +633,99 @@ const WAYS: Way[] = [
     await gone(page.getByRole("region", { name: "맡긴 일" }), "the work that is gone");
     await Bun.sleep(8_000);
     same("How often it was begun and told", [heard().filter(({ hired }) => hired !== undefined).length, news().length], [1, 1]);
+  } },
+
+  // nothing of Collie's: here is the one real runtime that is started anew under a page
+  { name: "19 a terminal that is open comes back by itself once its runtime was started anew, and an Enter from before asks first", env: { OVIS_COLLIE: "" }, async walk({ page, ovis, step }) {
+    const ran = (): string[] => { try { return readFileSync(join(ovis.home, "ran"), "utf8").split("\n").filter(Boolean); } catch { return []; } };
+    const type = async (what: string): Promise<void> => { await page.locator(".pane-terminal").click(); await page.keyboard.type(what); await page.keyboard.press("Enter"); };
+    step("a terminal is opened");
+    const { pane } = await (await fetch(`${ovis.url}/v1/layout`, { method: "POST", headers: { origin: ovis.url }, body: JSON.stringify({ do: "new_workspace", folder: join(ovis.home, "shop"), name: "가게" }) })).json() as { pane: string };
+    await page.goto(`${ovis.url}/pane/${encodeURIComponent(pane)}/terminal`);
+    await until(async () => /[$#]/.test(await page.locator("section.terminal").innerText()), "its prompt");
+    await type("echo before $$ >> ~/ran");
+    await until(() => ran().length === 1, "the first command has run");
+    await page.evaluate("globalThis.same = true");
+    step("the runtime is started anew");
+    await ovis.runtimeAnew(runtime === "herdr" ? async () => {
+      await see(page.getByText("herdr가 꺼져 있어요. PC에서 herdr를 시작하세요."), "that herdr is not running");
+      await type("echo away >> ~/ran");
+    } : async () => {});
+    if (runtime === "herdr") {
+      const now = page.getByRole("button", { name: "지금 입력", exact: true });
+      await until(async () => await now.isVisible() || ran().length > 1, "the question about what was typed", 30_000);
+      await Bun.sleep(3_000);
+      same("What ran before somebody said so", ran().slice(1), []);
+      await now.click();
+      await until(() => ran().length > 1, "what was typed meanwhile runs");
+    }
+    step("somebody goes on");
+    const had = ran().length;
+    // the shell of before may take a last word while it ends: only another one is the new one
+    await until(async () => { if (ran().length === had) await type("echo after $$ >> ~/ran"); await Bun.sleep(1_500); return ran().length > had; }, "a command runs in the terminal of now", 30_000);
+    const [before, ...after] = ran().filter((line) => /^(?:before|after)/.test(line)).map((line) => line.split(" ")[1]);
+    if (after.includes(before)) throw new Error("It is the shell of before: nothing was started anew");
+    same("The shells it ran in since", new Set(after).size, 1);
+    same("What ran while it was away", ran().filter((line) => line === "away").length, runtime === "herdr" ? 1 : 0);
+    same("The page is the one of before", [await page.evaluate("globalThis.same"), new URL(page.url()).pathname], [true, `/pane/${encodeURIComponent(pane)}/terminal`]);
+  } },
+
+  { name: "20 many lines of any script that are pasted into a terminal arrive in its program byte for byte, with and without a mark around them", env: { OVIS_COLLIE: "" }, async walk({ page, ovis, step }) {
+    step("a terminal is opened");
+    const { pane } = await (await fetch(`${ovis.url}/v1/layout`, { method: "POST", headers: { origin: ovis.url }, body: JSON.stringify({ do: "new_workspace", folder: join(ovis.home, "shop"), name: "가게" }) })).json() as { pane: string };
+    await page.goto(`${ovis.url}/pane/${encodeURIComponent(pane)}/terminal`);
+    await until(async () => /[$#]/.test(await page.locator("section.terminal").innerText()), "its prompt");
+    const text = Array.from({ length: 1_500 }, (_, n) => `${n} 한글과 日本語 \u{1f469}\u200d\u{1f4bb}\u{1f1f0}\u{1f1f7} e\u0301 العربية \t|${"가나다라".repeat(n % 9)}\n`).join("");
+    for (const marks of [false, true]) {
+      step(marks ? "it is pasted where the program asks for marks" : "it is pasted");
+      const file = join(ovis.home, marks ? "with" : "without"), read = (): string => existsSync(file) ? readFileSync(file, "utf8") : "", wanted = marks ? `\x1b[200~${text}\x1b[201~\n` : text;
+      await page.locator(".pane-terminal").click();
+      // the program says by its own words that it reads, and by others than the one before, which may stand there yet
+      await page.keyboard.type(`clear; stty -echo; ${marks ? "printf '\\033[?2004h'; " : ""}echo reads-$((${marks ? 50 : 40}+2)); cat > ${file}; stty echo; ${marks ? "printf '\\033[?2004l'; " : ""}echo ended-$((40+3))`);
+      await page.keyboard.press("Enter");
+      await see(page.locator("section.terminal").getByText(marks ? "reads-52" : "reads-42"), "that the program reads");
+      await page.evaluate((text) => { const data = new DataTransfer(); data.setData("text/plain", text); document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); }, text);
+      if (marks) await page.keyboard.press("Enter");
+      await until(() => read().length >= wanted.length, "all of it", 40_000).catch(() => {});
+      const got = read();
+      if (got === wanted) {
+        await page.keyboard.press("Control+d");
+        await see(page.locator("section.terminal").getByText("ended-43"), "that the program has ended");
+        continue;
+      }
+      let at = 0;
+      while (at < got.length && got[at] === wanted[at]) at++;
+      throw new Error(`${got.length} for ${wanted.length} signs, another one from ${at} on: ${JSON.stringify(got.slice(Math.max(0, at - 20), at + 20))}`);
+    }
+  } },
+
+  { name: "21 the keys that are held with Ctrl, Alt or Shift reach a real program as it asked for them", env: { OVIS_COLLIE: "" }, async walk({ page, ovis, step }) {
+    step("a terminal is opened");
+    const { pane } = await (await fetch(`${ovis.url}/v1/layout`, { method: "POST", headers: { origin: ovis.url }, body: JSON.stringify({ do: "new_workspace", folder: join(ovis.home, "shop"), name: "가게" }) })).json() as { pane: string };
+    await page.goto(`${ovis.url}/pane/${encodeURIComponent(pane)}/terminal`);
+    await until(async () => /[$#]/.test(await page.locator("section.terminal").innerText()), "its prompt");
+    const always = [["Enter", "\r"], ["Shift+Enter", "\x1b\r"], ["Alt+Enter", "\x1b\r"], ["Control+Backspace", "\x17"], ["Shift+Tab", "\x1b[Z"]] as const;
+    const plain = [["Control+Enter", "\r"], ["Alt+k", "\x1bk"], ["Alt+Shift+K", "\x1bK"]] as const;
+    for (const [n, asks, ends, keys] of [
+      [51, "", "", plain],
+      // xterm's modifyOtherKeys, as Codex and vim ask for it
+      [52, "\\033[>4;2m", "\\033[>4m", [["Control+Enter", "\x1b[27;5;13~"], ["Alt+k", "\x1b[27;3;107~"], ["Alt+Shift+K", "\x1b[27;4;75~"]]],
+      // and the next one is not typed into as the one before asked for
+      [53, "", "", plain],
+    ] as const) {
+      step(asks ? "they are pressed where a program asks for them in full" : n === 51 ? "they are pressed where it asks for nothing" : "they are pressed in the one after it");
+      const file = join(ovis.home, `keys-${n}`), all = [...always, ...keys], wanted = all.map(([, bytes]) => `${bytes}|`).join(""), read = (): string => existsSync(file) ? readFileSync(file, "latin1") : "";
+      await page.locator(".pane-terminal").click();
+      await page.keyboard.type(`clear; stty raw -echo; printf '${asks}reads-%s' $((${n}+20)); dd bs=1 count=${wanted.length} of=${file} 2> /dev/null; printf '${ends}'; stty sane; echo; echo ended-$((${n}+20))`);
+      await page.keyboard.press("Enter");
+      await see(page.locator("section.terminal").getByText(`reads-${n + 20}`), "that the program reads");
+      for (const [key] of all) { await page.keyboard.press(key); await page.keyboard.type("|"); }
+      await until(() => read().length >= wanted.length, "all of them", 10_000).catch(() => {});
+      // what it asked for is taken back by then, or the next command would be typed with it
+      await see(page.locator("section.terminal").getByText(`ended-${n + 20}`), "that the program has ended");
+      const said = (bytes: string): Record<string, string> => Object.fromEntries(bytes.split("|").slice(0, -1).map((one, at) => [all[at]?.[0] ?? `another one ${at}`, one]));
+      same("What the program got", said(read()), said(wanted));
+    }
   } },
 
   { name: "12 without OVIS_COLLIE there is nothing of it", env: { OVIS_COLLIE: "" }, async walk({ page, ovis, heard, step }) {

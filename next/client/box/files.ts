@@ -1,4 +1,4 @@
-import type { Changes, NamedFiles, Pane } from "../../protocol/v1.ts";
+import type { Branches, Changes, NamedFiles, Pane } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
 import { linkTo } from "../pcs.ts";
 import { PICTURE } from "../chat/attached.ts";
@@ -73,12 +73,18 @@ export async function namedIn(pc: string, pane: string, folder: string, words: s
   return answer.ok ? (await answer.json() as NamedFiles).files : await whyOf(answer);
 }
 
-/** The Markdown below `folder`, by the paths from there; `more`: there are others. An older PC gives the best hundred that have these letters in their names. */
-export async function documentsIn(pc: string, pane: string, folder: string, plain: boolean, signal: AbortSignal): Promise<{ files: readonly string[]; more: boolean } | string> {
+/** The Markdown below `folder`, by the paths from there, the one that was written last first, with the time of each; `more`: there are others. An older PC gives the best hundred that have these letters in their names, and no times. */
+export async function documentsIn(pc: string, pane: string, folder: string, plain: boolean, signal: AbortSignal): Promise<{ files: readonly string[]; more: boolean; changed: ReadonlyMap<string, number> } | string> {
   const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/files?${new URLSearchParams({ named: ".md", documents: "", below: folder, most: "100", ...plain && { plain: "" } })}`, { signal });
   if (!answer.ok) return await whyOf(answer);
-  const { files, more = files.length >= MOST_NAMED } = await answer.json() as NamedFiles;
-  return { files: files.filter((path) => /\.(?:md|markdown|mdx)$/i.test(path)).sort(), more };
+  const { files, more = files.length >= MOST_NAMED, changed } = await answer.json() as NamedFiles, documents = files.filter((path) => /\.(?:md|markdown|mdx)$/i.test(path));
+  return { files: changed ? documents : documents.sort(), more, changed: new Map(changed?.map((at, i) => [files[i]!, at])) };
+}
+
+/** The branches the pane's one can be compared with; null from an older PC, which compares with the main one alone. */
+export async function branchesOf(pc: string, pane: string, signal: AbortSignal): Promise<readonly string[] | null> {
+  const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/changes?branches`, { signal });
+  return answer.ok ? (await answer.json() as Partial<Branches>).branches ?? null : null;
 }
 
 export async function patchOf(pc: string, pane: string, { from, to }: Pick<Changes, "from" | "to">, { path, was }: Changes["files"][number], signal: AbortSignal): Promise<string> {

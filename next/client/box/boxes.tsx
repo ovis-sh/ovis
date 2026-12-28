@@ -1,22 +1,27 @@
-import { Bot, ChevronLeft, Pin, X } from "lucide-react";
-import { type RefObject, useCallback, useRef } from "react";
+import { Bot, ChevronLeft, PanelRight, Pin, X } from "lucide-react";
+import { type RefObject, useCallback, useMemo, useRef } from "react";
 import type { Pane } from "../../protocol/v1.ts";
 import { Broken } from "../broken.tsx";
 import { Edge } from "../edge.tsx";
+import { go } from "../go.ts";
 import { Held } from "../held.tsx";
+import { useKey } from "../keys.ts";
 import { later } from "../later.ts";
 import { stands } from "../moves.ts";
 import { CARD } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { goneOf, isHeld, paneOf } from "../pcs.ts";
+import { goneOf, isHeld, linkTo, paneOf } from "../pcs.ts";
+import { HOME } from "../way.ts";
 import { t } from "./words.ts";
 import { FileBox } from "./file.tsx";
-import { fixed, nameOf as fileName, placed } from "./files.ts";
+import { oneWay } from "./first.ts";
+import { fixed, nameOf as fileName, placed, wholePath } from "./files.ts";
 import { ChangesBox } from "./changes.tsx";
 import { Awaited } from "../awaited.tsx";
-import { type BoxProps, type Ends, Frame, Note, TOOL } from "./frame.tsx";
+import { type BoxProps, type Ends, Frame, Note, OpenFiles, TOOL } from "./frame.tsx";
 import { withBack, withNext } from "./back.ts";
-import { boxWidth, BROWSER, change, frontOf, type Open, type Place, tabsIn, thingAt, withFront } from "./open.ts";
+import { boxWidth, BROWSER, change, frontOf, type Open, type Place, tabsIn, thingAt, withFront, withOpen } from "./open.ts";
+import { canReopen, close, reopen } from "./closed.ts";
 import { WebBox } from "./web.tsx";
 import { AgentBox, type Beside } from "./agent.tsx";
 
@@ -36,10 +41,29 @@ export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
   return kind === "file" ? <FileBox key={key} {...given} at={what} named={named} /> : kind === "web" ? <WebBox key={key} {...given} at={what} /> : kind === "helper" ? <HelperBox key={key} {...given} at={what} /> : <ChangesBox key={key} {...given} />;
 }
 
+export { canReopen, reopen };
+/** Takes a file from its page to a box beside its pane; what was closed last opens there too. */
+export function ToSide({ pc, pane, workspace, at, covered }: Pick<BoxProps, "pc" | "pane"> & Pick<Place, "at"> & { workspace: string; covered: boolean }) {
+  const home = `${pc.address}|${workspace}`, any = `${pc.address}|`;
+  useKey("reopen", !covered && canReopen(any) ? () => { const beside = reopen(any, (id) => paneOf(pc, id) !== undefined); if (beside !== undefined) go(linkTo(pc, beside)); } : undefined);
+  return <button type="button" className={TOOL} aria-label={t.besidePane} title={t.besidePane} onClick={() => { change(home, (all) => withOpen(all, { pane: pane.id, at })); go(linkTo(pc, pane.id), true); }}><PanelRight size={16} /></button>;
+}
+
 /** The boxes beside a pane, one under the other, and the edge between them and it. `size`: how wide that one is to be. */
 export function Boxes({ pc, pane: beside, workspace, boxes, agent, busy, size, resize }: { /** What an agent's box shows. */ agent: (box: Open) => Beside | undefined; pc: PcView; pane: Pane; workspace: string; boxes: readonly Open[]; busy: RefObject<Set<number>>; size: number | null; resize: (size: number | null) => void }) {
   const tabs = tabsIn(boxes), front = frontOf(boxes);
-  return <>
+  const open = useMemo(() => {
+    const all = new Map<string, boolean>();
+    for (const box of boxes) {
+      const thing = thingAt(box.at);
+      if (!thing.startsWith("file/")) continue;
+      // one file may stand in two of them, by two of its names or for two panes
+      const pane = paneOf(pc, box.pane) ?? beside, path = oneWay(wholePath(pane, placed(decodeURIComponent(thing.slice("file/".length))).path), pane.folder);
+      all.set(path, all.get(path) || box === front || !tabs.includes(box));
+    }
+    return all;
+  }, [boxes]);
+  return <OpenFiles.Provider value={open}>
     <Edge way="across" label={t.widthOfBoxes} size={size} least={(room) => room / 4} most={(room) => room * 3 / 4} resize={resize}
       className="peer pointer-events-auto relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-1 before:w-2 after:absolute after:top-1/2 after:-left-0.5 after:h-9 after:w-1 after:-translate-y-1/2 after:rounded-full hover:after:bg-accent focus-visible:after:bg-accent active:after:bg-accent" />
     {/* a page in a box would take the pointer from the edge */}
@@ -47,7 +71,7 @@ export function Boxes({ pc, pane: beside, workspace, boxes, agent, busy, size, r
       {boxes.map((box, at) => <OneBox key={`${workspace} ${box.id}`} pc={pc} pane={paneOf(pc, box.pane) ?? (isHeld(pc, box.pane) ? goneOf(box.pane) : beside)} workspace={workspace} box={box} beside={agent(box)} stays={(was) => agent({ ...box, ...was, run: was.run }) !== undefined} busy={busy}
         tabs={tabs.includes(box) ? tabs : null} on={box === front || !tabs.includes(box)} order={tabs.includes(box) ? boxes.indexOf(tabs[0]!) : at} />)}
     </div>
-  </>;
+  </OpenFiles.Provider>;
 }
 
 /** The files that stand in one place, by their names. */
@@ -55,7 +79,7 @@ const Tabs = ({ workspace, tabs, box }: { workspace: string; tabs: readonly Open
   const name = at === "changes" ? t.changesTab : fileName(placed(decodeURIComponent(thingAt(at).slice("file/".length))).path), on = id === box.id;
   return <div key={id} className={`group flex h-7 max-w-48 min-w-20 items-center rounded-md text-xs touch:h-11 ${on ? "bg-tab text-strong shadow-[inset_0_0_0_1px_var(--hair-strong)]" : "text-dim hover:bg-hover"}`}>
     <button type="button" className="h-full min-w-0 flex-1 truncate pl-2.5 text-left font-medium" aria-current={on || undefined} title={name} onClick={() => change(workspace, (all) => withFront(all, id))}>{name}</button>
-    <button type="button" className="grid h-full w-6 flex-none place-items-center touch:w-9" aria-label={t.closeFile(name)} title={t.closeFile(name)} onClick={() => change(workspace, (all) => all.filter((box) => box.id !== id))}><X size={13} /></button>
+    <button type="button" className="grid h-full w-6 flex-none place-items-center touch:w-9" aria-label={t.closeFile(name)} title={t.closeFile(name)} onClick={() => close(workspace, id)}><X size={13} /></button>
   </div>;
 })}</nav>;
 
@@ -69,13 +93,13 @@ function OneBox({ pc, pane, workspace, box, beside, stays, busy, tabs, on, order
   const pin = pinned ? t.unpin : t.pin, leaves = useRef<(() => void) | null>(null);
   const after = <>
     <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={pin} title={pin} aria-pressed={!!pinned} onClick={() => change(workspace, (all) => all.map((box) => box.id === id ? { ...box, pinned: !pinned } : box))}><Pin size={16} className={pinned ? "fill-current" : ""} /></button>
-    <button type="button" className={TOOL} aria-label={t.close} title={t.close} onClick={() => { leaves.current?.(); change(workspace, (all) => all.filter((box) => box.id !== id)); }}><X size={18} /></button>
+    <button type="button" className={TOOL} aria-label={t.close} title={t.close} onClick={() => { leaves.current?.(); close(workspace, id); }}><X size={18} /></button>
   </>;
   if (!met.current) return null;
   const ends: Ends = {
     editing, leaves: (does) => { leaves.current = does; }, show: (to, meant) => change(workspace, (all) => withNext(all, box, to, meant)),
     before: was.length > 0 && <button type="button" className={`${TOOL} -ml-1.5`} aria-label={t.back} title={t.back} onClick={() => change(workspace, (all) => withBack(all, id, stays))}><ChevronLeft size={18} /></button>,
-    after,
+    after, large: at.startsWith("file/") ? () => go(`${HOME}${pc.address}/${fixed(pane, at)}`) : undefined, reopen: canReopen(workspace) ? () => reopen(workspace, (id) => paneOf(pc, id) !== undefined, [...busy.current]) : undefined,
   };
   return <div ref={stands} data-box={id} hidden={!on} style={{ order }} className="flex min-h-48 flex-1 basis-0 flex-col rounded-md p-0.75 [&[hidden]]:hidden">
     {tabs && tabs.length > 1 && <Tabs workspace={workspace} tabs={tabs} box={box} />}

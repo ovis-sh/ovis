@@ -15,7 +15,7 @@ const ONLY_HERE = ["Agents on a web page", "Within a state", "Open next waiting 
 const OF_HERDR_CORE = ["Scrollback", "Show pictures in the terminal"];
 /** What the new screens do not do, or always do in one way: it has no row here, and stays as today's settings left it. */
 const NOT_HERE: ReadonlySet<string> = new Set(["Chat Markdown", "Sidebar rows", "Name tabs from the first message", "Sidebar filter", "Show the sidebar on hover", "Background workspaces apart", "List switch atop the sidebar", "Fold helpers under their agent", "Agent logos", "Working indicator",
-  "Collapse work", "Open files", "Web links", "Send queued messages automatically", "Edit text files", "Reopen files on return", "Reuse tab for external links", "Ghostty config", "Reopen closed panel", "Hold message in chat", "Use herdr's prefix keys", "Collie", "OMP: side conversations chip"]);
+  "Collapse work", "Web links", "Send queued messages automatically", "Edit text files", "Reopen files on return", "Reuse tab for external links", "Ghostty config", "Hold message in chat", "Use herdr's prefix keys", "Collie", "OMP: side conversations chip"]);
 const sheet = (page: Page) => page.getByRole("dialog", { name: "Settings", exact: true });
 const results = (page: Page) => sheet(page).getByRole("region", { name: "Search results" });
 /** The keys somebody chose, as both clients keep them. */
@@ -923,8 +923,10 @@ export const SETTINGS_WAYS: Ways = {
   "Ovis is installed as an app from the settings, only where the browser offers it": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/settings/devices");
-    const install = sheet(page).getByRole("button", { name: "Install Ovis as an app" });
-    await sheet(page).getByText("More settings").click();
+    const install = sheet(page).getByRole("button", { name: "Install Ovis as an app" }), more = sheet(page).getByText("More settings");
+    // on a busy runner the page of the settings comes late, and then little is left of one press for the press itself
+    await see(more);
+    await more.click();
     await see(sheet(page).getByText("This device", { exact: true }));
     equal(await install.count(), 0);
     const kept = await page.evaluate(() => {
