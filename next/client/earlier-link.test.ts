@@ -49,8 +49,12 @@ it("opens a file in a page of its own, at its line and on its PC", () => {
   expect(["/?read=%2Fsrv%2Fa%20b.md&machine=local", "/?read=~%2Fa.ts%23L12&machine=hatch", `/?read=%2Fa.md&machine=shell-pc-${"f".repeat(32)}`, "/?read=+&machine=local", /* a name may end so */ "/?read=%2Fa.md+"].map((address) => shows(address))).toEqual(["/file/%2Fsrv%2Fa%20b.md", "/pc/hatch/file/~%2Fa.ts%23L12", "/", "/", "/file/%2Fa.md%20"]);
 });
 
+it("opens a file that a link names by its whole path, also without a pane", () => {
+  expect(["/?file=%2Fsrv%2Fa%20b.md", "/?machine=hatch&file=%2Fa.md&ws=w1", "/?file=C%3A%5Ca.md"].map((address) => shows(address))).toEqual(["/file/%2Fsrv%2Fa%20b.md", "/pc/hatch/file/%2Fa.md", "/file/C%3A%5Ca.md"]);
+});
+
 it("leads to the nearest screen where what a link names is gone", () => {
-  expect(["/?settings=remote", "/?settings=about&section=about", "/?settings=about&section=plugins", "/?settings=agents&section=guide", "/?settings=chat&section=constructor", "/?settings=unknown", "/?new=window&cwd=%2Fsrv", "/?new=workspace&settings=usage", "/?new=workspace&file=%2Fa.md", "/?file=%2Fa.md", "/?file=%2Fa.md&settings=chat"].map((address) => shows(address))).toEqual([
+  expect(["/?settings=remote", "/?settings=about&section=about", "/?settings=about&section=plugins", "/?settings=agents&section=guide", "/?settings=chat&section=constructor", "/?settings=unknown", "/?new=window&cwd=%2Fsrv", "/?new=workspace&settings=usage", "/?new=workspace&file=%2Fa.md", "/?file=a.md", "/?file=%2Fa.md&settings=chat"].map((address) => shows(address))).toEqual([
     "/settings/devices", "/settings/about", "/settings/about", "/settings/agents", "/settings/chat", "/settings", "/", "/new", "/new", "/", "/settings/chat",
   ]);
 });

@@ -57,6 +57,8 @@ export function arrival(search: string, { listed }: Known): string {
   if (page) {
     if (!pane && !ws) return page === "menu" ? "/settings" : `/settings/${page}${group ? `?at=${group}` : ""}`;
   }
+  // by its whole path a file needs no pane
+  if (!pane && file && /^(?:\/|[A-Za-z]:[\\/])/.test(file)) return `${pc}/file/${encodeURIComponent(file)}`;
   if (!pane && !ws) return "/";
   // Resolve the workspace before laying settings over it. Even without a workspace name, a remote pane may need
   // the earlier screens if its PC is still on an older Ovis.

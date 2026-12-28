@@ -5,7 +5,7 @@
  */
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Plugin } from "vite";
 import { taggedVersion } from "../packages/protocol/update.ts";
 import { buildId, stampServiceWorker, withNewScreens } from "./service-worker-build.ts";
@@ -28,9 +28,14 @@ export function siteRoot(): Plugin {
   const about = aboutBuild();
   return {
     name: "site-root", apply: "build", enforce: "post",
+    configResolved({ root, build: { outDir } }) {
+      const into = resolve(root, outDir);
+      if (basename(into) !== "next") throw new Error(`what stands beside the client goes into the folder that holds it, which is to be called next: ${into}`);
+    },
     writeBundle: { order: "post", sequential: true, handler({ dir }, bundle) {
       const root = dirname(dir!);
-      for (const old of readdirSync(root)) if (old !== "next") rmSync(join(root, old), { recursive: true });
+      // what an earlier build left goes from this checkout's own dist alone: beside any other folder there may be anything
+      if (root === join(repo, "dist")) for (const old of readdirSync(root)) if (old !== "next") rmSync(join(root, old), { recursive: true });
       mkdirSync(root, { recursive: true });
       cpSync(PUBLIC, root, { recursive: true });
       cpSync(join(dir!, "index.html"), join(root, "index.html"));

@@ -9989,8 +9989,8 @@ export const WAYS: Ways = {
     await page.goBack();
     await until(() => new URL(page.url()).pathname === "/pane/count");
     await see(page.locator(".pane"));
-    // a link that asked for the earlier page, one to a group that is gone, and one to a file of no pane
-    for (const [from, to] of [["/?today=1", "/"], ["/?settings=menu&today=%2Fpane%2Fcount", "/settings"], ["/?settings=about&section=plugins", "/settings/about"], ["/?file=%2Fa.md", "/"]] as const) {
+    // a link that asked for the earlier page, one to a group that is gone, and one to a file by its whole path
+    for (const [from, to] of [["/?today=1", "/"], ["/?settings=menu&today=%2Fpane%2Fcount", "/settings"], ["/?settings=about&section=plugins", "/settings/about"], ["/?file=%2Fa.md", "/file/%2Fa.md"]] as const) {
       await open(from);
       await until(() => { const { pathname, search } = new URL(page.url()); return pathname + search === to; }).catch(() => equal(page.url(), to, from));
     }
@@ -10019,6 +10019,23 @@ export const WAYS: Ways = {
     await Bun.sleep(3_000);
     equal(loads, 0);
     equal(new URL(page.url()).pathname, "/pane/export");
+  } },
+
+  "nor is it loaded again where its page is slow to come, and nobody can tell which Ovis is there": { async walk({ page, pc, open }) {
+    await open("/pane/export");
+    await written(page);
+    pc.isKeptBack = true;
+    const comes = pc.hold(/^page$/);
+    let loads = 0;
+    page.on("request", (request) => { if (request.isNavigationRequest()) loads += 1; });
+    pc.cut();
+    // longer than it was waited for before
+    await until(() => pc.parts.includes("page"));
+    await Bun.sleep(3_000);
+    equal(loads, 0);
+    comes();
+    await see(page.locator("[data-broke]"));
+    equal(loads, 0);
   } },
 
   "a closed workspace in an old link never guesses a pane on a wide window or a phone": { async walk({ page, open }) {
