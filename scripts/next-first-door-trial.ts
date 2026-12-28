@@ -340,10 +340,10 @@ try {
   await keeps.page.goto(`${APP}/`);
   await cleared.waitFor();
   await shot(keeps.page, "cleared");
-  const before = asks;
+  const askedOnce = asks;
   await button(keeps.page, "Sign in with GitHub").tap();
   await button(keeps.page, "Sign out").waitFor();
-  await comesTo("the browser was not asked to keep the sign-in", async () => asks > before);
+  await comesTo("the browser was not asked to keep the sign-in", async () => asks > askedOnce);
   await button(keeps.page, "Sign out").tap();
   await button(keeps.page, "Sign in with GitHub").waitFor();
   assert.equal(await cleared.count(), 0, "they signed out themselves");
