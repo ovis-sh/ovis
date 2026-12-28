@@ -1304,6 +1304,8 @@ export const TERMINAL_WAYS: Ways = {
       await page.keyboard.type(" -a");
       const all = `${words} -a`;
       await until(() => terminal.typed.length >= all.length);
+      // and nothing of it once more, a moment later either
+      await Bun.sleep(400);
       equal(terminal.typed, all);
     };
     await breaks(true);
