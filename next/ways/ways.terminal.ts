@@ -354,6 +354,36 @@ export const TERMINAL_WAYS: Ways = {
     ok((await stands()).off < 0.6);
   } },
 
+  "a terminal draws the colour that a program gives a cell, and a picture where it is put, until it is taken away": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pcs, open }) {
+    const terminal = pcs.get("mini")!.terminal("flag");
+    /** The colour in the middle of a cell, as it is seen. */
+    const at = async (column: number, row: number): Promise<number[]> => {
+      const { x, y, width, height } = (await canvas(page).locator(".xterm-screen").boundingBox())!, { columns, rows } = terminal.grid, clip = { x: Math.round(x + (column + 0.5) * width / columns) - 1, y: Math.round(y + (row + 0.5) * height / rows) - 1, width: 2, height: 2 };
+      const picture = (await page.screenshot({ clip })).toString("base64");
+      return page.evaluate(async (picture) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${picture}`;
+        await image.decode();
+        const drawn = document.createElement("canvas").getContext("2d")!;
+        drawn.drawImage(image, 0, 0);
+        return [...drawn.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      }, picture);
+    };
+    const isLike = (seen: number[], wanted: number[]): boolean => seen.every((part, i) => Math.abs(part - wanted[i]!) < 12);
+    terminal.print("\x1b[2J\x1b[H\x1b[48;2;20;180;60m          \x1b[0m\r\n$ ");
+    await open("/pc/mini/pane/flag/terminal");
+    await shows(page, "$");
+    await until(async () => isLike(await at(4, 0), [20, 180, 60]));
+    const ground = await at(6, 6);
+    // one point of it, drawn over ten cells and four rows
+    terminal.print(`\x1b[5;3H\x1b_Ga=T,f=24,s=1,v=1,c=10,r=4,i=7;${Buffer.from([220, 30, 40]).toString("base64")}\x1b\\`);
+    await until(async () => isLike(await at(6, 6), [220, 30, 40]));
+    ok(isLike(await at(16, 6), ground));
+    terminal.print("\x1b_Ga=d,d=I,i=7\x1b\\");
+    await until(async () => isLike(await at(6, 6), ground));
+    ok(isLike(await at(4, 0), [20, 180, 60]));
+  } },
+
   "the old lines of a terminal are there once after the line was cut and came back twice, with what came meanwhile, and one goes on reading where one was": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pcs, open }) {
     const terminal = pcs.get("mini")!.terminal("flag"), lines = (from: number, to: number): string => Array.from({ length: to - from }, (_, i) => `row ${from + i} end\r\n`).join("");
     terminal.print(`${lines(100, 400)}$ `);
