@@ -14,15 +14,15 @@ export const records = (context: BrowserContext): Promise<unknown> => context.ad
     return `${on.tagName.toLowerCase()}${on.getAttribute("role") ? `[${on.getAttribute("role")}]` : ""} "${words.trim().slice(0, 40)}"${on.isConnected ? "" : " (taken away)"}`;
   };
   const says = (what: string): void => { did.push(`${Math.round(performance.now())} ${what}`); if (did.length > most) did.shift(); };
-  let down: EventTarget | null = null, drawn = 0;
-  new MutationObserver(() => { drawn += 1; }).observe(document, { subtree: true, childList: true, attributes: true });
+  let down: EventTarget | null = null;
   for (const kind of ["pointerdown", "pointerup", "pointercancel", "click", "contextmenu"]) addEventListener(kind, (event) => {
     const { target } = event;
     says(`${kind} on ${nameOf(target)}${kind === "pointerup" && down instanceof Element && !down.isConnected ? `, and what was pressed is taken away` : ""}`);
     if (kind === "pointerdown") down = target;
-    // a page that does not listen yet draws nothing for a press
-    const before = drawn;
-    if (kind === "click" || kind === "contextmenu") setTimeout(() => { if (drawn === before) says(`nothing was drawn in ${SHOWS_MS} ms after the ${kind} on ${nameOf(target)}`); }, SHOWS_MS);
+    if (kind !== "click" && kind !== "contextmenu") return;
+    // a page that does not listen yet draws nothing for a press. It is watched for that long alone: a busy page would pay for it
+    const drawn = new MutationObserver(() => { drawn.disconnect(); clearTimeout(none); }), none = setTimeout(() => { drawn.disconnect(); says(`nothing was drawn in ${SHOWS_MS} ms after the ${kind} on ${nameOf(target)}`); }, SHOWS_MS);
+    drawn.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   }, true);
   addEventListener("focusin", ({ target }) => { says(`the keyboard to ${nameOf(target)}`); }, true);
   addEventListener("popstate", () => { says(`back or on to ${location.pathname}`); }, true);
