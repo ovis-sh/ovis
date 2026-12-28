@@ -15,7 +15,7 @@ import { linkOf } from "./lib/account/links.ts";
 import { trySignInKey } from "./lib/account/signInKey.ts";
 import { addEnds } from "./lib/account/ways.ts";
 import { appShell, STORE_PAGES } from "./lib/appShell.ts";
-import { nameTails, tailedName } from "./lib/pcNames.ts";
+import { nameTails } from "./lib/pcNames.ts";
 import { callNative, hasNativeMethod, hasNativePlugin, inNativeApp } from "./lib/nativeApp.ts";
 import { thisDeviceLabel } from "./lib/phone.ts";
 import { nativeDirectSocket } from "./lib/relay/directSocket.ts";
@@ -217,7 +217,7 @@ async function start(): Promise<void> {
       const all = shown.list().flatMap(({ server, name }) => server ? [{ key: server, serverId: server, name: name || server.slice(0, 8) }] : []), tails = nameTails(all);
       return all.map(({ serverId, name }) => {
         const saved = pcs.pairing(serverId);
-        return { id: serverId, name: tailedName(name, tails.get(serverId)), ...saved && { forget: async () => { const isGone = await forgetHere(serverId, saved); await pcs.look(); return isGone; } } };
+        return { id: serverId, name, tail: tails.get(serverId), ...saved && { forget: async () => { const isGone = await forgetHere(serverId, saved); await pcs.look(); return isGone; } } };
       });
     },
     // the list may be last time's, before it is known which of them this device was paired with

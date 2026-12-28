@@ -12578,6 +12578,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await frames();
     equal(at(), "/pane/export");
     equal(await settings.count(), 0);
+    await page.goBack();
+    await see(settings);
+    equal(at(), "/settings/appearance");
+    await page.goForward();
+    await see(told);
+    await gone(settings);
+    equal(at(), "/pane/export");
     const link = `/pane/pay/file/${encodeURIComponent("/home/me/shop/README.md")}`;
     await open(link);
     await see(file);
