@@ -175,6 +175,8 @@ export class ScriptedPc {
   /** What the routes of today's screens answer about its pull requests, by route and number, and by the job of a log; and what was asked. */
   readonly pulls = new Map<string, unknown>();
   readonly pullsAsked: string[] = [];
+  /** How a pull request stands is told as it was asked for, but not before this. */
+  pullWaits: Promise<void> = Promise.resolve();
   /** The end of a log is not told before this. */
   logWaits: Promise<void> = Promise.resolve();
   /** What it was asked to merge, when that is done, and why it is not. */
@@ -689,6 +691,7 @@ export class ScriptedPc {
       }
       if (pullSub === "pr/log") await ofPulls.logWaits;
       const told = ofPulls.pulls.get([pullSub, searchParams.get("pr_number") ?? searchParams.get("job_id")].filter(Boolean).join(" "));
+      if (pullSub === "pr") await ofPulls.pullWaits;
       return told ? Response.json(told) : Response.json({ error: { code: "gh_signed_out", message: "gh on this PC is not signed in to GitHub" } }, { status: 409 });
     }
     const [, machId, machSub] = /^\/api\/machines\/([^/]+)\/(agent-catalog|integrations)$/.exec(pathname) ?? [];

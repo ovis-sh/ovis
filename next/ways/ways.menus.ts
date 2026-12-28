@@ -2682,6 +2682,49 @@ export const MENU_WAYS: Ways = {
     deepEqual({ head_oid, base_ref, method, number, repo }, { head_oid: "b".repeat(40), base_ref: "main", method: "squash", number: 482, repo: "me/shop" });
   } },
 
+  "the question whether to merge is of what the window shows, though that is read again before it comes or behind it": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const view = { number: 482, title: "Refund button for paid orders", author: "mina", url: "https://github.com/me/shop/pull/482", state: "open", draft: false, head_ref: "refund-page", base_ref: "main", head_oid: "a".repeat(40), merge_state: "clean", merge_queue: false, mergeable: true, merge_method: "squash", threads: [], threads_truncated: false, checks: [] };
+    const asked = (): number => pc.pullsAsked.filter((one) => one.startsWith("pr?")).length, held = (): (() => void) => { const { promise, resolve } = Promise.withResolvers<void>(); pc.pullWaits = promise; return resolve; };
+    /** Whatever comes of an answer is on the screen after it. */
+    const settles = (): Promise<unknown> => page.waitForTimeout(400);
+    pc.pulls.set("pr 482", view);
+    await open("/pane/refund/chat");
+    await come(page);
+    await row(page, "workspace", "|refund").locator("small").click();
+    const one = page.getByRole("dialog", { name: "Pull request #482" }), merge = (how: string): Locator => one.getByRole("button", { name: `${how} and merge` }), again = one.getByRole("button", { name: "Read again" }), sure = page.getByRole("alertdialog");
+    await see(merge("Squash"));
+    // the press reads it, and before that is answered the window has it as another one
+    let before = asked();
+    const late = held();
+    await merge("Squash").click();
+    await until(() => asked() === before + 1);
+    pc.pullWaits = Promise.resolve();
+    pc.pulls.set("pr 482", { ...view, merge_method: "rebase" });
+    await again.click();
+    await until(() => asked() === before + 2);
+    await settles();
+    late();
+    await see(one.getByText("It has changed since it was shown. Look at it again before you merge."));
+    equal(await sure.count(), 0);
+    await until(() => merge("Rebase").isEnabled());
+    await settles();
+    // what the window reads comes while the question stands
+    before = asked();
+    const behind = held();
+    pc.pulls.set("pr 482", { ...view, merge_method: "rebase", base_ref: "release" });
+    await again.click();
+    await until(() => asked() === before + 1);
+    pc.pullWaits = Promise.resolve();
+    pc.pulls.set("pr 482", { ...view, merge_method: "rebase" });
+    await merge("Rebase").click();
+    await see(sure);
+    behind();
+    await gone(sure);
+    await see(one.getByText("refund-page → release"));
+    deepEqual(pc.merged, []);
+  } },
+
   "a finger begins work in a worktree of a pull request that has none, from the list and from the one": { async walk({ page, pc, open }) {
     const url = "https://github.com/me/shop/pull/9";
     pc.pulls.set("prs", { items: [{ repo: "me/shop", repo_name: "shop", host: "github", url, number: 9, title: "Without one", head_ref: "a", base_ref: "main", state: "open", draft: false, author: "mina", checks_state: "none", checks_label: "", review_decision: null, pane_id: null, workspace_id: null, repo_workspace_id: null }], repos_checked: 1, cli_warning: null });

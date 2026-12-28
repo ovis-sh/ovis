@@ -18,6 +18,8 @@ function whyNot({ state, draft, merge_queue: queue, merge_state: how, mergeable 
   return state !== "open" ? not[state] : draft ? not.draft : queue ? not.queue : how === "blocked" || how === "behind" || how === "dirty" || how === "unknown" ? not[how] : not.other;
 }
 
+/** Whether the two are one and the same thing to merge. */
+const isSame = (one: Stands, other: Stands): boolean => one.head_oid === other.head_oid && one.base_ref === other.base_ref && one.merge_method === other.merge_method;
 /** What of it is not in order by then, which GitHub lets pass: whoever is asked is told. */
 function amiss({ checks = [], threads = [], threads_truncated: more }: Stands): string[] {
   const many = (state: string): number => checks.filter((check) => check.state === state).length, failing = many("fail"), running = many("pending");
@@ -31,7 +33,12 @@ function amiss({ checks = [], threads = [], threads_truncated: more }: Stands): 
 export function Merge({ pc, number, repo, asks, view, anew, look }: { pc: PcView; number: number; repo: string; asks: Record<string, string>; view: Stands; anew: () => Promise<Stands | null>; /** Has the window show it as it is by now. */ look: () => void }) {
   const [busy, setBusy] = useState<"looks" | "merges" | null>(null), [sure, setSure] = useState<{ now: Stands; at: string; from: Record<string, string> } | null>(null), [said, setSaid] = useState<string | null>(null), going = useRef(false), here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
-  const why = whyNot(view), method = view.merge_method ?? "merge";
+  const why = whyNot(view), method = view.merge_method ?? "merge", /** What the window shows by now: it may be read again at any time. */ shown = useRef(view);
+  useEffect(() => {
+    shown.current = view;
+    // nobody says yes to what the window behind the question does not show any more
+    if (sure && !going.current && !(view.mergeable && isSame(sure.now, view))) { setSure(null); setSaid(whyNot(view) ?? pw.changed); }
+  }, [view]);
   const asked = async (): Promise<void> => {
     if (going.current) return;
     going.current = true;
@@ -42,11 +49,11 @@ export function Merge({ pc, number, repo, asks, view, anew, look }: { pc: PcView
     if (!here.current) return;
     setBusy(null);
     // nobody is asked about another one than they have read
-    if (!now?.head_oid || !now.mergeable || now.head_oid !== view.head_oid || now.base_ref !== view.base_ref || now.merge_method !== view.merge_method) { setSaid(now ? whyNot(now) ?? pw.changed : pw.not.other); return look(); }
+    if (!now?.head_oid || !now.mergeable || !shown.current.mergeable || !isSame(now, shown.current)) { setSaid(now ? whyNot(now) ?? pw.changed : pw.not.other); return look(); }
     // what is asked about is what goes, whatever becomes of its pane and folder meanwhile
     setSure({ now, at: pcApi(pc, "workspace/pr/merge"), from: asks });
   };
-  const merges = async ({ now: { head_oid, base_ref }, at, from }: NonNullable<typeof sure>): Promise<void> => {
+  const merges = async ({ now: { head_oid, base_ref, merge_method: method = "merge" }, at, from }: NonNullable<typeof sure>): Promise<void> => {
     if (going.current) return;
     going.current = true;
     setBusy("merges");
@@ -66,6 +73,6 @@ export function Merge({ pc, number, repo, asks, view, anew, look }: { pc: PcView
   return <div className="flex flex-col items-end gap-1.5 pt-4 sheet:items-stretch">
     {(said ?? why) !== null && <p role="status" className="text-sm text-dim wrap-anywhere">{said ?? why}</p>}
     {view.state === "open" && <button type="button" className={`${BTN} disabled:opacity-50`} disabled={why !== null || busy !== null} onClick={() => void asked()}><GitMerge size={16} aria-hidden />{busy === "looks" ? pw.looks : pw.merge[method]}</button>}
-    {sure && <Sure title={pw.sure(number)} text={pw.asks(sure.now.title, sure.now.head_ref, sure.now.base_ref)} said={amiss(sure.now).join(" ") || null} yes={busy === "merges" ? pw.merging : pw.merge[method]} busy={busy === "merges"} act={() => void merges(sure)} onClose={() => { if (!going.current) setSure(null); }} />}
+    {sure && <Sure title={pw.sure(number)} text={pw.asks(sure.now.title, sure.now.head_ref, sure.now.base_ref)} said={amiss(sure.now).join(" ") || null} yes={busy === "merges" ? pw.merging : pw.merge[sure.now.merge_method ?? "merge"]} busy={busy === "merges"} act={() => void merges(sure)} onClose={() => { if (!going.current) setSure(null); }} />}
   </div>;
 }
