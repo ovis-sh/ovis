@@ -291,14 +291,19 @@ const NOTHING: Earlier = { told: [], whole: true };
 /** Each kind of word on what an agent runs. */
 const KINDS: { readonly [Kind in keyof Required<Runs>]: true } = { model: true, effort: true, context: true, plans: true, over: true };
 /**
- * What the lines before a page say that it tells too: the latest word of each kind on what the agent runs, the last of their
- * lines that a screen shows, each with where its line stands, and when a person wrote last, undefined where nobody did.
- * `marks`: where the line stands that each of these words is taken from.
+ * What lines of a record say that its newest page tells too, or that it is known by: the latest word of each kind on what the agent
+ * runs, the last of their lines that a screen shows, each with where its line stands, and when a person wrote last, undefined
+ * where nobody did. `marks`: where the line stands that each of these words is taken from.
  */
 interface Said { runs: Runs | undefined; shown: { at: number; text: string }[]; wrote: number | null | undefined; marks: ReadonlyMap<string, readonly [at: number, end: number]> }
 const UNSAID: Said = { runs: undefined, shown: [], wrote: undefined, marks: new Map() };
-/** The same as it was found: in which file, how long that was, and before which byte, where the page began. `print`: of the bytes at those lines, and of the last ones before `till`. */
-interface Before extends Said { file: string; size: number; till: number; print: bigint }
+/**
+ * What all lines of a record say from the byte `back` up to `till`, the end of its last whole line, as it was found: in which file,
+ * and how long that was. `print`: of the bytes at the lines its words are taken from, and of the last ones before `till`.
+ */
+interface Sum extends Said { file: string; size: number; back: number; till: number; print: bigint }
+/** Of so many records that is kept: a pane has dozens that may be its own. */
+const SUMMED = 1_000;
 
 /** What the rows before these tell of the turn that ends in them, for an agent with a database. */
 export function rowsBefore(lines: readonly Line[], tell: (line: Json) => Told[], rows: (from: number, to: number, most: number) => Line[], { files }: { files?: boolean }): Earlier | null {
@@ -420,8 +425,9 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
   choices?: boolean;
   /**
    * A line says of what it runs only what is new: so its newest page tells with its own lines what those before it say of that, the
-   * last of them that a screen shows, and when a person wrote last, as if all of the record were read. For records in which no line
-   * takes another one back or tells an entry anew, and none tells of a message that waits.
+   * last of them that a screen shows, and when a person wrote last, as if all of the record were read; and the lines it is known
+   * by are told without a page (`known`). For records in which no line takes another one back or tells an entry anew, and none
+   * tells of a message that waits: what they say is followed line by line as they grow.
    */
   heads?: boolean;
 }): Omit<Records, "work"> & { work(record: string, far?: boolean): Promise<Work> } {
@@ -498,8 +504,9 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
   /** What is said by both, the second of which stands behind the first: its word is the later one. */
   const saidBy = (first: Said, then: Said): Said =>
     ({ runs: first.runs || then.runs ? { ...first.runs, ...then.runs } : undefined, marks: new Map([...first.marks, ...then.marks]), shown: [...first.shown, ...then.shown].slice(-KNOWN), wrote: then.wrote === undefined ? first.wrote : then.wrote });
-  /** Whether nothing that stands further back could add to it. */
+  /** Whether nothing that stands further back could add to it; and whether nothing could to the lines a record is known by. */
   const isAll = ({ runs, shown, wrote }: Said): boolean => wrote !== undefined && shown.length >= KNOWN && runs !== undefined && Object.keys(KINDS).every((kind) => kind in runs);
+  const hasLines = ({ shown }: Said): boolean => shown.length >= KNOWN;
   /** By what the bytes at these lines, and the last ones before `till`, are known again: all of a line, or of a long one its two ends. */
   const printed = async (file: FileHandle, marks: Said["marks"], begin: number, till: number): Promise<bigint> => {
     const parts: Buffer[] = [];
@@ -509,38 +516,48 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
     return printOf(Buffer.concat(parts));
   };
   /**
-   * What the lines of a record before the byte `from` say, or before a later one: where the page began when it was last looked
-   * for. That serves a page that begins earlier as well: what it says of a line that stands in the page, the page says after it.
-   * They are looked through back from there in pieces, until every kind of word is found, or the record begins, or the place up
-   * to which it is known already: so each line is parsed for it once, and after the first look only those that have left the
-   * page since. What was found counts again only for the same file, no shorter, whose bytes at the lines it is taken from and
-   * before the page of then are as they were: a record that was cut, written anew or replaced is looked through afresh.
+   * What the lines of a record say, up to its last whole one. They are looked through back from the end in pieces, until it is
+   * `enough` for who asks, or the record begins, or the place up to which it is known already: so each line is parsed for it
+   * once, and after the first look only what the record has got since. `have`: its last lines, where whoever asks has read
+   * them. What was found counts again only for the same file, no shorter, whose bytes at the lines it is taken from and before
+   * its end of then are as they were: a record that was cut, written anew or replaced is looked through afresh.
    */
-  const saidBefore = async (file: FileHandle, size: number, begin: number, from: number, last: Before | undefined): Promise<Before> => {
+  const summed = async (file: FileHandle, size: number, begin: number, enough: (said: Said) => boolean, last: Sum | undefined, have: readonly Line[] = []): Promise<Sum> => {
     const { dev, ino } = await file.stat({ bigint: true }), of = `${dev}:${ino}`;
     const kept = last && last.file === of && size >= last.size && await printed(file, last.marks, begin, last.till) === last.print ? last : undefined;
-    if (kept && from <= kept.till) return { ...kept, size };
-    const low = kept?.till ?? begin;
-    let said = UNSAID;
-    for (let to = from, start = from, window = SAMPLE; to > low && !isAll(said); window = Math.min(window * 4, WIDE)) {
-      start = Math.max(low, start - window);
-      const lines = (await linesIn(file, start, to)).map(taken);
-      // a line that is longer than this piece comes whole with the next ones
-      if (lines.length === 0) { if (start === low) break; continue; }
-      said = saidBy(saidIn(lines), said);
-      to = start = lines[0]!.at;
-    }
-    const all = kept ? saidBy(kept, said) : said;
-    return { ...all, file: of, size, till: from, print: await printed(file, all.marks, begin, from) };
+    /** Goes on back from `to` as far as `low`, a piece at a time, with what the lines there say before `said`, until that is enough. */
+    const further = async (low: number, to: number, said: Said, till: number | null): Promise<{ said: Said; back: number; till: number | null }> => {
+      // each piece is read once, so only the last one is more than was asked for: they grow slowly
+      for (let start = to, window = SAMPLE; to > low && !enough(said); window = Math.min(window * 2, WIDE)) {
+        start = Math.max(low, start - window);
+        const lines = (await linesIn(file, start, to)).map(taken);
+        // a line that is longer than this piece comes whole with the next ones; at the lowest there is nothing but that
+        if (lines.length === 0) { if (start > low) continue; to = low; break; }
+        till ??= lines.at(-1)!.end;
+        said = saidBy(saidIn(lines), said);
+        to = start = lines[0]!.at;
+      }
+      return { said, back: to, till };
+    };
+    // what it has got since: the lines at hand, and those between them and what is known
+    const low = kept?.till ?? begin, mine = have.filter(({ at }) => at >= low);
+    const since = have.length === 0 ? await further(low, size, UNSAID, null) : mine.length === 0 ? { said: UNSAID, back: low, till: null } : await further(low, mine[0]!.at, saidIn(mine), mine.at(-1)!.end);
+    let { said, back, till }: { said: Said; back: number; till: number } = since.till === null ? { said: kept ?? UNSAID, back: kept?.back ?? begin, till: kept?.till ?? begin }
+      // where that was enough before it reached what is known, the lines between are not read, and it stands alone
+      : kept && since.back === low ? { said: saidBy(kept, since.said), back: kept.back, till: since.till } : { said: since.said, back: since.back, till: since.till };
+    // and further back, where somebody asks for more than whoever asked before
+    if (!enough(said) && back > begin) ({ said, back } = await further(begin, back, said, till));
+    if (kept && said === kept && back === kept.back) return { ...kept, size };
+    return { runs: said.runs, shown: said.shown, wrote: said.wrote, marks: said.marks, file: of, size, back, till, print: await printed(file, said.marks, begin, till) };
   };
-  /** By record, what is said before its newest page: whoever asks meanwhile waits, as each line is read for it once. */
-  const befores = new Map<string, Promise<Before>>();
-  const saidAbove = (record: string, file: FileHandle, size: number, begin: number, from: number): Promise<Before> => {
-    const last = befores.get(record), now = (async () => await saidBefore(file, size, begin, from, await last?.catch(() => undefined)))();
+  /** By record, what its lines say: whoever asks meanwhile waits, as each line is read for it once. */
+  const sums = new Map<string, Promise<Sum>>();
+  const sumOf = (record: string, file: FileHandle, size: number, begin: number, enough: (said: Said) => boolean, have?: readonly Line[]): Promise<Sum> => {
+    const last = sums.get(record), now = (async () => await summed(file, size, begin, enough, await last?.catch(() => undefined), have))();
     // the one asked for last stands last
-    befores.delete(record);
-    befores.set(record, now);
-    if (befores.size > FOLLOWED) befores.delete(befores.keys().next().value!);
+    sums.delete(record);
+    sums.set(record, now);
+    if (sums.size > SUMMED) sums.delete(sums.keys().next().value!);
     return now;
   };
   /** What an entry was told as, and for a call the answer to it, if there is one. */
@@ -620,8 +637,8 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       if (page.entries.length < PAGE) continue;
       const now = from.files ? read(await begun(file, begin, own, from)) : page;
       if (!heads || from.before !== undefined) return now;
-      // the newest page, with what the lines before it say: of two words on the same the later one counts
-      const top = own[0]!.at, said = await saidAbove(record, file, size, begin, top), above = said.shown.flatMap(({ at, text }) => at < top ? [text] : []);
+      // the newest page, with what the lines before it say: of two words on the same the later one counts, and the page's are the latest
+      const top = own[0]!.at, said = await sumOf(record, file, size, begin, isAll, all), above = said.shown.flatMap(({ at, text }) => at < top ? [text] : []);
       // of those lines as many as its own lack: so whoever followed the record tells what somebody tells who reads it first
       return { ...now, shown: [...above.slice(Math.max(0, above.length + now.shown.length - KNOWN)), ...now.shown], ...(said.runs || now.runs) && { runs: { ...said.runs, ...now.runs } }, ...said.wrote !== undefined && !now.entries.some(({ type }) => type === "user") && { wrote: said.wrote } };
     }
@@ -686,6 +703,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       const { item, answer } = await found(record, entry), { pictures } = answer ?? (item && "pictures" in item ? item : {});
       return pictures?.[n] ?? null;
     },
+    ...heads && { known: (record: string): Promise<string[]> => reading(record, async (file, size) => (await sumOf(record, file, size, await beginOf(record, file, size), hasLines)).shown.map(({ text }) => text)) },
     // it only grows
     mark: async (record) => String((await stat(record)).size),
     about: (record) => reading(record, async (file, size) => {

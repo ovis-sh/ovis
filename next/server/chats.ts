@@ -372,7 +372,7 @@ export class Chats {
     try {
       const mark = await records.mark(path), kept = this.#lines.get(path);
       if (kept?.mark === mark) return kept.lines;
-      const lines = (await records.read(path))?.shown.slice(-KNOWN) ?? [];
+      const lines = await records.known?.(path) ?? (await records.read(path))?.shown.slice(-KNOWN) ?? [];
       if (this.#lines.size > 1_000) this.#lines.clear();
       this.#lines.set(path, { mark, lines });
       return lines;

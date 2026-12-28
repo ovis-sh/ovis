@@ -282,14 +282,14 @@ it("reads for its newest page the end of a long rollout, and little more for eac
   const file = join(folder, "long.jsonl"), calls = (many: number): number => many + Math.ceil(many / 10);
   writeFileSync(file, turnOf("Build the till", 1) + stepsOf(0, 1_700) + event("task_complete", 2) + turnOf("Now the tax", 3) + stepsOf(1_700, 300));
   // the page's megabyte, and once those that lead back to where its turn began
-  expect(await lookAt(file)).toEqual({ page: true, megabytes: 8 });
+  expect(await lookAt(file)).toEqual({ page: true, megabytes: 4 });
   appendFileSync(file, stepOf(2_000));
   expect(await lookAt(file)).toEqual({ page: true, megabytes: 2 });
   // when a person wrote last stands before the page, and is told with it
   expect([(await records.read(file))!.wrote, await runsOf(file)]).toEqual([START + 3_000, ["gpt-6.3-astra", "high", false, false, 3_000]]);
   // a turn that began since, and whose beginning the page has left
   appendFileSync(file, event("task_complete", 4) + turnOf("And the ledger", 5, "gpt-6.2-astra", "plan") + stepsOf(2_001, 130));
-  expect(await lookAt(file)).toEqual({ page: true, megabytes: 4 });
+  expect(await lookAt(file)).toEqual({ page: true, megabytes: 3 });
   expect([(await records.read(file))!.wrote, await runsOf(file)]).toEqual([START + 5_000, ["gpt-6.2-astra", "high", true, false, 3_130]]);
   // page by page it is every message and every call still, each once, in its order and with its answer: no page parts the two
   const all: { id: string; type: string; ok?: boolean | null }[] = [];
@@ -301,6 +301,33 @@ it("reads for its newest page the end of a long rollout, and little more for eac
   const tools = all.filter(({ type }) => type === "tool");
   expect([all.length - tools.length, tools.length, new Set(all.map(({ id }) => id)).size, all.every(({ id }, at) => at === 0 || Number(all[at - 1]!.id) < Number(id)), tools.every(({ ok }) => ok === true)]).toEqual([3, calls(2_131), all.length, true, true]);
 }, 30_000);
+
+it("tells the lines a rollout is known by without a page of it, and reads for them only what it has got since", async () => {
+  const file = join(folder, "known.jsonl"), copy = join(folder, "known-copy.jsonl"), looks: unknown[] = [];
+  /** Whether they are the end of what a page shows to somebody who reads the rollout for the first time, and how many tenths of a megabyte the look read. */
+  const look = async (): Promise<void> => {
+    await using handle = await open(file);
+    using spy = spyOn(Object.getPrototypeOf(handle) as { read(bytes: Buffer, offset: number, size: number, at: number): Promise<unknown> }, "read");
+    const lines = await records.known!(file), tenths = Math.ceil(spy.mock.calls.reduce((sum, [, , size]) => sum + size, 0) / 100_000);
+    copyFileSync(file, copy);
+    looks.push([lines.length, Bun.deepEquals(lines, (await records.read(copy))!.shown.slice(-50)), tenths]);
+  };
+  // 18 MB in one turn: back from its end until there are fifty of them
+  writeFileSync(file, turnOf("Build the till", 1) + stepsOf(0, 1_900));
+  await look();
+  // a command more: that command, and the bytes by which what was found is known again
+  appendFileSync(file, stepOf(1_900));
+  await look();
+  // 6 MB more at once: again back from the end until there are fifty, and not all that came
+  appendFileSync(file, stepsOf(1_901, 600));
+  await look();
+  // nothing more: only the bytes it is known again by
+  await look();
+  // written anew and shorter, with fewer of them than fifty: all of it
+  writeFileSync(file, turnOf("Another one", 1) + stepsOf(0, 30));
+  await look();
+  expect(looks).toEqual([[50, true, 6], [50, true, 2], [50, true, 6], [50, true, 1], [34, true, 4]]);
+});
 
 it("tells with its newest page the latest word before it on what it runs: also one said on the way of a turn", async () => {
   const file = join(folder, "way.jsonl");
@@ -336,7 +363,7 @@ it("reads what stands before its newest page once: not again where longer lines 
   appendFileSync(quiet, stepsOf(700, 550, false));
   await look(quiet);
   // the second: the page alone. The last: what was added, once for the page and once for what has left it since
-  expect([megabytes, await same(file), await same(quiet)]).toEqual([[6, 2, 7, 12], true, true]);
+  expect([megabytes, await same(file), await same(quiet)]).toEqual([[6, 2, 7, 11], true, true]);
 });
 
 it("looks afresh at what stands before its newest page where the rollout was written anew, cut or replaced, though it begins as it did and is the same before that page", async () => {

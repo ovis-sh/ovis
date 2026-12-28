@@ -228,8 +228,10 @@ export type Press = { at: string } & ({ key: string; last?: true } | { text: str
 export interface Picture { type: string; data: string }
 
 export interface Records {
-  /** Records that may be the pane's, likeliest first. Which one it is, the screen decides: `read` it and compare. */
+  /** Records that may be the pane's, likeliest first. Which one it is, the screen decides: `read` it and compare, or ask what it is `known` by. */
   of(running: Running): Promise<string[]>;
+  /** The last lines of a record that its agent's screen shows too, as many as a record is known by: the end of what `read` tells as `shown`, where that can be told without reading a page. */
+  known?(record: string): Promise<string[]>;
   /**
    * Which of these the pane's program itself says it is in, where it tells that. With `holds` it speaks for itself even
    * before the screen is read: a path is its record, `begun` that of a conversation nothing is written of yet, `as` by which path a record is called whose own name is of another one, and `undefined` leaves it to the
