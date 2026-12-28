@@ -60,7 +60,7 @@ async function startPc(name: string) {
   };
   return { name, app, offer, marked, growsOld, devices: app.context.services.devices, off: () => post("/stop") };
 }
-const [desk, laptop] = [await startPc("Desk"), await startPc("Laptop")];
+const [desk, laptop] = [await startPc("Desk"), await startPc("Laptop")], running = [desk, laptop];
 let shell = process.env["FIRST_DOOR_SHELL"];
 if (!shell) {
   shell = join(root, "shell");
@@ -308,6 +308,7 @@ try {
 
   // a PC of its own: each gives only so many codes in a while
   const attic = await startPc("Attic"), keeps = await device();
+  running.push(attic);
   let asks = 0;
   await keeps.context.exposeFunction("asksToKeep", () => { asks += 1; });
   await keeps.context.addInitScript(() => { if (!isSecureContext) return; StorageManager.prototype.persisted = async () => false; StorageManager.prototype.persist = async () => { await (window as unknown as { asksToKeep: () => Promise<void> }).asksToKeep(); return true; }; });
@@ -339,7 +340,10 @@ try {
   await keeps.page.goto(`${APP}/`);
   await cleared.waitFor();
   await shot(keeps.page, "cleared");
+  const before = asks;
   await button(keeps.page, "Sign in with GitHub").tap();
+  await button(keeps.page, "Sign out").waitFor();
+  await comesTo("the browser was not asked to keep the sign-in", async () => asks > before);
   await button(keeps.page, "Sign out").tap();
   await button(keeps.page, "Sign in with GitHub").waitFor();
   assert.equal(await cleared.count(), 0, "they signed out themselves");
@@ -441,7 +445,7 @@ try {
   throw error;
 } finally {
   await browser.close();
-  for (const pc of [desk, laptop]) await pc.app.stop();
+  for (const pc of running) await pc.app.stop();
   await relay.stop();
   await now.stop(true);
   await old?.stop(true);
