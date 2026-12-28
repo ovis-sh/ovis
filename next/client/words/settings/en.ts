@@ -31,7 +31,7 @@ export const words = {
   },
   alerts: {
     device: "Alerts on this device", turnOn: "Turn on alerts", turnOff: "Turn off", httpsOnly: "Push alerts need HTTPS or localhost, and on iPhone the home-screen app.",
-    denied: "Allow notifications in your browser settings, then try again.", when: "Alert me when", question: "Needs input", permission: "Needs permission",
+    denied: "Allow notifications in your browser settings, then try again.", deniedPhone: "Allow notifications for Ovis in the phone's Settings, then try again.", when: "Alert me when", question: "Needs input", permission: "Needs permission",
     longDone: "Long turn finished", anyDone: "Any turn finished", workers: "Task for another agent finished", error: "Stopped on an error", sound: "Play sounds", fromPc: (name: string) => `Alerts from ${name}`,
   },
   shortcuts: {
@@ -46,6 +46,7 @@ export const words = {
     },
   },
   about: {
+    noTimings: "Nothing measured yet", timed: (n: number) => `Measured: ${n}`, firstScreen: (ms: number) => `First screen: usually ${ms} ms`,
     version: "Ovis", running: (v: string) => `Running ${v}`, versionHelp: "The version of Ovis running on this PC. Update and restart installs the release shown and then restarts Ovis.", latest: "Up to date.", newer: (v: string) => `Version ${v} is available.`, check: "Check for updates", updateHerdr: "Update herdr", updatingHerdr: "Updating herdr…", herdrFailed: "herdr could not be updated, and it printed nothing to say why.",
     herdrHelp: "Installs the newest herdr on the PC this app runs on and moves its running panes onto it. Panes and agents keep running, and open terminals reconnect.",
     herdrStale: (installed: string, running: string) => `herdr ${installed} is installed, but the running server is ${running}. Updating moves your panes onto the installed version.`,
@@ -164,6 +165,7 @@ export const words = {
     speed: { label: "This device's speed" },
   },
   old: {
+    installApp: "Install Ovis as an app", installHelp: "It gets a window and an icon of its own.",
     sidebar: "Sidebar", fileFormat: "File format", import: "Import", record: "Record", resetShortcuts: "Reset shortcuts", editKeyBar: "Edit key bar", sendTest: "Send test", copy: "Copy", install: "Install",
     offHere: "Off on this device", alertsOff: "Alerts off", sent: "Test notification sent. Check this device for the alert.", sendFailed: "Could not send the test notification. Try again.", missing: "This device's push subscription is missing. Turn alerts on again.",
     gone: "The push service retired this device's subscription. Turn alerts on again to make a new one.", onAgain: "Turn alerts on again", onlyWatches: "This device can only watch.", sending: "Sending…",

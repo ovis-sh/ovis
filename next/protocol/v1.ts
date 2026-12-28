@@ -43,9 +43,10 @@ export type Answer = z.infer<typeof Answer>;
  * that the person wrote it to: a message that was kept for hours must not land in another one. null, as of a chat that
  * is the terminal's text, asks for nothing: a new agent has no record before its first message. `over`: the words that
  * stand in the line for messages, as a receipt told them. Where they still do, and nothing else, this one takes their place.
- * `stop`: the same for what that stop put back there, which whoever asked for it has.
+ * `stop`: the same for what that stop put back there, which whoever asked for it has. `run`: that of the PC as it was written: in
+ * another one the pane has its id anew, and is another agent's.
  */
-export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()), over: z.optional(z.string()), stop: z.optional(request) });
+export const Message = z.object({ request, conversation: z.optional(z.nullable(id)), text: z.string(), files: z.array(z.string()), over: z.optional(z.string()), stop: z.optional(request), run: z.optional(id) });
 export type Message = z.infer<typeof Message>;
 
 /** So large a file may be that somebody sends along, and so many a web page is given at once. */
@@ -98,6 +99,9 @@ export type Seen = z.infer<typeof Seen>;
 /** POST /v1/mute, of a PC this device reaches by itself, which calls for its own panes and for those of the PCs behind it: whether nobody wants to hear of `pane`, by the id today's Ovis has for it, of the PC `pc` where it is not its own. The pane is `quiet` then. */
 export const Mute = z.object({ pane: id, pc: z.optional(id), on: z.boolean() });
 export type Mute = z.infer<typeof Mute>;
+/** POST /v1/lock, of the PC that `pane` is on: whether it refuses to end that. The lock goes with the terminal, wherever that is moved, and is over with it. */
+export const LockChange = z.object({ pane: id, on: z.boolean() });
+export type LockChange = z.infer<typeof LockChange>;
 /** POST /v1/pin, of the PC whose `Pc.pins` that is: pins it behind the others, or no more. With `before`, one that is pinned goes before that other one, or behind them all (null): 200, and 204 of an Ovis that does not know this yet. */
 export const PinChange = z.object({ pin: Pin, on: z.boolean(), before: z.optional(z.nullable(Pin)) });
 export type PinChange = z.infer<typeof PinChange>;
@@ -477,16 +481,19 @@ const side = z.coerce.number().check(z.int(), z.gte(1), z.lte(4_000)), sharpness
  *
  *   viewer    as with a terminal: one whose connection was lost keeps its place for a while
  *   width, height, sharpness  the room it has. The page gets that of the window which was opened last, or used last. Any
- *             other one shows all of it all the same, smaller or larger. With no window left the agent has 1280 by 800
+ *             other one shows all of it all the same, smaller or larger. With no window left the agent has 1280 by 800.
+ *             All three are left out by who only looks on, as a phone: it is told and shown all, and the page keeps the size it has
  *   watches   whoever looks may do no more than that, though the PC may that passes it on
  */
-export const BrowserQuery = z.object({ viewer: id, width: side, height: side, sharpness, watches: z.optional(z.literal("1")) });
+export const BrowserQuery = z.object({ viewer: id, width: z.optional(side), height: z.optional(side), sharpness: z.optional(sharpness), watches: z.optional(z.literal("1")) })
+  .check(z.refine(({ width, height, sharpness }) => new Set([width, height, sharpness].map((one) => one === undefined)).size === 1));
 export type BrowserQuery = z.input<typeof BrowserQuery>;
 
 /**
  * What the server says there.
  *
  *   page    the first word, and again whenever it is another one: the page as it is now, null where the pane has none.
+ *           `wide`: so many pixels it has across, whatever the picture has.
  *           `url` is "" until it has come to its first address. `taken`: a person has it until they give it back, and no
  *           agent can do anything there or see it. `driven`: an agent has it otherwise; without that nobody does.
  *           `other`: then the agent that is in the pane by now is not known for the one that left it there, which alone goes on in it.
@@ -553,7 +560,7 @@ export const PageAct = z.object({
 });
 export type PageAct = z.infer<typeof PageAct>;
 export const BrowserWord = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), document: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), other: z.optional(z.literal(true)), reason: z.optional(z.string()), shape: z.optional(z.string()), front: z.optional(z.string()), window: z.optional(z.literal(true)), dialog: z.optional(PageDialog), pick: z.optional(PagePick), file: z.optional(PageFile), note: z.optional(PageNote), blank: z.optional(z.literal(true)) })) }),
+  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), wide: z.optional(z.number()), document: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), other: z.optional(z.literal(true)), reason: z.optional(z.string()), shape: z.optional(z.string()), front: z.optional(z.string()), window: z.optional(z.literal(true)), dialog: z.optional(PageDialog), pick: z.optional(PagePick), file: z.optional(PageFile), note: z.optional(PageNote), blank: z.optional(z.literal(true)) })) }),
   z.object({ type: z.literal("failed"), why: word(["browser", "full", "address", "gone", "stuck", "file", "failed"], "failed"), file: z.optional(z.string()) }),
   z.object({ type: z.literal("copied"), n: z.int(), text: z.nullable(z.string()) }),
   z.object({ type: z.literal("act"), act: PageAct }),

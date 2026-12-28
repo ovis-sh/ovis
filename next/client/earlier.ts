@@ -3,12 +3,12 @@ import { TEXTS_MOVED } from "../protocol/texts.ts";
 import type { Pc } from "../protocol/v1.ts";
 import { commentsIn, withComments } from "./chat/comments.ts";
 import { hashOf } from "./chat/left-open.ts";
-import { kept as stored, STORE_MS, write } from "./kept.ts";
+import { kept as stored, keptUnder, STORE_MS, write } from "./kept.ts";
 import { asDraft, type Pictures, withNames } from "./labels.ts";
 import { PASTED, type Sent } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { oldName, recall, remember, unsentIn } from "./remember.ts";
-import { keptRun, RUN, RUNTIME } from "./run.ts";
+import { keptRun, noteOf, RUN, RUNTIME } from "./run.ts";
 import { soon } from "./soon.ts";
 import { known, UNSENT, written } from "./whose.ts";
 
@@ -37,6 +37,19 @@ const MARKS = [...["sending", "command", "thread"].map((mark) => `ovis:composer-
 export const inWords = async ({ text = "", files, pictures }: { text?: string; files: readonly File[]; pictures?: Pictures | undefined }): Promise<string> =>
   [text ? withNames(text, pictures) : Array.from(pictures?.values() ?? [], ({ name }) => `[${name}]`).join(" "), ...await Promise.all(files.map(async (file) => PASTED.test(file.name) ? await file.text().catch(() => `[${file.name}]`) : `[${file.name}]`))].filter(Boolean).join("\n\n");
 
+/** The notes on changed lines (box/line-notes.tsx) that were begun for panes at `address`, by their runs: each with the line it is about, for an agent alone. undefined where the store does not say so in time. */
+async function notesOf(address: string): Promise<{ pane: string; text: Text; ran: string; left: () => void }[] | undefined> {
+  const prefix = noteOf(address, ""), all = await soon(keptUnder<{ quote: string; text: string }>(prefix), STORE_MS, "store");
+  return all && [...all].flatMap(([key, { quote, text }]) => {
+    const [pane = "", ran] = key.split("|run ");
+    return ran === undefined ? [] : [{
+      pane, ran, text: { kind: "message" as const, text: text.trim() ? withComments([{ id: "", quote, comment: text }], "") : "", agent_only: true as const },
+      // a tab that has not heard of the new run yet may have written on
+      left: () => { void write(prefix + key, undefined, (now) => (now as { text: string } | undefined)?.text === text); },
+    }];
+  });
+}
+
 /**
  * The PC at `address` has a new run: what somebody wrote for its panes before leaves them, as in the old client, whichever
  * of the two is open first. `own` are texts of an earlier run that only this client has. Answers how many texts
@@ -51,12 +64,13 @@ export const settle = async (
   runtime?: string,
 ): Promise<ReturnType<typeof leavePanes>> => {
   const act = async (): Promise<ReturnType<typeof leavePanes>> => {
-    const of = oldName(address), first = typeof run === "function" ? run() : { run, runtime };
-    const seen = recall(RUN + of), moved = seen === first.run ? undefined : await soon(stored<{ run: string; from?: string | null; at: number }>(MOVED + of), STORE_MS, "store");
-    const now = typeof run === "function" ? run() : first, was = recall(RUN + of);
-    const done = leavePanes(address, now.run, own, title, now.runtime ?? (now.pc?.entities.get("pc") as Pc | undefined)?.runtime, moved?.run === now.run && moved.from === seen && Date.now() - moved.at < MOVED_MS);
+    const of = oldName(address), first = typeof run === "function" ? run() : { run, runtime }, seen = recall(RUN + of);
+    const [notes, moved] = await Promise.all([notesOf(address), seen === first.run ? undefined : soon(stored<{ run: string; from?: string | null; at: number }>(MOVED + of), STORE_MS, "store")]);
+    // the PC may have gone on to another run meanwhile
+    const now = typeof run === "function" ? run() : first, was = recall(RUN + of), before = notes?.filter(({ ran }) => ran !== now.run) ?? [];
+    const done = leavePanes(address, now.run, [...own, ...before], title, now.runtime ?? (now.pc?.entities.get("pc") as Pc | undefined)?.runtime, moved?.run === now.run && moved.from === seen && Date.now() - moved.at < MOVED_MS);
     if (was !== now.run && recall(RUN + of) === now.run) await soon(write(MOVED + of, { run: now.run, from: was, at: Date.now() }), STORE_MS, "store");
-    return done;
+    return { ...done, all: done.all && notes !== undefined };
   };
   await known();
   // the tabs of this client hear of it at once, and what one has written another is to see
