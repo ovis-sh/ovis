@@ -14088,7 +14088,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const lines = page.locator(".lines");
     await see(lines.getByText("const two = 3;"));
     await page.evaluate(() => { const field = document.createElement("textarea"); field.id = "pasted"; field.style.cssText = "position:fixed;top:0;left:0;z-index:9999"; document.body.append(field); });
-    await lines.evaluate((box) => {
+    const mark = (): Promise<void> => lines.evaluate((box) => {
       // colours cut the words of a line into many
       const texts = (n: number): Text[] => { const all = document.createTreeWalker(box.querySelector(`[data-n="${n}"]`)!, NodeFilter.SHOW_TEXT), found: Text[] = []; while (all.nextNode()) found.push(all.currentNode as Text); return found; }, range = document.createRange(), last = texts(11).at(-1)!;
       range.setStart(texts(7)[0]!, 0);
@@ -14097,12 +14097,18 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       getSelection()!.removeAllRanges();
       getSelection()!.addRange(range);
     });
-    await page.keyboard.press("ControlOrMeta+c");
-    const field = page.locator("#pasted");
-    await field.focus();
-    await page.keyboard.press("ControlOrMeta+v");
-    await until(async () => await field.inputValue() !== "");
-    equal((await field.inputValue()).trimEnd(), "const till = 1;\nconst old = 2;\nconst one = 2;\n\n\n  const two = 3;");
+    const field = page.locator("#pasted"), wanted = "const till = 1;\nconst old = 2;\nconst one = 2;\n\n\n  const two = 3;";
+    // all pages share one clipboard, and another one may copy in between, or be at it: it is done again then
+    for (let left = 8; left > 0 && (await field.inputValue()).trimEnd() !== wanted; left--) {
+      await field.fill("");
+      await lines.evaluate((box) => { (box as HTMLElement).focus(); });
+      await mark();
+      await page.keyboard.press("ControlOrMeta+c");
+      await field.focus();
+      await page.keyboard.press("ControlOrMeta+v");
+      for (let looks = 20; looks > 0 && await field.inputValue() === ""; looks--) await Bun.sleep(50);
+    }
+    equal((await field.inputValue()).trimEnd(), wanted);
   } },
 
   "a line of what changed is picked and written about by the keys alone, and not where no agent would read it": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
