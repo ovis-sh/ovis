@@ -189,7 +189,7 @@ const make = (page: Page): Locator => page.getByRole("button", { name: "Create w
 const field = (page: Page, name: string): Locator => page.getByRole("textbox", { name, exact: true });
 
 /** The page has drawn what came of all that was done until now, and its PC has heard what it asked for by then. */
-const settles = (page: Page): Promise<unknown> => page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => fetch('/v1/load').then(done, done))))");
+export const settles = (page: Page): Promise<unknown> => page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => fetch('/v1/load').then(done, done))))");
 /** What moves the tabs has come. */
 const movable = async (page: Page): Promise<void> => {
   await page.locator("[data-tab]").first().hover();
@@ -3751,9 +3751,21 @@ export const MENU_WAYS: Ways = {
     equal(pc.typed.length, 0);
     await box.press("Enter");
     await until(() => pc.typed.length === 1);
-    pc.change("pay", { status: "working", suggestion: undefined });
+    // also before the PC has told that its agent is at work, and by Tab no more than by the eye
     await until(async () => await proposes() !== words);
+    await box.press("Tab");
+    equal(await box.inputValue(), "");
+    // an older reading that comes now brings it back no more than a look at another tab
+    pc.change("pay", { title: "read before" });
+    await goes("export");
+    await goes("pay");
     await settles(page);
+    ok(await proposes() !== words, "it is there again");
+    pc.change("pay", { status: "working", since: Date.now(), suggestion: undefined });
+    await settles(page);
+    // proposed once more after that turn it is another one, though in the same words
+    pc.change("pay", { status: "done", since: Date.now() + 1_000, suggestion: words });
+    await until(async () => await proposes() === words);
     equal(await box.inputValue(), "");
     deepEqual(pc.typed, [`pay gets ${words}`]);
   } },

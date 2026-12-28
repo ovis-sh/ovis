@@ -49,6 +49,9 @@ function useBriefly(is: boolean, ms: number): boolean {
   return is && !over;
 }
 
+/** What was proposed in each pane as somebody last said something there. */
+const passed = new Map<string, string>();
+
 /** The chat of a pane, with the question that waits and the box a message is written in. */
 export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, ends }: FaceProps) {
   const { address } = pc, connected = pc.connection === "live", draftKey = `${address}|${pane.id}`;
@@ -64,7 +67,11 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
   const sent = useMemo(() => all.filter((item) => item.address === address && item.pane === pane.id), [all, address, pane.id]);
   // once its record says that the turn is over, nothing here says any more that it works
   const works = pane.status === "working" && !pane.background, isOver = useBriefly(useSyncExternalStore(reader.subscribe, () => works && hasEnded(reader.view(), sent)), LATE_MS);
-  const now = useMemo((): Pane => isOver ? { ...pane, status: "done" } : pane, [pane, isOver]);
+  // what its agent proposed to say next is answered by any message: its PC tells so only once a turn has begun, and an older
+  // reading may still come. The next one, also in the same words, belongs to a later rest
+  const proposal = `${pane.since} ${pane.suggestion}`, says = sent.some((one) => one.what.kind === "message" && isOpen(one)), isPast = says || passed.get(draftKey) === proposal;
+  useLayoutEffect(() => { if (says) passed.set(draftKey, proposal); }, [says, draftKey, proposal]);
+  const now = useMemo((): Pane => ({ ...pane, ...isOver && { status: "done" }, ...isPast && { suggestion: undefined } }), [pane, isOver, isPast]);
   const asks = questionIn(pc, pane.id), model = useModel(address, pane, reader, asks?.id);
   // what its program asks about a change made here its PC answers itself
   const question = asks && model.asks(asks.id) ? undefined : asks;
