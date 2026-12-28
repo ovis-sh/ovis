@@ -650,11 +650,11 @@ describe("a message to Codex on Windows", () => {
       ["as it was", LONG, () => {}],
       ["with the view scrolled up", LONG, (codex: WindowsCodex) => { codex.scrolled = "an earlier answer\nof some rows"; }],
       ["without colours", LONG, (codex: WindowsCodex) => { codex.plain = true; }],
-      ["with the mark of a shell command", "!dir", () => {}, " !dir"],
+      ["with the mark of a shell command", "!dir", () => {}],
       ["with a number", "1. do this", () => {}],
-    ] as const)("is refused while it is still there (%s), and goes once after the box was cleared", async (_, text, look, typed: string = text) => {
+    ] as const)("is refused while it is still there (%s), and goes once after the box was cleared", async (_, text, look) => {
       using rig = setup({ speed: 8 });
-      const again = await leftThere(rig, text);
+      const again = await leftThere(rig, text), typed = text === "!dir" ? " !dir" : text;
       look(rig.codex);
       for (const id of [2, 3]) expect(await again(id)).toMatchObject({ ok: false, code: "input_draft" });
       expect(rig.codex.text).toBe(typed);
