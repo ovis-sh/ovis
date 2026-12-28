@@ -71,6 +71,7 @@ export class TerminalConnection {
   #socket: WebSocket | null = null;
   /** The PC has said its first word on this connection: what it is told before that would come out of turn. */
   #greeted = false;
+  #console = false;
   #line: Line = { state: "opening", since: Date.now(), held: null, secret: false, unsure: null, types: true, caught: false, confirming: false };
   #changed = new Set<() => void>();
   #closed = false;
@@ -170,6 +171,8 @@ export class TerminalConnection {
   /** How long a word to the PC and back takes, in milliseconds; undefined until one has. */
   readonly roundTrip = (): number | undefined => this.#takes;
   /** Whether what is typed goes to the program at once, and nobody else types there as far as the PC knows. */
+  /** It is a console of Windows, which has a word of its own for Ctrl+Enter (packages/terminal/keys.ts). */
+  readonly isConsole = (): boolean => this.#console;
   readonly byItself = (): boolean => this.#goes() && !this.#held.length && this.#line.types && this.#company === false;
   readonly subscribe = (changed: () => void): (() => void) => {
     this.#changed.add(changed);
@@ -545,10 +548,11 @@ export class TerminalConnection {
     this.#say({ type: "seen", frames: this.#shown + (this.#whole ? this.#whole.parts.length + 1 : 0) });
   }
 
-  #here({ mark, typed, goes_on, types, packed }: Extract<TerminalWord, { type: "here" }>): void {
+  #here({ mark, typed, goes_on, types, packed, console: windows }: Extract<TerminalWord, { type: "here" }>): void {
     this.#heard();
     this.#unpack = packed ? unpacker() : (bytes) => bytes;
     this.#greeted = true;
+    this.#console = windows === true;
     this.#company = undefined;
     this.#take = this.#blank = false;
     this.#mark = mark;
