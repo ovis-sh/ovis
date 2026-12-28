@@ -452,8 +452,6 @@ describe("what is kept of it", () => {
   test("a yes that they take back while the disk is full does not hold again after a restart", () => withTempDir("ovis-own-", async (dir) => {
     const there = new Computer(), before = await ovis(dir, { there }), id = await before.connects();
     await before.let(ONE);
-    // what was changed until now is written down
-    await Bun.sleep(0);
     const full = spyOn(privateStateFs, "openSync").mockImplementation(() => { throw new Error("ENOSPC: no space left on device"); });
     try {
       expect(before.chromes.forbids(id, ONE)).toBe(true);
@@ -547,7 +545,7 @@ test("nor is one gone on with by a server that stops, which is asked still for a
   await stops();
   there.is.reached = true;
   expect(chromes.again(id)).toBe(true);
-  await Bun.sleep(20);
+  for (let turn = 0; turn < 100; turn += 1) await Promise.resolve();
   expect([there.asked, there.open()]).toEqual([[], [0, 0]]);
 }));
 
