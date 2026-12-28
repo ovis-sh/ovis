@@ -1,10 +1,10 @@
 import { Database } from "bun:sqlite";
 import { beforeEach, expect, it } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Json } from "../jsonl.ts";
-import { records } from "./records.ts";
+import { records, selected } from "./records.ts";
 
 const file = join(mkdtempSync(join(tmpdir(), "opencode-")), "opencode.db"), record = `${file}#ses_1`;
 const store = new Database(file);
@@ -148,6 +148,13 @@ it("reads a conversation of OpenCode 1, whose messages have their words in rows 
   expect(next.entries).toMatchObject([{ text: "I build it" }, { id: first.entries[2]!.id, ok: true }]);
   expect(await records.detail(record, first.entries[2]!.id)).toEqual({ given: { command: "make" }, answer: "built" });
   expect(await records.first!(record)).toBe("build it");
+  // the program itself names its conversation, which is looked for in the tables of then too
+  const had = process.env["OPENCODE_DB"], asks = { folder: "/shop", processes: [], session: undefined } as unknown as Parameters<typeof selected>[0];
+  process.env["OPENCODE_DB"] = path;
+  try {
+    expect(await selected(asks, "ses_1")).toBe(`${realpathSync(path)}#ses_1`);
+    expect(await records.of(asks)).toEqual([`${realpathSync(path)}#ses_1`]);
+  } finally { if (had === undefined) delete process.env["OPENCODE_DB"]; else process.env["OPENCODE_DB"] = had; }
   // its last answer began with the turn, and took half a second
   expect((await records.work!(record, true)).worked).toBe(500);
   expect(await records.ran!(record)).toEqual({ model: "big-pickle", tokens: 1_200 });
