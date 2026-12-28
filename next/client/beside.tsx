@@ -13,7 +13,7 @@ import { standOf, type ReadMarks } from "./read.ts";
 import { use } from "./used.ts";
 import { HOME } from "./way.ts";
 import { t } from "./words.ts";
-import type { NewSpace } from "./screens/new-space.tsx";
+import type { NewSpace } from "./screens/plus.tsx";
 
 interface StripProps { pcs: readonly PcView[]; read: ReadMarks; chosen: string | undefined }
 
@@ -26,7 +26,7 @@ export function Beside({ list, toList, folded, fold, under, newSpace, children, 
   useKey("list", list ? fold(!folded) : toList);
   useKey("begin", begins ? () => go(`${HOME}${on.address}/new`) : undefined);
   useKey("settings", () => go(`${HOME}/settings`));
-  const plus = begins && isOn(on) && <button type="button" className={`${TOOL} text-dim disabled:opacity-50`} disabled={newSpace.busy(on)} aria-label={t.newSpace} title={t.newSpace} onClick={() => void newSpace.start(on)}><Plus size={16} /></button>;
+  const plus = begins && isOn(on) && <button type="button" className={`${TOOL} text-dim disabled:opacity-50`} disabled={newSpace.busy(on)} aria-label={t.newSpace} title={t.newSpace} onClick={() => newSpace.start(on)}><Plus size={16} /></button>;
   const open = <button type="button" {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={written("list", t.showList)} onClick={fold(false)}><PanelLeftOpen size={16} /></button>;
   return (
     <div inert={under} className="flex h-full overflow-clip bg-chrome">

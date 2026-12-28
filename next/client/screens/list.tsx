@@ -30,7 +30,7 @@ import type { Written } from "./list-menu.tsx";
 import { useHold } from "./hold.ts";
 import { Asks, Behind, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, TREE, troubleIn } from "./rows.tsx";
 import { Naming } from "./tabs.tsx";
-import type { NewSpace } from "./new-space.tsx";
+import type { NewSpace } from "./plus.tsx";
 import { agentKey, type Held, onTree, orderIn, treeNow, type Twig, Twigs, twigsOf, Waits, workspaceKey } from "./tree.tsx";
 
 /** What a right click and a resting finger have for a row, what is left of the accounts, and the line at the foot; main.tsx fetches them after the list, also while that is folded: after an update they are gone, and that line says so. */
@@ -180,7 +180,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide, ne
   useLayoutEffect(() => { free(); }, [pinnedNow, word === "", tree, answer]);
 
   const on = pcAt(all, chosen) ?? own, keys = written("search")?.replaceAll("+", " ").replace("Shift", "⇧");
-  const plus = isOn(on) && canBegin(all, on) && <button type="button" className={`${BUTTON} text-dim disabled:opacity-50`} disabled={newSpace.busy(on)} aria-label={t.newSpace} title={t.newSpace} onClick={() => void newSpace.start(on)}><Plus size={16} /></button>;
+  const plus = isOn(on) && canBegin(all, on) && <button type="button" className={`${BUTTON} text-dim disabled:opacity-50`} disabled={newSpace.busy(on)} aria-label={t.newSpace} title={t.newSpace} onClick={() => newSpace.start(on)}><Plus size={16} /></button>;
   const hides = hide && <button type="button" {...use("sidebar_by_button")} className={`${BUTTON} text-dim`} aria-label={t.hideList} title={written("list", t.hideList)} onClick={hide}><PanelLeft size={16} /></button>;
   if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-2">{hides && <div className="flex justify-end">{hides}</div>}<p className="p-6">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></p></section>;
   return (
@@ -226,7 +226,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide, ne
                 {way && <small className="flex-none text-[1em] text-faint">{way}</small>}
                 {pc.connection === "connecting" && isOn(own) && <small className="min-w-0 truncate text-[1em]">{t.connection.connecting}</small>}
                 <span className={`ml-auto flex flex-none items-center gap-2 pl-7 text-dim touch:pl-11 ${menu && ofPc ? "group-hover/row:pl-14 group-has-focus-visible/row:pl-14" : ""}`}><i role="img" aria-label={t.connection[isOn(pc) ? "live" : pc.connection]} className={`size-1.75 rounded-full ${isOn(pc) ? "bg-done" : pc.connection === "connecting" ? "bg-notice" : "bg-line-strong"}`} /><Arrow size={14} className="-mx-px" /></span></button>
-                {isOn(pc) && canBegin(all, pc) && <button type="button" className={`${BUTTON} absolute inset-y-0 right-8.5 my-auto text-dim opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 disabled:opacity-50 touch:opacity-100`} disabled={newSpace.busy(pc)} aria-label={`${t.newSpace} · ${pc.name}`} title={t.newSpace} onClick={() => void newSpace.start(pc)}><Plus size={14} /></button>}
+                {isOn(pc) && canBegin(all, pc) && <button type="button" className={`${BUTTON} absolute inset-y-0 right-8.5 my-auto text-dim opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 disabled:opacity-50 touch:opacity-100`} disabled={newSpace.busy(pc)} aria-label={`${t.newSpace} · ${pc.name}`} title={t.newSpace} onClick={() => newSpace.start(pc)}><Plus size={14} /></button>}
                 {menu && ofPc && <Asks name={pc.name} of={ofPc} at={`size-7 touch:hidden ${isOn(pc) && canBegin(all, pc) ? "right-15.5" : "right-8.5"}`} />}</h3>)}
               {pc.id !== null && why && <why.Whereabouts pc={pc} away={isAway(all, pc)} watch={own.watch} />}
               {!shut && branches.length === 0 && !holds(pc) && isOn(pc) && !pcOf(pc)?.problem && <p className={`pb-1 pl-8 text-faint ${SMALL}`}>{t.nothingOpen}</p>}

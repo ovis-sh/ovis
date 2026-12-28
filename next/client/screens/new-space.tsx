@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { go } from "../go.ts";
 import { later } from "../later.ts";
 import { change as ask } from "../layout.ts";
@@ -8,16 +8,10 @@ import { runOf } from "../run.ts";
 import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
 import { folderFor } from "./new-space-parts.ts";
+import type { NewSpace } from "./plus.tsx";
 import { Failed } from "./tabs.tsx";
 
 const useAhead = later(() => import("../typed-ahead.ts"));
-
-/** Shared controller for starting a plain-shell workspace from sidebar `+` controls. */
-export interface NewSpace {
-  start: (pc: PcView) => Promise<void>;
-  busy: (pc: PcView) => boolean;
-  said: ReactNode;
-}
 
 interface Pending {
   /** Once the PC has answered. */
@@ -39,8 +33,8 @@ interface Notice {
 /** Whether the PC runs something else by now, whose panes are others though they may have the same id. */
 const isOver = (pc: PcView, { run }: Pending): boolean => { const now = runOf(pc); return run !== undefined && now !== undefined && now !== run; };
 
-/** Starts a new workspace with a plain shell immediately, as the Herdr app's sidebar `+` button does. Owned once at App level so state survives list folding and PC switches. */
-export function useNewSpace(pcs: readonly PcView[], chosen: string | undefined): NewSpace {
+/** Starts a new workspace with a plain shell immediately, as the Herdr app's sidebar `+` button does. Draws nothing, and tells the App what the buttons are to know (plus.tsx). */
+export function NewSpaces({ pcs, chosen, tell }: { pcs: readonly PcView[]; chosen: string | undefined; tell: (now: NewSpace) => void }): null {
   const madeRef = useRef(new Map<string, Pending>());
   const [made, setMade] = useState<ReadonlyMap<string, Pending>>(() => new Map());
   /** Exact server-returned panes whose event had not arrived by the 10s timeout; still reconciled if they arrive late. */
@@ -62,7 +56,8 @@ export function useNewSpace(pcs: readonly PcView[], chosen: string | undefined):
     let madeChanged = false;
     let opened = false;
     const check = (map: Map<string, Pending>, isLate: boolean): void => {
-      for (const [address, entry] of [...map]) {
+      // of two that come at once the one that was asked for last leads, whose the typed keys are
+      for (const [address, entry] of [...map].sort(([, one], [, other]) => other.op - one.op)) {
         const target = pcs.find((one) => one.address === address);
         if (!target || isOver(target, entry)) {
           map.delete(address);
@@ -171,9 +166,11 @@ export function useNewSpace(pcs: readonly PcView[], chosen: string | undefined):
     } else if ("failed" in outcome) setNotice({ pc: address, why: `${t.notDone} ${outcome.failed}`, uncertain: false });
   };
 
-  return {
-    start,
-    busy: (pc: PcView) => made.has(pc.address),
+  const latest = useRef(start);
+  useLayoutEffect(() => { latest.current = start; });
+  const now = useMemo((): NewSpace => ({
+    start: (pc) => void latest.current(pc),
+    busy: (pc) => made.has(pc.address),
     said: notice !== null && <Failed why={notice.why} onClose={() => {
       if (notice.uncertain) {
         uncertainRef.current.delete(notice.pc);
@@ -181,5 +178,7 @@ export function useNewSpace(pcs: readonly PcView[], chosen: string | undefined):
       }
       setNotice(null);
     }} />,
-  };
+  }), [made, notice]);
+  useLayoutEffect(() => { tell(now); }, [now, tell]);
+  return null;
 }
