@@ -697,6 +697,33 @@ const WAYS: Way[] = [
     }
   } },
 
+  { name: "21 the keys that are held with Ctrl, Alt or Shift reach a real program as it asked for them", env: { OVIS_COLLIE: "" }, async walk({ page, ovis, step }) {
+    step("a terminal is opened");
+    const { pane } = await (await fetch(`${ovis.url}/v1/layout`, { method: "POST", headers: { origin: ovis.url }, body: JSON.stringify({ do: "new_workspace", folder: join(ovis.home, "shop"), name: "가게" }) })).json() as { pane: string };
+    await page.goto(`${ovis.url}/pane/${encodeURIComponent(pane)}/terminal`);
+    await until(async () => /[$#]/.test(await page.locator("section.terminal").innerText()), "its prompt");
+    const always = [["Enter", "\r"], ["Shift+Enter", "\x1b\r"], ["Alt+Enter", "\x1b\r"], ["Control+Backspace", "\x17"], ["Shift+Tab", "\x1b[Z"]] as const;
+    const plain = [["Control+Enter", "\r"], ["Alt+k", "\x1bk"], ["Alt+Shift+K", "\x1bK"]] as const;
+    for (const [n, asks, ends, keys] of [
+      [51, "", "", plain],
+      // xterm's modifyOtherKeys, as Codex and vim ask for it
+      [52, "\\033[>4;2m", "\\033[>4m", [["Control+Enter", "\x1b[27;5;13~"], ["Alt+k", "\x1b[27;3;107~"], ["Alt+Shift+K", "\x1b[27;4;75~"]]],
+      // and the next one is not typed into as the one before asked for
+      [53, "", "", plain],
+    ] as const) {
+      step(asks ? "they are pressed where a program asks for them in full" : n === 51 ? "they are pressed where it asks for nothing" : "they are pressed in the one after it");
+      const file = join(ovis.home, `keys-${n}`), all = [...always, ...keys], wanted = all.map(([, bytes]) => `${bytes}|`).join(""), read = (): string => existsSync(file) ? readFileSync(file, "latin1") : "";
+      await page.locator(".pane-terminal").click();
+      await page.keyboard.type(`clear; stty raw -echo; printf '${asks}reads-%s' $((${n}+20)); dd bs=1 count=${wanted.length} of=${file} 2> /dev/null; printf '${ends}'; stty sane; echo`);
+      await page.keyboard.press("Enter");
+      await see(page.locator("section.terminal").getByText(`reads-${n + 20}`), "that the program reads");
+      for (const [key] of all) { await page.keyboard.press(key); await page.keyboard.type("|"); }
+      await until(() => read().length >= wanted.length, "all of them", 10_000).catch(() => {});
+      const said = (bytes: string): Record<string, string> => Object.fromEntries(bytes.split("|").slice(0, -1).map((one, at) => [all[at]?.[0] ?? `another one ${at}`, one]));
+      same("What the program got", said(read()), said(wanted));
+    }
+  } },
+
   { name: "12 without OVIS_COLLIE there is nothing of it", env: { OVIS_COLLIE: "" }, async walk({ page, ovis, heard, step }) {
     step("a terminal of Work is there"); await ovis.terminal("가게");
     const loaded: string[] = [];
