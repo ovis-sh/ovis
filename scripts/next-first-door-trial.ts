@@ -336,7 +336,7 @@ try {
   // as a browser does that is short of room, or Safari after a week
   await keeps.page.goto("about:blank");
   const stuck = await device();
-  await stuck.context.addInitScript(() => { const { open } = IDBFactory.prototype; IDBFactory.prototype.open = function (...of) { return of[0].includes("relay") ? {} as IDBOpenDBRequest : open.apply(this, of); }; });
+  await stuck.context.addInitScript(() => { const open = indexedDB.open.bind(indexedDB); indexedDB.open = (name, version) => name.includes("relay") ? {} as IDBOpenDBRequest : open(name, version); });
   await stuck.page.goto(links(await attic.offer()));
   await button(stuck.page, "Connect").waitFor();
   const clears = await keeps.context.newCDPSession(keeps.page);
