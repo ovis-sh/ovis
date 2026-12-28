@@ -1,4 +1,5 @@
 import { later } from "./later.ts";
+import { screenAt } from "./way.ts";
 
 /** What is typed while a terminal is made is taken from the press on, by a field out of sight. All that goes on with it (typed-ahead.ts) comes after the first picture, and has the field from the moment it is here. */
 export interface Taken { field: HTMLTextAreaElement; /** Who had the keyboard before. */ before: Element | null; composes: boolean; /** A menu it was chosen in may still hand the keyboard back to where it was. */ closes: () => boolean; over: AbortController }
@@ -27,7 +28,12 @@ export function takeKeys(): Taken {
   // each line of it would be a command at once, that nobody has seen there
   field.addEventListener("paste", (event) => { if (/[\r\n]/.test(event.clipboardData?.getData("text/plain") ?? "")) event.preventDefault(); });
   // a window that comes to the front again gives it back here
-  field.addEventListener("blur", () => { if (document.hasFocus() && taken.closes()) queueMicrotask(() => { if (field.isConnected) { taken.before = document.activeElement; field.focus({ preventScroll: true }); } }); });
+  field.addEventListener("blur", () => {
+    if (!document.hasFocus()) return;
+    if (taken.closes()) queueMicrotask(() => { if (field.isConnected) { taken.before = document.activeElement; field.focus({ preventScroll: true }); } });
+    // somebody went on elsewhere before there was anything to lead to
+    else if (waits?.taken === taken && !waits.leads) giveUp();
+  });
   document.body.append(field);
   field.focus({ preventScroll: true });
   return taken;
@@ -40,6 +46,8 @@ export function dropKeys({ field, over }: Taken, before: Element | null): void {
   field.remove();
   if (back) (before as HTMLElement | null)?.focus({ preventScroll: true });
 }
+
+function giveUp(before: Element | null = null): void { const own = waits; waits = undefined; if (own) dropKeys(own.taken, before); }
 
 /** The rest is here. Whoever has gone on elsewhere since keeps the keyboard there. */
 export function takesOver(now: Part): void {
@@ -55,8 +63,7 @@ export function takesOver(now: Part): void {
 /** These are those of typed-ahead.ts, also while that is on its way. */
 export function typeAhead(as: string): void {
   if (part) return part.typeAhead(as);
-  if (waits) dropKeys(waits.taken, null);
-  waits = undefined;
+  giveUp();
   waits = { as, taken: takeKeys() };
   bringKeys();
 }
@@ -64,12 +71,17 @@ export function typeAhead(as: string): void {
 export const isPassed = (as: string): boolean => { const now = waits?.as ?? part?.taking(); return now !== undefined && now !== as; };
 export function letGo(as: string): void {
   if (waits?.as !== as) return part?.letGo(as);
-  if (waits.leads) return;
-  const { taken } = waits;
-  waits = undefined;
-  dropKeys(taken, taken.before);
+  if (!waits.leads) giveUp(waits.taken.before);
 }
 export function leadTo(pane: string, as: string, to: string): boolean {
-  if (waits?.as === as) waits.leads = [pane, to];
+  if (waits?.as === as) {
+    const own = waits, { signal } = own.taken.over;
+    own.leads = [pane, to];
+    // the rest may never come, nor the terminal, which needs it too: what was typed waits for as long as somebody stays there
+    let looks = 0;
+    // it is led there a moment from now, and may have left again before the first look
+    const look = setInterval(() => { looks += 1; if (screenAt(location.href) === to) looks = 10; else if (looks >= 10) giveUp(); }, 100);
+    signal.addEventListener("abort", () => clearInterval(look));
+  }
   return part?.leadTo(pane, as, to) ?? true;
 }

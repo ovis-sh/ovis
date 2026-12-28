@@ -1258,6 +1258,29 @@ export const NEW_WAYS: Ways = {
     equal(pc.terminal("early").typed, "");
   } }])),
 
+  "where what takes the keys never comes, nothing holds the keyboard once somebody has left the new tab, and nothing they typed goes elsewhere": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.onChange = () => shellIn(pc);
+    const comes = await holdsBack(page, /\/typed-ahead-[^/]*\.js/), field = page.locator("body > textarea");
+    await open("/pane/pay");
+    await see(box(page));
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await typesAll(page);
+    await until(() => path(page) === "/pane/fresh/terminal");
+    // it waits there with what was typed
+    await page.keyboard.type("x");
+    equal(await field.inputValue(), "ls sr\t\nx");
+    await row(page, "agent", "|pay").click();
+    await until(() => path(page).startsWith("/pane/pay"));
+    await until(async () => await field.count() === 0);
+    await see(box(page));
+    comes();
+    await box(page).click();
+    await page.keyboard.type("for the agent");
+    await until(async () => await box(page).inputValue() === "for the agent");
+    deepEqual([pc.terminal("fresh").typed, pc.terminal("pay").typed, pc.typed], ["", "", []]);
+  } },
+
   "a finger has the plus too, and a device that only watches has none": { async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     pcs.get("mini")!.watch = true;
