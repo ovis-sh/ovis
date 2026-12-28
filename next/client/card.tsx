@@ -35,7 +35,7 @@ document.addEventListener("pointerdown", ({ timeStamp, pointerType, pointerId, b
 document.addEventListener("pointerup", ({ pointerId }) => { const over = pressed; if (pointerId === holds) setTimeout(() => { if (pressed === over) pressed = undefined; }, 1_000); }, true);
 document.addEventListener("keydown", (event) => { if (!presses(event)) return; isHasty = false; pressed = !event.repeat ? event.timeStamp : event.key === "Enter" ? -Infinity : pressed; }, true);
 // it is over once everybody has heard of its end, by when the next one may have begun
-for (const end of ["click", "keyup", "pointercancel"] as const) document.addEventListener(end, (event) => { if (event instanceof KeyboardEvent && !presses(event)) return; const over = pressed; setTimeout(() => { if (pressed === over) pressed = undefined; }); }, true);
+for (const end of ["click", "keyup", "pointercancel"] as const) document.addEventListener(end, (event) => { if (event instanceof KeyboardEvent && !presses(event) || event.type === "pointercancel" && "pointerId" in event && event.pointerId !== holds) return; const over = pressed; setTimeout(() => { if (pressed === over) pressed = undefined; }); }, true);
 
 /** Whether the press that is under way may be meant for what stood there before. What clicks without a press, as a voice does, never is, nor a key or a single click of a mouse. */
 export const pressesHastily = (): boolean => pressed !== undefined && isHasty;
