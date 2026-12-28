@@ -1073,8 +1073,12 @@ export const MENU_WAYS: Ways = {
     const before = await rows();
     await letGo();
     await see(page.locator(".composer textarea"));
-    await page.waitForTimeout(500);
-    deepEqual(await rows(), before);
+    // the chat brings rows of its own, which come under those
+    await see(entry(page, "Search conversation"));
+    await until(() => menu(page).evaluate((menu) => menu.getAnimations({ subtree: true }).length === 0));
+    const after = await rows();
+    deepEqual(after.slice(0, before.length), before);
+    ok(after.length > before.length);
     ok(await menu(page).evaluate((menu) => menu.contains(document.activeElement)), "the message box has taken the keyboard");
   } },
 
@@ -1249,10 +1253,15 @@ export const MENU_WAYS: Ways = {
     pc.gone("question:q1");
     await open("/pane/export/chat");
     await come(page);
-    await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
-    await has(menu(page));
-    // each of them comes in its own time
-    for (const late of ["Changed files 3", "To my message above"]) await see(entry(page, late));
+    // some come in their own time, and what comes while it is open stands under the others
+    await until(async () => {
+      await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click();
+      await has(menu(page));
+      if (await entry(page, "Changed files 3").count() > 0 && await entry(page, "To my message above").count() > 0) return true;
+      await page.keyboard.press("Escape");
+      await gone(menu(page));
+      return false;
+    });
     const rows = (await menu(page).getByRole("menuitem").locator("span:first-of-type").allInnerTexts()).filter(Boolean);
     deepEqual(rows, ["Open the next one that waits", "Search conversation", "Changed files 3", "Pull requests", "Copy link", "To my message above", "Web page", "New tab with agent…"]);
     await page.keyboard.press("Escape");

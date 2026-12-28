@@ -14,12 +14,18 @@ export function keyed(choices: readonly Choice[]): Map<string, Choice> {
 }
 
 /**
- * The rows as they stood when the menu was opened, each as it is now: none moves under a pointer that is on its way. One that has come since
- * is there the next time, and one that is gone does nothing.
+ * The rows as they stood when the menu was opened, each as it is now, and under them those that have come since: none moves under a pointer
+ * that is on its way. One that is gone does nothing.
  */
 export function useStood(choices: readonly Choice[]): readonly Choice[] {
-  const all = keyed(choices), was = useRef<readonly (readonly [string, Choice])[]>([...all]);
+  const all = keyed(choices), was = useRef(new Map(all)), late = useRef(new Set<string>());
   // what one row led to has rows of its own
-  if (!was.current.some(([key]) => all.has(key))) was.current = [...all];
-  return was.current.map(([key, { icon, label, hint, sign, part }]) => all.get(key) ?? { icon, label, off: true, ...hint !== undefined && { hint }, ...sign !== undefined && { sign }, ...part !== undefined && { part } });
+  if (![...was.current.keys()].some((key) => all.has(key))) { was.current = new Map(all); late.current = new Set(); }
+  for (const [key, choice] of all) { if (!was.current.has(key)) late.current.add(key); was.current.set(key, choice); }
+  const [first] = late.current;
+  return [...was.current].map(([key, last]) => {
+    const { part, ...choice } = all.get(key) ?? { icon: last.icon, label: last.label, off: true, ...last.hint !== undefined && { hint: last.hint }, ...last.sign !== undefined && { sign: last.sign }, ...last.part !== undefined && { part: last.part } };
+    // those that came make one part of their own, whatever they belong to
+    return key === first ? { ...choice, part: "" } : late.current.has(key) || part === undefined ? choice : { ...choice, part };
+  });
 }
