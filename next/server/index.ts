@@ -5,9 +5,9 @@ import { isAbsolute, join } from "node:path";
 import type { Context } from "../protocol/context.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, COLLIE, CollieAbout, ConversationChange, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Handed, type HeldPages, isCollie, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, NewCollie, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type PutAway, type PutAways, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, TakeBack, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../protocol/v1.ts";
+import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, COLLIE, CollieAbout, ConversationChange, AsideQuestion, type Begun, type Branches, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Handed, type HeldPages, isCollie, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, NewCollie, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type PutAway, type PutAways, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, TakeBack, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
-import { changes, patch, type Compared } from "./changes.ts";
+import { branches, changes, patch, type Compared } from "./changes.ts";
 import { cutsOf, mayClose, mayEnd, refusesEnd, UNREAD } from "./closing.ts";
 import { agentOf } from "../agents/index.ts";
 import { Alerts, type Source } from "./alerts.ts";
@@ -129,8 +129,8 @@ export interface Host {
   alerts?: { subscribed(device: AlertDevice, owner: string | null): void; unsubscribed(endpoint: string): void; told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void; busy(): boolean };
 }
 
-const failure = (status: number, code: string, message: string): Response =>
-  Response.json({ error: { code, message } } satisfies Failure, { status });
+const failure = (status: number, code: string, message: string, more: Pick<Failure["error"], "pane"> = {}): Response =>
+  Response.json({ error: { code, message, ...more } } satisfies Failure, { status });
 
 /** So long after a device said that somebody uses Ovis there, nothing calls. It says so again every 30 seconds. */
 const HERE_MS = 45_000;
@@ -272,12 +272,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     } catch (error) { return refusal(error); } finally { done?.(); }
   }
 
-  const comparedIn = (asked: URLSearchParams): Compared => { const of = asked.get("of"); return of === "branch" || of === "staged" ? of : of === "commits" ? { base: asked.get("base") ?? "", head: asked.get("head") ?? "" } : "files"; };
+  const comparedIn = (asked: URLSearchParams): Compared => { const of = asked.get("of"); return of === "branch" && asked.get("base") ? { branch: asked.get("base")! } : of === "branch" || of === "staged" ? of : of === "commits" ? { base: asked.get("base") ?? "", head: asked.get("head") ?? "" } : "files"; };
   /** What changed in the pane's repository, or in one file of it. */
   async function changed(pane: string, asked: URLSearchParams): Promise<Response> {
     try {
       const { folder } = await runtime.running(pane), path = asked.get("path");
       if (host?.git?.() === false) return failure(409, "git_unavailable", "git is not installed on this PC");
+      if (asked.has("branches")) return Response.json({ branches: await branches(folder, files) } satisfies Branches, { headers: { "cache-control": "no-store" } });
       if (path === null) return Response.json(await changes(folder, comparedIn(asked), files, (branch, root) => intoOf(list.all().entities, branch, root)) satisfies Changes, { headers: { "cache-control": "no-store" } });
       return new Response(await patch(folder, asked.get("from") ?? "", path, asked.get("was"), files, asked.get("to")), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
     } catch (error) { return refusal(error); }
@@ -357,7 +358,8 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   async function change(request: Request, until: Until | undefined): Promise<Response> {
     const access = new AbortController(), over = until?.(() => access.abort());
     // the workspace or the tab is there, also where no agent could be started in it
-    const counted: Runtime = { ...inOrder, async change(wanted, signal) { const pane = await inOrder.change(wanted, signal), use = BY_CHANGE[wanted.do]; if (use) counts?.used(request, [use]); return pane; } };
+    let made: string | null = null;
+    const counted: Runtime = { ...inOrder, async change(wanted, signal) { const pane = made = await inOrder.change(wanted, signal), use = BY_CHANGE[wanted.do]; if (use) counts?.used(request, [use]); return pane; } };
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
@@ -380,7 +382,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const cuts = error instanceof Refusal ? cutsOf(error.kind) : undefined;
       if (cuts) return failure(409, cuts, (error as Refusal).message);
       const why = (error instanceof Error ? error.message : String(error)).replace(/^worktree\.\w+: /, ""), kind = error instanceof Refusal ? error.kind : undefined;
-      return failure(409, BY_GIT.find(([, words]) => words.test(why) || (kind && words.test(kind)))?.[0] ?? "not_done", why);
+      return failure(409, BY_GIT.find(([, words]) => words.test(why) || (kind && words.test(kind)))?.[0] ?? "not_done", why, made === null ? {} : { pane: made });
     } finally {
       over?.();
       // what is being read since before the change does not have it

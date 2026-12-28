@@ -5,6 +5,7 @@ import { useAsks, wantSignIn } from "./asks.ts";
 import { AsksCard } from "./asks-card.tsx";
 import { BTN, BTN_PRIMARY } from "./buttons.ts";
 import { FRESH_MS, useMeant } from "./card.tsx";
+import { useOn } from "./first-on.ts";
 import { w } from "./first-words.ts";
 import { followTheme } from "./settings.ts";
 import { AccountCard, SignInWays } from "./settings-account.tsx";
@@ -40,6 +41,7 @@ export interface Entrance {
   /** The PC that a link or a QR code wants to pair with. Nothing is done before somebody says so. */ readonly asked: () => { readonly name: string; /** null for one that is opened by its address. */ readonly id: string | null; readonly wantsAccount: boolean } | null;
   readonly drop: () => void;
   /** `forget`: of one that this device was paired with. False where that is another pairing by now. */ readonly pcs: () => readonly { readonly id: string; readonly name: string; readonly forget?: () => Promise<boolean> }[]; readonly follow: (changed: () => void) => void;
+  /** Whether that PC answers just now, without anything of it being opened; null where nobody can tell. */ readonly isOn: (id: string, signal: AbortSignal) => Promise<boolean | null>;
   /** Each leads on, or says why not. `as` is the sign-in that the card named, or null for none. */
   readonly visit: (id: string, signal: AbortSignal) => Promise<Ended>; readonly pair: (as: string | null, signal: AbortSignal) => Promise<Ended>; readonly open: (text: string, signal: AbortSignal) => Promise<Ended>;
   /** The page of this app in the store of its phone. */ readonly store?: string;
@@ -106,6 +108,7 @@ function First({ to }: { to: Entrance }) {
     begun.current = true;
     void account.who().then(async (now) => { if (now === null && await account.signIn(to.begins!, new AbortController().signal, () => {}) === "done") signedIn(); });
   }, [account]);
+  const on = useOn(pcs.map(({ id }) => id), to.isOn, asked !== null || blocked !== null || busy !== null);
   const { isMeant } = useMeant(asked && `${asked.id ?? asked.name} ${asked.wantsAccount ? who?.as : ""}`);
 
   const frame = (inside: ReactNode) => <main className="flex min-h-full bg-panel p-4 pt-safe pb-safe text-sm text-text"><div className="m-auto flex w-full max-w-100 flex-col gap-5 rounded-xl border border-hair bg-frame p-6 shadow-edge"><img src="/icons/icon-192.png?v=sheep2" alt="" width="44" height="44" className="rounded-md" />{inside}</div><AsksCard pcs={null} /></main>;
@@ -154,7 +157,7 @@ function First({ to }: { to: Entrance }) {
     {cleared && pcs.length === 0 && who === null && <p role="status" className={NOTE}>{w.cleared}</p>}
     {said}
     {to.here && why && <button type="button" className={BTN_PRIMARY} disabled={busy !== null} onClick={() => void run(to.here!, (signal) => to.visit(to.here!, signal))}>{t.tryAgain}</button>}
-    {pcs.length > 0 && <ul className="flex flex-col gap-2">{pcs.map(({ id, name, forget }) => <li key={id} className="flex gap-2"><button type="button" className={`${BTN} min-w-0 flex-1 justify-start`} disabled={busy !== null} onClick={() => void run(id, (signal) => to.visit(id, signal))}><Laptop size={16} aria-hidden="true" /><span className="min-w-0 truncate">{name}</span>{busy === id && <span role="status" className="ml-auto text-xs text-dim">{t.connection.connecting}</span>}</button>{forget && <button type="button" className={`${BTN} flex-none`} aria-label={w.forgetOne(name)} title={w.forgetOne(name)} disabled={busy !== null} onClick={() => setForgets({ name, forget, busy: false })}><X size={16} aria-hidden="true" /></button>}</li>)}</ul>}
+    {pcs.length > 0 && <ul className="flex flex-col gap-2">{pcs.map(({ id, name, forget }) => <li key={id} className="flex gap-2"><div className="relative min-w-0 flex-1"><button type="button" className={`${BTN} w-full justify-start pr-24`} disabled={busy !== null} onClick={() => void run(id, (signal) => to.visit(id, signal))}><Laptop size={16} aria-hidden="true" /><span className="min-w-0 truncate">{name}</span></button><span role="status" className="pointer-events-none absolute inset-y-0 right-3 flex items-center gap-1.5 text-xs text-dim">{busy === id ? t.connection.connecting : on.has(id) && <><i aria-hidden="true" className={`size-2 rounded-full ${on.get(id) ? "bg-done" : "bg-faint"}`} />{on.get(id) ? w.on : w.off}</>}</span></div>{forget && <button type="button" className={`${BTN} flex-none`} aria-label={w.forgetOne(name)} title={w.forgetOne(name)} disabled={busy !== null} onClick={() => setForgets({ name, forget, busy: false })}><X size={16} aria-hidden="true" /></button>}</li>)}</ul>}
     {account && who !== undefined && <section className="flex flex-col gap-2 border-t border-hair pt-4">
       {who ? <div className="flex flex-wrap items-center gap-x-2 gap-y-3"><p className="min-w-0 flex-[1_1_100%]">{accountWords.signedIn(PROVIDERS[who.provider] ?? who.provider)}{none && <span className={`block ${NOTE}`}>{w[none]}</span>}</p><button type="button" className={BTN} onClick={() => setManages(true)}>{accountWords.manage}</button><button type="button" className={BTN} onClick={() => { who.signOut().catch(() => { setWhy("failed"); }); }}>{accountWords.signOut}</button></div>
         : <p>{w.account}</p>}
