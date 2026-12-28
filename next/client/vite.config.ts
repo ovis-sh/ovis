@@ -38,7 +38,7 @@ const KEPT = `{
  */
 const EARLY = `const at = /\\/pane\\/[^/]+(\\/terminal)?$/.exec(location.pathname + location.hash), face = at && (at[1] ? "terminal" : "chat");
 for (const link of document.querySelectorAll("link[rel~=chat], link[rel~=terminal]")) if (link.relList.contains(face)) ahead(link); else link.remove();
-if (face) document.querySelector("link[data-rest]").rel = "preload";
+if (/\\/(?:settings|new|pane)(?:\\/|$)/.test(location.pathname + location.hash)) document.querySelector("link[data-rest]").rel = "preload";
 `;
 let base = "";
 const facesEarly: Plugin = {
