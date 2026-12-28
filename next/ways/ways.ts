@@ -9937,6 +9937,63 @@ export const WAYS: Ways = {
     equal(await page.getByRole("img", { name: "Done" }).count(), 0);
   } },
 
+  "the back of a phone skips no place: none is added to the history without a touch since it last moved, whatever opens, ends or comes by itself": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // Chrome's own back passes over each place that a page added with no touch since the last move
+    await page.addInitScript(() => {
+      const of = globalThis as unknown as { touches: number; places: { at: string; touches: number }[] }, push = history.pushState.bind(history);
+      Object.assign(of, { touches: 0, places: [] });
+      for (const kind of ["pointerup", "touchend", "keydown"]) window.addEventListener(kind, (event) => { if (event.isTrusted) of.touches++; }, { capture: true });
+      window.addEventListener("popstate", () => { of.touches = 0; }, { capture: true });
+      history.pushState = (state, unused, to) => { of.places.push({ at: String(to), touches: of.touches }); push(state, unused, to); of.touches = 0; };
+    });
+    const places = (): Promise<{ at: string; touches: number }[]> => page.evaluate("globalThis.places"), path = (): string => new URL(page.url()).pathname, list = page.getByRole("dialog", { name: "Workspaces" });
+    const none = async (step: string): Promise<void> => { await page.waitForTimeout(300); deepEqual([step, (await places()).filter(({ touches }) => touches === 0)], [step, []]); };
+    await open("/");
+    await page.getByRole("link", { name: /^내보내기 버튼/ }).first().tap();
+    await until(() => path().startsWith("/pane/export"));
+    await none("a pane is opened");
+    // a menu, and what is chosen in it
+    await tap(page.locator("main > header").getByRole("button", { name: /^(More|Actions)/ }).first());
+    await see(page.getByRole("menu").or(page.getByRole("dialog")).first());
+    await none("a menu is opened");
+    await page.goBack();
+    await until(() => path().startsWith("/pane/export"));
+    await none("a menu is closed by the phone's back");
+    // what comes by itself
+    pc.say("export", { type: "text", id: "by-itself", at: Date.now(), text: "It ends by itself." });
+    pc.change("export", { status: "done", since: Date.now() });
+    pc.change("pay", { status: "blocked" });
+    pc.change("export", { title: "another name" });
+    await none("something is told by itself");
+    await tap(page.locator("main > header").getByRole("link", { name: /^Back/ }));
+    await see(list);
+    await none("the list is gone to");
+    await list.getByRole("link", { name: /환불 화면/ }).first().tap();
+    await until(() => path() !== "/" && !path().startsWith("/pane/export"));
+    const at = path();
+    pc.ends("refund");
+    await until(() => path() !== at);
+    await none("a pane ends under who looks at it");
+    ok((await places()).length > 0);
+    // the app that is opened anew goes by itself to the chat one was in last
+    await open("/pane/export/chat");
+    await until(async () => await page.evaluate("localStorage.getItem('ovis:next-last')") !== null);
+    await page.waitForTimeout(300);
+    const anew = await page.context().newPage();
+    try {
+      await anew.addInitScript(() => {
+        const of = globalThis as unknown as { added: string[] }, push = history.pushState.bind(history);
+        of.added = [];
+        history.pushState = (state, unused, to) => { of.added.push(String(to)); push(state, unused, to); };
+      });
+      await anew.goto(new URL("/", page.url()).href);
+      await until(() => new URL(anew.url()).pathname.startsWith("/pane/export"));
+      await anew.waitForTimeout(300);
+      deepEqual(await anew.evaluate("globalThis.added"), []);
+    } finally { await anew.close(); }
+  } },
+
   "an answer that ends behind the list of a phone, or behind something that lies over the chat, is not read by that, and is once somebody is at it again": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const status = (): string => (pc.entities.get("pane:export") as { status: string }).status, log = page.getByRole("log");
