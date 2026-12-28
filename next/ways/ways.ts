@@ -16627,17 +16627,20 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   } },
 
   "a page that goes out of sight tells the PC that nobody uses it any more, and that somebody does once it is back": { async walk({ page, pc, open }) {
-    const told: string[] = [];
-    // each once the PC has answered it: the one that it is to refuse is still to come
-    page.on("requestfinished", (request) => { const { pathname, search } = new URL(request.url()); if (pathname === "/v1/here") told.push(`${request.method()} ${search}`); });
+    // in the order they were sent, as one may be answered before another that went first
+    const told: string[] = [], isHere = (request: { url: () => string }): boolean => new URL(request.url()).pathname === "/v1/here";
+    let answered = 0;
+    page.on("request", (request) => { if (isHere(request)) told.push(`${request.method()} ${new URL(request.url()).search}`); });
+    page.on("requestfinished", (request) => { if (isHere(request)) answered += 1; });
     await open("/");
     await page.locator(".list").tap({ position: { x: 5, y: 5 } });
-    await until(async () => told.length === 1);
+    await until(async () => answered === 1);
     const hide = async (hidden: boolean): Promise<void> => { await page.evaluate((is) => { Object.defineProperty(document, "hidden", { value: is, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, hidden); };
     await hide(true);
-    await until(async () => told.length === 2);
+    await until(async () => answered === 2);
     await hide(false);
-    await until(async () => told.length === 3);
+    // each is answered: the one that the PC is to refuse is still to come
+    await until(async () => answered === 3);
     const name = told[0]!.slice("POST ".length);
     equal(/^\?page=\w+$/.test(name), true);
     deepEqual(told, [`POST ${name}`, `DELETE ${name}`, `POST ${name}`]);
@@ -16648,7 +16651,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await hide(true);
     await hide(false);
     await again;
-    await until(async () => told.length === 6);
+    await until(async () => answered === 6);
     deepEqual(told.slice(3), [`DELETE ${name}`, `POST ${name}`, `POST ${name}`]);
   } },
 
