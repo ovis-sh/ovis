@@ -92,7 +92,11 @@ const loseOnce = (page: Page, path: string): Promise<void> => page.evaluate((pat
 export function ringsOf(page: Page) {
   /** Of each sign that nothing lies over, which of its pixels are rather of the theme's colour for it than of the ground, how far the nearest is from that, and how strong it stands in the middle, where 1 is the colour itself and 0 the ground. */
   const looks = async (signs: Locator, name = "--working"): Promise<{ shape: string; off: number; colour: number[]; middle: number }[]> => {
-    const places = () => signs.evaluateAll((all) => all.flatMap((sign) => { const { x, y, width, height } = sign.getBoundingClientRect(); return document.elementFromPoint(x + width / 2, y + height / 2) === sign ? [{ x, y, width, height }] : []; }));
+    const places = () => signs.evaluateAll((all) => all.flatMap((sign) => {
+      const { x, y, width, height } = sign.getBoundingClientRect();
+      const shown = (px: number, py: number): boolean => { const hit = document.elementFromPoint(px, py); return hit === sign || (hit?.tagName === "A" && hit.parentElement?.contains(sign) === true); };
+      return shown(x + width / 2, y + 1) && shown(x + width / 2, y + height - 1) ? [{ x, y, width, height }] : [];
+    }));
     let boxes = await places(), png = "";
     // a row may just go to another place
     await until(async () => { const had = JSON.stringify(boxes); png = (await page.screenshot()).toString("base64"); boxes = await places(); return JSON.stringify(boxes) === had; });
@@ -8925,6 +8929,88 @@ export const WAYS: Ways = {
     equal(await page.getByRole("img", { name: "Done" }).count(), 0);
   } },
 
+  "what has finished counts as read once its chat could be read and the end of the answer was in sight, over the chat and the terminal": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const status = (): string => (pc.entities.get("pane:export") as { status: string }).status, log = page.getByRole("log"), fetch = pc.fetch.bind(pc), row = rowOf(page.locator(".agents"), "내보내기 버튼");
+    /** Somebody is there and does something, and it stays as it is. */
+    const unread = async (why: string): Promise<void> => {
+      await page.keyboard.press("Shift");
+      await Bun.sleep(700);
+      deepEqual([why, status(), pc.looked], [why, "done", 0]);
+      await see(row.getByRole("img", { name: "Done" }));
+    };
+    const read = async (): Promise<void> => {
+      await until(async () => { await page.keyboard.press("Shift"); return status() === "idle"; });
+      await gone(row.getByRole("img", { name: "Done" }));
+      pc.looked = 0;
+    };
+    const finishes = async (id: string): Promise<void> => {
+      pc.say("export", { type: "text", id, at: Date.now(), text: `It begins: ${id}.\n\n${Array.from({ length: 60 }, (_, i) => `${id}, part ${i}.`).join("\n\n")}` });
+      pc.change("export", { status: "done", since: Date.now() });
+      await see(row.getByRole("img", { name: "Done" }));
+    };
+    pc.chats.set("export", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(20)}` }))));
+    let answers = Promise.withResolvers<"fails" | "comes">();
+    pc.fetch = async (request, path, query, behind) => path.endsWith("/panes/export/chat") && await answers.promise === "fails" ? new Response(null, { status: 502 }) : fetch(request, path, query, behind);
+    // on a PC an agent opens in its terminal, where nobody has said otherwise
+    await page.addInitScript(`localStorage.setItem("ovis:settings", '{"defaultView":"chat"}')`);
+    await open("/pane/pay/chat");
+    await row.click();
+    await until(() => page.url().includes("/pane/export"));
+    await unread("the chat loads");
+    answers.resolve("fails");
+    await see(page.getByText("The conversation could not be read."));
+    await unread("the chat could not be read");
+    answers = Promise.withResolvers();
+    answers.resolve("comes");
+    await page.getByRole("button", { name: "Try again" }).click();
+    await see(log.getByText("Line 59."));
+    await read();
+    // somebody reads further up as it ends
+    pc.change("export", { status: "working", since: Date.now() });
+    await log.hover();
+    // one turn may end on its way, as the chat puts right where it stands
+    await until(async () => { await page.mouse.wheel(0, -4_000); return await leftBelow(log) > 2_000; });
+    await finishes("the first");
+    await unread("its end is far below");
+    // its beginning is not its end
+    await log.getByText("It begins: the first.").evaluate((line) => { line.scrollIntoView({ block: "start" }); });
+    await until(() => inView(log.getByText("It begins: the first.")));
+    ok(await leftBelow(log) > 500);
+    await unread("only its beginning is in sight");
+    const elsewhere = await page.context().browser()!.newContext({ viewport: { width: 1280, height: 800 }, locale: "en-US" });
+    try {
+      const other = await elsewhere.newPage(), done = rowOf(other.locator(".agents"), "내보내기 버튼").getByRole("img", { name: "Done" });
+      await other.goto(`${new URL(page.url()).origin}/pane/pay/chat`);
+      await see(done);
+      await log.hover();
+      await until(async () => { await page.mouse.wheel(0, 4_000); return await leftBelow(log) === 0; });
+      await read();
+      await gone(done);
+    } finally { await elsewhere.close(); }
+    // and over the terminal
+    const terminal = pc.terminal("export");
+    terminal.print(Array.from({ length: 300 }, (_, i) => `row ${i}`).join("\r\n"));
+    await open("/pane/export/terminal");
+    const canvas = page.locator("section.terminal .pane-canvas"), newest = page.getByRole("button", { name: "To the newest" });
+    await until(async () => (await canvas.textContent())!.includes("row 299"));
+    pc.change("export", { status: "working", since: Date.now() });
+    await canvas.click();
+    await page.keyboard.press("PageUp");
+    await see(newest);
+    pc.looked = 0;
+    await finishes("the second");
+    await unread("the terminal stands further up");
+    await newest.click();
+    await gone(newest);
+    await read();
+    // one with nothing to scroll is seen as a whole
+    pc.chats.set("export", talk({ type: "text", text: "All of it." }));
+    pc.change("export", { status: "done", since: Date.now() });
+    await open("/pane/export/chat");
+    await see(log.getByText("All of it."));
+    await read();
+  } },
+
   "what was read here is read on every device, also when its PC was away then": { async walk({ page, pc, open }) {
     const status = (): string => (pc.entities.get("pane:export") as { status: string }).status;
     await open("/pane/pay");
@@ -9197,7 +9283,7 @@ export const WAYS: Ways = {
   "an address of before these screens stood at the root of a PC leads to the same place, and so does Back": { async walk({ page, open }) {
     for (const [from, to] of [
       ["/next", "/"], ["/next/", "/"], ["/index.html", "/"], ["/next/pane/count/terminal", "/pane/count/terminal"], ["/next/pc/hatch/pane/copy", "/pc/hatch/pane/copy"], ["/next/settings/chat", "/settings/chat"],
-      ["/?machine=local&ws=stock&pane=count&view=chat", "/pane/count"], ["/?machine=hatch&pane=copy", "/pc/hatch/pane/copy"], ["/?settings=environments", "/settings/devices"], ["/?new=workspace", "/new"],
+      ["/?machine=local&ws=stock&pane=count&view=chat", "/pane/count"], ["/?machine=hatch&pane=copy", "/pc/hatch/pane/copy"], ["/?settings=environments", "/settings/devices"], ["/?settings=environments&section=account", "/settings/account"], ["/?new=workspace", "/new"],
     ] as const) {
       await open(from);
       await until(() => { const { pathname, search } = new URL(page.url()); return pathname + search === to; }).catch(() => equal(page.url(), to, from));
@@ -9212,9 +9298,9 @@ export const WAYS: Ways = {
     await see(page.locator(".pane"));
     // what only the earlier page has is asked of the PC as that
     const asked = page.waitForRequest((request) => request.isNavigationRequest() && request.url().includes("today=1"));
-    await open("/?settings=environments&section=account").catch(() => {});
+    await open("/?settings=about&section=about").catch(() => {});
     const { searchParams } = new URL((await asked).url());
-    deepEqual(["settings", "section"].map((name) => searchParams.get(name)), ["environments", "account"]);
+    deepEqual(["settings", "section"].map((name) => searchParams.get(name)), ["about", "about"]);
     // and a code in such an address is left for that one, which takes it: nothing begins here meanwhile
     const asks: string[] = [], earlier = /[?&]today=1/;
     await page.goto("about:blank");
@@ -9223,7 +9309,7 @@ export const WAYS: Ways = {
     await page.route(earlier, (route) => route.fulfill({ status: 204 }));
     const leaves = page.waitForRequest((request) => earlier.test(request.url()));
     // which the driver would wait for
-    open("/?settings=environments&section=account&pair=123456").catch(() => {});
+    open("/?settings=about&section=about&pair=123456").catch(() => {});
     equal(new URL((await leaves).url()).searchParams.get("pair"), "123456");
     // the first that these screens do is to take the code off the address
     await until(() => page.evaluate<boolean>("document.readyState === 'complete'"));
@@ -9466,6 +9552,8 @@ export const WAYS: Ways = {
     await page.locator("a.back").tap();
     await see(row("checkout-api").getByText("+2"));
     equal(await row("brave-valley").count(), 0);
+    // folded away, the workspace row speaks for its folded worktrees
+    await page.locator(".agents").getByRole("button", { name: /^Agents/ }).tap();
     const working = row("checkout-api").getByRole("img", { name: "Working" });
     await see(working);
     pc.change("count", { status: "blocked" });
@@ -9494,6 +9582,8 @@ export const WAYS: Ways = {
 
   "the ring of an agent at work turns, all of them as one and in the colour of the theme, that of one with only a command left is whole and stands, and where less is to move the first stands too, and is told from it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.change("export", { status: "idle" });
     await page.addInitScript(() => { localStorage.setItem("ovis:settings", '{"theme":"dark","darkTheme":"codex"}'); });
     await open("/");
     const list = page.locator(".list"), background = list.getByRole("img", { name: "Background" }), working = list.getByRole("img", { name: "Working" });
@@ -9524,6 +9614,8 @@ export const WAYS: Ways = {
 
   "the ring of an agent at work turns in the colour of a theme that somebody brought along too, however that is written, and as no mask, which costs WebKit twice as much": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    pc.change("pay", { status: "working" });
+    pc.change("export", { status: "working" });
     const names = "bg bg-panel bg-elevated bg-hover bg-input border border-strong text text-dim text-strong accent accent-tint primary primary-text notice scrim shadow-card shadow-drawer status-working status-working-tint status-blocked status-blocked-tint status-done status-done-tint syntax-function syntax-keyword syntax-string syntax-number syntax-type syntax-variable syntax-meta".split(" ");
     const row = (id: string, notice: string): object => ({ id: `custom:${id}`, mode: "dark", vars: { ...Object.fromEntries(names.map((name) => [name, "#aabbcc"])), bg: "#102030", "bg-panel": "#203040", "bg-hover": "#304050", notice }, terminal: { background: "#112233", foreground: "#ddeeff" } });
     const working = page.locator(".list").getByRole("img", { name: "Working" }), { looks, pictures, settled } = ringsOf(page);
@@ -9538,8 +9630,8 @@ export const WAYS: Ways = {
     }
   } },
 
-  ...Object.fromEntries([["", null], [", also with those of the Herdr app", '"classic"'], [", also with those of earlier Ovis", '"earlier:classic"']].map(([how, signs]): [string, Ways[string]] => [`however many agents work, the browser has no more layers to put together for each frame, and the page nothing to do for their signs${how}`, { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
-    if (signs) await page.addInitScript((signs) => localStorage.setItem("ovis:herdr-signs", signs), signs);
+  ...Object.fromEntries([["", null], [", also with classic signs", "classic"], [", also with those of earlier Ovis", '"earlier:classic"']].map(([how, signs]): [string, Ways[string]] => [`however many agents work, the browser has no more layers to put together for each frame, and the page nothing to do for their signs${how}`, { on: "chromium", size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    if (signs) await page.addInitScript((signs) => { if (signs === "classic") localStorage.setItem("ovis:settings", JSON.stringify({ statusIndicators: signs })); else localStorage.setItem("ovis:herdr-signs", signs); }, signs);
     pc.gone("question:q1");
     await open("/pane/pay");
     const cdp = await page.context().newCDPSession(page), working = page.getByRole("img", { name: "Working" });
@@ -9684,20 +9776,20 @@ export const WAYS: Ways = {
     await until(async () => (await names()).includes("환불 단추 만들기") && !(await names()).includes("재시도 테스트"));
   } },
 
-  "the button of the PCs leads back to where one was on each, and new work begins on the one that is open": { size: { width: 1280, height: 800 }, async walk({ page, pcs: all, open }) {
+  "the button of the PCs leads back to where one was on each, and new work begins on the one that is open": { size: { width: 1280, height: 800 }, async walk({ page, pc, pcs: all, open }) {
     all.get("hatch")!.off = true;
     await open("/pane/export");
-    const pcs = (name: string): Locator => page.getByRole("button", { name: `PCs: ${name}` }), begin = page.getByRole("link", { name: "New work", exact: true });
-    equal(await begin.getAttribute("href"), "/new");
+    const pcs = (name: string): Locator => page.getByRole("button", { name: `PCs: ${name}` }), begin = page.getByRole("button", { name: "New workspace", exact: true });
     await pcs("쓰래드리퍼").click();
+    equal(await page.getByRole("menuitem", { name: "New work", exact: true }).getAttribute("href"), "/new");
     // of one that was off all the time nothing is known, and there is nothing to go to
     await see(page.getByRole("menuitem", { name: /^호스트해치/, disabled: true }));
     // where one never was on a PC, it is what stands in front there
     await page.getByRole("menuitem", { name: "맥미니" }).click();
     await see(page.getByRole("heading", { name: "--retry 옵션" }));
     const there = new URL(page.url()).pathname;
-    equal(await begin.getAttribute("href"), await page.getByRole("link", { name: "New work · 맥미니" }).getAttribute("href"));
     await pcs("맥미니").click();
+    equal(await page.getByRole("menuitem", { name: "New work", exact: true }).getAttribute("href"), "/pc/mini/new");
     await see(page.getByRole("menuitem", { name: /^쓰래드리퍼.*1 needs you/ }));
     for (const name of ["Add a PC", "Manage PCs"]) equal(await page.getByRole("menuitem", { name }).getAttribute("href"), "/settings/devices");
     await page.getByRole("menuitem", { name: "쓰래드리퍼" }).click();
@@ -9706,20 +9798,26 @@ export const WAYS: Ways = {
     await page.evaluate(() => { localStorage.setItem("ovis:hidden-pcs", '["mini"]'); });
     await open(there);
     await see(pcs("맥미니"));
-    ok((await begin.getAttribute("href"))!.includes("mini"));
+    const mini = all.get("mini")!;
+    await begin.click();
+    await until(() => mini.layouts.length === 1);
+    equal(pc.layouts.length, 0);
   } },
 
   "an agent that an error stopped keeps its sign, also once it was looked at": { async walk({ page, pcs, open }) {
     const landing = pcs.get("hatch")!, sign = page.getByRole("img", { name: "Stopped on an error" }), marked = page.locator(".workspace a", { has: sign });
     landing.change("copy", { status: "done", failed: true, since: Date.now(), said: "API Error: 529 Overloaded" });
     await open("/");
-    await see(marked);
     const agent = page.locator(".agents li", { has: sign, hasText: "첫 화면 문구" });
     await see(agent);
     landing.change("copy", { status: "idle" });
     await see(page.locator(".agents a", { hasText: "재시도 테스트" }));
     await Bun.sleep(200);
-    deepEqual([await marked.count(), await agent.count()], [1, 1]);
+    equal(await agent.count(), 1);
+    // folded away, the workspace row itself keeps the error sign
+    await page.locator(".agents").getByRole("button", { name: /^Agents/ }).click();
+    await see(marked);
+    equal(await marked.count(), 1);
   } },
 
   "a file: from its folder, edited, and nobody's change is lost when an agent wrote it meanwhile": { async walk({ page, pc, open }) {
@@ -11210,7 +11308,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "new work: an agent in a folder, an earlier conversation in a new tab, and all of it closed again": { async walk({ page, pc, open }) {
     await open("/");
-    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    await page.getByRole("button", { name: /^PCs:/ }).tap();
+    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
     await see(page.getByRole("heading", { name: "New workspace" }));
     // the folder is found by going into the ones above it
     await page.getByRole("button", { name: "Browse" }).tap();
@@ -11253,7 +11352,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "new work: a half typed path shows the folders it may become, and what was written waits for who looks something up": { async walk({ page, pc, open }) {
     await open("/");
-    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    await page.getByRole("button", { name: /^PCs:/ }).tap();
+    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
     const folder = page.getByRole("textbox", { name: "Directory", exact: true }), name = page.getByRole("textbox", { name: /workspace label/ });
     await page.getByRole("button", { name: "Browse" }).tap();
     await see(page.getByRole("button", { name: "src", exact: true }));
@@ -11271,7 +11371,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await name.fill("refunds");
     await page.goBack();
     await see(page.getByRole("link", { name: /checkout-api/ }));
-    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    await page.getByRole("button", { name: /^PCs:/ }).tap();
+    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
     await until(async () => await name.inputValue() === "refunds");
     await page.reload();
     await until(async () => await name.inputValue() === "refunds" && await folder.inputValue() === "/home/me/shop/src");
@@ -12305,7 +12406,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   "new work: on a phone a long name among the recent folders leaves the short ones to be read": { async walk({ page, open }) {
     await open("/");
     await page.evaluate("localStorage.setItem('ovis:recent-directories:local', JSON.stringify(['/srv/feature-payment-retry-with-the-same-key', '/srv/fix-login', '/srv/feat-refunds']))");
-    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    await page.getByRole("button", { name: /^PCs:/ }).tap();
+    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
     const recent = page.getByRole("list", { name: "Recent folders" });
     await see(recent);
     for (const name of ["shop", "fix-login", "feat-refunds"]) ok(await recent.getByText(name, { exact: true }).evaluate((one) => one.scrollWidth <= one.clientWidth), `${name} is cut off`);
@@ -12319,7 +12421,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/");
     // today's Ovis keeps them too
     await page.evaluate("localStorage.setItem('ovis:recent-directories:local', JSON.stringify(Array.from({ length: 9 }, (_, n) => `/srv/work${n}`)))");
-    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    await page.getByRole("button", { name: /^PCs:/ }).tap();
+    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
     const folder = page.getByRole("textbox", { name: "Directory", exact: true }), recent = page.getByRole("list", { name: "Recent folders" }).getByRole("button"), name = page.getByRole("textbox", { name: "New folder" });
     await see(recent);
     const shown = await recent.count();
@@ -12482,7 +12585,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {
     await open("/");
-    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    await page.getByRole("button", { name: /^PCs:/ }).tap();
+    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
     pc.loseNext = 1;
     await page.getByRole("button", { name: "Start", exact: true }).tap();
     await see(page.getByText(/It may have started all the same/));
@@ -12493,7 +12597,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await Bun.sleep(500);
     equal(new URL(page.url()).pathname, "/");
     // nor does it lead away from the next work somebody begins
-    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    await page.getByRole("button", { name: /^PCs:/ }).tap();
+    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
     await Bun.sleep(300);
     await see(page.getByRole("button", { name: "Start", exact: true }));
     equal(new URL(page.url()).pathname, "/new");
@@ -12569,7 +12674,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pcs.get("hatch")!.old = true;
     await page.addInitScript(`localStorage.setItem("ovis:pc-order", '["mini","local","hatch"]')`);
     await open("/");
-    await page.getByRole("link", { name: "New work · 맥미니" }).tap();
+    await open("/pc/mini/new");
     const choice = page.getByRole("group", { name: "PC", exact: true }).getByRole("button");
     await see(choice.first());
     equal(await page.getByRole("button", { name: "맥미니", pressed: true }).count(), 1);
@@ -12577,7 +12682,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pcs.get("mini")!.off = true;
     pcs.get("mini")!.cut();
     await see(page.getByRole("region", { name: "맥미니" }).getByText(/^No answer\./));
-    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    await page.getByRole("button", { name: /^PCs:/ }).tap();
+    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
     await see(choice);
     deepEqual([await choice.allTextContents(), await choice.getAttribute("aria-pressed")], [["쓰래드리퍼"], "true"]);
   } },
@@ -13675,7 +13781,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "the line at the bottom and the row of a PC stay as they are while a cut is short": { size: { width: 1280, height: 800 }, async walk({ page, pcs, open }) {
     await open("/pane/refund");
-    const line = page.locator("main footer"), row = page.getByRole("region", { name: "맥미니" }), sign = (said: string) => row.getByRole("img", { name: said }), begins = row.getByRole("link", { name: /· 맥미니$/ });
+    const line = page.locator("main footer"), row = page.getByRole("region", { name: "맥미니" }), sign = (said: string) => row.getByRole("img", { name: said }), begins = row.getByRole("button", { name: /· 맥미니$/ });
     await see(line.getByText("Connected"));
     await see(line.getByText("CPU 12%"));
     await see(sign("Connected"));
@@ -14576,7 +14682,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/");
     const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) });
     await see(line.getByText("Your sign-in ended. Sign in again to see every PC of your account."));
-    match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /settings=environments&section=account/);
+    match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /\/settings\/account$/);
     await page.evaluate(() => { localStorage.setItem("removed", "1"); });
     await page.reload();
     await see(line.getByText("This device was removed from your account."));
@@ -14609,7 +14715,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // a press right as a line comes is not meant for it, and a busy browser is long at drawing one
     const putAway = async (words: string): Promise<void> => { await until(async () => { await Bun.sleep(600); if (await line.getByText(words).count() > 0) await away.tap(); return await line.getByText(words).count() === 0; }); };
     await see(line.getByText("The Ovis relay needs an Ovis account"));
-    match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /settings=environments&section=account/);
+    match((await line.getByRole("link", { name: "Sign in" }).getAttribute("href"))!, /\/settings\/account$/);
     // that it will be so is another thing, and one this version does not know says nothing
     await putAway("Ovis relay");
     const soon = new Date(Date.now() + 12 * 86_400_000);
