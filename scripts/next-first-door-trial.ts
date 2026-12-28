@@ -294,9 +294,10 @@ try {
   const isBack = Date.now() + 45_000;
   while (desk.app.context.services.relay.status().phase !== "online") { assert.ok(Date.now() < isBack, "the PC did not come back to its relay"); await Bun.sleep(100); }
   await button(other.page, "Check again").first().tap();
-  await says.waitFor({ state: "hidden" });
+  // nothing else is wrong with it now, and the PC has somebody there
+  await other.page.waitForFunction(() => !/Relay not reached|No answer\. Is the PC awake|Connecting…/.test(document.body.innerText));
   await inNew(other.page, wants.server_id);
-  await other.page.locator(".agents, .list").first().waitFor();
+  assert.ok(desk.app.context.services.relay.status().sessions > 0, "the PC has no page of this device");
   assert.equal(desk.devices.account(), "acct_mine");
   note("a PC whose relay is gone is still heard of by its account, a page says that the relay is not reached, and one press brings the PC once it is back");
 

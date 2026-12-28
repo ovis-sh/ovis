@@ -263,8 +263,10 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
       console.log("The alerts of two PCs in one browser: each goes to its own subscription alone, signed by its own key.");
 
       // the browser gives this device another address for the first PC while none of its pages is open: that is told by the next one, once
-      const server = desk.offer.server_id, fresh = await push(), device = pages[0]![2], alerts = desk.app.context.services.core.push, subscribe = alerts.subscribe.bind(alerts);
-      let told = 0;
+      const server = desk.offer.server_id, fresh = await push(), device = pages[0]![2], alerts = desk.app.context.services.core.push, subscribe = alerts.subscribe.bind(alerts), publicKey = alerts.publicKey.bind(alerts);
+      let told = 0, looked = 0;
+      // a page asks for the key as it looks after its own address, which comes behind what the worker kept for it
+      alerts.publicKey = () => { looked += 1; return publicKey(); };
       alerts.subscribe = (subscription, ...rest) => { if (subscription.endpoint === fresh.subscription.endpoint) told += 1; subscribe(subscription, ...rest); };
       const worker = both.context.serviceWorkers().find((one) => one.url().startsWith(`${h.origin}/s/${server}/`));
       assert.ok(worker, "the first PC has no worker");
@@ -286,12 +288,17 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
       await next.goto(`${h.origin}/s/${server}/next/#/`);
       await isNew(next, server);
       while (!has(fresh) || has(desk.fake)) { assert.ok(Date.now() < end, "the PC was not told of the address that this device has now, or keeps the one before"); await Bun.sleep(100); }
+      await until("the page did not look after its own address", () => looked > 0);
+      // it knows by then that the PC has heard of that
+      for (const end = Date.now() + 1_500; Date.now() < end; await Bun.sleep(50)) assert.equal(told, 1, "the PC was told of the new address more than once by one page");
+      // each later start tells it again, and nothing of the one before
       await next.reload();
       await isNew(next, server);
+      await until("the page that was loaded again did not look after its alerts", () => told > 1);
+      assert.deepEqual([has(fresh), has(desk.fake)], [true, false]);
       await alerts.sendTest(fresh.subscription.endpoint);
       await fresh.waitFor(() => true, "an alert at the new address", 20_000);
-      assert.equal(told, 1, "the PC was told of the new address more than once");
-      console.log("An address that the browser changed while no page was open is told to its PC by the next page, once, and the one before is gone.");
+      console.log("An address that the browser changed while no page was open is told to its PC by the next page, not twice, and the one before is gone and stays so.");
     } finally {
       for (const end of ended) end();
       await closeMarked(both.context);
