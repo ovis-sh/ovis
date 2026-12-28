@@ -8,6 +8,8 @@ const WHOLE: View = { by: 1, x: 0, y: 0 };
 const NEAREST = 5;
 /** So far to the right one finger goes back to the chat, where all of the page is seen. */
 const BACK = 80;
+/** So much only a keyboard takes from the box. */
+const KEYBOARD = 100;
 
 /**
  * No side of the page leaves its edge of the box for nothing: what is smaller than the box stands in its middle, and at its top.
@@ -28,6 +30,8 @@ export class Near {
   #view = WHOLE;
   /** How far down the page a finger was put last, as it is unenlarged. */
   #pressed = 0;
+  /** How high the box was then. A keyboard may come in several steps. */
+  #height = 0;
 
   constructor(private readonly given: {
     /** To the chat. */ back: () => void;
@@ -48,6 +52,7 @@ export class Near {
       if ((target as Element).closest(OVER)) return;
       fingers.set(pointerId, { x, y });
       this.#pressed = (y - box.getBoundingClientRect().top - this.#view.y) / this.#view.by;
+      this.#height = box.clientHeight;
       from = fingers.size === 1 && this.#view.by === 1 && !this.given.uses() ? { x, y } : null;
       goes = fingers.size > 1;
     });
@@ -81,13 +86,19 @@ export class Near {
   /** Another page is seen as a whole at first. */
   whole(): void { if (this.#parts) this.#draws(WHOLE); }
   /** The keyboard has come: what was pressed last is to be seen over it. */
-  shows(): void {
+  #shows(): void {
     const { page, box } = this.#sizes()!, { by, x, y } = this.#view, at = y + this.#pressed * by;
     if (at > box.height * .75) this.#draws(held({ by, x, y: y + box.height / 2 - at }, page, box));
   }
 
   /** The page or its box has another size. */
-  resized(): void { const { page, box } = this.#sizes()!; this.#draws(held(this.#view, page, box)); }
+  resized(): void {
+    const { page, box } = this.#sizes()!;
+    this.#draws(held(this.#view, page, box));
+    if (this.#height - box.height < KEYBOARD) return;
+    this.#height = box.height;
+    this.#shows();
+  }
 
   #sizes(): { page: Size; box: Size } | null {
     const all = this.#parts;

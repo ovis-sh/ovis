@@ -1157,14 +1157,17 @@ export const BROWSER_WAYS: Ways = {
       }
       return text + open;
     };
-    /** As an iPhone tells of each key: it says of no letter that a syllable is written, and takes that back to put the next one there. */
-    const strikes = (...keys: (readonly [key: string, takes: number, puts: string])[]): Promise<void> => field(page).evaluate((one, keys) => {
-      const field = one as HTMLTextAreaElement, input = (inputType: string, value: string): void => { field.value = value; field.dispatchEvent(new InputEvent("input", { inputType, bubbles: true })); };
+    /** As an iPhone tells of each key: it says of no letter that a syllable is written, and takes that back to put the next one there. It keeps the last one of a field, and puts it there again where that was emptied. */
+    const strikes = (...keys: (readonly [key: string, takes: number, puts: string])[]): Promise<void> => page.evaluate((keys) => {
+      const all = globalThis as { kept?: { field: Element; last: string } | undefined };
       for (const [key, takes, puts] of keys) {
-        const hears = (type: string): boolean => field.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true }));
+        const field = document.activeElement as HTMLTextAreaElement, input = (inputType: string, value: string): void => { field.value = value; field.dispatchEvent(new InputEvent("input", { inputType, bubbles: true })); };
+        const hears = (type: string): boolean => document.activeElement!.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true }));
+        const { kept } = all, lost = kept?.field === field && !field.value.endsWith(kept.last) && /[ㄱ-힣]/.test(key) ? kept.last : "";
         if (hears("keydown") && (key === "Backspace" || hears("keypress"))) {
-          if (takes) input("deleteContentBackward", field.value.slice(0, -takes));
-          if (puts) input("insertText", field.value + puts);
+          if (takes || lost) input("deleteContentBackward", field.value.slice(0, -(takes || 1)));
+          if (puts) input("insertText", field.value + lost + puts);
+          all.kept = /[ㄱ-힣]$/.test(field.value) ? { field, last: field.value.slice(-1) } : undefined;
         }
         hears("keyup");
       }
@@ -1179,6 +1182,27 @@ export const BROWSER_WAYS: Ways = {
     await until(() => wrote(korean) === "아");
     await strikes(["ㅁ", 1, "암"], [" ", 0, " "], ["ㄱ", 0, "ㄱ"], ["ㅡ", 1, "그"]);
     await until(() => wrote(korean) === "암 그");
+    // a tap elsewhere, or Enter: nothing of the last syllable comes along
+    for (const ends of [() => page.touchscreen.tap(x + width / 2, y + height / 4), () => page.keyboard.press("Enter")]) {
+      await ends();
+      await until(async () => await page.evaluate(() => (document.activeElement as HTMLTextAreaElement).value) === " ");
+      const from = browser.did.length;
+      await strikes(["ㄴ", 0, "ㄴ"], ["ㅏ", 1, "나"]);
+      await until(() => wrote(from) === "나");
+      equal(browser.did.slice(from).some((one) => one.type === "key" && one.key === "Backspace"), false);
+    }
+    await typesThere(page);
+    // the keyboard takes half of the room: what was pressed low on an enlarged page is seen over it
+    await picture(page).evaluate((canvas, y) => {
+      const says = (type: string, pointerId: number, clientX: number): void => void canvas.dispatchEvent(new PointerEvent(type, { pointerId, pointerType: "touch", clientX, clientY: y, bubbles: true }));
+      for (const [type, by] of [["pointerdown", 20], ["pointermove", 60], ["pointerup", 60]] as const) for (const id of [7, 8]) says(type, id, 200 + (id === 7 ? -by : by));
+    }, y + 200);
+    await page.touchscreen.tap(200, y + 300);
+    const low = async (): Promise<number> => { const now = (await picture(page).boundingBox())!; return now.y + now.height * place; }, large = (await picture(page).boundingBox())!, place = (y + 300 - large.y) / large.height;
+    ok(large.width > 1_000);
+    await page.setViewportSize({ width: 390, height: 420 });
+    await until(async () => await low() < 400 && await low() > y);
+    await page.setViewportSize({ width: 390, height: 760 });
     // the keyboard of an Android phone tells of no key, but of what became of the field
     await field(page).evaluate((field) => { (field as HTMLTextAreaElement).value = ""; field.dispatchEvent(new InputEvent("input", { inputType: "deleteContentBackward", bubbles: true })); });
     await until(() => browser.did.some((one) => one.type === "key" && one.do === "down" && one.key === "Backspace"));

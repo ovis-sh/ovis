@@ -78,7 +78,7 @@ function Address({ url, goes, wrong, changes, input, back }: { url: string; goes
 /** The web page beside a pane, in the browser of its PC: its agent uses it, or a person, who can take it over, use it with their mouse and keys as in any browser, and give it back. With a finger they move it and make it larger as well: the page keeps its size. `empty`: what stands there then while there is no page. */
 export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNode }) {
   const [line] = useState(() => new BrowserLine(`${pc.address}/v1/panes/${encodeURIComponent(pane.id)}/browser`)), { page, sent, uses, drawn, lost, failed, acts } = useSyncExternalStore(line.subscribe, line.now);
-  const box = useRef<HTMLDivElement>(null), picture = useRef<HTMLCanvasElement>(null), field = useRef<HTMLTextAreaElement>(null), address = useRef<HTMLInputElement>(null), take = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null), picture = useRef<HTMLCanvasElement>(null), field = useRef<HTMLTextAreaElement>(null), other = useRef<HTMLTextAreaElement>(null), address = useRef<HTMLInputElement>(null), take = useRef<HTMLButtonElement>(null);
   const sharpest = isRelayed(pc.address) ? SHARPEST_RELAYED : SHARPEST, mine = uses && page?.taken === true, { dialog, pick, file, note } = page ?? {}, /** What they press and write goes to the page. */ hears = mine && !dialog && !file;
   const agent = pane.agent?.name, /** Its turn is over: it has the page still, and does nothing there. */ rests = pane.status === "idle" || pane.status === "done", /** Its pane is gone, and a person has it still. */ isLeft = !paneOf(pc, pane.id);
   /** What the page is; or what it was as it was drawn last, while that is all there is to see of it: another window has come in front since, or there is no connection, and it may have gone on. */
@@ -109,21 +109,22 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   // what is still held down comes up before the connection ends
   useLayoutEffect(() => near?.stands(box.current!, sheet.current!), [near]);
   useLayoutEffect(() => near?.whole(), [near, drawn?.document]);
+  /** Whichever of the two has the keys now. */
+  const writes = (): boolean => [field, other].some(({ current }) => current !== null && current === document.activeElement);
   // an iPhone lays its keyboard over the page, which ends above it then
   useLayoutEffect(() => {
     const view = window.visualViewport, over = new AbortController();
     if (!near || !view) return;
     let covered = 0;
     view.addEventListener("resize", () => {
-      const { current } = box, now = document.activeElement === field.current ? Math.max(0, Math.round(current!.getBoundingClientRect().bottom + covered - view.offsetTop - view.height)) : 0, comes = now > covered;
+      const { current } = box, now = writes() ? Math.max(0, Math.round(current!.getBoundingClientRect().bottom + covered - view.offsetTop - view.height)) : 0;
       current!.style.marginBottom = now ? `${now}px` : "";
       covered = now;
       near.resized();
-      if (comes) near.shows();
     }, { signal: over.signal });
     return () => over.abort();
   }, [near]);
-  useLayoutEffect(() => drives(picture.current!, field.current!, {
+  useLayoutEffect(() => drives(picture.current!, [field, other].flatMap(({ current }) => current ?? []), {
     say: (word) => { const { page, uses } = line.now(); return uses && page?.taken === true && line.say(word); }, seen: line.seen,
     ask: line.ask, leave: () => address.current!.focus(), copy: () => void copies(), tooLong: () => say("long"), scale: () => touch ? inPicture() : into(box.current!), finger: touch,
   }), [line]);
@@ -191,7 +192,7 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   const own = mine && !page.driven && !agent;
   useEffect(() => { ends.leaves?.(own ? () => line.ask({ type: "close" }) : null); return () => ends.leaves?.(null); }, [own]);
   /** Brings the phone's keyboard for what has the cursor in the page, or puts it away. */
-  const keys = touch && hears && <button type="button" className={`${TOOL} flex-none max-wide:size-11`} aria-label={t.keyboard} title={t.keyboard} onMouseDown={(event) => event.preventDefault()} onClick={() => { const { current } = field; if (document.activeElement === current) current!.blur(); else current!.focus({ preventScroll: true }); }}><Keyboard size={18} /></button>;
+  const keys = touch && hears && <button type="button" className={`${TOOL} flex-none max-wide:size-11`} aria-label={t.keyboard} title={t.keyboard} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (writes()) (document.activeElement as HTMLElement).blur(); else [field, other].find(({ current }) => current?.ariaHidden !== "true")!.current!.focus({ preventScroll: true }); }}><Keyboard size={18} /></button>;
   const chooses = hears && pick && <PagePick key={pick.id} pick={pick} picks={(value) => line.ask({ type: "pick", pick: pick.id, value })} back={toPage} takes={takes} />;
   return <Frame icon={Globe} name={name} {...ends}>
     {page === undefined && <>{!touch && <div className={BAR} />}<div className={ROW} /></>}
@@ -214,7 +215,7 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
         {!touch && chooses}
       </div>
       {/* it stands where the mouse is, which is not its own */}
-      <textarea ref={field} disabled={!hears} aria-label={t.keysGoThere(MAC ? "⌘L" : "Ctrl+L")} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} className="peer pointer-events-none absolute top-0 left-0 size-px resize-none overflow-hidden opacity-0 touch:text-field" />
+      {[field, ...touch ? [other] : []].map((one, i) => <textarea key={i} ref={one} disabled={!hears} aria-label={t.keysGoThere(MAC ? "⌘L" : "Ctrl+L")} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} className="peer pointer-events-none absolute top-0 left-0 size-px resize-none overflow-hidden opacity-0 touch:text-field" />)}
       {touch && chooses}
       <i aria-hidden className="pointer-events-none absolute inset-0 border border-accent opacity-0 peer-focus:opacity-60" />
       {drawn && manner !== "off" && (works && !rests || mine && page.driven) && <i aria-hidden data-to={mine ? "person" : "agent"} className="agent-edge pointer-events-none absolute inset-0" />}

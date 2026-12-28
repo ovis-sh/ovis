@@ -47,18 +47,31 @@ const heldOf = ({ altKey, ctrlKey, metaKey, shiftKey }: MouseEvent | KeyboardEve
   ([["alt", altKey], ["shift", shiftKey], ["command", MAC ? metaKey : ctrlKey], ["ctrl", MAC && ctrlKey]] as const).flatMap(([name, is]) => is ? [name] : []);
 
 /**
- * Takes the mouse over `canvas`, which shows a page of the PC, and the keys of `field`, which nobody sees: an input method
- * needs one to write in, and the browser one to paste into. The page is told all of it as this browser would tell it.
+ * Takes the mouse over `canvas`, which shows a page of the PC, and the keys of `fields`, which nobody sees and of which one
+ * has them at a time: an input method needs one to write in, and the browser one to paste into. The page is told all of it as this browser would tell it.
  */
-export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, seen, ask, leave, copy, tooLong, scale, finger }: Hands): () => void {
+export function drives(canvas: HTMLElement, fields: readonly HTMLTextAreaElement[], { say, seen, ask, leave, copy, tooLong, scale, finger }: Hands): () => void {
   const over = new AbortController(), { signal } = over;
   const on = <K extends keyof HTMLElementEventMap>(target: EventTarget, type: K, hear: (event: HTMLElementEventMap[K]) => void): void => { target.addEventListener(type, hear as EventListener, { signal, passive: false }); };
+
+  /** The one that is written in now. */
+  let field = fields[0]!;
+  const hears = <K extends keyof HTMLElementEventMap>(type: K, hear: (event: HTMLElementEventMap[K]) => void): void => { for (const one of fields) on(one, type, (event) => { if (one === field) hear(event); }); };
 
   /** Says what they begin there, for what they see: where that is nothing there is nothing to press, nor to write in. A press alone is for that page and no other: somebody types on while the next one comes. */
   const begin = (word: Extract<BrowserInput, { type: "pointer" | "wheel" | "key" | "text" | "composing" }>, at = seen()): boolean => at !== null && say({ ...word, front: at.front, ...word.type === "pointer" && { document: at.document } });
   /** The keyboard of an Android phone says only what became of the field: where that is empty nothing is taken away. So there is always something in it. */
   const EMPTY = finger ? " " : "";
   const empties = (): void => { field.value = sent = EMPTY; };
+  /** The keyboard of an iPhone keeps the last syllable that it wrote in a field, whatever becomes of that, and puts it before the next one. In another field it begins anew. */
+  const turns = (): void => {
+    const before = field, had = document.activeElement === before;
+    field = fields[(fields.indexOf(before) + 1) % fields.length]!;
+    empties();
+    field.removeAttribute("aria-hidden");
+    if (had) field.focus({ preventScroll: true });
+    if (field !== before) before.setAttribute("aria-hidden", "true");
+  };
   /** What the page shows as still being written, and what of the field it has for good. */
   let open = "", sent = "";
   /** What they saw as they began the word that is being written. */
@@ -85,12 +98,12 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
   const settle = (): void => {
     if (open) put(open);
     began = undefined;
-    if (composes) done = true; else empties();
+    if (composes) done = true; else if (field.value === EMPTY) sent = EMPTY; else turns();
   };
-  on(field, "compositionstart", () => { if (open) put(open); began = undefined; composes = true; done = false; });
-  on(field, "compositionupdate", ({ data }) => { if (!done) write(data); });
-  on(field, "compositionend", ({ data }) => { composes = false; if (!done) if (data) put(data); else write(""); if (finger) empties(); });
-  on(field, "beforeinput", (event) => {
+  hears("compositionstart", () => { if (open) put(open); began = undefined; composes = true; done = false; });
+  hears("compositionupdate", ({ data }) => { if (!done) write(data); });
+  hears("compositionend", ({ data }) => { composes = false; if (!done) if (data) put(data); else write(""); if (finger) empties(); });
+  hears("beforeinput", (event) => {
     // the Enter that ended a word
     if (!/^insert(?:LineBreak|Paragraph)$/.test(event.inputType)) return;
     event.preventDefault();
@@ -98,7 +111,7 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
     press(enter);
     release(enter.code, []);
   });
-  on(field, "input", (event) => {
+  hears("input", (event) => {
     const { inputType, isComposing } = event as InputEvent, { value } = field;
     // of that its own events tell
     if (composes || isComposing || inputType.includes("Composition")) { sent = value; return; }
@@ -134,7 +147,7 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
     down.delete(name);
     if (key) say({ type: "key", do: "up", ...key, held });
   }
-  on(field, "keydown", (event) => {
+  hears("keydown", (event) => {
     const { key, code, keyCode, altKey, ctrlKey, metaKey, shiftKey, repeat } = event, letter = /^.$/u.test(key);
     // what only makes another letter of it is not held with that
     const held = letter && (event.getModifierState("AltGraph") || (MAC && altKey && !metaKey && !ctrlKey)) ? heldOf(event).filter((one) => one === "shift") : heldOf(event);
@@ -144,8 +157,8 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
     event.stopPropagation();
     // an input method has it, and writes in the field. Chrome gives that number also to a shortcut right after a syllable
     if (!command && (keyCode === METHOD || key === "Dead")) return;
-    // an iPhone says of no Korean letter that it is part of a syllable: the field joins them, and takes them apart again
-    if (finger && !command && (letter && !/^[ -~]$/.test(key) || key === "Backspace" && field.value !== EMPTY)) return;
+    // an iPhone says of no Korean letter that it is part of a syllable: the field joins them, and takes them apart again. What follows belongs there too
+    if (finger && !command && (letter && !/^[ -~]$/.test(key) || (letter || key === "Backspace") && field.value !== EMPTY)) return;
     if ((!letter && name.length > 1 && !NAMED.test(name)) || (metaKey && !MAC) || (command && !altKey && BROWSERS.test(name))) return;
     if (name === "v" && command && !altKey || name === "Insert" && shiftKey && held.length === 1) { pastes = true; return; }
     const again = repeat ? { again: true as const } : {};
@@ -161,23 +174,23 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
     press({ key: what, code, number: keyCode !== METHOD ? keyCode : NUMBERS[what] ?? (/^[a-z\d]$/i.test(what) ? what.toUpperCase().charCodeAt(0) : 0), held, ...again });
   });
   // one that nothing is told of here is an input method's: its letter goes into the field
-  on(field, "keypress", (event) => {
+  hears("keypress", (event) => {
     if (!typed) return;
     event.preventDefault();
     // on Linux an input method may type another letter for a key, as the one that was picked by its number
     if (event.key === typed.key) press(typed); else { settle(); put(event.key); }
     typed = null;
   });
-  on(field, "keyup", (event) => {
+  hears("keyup", (event) => {
     event.stopPropagation();
     release(event.code || event.key, heldOf(event));
     // a Mac does not tell of others that come up while this one is down
     if (event.key === "Meta") for (const name of [...down.keys()]) release(name, heldOf(event));
   });
   const letGo = (): void => { settle(); for (const name of [...down.keys()]) release(name, []); };
-  on(field, "blur", letGo);
+  hears("blur", letGo);
   // what somebody has in the clipboard is not the page's before they paste it there with a key: on Linux the middle button of a mouse does it too
-  on(field, "paste", (event) => {
+  hears("paste", (event) => {
     event.preventDefault();
     event.stopPropagation();
     const text = pastes ? event.clipboardData?.getData("text/plain") ?? "" : "";
@@ -240,5 +253,6 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
     if (begin({ type: "wheel", ...at(event), across: far(event.deltaX), down: far(event.deltaY), held: heldOf(event) })) event.preventDefault();
   });
   empties();
+  for (const one of fields) if (one !== field) one.setAttribute("aria-hidden", "true");
   return () => { letGo(); over.abort(); };
 }
