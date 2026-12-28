@@ -2212,7 +2212,8 @@ export const MENU_WAYS: Ways = {
   } },
 
   "the end of a clone changes nothing of what was written meanwhile for another pull request, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("pull", ["begins", "refused"], tools) },
-  "the end of a clone changes nothing of what was written meanwhile for work in a folder, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("folder", ["begins", "refused", "lost"], tools) },
+  "the end of a clone changes nothing of what was written meanwhile for work in a folder, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("folder", ["begins", "refused"], tools) },
+  "nor does the end of a clone whose answer was lost change what was written meanwhile for work in a folder": { ...PC, walk: (tools) => clonesBeside("folder", ["lost"], tools) },
 
   "two pull requests that are cloned at once and refused each keep what was written and chosen for them, whichever ends first": { ...PC, walk: (tools) => clonesTwo(false, tools) },
   "of two pull requests that are cloned at once only the one that got no answer says so, whichever ends first": { ...PC, walk: (tools) => clonesTwo(true, tools) },

@@ -971,16 +971,16 @@ export const NEW_WAYS: Ways = {
     pcs.get("mini")!.watch = true;
     await openList(page, open);
     const plus = page.locator(".list").getByRole("button", { name: /^New workspace/ });
-    await see(plus.first());
-    // the one at the top, and that of each PC where somebody may begin
-    deepEqual(await plus.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label"))), ["New workspace", "New workspace · 쓰래드리퍼", "New workspace · 호스트해치"]);
+    // the one at the top, and that of each PC where somebody may begin, once that answers
+    await see(page.locator(".list").getByText("cli-tools"));
+    await until(async () => (await plus.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")))).join() === "New workspace,New workspace · 쓰래드리퍼,New workspace · 호스트해치");
     for (const { width, height } of await Promise.all((await plus.all()).map(async (one) => (await one.boundingBox())!))) ok(width >= 44 && height >= 44);
     await tap(plus.first());
     await until(() => /\/pane\/new\d+\/terminal$/.test(path(page)));
     deepEqual(pc.layouts.map(({ do: what }) => what), ["new_workspace"]);
     pc.watch = true;
     await openList(page, open);
-    await see(page.locator(".list").getByText("checkout-api").first());
+    for (const workspace of ["checkout-api", "cli-tools", "landing"]) await see(page.locator(".list").getByText(workspace, { exact: true }).first());
     equal(await plus.count(), 0);
   } },
 
