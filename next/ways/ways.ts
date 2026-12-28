@@ -5007,12 +5007,15 @@ export const WAYS: Ways = {
         await stands();
       }
     };
-    await grows(async () => { ok(await inView(last), "the end has gone out of sight"); });
+    /** So far its lower end stands above the message box; less than none is behind it. */
+    const over = (one: Locator): Promise<number> => one.evaluate((one) => one.closest(".scroller")!.getBoundingClientRect().bottom - one.getBoundingClientRect().bottom), end = await over(last);
+    ok(end >= 0, `the last words stand ${end} px over the box`);
+    await grows(async () => { const now = await over(last); ok(Math.abs(now - end) <= 2, `the last words stood ${end} px over the box, and stand ${now}`); });
     await show(read);
     await settles();
     // as with a keyboard: what stands right above the box is not to go behind it
-    const over = (): Promise<number> => read.evaluate((one) => one.closest(".scroller")!.getBoundingClientRect().bottom - one.getBoundingClientRect().bottom), before = await over(), first = await top(read);
-    await grows(async () => { const now = await over(); ok(Math.abs(now - before) <= 2, `it stood ${before} px over the box, and stands ${now}`); });
+    const before = await over(read), first = await top(read);
+    await grows(async () => { const now = await over(read); ok(Math.abs(now - before) <= 2, `it stood ${before} px over the box, and stands ${now}`); });
     const now = await top(read);
     ok(Math.abs(now - first) <= 2, `it stood at ${first}, and is back at ${now}`);
   } },
