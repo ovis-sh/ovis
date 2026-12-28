@@ -5,7 +5,7 @@ import * as fsp from "node:fs/promises";
 import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
-import { commandHistory, commandHistorySettled, commandHistorySize, historyVersion, holdCommandHistory, resetCommandHistory, waitCommandHistory, watchCommandHistory } from "./claude-command-history.ts";
+import { commandHistory, commandHistorySettled, commandHistorySize, historyVersion, holdCommandHistory, paceWholeChecksForTests, resetCommandHistory, waitCommandHistory, watchCommandHistory } from "./claude-command-history.ts";
 import { ClaudeSubagentStatus } from "./claude-subagent-status.ts";
 import { forgetSubagents, wholeClaudeSubagents } from "./claude-subagents.ts";
 import { scanClaudeTasks } from "./claude-task-scan.ts";
@@ -1339,6 +1339,51 @@ describe("incremental state machine parity and I/O (#5607)", () => {
       await commandHistorySettled();
     }
     expect(commandHistory(s.path, s.limit(), false)!.ends.map((end) => end.id)).toEqual(["suite"]);
+  }, 15_000);
+
+  it("reads a long record whole for its watch at the pace of its length, and at once for whoever asks", async () => {
+    const s = fixture("long.jsonl");
+    const old = Math.floor(Date.now() / 1000) - 60;
+    const body = notice("suite").replace("enqueue", "dequeue") + filler.repeat(4);
+    writeFileSync(s.path, body);
+    utimesSync(s.path, old, old);
+    // long from 1 MiB on, and the 3 MiB past that are paid for in a minute
+    release.push(paceWholeChecksForTests(MIB, 3 * MIB / 60_000));
+    let clockNow = Date.now();
+    using _clock = spyOn(Date, "now").mockImplementation(() => clockNow);
+    let bytes = 0;
+    wrapReads((_, work) => (file) => work({ ...file, window: async (position, length) => { const raw = await file.window(position, length); bytes += raw.length; return raw; } }));
+    expect(await waitCommandHistory(s.path, body.length)).toMatchObject({ complete: true, ends: [] });
+    release.push(watchCommandHistory(s.path, () => {})!);
+    const grown = async (passes: number): Promise<void> => {
+      for (let pass = 0; pass < passes; pass++) {
+        clockNow += 5_500;
+        appendFileSync(s.path, json({ type: "progress", value: pass }));
+        commandHistory(s.path, body.length, true);
+        await commandHistorySettled();
+      }
+    };
+    // 55 s of growth every 5.5 s: every 15 s it was read whole, three times here
+    bytes = 0;
+    await grown(10);
+    expect(bytes).toBeLessThan(64 * 1024);
+    // a completion written into what was read, as the record grows on: the watch finds it once the minute is over
+    patchAt(s.path, 0, notice("suite"));
+    await grown(2);
+    expect(bytes).toBeGreaterThan(body.length);
+    expect(bytes).toBeLessThan(2 * body.length);
+    for (let pass = 0; pass < 10 && !commandHistory(s.path, body.length, false)!.ends.length; pass++) {
+      commandHistory(s.path, body.length, true);
+      await commandHistorySettled();
+    }
+    expect(commandHistory(s.path, body.length, false)!.ends.map((end) => end.id)).toEqual(["suite"]);
+    // and whoever asks for the tasks does not wait for the next minute: written over once more, it is read whole at once
+    patchAt(s.path, 0, notice("suite", "cancelled"));
+    appendFileSync(s.path, json({ type: "progress", value: "one more" }));
+    bytes = 0;
+    const asked = await waitCommandHistory(s.path, statSync(s.path).size);
+    expect(asked!.ends.map((end) => end.status)).toEqual(["cancelled"]);
+    expect(bytes).toBeGreaterThan(body.length);
   }, 15_000);
 
   async function overdueHistory(prefixMiB: number, tailMiB: number) {
