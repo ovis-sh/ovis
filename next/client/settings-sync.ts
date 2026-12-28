@@ -195,8 +195,9 @@ function rebase(): void {
 function undoShared(keys: Iterable<string>): void {
   const kept = fields(saved("ovis:settings")), themes = fields(saved("ovis:themes")), custom = fields(saved("ovis:custom-themes")), usage = fields(saved("ovis:next-usage"));
   for (const key of keys) {
-    const before = rollback.get(key), side = SIDES[key], told = key in said.byPc, value = told ? key in pcPrefs ? pcPrefs[key] : said.byPc[key] : before?.value;
+    const before = rollback.get(key), side = SIDES[key], told = key in said.byPc, value = told ? said.byPc[key] : before?.value;
     if (!before) continue;
+    if (told) pcPrefs[key] = value;
     // one that only the PC had is not this device's own now
     if (before.had) kept[key] = value; else delete kept[key];
     if (key in USAGE_SEPARATE) { const own = told ? value : before.extra; remember(USAGE_SEPARATE[key]!, own === undefined || own === null ? null : JSON.stringify(own)); }
@@ -321,9 +322,9 @@ export function write(name: string, value: unknown, pc?: { address: string; watc
     remember(SEPARATE[name]!, value === null ? null : JSON.stringify(value));
     if (name === "enterSends") change({ enterSends: value ?? true }); if (name === "terminalImages") remember("ovis:terminal-images", null);
   } else if (name === "statusIndicators") {
-    if (value === "herdr" || value === "earlier") keepSigns(value);
-    else if (value === "classic") { show({ statusIndicators: "classic" }); keepSigns("classic"); }
-    else { keepSigns(null); show({ statusIndicators: value }); }
+    const own = value === "herdr" || value === "earlier" ? value : null;
+    keepSigns(own);
+    if (!own) show({ statusIndicators: value });
   } else {
     show(name === "releasePaneAway" && value === false ? { releasePaneAway: false, followHerdrFocus: false } : { [name]: value });
     if (name === "darkTheme" || name === "lightTheme") {

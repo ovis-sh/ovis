@@ -600,6 +600,42 @@ it("goes back to what the PC took last, and not to what stood here before that, 
   expect(settingsMod.chosen("dark")).toBe("amber");
 });
 
+it("goes on from the replies that the PC has, though another window keeps older ones on this device", async () => {
+  const pc = pcWith({ quickReplies: ["alpha"] });
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["alpha"] }));
+  settingsMod.refresh(false);
+  settingsMod.set("quickReplies", ["hello"], { address: "", watch: false });
+  await advance(650);
+  expect(pc.settings["quickReplies"]).toEqual(["hello"]);
+  // it hears of that only later, and keeps what it was told before
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["alpha"] }));
+  globalThis.dispatchEvent(Object.assign(new Event("storage"), { key: "ovis:settings" }));
+  expect([settingsMod.all["quickReplies"], chatMod.chatSettings.quickReplies]).toEqual([["hello"], ["hello"]]);
+  settingsMod.set("quickReplies", ["hello world"]);
+  await advance(650);
+  expect(pc.settings["quickReplies"]).toEqual(["hello world"]);
+});
+
+it("goes back to the replies that another device has made meanwhile when the PC refuses those of this one", async () => {
+  let refuse!: () => void;
+  const held = new Promise<void>((go) => { refuse = go; });
+  const pc = pcWith({ quickReplies: ["alpha"] }, async (method) => { if (method !== "PUT") return null; await held; return Response.json({ error: { code: "preferences_unwritable", message: "save failed" } }, { status: 500 }); });
+  store.set("ovis:settings", JSON.stringify({ quickReplies: ["alpha"] }));
+  settingsMod.refresh(false);
+  takenMod.take({ quickReplies: ["alpha"] });
+  // the settings were open, and have what the PC answered
+  syncMod.loadPreferences({ address: "", watch: false });
+  await advance(10);
+  settingsMod.set("quickReplies", ["mine"], { address: "", watch: false });
+  await advance(650);
+  pc.settings = { quickReplies: ["alpha", "theirs"] };
+  takenMod.take({ quickReplies: ["alpha", "theirs"] });
+  expect(settingsMod.all["quickReplies"]).toEqual(["mine"]);
+  refuse();
+  await advance(50);
+  expect([settingsMod.all["quickReplies"], chatMod.chatSettings.quickReplies, syncMod.sharedValue("quickReplies"), kept("ovis:settings")["quickReplies"]]).toEqual(Array(4).fill(["alpha", "theirs"]));
+});
+
 it("keeps the reply another device added while the settings of the PC were still on their way here", async () => {
   let release!: () => void;
   const held = new Promise<void>((go) => { release = go; });
@@ -1320,42 +1356,29 @@ it("says why a file brings no theme, and that there is no more room", async () =
   expect(await read("base00: '101418'\nbase05: 'e0e4e8'", { themes, dark: null, light: null })).toEqual(["full", 12]);
 });
 
-it("defaults status signs to the Herdr app and preserves explicit classic, earlier, dots, and symbols choices", () => {
-  store.clear();
-  settingsMod.refresh(false);
-  settingsMod.apply();
-  expect(settingsMod.settings.signs).toBe("herdr");
-
-  // Explicit Classic persists across reloads and survives today's Ovis rewriting statusIndicators: "classic".
-  settingsMod.set("statusIndicators", "classic", LIVE);
-  expect(settingsMod.settings.signs).toBe("classic");
-  expect(store.get("ovis:herdr-signs")).toBe('"classic:classic"');
-  settingsMod.refresh(false);
-  settingsMod.apply();
-  expect(settingsMod.settings.signs).toBe("classic");
-
-  // Switching to Herdr app returns to default without leaving a redundant key behind.
-  settingsMod.set("statusIndicators", "herdr", LIVE);
-  expect(settingsMod.settings.signs).toBe("herdr");
-  expect(store.get("ovis:herdr-signs")).toBeUndefined();
-
-  // Choosing Dots or Symbols in today's Ovis is respected; choosing Herdr app overrides it without changing statusIndicators.
-  settingsMod.set("statusIndicators", "symbols", LIVE);
-  expect(settingsMod.settings.signs).toBe("symbols");
-  expect(store.get("ovis:herdr-signs")).toBeUndefined();
-  settingsMod.set("statusIndicators", "herdr", LIVE);
-  expect(settingsMod.settings.signs).toBe("herdr");
-  expect(store.get("ovis:herdr-signs")).toBe('"symbols"');
-  expect(JSON.parse(store.get("ovis:settings")!).statusIndicators).toBe("symbols");
-
-  // If today's Ovis later changes statusIndicators to another value, the override yields to it.
-  store.set("ovis:settings", JSON.stringify({ ...JSON.parse(store.get("ovis:settings")!), statusIndicators: "dots" }));
-  settingsMod.refresh(false);
-  settingsMod.apply();
-  expect(settingsMod.settings.signs).toBe("dots");
-
-  // Earlier Ovis still uses its own key beside statusIndicators.
-  settingsMod.set("statusIndicators", "earlier", LIVE);
-  expect(settingsMod.settings.signs).toBe("earlier");
-  expect(store.get("ovis:herdr-signs")).toBe('"earlier:dots"');
+it("draws the signs of the Herdr app for whoever chose none, and leaves every choice as it is", () => {
+  const drawn = (kept: string | null, own: string | null = null): string => {
+    store.clear();
+    if (kept !== null) store.set("ovis:settings", kept);
+    if (own !== null) store.set("ovis:herdr-signs", own);
+    settingsMod.refresh(false);
+    settingsMod.apply();
+    return settingsMod.settings.signs;
+  };
+  // nothing was ever changed on this device, or something else in the new screens, which write down that alone
+  expect([drawn(null), drawn("{}"), drawn(JSON.stringify({ enterSends: false }))]).toEqual(["herdr", "herdr", "herdr"]);
+  // as v0.5.19 and the new screens before this keep what was chosen
+  for (const signs of ["classic", "dots", "symbols"]) expect(drawn(JSON.stringify({ statusIndicators: signs }))).toBe(signs);
+  expect(["classic", "dots"].flatMap((beside) => [JSON.stringify(beside), JSON.stringify(`earlier:${beside}`)].map((own) => drawn(JSON.stringify({ statusIndicators: beside }), own)))).toEqual(["herdr", "earlier", "herdr", "earlier"]);
+  expect([drawn("{}", '"classic"'), drawn("{}", '"earlier:classic"')]).toEqual(["herdr", "earlier"]);
+  // an earlier screen took another one since
+  expect(drawn(JSON.stringify({ statusIndicators: "symbols" }), '"classic"')).toBe("symbols");
+  // and what is chosen here stays over a reload, whatever stood there
+  for (const signs of ["classic", "herdr", "dots", "earlier", "symbols", "classic"]) {
+    settingsMod.set("statusIndicators", signs, LIVE);
+    expect(settingsMod.settings.signs).toBe(signs as never);
+    settingsMod.refresh(false);
+    settingsMod.apply();
+    expect(settingsMod.settings.signs).toBe(signs as never);
+  }
 });

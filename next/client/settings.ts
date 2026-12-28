@@ -42,23 +42,21 @@ export const alertsOf = {
   get done() { return oneOf("alertDone", ["off", "long", "always"]) ?? "long"; },
 };
 
-/** How the signs of the agents are drawn: as the Herdr app (the default here), as Ovis's classic set, as the terminal app of herdr in its two ways, or as Ovis had them before these screens. */
+/** How the signs of the agents are drawn: as the Herdr app, which is what somebody has who chose none, as Ovis has them, as the terminal app of herdr in its two ways, or as Ovis had them before these screens. */
 export type Signs = "classic" | "dots" | "symbols" | OwnSigns;
-export type OwnSigns = "herdr" | "earlier" | "classic";
+export type OwnSigns = "herdr" | "earlier";
 /**
- * "Herdr app", "Earlier Ovis" and an explicit "Classic" in the new screens have a key of their own beside `statusIndicators`:
- * today's screens take a word they do not know for "classic" and write that down with the next setting somebody changes there.
- * It holds the word that stood there when it was chosen, with `earlier:` or `classic:` before it for those two, and ends where
- * another one stands: somebody has chosen that since, in today's screens (settingsCount.ts there reads it too).
+ * "Herdr app" and "Earlier Ovis" have a key of their own beside `statusIndicators`: today's screens take a word they do not know for "classic"
+ * and write that down with the next setting somebody changes there. It holds the word that stood there when it was chosen,
+ * with "earlier:" before it for the second, and ends where another one stands: somebody has chosen that since, in today's screens (settingsCount.ts there reads it too).
  */
 const OWN_KEY = "ovis:herdr-signs";
 const besideOwn = (): "classic" | "dots" | "symbols" => oneOf("statusIndicators", ["dots", "symbols"]) ?? "classic";
 /** What a browser that stores nothing was told last, until the page is closed; undefined where it was stored. */
 let unkept: unknown;
-const wordOf = (signs: OwnSigns): string => `${signs === "herdr" ? "" : `${signs}:`}${besideOwn()}`;
+const wordOf = (signs: OwnSigns): string => `${signs === "earlier" ? "earlier:" : ""}${besideOwn()}`;
 export function keepSigns(signs: OwnSigns | null): void {
-  const own = signs === "herdr" && besideOwn() === "classic" ? null : signs;
-  const beside = own && wordOf(own), kept = beside && JSON.stringify(beside);
+  const beside = signs && wordOf(signs), kept = beside && JSON.stringify(beside);
   remember(OWN_KEY, kept);
   unkept = recall(OWN_KEY) === kept ? undefined : beside;
 }
@@ -127,6 +125,8 @@ export function refresh(keepPending = true): void {
   const fresh = fields(saved("ovis:settings")), filters = fields(saved("ovis:alert-filters"));
   for (const k of Object.keys(all)) if (!(k in fresh) && (!keepPending || !pending.has(k))) delete all[k];
   for (const [k, v] of Object.entries(fresh)) if (!keepPending || !pending.has(k)) all[k] = v;
+  // another window may keep older replies there for a moment. What is written from those would bring them back beside the new ones
+  if ("quickReplies" in said.byPc && !(keepPending && pending.has("quickReplies"))) all["quickReplies"] = said.byPc["quickReplies"];
   for (const k of Object.keys(heard)) if (!(k in filters)) delete heard[k];
   Object.assign(heard, filters);
 }
@@ -242,8 +242,10 @@ export async function paint(): Promise<void> {
 let baseFont: string | undefined;
 /** Applies sizes, fonts and chat width to the root element, at boot and on each change. */
 export function apply(): void {
-  const kept = unkept === undefined ? saved(OWN_KEY) : unkept, beside = besideOwn();
-  signs = (["herdr", "earlier", "classic"] as const).find((one) => wordOf(one) === kept) ?? (beside === "classic" ? "herdr" : beside);
+  const kept = unkept === undefined ? saved(OWN_KEY) : unkept;
+  signs = (["herdr", "earlier"] as const).find((one) => wordOf(one) === kept)
+    // the earlier screens write down "classic" for whoever chose it and with any other setting too: nobody who may have chosen it gets others
+    ?? oneOf("statusIndicators", ["classic", "dots", "symbols"]) ?? "herdr";
   const { uiFont, chatFont, uiScale, chatScale, chatUi, fileScale, fileUi, chatWidth } = settings, { style, dataset } = document.documentElement;
   if (baseFont === undefined) { style.removeProperty("--font-ui"); baseFont = getComputedStyle(document.body).fontFamily; }
   const put = (prop: string, value: string | null): void => { if (value === null) style.removeProperty(prop); else style.setProperty(prop, value); };

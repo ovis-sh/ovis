@@ -31,6 +31,26 @@ const HELPERS = String.raw`
   };
 `;
 
+/** What is told of the element that an agent acts on. */
+const FIELDS = String.raw`
+  // as nameOf has it, but for what is written in a field
+  const labelOf = (element) => {
+    if (!element.isContentEditable && !element.matches("input:not([type=submit], [type=button]), textarea, select")) return nameOf(element);
+    const said = element.getAttribute("aria-label") ?? (element.labels && element.labels[0] ? element.labels[0].innerText : null) ?? (element.placeholder || element.getAttribute("title") || "");
+    return said.replace(/\s+/g, " ").trim().slice(0, 80);
+  };
+  // for a password, a code or a card, by whatever the page says of the field: rather one too many
+  const SECRET = /passw|passphrase|one-?time|\botp|\bcvc|\bcvv|\bcsc\b|(?:^|[^a-z])pin(?:$|[^a-z])|\bcc-|card[\s_-]*n(?:o|um)|code(?:$|[^a-z])|코드|인증|비밀\s*번호|카드\s*번호|コード|認証|暗証番号|カード番号|パスワード|验证码|驗證碼|校验码|密码|密碼|卡号|卡號/i;
+  const isSecret = (element) => {
+    // what stands in a frame cannot be asked
+    if (/^i?frame$/.test(element.localName)) return true;
+    const field = element.localName === "label" ? element.control ?? element : element;
+    if (!field.isContentEditable && !field.matches("input, textarea")) return false;
+    if (field.type === "password" || (getComputedStyle(field).webkitTextSecurity ?? "none") !== "none") return true;
+    return SECRET.test([...["name", "id", "autocomplete", "placeholder", "aria-label", "title"].map((name) => field.getAttribute(name) ?? ""), ...[...field.labels ?? []].map((label) => label.innerText)].join("\n"));
+  };
+`;
+
 const QUERY = "a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [contenteditable=''], [contenteditable=true]";
 
 /** The page's text and the elements that can be clicked or typed into, under `selector` or the whole body. */
@@ -57,9 +77,10 @@ export const readPageScript = (selector: string | null, maxText: number, maxElem
   return { url: location.href, title: document.title, text: text.slice(0, ${maxText}), cut: text.length > ${maxText}, elements };
 })()`;
 
-/** Where to click the element `selector` names: its centre, once scrolled into view, unless it is hidden or covered. */
+/** Where to click the element `selector` names: its centre, once scrolled into view, unless it is hidden or covered. With what is told of it: its name, and whether it is a `secret` one. */
 export const findElementScript = (selector: string): string => `(() => {
   ${HELPERS}
+  ${FIELDS}
   let element;
   try { element = document.querySelector(${JSON.stringify(selector)}); } catch { return { error: "not_found" }; }
   if (element === null) return { error: "not_found" };
@@ -70,7 +91,16 @@ export const findElementScript = (selector: string): string => `(() => {
   const y = Math.min(Math.max(box.top + box.height / 2, 0), innerHeight - 1);
   const top = document.elementFromPoint(x, y);
   if (top === null || (top !== element && !element.contains(top))) return { error: "covered" };
-  return { x, y, name: nameOf(element) };
+  return { x, y, name: labelOf(element), secret: isSecret(element) };
+})()`;
+
+/** Whether what has the keyboard is a secret field. */
+export const secretScript = `(() => {
+  ${HELPERS}
+  ${FIELDS}
+  let element = document.activeElement;
+  while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+  return element !== null && element !== document.body && isSecret(element);
 })()`;
 
 /**
@@ -130,16 +160,40 @@ export const shapeScript = (x: number, y: number): string => `(() => {
 
 /** So many options of a list are told at most, and so many letters of each. */
 const MOST_OPTIONS = 1_000, MOST_LABEL = 100;
+/** `finds` what has the keyboard, `at`, and which one of those is `open`: in a shadow root only one that has the keyboard. */
+const FINDS = `const finds = (which) => {
+    let at = document.activeElement;
+    while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+    return { at, open: document.querySelector(which + ":open") ?? (at?.matches(which + ":open") ? at : null) };
+  };`;
+/**
+ * On a Mac a list is a menu of the system, which closes by itself where no window shows the page, before anybody can ask for it.
+ * So each frame notes the one that a press or a key has opened as soon as all is done that this does, by Chrome or by the page,
+ * and forgets it as that loses the keyboard: Chrome closes it then, and a page may give the keyboard back.
+ */
+export const noteListsScript = `(() => {
+  ${FINDS}
+  const looks = () => {
+    const { at, open } = finds("select");
+    if (!open) return;
+    (globalThis.ovis ??= {}).noted = { list: open, at };
+    at?.addEventListener("blur", () => { ovis.noted = undefined; }, { once: true });
+  };
+  for (const type of ["mousedown", "mouseup", "click", "keydown", "keypress", "keyup"]) addEventListener(type, () => {
+    if (type.endsWith("down") && globalThis.ovis) ovis.noted = undefined;
+    scheduler.postTask(looks, { priority: "user-blocking" });
+  }, true);
+})()`;
 /**
  * The field whose list or picker is open (page-fields.ts PagePick), or the frame that has the keyboard, by where it is and how
  * much larger the page shows it than it is; null where there is neither. The next scripts find it as `ovis`. A list that is
  * drawn in the page itself is in its pictures, and stays as it is: one of the page's own, and any of which several can be chosen.
  */
 export const openFieldScript = `(() => {
-  const OPEN = ":is(select, input):open";
-  let at = document.activeElement;
-  while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
-  const field = document.querySelector(OPEN) ?? (at?.matches(OPEN) ? at : null), it = field ?? (at?.localName === "iframe" || at?.localName === "frame" ? at : null);
+  ${FINDS}
+  const { at, open } = finds(":is(select, input)");
+  // one that was noted is taken for open once, and only while nothing else has got the keyboard
+  const noted = globalThis.ovis?.noted, field = open ?? (noted?.at === at ? noted.list : null), it = field ?? (at?.localName === "iframe" || at?.localName === "frame" ? at : null);
   if (!it || (it.localName === "select" && (it.multiple || getComputedStyle(it, "::picker(select)").appearance === "base-select"))) return null;
   const { x, y, width, height } = it.getBoundingClientRect();
   if (!field) {

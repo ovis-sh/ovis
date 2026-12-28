@@ -95,6 +95,10 @@ export class ScriptedPc {
   preferences: Record<string, unknown> = {};
   preferencesRev = 0;
   preferencesFail = false;
+  /** Panes that it knows to be locked, though its list has not told of it. */
+  readonly guards = new Set<string>();
+  /** Its list tells of a new lock only once the way puts it there. */
+  pinsLate = false;
   preferences403 = false;
   readonly preferencesPut: Record<string, unknown>[] = [];
   readonly preferencesPuts: { settings: Record<string, unknown>; expected_revision?: number | undefined }[] = [];
@@ -467,6 +471,7 @@ export class ScriptedPc {
       await this.part(path);
       const change = Change.parse(await request.json());
       this.layouts.push(change);
+      if (this.guards.has("pane" in change ? change.pane : "tab" in change ? change.tab.replace(/-tab$/, "") : "") && change.do.startsWith("close")) return Response.json({ error: { code: "not_done", message: "An agent there is locked. Unlock it in its menu first." } }, { status: 409 });
       if (this.cuts && "resting" in change) return Response.json({ error: { code: this.cuts, message: "Refused" } }, { status: 409 });
       if (this.refuses && change.do === "order_workspaces") return Response.json({ error: { code: this.because, message: this.refuses } }, { status: 409 });
       const made = this.onChange ? Response.json({ pane: await this.onChange(change) } satisfies Changed) : this.#layout(change);
@@ -576,6 +581,25 @@ export class ScriptedPc {
     const rest = (all: readonly UsageAccount[]): UsageAccount[] => all.filter((other) => other !== one);
     this.usage = { providers: gone ? rest(providers) : [...rest(providers), one], removed: gone ? [...rest(removed), one] : rest(removed) };
     return new Response(null, { status: 204 });
+  }
+  /** The sign-ins that the hub waits for, by their state, and what was asked of them. */
+  readonly hubSignIns = new Map<string, "wait" | "ok">();
+  readonly hubSignInAsks: string[] = [];
+  async signInThere(request: Request, what: string, state: string | null): Promise<Response> {
+    const no = (code: string, message: string, status: number): Response => Response.json({ error: { code, message } }, { status });
+    const asked = request.method === "POST" ? await request.json() as { provider: string; state?: string; redirect_url?: string } : null, one = asked?.state ?? state;
+    if (request.method !== "GET") this.hubSignInAsks.push([request.method, what, asked?.provider, one, asked?.redirect_url].filter(Boolean).join(" "));
+    if (what === "login" && asked) {
+      const made = `s${this.hubSignInAsks.length}`;
+      this.hubSignIns.set(made, "wait");
+      return Response.json({ url: `https://hub.example/authorize?state=${made}`, state: made });
+    }
+    const now = this.hubSignIns.get(one ?? "");
+    if (now === undefined) return no("cliproxy_login_expired", "Hub login expired. Start again.", 400);
+    if (what === "callback" && !asked?.redirect_url?.includes(`state=${one}`)) return no("cliproxy", "Invalid Hub request", 400);
+    if (what === "callback" || now === "ok" || request.method === "DELETE") this.hubSignIns.delete(one!);
+    if (what === "callback") this.hubSignIns.set(one!, "ok");
+    return Response.json({ status: request.method === "GET" ? now : "ok" });
   }
   /** As apps/host/routes/cliproxy-routes.ts: another address needs the key again, and the key is never told. */
   async throughHub(request: Request): Promise<Response> {
@@ -801,14 +825,14 @@ export class ScriptedPc {
 
 const ENTRY = /(<script type="module"[^>]* src=")([^"]+)"/, BEFORE = "/next/assets/before.js";
 /** The built client and the scripted PCs behind one address, as an Ovis serves them: the first is the PC itself, the others are at /pc/:id. */
-export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, port = 0, first = false): ReturnType<typeof Bun.serve> {
+export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, port = 0): ReturnType<typeof Bun.serve> {
   const page = async (): Promise<Response> => {
     const pc = pcs().get("")!, html = await Bun.file(join(dist, "next", "index.html")).text();
     await pc.part("page");
     if (pc.halfPage) return new Response(new ReadableStream({ async pull(to) { to.enqueue("<!doctype html>"); await Bun.sleep(50); to.error(); } }), { headers: { "content-type": "text/html; charset=utf-8" } });
     const now = pc.before ? html.replace(ENTRY, `$1${BEFORE}"`) : html;
-    // as a PC serves it (apps/host/routes/static.ts): one that opens the new screens first says so in it, and no script that stands in the page itself runs
-    return new Response(first ? now.replace("</title>", `</title><meta name="${FIRST}" content="1" />`) : now, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } });
+    // as a PC serves it (apps/host/routes/static.ts): it says that these screens come first there, and no script that stands in the page itself runs
+    return new Response(now.replace("</title>", `</title><meta name="${FIRST}" content="1" />`), { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } });
   };
   return Bun.serve<Viewing | Browsing | Telling>({
     port, hostname: "127.0.0.1", idleTimeout: 0,
@@ -859,6 +883,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       }
       if (pathname === "/api/usage") return pcs().get("")!.accountsUnread ? new Response(null, { status: 503 }) : Response.json(pcs().get("")!.usage);
       if (pathname === "/api/usage/accounts") return await pcs().get("")!.accounts(request);
+      if (pathname.startsWith("/api/cliproxy/")) return await pcs().get("")!.signInThere(request, pathname.slice("/api/cliproxy/".length), searchParams.get("state"));
       if (pathname === "/api/cliproxy") return await pcs().get("")!.throughHub(request);
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const [installs, onPc = ""] = /^\/api\/(?:machines\/([^/]+)\/)?agent-catalog\/install$/.exec(pathname) ?? [];
@@ -1010,7 +1035,10 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
           const entity = target.entities.get("pc") as Pc | undefined;
           if (entity) {
             const showUsage = target.preferences["showUsage"];
-            target.put({ ...entity, settings: projectNextSettings(target.preferences), ...typeof showUsage === "boolean" && { usage: showUsage } });
+            // as apps/host/services/next-pins.ts tells them
+            const { agentLocks, lockedAgents } = target.preferences, locks = agentLocks === true && Array.isArray(lockedAgents) ? lockedAgents : [];
+            const pins = target.pinsLate ? undefined : entity.pins?.map(({ pc, kind, id }) => ({ ...pc !== undefined && { pc }, kind, id, ...pc === undefined && kind === "pane" && locks.includes(`local:${id}`) && { locked: true } }));
+            target.put({ ...entity, ...pins && { pins }, settings: projectNextSettings(target.preferences), ...typeof showUsage === "boolean" && { usage: showUsage } });
           }
           return Response.json({ revision: target.preferencesRev, settings: target.preferences });
         }
@@ -1025,7 +1053,8 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       // as app.ovis.sh has it, for the way of a phone app
       if (/^\/s\/[^/]+\/~render$/.test(pathname)) return pcs().get("")!.pageHost();
       if (pathname === "/sw.js") return new Response(Bun.file(join(import.meta.dir, "..", "client", "sw.js")));
-      return pathname.startsWith("/next") ? await page() : new Response(null, { status: 404 });
+      // a browser asks for icons and the like by itself, which a PC has as files
+      return /^\/(?:api\/|icons\/|(?!index\.html$)[^/]+\.\w+$)/.test(pathname) ? new Response(null, { status: 404 }) : await page();
     },
     websocket: {
       open: (wire) => { if (isLook(wire)) wire.data.terminal.open(wire); else if (isBrowsing(wire)) wire.data.browser.open(wire); else void (wire.data as Telling).tell(wire); },

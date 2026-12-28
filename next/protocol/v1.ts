@@ -413,7 +413,8 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
  *   typed   so many are typed by now
  *   screen  here begins a whole new screen of this size: the terminal was opened, or its size has changed. `yours`: it has
  *           it because this viewer wants it, and not because another one does or it had it before. `theirs`: another
- *           program on the PC holds it and gives it its size, which nobody here can change meanwhile
+ *           program on the PC holds it and gives it its size, which nobody here can change meanwhile. `kept`: only its size has
+ *           changed: whoever has the lines above it keeps them, as they are not sent again
  *   shown   and here it is whole. A viewer shows it in one step, and nothing flickers
  *   end     the program is over; or the pane is not there; or somebody else has the terminal now. A connection that closes
  *           without this was lost, and the viewer comes back
@@ -421,7 +422,7 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
 export const TerminalWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("here"), mark: z.string(), typed: z.nullable(z.number()), goes_on: z.boolean(), types: z.boolean(), packed: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("typed"), bytes: z.number() }),
-  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean(), theirs: z.optional(z.literal(true)) }),
+  z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean(), theirs: z.optional(z.literal(true)), kept: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("shown") }),
   z.object({ type: z.literal("end"), why: word(["exited", "gone", "taken", "ended"], "ended") }),
 ]);
@@ -501,6 +502,7 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           `note`: what it did last that no picture shows. It is `saving` the file of that `name`; has `saved` it in that `folder` of
  *           the PC, under a name beside its own where there was one; or has not: it was `unsaved`, or too `large`, or too `many`
  *           were begun at once. Or it was refused another of its `windows`. `most`: so many bytes, files or windows it may.
+ *           `anew`: the browser has a new profile on the PC, and whoever was signed in to a site there signs in once more.
  *           It stays until somebody has `read` it, or goes on in the page some time after, and is told whoever has that
  *           `uses`: whether this device may use it. One that may only watch gets no picture, no dialog, no pick, no file and no note. While a
  *           person has the page it hears that and the `reason`, and nothing of where the page is, how it comes, or a
@@ -520,7 +522,7 @@ const PagePick = z.object({
   options: z.optional(z.array(z.object({ label: z.string(), group: z.optional(z.string()), off: z.optional(z.literal(true)) }))), more: z.optional(z.int()),
 });
 const PageFile = z.object({ id, from: z.string(), takes: z.optional(z.string()), many: z.optional(z.literal(true)), folder: z.optional(z.literal(true)) });
-const PageNote = z.object({ id, kind: word(["saving", "saved", "unsaved", "large", "many", "windows"], undefined), name: z.optional(z.string()), folder: z.optional(z.string()), most: z.optional(z.number()) });
+const PageNote = z.object({ id, kind: word(["saving", "saved", "unsaved", "large", "many", "windows", "anew"], undefined), name: z.optional(z.string()), folder: z.optional(z.string()), most: z.optional(z.number()) });
 export const BrowserWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), document: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()), front: z.optional(z.string()), window: z.optional(z.literal(true)), dialog: z.optional(PageDialog), pick: z.optional(PagePick), file: z.optional(PageFile), note: z.optional(PageNote), blank: z.optional(z.literal(true)) })) }),
   z.object({ type: z.literal("failed"), why: word(["browser", "full", "address", "gone", "stuck", "file", "failed"], "failed"), file: z.optional(z.string()) }),
