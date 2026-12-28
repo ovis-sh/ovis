@@ -466,3 +466,59 @@ it("a terminal taken while input is unconfirmed no longer says it is waiting", (
     expect([line.line().state, line.line().confirming]).toEqual(["taken", false]);
   } finally { jest.useRealTimers(); }
 });
+
+/** Somebody comes back to the page after so long. */
+const returns = (ms: number): void => {
+  const page = document as unknown as { hidden: boolean };
+  page.hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  ahead += ms;
+  page.hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+};
+
+it("asks the line first that somebody comes back to, and keeps one that answers", async () => {
+  slow = [];
+  returns(60_000);
+  press(["ls", "\r"]);
+  // nothing goes to it before it has said a word, and nothing is said of it
+  expect([line.line().state, line.line().held, typed, sockets.length]).toEqual(["live", null, "", 1]);
+  await Bun.sleep(300);
+  while (slow.length) slow.shift()!();
+  slow = null;
+  await is("ls\r", null);
+  await Bun.sleep(900);
+  expect([sockets.length, line.line().state]).toEqual([1, "live"]);
+});
+
+/** A line that is open and never says a word; what is sent over it is written down. */
+class Silent extends Socket {
+  readonly sent: (string | Uint8Array)[] = [];
+  override says(): void { /* never */ }
+  override send(said: string | Uint8Array): void { this.sent.push(said); }
+}
+const silent = (): void => { Object.assign(globalThis, { WebSocket: Silent }); };
+
+it("opens a new line where the one that somebody comes back to says nothing, and does not say that one was lost", async () => {
+  const states = new Set<string>(), dead: (string | Uint8Array)[] = [];
+  line.subscribe(() => states.add(line.line().state));
+  sockets[0]!.send = (said) => { dead.push(said); };
+  returns(60_000);
+  press(["l", "\r"]);
+  // an Enter waits for whoever has seen the screen of now, as after any new line
+  while (sockets.length < 2) await Bun.sleep(5);
+  await is("l", "⏎");
+  expect([sockets.length, [...states], dead.filter((said) => typeof said !== "string")]).toEqual([2, ["live"], []]);
+}, 10_000);
+
+it("says that the line is lost where the new one is silent too, and types nothing into either meanwhile", async () => {
+  const dead: (string | Uint8Array)[] = [];
+  sockets[0]!.send = (said) => { dead.push(said); };
+  silent();
+  returns(60_000);
+  const from = performance.now();
+  press(["\x03"]);
+  while (line.line().state === "live") await Bun.sleep(5);
+  expect([line.line().state, Math.round((performance.now() - from) / 1_000), sockets.length]).toEqual(["lost", 3, 2]);
+  expect([...dead, ...(sockets[1] as Silent).sent].filter((said) => typeof said !== "string")).toEqual([]);
+}, 10_000);

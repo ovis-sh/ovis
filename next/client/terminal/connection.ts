@@ -56,6 +56,8 @@ const APART_MS = 150;
 const RETRY_MS = [0, 500, 1_000, 2_000, 4_000];
 /** What is over sooner is said to nobody: a PC that is busy answers late for a moment, and what stands there stays as it is. */
 export const SAY_MS = 3_000;
+/** So long the line that somebody comes back to is asked before a new one is opened: one that is dead answers never. */
+const BACK_MS = 1_000;
 /** Somebody looks at this page, and at no other window. A page that is shown again has its focus a moment after that. */
 export const isHere = (): boolean => !document.hidden && document.hasFocus();
 /** Somebody who comes to it. */
@@ -144,6 +146,7 @@ export class TerminalConnection {
   #told: { wish: number; grid: Grid };
   #tries = 0;
   #retry: ReturnType<typeof setTimeout> | undefined;
+  #returning: ReturnType<typeof setTimeout> | undefined;
   #take = false;
   #hidden = 0;
   /** The PC was told that nobody is here. */
@@ -212,6 +215,10 @@ export class TerminalConnection {
   /** A PC that has said nothing for so long may be gone, and what stands here be from long ago: nothing goes to it before it has said another word. */
   #doubt(): void {
     if (this.#slept() || !this.#isThere() || Date.now() - this.fresh <= SAME_MOMENT_MS) return;
+    this.#asksFirst();
+  }
+  /** Nothing goes to the PC before it has said that it is there. */
+  #asksFirst(): void {
     this.#stood = this.#came;
     this.#missed = "answer";
     this.#late = false;
@@ -234,7 +241,8 @@ export class TerminalConnection {
    */
   #decide = (): void => {
     clearTimeout(this.#deciding);
-    if (this.#line.state !== "live") return;
+    // on a line that is not greeted yet that waits for the greeting
+    if (this.#line.state !== "live" || !this.#greeted) return;
     const { caught } = this.#line, same = caught && this.#stood === this.#came, hasAgent = this.pane.hasAgent(), asks = !same && this.pane.hides(), stops = ({ bytes }: Typed): boolean => this.#stops(bytes);
     // it may be the password that a shell asks for by now
     if (caught && asks && !hasAgent) for (const one of [...this.#typing, ...this.#held]) one.blind = true;
@@ -343,16 +351,18 @@ export class TerminalConnection {
     window.removeEventListener("online", this.#back);
     document.removeEventListener("visibilitychange", this.#look);
     for (const comes of COMES) window.removeEventListener(comes, this.#front);
-    for (const timer of [this.#retry, this.#quiet, this.#telling, this.#deciding, this.#confirming]) clearTimeout(timer);
+    for (const timer of [this.#retry, this.#returning, this.#quiet, this.#telling, this.#deciding, this.#confirming]) clearTimeout(timer);
     this.#socket?.close(1000);
     return asText(left.flatMap(({ bytes, secret, blind }) => secret || blind ? [] : [bytes]));
   }
 
-  #connect(): void {
+  /** `unsaid`: the one before has not answered yet, and that it is lost is not known. */
+  #connect(unsaid = false): void {
     clearTimeout(this.#retry);
+    clearTimeout(this.#returning);
     this.#heard();
     // a new one takes its place: until that is greeted there is none
-    this.#cut();
+    if (unsaid) this.#blind(); else this.#cut();
     const { columns, rows } = this.grid;
     this.#behind = !isHere();
     const asked = {
@@ -373,13 +383,13 @@ export class TerminalConnection {
   }
 
   /** What waits from here on was typed on what showed last. */
-  #cut(): void {
+  #blind(): void { this.#meant = false; this.#stood = -1; }
+  #cut(since = Date.now()): void {
     if (this.#line.state !== "live") return;
-    this.#meant = false;
-    this.#stood = -1;
+    this.#blind();
     clearTimeout(this.#confirming);
     this.#confirming = undefined;
-    this.#show({ state: "lost", since: Date.now(), confirming: false });
+    this.#show({ state: "lost", since, confirming: false });
   }
   #lost(socket: WebSocket): void {
     if (this.#socket !== socket) return;
@@ -404,7 +414,17 @@ export class TerminalConnection {
   };
   #look = (): void => {
     if (document.hidden) { this.#hidden = Date.now(); return; }
-    if (Date.now() - this.#hidden > AWAY_MS || this.#line.state !== "live") this.#back();
+    if (Date.now() - this.#hidden <= AWAY_MS && this.#line.state === "live") return;
+    if (!this.#isThere()) return this.#back();
+    // it is mostly well, and is asked: only where it says nothing a new one is opened, and only where that says nothing either it is lost
+    const since = Date.now(), waits = (): boolean => this.#line.state === "live" && !this.#line.caught;
+    this.#asksFirst();
+    clearTimeout(this.#returning);
+    this.#returning = setTimeout(() => {
+      if (!waits()) return;
+      this.#connect(true);
+      this.#returning = setTimeout(() => { if (waits() && !this.#greeted) this.#cut(since); }, SAY_MS - BACK_MS);
+    }, BACK_MS);
   };
 
   #hear(data: string | ArrayBuffer): void {
