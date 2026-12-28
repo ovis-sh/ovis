@@ -214,6 +214,90 @@ export const FILE_WAYS: Ways = {
     await see(page.getByRole("heading", { name: "Second" }));
   } },
 
+  "the headings of a document stand beside it where there is room, and the one somebody reads is marked": { size: { width: 1600, height: 800 }, async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/docs/plan.md`, Array.from({ length: 12 }, (_, i) => `${i % 3 ? "###" : "##"} Part ${i}\n\n${"Words of it. ".repeat(120)}`).join("\n\n"));
+    await open(`/file/${encodeURIComponent(`${SHOP}/docs/plan.md`)}`);
+    const list = page.getByRole("navigation", { name: "Contents" }), row = (n: number) => list.getByRole("button", { name: `Part ${n}`, exact: true }), now = async (): Promise<string> => (await list.locator("[aria-current]").allInnerTexts()).join();
+    await until(async () => await now() === "Part 0");
+    await row(4).click();
+    await until(async () => await now() === "Part 4");
+    const top = async (): Promise<number> => (await page.getByRole("heading", { name: "Part 4", exact: true }).boundingBox())!.y;
+    await until(async () => await top() < 100);
+    await page.getByRole("heading", { name: "Part 4", exact: true }).hover();
+    await page.mouse.wheel(0, 1400);
+    await until(async () => !["Part 0", "Part 4", ""].includes(await now()));
+    // the last one cannot come up to the edge, and is the one all the same
+    await row(10).click();
+    await until(async () => await now() === "Part 10");
+    await page.getByRole("button", { name: "Contents", exact: true }).click();
+    await gone(list);
+    // in a narrow window it is the menu, as it was
+    await page.setViewportSize({ width: 900, height: 800 });
+    await page.getByRole("button", { name: "Contents", exact: true }).click();
+    await page.getByText("Part 2", { exact: true }).last().click();
+    await until(async () => (await page.getByRole("heading", { name: "Part 2", exact: true }).boundingBox())!.y < 100);
+  } },
+  "the files of a folder are gone through by the keys of a tree": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/src/a.ts`, "a"); pc.files.set(`${SHOP}/src/deep/b.ts`, "b");
+    await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
+    const src = page.locator("[data-box]").getByRole("button", { name: "src", exact: true }), at = async (): Promise<string> => page.evaluate(() => document.activeElement?.querySelector("span")?.textContent ?? ""), press = (key: string): Promise<void> => page.keyboard.press(key);
+    await see(src);
+    await page.getByRole("searchbox", { name: "Find a file by its name" }).click();
+    await press("ArrowDown");
+    const first = await at();
+    ok(first !== "", "a row has the keyboard");
+    await src.focus();
+    await press("ArrowRight");
+    await see(page.getByRole("button", { name: "deep", exact: true }));
+    equal(await at(), "src");
+    await press("ArrowRight");
+    equal(await at(), "deep");
+    await press("ArrowDown");
+    equal(await at(), "a.ts");
+    await press("ArrowLeft");
+    equal(await at(), "src");
+    await press("ArrowLeft");
+    await gone(page.getByRole("button", { name: "deep", exact: true }));
+    equal(await at(), "src");
+    await press("Home");
+    equal(await at(), first);
+    await press("End");
+    const last = await at();
+    ok(last !== first);
+    await press("ArrowDown");
+    equal(await at(), last);
+    await press("Enter");
+    await see(page.locator("[data-box]:not([hidden])").getByText(last, { exact: true }).first());
+  } },
+  "a branch is compared with the one somebody names, and long lines of nothing new fold to one": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    const all = pc.changes!, file = all.files[0]!, lines = ["one", "two", "three", "-four", "+FOUR", "five", "six", "seven"];
+    pc.branches = ["main", "origin/next"];
+    pc.compared.set("branch", { ...all, main: "main" });
+    pc.compared.set("branch origin/next", { ...all, main: "origin/next", files: [file] });
+    pc.patches.set(file.path, `@@ -1,7 +1,7 @@\n${lines.map((line) => /^[-+]/.test(line) ? line : ` ${line}`).join("\n")}\n`);
+    await open("/pane/pay/changes");
+    const box = page.locator("[data-box]"), one = box.getByText("two", { exact: true });
+    await see(one);
+    await box.getByRole("button", { name: "One line around each change" }).click();
+    await gone(one);
+    await see(box.getByText("three", { exact: true }));
+    // whoever looks for words finds them all the same
+    await box.getByRole("button", { name: "Find in these lines" }).click();
+    await page.keyboard.type("two");
+    await see(box.getByText("1 of 1"));
+    await page.keyboard.press("Escape");
+    await box.getByRole("button", { name: "Branch", exact: true }).click();
+    await see(box.getByText("Compared with main"));
+    await box.getByRole("combobox", { name: "Compare with branch" }).fill("origin/next");
+    await see(box.getByText("Compared with origin/next"));
+    // an older PC knows the main one alone
+    pc.branches = null;
+    await page.reload();
+    await box.getByRole("button", { name: "Branch", exact: true }).click();
+    await see(box.getByText("Compared with main"));
+    equal(await box.getByRole("combobox", { name: "Compare with branch" }).count(), 0);
+  } },
+
   "a link to a file in a tab of its own leads to the old client where the PC has an Ovis from before these screens": { async walk({ page, pcs, open }) {
     pcs.get("hatch")!.old = true;
     await open("/?read=%2Fsrv%2Fa%20b.md%23L3&machine=hatch");

@@ -2,7 +2,7 @@ import { afterAll, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { changes, type Compared, patch } from "./changes.ts";
+import { branches, changes, type Compared, patch } from "./changes.ts";
 import { Files } from "./files.ts";
 
 // not under /tmp: it is a memory disk on the PCs where this runs
@@ -59,6 +59,12 @@ it("tells what changed since the last commit and since the branch began, and sho
   const lone = git("commit-tree", "-m", "Begun anew", git("rev-parse", "HEAD^{tree}"));
   git("update-ref", "refs/remotes/origin/trunk", began); git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"); git("update-ref", "refs/remotes/origin/lone", lone);
   expect(await changes(shop, "branch", files, async () => "lone")).toMatchObject({ main: "origin/trunk", from: began });
+  // somebody names another one: a branch, one of a remote or a commit; what is not committed counts too
+  git("tag", "spring", began);
+  for (const [name, from] of [["spring", git("rev-parse", "refs/heads/spring")], ["origin/trunk", began], ["HEAD~1", began]] as const) expect(await changes(shop, { branch: name }, files)).toMatchObject({ main: name, from, files: expect.arrayContaining([expect.objectContaining({ path: "note.txt" })]) });
+  for (const [name, code] of [["nowhere", "no_commit"], ["--all", "no_commit"], ["origin/lone", "no_shared"]] as const) expect(changes(shop, { branch: name }, files)).rejects.toMatchObject({ code });
+  expect((await branches(shop, files)).sort()).toEqual(["main", "origin/lone", "origin/trunk", "sale", "spring"]);
+  git("tag", "-d", "spring");
   git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD"); git("update-ref", "-d", "refs/remotes/origin/trunk"); git("update-ref", "-d", "refs/remotes/origin/lone");
 
   expect(await patch(shop, began, "prices.txt", null, files)).toContain("\n-pear 2\n+pear 1\n");
