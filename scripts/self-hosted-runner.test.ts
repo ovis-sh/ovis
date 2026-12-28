@@ -257,11 +257,13 @@ function runRunner(options: {
     for (let seen = "", since = Date.now(), began = since; !read(code).endsWith("\n"); Bun.sleepSync(5)) {
       const now = read(logPath) + read(out) + read(err);
       if (now !== seen) [seen, since] = [now, Date.now()];
-      if (Date.now() - since > LOADED_BOUND_MS || Date.now() - began > HUNG_RUN_MS) throw new Error(`the launcher ${now === seen && Date.now() - since > LOADED_BOUND_MS ? "hung" : "never ended"}:\n${now}`);
+      const hangs = Date.now() - since > LOADED_BOUND_MS;
+      if (!hangs && Date.now() - began <= HUNG_RUN_MS) continue;
+      endAll(tempDir);
+      throw new Error(`the launcher ${hangs ? "hung" : "never ended"}:\n${now}`);
     }
     return { result: { status: Number(read(code)), stdout: read(out), stderr: read(err) }, calls: read(logPath), envFile };
   } finally {
-    endAll(tempDir);
     closeSync(stdout);
     closeSync(stderr);
     rmSync(tempDir, { recursive: true, force: true });
@@ -271,10 +273,11 @@ function runRunner(options: {
 /**
  * Ends all that was started for the run in `tempDir`, by the name of that folder, which each has in its environment and nothing
  * else has. run.sh runs its loops in groups of their own, which a signal to its own does not reach and which outlive it, and a
- * SIGKILL leaves its EXIT trap no chance to end them. Another one may be started before its turn comes: until none is left.
+ * SIGKILL leaves its EXIT trap no chance to end them. Another one may be started before its turn comes, so it is looked again, but
+ * not for ever: one that the kernel holds goes once it is let go.
  */
 function endAll(tempDir: string): void {
-  for (let left = true; left;) {
+  for (let left = true, tries = 0; left && tries < 10; tries++) {
     left = false;
     for (const line of spawnSync("ps", ["axeww", "-o", "pid=,command="], { encoding: "utf8", maxBuffer: 1 << 28 }).stdout.split("\n")) {
       if (!line.includes(`${tempDir}/`)) continue;
