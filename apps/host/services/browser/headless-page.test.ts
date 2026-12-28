@@ -302,7 +302,11 @@ input.on("data", (chunk) => {
       continue;
     }
     if (method === "Runtime.evaluate" && params.expression.startsWith("open")) finds = JSON.parse(params.expression.slice("open".length));
-    if (method === "Runtime.evaluate" && params.expression.startsWith("moves")) { past.entries[past.currentIndex].url = params.expression.split(" ")[1]; send({ method: "Target.targetInfoChanged", params: info(page) }); }
+    if (method === "Runtime.evaluate" && params.expression.startsWith("moves")) {
+      const url = past.entries[past.currentIndex].url = params.expression.split(" ")[1];
+      say(page, "Page.navigatedWithinDocument", { frameId: page.targetId, url, navigationType: "historyApi" });
+      send({ method: "Target.targetInfoChanged", params: info(page) });
+    }
     if (method === "Runtime.evaluate" && params.expression.startsWith("cookie")) cookies = JSON.parse(params.expression.slice("cookie".length));
     if (method === "DOM.resolveNode") { send({ id, result: { object: { objectId: "node " + params.backendNodeId + " in " + params.executionContextId } } }); continue; }
     if (method === "Runtime.callFunctionOn") { send({ id, result: { result: params.returnByValue ? { value: wants } : {} } }); continue; }
@@ -665,6 +669,13 @@ it.skipIf(process.platform === "win32")("says of which document each picture is 
   await page.go({ url: at("last") });
   await page.evaluate("1 still");
   await come([looks("last", 8), at("moved"), "document-11"], [looks("last", 8), at("last"), "document-12"]);
+  // so is one that has it before its first picture
+  await until(() => all("Page.screencastFrameAck") >= all("Runtime.evaluate"));
+  await page.go({ url: at("held") });
+  await page.evaluate(`moves ${at("again")}`);
+  await page.go({ url: at("empty") });
+  await page.evaluate("1 still");
+  await come([looks("empty", 9), at("again"), "document-13"], [looks("empty", 9), at("empty"), "document-14"]);
   page.close();
   await gone();
 }), 20_000);
