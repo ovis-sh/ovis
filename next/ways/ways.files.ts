@@ -205,7 +205,7 @@ export const FILE_WAYS: Ways = {
     await box.getByRole("button", { name: "More" }).click();
     await page.getByText("Reopen what was closed last", { exact: true }).click();
     await see(guide);
-    // from the page of another file it opens beside the pane, and Back leads to that page again
+    // from the page of another file it opens beside the pane that somebody came from: one step back, and that page is one on
     pc.files.set(`${SHOP}/docs/b.md`, "# Second");
     await shut();
     await page.evaluate(() => { (globalThis as { stays?: boolean }).stays = true; });
@@ -215,7 +215,7 @@ export const FILE_WAYS: Ways = {
     equal(await page.evaluate(() => (globalThis as { stays?: boolean }).stays), true);
     await page.keyboard.press("Control+Alt+KeyR");
     await see(guide);
-    await page.goBack();
+    await page.goForward();
     await see(page.getByRole("heading", { name: "Second" }));
   } },
 
