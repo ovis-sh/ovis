@@ -2,7 +2,7 @@ import { afterEach, expect, it } from "bun:test";
 
 // it belongs to a browser: what it reads of one while it loads
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })), localStorage: globalThis.localStorage ?? { getItem: () => null, setItem: () => {}, removeItem: () => {} }, location: globalThis.location ?? new URL("http://localhost/"), innerWidth: 1280 });
-const { later } = await import("./later.ts"), { bring } = await import("./bring.ts");
+const { firstThat, later } = await import("./later.ts"), { bring } = await import("./bring.ts");
 const had = { document: globalThis.document, fetch: globalThis.fetch, CSSStyleSheet: globalThis.CSSStyleSheet };
 afterEach(() => { Object.assign(globalThis, had); });
 
@@ -26,4 +26,18 @@ it("asks for a part and its style at once, and runs it only when that is here, a
   answers = true;
   expect(await part.get()).toBe(1);
   expect([await part.get(), asked, run, made, sheets.length]).toEqual([1, 3, 1, 1, 1]);
+});
+
+it("lets what is first come first, and all others once one of those did not come", async () => {
+  Object.assign(globalThis, { document: { querySelector: () => null } });
+  const asked: string[] = [], { promise, resolve } = Promise.withResolvers<void>();
+  const under = later(async () => { asked.push("under"); resolve(); }), pressed = later(async () => { asked.push("pressed"); }), lost = later(async () => { asked.push("lost"); throw new Error("not here"); }, true);
+  const over = firstThat(60_000);
+  under.want();
+  // what somebody asks for themselves waits for nothing
+  await pressed.get();
+  expect(asked).toEqual(["pressed"]);
+  await lost.get().catch(() => {});
+  await Promise.all([over, promise]);
+  expect(asked).toEqual(["pressed", "lost", "under"]);
 });

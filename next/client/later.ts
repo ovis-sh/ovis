@@ -9,7 +9,7 @@ const withStyle = <T,>(load: () => Promise<T>): Promise<T> => { const style = re
 export interface Later<T> { (wanted?: boolean): T | null; get: () => Promise<T>; want: () => void; useFailed: () => boolean }
 
 let before: Promise<void> | undefined, over: (() => void) | undefined;
-/** The page was opened at something that lies over a screen: until that stands, or for so long at most, what is drawn under it asks for no part but those that `isFirst`. There is one processor for all, and Safari's may be busy for seconds. */
+/** The page was opened at something that lies over a screen: until that stands, or for so long at most, what is drawn under it asks for no part but those that `isFirst`: what it is made of, and what somebody has to be told at once. There is one processor for all, and Safari's may be busy for seconds. */
 export function firstThat(most = 8_000): Promise<void> {
   return before = new Promise<void>((done) => { over = done; setTimeout(done, most); }).then(() => { before = undefined; });
 }
@@ -24,7 +24,7 @@ export const useStands = (here: boolean): void => useEffect(() => { if (here) ov
 export function later<T>(load: () => Promise<T>, isFirst = false): Later<T> {
   let part: T | null = null, failed = false, loading: Promise<T> | null = null, asked = false;
   const readers = new Set<() => void>(), tell = (): void => { for (const reader of readers) reader(); };
-  const bring = (): Promise<T> => loading ??= withStyle(load).then((loaded) => { part = loaded; failed = false; tell(); return loaded; }, (error: unknown) => { loading = null; failed = true; tell(); throw error; });
+  const bring = (): Promise<T> => loading ??= withStyle(load).then((loaded) => { part = loaded; failed = false; tell(); return loaded; }, (error: unknown) => { loading = null; failed = true; if (isFirst) over?.(); tell(); throw error; });
   // somebody wants it now: that it failed before is said no longer, but while it is asked for again by itself it is
   const get = (): Promise<T> => { if (failed) { failed = false; tell(); } return bring(); };
   const waits = async (): Promise<void> => { if (await newerPage() === undefined) setTimeout(() => { bring().catch(waits); }, 10_000); };

@@ -74,11 +74,11 @@ function match(pattern: string, path: string): Record<string, string> | null {
 
 const useSheet = later(() => import("./sheet.tsx"));
 /** Comes after the first picture, or with the first thing it has to tell. */
-const useNote = later(() => import("./note.tsx"));
-const useSpoken = later(() => import("./spoken.tsx"));
+const useNote = later(() => import("./note.tsx"), true);
+const useSpoken = later(() => import("./spoken.tsx"), true);
 const useLinks = later(() => import("./link-menu.tsx"));
 const useTip = later(() => import("./link-tip.tsx"));
-const useAsksCard = later(() => import("./asks-card.tsx"));
+const useAsksCard = later(() => import("./asks-card.tsx"), true);
 /** Neither the WebView of the Android app nor the app of an iPhone's home screen has a menu of its own for a link that a finger rests on. */
 const NO_LINK_MENU = ON_HOME || "Capacitor" in window && /Android/.test(navigator.userAgent);
 /** Loaded only where somebody wants it, and at once: the first press on the page lets it sound. */
@@ -345,7 +345,7 @@ function followKeyboard(): void {
   fit();
 }
 
-const useDoor = later(() => import("./door.tsx"));
+const useDoor = later(() => import("./door.tsx"), true);
 /** Before all else stands the door of the PC that has served the page, while it does not let this device in: until it does, also where the line breaks meanwhile. */
 function Inside({ all, children }: { all: Pcs; children: ReactNode }) {
   // that alone: a chat tells of itself many times a second
@@ -515,7 +515,7 @@ async function start(): Promise<void> {
     heard();
     document.removeEventListener("visibilitychange", forget);
     return new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); }, sounds, told, looks);
-  });
+  }, true);
   const look = (): void => { if (alertsNow() === "page") Promise.all([import("./alone.ts"), useNews.get()]).then(([{ begin }, news]) => { begin(news, all); }).catch(warn); };
   for (const type of ["storage", TURNED]) window.addEventListener(type, look);
   look();
