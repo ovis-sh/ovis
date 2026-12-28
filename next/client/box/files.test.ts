@@ -132,5 +132,6 @@ it("knows the folder that a file is in, however Windows or a person writes the w
 
 it("knows one file by every way to write its path", () => {
   for (const [one, ...others] of [["/home/me/shop/a.ts", "~/shop/a.ts", "/home/me/shop/src/../a.ts", "/home/me/shop//a.ts"], ["C:\\Users\\me\\a.ts", "c:/users/Me/A.ts", "~\\a.ts"]] as const) expect(others.map(oneWay)).toEqual(others.map(() => oneWay(one)));
+  expect([oneWay("~/Shop/A.ts", "C:\\Users\\me"), oneWay("//nas/Shop/a.ts", "C:\\Users\\me")]).toEqual([oneWay("C:\\Users\\me\\shop\\a.ts"), oneWay("\\\\nas\\shop\\a.ts")]);
   expect(oneWay("/srv/A.ts")).not.toBe(oneWay("/srv/a.ts"));
 });

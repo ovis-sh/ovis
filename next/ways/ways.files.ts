@@ -345,6 +345,10 @@ export const FILE_WAYS: Ways = {
     // however its path is written, and at whichever line
     await open(`/pane/pay/file/${encodeURIComponent("~/shop/src/../README.md#L1")}`);
     await until(async () => await at("README.md").getAttribute("aria-current") === "true");
+    // the same file for another pane stands there twice: it is in sight in whichever of the two is
+    await open(`/pane/export/file/${encodeURIComponent(`${SHOP}/README.md`)}`);
+    await until(async () => await page.getByRole("navigation", { name: "Open files" }).getByRole("button", { name: "README.md", exact: true }).count() === 2);
+    for (const nth of [0, 1]) { await page.getByRole("navigation", { name: "Open files" }).getByRole("button", { name: "README.md", exact: true }).nth(nth).click(); await until(async () => await at("README.md").getAttribute("aria-current") === "true"); }
   } },
   "a text that is too long for its colours says so": { async walk({ page, pc, open }) {
     pc.files.set(`${SHOP}/long.ts`, "const a = 1;\n".repeat(6_000)); pc.files.set(`${SHOP}/short.ts`, "const a = 1;\n");

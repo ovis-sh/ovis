@@ -52,7 +52,17 @@ export function ToSide({ pc, pane, workspace, at, covered }: Pick<BoxProps, "pc"
 /** The boxes beside a pane, one under the other, and the edge between them and it. `size`: how wide that one is to be. */
 export function Boxes({ pc, pane: beside, workspace, boxes, agent, busy, size, resize }: { /** What an agent's box shows. */ agent: (box: Open) => Beside | undefined; pc: PcView; pane: Pane; workspace: string; boxes: readonly Open[]; busy: RefObject<Set<number>>; size: number | null; resize: (size: number | null) => void }) {
   const tabs = tabsIn(boxes), front = frontOf(boxes);
-  const open = useMemo(() => new Map(boxes.flatMap((box) => { const thing = thingAt(box.at); return thing.startsWith("file/") ? [[oneWay(wholePath(paneOf(pc, box.pane) ?? beside, placed(decodeURIComponent(thing.slice("file/".length))).path)), box === front || !tabs.includes(box)] as const] : []; })), [boxes]);
+  const open = useMemo(() => {
+    const all = new Map<string, boolean>();
+    for (const box of boxes) {
+      const thing = thingAt(box.at);
+      if (!thing.startsWith("file/")) continue;
+      // one file may stand in two of them, by two of its names or for two panes
+      const pane = paneOf(pc, box.pane) ?? beside, path = oneWay(wholePath(pane, placed(decodeURIComponent(thing.slice("file/".length))).path), pane.folder);
+      all.set(path, all.get(path) || box === front || !tabs.includes(box));
+    }
+    return all;
+  }, [boxes]);
   return <OpenFiles.Provider value={open}>
     <Edge way="across" label={t.widthOfBoxes} size={size} least={(room) => room / 4} most={(room) => room * 3 / 4} resize={resize}
       className="peer pointer-events-auto relative z-10 w-0 flex-none cursor-col-resize outline-none before:absolute before:inset-y-0 before:-left-1 before:w-2 after:absolute after:top-1/2 after:-left-0.5 after:h-9 after:w-1 after:-translate-y-1/2 after:rounded-full hover:after:bg-accent focus-visible:after:bg-accent active:after:bg-accent" />
