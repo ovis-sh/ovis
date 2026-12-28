@@ -26,5 +26,6 @@ export async function lasts(): Promise<boolean> {
   watchAccountWrites();
   watchSavedDeviceWrites();
   for (const event of [ACCOUNT_SESSION_EVENT, SAVED_PCS_CHANGED_EVENT]) addEventListener(event, () => { look().catch((error: unknown) => { console.warn("Ovis: what this browser saved could not be read", error); }); });
-  return !await look() && mark.before() && !("standalone" in navigator && navigator.standalone === true);
+  // where something was saved or taken away while it was read, nothing is said
+  return !await look() && looks === 1 && mark.before() && !("standalone" in navigator && navigator.standalone === true);
 }
