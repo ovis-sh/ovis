@@ -13708,8 +13708,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.patches.set("src/slow.ts", "@@ -1,0 +1,1 @@\n+const slow = 1;\n");
     pc.patches.set("src/quick.ts", "@@ -1,0 +1,1 @@\n+const quick = 1;\n");
     const { promise, resolve } = Promise.withResolvers<void>();
-    let asked = 0, came = 0;
-    await page.route(/\/changes\?.*slow\.ts/, async (route) => { asked++; await promise; await route.continue().catch(() => {}); came++; });
+    const fetch = pc.fetch.bind(pc);
+    let asked = 0;
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/changes") && query.get("path") === "src/slow.ts") { asked++; await promise; } return fetch(request, path, query, behind); };
+    // the page has all of it, or has called it off
+    const over = new Promise<void>((done) => { for (const how of ["requestfinished", "requestfailed"] as const) page.on(how as "requestfinished", (request) => { if (request.url().includes("slow.ts")) done(); }); });
     await open("/pane/pay/changes");
     const file = (name: string): Locator => page.getByRole("button", { name, exact: true }), lines = page.locator(".lines");
     await see(file("src/slow.ts"));
@@ -13718,7 +13721,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await file("src/quick.ts").click();
     await see(lines.getByText("const quick = 1;"));
     resolve();
-    await until(() => came > 0);
+    await over;
     await Bun.sleep(400);
     deepEqual([await lines.getByText("const quick = 1;").count(), await page.getByText("const slow = 1;").count()], [1, 0]);
     // and it is there once somebody goes to it

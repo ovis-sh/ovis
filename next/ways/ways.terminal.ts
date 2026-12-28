@@ -4531,7 +4531,7 @@ export const TERMINAL_WAYS: Ways = {
   "several lines that a finger pastes are looked over in the line behind what stands there already, and nothing of either runs before Send": { async walk({ page, pc, open }) {
     await chosen(page, { settings: { terminalInputMode: "line", keyBarItems: [{ type: "control", control: "paste" }] } });
     const shell = pc.terminal("log"), line = page.getByRole("textbox", { name: "Input line" });
-    await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => 'echo one\\necho two\\n' } })");
+    await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => 'echo one\\necho two' } })");
     shell.print("$ ");
     await open("/pane/log/terminal");
     await shows(page, "$");
@@ -4543,7 +4543,8 @@ export const TERMINAL_WAYS: Ways = {
     await tap(page.getByRole("button", { name: "Send", exact: true }));
     await until(async () => shell.typed.includes("echo two") && await line.inputValue() === "");
     await Bun.sleep(300);
-    deepEqual([shell.typed.split("cd shop").length, shell.typed.split("echo one").length, shell.typed.split("echo two").length, await line.inputValue()], [2, 2, 2, ""]);
+    // each line once, in its order, with an Enter behind it
+    deepEqual([shell.typed, await line.inputValue()], ["cd shop; echo one\recho two\r", ""]);
   } },
 
   "a file that arrives once somebody is at another terminal goes into none there": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
