@@ -47,9 +47,10 @@ export class Near {
     this.#parts = { box, page };
     /** Where one finger began that may go back, and whether it has moved anything. */
     let from: Point | null = null, goes = false;
-    hears("pointerdown", ({ pointerId, clientX: x, clientY: y, target }) => {
+    hears("pointerdown", ({ pointerId, pointerType, clientX: x, clientY: y, target }) => {
       goes = false;
-      if ((target as Element).closest(OVER)) return;
+      // a mouse on such a device is the page's, as on any other
+      if (pointerType === "mouse" || (target as Element).closest(OVER)) return;
       fingers.set(pointerId, { x, y });
       this.#pressed = (y - box.getBoundingClientRect().top - this.#view.y) / this.#view.by;
       this.#height = box.clientHeight;
@@ -75,7 +76,8 @@ export class Near {
       if (!fingers.delete(pointerId) || !from) return;
       const across = x - from.x, leads = type === "pointerup" && across > BACK && across > 2 * Math.abs(y - from.y);
       from = null;
-      if (leads) this.given.back();
+      // the page may have become theirs under the finger
+      if (leads && !this.given.uses()) this.given.back();
       else this.#draws(this.#view);
     });
     // Safari makes a press of two fingers that are lifted together, between them

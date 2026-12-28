@@ -202,9 +202,9 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
       <Address url={url} goes={mine || page === null ? open : null} wrong={failed === "address"} changes={() => line.fails(null)} input={address} back={toPage} />
       {mine && page.window && <button type="button" title={t.backToPage} disabled={lost} className={`${BUTTON} ${PLAIN}`} onClick={press({ type: "close_window", window: page.front! }, true)}>{t.closeWindow}</button>}
     </div>}
-    {uses && page && (isLeft ? <Whose says={t.terminalClosed}>{act(t.closePage, "close")}</Whose>
+    {uses && page && (isLeft ? <Whose says={t.terminalClosed}>{keys}{act(t.closePage, "close")}</Whose>
       : mine && page.driven ? <Whose asks sign={<Hand size={15} className="flex-none text-blocked" aria-hidden />} says={page.reason ? `“${page.reason}”` : t.youHave} more={t.cannotSee(agent ?? t.anAgent)}>{keys}{act(page.reason ? t.handDone : t.giveBack, "give", FIRST)}</Whose>
-      : mine ? agent && <Whose says={t.youHave}>{keys}{act(t.handTo(agent), "give")}</Whose>
+      : mine ? (agent || keys) && <Whose says={t.youHave}>{keys}{agent && act(t.handTo(agent), "give")}</Whose>
       : page.driven ? <Whose sign={!rests && <StatusSign status={pane.status} background={pane.background} />} says={t[rests ? "used" : "uses"](agent ?? t.anAgent)} more={!rests && last ? t.act(last) : undefined} isBad={last?.ends === "failed"}>{act(t.takeOver, "take")}</Whose>
       : <Whose says={t.nobodyUses} more={agent && !page.other ? t.goesOn(agent) : undefined}>{act(t.closePage, "close")}{act(t.useIt, "take")}</Whose>)}
     {/* where it was pressed, nothing happens before they have it: the button that gives it to them says so */}

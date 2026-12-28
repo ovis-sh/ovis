@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { BrowserInput, Pc } from "../protocol/v1.ts";
+import type { BrowserInput, Pane, Pc } from "../protocol/v1.ts";
 import type { ScriptedBrowser } from "./browser.ts";
 import type { ScriptedPc } from "./server.ts";
 import { push } from "./shop.ts";
@@ -1097,6 +1097,17 @@ export const BROWSER_WAYS: Ways = {
     deepEqual(await at(spot.x, spot.y), moved);
     await drags([[60, y], [100, y], [180, y]], [[340, y], [300, y], [200, y]]);
     ok(Math.abs((await at(0, 0)).width - 390) < 4);
+    // a page that becomes theirs under the finger keeps them there
+    const finger = (type: string, x: number): Promise<void> => picture(page).evaluate((canvas, [type, x]) => { canvas.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: "touch", clientX: x, clientY: 300, bubbles: true })); }, [type, x] as const);
+    await finger("pointerdown", 100);
+    await finger("pointermove", 220);
+    browser.put({ taken: true });
+    await see(page.getByText("You have this page"));
+    await finger("pointerup", 220);
+    ok(Math.abs((await at(0, 0)).x - whole.x) < 2);
+    equal(new URL(page.url()).pathname, "/pane/pay/web/-");
+    browser.put({ taken: false });
+    await gone(page.getByText("You have this page"));
     // where all of it is seen one finger leads back to the chat
     await drags([[100, 300], [160, 300], [220, 300]]);
     await until(() => new URL(page.url()).pathname === "/pane/pay");
@@ -1127,9 +1138,15 @@ export const BROWSER_WAYS: Ways = {
       says("pointerup", all.at(-1)!);
     }, all);
     await drag(y + 200, y + 150, y + 100);
-    await until(() => did("wheel").length > 0);
-    const down = browser.did.reduce((sum, one) => one.type === "wheel" ? sum + one.down : sum, 0);
-    ok(Math.abs(down - 100 * 1280 / width) < 2, `${down}`);
+    await until(() => Math.abs(browser.did.reduce((sum, one) => one.type === "wheel" ? sum + one.down : sum, 0) - 100 * 1280 / width) < 2);
+    // a mouse beside such a screen drags what is in the page
+    const turned = did("wheel").length, before = did("pointer").length;
+    await page.mouse.move(x + 40, y + 40);
+    await page.mouse.down();
+    await page.mouse.move(x + 100, y + 60, { steps: 3 });
+    await page.mouse.up();
+    await until(() => did("pointer").slice(before).some((one) => "do" in one && one.do === "up"));
+    equal(did("wheel").length, turned);
     // Safari makes a press of two fingers that are lifted together
     const { length } = did("pointer");
     await picture(page).evaluate((canvas) => {
@@ -1184,7 +1201,9 @@ export const BROWSER_WAYS: Ways = {
     await until(() => wrote(korean) === "암 그");
     // a tap elsewhere, or Enter: nothing of the last syllable comes along
     for (const ends of [() => page.touchscreen.tap(x + width / 2, y + height / 4), () => page.keyboard.press("Enter")]) {
+      const ended = browser.did.length, over = (): boolean => browser.did.slice(ended).some((one) => (one.type === "pointer" || one.type === "key" && one.key === "Enter") && one.do === "up");
       await ends();
+      await until(over);
       await until(async () => await page.evaluate(() => (document.activeElement as HTMLTextAreaElement).value) === " ");
       const from = browser.did.length;
       await strikes(["ㄴ", 0, "ㄴ"], ["ㅏ", 1, "나"]);
@@ -1203,9 +1222,12 @@ export const BROWSER_WAYS: Ways = {
     await page.setViewportSize({ width: 390, height: 420 });
     await until(async () => await low() < 400 && await low() > y);
     await page.setViewportSize({ width: 390, height: 760 });
+    // the one of the two fields that has not the keys is nobody's to come to
+    deepEqual(await page.locator("textarea[aria-hidden=true]").evaluateAll((all) => all.map((one) => (one as HTMLElement).tabIndex)), [-1]);
     // the keyboard of an Android phone tells of no key, but of what became of the field
+    const taken = browser.did.length;
     await field(page).evaluate((field) => { (field as HTMLTextAreaElement).value = ""; field.dispatchEvent(new InputEvent("input", { inputType: "deleteContentBackward", bubbles: true })); });
-    await until(() => browser.did.some((one) => one.type === "key" && one.do === "down" && one.key === "Backspace"));
+    await until(() => ["down", "up"].every((what) => browser.did.slice(taken).some((one) => one.type === "key" && one.do === what && one.key === "Backspace")));
     await keys.tap();
     await until(async () => await field(page).evaluate((field) => field !== field.ownerDocument.activeElement));
     browser.put({ pick: { id: "p1", kind: "list", x: .1, y: .1, width: .1, height: .03, value: "0", options: [{ label: "One" }, { label: "Two" }] } });
@@ -1216,6 +1238,12 @@ export const BROWSER_WAYS: Ways = {
     equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
     await button(page, "Give back").tap();
     await see(page.getByText("Claude Code is using it"));
+    // of a terminal without an agent nobody would have it back, and they write there all the same
+    browser.put({ taken: true, driven: false });
+    pc.put({ ...pc.entities.get("pane:pay") as Pane, agent: null });
+    await gone(button(page, "Hand it to Claude Code"));
+    await keys.tap();
+    await typesThere(page);
     // it had the size that it has all the while
     deepEqual(browser.rooms, []);
   } },

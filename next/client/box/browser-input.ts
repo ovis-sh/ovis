@@ -63,14 +63,16 @@ export function drives(canvas: HTMLElement, fields: readonly HTMLTextAreaElement
   /** The keyboard of an Android phone says only what became of the field: where that is empty nothing is taken away. So there is always something in it. */
   const EMPTY = finger ? " " : "";
   const empties = (): void => { field.value = sent = EMPTY; };
+  /** Nobody comes to one that has not the keys, by Tab neither. */
+  const rests = (one: HTMLTextAreaElement, does: boolean): void => { one.ariaHidden = does ? "true" : null; one.tabIndex = does ? -1 : 0; };
   /** The keyboard of an iPhone keeps the last syllable that it wrote in a field, whatever becomes of that, and puts it before the next one. In another field it begins anew. */
   const turns = (): void => {
     const before = field, had = document.activeElement === before;
     field = fields[(fields.indexOf(before) + 1) % fields.length]!;
     empties();
-    field.removeAttribute("aria-hidden");
+    rests(field, false);
     if (had) field.focus({ preventScroll: true });
-    if (field !== before) before.setAttribute("aria-hidden", "true");
+    if (field !== before) rests(before, true);
   };
   /** What the page shows as still being written, and what of the field it has for good. */
   let open = "", sent = "";
@@ -253,6 +255,6 @@ export function drives(canvas: HTMLElement, fields: readonly HTMLTextAreaElement
     if (begin({ type: "wheel", ...at(event), across: far(event.deltaX), down: far(event.deltaY), held: heldOf(event) })) event.preventDefault();
   });
   empties();
-  for (const one of fields) if (one !== field) one.setAttribute("aria-hidden", "true");
+  for (const one of fields) rests(one, one !== field);
   return () => { letGo(); over.abort(); };
 }
