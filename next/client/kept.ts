@@ -26,13 +26,13 @@ let store = opened();
 const going = new Set<IDBTransaction>();
 interface Turn { mode: IDBTransactionMode; isWhole: boolean; begins: () => void }
 const waits: Turn[] = [], begun = new Set<Turn>();
-let isLeft = false;
+/** `hurries`: the page may end without another word, so what somebody wrote waits for nothing: it is worth more than that another page need not wait. */
+let isLeft = false, hurries = false;
 function next(): void {
   const ahead = [...begun];
   for (const turn of [...waits]) {
     if (isLeft && !turn.isWhole) continue;
-    // what somebody wrote as they left is worth more than that another page need not wait
-    const isFree = isLeft || !ahead.some(({ mode }) => mode === "readwrite" || turn.mode === "readwrite");
+    const isFree = (hurries && turn.isWhole) || !ahead.some(({ mode }) => mode === "readwrite" || turn.mode === "readwrite");
     ahead.push(turn);
     if (!isFree) continue;
     waits.splice(waits.indexOf(turn), 1);
@@ -50,11 +50,14 @@ const inTurn = (mode: IDBTransactionMode, isWhole: boolean): Promise<() => void>
   next();
 });
 globalThis.addEventListener?.("pagehide", (event) => {
+  hurries = true;
+  next();
   if (!(event as PageTransitionEvent).persisted) return;
   isLeft = true;
   for (const all of going) try { all.abort(); going.delete(all); } catch { /* it has its commit, and is done without the page */ }
 });
-globalThis.addEventListener?.("pageshow", () => { isLeft = false; next(); });
+globalThis.addEventListener?.("pageshow", () => { isLeft = hurries = false; next(); });
+globalThis.document?.addEventListener("visibilitychange", () => { hurries = isLeft || document.hidden; next(); });
 
 /** One thing after the other, also where several windows ask. undefined where the browser keeps nothing. `isWhole`: it asks for nothing and commits, so a page that is left can still do it, and it is never given up: done later, it would go over what another tab wrote since. */
 export async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStore) => Pick<IDBRequest<T>, "result">, isWhole = false): Promise<T | undefined> {

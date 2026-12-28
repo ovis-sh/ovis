@@ -12797,6 +12797,36 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), 0);
   } },
 
+  "words that wait for their turn at the store are written down as the page is closed": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(`{
+      globalThis.wrote = [];
+      const { put, get } = IDBObjectStore.prototype;
+      IDBObjectStore.prototype.put = function (value, key) { wrote.push(String(key)); return put.call(this, value, key); };
+      // a look into the store that takes long, once somebody says so: asked again and again it keeps its turn
+      const { commit } = IDBTransaction.prototype;
+      IDBTransaction.prototype.commit = function () { if (this !== globalThis.looks || !globalThis.slow) commit?.call(this); };
+      IDBObjectStore.prototype.get = function (key) { const asked = get.call(this, key); if (globalThis.slow && !globalThis.looks) { globalThis.looks = this.transaction; const again = () => { if (globalThis.slow) get.call(this, key).onsuccess = again; }; asked.addEventListener("success", again); } return asked; };
+    }`);
+    await open("/pane/pay/chat");
+    await see(box(page));
+    await page.waitForTimeout(500);
+    await page.evaluate("globalThis.slow = true");
+    // what looks first begins, and does not end
+    pc.say("pay", { type: "text", id: "new", at: Date.now(), text: "Said just now." });
+    await see(page.getByText("Said just now."));
+    await until(() => page.evaluate<boolean>("globalThis.looks !== undefined"));
+    await page.evaluate("wrote.length = 0");
+    await page.locator("input[type=file]").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("words") });
+    await see(page.getByText("notes.txt"));
+    const files = (): Promise<boolean> => page.evaluate<boolean>("wrote.some((key) => key.startsWith('draft:'))");
+    await page.waitForTimeout(300);
+    equal(await files(), false, "it waited for nothing here, and so shows nothing");
+    // no task runs any more after that, as in a page that is closed
+    equal(await page.evaluate<boolean>(`(async () => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false })); for (let i = 0; i < 50; i += 1) await null; return wrote.some((key) => key.startsWith("draft:")); })()`), true);
+    await page.evaluate("globalThis.slow = false");
+  } },
+
   "a page of several PCs that is left and stands still from then on holds up no other page at the store": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
