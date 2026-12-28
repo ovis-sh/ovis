@@ -18,6 +18,8 @@ import { deviceOs, thisDeviceLabel } from "./lib/phone.ts";
 import { nameTails, tailedName } from "./lib/pcNames.ts";
 import { serverIdOfPath, shellMode } from "./lib/shellMode.ts";
 
+/** So long the account's service may take to say by whom one signs in. */
+const OFFERED_MS = 5_000;
 const store = indexedAccountStore, patience = (): AbortSignal => AbortSignal.timeout(15_000);
 const os = () => deviceOs(navigator.userAgent, navigator.maxTouchPoints);
 /** Only what kind of fault it was: what a service says may have more in it. */
@@ -53,7 +55,7 @@ type EachPc = (act: (fetch: (target: string, init?: RequestInit) => Promise<Resp
 async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: boolean, eachPc: EachPc): Promise<SignedIn> {
   const service = indexedAccountService.forSignIn(session), own = service.ownSignIn(patience()).catch(() => false);
   /** Whether this sign-in may remove something: not one made with a code, nor one by a way that was only just added to the account, or of which the service says nothing. */
-  const removes = async (): Promise<boolean> => { const [isOwn, ways] = await Promise.all([own, service.identities().catch(() => null)]); return isOwn && isSettled(session.provider, ways, accountNow()); };
+  const removes = async (): Promise<boolean> => { const [isOwn, ways] = await Promise.all([own, soon(service.identities(), OFFERED_MS).catch(() => null)]); return isOwn && isSettled(session.provider, ways, accountNow()); };
   return {
     provider: session.provider, account: session.account, as: asOf(session),
     devices: async () => {
@@ -94,7 +96,7 @@ async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: b
     },
     ends: async () => {
       // where the service says nothing of it, it says no itself as it is asked
-      const [isOwn, ways] = await Promise.all([service.ownSignIn(patience()).catch(() => true), service.identities().catch(() => null)]);
+      const [isOwn, ways] = await Promise.all([service.ownSignIn(AbortSignal.timeout(OFFERED_MS)).catch(() => true), soon(service.identities(), OFFERED_MS).catch(() => null)]);
       if (!isOwn) return "elsewhere";
       if (ways && !isSettled(session.provider, ways, accountNow())) return "later";
       return {
@@ -121,9 +123,6 @@ function ended(error: unknown, signal: AbortSignal): SignInEnd {
   if (error instanceof SignInError) return error.code === "denied" || error.code === "expired" ? error.code : "failed";
   return error instanceof TypeError || (error instanceof AccountServiceError && error.status >= 500) ? "unreachable" : "failed";
 }
-
-/** So long the account's service may take to say by whom one signs in. */
-const OFFERED_MS = 5_000;
 
 /** The account as this page may use it: null where it cannot sign in, as a page that a PC hands out without https. */
 export async function account(eachPc: EachPc = async () => {}, pairing: () => PendingPairing | undefined = () => undefined): Promise<Account | null> {

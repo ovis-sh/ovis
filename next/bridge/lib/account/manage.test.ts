@@ -271,6 +271,13 @@ it("leaves alone whoever signed in meanwhile, here and at the service", async ()
   expect([await isThere(asked), await isThere(session)]).toEqual([true, true]);
 });
 
+it("forgets that sign-in also where this device's key cannot be read, and what was to be said of an earlier one of that account", async () => {
+  await signIn();
+  await store.set("ended_signin", { account: ACCOUNT, sign_in_id: "e".repeat(32) });
+  await deleteAccount(mine(), { ...store, key: () => Promise.reject(new Error("unreadable")) }, session);
+  expect([await store.get("session"), await store.get("ended_signin")]).toEqual([undefined, undefined]);
+});
+
 it("keeps the account and the sign-in where the service says no", async () => {
   const says = async (): Promise<string> => { try { await deleteAccount(mine(), store, session); return "gone"; } catch (error) { return (error as { code: string }).code; } };
   await signIn();

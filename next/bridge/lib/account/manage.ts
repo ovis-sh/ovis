@@ -38,7 +38,7 @@ export async function deleteAccount(service: AccountService, store: AccountStore
   await service.deleteAccount();
   // a key that cannot be read is not cleared on a guess
   if (await store.key().then(() => true, () => false)) return store.clear(undefined, { only: (current) => current === undefined || sameSignIn(current, session), spare: ["pending", "generation"] });
-  await store.update("session", (current) => current && sameSignIn(current, session) ? undefined : current);
+  await store.updateMany(["session", "ended_signin"], ({ session: now, ended_signin: ended }) => ({ session: now && sameSignIn(now, session) ? undefined : now, ended_signin: ended?.account === session.account ? undefined : ended }));
 }
 
 /** `Waiting`: this sign-in was made with a code, so another device of the account has to say yes. */
