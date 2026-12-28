@@ -2,7 +2,7 @@ import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGENTS, agentOf, asWords, asWritten } from "../agents/index.ts";
+import { AGENTS, whoRuns } from "../agents/index.ts";
 import type { Answer } from "../protocol/v1.ts";
 import { Chats } from "./chats.ts";
 import { type Counts, delivered } from "./counts.ts";
@@ -15,11 +15,11 @@ import { Turns } from "./turns.ts";
 /** A pane whose agent shows and is, after so many keys and pastes, what these say; `typed` keeps them. */
 /** No process has it: what one was given would tell where its records are. */
 const NOBODY = 2 ** 30;
-function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({}), history?: (typed: number) => string, takes: { key: number; look: number; /** A runtime that has other calls before this one. */ waits?: () => void } = { key: 0, look: 0 }) {
+function pane(agent: string, screen: (typed: number) => string, state: (typed: number) => Partial<State> = () => ({}), history?: (typed: number) => string, takes: { key: number; look: number; /** A runtime that has other calls before this one. */ waits?: () => void; /** The program in front, where the runtime calls the pane by another one's name. */ runs?: string } = { key: 0, look: 0 }) {
   const typed: Input[] = [], written: string[] = [];
   const none = (): never => { throw new Error("Nobody asks for this"); };
   const runtime: Runtime = {
-    kind: "herdr", read: none, history: history ? async () => history(typed.length) : none, running: history ? async () => ({ folder: "/none", processes: [{ pid: NOBODY, argv: [agent] }], session: null }) : none, open: none, change: none, watched: none, seen: none, screen: async () => { const shown = screen(typed.length); await Bun.sleep(takes.look); return shown; },
+    kind: "herdr", read: none, history: history ? async () => history(typed.length) : none, running: async () => ({ folder: "/none", processes: [{ pid: NOBODY, argv: [takes.runs ?? agent] }], session: null }), open: none, change: none, watched: none, seen: none, screen: async () => { const shown = screen(typed.length); await Bun.sleep(takes.look); return shown; },
     state: async () => ({ agent, status: "idle", mark: "1", since: null, ...state(typed.length) }), type: async (_, input, access) => { takes.waits?.(); await Bun.sleep(takes.key); access?.throwIfAborted(); typed.push(input); },
   };
   const chats = new Chats(runtime), questions = new Questions(runtime, chats), talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns(), (pane) => { written.push(pane); });
@@ -423,8 +423,16 @@ it("gives each agent a message that begins with the sign of its shell as words, 
   let looks = 0;
   const late = pane("claude", (after) => after === 1 ? draft.replace("leftover 글", " !ls -la /shop") : draft.replace("leftover 글", ""), (after) => ({ ...looks++ === 0 && { agent: "newcomer" }, mark: after > 1 ? "3" : "1" }));
   expect([await late.message("!ls -la /shop"), late.typed[0]]).toEqual(["delivered", { text: " !ls -la /shop" }]);
-  // what a stop puts back is given back as it was written
-  for (const id of ["claude", "codex", "pi", "omo", "opencode", "omp", "hermes", "copilot", "agy", "grok"]) expect([id, ...["!ls", "ls !", " ls"].map((text) => asWritten(agentOf(id), asWords(agentOf(id), text)))]).toEqual([id, "!ls", "ls !", " ls"]);
+  // herdr calls OmO "claude" while that asks Claude: what runs there decides, and not the name
+  const called = pane("claude", (after) => after === 1 ? draft.replace("leftover 글", "!ls -la /shop") : draft.replace("leftover 글", ""), (after) => ({ mark: after > 1 ? "3" : "1" }), undefined, { key: 0, look: 0, runs: "/usr/bin/omo" });
+  await called.message("!ls -la /shop");
+  expect(called.typed[0]).toEqual({ text: "\u200b!ls -la /shop" });
+  const claude = AGENTS.find(({ id }) => id === "claude")!, who = (...programs: string[][]): string | undefined => whoRuns(claude, programs)?.id;
+  expect([who(["omo"], ["claude"]), who(["sh", "x.sh"], ["/opt/bin/omo"]), who(["claude", "--resume"], ["omo"]), who(["node", "/usr/lib/claude/cli.js"]), who(["C:\\bin\\claude.exe"])]).toEqual(["omo", "omo", "claude", "claude", "claude"]);
+  // where no program can be seen nobody knows, and nothing is typed
+  expect([who(), who(["sh"])]).toEqual([undefined, undefined]);
+  const unseen = pane("claude", () => draft.replace("leftover 글", ""), undefined, undefined, { key: 0, look: 0, runs: "sh" });
+  expect([await unseen.message("!ls"), unseen.typed]).toEqual(["refused", []]);
   // those with the sign that nobody sees cut the blank off, and OpenCode runs nothing that is put in at once
   expect(Object.fromEntries(AGENTS.map(({ id, shell }) => [id, shell]))).toEqual({ claude: " ", codex: " ", agy: " ", grok: " ", opencode: "", pi: "\u200b", omo: "\u200b", omp: "\u200b", hermes: "\u200b", copilot: "\u200b", cursor: undefined });
   // of any other nobody knows whether it runs that: it is told so, and nothing is typed. Other words go
@@ -497,12 +505,11 @@ it("gives a new agent its first message once, when its line has stood for a mome
   expect([(await waits).result, ends.typed]).toEqual(["refused", []]);
   // a line that stands is there, however long the looks at it took
   let clock = 0;
-  const slow = pane("claude", (after) => line(after === 1 ? "Go on" : ""), (after) => ({ status: after > 1 ? "working" : "idle", mark: `${after}` }), () => ""), now = Date.now, time = spyOn(Date, "now").mockImplementation(() => now() + clock);
+  let looked = 0;
+  const slow = pane("claude", (after) => { if (after === 0 && ++looked === 3) clock = 61_000; return line(after === 1 ? "Go on" : ""); }, (after) => ({ status: after > 1 ? "working" : "idle", mark: `${after}` }), () => ""), now = Date.now, time = spyOn(Date, "now").mockImplementation(() => now() + clock);
   try {
-    const sent = slow.talk.first("p", { ...given, request: crypto.randomUUID() }, new AbortController().signal);
-    await Bun.sleep(300);
-    clock = 61_000;
-    expect((await sent).result).toBe("delivered");
+    expect((await slow.talk.first("p", { ...given, request: crypto.randomUUID() }, new AbortController().signal)).result).toBe("delivered");
+    expect(clock).toBe(61_000);
   } finally { time.mockRestore(); }
 }, 10_000);
 
@@ -558,6 +565,10 @@ it("types nothing that still waits for its runtime as the access of who sent it 
   ending = true;
   expect((await talk.message("p", { request: request(), text: "Not typed", files: [], conversation: null }, over.signal)).result).toBe("refused");
   expect(await talk.stop("p", { request: request() })).toMatchObject({ result: "delivered", back: [{ request: first, text: "The first one" }] });
+  // and as they wrote it, whatever was put before it to make it words
+  const bang = pane("claude", (after) => after === 0 ? line("") : after === 1 ? line(" !!say it") : after === 2 ? `❯  !!say it\n${line("")}` : line(" !!say it"), (after) => after < 2 ? { status: "idle", mark: "1" } : after === 2 ? { status: "working", mark: "2" } : { status: "idle", mark: "3" });
+  expect((await bang.talk.message("p", { request: first, text: "   !!say it", files: [], conversation: null })).result).toBe("delivered");
+  expect(await bang.talk.stop("p", { request: request() })).toMatchObject({ result: "delivered", back: [{ request: first, text: "   !!say it" }] });
 }, 20_000);
 
 it("counts what was done, once for a request that is made again, and not what was refused", async () => {

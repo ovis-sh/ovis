@@ -84,12 +84,19 @@ export const closeBackslash = (agent: string | null, text: string): string =>
   agentDriver(agent).backslashContinuesLine ? text.replace(/\\(\u001b\[201~)?$/, "\\ $1") : text;
 
 const PASTE_OPEN = "\u001b[200~";
-/** A chat or queued message, or a task, as it is typed: one that begins with "!" is words, and no command for the agent's shell, or refused where nobody knows how. In a framed payload it stands behind the opening paste marker. */
-export function messageForBox(agent: string | null, text: string): string {
-  const closed = closeBackslash(agent, text), open = closed.startsWith(PASTE_OPEN) ? PASTE_OPEN : "", words = closed.slice(open.length).trimStart(), before = agentDriver(agent).bangAsWords;
+/** A chat or queued message, or a task, as it is typed: one that begins with "!" is words, and no command for the agent's shell, or refused where nobody knows how. `runs`: the agent that takes it, where the pane's label is another one's. In a framed payload it stands behind the opening paste marker. */
+export function messageForBox(agent: string | null, text: string, runs = agent): string {
+  const closed = closeBackslash(agent, text), open = closed.startsWith(PASTE_OPEN) ? PASTE_OPEN : "", words = closed.slice(open.length).trimStart(), before = agentDriver(runs).bangAsWords;
   if (!words.startsWith("!")) return closed;
   if (before === undefined) throw new HerdrError("invalid_submit_text", "Not sent: a message that begins with \"!\" may be run as a command here. Put a word before it.");
   return before === "" ? closed : open + before + words;
+}
+
+/** The agent that would run a message which begins with "!": herdr labels an OmO `claude` while that asks Claude. null where one may be there and nothing tells. */
+export async function runsBang(paneId: string, agent: string | null, text: string, roots?: Awaited<ReturnType<typeof paneProcessRoots>> | null): Promise<string | null> {
+  if (!agentDriver(agent).labelsOmoToo || !text.trimStart().startsWith("!")) return agent;
+  const { omo, pid } = roots ?? await paneProcessRoots(paneId, agent);
+  return omo?.held ? "omo" : omo || pid === null ? null : agent;
 }
 
 /** How long after its process starts an omp that has not reported is waited for: from cold it takes up to about 20 s. */
@@ -743,9 +750,11 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           agent = resolveAgent(pane, typingRoots(roots)).agent;
         }
         const switched = modelSwitchText(agent, text);
-        const boxed = fromTerminal ? closeBackslash : messageForBox, sent = boxed(agent, switched);
+        const runs = fromTerminal ? agent : await runsBang(paneId, agent, switched, labelledClaude);
+        inTime();
+        const boxed = (body: string): string => fromTerminal ? closeBackslash(agent, body) : messageForBox(agent, body, runs), sent = boxed(switched);
         sentText = sent;
-        payload = switched === text ? boxed(agent, payload) : sent;
+        payload = switched === text ? boxed(payload) : sent;
         if (pane && agent === "omp") {
           pane = await untilOmpReported(paneId, pane, inTime, options);
           // the last look waited on herdr: the device may have lost its access meanwhile

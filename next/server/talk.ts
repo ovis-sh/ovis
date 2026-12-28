@@ -1,6 +1,6 @@
 import type { Press } from "../agents/agent.ts";
 import { effortsNow } from "../protocol/models.ts";
-import { asWords, asWritten, mayRun } from "../agents/index.ts";
+import { asWords, mayRun, whoRuns } from "../agents/index.ts";
 import { type AllowsChange, type Answer, type ConversationChange, KEYS, type Message, type ModelChange, type Receipt, type Stop } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import type { Begins } from "./counts.ts";
@@ -50,7 +50,7 @@ const draftIn = (look: Look): string | undefined => line(look) === "draft" ? loo
 /** What it says, wrapped or not: without blanks, the lines of boxes, and what a terminal draws in its own way. */
 const squeezed = (text: string): string => Bun.stripANSI(text).normalize("NFC").replace(/[^\p{L}\p{N}!-~]+/gu, "");
 /** What somebody sent. */
-interface Said { request: string; text: string }
+interface Said { request: string; text: string; /** As somebody wrote it, where it went in otherwise. */ written?: string }
 /** Where that went, as its receipt tells it. */
 type Place = Extract<Receipt, { result: "delivered" }>["place"];
 /** Its words without what parts them: a line wraps them as it likes. */
@@ -349,7 +349,7 @@ export class Talk {
       if (this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
       let before = await this.#look(pane);
       // each file on a line of its own: its path, which every agent reads, as this one takes it in by itself
-      const said = (): string => [asWords(before?.agent, text.trimEnd()), ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + (before?.agent?.names?.(path) ?? path)))].filter(Boolean).join("\n");
+      const said = (own = text.trimEnd()): string => [own, ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + (before?.agent?.names?.(path) ?? path)))].filter(Boolean).join("\n");
       // an agent that draws itself anew has no line for a moment
       if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
       if (before && !before.question && conversation !== undefined) {
@@ -376,11 +376,13 @@ export class Talk {
         return { result: "refused", why: "draft", draft };
       }
       // as the agent takes it that is there now: the first look may not have known which one that is
-      const told = said();
+      // herdr-core knows by what the agent itself reports
+      const agentNow = agent && /^\s*!/.test(text) && this.runtime.kind === "herdr" ? whoRuns(agent, (await this.runtime.running(pane)).processes.map(({ argv }) => argv)) : agent;
+      const written = said(), told = said(asWords(agentNow, text.trimEnd()));
       // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
       const words = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(told) ? `${told} ` : told;
       if (held === null || !told) return { result: "refused", why: held === null ? "no_input" : "failed" };
-      if (mayRun(agent, text)) return { result: "refused", why: "command" };
+      if (mayRun(agentNow, text)) return { result: "refused", why: "command" };
 
       if (await hasLeft() || this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
       access?.throwIfAborted();
@@ -388,7 +390,7 @@ export class Talk {
       this.writes(pane);
       const command = words.startsWith("/"), prev = this.#said.get(pane);
       const sameTurn = prev !== undefined && (!rests(state) || (prev.before !== null && prev.before === state.mark));
-      const note = { before: sameTurn ? prev.before : null, at: sameTurn ? prev.at : 0, items: [...sameTurn ? prev.items : [], { request, text: words }] };
+      const note = { before: sameTurn ? prev.before : null, at: sameTurn ? prev.at : 0, items: [...sameTurn ? prev.items : [], { request, text: words, ...told !== written && { written } }] };
       this.#said.set(pane, note);
       this.#put.delete(pane);
       this.chats.sent.set(pane, { text: words, at: Date.now() });
@@ -612,7 +614,7 @@ export class Talk {
       const { look: after } = await this.#see(pane, (now) => now !== null && line(now) === "draft", 2, BACK_MS), put = after && draftIn(after), back = put && madeOf(put, said.items);
       if (!back) return { result: "delivered" };
       this.#put.set(pane, { stop: request, line: heldIn(after) });
-      return { result: "delivered", back: back.map(({ text, ...one }) => ({ ...one, text: asWritten(after.agent, text) })) };
+      return { result: "delivered", back: back.map(({ request, text, written = text }) => ({ request, text: written })) };
     } catch {
       return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
     }

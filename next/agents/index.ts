@@ -22,12 +22,23 @@ export const isAgent = (name: string): boolean => byName.has(name);
 /** The folder of the agent a runtime calls `name`, where there is one. */
 export const agentOf = (name: string): Agent | undefined => byName.get(name);
 
+/**
+ * Which agent takes what is typed into a pane that herdr calls `agent`, by the programs in front there, the one that has the
+ * terminal first: another one may be called so, as OmO is "claude" while it asks that. null where that may be, and no program tells.
+ */
+export function whoRuns(agent: Agent, programs: readonly (readonly string[])[]): Agent | null {
+  const other = AGENTS.find(({ alsoCalled }) => alsoCalled === agent.id);
+  if (!other) return agent;
+  for (const argv of programs) {
+    if (other.builtOn!.runs(argv)) return other;
+    if (argv.slice(0, 2).some((word) => word.split(/[\\/]/).some((part) => part.replace(/\.(?:exe|cmd|js)$/i, "") === agent.id))) return agent;
+  }
+  return null;
+}
 /** Whether that agent might run it in its shell, whatever is put before it. */
 export const mayRun = (agent: Agent | null | undefined, text: string): boolean => agent?.shell === undefined && /^\s*!/.test(text);
 /** A message for that agent as it is typed: one that begins with "!" is words as well, and no command for the shell. */
 export const asWords = (agent: Agent | null | undefined, text: string): string => agent?.shell && /^\s*!/.test(text) ? agent.shell + text.trimStart() : text;
-/** The same as somebody wrote it. */
-export const asWritten = (agent: Agent | null | undefined, text: string): string => agent?.shell && text.startsWith(`${agent.shell}!`) ? text.slice(agent.shell.length) : text;
 
 /** The agent a runtime calls `name`; one without a folder keeps the runtime's word. */
 export function agentNamed(name: string): { id: string; name: string } {
