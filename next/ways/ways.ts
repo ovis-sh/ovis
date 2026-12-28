@@ -1124,26 +1124,6 @@ export const WAYS: Ways = {
     await see(page.locator(".answered", { hasText: /^Send answer$/ }));
   } },
 
-  "a question that needs no answer is skipped, and one that does has no button for that": { async walk({ page, pc, open }) {
-    pc.gone("question:q1");
-    pc.put(inWords({ id: "q2", many: true, write: true, skip: "right" }));
-    pc.onAnswer = (question, answer) => { pc.gone(`question:${question.id}`); if (answer.skip) pc.put(inWords({ id: "q3" })); };
-    await open();
-    const skip = card(page).getByRole("button", { name: "Skip question" });
-    await see(skip);
-    // whoever has begun an answer sends that
-    await tap(option(page, 1));
-    await gone(skip);
-    await tap(option(page, 1));
-    pc.next = (request) => ({ request, result: "unclear" });
-    await tap(skip);
-    await see(card(page).getByText("The next question did not come. Look at the terminal."));
-    await tap(skip);
-    await until(() => pc.typed.at(-1) === "pay answers q2: skip");
-    await ready(option(page, 2));
-    equal(await skip.count(), 0);
-  } },
-
   "one goes back to the question before, which shows what it was answered with": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.put(inWords({ id: "q2", write: true, back: "left" }));

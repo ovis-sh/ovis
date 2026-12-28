@@ -140,7 +140,7 @@ export class Talk {
 
   /** `access` ends when the one who asks may type no more: from then on no key goes in for them. */
   answer(pane: string, given: Answer, access?: AbortSignal, begins?: Begins): Promise<Receipt> {
-    return this.#once(pane, given.request, () => given.screen === undefined && !given.back && !given.skip ? this.#answer(pane, given, access) : this.#key(pane, given, access), begins);
+    return this.#once(pane, given.request, () => given.screen === undefined && !given.back ? this.#answer(pane, given, access) : this.#key(pane, given, access), begins);
   }
 
   /** Into the terminal at once: what works on something else puts it into its own queue. */
@@ -284,8 +284,8 @@ export class Talk {
     return last ? { result: "unclear" } : { result: "refused", why: "failed" };
   }
 
-  /** Into a dialog that nobody can read: the one key, or the words, that somebody chose, while the terminal shows what they saw. Or, in one that can be read, the key that leads back, or on without an answer. */
-  async #key(pane: string, { question: id, options: [key], text, screen, back, skip }: Answer, access?: AbortSignal): Promise<Result> {
+  /** Into a dialog that nobody can read: the one key, or the words, that somebody chose, while the terminal shows what they saw. Or, in one that can be read, the key that leads back. */
+  async #key(pane: string, { question: id, options: [key], text, screen, back }: Answer, access?: AbortSignal): Promise<Result> {
     // one letter is a key too: a program that waits for a `y` takes no paste for it
     const chosen: Input | null = key !== undefined ? KEYS.some((known) => known === key) ? { key } : null : text ? /^[!-~]$/.test(text) ? { key: text } : { text } : null;
     const stands = (now: Look | null): boolean => now?.question?.id === id && now.question.screen?.id === screen;
@@ -293,7 +293,7 @@ export class Talk {
     try {
       const look = await this.questions.look(pane);
       if (!stands(look)) return { result: "gone", now: look?.question ?? null };
-      const leads = back ? look!.question!.back : look!.question!.skip, input = !back && !skip ? chosen : leads ? { key: leads } : null;
+      const input = !back ? chosen : look!.question!.back ? { key: look!.question!.back } : null;
       if (!input) return { result: "refused", why: "failed" };
       access?.throwIfAborted();
       typed = true;

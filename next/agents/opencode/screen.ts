@@ -96,7 +96,7 @@ function form(box: readonly Cell[][], parts: string[][]): Dialog | null {
   const under = write && !writing && line[0]!.color !== "" && line[0]!.color === line.at(-1)!.color;
   const given = { options: rows.flatMap((_, at) => taken[at] ? String(at + 1) : []), text: had && (had.taken || !many) ? had.words : null }, text = asProse(head, columns - 6);
   return {
-    asked: { text, about: null, many, write, prose: true, ...place, ...back, ...!several ? {} : given.options.length > 0 || given.text !== null ? { given } : writing ? {} : /* none of them has to be answered: at the end it says which were not */ { skip: "right" }, options: options(labels.slice(0, rows.length), details) },
+    asked: { text, about: null, many, write, prose: true, ...place, ...back, ...several && (given.options.length > 0 || given.text !== null) ? { given } : {}, options: options(labels.slice(0, rows.length), details) },
     ticks: taken.slice(0, rows.length), own: !writing ? null : empty ? [] : typed, had, lines: write && !empty && details.at(-1) !== null,
     page: [...pages, text].join("\n"), keys: rows.map((_, at) => under ? "up" : at < 9 ? String(at + 1) : null),
   };

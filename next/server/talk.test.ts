@@ -26,7 +26,7 @@ function pane(agent: string, screen: (typed: number) => string, state: (typed: n
   return {
     typed, written, talk, asked: async () => (await questions.look("p"))!.question!.id, look: async () => { program = (await chats.program("p"))!; }, change: async (to: { model: string } | { effort: string }) => await talk.model("p", { request: crypto.randomUUID(), program, ...to }), stop: async () => (await talk.stop("p", { request: crypto.randomUUID() })).result,
     message: async (text: string, over?: string) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation: null, over })).result,
-    answer: async (text: string | null, more: Partial<Pick<Answer, "back" | "skip" | "options" | "over">> = {}) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text, ...more })).result,
+    answer: async (text: string | null, more: Partial<Pick<Answer, "back" | "options" | "over">> = {}) => (await talk.answer("p", { request: crypto.randomUUID(), question: (await questions.look("p"))!.question!.id, options: [], text, ...more })).result,
   };
 }
 const recorded = (name: string): Promise<string> => Bun.file(join(import.meta.dir, "../agents", name)).text();
@@ -207,13 +207,6 @@ it("answers a request while its countdown runs on, and waits with Enter where th
   expect(typed).toEqual([{ key: "down" }, { key: "enter" }]);
   expect(seen[2]! - seen[1]!).toBeGreaterThan(300);
 }, 10_000);
-
-it("goes on without an answer only where the program asks for none", async () => {
-  const [open, next, sends] = await Promise.all(["field", "narrow", "review-narrow"].map((name) => recorded(`opencode/recordings/2.2.2-question-${name}.ansi`))) as [string, string, string];
-  const { answer, typed } = pane("opencode", (after) => [open, next, sends][after] ?? "", () => ({ status: "blocked", mark: "p.0" }));
-  expect([await answer(null, { skip: true }), await answer(null, { skip: true }), await answer(null, { skip: true })]).toEqual(["delivered", "delivered", "refused"]);
-  expect(typed).toEqual([{ key: "right" }, { key: "right" }]);
-});
 
 it("goes back to the question before where there is one, and puts other words in the place of those it was answered with", async () => {
   const [second, first, own] = await Promise.all(["many", "option", "own"].map((name) => recorded(`claude/recordings/2.1.357-ask-back-${name}.ansi`))) as [string, string, string];

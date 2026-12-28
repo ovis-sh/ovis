@@ -243,8 +243,6 @@ export const Question = z.object({
   ends: z.optional(time),
   /** The key that leads back to the question before this one, where there is one now. */
   back: z.optional(z.string()),
-  /** The key that leads on without an answer, where its program asks for none and has none yet. */
-  skip: z.optional(z.string()),
   /** What it is answered with already, as its program shows that: somebody has come back to it. `text` is only there while nobody can be writing it in the terminal. */
   given: z.optional(z.object({ options: z.array(id), text: z.nullable(z.string()) })),
   /** What the terminal shows of a dialog that cannot be read. `id` is another one whenever that is, but for a time that runs on: the question stays the same one while somebody moves in it. */

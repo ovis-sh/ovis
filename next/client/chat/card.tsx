@@ -67,8 +67,8 @@ export function Card({ address, question, behind, sent, drafts, answer: say, wat
   const { fresh, anew, begins, isMeant } = useRead(`${askedIn(question)}${sent && isTrouble(sent) ? sent.request : ""}${behind}${screen !== undefined && !keyed}`);
   /** Down to one line, so that what the answer depends on can be read above it. */
   const [folded, setFolded] = useState(false);
-  /** What came of the way back, or on. It is worth nothing later: without a connection it only says so. */
-  const [turned, setTurned] = useState<"sending" | "lost" | "back" | "skip" | null>(null);
+  /** What came of the way back. It is worth nothing later: without a connection it only says so. */
+  const [turned, setTurned] = useState<"sending" | "lost" | "unclear" | null>(null);
   const still = fresh || watch || out !== undefined || turned === "sending";
   const words = own.trim() || null;
   const press = (id: string): void => {
@@ -83,17 +83,17 @@ export function Card({ address, question, behind, sent, drafts, answer: say, wat
     answer(many ? chosen.filter((id) => options.some((option) => option.id === id)) : [], words);
   };
   const answer = (ids: string[], words: string | null): void => { setTurned(null); say(ids, words); };
-  const turn = async (way: "back" | "skip"): Promise<void> => {
+  const turn = async (): Promise<void> => {
     if (!isMeant() || still) return;
     setTurned("sending");
-    const receipt = await act(`${address}/v1/panes/${encodeURIComponent(question.pane)}/answer`, { request: uuid(), question: question.id, options: [], text: null, [way]: true }).catch(() => navigator.onLine ? undefined : null);
+    const receipt = await act(`${address}/v1/panes/${encodeURIComponent(question.pane)}/answer`, { request: uuid(), question: question.id, options: [], text: null, back: true }).catch(() => navigator.onLine ? undefined : null);
     // the other question may be a moment behind: this one is new again
     anew();
-    setTurned(receipt === null ? "lost" : receipt?.result === "delivered" ? null : way);
+    setTurned(receipt === null ? "lost" : receipt?.result === "delivered" ? null : "unclear");
   };
   /** What stands over the question, while there is room for both. */
   const head = folded ? undefined : plan ? t.planReady : topic, dot = <i className="size-1.75 flex-none rounded-full bg-accent" />, count = nth && <small className="flex-none text-xs text-dim tabular-nums">{nth}</small>;
-  const said = turned ? { sending: t.sending, lost: t.connection.lost, back: t.notBack, skip: t.notOn }[turned] : sent && saidOf(sent);
+  const said = turned ? { sending: t.sending, lost: t.connection.lost, unclear: t.notBack }[turned] : sent && saidOf(sent);
 
   const ticked = out?.options ?? (many ? chosen : before?.options ?? []), kinds = grants(options.map(({ label }) => label));
   const [told, warned] = about && command ? besides(about, command) : [];
@@ -101,7 +101,7 @@ export function Card({ address, question, behind, sent, drafts, answer: say, wat
   return (
     <section className="card mx-auto mb-2 flex max-h-[max(60%,min(85%,32rem))] w-[calc(100%-1.5rem)] max-w-(--chat-width) flex-col gap-2 overflow-y-auto overscroll-contain rounded-2xl border border-hair-strong bg-well p-2 shadow-card" aria-label={t.question} {...begins}>
       <div className={folded ? "flex-none" : ASKED}><header className={`flex items-start gap-2 pl-2 [--fades:3rem] ${folded ? "" : SCROLLS}`}>
-        {question.back && !watch && <button type="button" className="sticky top-0 -ml-1 flex min-h-8.5 flex-none items-center gap-1 self-start rounded-sm bg-well px-2 text-xs text-dim -outline-offset-2 hover:bg-hover aria-disabled:opacity-50 touch:min-h-11 touch:text-sm" aria-disabled={still} onClick={() => void turn("back")}><ArrowLeft size={14} />{t.back}</button>}
+        {question.back && !watch && <button type="button" className="sticky top-0 -ml-1 flex min-h-8.5 flex-none items-center gap-1 self-start rounded-sm bg-well px-2 text-xs text-dim -outline-offset-2 hover:bg-hover aria-disabled:opacity-50 touch:min-h-11 touch:text-sm" aria-disabled={still} onClick={() => void turn()}><ArrowLeft size={14} />{t.back}</button>}
         <div className="my-auto min-w-0 flex-1 space-y-1">
           {head && <p className="flex items-baseline gap-2">{dot}<b className="min-w-0 flex-1 text-sm font-semibold break-words text-strong">{head}</b>{count}</p>}
           <div className="flex items-baseline gap-2">{!head && dot}
@@ -150,10 +150,7 @@ export function Card({ address, question, behind, sent, drafts, answer: say, wat
           <textarea className="max-h-36 min-h-8.5 w-full resize-none rounded-md border border-line-strong bg-input px-3 py-1.5 text-text [field-sizing:content] touch:min-h-11 touch:py-2.5 text-chat/normal touch:text-[length:max(16px,var(--chat-size))]" rows={1} value={out ? out.text ?? "" : own} placeholder={plan ? t.mendPlan : t.ownWords} aria-label={plan ? t.mendPlan : t.ownWords} readOnly={out !== undefined} onChange={({ target: { value } }) => { setOwn(value); if (value) begun.delete(emptied); else begun.set(emptied, true); drafts.write(place, { text: value, files: [], to: question.id }); }}
             onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.altKey && (settings.enterSends || event.metaKey || event.ctrlKey) && (!composes(event.nativeEvent) || onceWhole(event.nativeEvent))) { event.preventDefault(); if (words && !event.nativeEvent.isComposing) hand(); } }} />
         </label>}
-        {!watch && (many || words || sends || question.skip) && <div className="mx-2 mb-1 flex flex-none flex-wrap gap-2">
-          {(many || words || sends) && <button type="button" className="min-h-8.5 rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!sends && !words && chosen.length === 0)} onClick={sends ? () => press(options[0]!.id) : hand}>{t.submit}{many && ticked.length > 0 && ` (${ticked.length})`}</button>}
-          {question.skip && !words && !(many && ticked.length > 0) && <button type="button" className="min-h-8.5 rounded-md border border-line-strong px-4 text-text hover:bg-hover aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still} onClick={() => void turn("skip")}>{t.skip}</button>}
-        </div>}
+        {!watch && (many || words || sends) && <button type="button" className="mx-2 mb-1 min-h-8.5 flex-none self-start rounded-md bg-primary px-4 font-medium text-on-primary aria-disabled:opacity-50 touch:min-h-11" aria-disabled={still || (!sends && !words && chosen.length === 0)} onClick={sends ? () => press(options[0]!.id) : hand}>{t.submit}{many && ticked.length > 0 && ` (${ticked.length})`}</button>}
       </>}
       <p className={`px-2 text-xs/normal empty:hidden ${sent && isTrouble(sent) ? "text-blocked" : "text-dim"}`} role="status">{said}</p>
     </section>

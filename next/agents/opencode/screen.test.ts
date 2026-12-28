@@ -52,14 +52,6 @@ it("goes back, says what a question was answered with, and takes another answer 
   expect(press(writing, own("by hand"))).toBeNull();
 });
 
-it("goes on without an answer where several are asked, and none was given yet", () => {
-  for (const name of ["field", "narrow"]) expect(question(recorded(`2.2.2-question-${name}.ansi`))).toMatchObject({ skip: "right" });
-  // one that takes several answers has a page to hand them in, also alone
-  expect(question(recorded("2.2.2-question-ticked.ansi").replace("[✓]", "[ ]"))).toMatchObject({ skip: "right" });
-  // of one alone that takes one answer nothing leads on; and in a line that is being written the key moves in the words
-  for (const name of ["question-long", "question-ticked", "question-writing", "question-back-option", "question-submit"]) expect(question(recorded(`2.2.2-${name}.ansi`))).not.toHaveProperty("skip");
-});
-
 it("takes own words that are let go out of their line, or the next ones would stand behind them", () => {
   const words = "4the invoices, and the letters that go with them to everybody", go = { ...option("2", "3"), over: was(words) };
   const without = recorded("2.2.2-question-back-let-go.ansi"), open = recorded("2.2.2-question-back-let-go-open.ansi"), clean = recorded("2.2.2-question-back-emptied.ansi");
