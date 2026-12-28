@@ -111,6 +111,8 @@ const WIDE = 16 * WINDOW;
 /** So far back at most the beginning of a turn is looked for: pictures make few lines of many bytes. */
 const LONG = 64 * WINDOW;
 export const PAGE = 40;
+/** What was read of a file counts again by its times only where it was looked at so long after it last changed: two changes close together may have the same ones. */
+const SETTLED_MS = 2_000;
 
 /** The bytes of a file between two places. */
 const bytesIn = async (file: FileHandle, from: number, to: number): Promise<Buffer> => (await file.read(Buffer.alloc(to - from), 0, to - from, from)).buffer;
@@ -414,7 +416,7 @@ export const newestOf = (record: string, end: number | undefined, wanted: (line:
 export const beside = (path: string): Promise<string> => reading(path, async (file, size) => { if (size > 1_000_000) throw new Error("This is too large"); return await file.readFile("utf8"); });
 
 /** `about`: what the first and the last lines of a file say of it. Without a title it is called by the first words of the person's. */
-export function jsonlRecords({ of, tell: told, place: placed = () => null, about = () => null, steers = false, copied, leans, choices = false, heads = false }: {
+export function jsonlRecords({ of, tell: told, place: placed = () => null, about = () => null, steers = false, copied, leans, choices = false, heads = false, namedInLines = false }: {
   of: Records["of"]; /** Its lines do not say of a message that it got in on the way of a turn. */ steers?: boolean; tell: (line: Json) => Told[]; place?: (line: Json) => Place | null;
   about?: (record: string, lines: readonly Json[]) => Promise<Named | null> | Named | null;
   /** By the first line of a record, whether another one is of a conversation that it was given a copy of, before its own lines. */
@@ -430,6 +432,8 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
    * tells of a message that waits: what they say is followed line by line as they grow.
    */
   heads?: boolean;
+  /** What a record is called stands in its own lines alone: it is read for that once while the file is the same, as the shared newest page is. */
+  namedInLines?: boolean;
 }): Omit<Records, "work"> & { work(record: string, far?: boolean): Promise<Work> } {
   /** A line of a shape that is not known tells nothing, and keeps nobody from reading the others. */
   const tell = (line: Json): Told[] => { try { return told(line); } catch { return []; } };
@@ -580,6 +584,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
   });
   /** By record, how large it was and what was said first in it. */
   const firsts = new Map<string, { size: number; first: string | null }>();
+  const abouts = new Map<string, { revision: string; lookedAt: number; about: Awaited<ReturnType<Records["about"]>> }>();
   /** By record, how far it was followed: whoever asks meanwhile waits, as the lines come once and in their order. */
   const followed = new Map<string, Promise<Followed>>();
   /** A whole read is commonly requested by the list, chat and writing stream in the same second.
@@ -663,7 +668,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       const next = new Promise<void>((resolve) => setImmediate(resolve)).then(async () => {
         pending.delete(record);
         const lookedAt = Date.now(), info = await revisionOf(record), cached = wholeReads.get(record);
-        if (cached?.revision === info.revision && cached.settled && !leans && cached.lookedAt - info.changedAt >= 2_000) return cached.promise;
+        if (cached?.revision === info.revision && cached.settled && !leans && cached.lookedAt - info.changedAt >= SETTLED_MS) return cached.promise;
         if (cached) { wholeReads.delete(record); wholeReadBytes -= cached.size; }
         if (info.size > KEPT) return read(record);
         const entry: { revision: string; size: number; changedAt: number; lookedAt: number; settled: boolean; promise: Promise<Stretch | null> } = { ...info, lookedAt, settled: false, promise: Promise.resolve(null) };
@@ -707,6 +712,16 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
     // it only grows
     mark: async (record) => String((await stat(record)).size),
     about: (record) => reading(record, async (file, size) => {
+      // the same file, as long and written when it was; looked at early after that, its times may not tell a second change
+      const lookedAt = Date.now(), stood = namedInLines ? await file.stat({ bigint: true }) : undefined, kept = stood && abouts.get(record);
+      const revision = stood && `${stood.dev}:${stood.ino}:${size}:${stood.mtimeNs}:${stood.ctimeNs}`;
+      if (stood && kept && kept.revision === revision && kept.lookedAt - Math.max(Number(stood.mtimeNs), Number(stood.ctimeNs)) / 1e6 >= SETTLED_MS) return kept.about;
+      const keep = (about: Awaited<ReturnType<Records["about"]>>): typeof about => {
+        if (revision === undefined) return about;
+        if (abouts.size > FOLLOWED) abouts.clear();
+        abouts.set(record, { revision, lookedAt, about });
+        return about;
+      };
       // a picture in the first message makes one long line of it
       for (let first = WINDOW; ; first *= 4) {
         const head = await linesIn(file, 0, Math.min(size, first)), tail = size > first ? await linesIn(file, Math.max(first, size - WINDOW), size) : [];
@@ -714,8 +729,8 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
         const said = known && !known.title ? lines.flatMap(tell).flatMap((item) => item.type === "user" ? typedByCore(item.text)?.[0]!.text ?? item.text : []) : [];
         // a command that somebody began with says nothing of what it is about
         const named = known && (known.title || said.find((text) => !/^[/!]/.test(text))), title = named || said[0];
-        if (known && title && (named || first >= Math.min(size, WIDE))) return { ...known, title: titled(title), at: (await file.stat()).mtimeMs };
-        if (first >= Math.min(size, WIDE)) return null;
+        if (known && title && (named || first >= Math.min(size, WIDE))) return keep({ ...known, title: titled(title), at: (await file.stat()).mtimeMs });
+        if (first >= Math.min(size, WIDE)) return keep(null);
       }
     }),
   };
