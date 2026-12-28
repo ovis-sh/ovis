@@ -592,6 +592,27 @@ try {
   await inNew(forgets.page, ids[1]!);
   note("a PC is forgotten by a second answer, also one that is off, and the others stay");
 
+  // the other one that is called so is told from it by the beginning of its id, and each leads to itself
+  const twin = await startPc("Shed"), twins = await twin.offer(), told = [ids[1]!, twins.server_id].map((id) => `Shed · ${id.slice(0, 4)}`);
+  running.push(twin);
+  await forgets.page.goto(links(twins));
+  await read(forgets.page);
+  await button(forgets.page, "Connect").tap();
+  await inNew(forgets.page, twins.server_id);
+  await forgets.page.goto(`${APP}/#pcs`);
+  for (const name of told) await button(forgets.page, `Forget ${name}`).waitFor();
+  assert.equal(await button(forgets.page, "Shed").count(), 0, "one of them stands there as if it were the only one");
+  await shot(forgets.page, "twins");
+  await button(forgets.page, `Forget ${told[0]!}`).tap();
+  const which = forgets.page.getByRole("alertdialog", { name: `Forget ${told[0]!}?` });
+  await which.waitFor();
+  await which.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 650))); }));
+  await which.getByRole("button", { name: "Cancel" }).tap();
+  await which.waitFor({ state: "hidden" });
+  await button(forgets.page, told[1]!).tap();
+  await inNew(forgets.page, twins.server_id);
+  note("two PCs of one name are told apart on the first page");
+
   // no PC is on, and none is needed for it
   const last = await device();
   await last.page.goto(`${APP}/`);
