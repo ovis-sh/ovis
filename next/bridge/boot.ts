@@ -14,7 +14,7 @@ const page = serverIdOfPath(location.pathname)!;
 
 nobodyChanged();
 const shown = new Shown(page), root = document.getElementById("root")!;
-new MutationObserver((_, shows) => { if (root.querySelector(":scope > :not([data-broke])")) { shows.disconnect(); nextShows(); } }).observe(root, { childList: true });
+new MutationObserver((_, shows) => { if (root.querySelector(":scope > :not([data-broke], .boot)")) { shows.disconnect(); nextShows(); } }).observe(root, { childList: true });
 // asked before the part is brought, which nobody else needs
 if ((navigator as { standalone?: boolean }).standalone === true) import("./safari.ts").then(({ linksToSafari }) => { linksToSafari(); }).catch((error: unknown) => { console.warn("Ovis: links open in the app's own view", error); });
 // WebKit shows a page that somebody comes back to as it was left: another may be signed in by now, and in the app nothing that it waits for comes any more
@@ -47,7 +47,7 @@ const settings: NonNullable<Way["settings"]> = (back, at, section) => {
 const itsSwitch = async (): Promise<AppAlerts> => (await import("./alerts.ts")).appSwitch(async () => { const pc = await (await (await pcs).find(page))?.connected(); if (!pc) throw new Error("This PC cannot be reached"); return pc; });
 const appsOwn: AppAlerts = { now: async () => (await itsSwitch()).now(), turn: async (on) => (await itsSwitch()).turn(on), test: async () => (await itsSwitch()).test() };
 const troubled = async () => { const pc = tried ? await (await (await pcs).find(page))?.connected() : undefined; return pc && (await import("./alerts.ts")).troubled(pc); };
-Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, account: accountHere(), ...inNativeApp() && { alerts: appsOwn, choosePc: () => { chooseAnotherPc().catch(warn); } }, joins: async () => (await import("./joins.ts")).joins(), signedInAs: async () => (await import("./joins.ts")).signedInAs(), ended: async () => (await import("./reaches.ts")).ended(), shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
+Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, account: accountHere(), ...inNativeApp() && { alerts: appsOwn, choosePc: () => { chooseAnotherPc().catch(warn); } }, joins: async () => (await import("./joins.ts")).joins(), signedInAs: async () => (await import("./joins.ts")).signedInAs(), ended: async () => (await import("./reaches.ts")).ended(), accountPage: async () => (await import("./account.ts")).account(async (act) => (await pcs).each(act)), shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
 stillReady(page);
 
 // an alert was tapped: the worker, and in the Android app the app itself, tells the page that is open

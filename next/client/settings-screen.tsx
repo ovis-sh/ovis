@@ -1,6 +1,6 @@
-import { AppWindow, ArrowDownUp, ArrowLeft, Bell, BellRing, Bot, Brain, CheckCheck, ChevronLeft, ChevronRight, CircleDot, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileText, FlaskConical, FoldVertical, Gauge, GitPullRequest, Globe, Hand, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, ListTree, LockKeyhole, type LucideIcon, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Monitor, MonitorDown, Mouse, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, Paperclip, Plus, Rows3, Search, Server, ShieldAlert, ShieldCheck, Sparkles, SquareTerminal, SunMoon, TextCursorInput, Timer, Type, Vibrate, Volume2, WrapText, X, ALargeSmall } from "lucide-react";
+import { ALargeSmall, AppWindow, ArrowDownUp, ArrowLeft, Bell, BellRing, Bot, Brain, CheckCheck, ChevronLeft, ChevronRight, CircleDot, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileText, FlaskConical, FoldVertical, Gauge, GitPullRequest, Globe, Hand, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, ListTree, LockKeyhole, type LucideIcon, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Monitor, MonitorDown, Mouse, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, Paperclip, Plus, Rows3, Search, Server, ShieldAlert, ShieldCheck, Sparkles, SquareTerminal, SunMoon, TextCursorInput, Timer, Type, Underline, Vibrate, Volume2, WrapText, X, Zap } from "lucide-react";
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { DEFAULT_KEY_BAR_LAYOUT, editKeyBar, type KeyBarEdit, keyBarEditRefusal, keyBarItemId, keyBarItemLabel, type KeyBarLayout, keyBarLayoutOf } from "../../packages/terminal/index.ts";
+import { DEFAULT_KEY_BAR_LAYOUT, editKeyBar, type KeyBarEdit, keyBarEditRefusal, keyBarItemId, keyBarItemLabel, type KeyBarLayout, keyBarLayoutOf, PREDICTIVE_ECHO_CHOICES } from "../../packages/terminal/index.ts";
 import { isOrdered, keepOrder, type Order, orderNow } from "./agent-order.ts";
 import { alertsNow, canAlert, type Tried, tryAlert, TURNED, turnOff, turnOn, turnOnAnew } from "./alerts.ts";
 import { Awaited } from "./awaited.tsx";
@@ -44,7 +44,7 @@ const Shortcuts = ({ w }: { w: SettingsWords }) => { const mod = useShortcuts();
 const useEditor = later(() => import("./key-bar-editor.tsx")), KEY_BAR = `${HOME}/settings/key-bar`;
 const LazyEditor = ({ w, children }: { w: SettingsWords; children: ReactNode }) => { const mod = useEditor(); return mod ? <mod.KeyBarEditor w={w}>{children}</mod.KeyBarEditor> : <Awaited part={useEditor} />; };
 const useDevices = later(() => import("./settings-devices.tsx")), useGitHub = later(() => import("./settings-github.tsx"));
-const LazyDevices = (props: { pcs: readonly PcView[]; watchOnly: boolean; on: boolean; load: ReactNode; children: ReactNode }) => { const mod = useDevices(); return mod ? <mod.DevicesSettings {...props} /> : <Awaited part={useDevices} />; };
+const LazyDevices = (props: { pcs: readonly PcView[]; watchOnly: boolean; ofAccount: boolean; load: ReactNode; children: ReactNode }) => { const mod = useDevices(); return mod ? <mod.DevicesSettings {...props} /> : <Awaited part={useDevices} />; };
 const LazyGitHub = (props: { pcs: readonly PcView[]; watchOnly: boolean }) => { const mod = useGitHub(); return mod ? <mod.GitHubSettings {...props} /> : <Awaited part={useGitHub} />; };
 const THEMES: readonly ThemeKey[] = ["amber", "charcoal", "codex", "catppuccin", "catppuccin-latte", "tokyo-night", "tokyo-night-day"];
 const PALETTES: Record<string, string> = {
@@ -152,9 +152,9 @@ function AppearancePage({ w, own, watchOnly }: { w: SettingsWords; own: PcView; 
       <SwitchRow icon={Gauge} {...w.rows.context} checked={kept("ovis:sidebar-context")} onChange={(v) => set("sidebarContext", v, own)} />
       <SwitchRow icon={ListTree} {...w.rows.agentTree} checked={tree} onChange={(v) => set("sidebarAgentTree", v, own)} />
       {tree && <SwitchRow icon={ListTree} {...w.rows.hideAgents} checked={listless} onChange={(v) => set("sidebarHideAgentsList", v, own)} />}
-      <Row icon={CircleDot} label={w.rows.statusSigns.label} help={w.rows.statusSigns.help} wide undo={settings.signs !== "classic" && (() => set("statusIndicators", "classic", own))}
+      <Row icon={CircleDot} label={w.rows.statusSigns.label} help={w.rows.statusSigns.help} wide undo={settings.signs !== "herdr" && (() => set("statusIndicators", "herdr", own))}
         preview={<span className="inline-flex h-7.5 items-center gap-2 rounded-sm border border-line bg-bg px-2">{(["working", "blocked", "done", "idle"] as const).map((status) => <span key={status} className="grid w-3 place-items-center empty:hidden"><StatusSign status={status} /></span>)}</span>}>
-        <Segmented label={w.rows.statusSigns.label} value={settings.signs} onChange={(v) => set("statusIndicators", v, own)} options={(["classic", "earlier", "herdr", "dots", "symbols"] as const).map((value) => ({ value, label: w.rows.statusSigns.options[value] }))} /></Row>
+        <Segmented label={w.rows.statusSigns.label} value={settings.signs} onChange={(v) => set("statusIndicators", v, own)} options={(["herdr", "classic", "earlier", "dots", "symbols"] as const).map((value) => ({ value, label: w.rows.statusSigns.options[value] }))} /></Row>
     </Card><Card group="typography-more" title={w.sections.typography}><Row icon={FileText} label={a.fileFontSize} help={o.fileSizeHelp} wide undo={fileSize() !== null && (() => set("fileFontSize", null, own))}><span className="sheet:ml-auto">{step(a.fileFontSize, filePx, `${filePx}px`, 9, 24, (v) => set("fileFontSize", v, own))}</span></Row></Card></Fold>
   </>;
 }
@@ -237,13 +237,15 @@ function TerminalPage({ w, own, pcs, phone, found }: { w: SettingsWords; own: Pc
       <Row icon={MoveHorizontal} label={r.displayMode} help={touch ? h.displayModeTouch : h.displayMode} wide undo={terminalSettings.wide !== mode && (() => set("terminalDisplayMode", mode, own))}><Segmented label={r.displayMode} value={terminalSettings.wide} onChange={(v) => set("terminalDisplayMode", v, own)} options={[...touch ? [] : [{ value: "fit", label: r.fit } as const], { value: "wrap", label: r.wrap }, { value: "original", label: r.original }]} /></Row>
       {flip(LockKeyhole, r.secretField, h.secretField, "terminalSecretField", terminalSettings.hiddenField, touch)}
       {!phone && <Row icon={Mouse} label={r.wheelSpeed} help={<>{h.wheelSpeed} {w.nextTerminal}</>} undo={terminalSettings.wheelSpeed !== 1 && (() => set("terminalWheelSpeed", 1, own))}><Stepper label={r.wheelSpeed} value={terminalSettings.wheelSpeed} text={`${terminalSettings.wheelSpeed}×`} min={1} max={10} dec={w.appearance.dec(r.wheelSpeed)} inc={w.appearance.inc(r.wheelSpeed)} onChange={(v) => set("terminalWheelSpeed", v, own)} /></Row>}
+      {hasCore && <Row icon={Zap} label={r.predicts} help={h.predicts} undo={terminalSettings.predicts !== "off" && (() => set("predictiveEcho", null, own))}><Choice label={r.predicts} value={terminalSettings.predicts} onChange={(v) => set("predictiveEcho", v, own)} options={PREDICTIVE_ECHO_CHOICES.map((value) => ({ value, label: { off: w.off, auto: r.onSlow, always: r.always }[value] }))} /></Row>}
+      {hasCore && terminalSettings.predicts !== "off" && flip(Underline, r.underlines, h.underlines, "predictiveEchoUnderline", terminalSettings.underlines, true)}
       {hasCore && <Row icon={History} label={r.scrollback} help={<>{h.scrollback} {w.nextTerminal}</>} undo={terminalSettings.history !== 10_000_000 && (() => set("terminalScrollbackMb", null, own))}><Choice label={r.scrollback} value={String(terminalSettings.history / 1_000_000)} onChange={(v) => set("terminalScrollbackMb", Number(v), own)} options={HISTORY_MB.map((mb) => ({ value: String(mb), label: r.mb(mb) }))} /></Row>}
       <Row icon={Cpu} label={r.renderer} help={<>{h.renderer} {w.nextTerminal}</>} undo={renderer !== "auto" && (() => set("terminalRenderer", "auto", own))}><Choice label={r.renderer} value={renderer} onChange={(v) => set("terminalRenderer", v, own)} options={RENDERER_CHOICES.map((c) => ({ value: c, label: c === "webgl2" ? r.webgl2 : c === "dom" ? r.dom : r.auto }))} /></Row>
       <Row icon={PanelBottom} label={w.rows.barLayout.label} help={w.rows.barLayout.help} state={refused && keyBarEditRefusal(barNow(), refused) && <span role="status">{w.keyBar.fullMine}</span>} wide undo={bar !== DEFAULT_KEY_BAR_LAYOUT && (() => choose(DEFAULT_KEY_BAR_LAYOUT))}><Segmented label={w.rows.barLayout.label} value={bar} options={(["lean", "full", "custom"] as const).map((value) => ({ value, label: w.rows.barLayout.options[value] }))} onChange={choose} /></Row>
       <Found text={[w.rows.keyBar.label, w.rows.keyBar.help]}><BarPicture /></Found>
       <Row icon={Keyboard} label={w.rows.keyBar.label} help={w.rows.keyBar.help} undo={turned.length > 0 && (() => { for (const [key] of turned) set(key, false, own); })}><a href={KEY_BAR} onClick={found} className={`${BTN} flex-none whitespace-nowrap`}>{o.editKeyBar}</a></Row>
       {looksFor && touch && <BarSwitches w={w} own={own} />}
-      {hasHerdr && <Row icon={AppWindow} label={herdrWindow.label} help={herdrWindow.help} wide undo={terminalSettings.shares && (() => set("releasePaneAway", false, own))}><Segmented label={herdrWindow.label} value={terminalSettings.shares ? "alongside" : "separate"} options={(["separate", "alongside"] as const).map((value) => ({ value, label: herdrWindow.options[value] }))} onChange={(v) => { set("releasePaneAway", v === "alongside", own); set("followHerdrFocus", false, own); }} /></Row>}
+      {hasHerdr && <Row icon={AppWindow} label={herdrWindow.label} help={herdrWindow.help} wide undo={terminalSettings.shares && (() => set("releasePaneAway", false, own))}><Segmented label={herdrWindow.label} value={!terminalSettings.shares ? "separate" : terminalSettings.follows ? "follow" : "alongside"} options={(["separate", "alongside", "follow"] as const).map((value) => ({ value, label: herdrWindow.options[value] }))} onChange={(v) => { set("releasePaneAway", v !== "separate", own); set("followHerdrFocus", v === "follow", own); }} /></Row>}
     </Card>
     <Fold title={w.more}><Card group="terminal-more">
       {flip(ClipboardCopy, r.clipboard, h.clipboard, "paneClipboard", terminalSettings.copies, true)}
@@ -375,12 +377,12 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
     for (const type of begins) box.addEventListener(type, stop, { passive: true });
     return () => { isOver = true; late.disconnect(); for (const type of begins) box.removeEventListener(type, stop); };
   }, [page, searching]);
-  const pageOf = (id: Group): ReactNode => id === "appearance" ? <AppearancePage w={w} own={own} watchOnly={watchOnly} />
+  const pageOf = (id: Group, sought = false): ReactNode => id === "appearance" ? <AppearancePage w={w} own={own} watchOnly={watchOnly} />
     : id === "chat" ? <ChatPage w={w} own={own} watchOnly={watchOnly} phone={phone} />
     : id === "terminal" ? <TerminalPage w={w} own={own} pcs={pcs} phone={phone} found={() => setQuery("")} />
     : id === "alerts" ? <AlertsPage w={w} own={own} pcs={pcs} />
     : id === "shortcuts" ? <Shortcuts w={w} />
-    : id === "devices" ? <LazyDevices pcs={pcs} watchOnly={watchOnly} on={on} load={<Card group="remote-more"><SwitchRow label={w.appearance.pcLoad} note={w.help.pcLoad} usual checked={settings.pcLoad} onChange={(v) => set("pcLoad", v, own)} /></Card>}>
+    : id === "devices" ? <LazyDevices pcs={pcs} watchOnly={watchOnly} ofAccount={at["page"] === "account" && !sought} load={<Card group="remote-more"><SwitchRow label={w.appearance.pcLoad} note={w.help.pcLoad} usual checked={settings.pcLoad} onChange={(v) => set("pcLoad", v, own)} /></Card>}>
       <Card group="phone-more" title={w.sections.thisDevice}><InstallRow w={w} /><SwitchRow label={w.chat.keepScreenOn} note={w.help.keepScreenOn} usual={false} checked={settings.staysLit} onChange={(v) => set("keepScreenOn", v, own)} /></Card>
     </LazyDevices>
     : id === "github" ? <LazyGitHub pcs={pcs} watchOnly={watchOnly} />
@@ -399,7 +401,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
   const banners = <>{watchOnly && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.watchOnly}</p>}{save.failed && <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blocked bg-blocked-soft px-4 py-2.5 text-xs"><p className="min-w-0 flex-1 text-strong">{save.retrying ? w.saving : w.saveFailed}</p><div className="flex items-center gap-2"><button type="button" className={BTN} disabled={save.retrying} onClick={discardFailed}>{w.discard}</button><button type="button" className={BTN} disabled={save.retrying} onClick={() => void retrySave(own)}>{w.retry}</button></div></div>}</>;
   const found = <Sought.Provider value={words}><div className="finds flex flex-col gap-5">{groups.map(([id]) => <div key={id} data-page={id} className="flex flex-col gap-5">
     <a href={`${HOME}/settings/${id}`} data-replace={narrow ? undefined : ""} aria-label={w.openPage(w.groups[id])} className="-mb-3 inline-flex min-h-6 items-center gap-1 self-start text-base font-semibold text-strong hover:underline touch:min-h-11" onClick={({ currentTarget }) => { goal.current = { page: id, at: [...currentTarget.parentElement!.querySelectorAll("section")].findIndex(seen) }; setQuery(""); }}>{w.groups[id]}<ChevronRight size={16} className="text-dim" aria-hidden="true" /></a>
-    {pageOf(id)}
+    {pageOf(id, true)}
   </div>)}</div><p role="status" className="hidden text-sm text-dim">{w.noneFound}</p></Sought.Provider>;
   const room = `scrolls min-h-0 min-w-0 scroll-py-4 bg-well touch:[&::-webkit-scrollbar]:w-0 ${narrow ? "" : "col-start-2"}`, rows = "flex min-w-0 flex-col gap-5 pt-4 pr-3 pb-6 pl-5";
   return (
@@ -409,7 +411,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
       e.stopPropagation(); setQuery(""); field.current?.focus();
     }}>
       <header className={`flex min-w-0 items-center gap-2 border-b border-hair px-safe-5 py-4 ${narrow ? "" : "col-start-2"}`}>
-        {(edits && !searching || narrow && page) && <a key={edits ? "editor" : "page"} href={edits ? `${HOME}/settings/terminal` : `${HOME}/settings`} aria-label={edits ? w.keyBar.back : w.back} className={HEAD}><ArrowLeft size={18} aria-hidden="true" /></a>}
+        {(edits && !searching || narrow && page) && <a key={edits ? "editor" : "page"} href={edits ? `${HOME}/settings/terminal` : at["page"] === "account" ? `${HOME}/settings/devices` : `${HOME}/settings`} aria-label={edits ? w.keyBar.back : w.back} className={HEAD}><ArrowLeft size={18} aria-hidden="true" /></a>}
         <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-strong">{searching && !narrow ? w.found : edits ? w.rows.keyBar.label : page ? w.groups[page] : t.settings}</h1>
         <button type="button" aria-label={w.close} className={HEAD} onClick={close}><X size={18} aria-hidden="true" /></button>
       </header>
