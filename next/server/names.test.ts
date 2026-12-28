@@ -49,8 +49,8 @@ it("keeps the conversation's name while the title tells only what its agent does
   // in herdr-core a terminal stays the same when its agent is started anew
   const core = (pid: number, title: string): string => all.of(arrange([{ address: "t1", state: "live", cwd: "/shop", title, labels: {}, records: {}, status: { app: "omo", state: "working" }, foreground: { pid } }], null, []).panes, [])[0]!.title;
   // what Antigravity reports there comes before its terminal's title; a name that somebody started it with, before both
-  const agy = arrange([["t1", "⚑ 1 needs you · Old", "Fix the login"], ["t2", "Antigravity CLI · Fix it", "  "], ["t3", "sam@desk: ~/shop", "Fix the login", "reviewer"]].map(([address, title, topic, name]) => ({ address: address!, state: "live", cwd: "/shop", title, name, labels: {}, records: {}, status: { app: "antigravity", state: "idle", title: topic } })), null, []);
-  expect(new Names().of(agy.panes, agy.tabs).map(({ title }) => title)).toEqual(["Fix the login", "Fix it", "reviewer"]);
+  const agy = arrange([["t1", "⚑ 1 needs you · Old", "Fix the login"], ["t2", "Antigravity CLI · Fix it", "  "], ["t3", "sam@desk: ~/shop", "Fix the login", "reviewer"], ["t4", "sam@desk: ~/shop", "Antigravity CLI · Fix"]].map(([address, title, topic, name]) => ({ address: address!, state: "live", cwd: "/shop", title, name, labels: {}, records: {}, status: { app: "antigravity", state: "idle", title: topic } })), null, []);
+  expect(new Names().of(agy.panes, agy.tabs).map(({ title }) => title)).toEqual(["Fix the login", "Fix it", "reviewer", "Antigravity CLI · Fix"]);
   expect([core(1, "OmO - Fix the login - shop"), core(1, "OmO - Running bash: ls"), core(2, "OmO - Running bash: ls")]).toEqual(["Fix the login", "Fix the login", "shop"]);
 });
 
