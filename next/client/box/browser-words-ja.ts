@@ -24,14 +24,20 @@ export const ja: Words = {
       : kind === "press" ? name ? `${name} キーを押す` : "キーを押す" : kind === "scroll" ? Math.abs(across) > Math.abs(down) ? "横にスクロール" : down < 0 ? "上にスクロール" : "下にスクロール" : kind === "navigate" ? name ? `${name} を開く` : "ページを読み込む" : kind === "close-window" ? "ウィンドウを閉じる" : kind === "answer-dialog" ? "ページの確認に答える" : what ? `${what}を押す` : "ここを押す";
     return ends === "failed" ? `${does}: ${why === "missing" ? "ページにありません" : why === "hidden" ? "表示されていません" : why === "covered" ? "ほかの要素に隠れています" : why === "unloaded" ? "読み込めませんでした" : why === "dialog" ? "ページが先に回答を求めています" : "できませんでした"}` : ends === "stopped" ? `${does}: 中断` : does;
   },
+  ovisBrowser: "Ovis のブラウザー", whichBrowser: "どのブラウザーで開くか", opensIn: "このページを開くブラウザー", awayNow: (pc) => `${pc} · 応答なし`, connectChrome: "自分の Chrome を接続…", chromeSettings: "自分の Chrome の設定…",
+  ownChrome: "自分の Chrome", inOwnChrome: (pc) => `${pc} にある自分の Chrome です。サインイン済みの状態のまま使います`, chromeAway: (pc) => `${pc} が応答しません。スリープ中かもしれません。戻ると続きから使えます。`,
   keyboard: "キーボード",
   terminalClosed: "このページを開いたターミナルは閉じています",
+  ended: {
+    there: (pc) => `${pc} の Chrome でタブが閉じられたか、「キャンセル」が押されたため、このページは終了しました。残っている Ovis のタブは閉じてかまいません。`, closed: (pc) => `${pc} の Chrome が閉じられたため、このページも閉じました。`,
+    away: (pc) => `${pc} から長い間応答がないため、このページを待つのをやめました。`,
+  },
   noPage: "まだ開いているページはありません", opensOn: (pc) => `上にアドレスを入力すると、${pc} のブラウザーで開きます。`, showsToo: (agent) => `${agent} が開いたページもここに表示されます。`,
   pageClosed: "このページは閉じています。", onlyWatches: "このデバイスは閲覧のみのため、ページは表示されません。",
   keysGoThere: (key) => `ページ。入力したキーはページに届き、${key} でアドレス欄に移ります`,
   lost: "接続が切れました。再接続中…",
   failed: {
     browser: "その PC でブラウザーを起動できませんでした。Chrome、Edge、Brave のいずれかがインストールされているか確認してください。", full: "その PC で開けるページ数の上限です。先に 1 つ閉じてください。", address: "ウェブページのアドレスではありません。例: example.com",
-    gone: "ページは閉じられました。", stuck: "ページが応答しないため、今は何も送っていません。", file: "ページにそのファイルを渡せませんでした。ファイルがあるか、Ovis が開けるファイルか確認してください。", failed: "うまくいきませんでした。もう一度お試しください。",
+    gone: "ページは閉じられました。", stuck: "ページが応答しないため、今は何も送っていません。", file: "ページにそのファイルを渡せませんでした。ファイルがあるか、Ovis が開けるファイルか確認してください。", chrome: "自分の Chrome がいま応答しません。理由は Ovis の設定で確認できます。", near: "自分の Chrome で開けるのは、インターネット上のサイトだけです。自分の PC やネットワーク内のアドレスは開きません。", failed: "うまくいきませんでした。もう一度お試しください。",
   },
 };

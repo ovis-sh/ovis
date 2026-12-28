@@ -1,5 +1,5 @@
 import type * as z from "zod/mini";
-import { BrowserInput, BrowserQuery, type BrowserWord, type PageAct } from "../protocol/v1.ts";
+import { BrowserInput, BrowserQuery, type BrowserWord, type PageAct, type PageEnded } from "../protocol/v1.ts";
 import type { Until } from "./index.ts";
 import type { Wire, Wired } from "./terminals.ts";
 import type { Handed } from "./upload.ts";
@@ -33,6 +33,8 @@ export type Answer = Exclude<BrowserWord, { type: "page" | "act" | "acts" }>;
  */
 export interface Pages {
   of(pane: string): Beside | null;
+  /** Why there is none any more, where that is to be told. */
+  ended?(pane: string): PageEnded | undefined;
   /** Those that a person has though their pane is gone: `of` finds each by its own id too. */
   left(): { id: string; pane: string; url: string; title: string }[];
   /** Hears of each change of any of them. */
@@ -338,8 +340,8 @@ export class Browsers {
     // a word that was not written to its end as they gave it back is over
     if (!beside?.page.taken) viewer.begun.delete(WORD);
     // who only watches is not told either what becomes of it meanwhile, as that a window opened there
-    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, document: undefined, front: undefined, blank: undefined, dialog: undefined, pick: undefined, file: undefined, note: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined, window: undefined, loading: false, back: false, forward: false } });
-    const told = JSON.stringify({ type: "page", uses, page } satisfies BrowserWord);
+    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, wide: undefined, document: undefined, front: undefined, blank: undefined, dialog: undefined, pick: undefined, file: undefined, note: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined, window: undefined, loading: false, back: false, forward: false } });
+    const told = JSON.stringify({ type: "page", uses, page, ended: uses && !page ? this.pages.ended?.(viewer.pane) : undefined } satisfies BrowserWord);
     if (again || told !== viewer.told) wire.send(told);
     viewer.told = told;
     if (uses) this.#acts(viewer, beside);

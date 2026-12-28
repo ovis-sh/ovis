@@ -519,9 +519,9 @@ it("shows the page beside a pane on a line of its own to a person's window alone
     await mine.heard(() => mine.words.length === 1 && watches.words.length === 1);
     expect([mine.words, watches.words]).toEqual([[{ type: "page", uses: true, page: null }], [{ type: "page", uses: false, page: null }]]);
     mine.says({ type: "open", url: PAGE });
-    const page = { wide: 700, loading: false, back: false, forward: false, taken: true, driven: false }, front = "target-1";
+    const page = { loading: false, back: false, forward: false, taken: true, driven: false }, front = "target-1";
     await mine.heard(() => frame !== null && mine.words.length > 2);
-    expect(mine.words.at(-1)).toEqual({ type: "page", uses: true, page: { ...page, url: PAGE, title: "App", front, blank: true } });
+    expect(mine.words.at(-1)).toEqual({ type: "page", uses: true, page: { ...page, url: PAGE, title: "App", wide: 700, front, blank: true } });
     frame!({ data: `data:image/jpeg;base64,${Buffer.from("a picture").toString("base64")}`, width: 700, height: 500 });
     await mine.heard(() => mine.pictures.length === 1);
     expect(mine.pictures).toEqual([9]);

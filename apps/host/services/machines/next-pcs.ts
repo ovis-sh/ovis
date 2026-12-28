@@ -18,6 +18,8 @@ const fail = (status: number, code: string, message: string): Response => jsonRe
 
 /** What a request says to the other PC, and what is told of its answer: nothing else crosses, no cookie, no key and no word of who asks. */
 const ASKED = ["content-type", "range", "if-match", "if-none-match"];
+/** A person asks for this, and no agent of this PC. */
+export const PERSON_HEADER = "x-ovis-person";
 const ANSWERED = ["content-type", "content-range", "content-disposition", "accept-ranges", "etag", "allow", "retry-after"];
 
 /** An answer that is still not there; the browser's own connection would end after 60 seconds without a word. */
@@ -47,8 +49,8 @@ export const nextHost = (machines: MachineManager | null): Pick<Host, "server" |
   },
 });
 
-/** Passes a request on to `path` (`/v1/…`, with its query) of a PC, `until` the right to it ends. `watches`: who asks may only watch, and does not hurry a PC that is off. */
-export async function passOn(machines: Pick<MachineManager, "endpoint" | "kindOf" | "stateOf" | "retryNow">, id: string, path: string, request: Request, watches: boolean, until?: Until): Promise<Response> {
+/** Passes a request on to `path` (`/v1/…`, with its query) of a PC, `until` the right to it ends. `watches`: who asks may only watch, and does not hurry a PC that is off. `person`: they are a person for sure. */
+export async function passOn(machines: Pick<MachineManager, "endpoint" | "kindOf" | "stateOf" | "retryNow">, id: string, path: string, request: Request, watches: boolean, until?: Until, person = false): Promise<Response> {
   if (machines.kindOf(id) === undefined) return fail(404, "not_found", "There is no such PC here");
   const there = machines.endpoint(id);
   if (!there) {
@@ -57,6 +59,7 @@ export async function passOn(machines: Pick<MachineManager, "endpoint" | "kindOf
   }
   const headers = pick(request.headers, ASKED);
   headers.set("authorization", `Bearer ${there.token}`);
+  if (person) headers.set(PERSON_HEADER, "1");
   // a stream of events and a file go on as long as somebody reads them, and a side question has a longer limit of its own there (next/server/aside.ts)
   const lasts = (request.method === "GET" ? /^\/v1\/(?:events|files|panes\/[^/]+\/writing)(?:\?|$)/ : /^\/v1\/panes\/[^/]+\/aside$/).test(path);
   const access = new AbortController(), over = until?.(() => access.abort()) ?? (() => {});

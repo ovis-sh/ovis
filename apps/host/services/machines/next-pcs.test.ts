@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createServer, type Socket } from "node:net";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
 import { openAddressPcForward } from "./address-pc.ts";
-import { passOn, passOnSocket } from "./next-pcs.ts";
+import { passOn, passOnSocket, PERSON_HEADER } from "./next-pcs.ts";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
@@ -93,6 +93,14 @@ it("lets the answer to a side question take longer than any other answer of a PC
   expect(await cut).toBe("too long");
   aside.says();
   expect(new TextDecoder().decode((await aside.rest).value)).toBe('{"answer":"Yes"}');
+});
+
+it("tells another PC that a person asks where that is sure, and takes nobody's own word for it", async () => {
+  const heard: (string | null)[] = [], there = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: ({ headers }) => { heard.push(headers.get(PERSON_HEADER)); return new Response(); } });
+  cleanup.push(() => there.stop(true));
+  const machines = { endpoint: () => ({ url: there.url.origin, token: "fictional-token" }), kindOf: () => "address", stateOf: () => "connected", retryNow: () => undefined } satisfies Parameters<typeof passOn>[0];
+  for (const person of [true, false]) await (await passOn(machines, "b", "/v1/chromes", new Request("http://pc/", { method: "POST", headers: { [PERSON_HEADER]: "1" }, body: "{}" }), false, undefined, person)).text();
+  expect(heard).toEqual(["1", null]);
 });
 
 it("counts what keeping a message costs too, however small it is", async () => {

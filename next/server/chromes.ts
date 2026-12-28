@@ -1,0 +1,35 @@
+import { type ChromeBegun, ChromeChange, type ChromeComputers, type OwnChrome, type Question } from "../protocol/v1.ts";
+
+/** The Chromes of the person's own, as the host has them: which are connected, and whom they let into one. */
+export interface Chromes {
+  shown(): OwnChrome[];
+  /** Those that this PC reaches by itself. */
+  computers(): Promise<ChromeComputers["computers"]>;
+  /** Connects that of a computer, and says how it is called from then on; null where there is no such computer. */
+  begins(at: string): Promise<string | null>;
+  /** Each says whether there was such a one. */
+  again(id: string): boolean;
+  leaves(id: string): boolean;
+  forbids(id: string, pane: string): boolean;
+  /** What the agent of a pane waits for: whether it may work there. */
+  asked(pane: string): Question | undefined;
+  /** False where that is not asked any more. */
+  answers(question: string, yes: boolean): boolean;
+}
+
+const refused = (status: number, code: string, message: string): Response => Response.json({ error: { code, message } }, { status });
+
+/** What is asked of them (/v1/chromes). `types`: whoever may use this PC, and `person`: one of them for sure, who alone changes anything. */
+export async function chromesOf(chromes: Chromes, request: Request, types: boolean, person: boolean): Promise<Response> {
+  if (!(request.method === "GET" ? types : person)) return refused(403, "person_only", "Only a person says that, in a window of Ovis");
+  if (request.method === "GET") return Response.json({ computers: await chromes.computers() } satisfies ChromeComputers, { headers: { "cache-control": "no-store" } });
+  if (request.method !== "POST") return refused(405, "method_not_allowed", "Use GET or POST");
+  const wanted = ChromeChange.safeParse(await request.json().catch(() => null)).data;
+  if (!wanted) return refused(400, "invalid", "This is no change of a Chrome");
+  if (wanted.do === "begin") {
+    const chrome = await chromes.begins(wanted.at);
+    return chrome === null ? refused(404, "not_found", "This PC knows no such computer") : Response.json({ chrome } satisfies ChromeBegun);
+  }
+  const done = wanted.do === "forbid" ? chromes.forbids(wanted.chrome, wanted.pane) : wanted.do === "again" ? chromes.again(wanted.chrome) : chromes.leaves(wanted.chrome);
+  return done ? new Response(null, { status: 204 }) : refused(404, "not_found", "There is no such Chrome");
+}
