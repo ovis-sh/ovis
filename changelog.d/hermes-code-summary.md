@@ -1,2 +1,2 @@
 ### Fixed
-- Prefer Hermes’s own code-execution summary in chat when it is available.
+- In the chat, code that Hermes runs is shown by its first line, not only as `execute_code`.
