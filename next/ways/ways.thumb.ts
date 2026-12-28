@@ -4,7 +4,7 @@ import type { Pc } from "../protocol/v1.ts";
 import type { Way } from "./run.ts";
 import { fingers, keyboard, middle, wordAt } from "./ways.terminal.ts";
 import { rest } from "./ways.menus.ts";
-import { gone, openList, see, tap, until, type Ways } from "./ways.ts";
+import { box, gone, openList, see, tap, until, type Ways } from "./ways.ts";
 
 type At = [x: number, y: number];
 const list = (page: Page): Locator => page.getByRole("dialog", { name: "Workspaces" });
@@ -763,6 +763,41 @@ export const THUMB_WAYS: Ways = {
     await see(page.getByRole("combobox"));
     await Bun.sleep(200);
     equal(await page.evaluate("lit.asked"), 0);
+  } },
+
+  "the screen is asked to stay lit again as somebody comes back, and one that refuses or cannot takes nothing from the page": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => {
+      localStorage.setItem("ovis:settings", JSON.stringify({ keepScreenOn: true }));
+      const how = sessionStorage.getItem("how") ?? "lights", lit = { now: 0, asked: 0 };
+      Object.assign(globalThis, { lit });
+      // a browser takes it back by itself once nobody looks
+      document.addEventListener("visibilitychange", () => { if (document.hidden) lit.now = 0; }, true);
+      const request = async (): Promise<object> => {
+        lit.asked++;
+        if (how === "refuses") throw new DOMException("saves its battery", "NotAllowedError");
+        lit.now++;
+        return { release: async () => { lit.now = 0; } };
+      };
+      Object.defineProperty(navigator, "wakeLock", { value: how === "cannot" ? undefined : { request } });
+    });
+    const lit = (what: "now" | "asked"): Promise<number> => page.evaluate(`lit.${what}`);
+    const looks = (hidden: boolean): Promise<void> => page.evaluate((hidden) => { Object.defineProperty(document, "hidden", { configurable: true, value: hidden }); document.dispatchEvent(new Event("visibilitychange")); }, hidden);
+    await open("/pane/pay/chat");
+    await until(async () => await lit("now") === 1);
+    await looks(true);
+    equal(await lit("now"), 0);
+    equal(await lit("asked"), 1);
+    await looks(false);
+    await until(async () => await lit("now") === 1);
+    for (const [how, asked] of [["refuses", 1], ["cannot", 0]] as const) {
+      await page.evaluate((how) => { sessionStorage.setItem("how", how); }, how);
+      await page.reload();
+      await see(box(page));
+      await until(async () => await lit("asked") === asked);
+      await box(page).fill(how);
+      deepEqual([await lit("now"), await box(page).inputValue(), await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings")!).keepScreenOn)], [0, how, true]);
+    }
   } },
 
   "the keyboard of a phone hides no field of the settings": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {

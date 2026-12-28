@@ -1399,6 +1399,65 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual([terminal.typed, terminal.sizes.length], ["", sizes]);
   } },
 
+  "the short cut to write puts the keyboard into the line of a terminal, and sends nothing": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    await chosen(page, { settings: { terminalInputMode: "line" } });
+    const terminal = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" });
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await canvas(page).click();
+    await until(() => line.evaluate((field) => field !== document.activeElement));
+    await page.keyboard.press("Control+Shift+E");
+    await until(() => line.evaluate((field) => field === document.activeElement));
+    await page.keyboard.type("one");
+    deepEqual([await line.inputValue(), terminal.typed], ["one", ""]);
+  } },
+
+  "several lines that are pasted while a new tab is made run nowhere, and what is typed after them does": { on: "chromium", size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.onChange = () => {
+      const home = pc.entities.get("workspace:checkout") as Workspace;
+      pc.terminal("new1").print("$ ");
+      pc.put({ kind: "pane", id: "new1", title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { ...home, panes: [...home.panes, "new1"], tabs: [...home.tabs, "new1-tab"] }, { kind: "tab", id: "new1-tab", name: null, shape: { pane: "new1" }, alone: null });
+      return "new1";
+    };
+    pc.terminal("pay").print("$ ");
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await open(TERMINAL);
+    await until(() => typing(page));
+    const copied = (text: string): Promise<void> => page.evaluate((text) => navigator.clipboard.writeText(text), text);
+    pc.delayMs = 1_500;
+    await copied("echo ");
+    await page.getByRole("button", { name: "New tab" }).click();
+    // one line goes along as what is typed does
+    await page.keyboard.press("Control+V");
+    await copied("rm one\nrm two\n");
+    await page.keyboard.press("Control+V");
+    await page.keyboard.type("hi");
+    await until(() => page.url().endsWith("/pane/new1/terminal"));
+    await until(() => pc.terminal("new1").typed.endsWith("hi"));
+    deepEqual([pc.terminal("new1").typed, pc.terminal("pay").typed], ["echo hi", ""]);
+  } },
+
+  "what is composed on a device that may only watch goes nowhere, and not with the first key once it may type": { on: "chromium", async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), keys = await page.context().newCDPSession(page);
+    terminal.types = false;
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await see(page.getByText("This device can only watch."));
+    await page.locator("textarea.xterm-helper-textarea").focus();
+    for (const text of ["ㅎ", "하", "한"]) await keys.send("Input.imeSetComposition", { text, selectionStart: 1, selectionEnd: 1 });
+    await keys.send("Input.insertText", { text: "한" });
+    await Bun.sleep(300);
+    terminal.types = true;
+    pc.cut();
+    await gone(page.getByText("This device can only watch."));
+    await tap(canvas(page));
+    await page.keyboard.type("ls");
+    await until(() => terminal.typed.endsWith("ls"));
+    deepEqual([terminal.typed, terminal.refused], ["ls", 0]);
+  } },
+
   "a syllable that is being composed is typed once, and as what it was begun": { on: "chromium", async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), keys = await page.context().newCDPSession(page), ctrl = page.getByRole("button", { name: /^Ctrl(, locked)?$/ });
     const compose = (text: string): Promise<unknown> => keys.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
