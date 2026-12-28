@@ -177,8 +177,9 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   useEffect(() => {
     if (page === undefined || !first.current) return;
     first.current = false;
+    // its pane may be gone by the time a menu is closed, and the address with it
     if (goes && !(page?.taken || page?.driven || page?.url === goes)) open(goes);
-    else if (page === null && !touch && !isLeft) return onceClosed(() => { if (!document.activeElement?.matches("input, textarea, [contenteditable]")) address.current!.focus(); });
+    else if (page === null && !touch && !isLeft) return onceClosed(() => { if (!document.activeElement?.matches("input, textarea, [contenteditable]")) address.current?.focus(); });
   }, [page]);
 
   function open(typed: string): boolean {
