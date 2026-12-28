@@ -33,9 +33,10 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
   page — in a browser or a phone app — it also tries short-lived connections to other account
   PCs it can open automatically, including PCs folded in the sidebar. Each PC closes the key's sessions
   (`auth_revoked`) when its own snapshot shows the removal. An online PC the app cannot reach
-  checks every five minutes; an offline PC checks when it comes back. Independent pairings stay.
+  checks every five minutes; an offline PC checks when it comes back. Where the account
+  cannot be read, the sessions stay as they are until a later read shows the removal. Independent pairings stay.
   A device may disconnect any other device of the account, older or newer.
-- **Local controls still work.** **Revoke** and **Revoke all** on a PC's own device list act on that PC
+- **Local controls still work.** **Remove** and **Revoke all** on a PC's own device list act on that PC
   only, as they always did. On a PC, a device of the account may revoke another device of the same
   account in any order.
 - **Every client opens other account PCs directly.** Browsers and phone apps
@@ -49,8 +50,9 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
 
 **Settings → PCs & devices → Manage account → Devices of the account** shows every device registered to the account: its name, platform,
 when it was last used, and whether it's this device. **Remove** on a row removes that device from the
-account, and each PC of the account closes its sessions once it reads the account again (within five
-minutes where the PC is on; [how it works](#how-it-works)). A removed device can come back only by
+account, and each PC of the account closes its sessions once it has read the account again: within five
+minutes where the PC is on and reaches the account service ([how it works](#how-it-works)). Until then
+**Remove** on that PC itself shuts the device out at once, also while the account service cannot be reached. A removed device can come back only by
 signing in again.
 
 Signing out on a device ends its sign-in, so the service stops listing its key and the account's PCs
