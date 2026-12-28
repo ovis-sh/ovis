@@ -1,8 +1,8 @@
 # Linking devices with an account
 
 Sign in to your Ovis account (GitHub, Google or Apple) on a device, and that device opens every PC of
-the account. The account sign-in is the gate. **Settings → PCs & devices → Manage account → Devices** lists
-the account's devices. **Disconnect** removes a device's account key from all of them.
+the account. The account sign-in is the gate. **Settings → PCs & devices → Manage account** lists
+the **Devices of the account**. **Remove** takes a device's account key off all of them.
 
 This page is the contract between the PC (`apps/host/account/`), the apps and the account service. The
 shared code is [`packages/crypto/account-records.ts`](../packages/crypto/account-records.ts); tests use the in-memory
@@ -28,8 +28,8 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
   device yet. It never falls back to a join that needs the PC's QR code.
 - **An account device has a paired device's rights.** On a PC, a device that came in through the
   account can do exactly what a device paired by QR or code can do there, no more and no less.
-- **Disconnect is the one control.** Disconnecting a device in Manage account retires its key at the service. The
-  app uses existing PC connections to ask those PCs to read the account again. From My PCs or a PC
+- **Remove is the one control.** Removing a device in Manage account retires its key at the service. The
+  app uses existing PC connections to ask those PCs to read the account again. From **Your PCs** or a PC
   page — in a browser or a phone app — it also tries short-lived connections to other account
   PCs it can open automatically, including PCs folded in the sidebar. Each PC closes the key's sessions
   (`auth_revoked`) when its own snapshot shows the removal. An online PC the app cannot reach
@@ -47,9 +47,10 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
 
 ## Your devices
 
-**Settings → PCs & devices → Manage account → Devices** shows every device registered to the account: its name, platform,
-when it signed in, and whether it's this device. **Disconnect** on a row removes that device from the
-account, and its sessions close on every PC of the account. A removed device can come back only by
+**Settings → PCs & devices → Manage account → Devices of the account** shows every device registered to the account: its name, platform,
+when it was last used, and whether it's this device. **Remove** on a row removes that device from the
+account, and each PC of the account closes its sessions once it reads the account again (within five
+minutes where the PC is on; [how it works](#how-it-works)). A removed device can come back only by
 signing in again.
 
 Signing out on a device ends its sign-in, so the service stops listing its key and the account's PCs
@@ -59,8 +60,8 @@ stop letting it in.
 
 <a id="adding-a-pc-of-your-account"></a>
 
-A PC joins the account with one press of **Add this PC to my account** on its own page, while that
-page is signed in to the account. The PC reads its relay identity (`GET /api/relay`), proves its
+A PC joins the account with one press of **Add this PC** (**Settings → PCs & devices → Account**) on its own page, while that
+page is signed in to the account and the PC's relay is on. The PC reads its relay identity (`GET /api/relay`), proves its
 relay key to the account service (`POST /api/account/pc-proof`), the service lists it, and once
 admitted (`POST /api/account/one-press`), the account's devices open it from then on. From a
 terminal, `ovis login` (or `ovis add`) does the same.
