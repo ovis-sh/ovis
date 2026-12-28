@@ -13594,6 +13594,53 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     ok(pc.typed[0]!.endsWith("\n> ```\n>   const cached = await lookup(client.id, key, body);\n> ```\ndrop expired answers here\n\nand test it"), pc.typed[0]);
   } },
 
+  "a note that is being written on a changed line leaves its pane as herdr begins anew, also while no page is open, and is kept under Recover unsent text": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const note = page.getByRole("textbox", { name: "Note" }), line = page.locator('[data-s="+"]').first(), file = page.getByRole("button", { name: /payments\.ts/ }), window = page.getByRole("dialog", { name: "Recover unsent text" });
+    const runs = (run: string): void => { pc.put({ ...pc.entities.get("pc") as Pc, run }); };
+    const begins = async (words: string): Promise<void> => {
+      await open("/pane/pay/changes");
+      await file.tap();
+      await line.tap();
+      await page.getByRole("button", { name: "Add a note" }).tap();
+      await note.fill(words);
+      await holds(page, "note:", words);
+    };
+    /** Another agent has that number now, and nothing of it: it is told, and can be read. */
+    const isLeft = async (words: string): Promise<void> => {
+      await until(async () => await note.count() === 0);
+      await until(() => page.evaluate((words) => Object.entries(localStorage).some(([key, kept]) => key.startsWith("ovis:unsent:") && (kept as string).includes(words)), words));
+      // the changes lie over it on a phone
+      if (page.url().endsWith("/changes")) await page.getByRole("link", { name: "Back", exact: true }).tap();
+      await see(page.getByText(/before the terminals were restarted is kept/));
+      await page.getByRole("button", { name: "Recover unsent text" }).first().tap();
+      await see(window.getByText(words));
+      await see(window.getByText(/Diff note on "src\/routes\/payments\.ts"/).first());
+      await page.keyboard.press("Escape");
+      await gone(window);
+      await open("/pane/pay/changes");
+      await file.tap();
+      await see(line);
+      await Bun.sleep(500);
+      equal(await note.count(), 0);
+    };
+    await begins("for the agent of before");
+    runs("second");
+    await isLeft("for the agent of before");
+    // and where nobody had a page open as that happened
+    await begins("for the second one");
+    await page.goto("about:blank");
+    runs("third");
+    await open("/pane/pay");
+    await isLeft("for the second one");
+    // one of now stays as it is
+    await begins("for the third one");
+    await page.reload();
+    await file.tap();
+    await until(async () => await note.inputValue() === "for the third one");
+    deepEqual(pc.typed, []);
+  } },
+
   "what is written about a line stands against what another tab wrote before, and nothing of that one is written over unseen": { async walk({ page, open }) {
     const other = await page.context().newPage(), at = "/pane/pay/changes", field = (tab: Page): Locator => tab.getByRole("textbox", { name: "Note" }), press = (tab: Page, name: string): Promise<void> => tab.getByRole("button", { name }).tap();
     await other.addInitScript(`const { transaction } = IDBDatabase.prototype;

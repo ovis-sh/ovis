@@ -1,6 +1,7 @@
 import { looksLikeKey } from "../../packages/terminal/index.ts";
 import type { Pc } from "../protocol/v1.ts";
 import { commentsIn, withComments } from "./chat/comments.ts";
+import { keptUnder, write } from "./kept.ts";
 import { asDraft, type Pictures, withNames } from "./labels.ts";
 import { PASTED, type Sent, uuid } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
@@ -32,6 +33,15 @@ const MARKS = [...["sending", "command", "thread"].map((mark) => `ovis:composer-
 /** What somebody wrote as words alone: a long paste is its text again, and any other file its name, a picture where its label stood. */
 export const inWords = async ({ text = "", files, pictures }: { text?: string; files: readonly File[]; pictures?: Pictures | undefined }): Promise<string> =>
   [text ? withNames(text, pictures) : Array.from(pictures?.values() ?? [], ({ name }) => `[${name}]`).join(" "), ...await Promise.all(files.map(async (file) => PASTED.test(file.name) ? await file.text().catch(() => `[${file.name}]`) : `[${file.name}]`))].filter(Boolean).join("\n\n");
+
+/** The notes on changed lines that were begun for panes at `address` in another run than `run` (box/line-notes.tsx): each with the line it is about, and for an agent alone. */
+export async function notesBefore(address: string, run: string): Promise<{ pane: string; text: Text; ran: string; left: () => void }[]> {
+  const prefix = `note:${address}|`, all = await keptUnder<{ quote: string; text: string; run?: string }>(prefix);
+  return [...all].flatMap(([pane, { quote, text, run: ran }]) => ran === undefined || ran === run ? [] : [{
+    pane, ran, text: { kind: "message" as const, text: text.trim() ? withComments([{ id: "", quote, comment: text }], "") : "", agent_only: true as const },
+    left: () => { void write(prefix + pane, undefined, (now) => (now as { run?: string } | undefined)?.run === ran); },
+  }]);
+}
 
 /**
  * The PC at `address` has a new run: what somebody wrote for its panes before leaves them, as in the old client, whichever

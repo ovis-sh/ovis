@@ -6,6 +6,7 @@ import { addComment } from "../chat/comments.ts";
 import { keep, kept, onKept } from "../kept.ts";
 import { composes } from "../keys.ts";
 import { pcOf } from "../pcs.ts";
+import { isAnother, runOf } from "../run.ts";
 import { t } from "./words.ts";
 import type { BoxProps } from "./frame.tsx";
 
@@ -14,7 +15,7 @@ interface Line { n: number; what: "added" | "removed" | "unchanged"; text: strin
 /** It holds what was said of the line as it was picked: the agent may write the file again meanwhile. */
 interface Picked { line: Line; path: string; quote: string }
 /** A note that is being written. It is kept on the device until it goes with a message or is dropped. */
-interface Draft extends Picked { text: string }
+interface Draft extends Picked { text: string; /** What its PC ran then: a later pane of that id is another one, and Drafts takes it from there. */ run?: string | undefined }
 
 const lineOf = (row: HTMLElement): Line => ({ n: Number(row.dataset["n"]), what: row.dataset["s"] === "+" ? "added" : row.dataset["s"] === "-" ? "removed" : "unchanged", text: row.textContent.replace(/\n$/, "") });
 /** The same line, and not only one at the same place: the agent may write above it meanwhile. */
@@ -47,7 +48,7 @@ export function quoteOf({ n, what, text: all }: Line, path: string, pc: string, 
  * message. What is being written stays here also when its file is no longer among those that changed.
  */
 export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxProps & { changes: Changes | null; path: string | undefined; /** Its name before. */ was: string | null | undefined; children: ReactNode }) {
-  const key = `note:${pc.address}|${pane.id}`, box = useRef<HTMLDivElement>(null), field = useRef<HTMLTextAreaElement>(null), marked = useRef<Element>(null);
+  const key = `note:${pc.address}|${pane.id}`, run = runOf(pc), box = useRef<HTMLDivElement>(null), field = useRef<HTMLTextAreaElement>(null), marked = useRef<Element>(null);
   const [picked, setPicked] = useState<Picked | null>(null), [said, setSaid] = useState("");
   /** Undefined until the device has told what it kept: nothing is written over that unseen. */
   const [draft, setDraft] = useState<Draft | null>(), turn = useRef(0), begun = useRef<Draft>(undefined);
@@ -56,17 +57,20 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
   /** What the device has now. That it has none closes no field in which nobody has written yet. */
   const look = (): void => {
     const asked = turn.current += 1;
-    void kept<Draft>(key).catch(() => undefined).then((before) => {
+    void kept<Draft>(key).catch(() => undefined).then((found) => {
       if (turn.current !== asked) return;
+      const before = isAnother(pc, found?.run) ? undefined : found;
       setDraft((now) => before ?? (now && now === begun.current ? now : null));
       if (before) setSaid("");
     });
   };
   useEffect(() => {
+    // what was begun for the pane of before is not for this one
+    setDraft((now) => now && isAnother(pc, now.run) ? undefined : now);
     look();
     // written, added or dropped in another tab, it is so in this one
     return onKept((changed) => { if (changed === key) look(); });
-  }, [key]);
+  }, [key, run]);
   const { editing } = ends, writes = !!draft;
   useEffect(() => { if (!writes) return; editing?.(true); return () => editing?.(false); }, [writes, editing]);
 
@@ -97,7 +101,7 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
   const begin = (): void => {
     if (!now || draft !== null) return;
     // in this very press, or a phone does not open its keyboard
-    flushSync(() => { setDraft(begun.current = { ...now, text: "" }); setSaid(""); });
+    flushSync(() => { setDraft(begun.current = { ...now, text: "", run }); setSaid(""); });
     field.current?.focus();
   };
   /** Only what stands here: another tab may have gone on with it, and then that stands here. */
@@ -135,7 +139,7 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
       <p className="flex-none text-xs text-dim [overflow-wrap:anywhere]">{pane.title} · {draft.path} · {t.lineAt[draft.line.what](draft.line.n)}</p>
       {draft.line.text.trim() && <p className="line-clamp-2 flex-none rounded-sm bg-panel px-2 py-1 font-mono text-xs text-text [overflow-wrap:anywhere]">{draft.line.text.trim().slice(0, 400)}</p>}
       <textarea ref={field} rows={2} className="max-h-40 w-full flex-none resize-none rounded-md border border-line-strong bg-input px-3 py-2 text-sm text-text outline-none focus:border-accent touch:text-field" aria-label={t.note} placeholder={t.aboutThisLine} value={draft.text}
-        onChange={({ target }) => { const written = { ...draft, text: target.value }; put(written); void keep(key, written); }}
+        onChange={({ target }) => { const written = { ...draft, text: target.value, run: draft.run ?? run }; put(written); void keep(key, written); }}
         onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !composes(event.nativeEvent)) { event.preventDefault(); add(); } }} />
       <div className="flex flex-none items-center justify-end gap-2">
         <p role="alert" className="min-w-0 flex-1 text-sm text-blocked">{said}</p>
