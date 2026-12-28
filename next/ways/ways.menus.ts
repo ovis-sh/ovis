@@ -239,89 +239,89 @@ const writesFirst = async (page: Page, text: string): Promise<void> => {
   await words.fill(text);
 };
 
-/** A pull request is cloned, and ends in each of these ways while somebody writes for other work. */
-async function clonesBeside(other: "pull" | "folder", all: readonly ("begins" | "refused" | "lost")[], { page, pc, open }: Parameters<Ways[string]["walk"]>[0]): Promise<void> {
+/** A pull request is cloned, and `ends` so while somebody writes for other work. */
+async function clonesBeside(other: "pull" | "folder", ends: "begins" | "refused" | "lost", { page, pc, open }: Parameters<Ways[string]["walk"]>[0]): Promise<void> {
   const urls = twoPulls(pc), popup = page.getByRole("dialog", { name: /^New workspace/ }), address = page.getByLabel("Repository, issue, or PR URL"), folder = page.getByLabel("Directory", { exact: true }), words = page.getByLabel("First message (optional)"), may = page.getByRole("combobox", { name: "Permissions" }), one = pc.gits.get(urls[0]!)!;
   const there = one["existing"], leaves = async (): Promise<void> => { await page.keyboard.press("Escape"); await gone(popup); };
   pc.agents = pc.agents.map((one) => one.id === "codex" ? { ...one, first: true } : one.id === "claude" ? { ...one, permissions: ["plan"] } : one);
-  for (const ends of all) {
-    const refused = ends === "refused";
-    let over = (): void => {};
-    pc.cloning = new Promise((done) => { over = done; });
-    pc.noClone = refused ? "clone_denied" : null;
-    pc.gits.set(urls[0]!, { ...one, existing: null });
-    await open("/pane/pay");
-    await page.evaluate("sessionStorage.clear()");
-    await open("/pane/pay");
-    await beginsPull(page, "Number 1");
-    await see(page.getByText(/Then a worktree of b1 is made/));
-    await picks(page, "Claude Code");
-    await writesFirst(page, "About 1");
-    await may.selectOption("plan");
-    const cloned = pc.cloned.length, at = pc.layouts.length;
-    await popup.getByRole("button", { name: "Clone & start", exact: true }).click();
-    await until(() => pc.cloned.length > cloned);
-    // its address does not outlast the page, only that something was begun
-    const stored = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
-    ok(stored.includes('"goes"') && !/About 1|me\/shop/.test(stored), stored);
-    await page.goBack();
-    await gone(popup);
-    /** Opens the other work, of a pull request or in a folder. */
-    const opens = async (): Promise<void> => {
-      if (other === "pull") return beginsPull(page, "Number 2");
-      await page.getByRole("link", { name: /^New work/ }).first().click();
-      await popup.getByRole("button", { name: "Folder on PC", exact: true }).click();
-      await see(folder);
-    };
+  const refused = ends === "refused";
+  let over = (): void => {};
+  pc.cloning = new Promise((done) => { over = done; });
+  pc.noClone = refused ? "clone_denied" : null;
+  pc.gits.set(urls[0]!, { ...one, existing: null });
+  await open("/pane/pay");
+  await page.evaluate("sessionStorage.clear()");
+  await open("/pane/pay");
+  await beginsPull(page, "Number 1");
+  await see(page.getByText(/Then a worktree of b1 is made/));
+  await picks(page, "Claude Code");
+  await writesFirst(page, "About 1");
+  await may.selectOption("plan");
+  const cloned = pc.cloned.length, at = pc.layouts.length;
+  await popup.getByRole("button", { name: "Clone & start", exact: true }).click();
+  await until(() => pc.cloned.length > cloned);
+  // its address does not outlast the page, only that something was begun
+  const stored = await page.evaluate<string>("sessionStorage.getItem('ovis:next-new-work') ?? ''");
+  ok(stored.includes('"goes"') && !/About 1|me\/shop/.test(stored), stored);
+  await page.goBack();
+  await gone(popup);
+  /** Opens the other work, of a pull request or in a folder. */
+  const opens = async (): Promise<void> => {
+    if (other === "pull") return beginsPull(page, "Number 2");
+    await page.getByRole("button", { name: /^PCs:/ }).click();
+    await entry(page, "New work").click();
+    await popup.getByRole("button", { name: "Folder on PC", exact: true }).click();
+    await see(folder);
+  };
+  await opens();
+  if (other === "folder") await folder.fill("/home/me/other");
+  await picks(page, "Codex");
+  await (other === "pull" ? writesFirst(page, "About 2") : words.fill("About 2"));
+  // the repository is opened before its worktree is made
+  if (ends === "lost") pc.loseNext = 2;
+  const answer = page.waitForResponse(/workspace\/clone$/);
+  pc.gits.set(urls[0]!, { ...one, existing: there });
+  over();
+  await (await answer).finished();
+  if (refused) await Bun.sleep(500);
+  else {
+    await until(() => pc.layouts.some((asked, i) => i >= at && asked.do === "new_worktree"));
+    const { branch, start } = pc.layouts.find((asked, i) => i >= at && asked.do === "new_worktree") as { branch: string; start: { first: { text: string } } };
+    deepEqual([branch, start.first.text], ["b1", "About 1"]);
+    await until(async () => !await page.evaluate<boolean>("/\"goes\"/.test(sessionStorage.getItem('ovis:next-new-work') ?? '')"));
+  }
+  // it stands there as it was, also for whoever leaves it and comes back
+  for (const again of [false, true]) {
+    if (again) { await leaves(); await opens(); }
+    await until(async () => await words.inputValue() === "About 2");
+    ok(/Codex/.test(await page.getByLabel("Agent", { exact: true }).innerText()));
+    equal(await (other === "pull" ? address : folder).inputValue(), other === "pull" ? urls[1] : "/home/me/other");
+  }
+  await leaves();
+  // whoever writes the address by hand has all of it back too, and so has whoever is done with the other work
+  if (refused) {
     await opens();
-    if (other === "folder") await folder.fill("/home/me/other");
-    await picks(page, "Codex");
-    await (other === "pull" ? writesFirst(page, "About 2") : words.fill("About 2"));
-    // the repository is opened before its worktree is made
-    if (ends === "lost") pc.loseNext = 2;
-    const answer = page.waitForResponse(/workspace\/clone$/);
-    pc.gits.set(urls[0]!, { ...one, existing: there });
-    over();
-    await (await answer).finished();
-    if (refused) await Bun.sleep(500);
-    else {
-      await until(() => pc.layouts.some((asked, i) => i >= at && asked.do === "new_worktree"));
-      const { branch, start } = pc.layouts.find((asked, i) => i >= at && asked.do === "new_worktree") as { branch: string; start: { first: { text: string } } };
-      deepEqual([branch, start.first.text], ["b1", "About 1"]);
-      await until(async () => !await page.evaluate<boolean>("/\"goes\"/.test(sessionStorage.getItem('ovis:next-new-work') ?? '')"));
+    if (other === "pull") {
+      await words.fill("");
+      await address.fill(urls[0]!);
+    } else {
+      await popup.getByRole("button", { name: "Cancel", exact: true }).click();
+      await gone(popup);
+      await page.getByRole("button", { name: /^PCs:/ }).click();
+      await entry(page, "New work").click();
     }
-    // it stands there as it was, also for whoever leaves it and comes back
-    for (const again of [false, true]) {
-      if (again) { await leaves(); await opens(); }
-      await until(async () => await words.inputValue() === "About 2");
-      ok(/Codex/.test(await page.getByLabel("Agent", { exact: true }).innerText()));
-      equal(await (other === "pull" ? address : folder).inputValue(), other === "pull" ? urls[1] : "/home/me/other");
-    }
-    await leaves();
-    // whoever writes the address by hand has all of it back too, and so has whoever is done with the other work
-    if (refused) {
-      await opens();
-      if (other === "pull") {
-        await words.fill("");
-        await address.fill(urls[0]!);
-      } else {
-        await popup.getByRole("button", { name: "Cancel", exact: true }).click();
-        await gone(popup);
-        await page.getByRole("link", { name: /^New work/ }).first().click();
-      }
-      await until(async () => await words.inputValue() === "About 1");
-      deepEqual([await address.inputValue(), await may.inputValue()], [urls[0], "plan"]);
-      ok(/Claude Code/.test(await page.getByLabel("Agent", { exact: true }).innerText()));
-      await leaves();
-    }
-    // what was refused is where it was asked for, and what was begun is over
-    await beginsPull(page, "Number 1");
-    await see(words);
-    if (ends === "lost") await see(page.getByText(/^No answer from the PC/));
-    if (ends !== "begins") await until(async () => await words.inputValue() === "About 1");
-    else ok(!(await words.inputValue()).includes("About 1"));
+    await until(async () => await words.inputValue() === "About 1");
+    deepEqual([await address.inputValue(), await may.inputValue()], [urls[0], "plan"]);
+    ok(/Claude Code/.test(await page.getByLabel("Agent", { exact: true }).innerText()));
     await leaves();
   }
+  // what was refused is where it was asked for, and what was begun is over
+  await beginsPull(page, "Number 1");
+  await see(words);
+  if (ends === "lost") await see(page.getByText(/^No answer from the PC/));
+  if (ends !== "begins") await until(async () => await words.inputValue() === "About 1");
+  else ok(!(await words.inputValue()).includes("About 1"));
+  await leaves();
 }
 
 /** Two pull requests are cloned at once, and end in each order: the first is refused, or nobody answers for its start, and the second is refused. */
@@ -1055,6 +1055,102 @@ export const MENU_WAYS: Ways = {
     await gone(tab);
     await Bun.sleep(100);
     equal(await page.locator("[data-tab] a").evaluateAll((links) => links.includes(document.activeElement as HTMLAnchorElement)), false);
+  } },
+
+  "what is asked about a tab goes with whoever goes to another PC, and closes none there that has the same name": { ...PC, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const mini = pcs.get("mini")!;
+    // two PCs count their panes and tabs alike
+    mini.put(...["pane:pay", "pane:export", "pane:retry", "tab:pay-tab", "tab:export-tab", "tab:retry-tab", "workspace:checkout"].map((key) => pc.entities.get(key)!), { ...mini.entities.get("pc") as Pc, workspaces: ["cli", "checkout"] });
+    for (const one of [pc, mini]) one.change("export", { status: "working" });
+    await open("/pane/pay/chat");
+    await row(page, "tab", "export-tab").getByRole("link").click({ button: "middle" });
+    await see(asks(page));
+    // as an alert leads there
+    await page.evaluate(() => { history.pushState(null, "", "/pc/mini/pane/pay/chat"); dispatchEvent(new PopStateEvent("popstate")); });
+    await until(() => page.url().endsWith("/pc/mini/pane/pay/chat"));
+    await Bun.sleep(500);
+    const still = await asks(page).count();
+    if (still > 0) await asks(page).getByRole("button", { name: "Close tab" }).click();
+    await Bun.sleep(500);
+    deepEqual([still, pc.layouts, mini.layouts], [0, [], []]);
+  } },
+
+  "the menu of a tab and of a pane goes with whoever goes to another PC that counts its tabs alike, and so does the question whether to close several": { ...PC, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const mini = pcs.get("mini")!;
+    mini.put(...["pane:pay", "pane:export", "pane:retry", "tab:pay-tab", "tab:export-tab", "tab:retry-tab", "workspace:checkout"].map((key) => pc.entities.get(key)!), { ...mini.entities.get("pc") as Pc, workspaces: ["cli", "checkout"] });
+    const goes = async (path: string): Promise<void> => { await page.evaluate((path) => { history.pushState(null, "", path); dispatchEvent(new PopStateEvent("popstate")); }, path); await until(() => page.url().endsWith(path)); await Bun.sleep(500); };
+    await open("/pane/pay/chat");
+    for (const [kind, id] of [["tab", "export-tab"], ["pane", "pay"]] as const) {
+      await menuOf(page, row(page, kind, id));
+      await goes("/pc/mini/pane/pay/chat");
+      equal(await menu(page).count(), 0, kind);
+      await goes("/pane/pay/chat");
+      equal(await menu(page).count(), 0, kind);
+    }
+    await menuOf(page, row(page, "tab", "pay-tab"));
+    await entry(page, "Close other tabs").click();
+    await see(asks(page));
+    await goes("/pc/mini/pane/pay/chat");
+    equal(await asks(page).count(), 0);
+    deepEqual([pc.layouts, mini.layouts], [[], []]);
+  } },
+
+  "what is asked about a tab or a workspace, or picked in its menu, is over once the terminals of its PC have begun anew": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("export", { status: "working" });
+    const anew = async (run: string): Promise<void> => { pc.put({ ...pc.entities.get("pc") as Pc, run }); await Bun.sleep(500); }, left: string[] = [];
+    await open("/pane/pay/chat");
+    await row(page, "tab", "export-tab").getByRole("link").click({ button: "middle" });
+    await see(asks(page));
+    await anew("second");
+    if (await asks(page).count() > 0) { left.push("the question"); await asks(page).getByRole("button", { name: "Cancel" }).click(); await gone(asks(page)); }
+    await menuOf(page, row(page, "tab", "export-tab"));
+    await anew("third");
+    if (await menu(page).count() > 0) { left.push("the menu"); await page.keyboard.press("Escape"); await gone(menu(page)); }
+    await menuOf(page, row(page, "tab", "pay-tab"));
+    await entry(page, "Close other tabs").click();
+    await see(asks(page));
+    await anew("fourth");
+    if (await asks(page).count() > 0) { left.push("the question about several"); await asks(page).getByRole("button", { name: "Cancel" }).click(); await gone(asks(page)); }
+    await menuOf(page, row(page, "workspace", "|refund"));
+    await anew("fifth");
+    if (await menu(page).count() > 0) { left.push("the menu of the list"); await page.keyboard.press("Escape"); await gone(menu(page)); }
+    await menuOf(page, row(page, "workspace", "|refund"));
+    await entry(page, "Close workspace").click();
+    await see(asks(page));
+    await anew("sixth");
+    if (await asks(page).count() > 0) left.push("the question about a workspace");
+    // in the same run a menu does what it says
+    await gone(asks(page));
+    await menuOf(page, row(page, "tab", "export-tab"));
+    await entry(page, "Close tab").click();
+    await see(asks(page));
+    deepEqual([left, pc.layouts], [[], []]);
+    await asks(page).getByRole("button", { name: "Close tab" }).click();
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "close_tab", tab: "export-tab" }]);
+  } },
+
+  "a new name that is being written for a tab or a pane goes to none of another PC that has the same number": { ...PC, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const mini = pcs.get("mini")!;
+    mini.put(...["pane:pay", "pane:export", "pane:retry", "tab:pay-tab", "tab:export-tab", "tab:retry-tab", "workspace:checkout"].map((key) => pc.entities.get(key)!), { ...mini.entities.get("pc") as Pc, workspaces: ["cli", "checkout"] });
+    const field = page.getByRole("textbox", { name: "Rename tab" });
+    await open("/pane/pay/chat");
+    await menuOf(page, row(page, "tab", "export-tab"));
+    await entry(page, "Rename tab").click();
+    await see(field);
+    await field.fill("for this one");
+    await page.evaluate(() => { history.pushState(null, "", "/pc/mini/pane/pay/chat"); dispatchEvent(new PopStateEvent("popstate")); });
+    await until(() => page.url().endsWith("/pc/mini/pane/pay/chat"));
+    await Bun.sleep(500);
+    const still = await field.count();
+    // who goes on typing would name the other one
+    if (still > 0) { await field.fill("for this one"); await field.press("Enter"); }
+    await Bun.sleep(500);
+    deepEqual([still, mini.layouts], [0, []]);
   } },
 
   "a tab that somebody chose not to close takes the keyboard nowhere when it goes later, and is asked about by the name it has": { ...PC, async walk({ page, pc, open }) {
@@ -2212,14 +2308,17 @@ export const MENU_WAYS: Ways = {
   "a pull request whose start nobody answered for says so again after another one was begun, once its late answer is lost": { ...PC, walk: (tools) => unanswered("late, and lost", tools) },
   "a pull request whose start nobody answered for says so again after another one was begun, also to somebody who writes its address there": { ...PC, walk: (tools) => unanswered("lost before", tools) },
 
-  "the end of a clone changes nothing of what was written meanwhile for another pull request, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("pull", ["begins", "refused"], tools) },
-  "the end of a clone changes nothing of what was written meanwhile for work in a folder, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("folder", ["begins", "refused", "lost"], tools) },
+  "a clone that begins changes nothing of what was written meanwhile for another pull request, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("pull", "begins", tools) },
+  "a clone that is refused changes nothing of what was written meanwhile for another pull request, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("pull", "refused", tools) },
+  "a clone that begins changes nothing of what was written meanwhile for work in a folder, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("folder", "begins", tools) },
+  "a clone that is refused changes nothing of what was written meanwhile for work in a folder, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("folder", "refused", tools) },
+  "a clone that nobody answered for changes nothing of what was written meanwhile for work in a folder, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("folder", "lost", tools) },
 
   "two pull requests that are cloned at once and refused each keep what was written and chosen for them, whichever ends first": { ...PC, walk: (tools) => clonesTwo(false, tools) },
   "of two pull requests that are cloned at once only the one that got no answer says so, whichever ends first": { ...PC, walk: (tools) => clonesTwo(true, tools) },
 
   "a clone that is refused does not turn other work into its own, of which only a name was written": { ...PC, async walk({ page, pc, open }) {
-    const [url] = twoPulls(pc), popup = page.getByRole("dialog", { name: /^New workspace/ }), folder = page.getByLabel("Directory", { exact: true }), name = page.getByLabel("Optional workspace label"), opens = (): Promise<void> => page.getByRole("link", { name: /^New work/ }).first().click();
+    const [url] = twoPulls(pc), popup = page.getByRole("dialog", { name: /^New workspace/ }), folder = page.getByLabel("Directory", { exact: true }), name = page.getByLabel("Optional workspace label"), opens = async (): Promise<void> => { await page.getByRole("button", { name: /^PCs:/ }).click(); await entry(page, "New work").click(); };
     let over = (): void => {};
     pc.cloning = new Promise((done) => { over = done; });
     pc.noClone = "clone_denied";
