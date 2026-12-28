@@ -1486,6 +1486,57 @@ export const WAYS: Ways = {
     await see(box(page));
   } },
 
+  "where the part that draws a chat does not come the terminal can be used, and the chat once it is there": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), keyboard = async (): Promise<void> => { await page.locator("section.terminal .pane-canvas").click(); await until(() => page.evaluate("document.activeElement?.matches('.terminal textarea') === true")); };
+    // both faces are named alike: the terminal's is asked for first
+    let own = "", lost = 0;
+    pc.lacks = Object.assign(/face/, { test: (path: string): boolean => { if (!path.includes("/face-")) return false; own ||= path; if (path === own) return false; lost++; return true; } });
+    terminal.print("$ here");
+    await open("/pane/pay/terminal");
+    await until(async () => (await page.locator("section.terminal").innerText()).includes("here"));
+    await keyboard();
+    await page.keyboard.type("ls");
+    await until(() => terminal.typed === "ls");
+    await page.getByRole("link", { name: "Chat", exact: true }).first().click();
+    const again = page.getByRole("alert").getByRole("button", { name: "Try again" });
+    await see(again);
+    ok(lost > 0);
+    await page.getByRole("link", { name: "Terminal", exact: true }).first().click();
+    await keyboard();
+    await page.keyboard.type("x");
+    await until(() => terminal.typed === "lsx");
+    await page.getByRole("link", { name: "Chat", exact: true }).first().click();
+    await see(again);
+    pc.lacks = null;
+    await again.click();
+    await see(box(page));
+  } },
+
+  "what was said stays where nobody can read what is new, which says so, and comes once somebody asks again": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk({ type: "user", text: "what is there" }, { type: "text", text: "The first answer." }));
+    await open("/pane/pay/chat");
+    const first = page.getByText("The first answer.");
+    await see(first);
+    pc.off = true;
+    pc.cut();
+    pc.chatsLost = 0;
+    pc.say("pay", { type: "user", id: "q9", at: Date.now(), text: "and now", files: [] }, { type: "text", id: "a9", at: Date.now(), text: "The second answer." });
+    pc.off = false;
+    await until(() => pc.chatsLost! > 0);
+    const again = page.getByRole("alert").getByRole("button", { name: "Try again" });
+    await see(again);
+    ok(await first.isVisible(), "what was there is gone");
+    equal(await page.getByText("what is there").count(), 1);
+    pc.chatsLost = null;
+    await again.tap();
+    await see(page.getByText("The second answer."));
+    await gone(again);
+    ok(await first.isVisible());
+    equal(await page.getByText("The second answer.").count(), 1);
+  } },
+
   "what draws a terminal is asked for as somebody begins to press what leads to one, and no word in the chat moves meanwhile": { size: { width: 1280, height: 700 }, async walk({ page, pc, open }) {
     let asked = false;
     const scripts: string[] = [];

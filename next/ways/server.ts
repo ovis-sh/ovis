@@ -195,6 +195,8 @@ export class ScriptedPc {
   watch = false;
   /** Off: every request ends without an answer. */
   off = false;
+  /** It cannot read a chat now: how often it has said so, and null where it can. */
+  chatsLost: number | null = null;
   /** The files of its page that it has no more, as after an update. */
   lacks: RegExp | null = null;
   /** The fonts somebody put on it for its devices, each by its family, and what was asked of them. */
@@ -495,6 +497,7 @@ export class ScriptedPc {
       });
       return Response.json({ conversation: this.#conversationOf(pane), before: start > 0 ? String(start) : null, ends: query.has("before") ? [query.get("before")!] : [], finds } satisfies Finds);
     }
+    if (what === "chat" && this.chatsLost !== null) { this.chatsLost += 1; return new Response(null, { status: 503 }); }
     if (what === "chat") {
       const helper = query.get("helper"), task = helper === null ? undefined : this.work.get(pane)?.tasks.find(({ id }) => id === helper);
       if (helper !== null) this.helped += 1;
