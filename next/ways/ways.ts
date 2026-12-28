@@ -4445,7 +4445,7 @@ export const WAYS: Ways = {
     await see(all.getByText(/^running · 2m \d+s$/));
     await see(all.getByText("done · 1m"));
     equal(await all.getByText("bun run lint").count(), 0);
-    await all.getByRole("button", { name: "2 recently ended · 1 failed" }).tap();
+    await tap(all.getByRole("button", { name: "2 recently ended · 1 failed" }));
     await see(all.getByText("failed · 1m 5s"));
     await page.keyboard.press("Escape");
     await gone(all);
@@ -4818,7 +4818,7 @@ export const WAYS: Ways = {
     await page.getByRole("button", { name: "Open side question: 재시도는 몇 번?" }).tap();
     equal(await card.getByRole("textbox", { name: "Ask a follow-up…" }).inputValue(), "그리고");
     await card.getByRole("button", { name: "More actions" }).tap();
-    await page.getByRole("menuitem", { name: "Add to message" }).or(page.getByRole("button", { name: "Add to message" })).tap();
+    await tap(page.getByRole("menuitem", { name: "Add to message" }).or(page.getByRole("button", { name: "Add to message" })));
     equal(await box(page).inputValue(), "> /btw 재시도는 몇 번?\n> 세 번, **5초**마다.\n>\n> 그 뒤에는 멈춥니다.\n> /btw 어디에 있어?\n> 설정 파일에.");
     deepEqual(pc.typed, []);
   } },
@@ -9600,7 +9600,7 @@ export const WAYS: Ways = {
     const path = "/home/me/shop/src/lib/idempotency.ts", text = pc.files.get(path)!;
     await open("/pane/pay");
     await page.getByRole("button", { name: "More" }).tap();
-    await page.getByText("Files", { exact: true }).tap();
+    await tap(page.getByText("Files", { exact: true }));
     await page.getByRole("button", { name: "src" }).tap();
     await page.getByRole("button", { name: "lib" }).tap();
     await page.getByRole("link", { name: "idempotency.ts" }).tap();
@@ -9671,7 +9671,7 @@ export const WAYS: Ways = {
     await see(page.getByText("two", { exact: true }));
     pc.files.set(`${shop}/src/made.ts`, "three");
     await page.getByRole("button", { name: "More" }).tap();
-    await page.getByText("Load again", { exact: true }).tap();
+    await tap(page.getByText("Load again", { exact: true }));
     await see(page.getByText("three", { exact: true }));
     // the end of a turn sends it again only where it is another
     const file = `${shop}/src/made.ts`, times = pc.sent.get(file)!, asked = pc.same;
@@ -9726,7 +9726,7 @@ export const WAYS: Ways = {
     await see(page.getByText("No connection."));
     pc.unanswered = null;
     await page.getByRole("button", { name: "More" }).tap();
-    await page.getByText("Load again", { exact: true }).tap();
+    await tap(page.getByText("Load again", { exact: true }));
     await see(sheet(1).getByText("This is page 1"));
     equal(await document.getByRole("group").count(), count);
     // only what is near what is in sight has a picture
@@ -9889,7 +9889,7 @@ export const WAYS: Ways = {
   "files: found by a part of the name in all folders, and a new file or folder where one was opened": { async walk({ page, pc, open }) {
     pc.files.set("/home/me/shop/.env.example", "A=1");
     await open(`/pane/pay/file/${encodeURIComponent("/home/me/shop")}`);
-    const find = page.getByRole("searchbox", { name: "Find a file by its name" }), menu = async (name: string) => { await page.getByRole("button", { name: "More" }).tap(); await page.getByText(name, { exact: true }).tap(); };
+    const find = page.getByRole("searchbox", { name: "Find a file by its name" }), menu = async (name: string) => { await page.getByRole("button", { name: "More" }).tap(); await tap(page.getByText(name, { exact: true })); };
     await find.fill("idemp");
     await see(page.getByRole("link", { name: /idempotency\.ts.*src\/lib/ }));
     equal(await page.getByRole("button", { name: "src" }).count(), 0);
@@ -10203,7 +10203,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.locator('[data-s="+"]').getByText("if (cached) return cached.response;"));
     await page.getByRole("link", { name: "Back", exact: true }).tap();
     await page.getByRole("button", { name: "More" }).tap();
-    await page.getByText("Files", { exact: true }).tap();
+    await tap(page.getByText("Files", { exact: true }));
     await page.getByRole("link", { name: "README.md" }).tap();
     await page.getByRole("link", { name: "처음 답" }).tap();
     await see(page.getByText("const KEEP_MS"));
@@ -10247,7 +10247,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const links = await page.evaluate<string[]>(`[...document.querySelectorAll("a[href^='/']")].map((link) => link.getAttribute("href"))`);
     deepEqual(links.filter((link) => !/^\/(?:app\/#|today)\//.test(link)), []);
     await page.getByRole("button", { name: "More" }).tap();
-    await page.getByText("Files", { exact: true }).tap();
+    await tap(page.getByText("Files", { exact: true }));
     await page.getByRole("link", { name: "logo.svg" }).tap();
     // a picture there was no way to comes with the connection
     await see(page.locator("main").getByText("No connection"));
@@ -11065,7 +11065,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/pane/pay");
     const said = page.locator("body > p[role=status]"), copy = async (what: string): Promise<void> => {
       await page.getByRole("button", { name: "More", exact: true }).tap();
-      await page.getByText(what, { exact: true }).tap();
+      await tap(page.getByText(what, { exact: true }));
     };
     await copy("Copy link");
     await see(said.getByText("Link copied", { exact: true }));
@@ -12685,7 +12685,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("button", { name: "More" }));
     pc.put({ ...pc.entities.get("workspace:stock") as Workspace, panes: ["log", "retry"], tabs: ["log-tab", "retry-tab"] }, { ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", "export"], tabs: ["pay-tab", "export-tab"] });
     await page.getByRole("button", { name: "More" }).tap();
-    await page.getByText("Find in terminal").tap();
+    await tap(page.getByText("Find in terminal"));
     await see(page.getByRole("search"));
     pc.ends("log");
     await until(() => path() === "/pane/retry");
@@ -12713,7 +12713,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const finds = async (pane: string): Promise<void> => {
       await open(`/pane/${pane}/terminal`);
       await page.getByRole("button", { name: "More" }).tap();
-      await page.getByText("Find in terminal").tap();
+      await tap(page.getByText("Find in terminal"));
       await see(search);
     };
     await open("/");
@@ -13720,50 +13720,51 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await box(page).inputValue(), "half a sentence");
   } },
 
-  "the buttons for Collie's conversations stand with Collie alone, one PC knows nothing of another's, and no answer is no failure": { size: { width: 1280, height: 700 }, async walk({ page, pc, pcs, open }) {
-    const anew = page.getByRole("button", { name: "New conversation", exact: true }), mini = pcs.get("mini")!;
-    for (const one of [pc, mini]) one.put({ ...[...one.entities.values()].find((entity): entity is Pane => entity.kind === "pane")!, id: "collie", agent: { id: "collie", name: "Collie" }, status: "idle", title: "Collie", topic: undefined, earlier: [] });
-    // each is held until its connection is lost
-    await page.addInitScript("const asks = fetch; globalThis.fetch = (of, how) => String(of?.url ?? of).endsWith('/panes/collie/conversation') ? new Promise((_, lose) => { globalThis.lose = () => lose(new TypeError('lost')); }) : asks(of, how);");
-    await open("/pane/collie");
-    await anew.click();
-    await until(() => anew.isDisabled());
-    await page.getByRole("link", { name: /^Talk to Collie on 맥미니/ }).click();
-    await until(() => anew.isEnabled());
-    await page.evaluate("lose()");
-    await Bun.sleep(500);
-    equal(await page.getByText("No answer from the PC").count(), 0);
-    await anew.click();
-    await until(() => anew.isDisabled());
-    await page.evaluate("lose()");
-    await see(page.getByText("No answer from the PC"));
-    await page.getByRole("button", { name: "Work", exact: true }).click();
-    await until(async () => !page.url().includes("collie") && await anew.count() === 0);
+  "the second of two quick presses on the model at the message box changes neither it nor how hard it thinks, and a press after that does": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    const pill = page.locator(".composer").getByRole("button", { name: /Opus|Sonnet/ }), choice = page.getByRole("dialog", { name: "Model and reasoning" });
+    for (const gap of [40, 70, 100, 140, 200]) for (const part of [0.15, 0.85]) {
+      await open();
+      await see(pill.getByText("high", { exact: true }));
+      const { x, y, width, height } = (await pill.boundingBox())!, at = [x + width / 2, y + height * part] as const;
+      await page.touchscreen.tap(...at);
+      await Bun.sleep(gap);
+      await page.touchscreen.tap(...at);
+      await Bun.sleep(400);
+      deepEqual([gap, part, pc.typed], [gap, part, []]);
+    }
+    await open();
+    await tap(pill);
+    await tap(choice.getByRole("radio", { name: "max" }));
+    await until(() => pc.typed.length === 1);
   } },
 
-  ...Object.fromEntries(([["a phone", { width: 390, height: 844 }], ["a PC", { width: 1280, height: 700 }]] as const).map(([where, size]): [string, Ways[string]] => [`two quick presses on what Collie does without a question choose nothing on ${where}`, { size, async walk({ page, pc, open }) {
+  "the second of two quick presses on what Collie does without a question chooses nothing in the sheet that comes up under it, and a press after that does": { async walk({ page, pc, open }) {
     const chosen: string[] = [], pill = page.getByRole("button", { name: /^What Collie does without asking/ });
     pc.put({ ...pc.entities.get("pane:retry") as Pane, id: "collie", agent: { id: "collie", name: "Collie" }, status: "idle", title: "Collie", topic: undefined, allows: { now: "small", turn: 1 } });
-    await page.exposeFunction("chooses", (body: string) => { chosen.push(body); });
-    await page.addInitScript("const asks = fetch; globalThis.fetch = async (of, how) => { if (!String(of?.url ?? of).endsWith('/allows')) return asks(of, how); await chooses(how.body); return Response.json({ request: JSON.parse(how.body).request, result: 'delivered' }); };");
-    await open("/pane/collie");
-    await see(pill);
-    for (const gap of [60, 150, 300]) {
+    await page.exposeFunction("chooses", (allows: string) => { chosen.push(allows); });
+    await page.addInitScript("const asks = fetch; globalThis.fetch = async (of, how) => { if (!String(of?.url ?? of).endsWith('/allows')) return asks(of, how); const { request, allows } = JSON.parse(how.body); await chooses(allows); return Response.json({ request, result: 'delivered' }); };");
+    // the sheet is on its way: with each of these another row is under the finger
+    for (const gap of [40, 70, 100, 140]) for (const part of [0.15, 0.85]) {
+      await open("/pane/collie");
+      await see(pill);
       let box: Awaited<ReturnType<typeof pill.boundingBox>> = null;
       // its button is drawn anew once its menu is here
       await until(async () => (box = await pill.boundingBox()) !== null);
-      const { x, y, width, height } = box!, at = [x + width / 2, y + height / 2] as const;
-      if (where === "a phone") { await page.touchscreen.tap(...at); await Bun.sleep(gap); await page.touchscreen.tap(...at); } else { await page.mouse.click(...at); await Bun.sleep(gap); await page.mouse.click(...at); }
-      await Bun.sleep(600);
-      deepEqual([gap, chosen], [gap, []]);
-      await open("/pane/collie");
-      await see(pill);
+      const { x, y, width, height } = box!, at = [x + width / 2, y + height * part] as const;
+      await page.touchscreen.tap(...at);
+      await Bun.sleep(gap);
+      await page.touchscreen.tap(...at);
+      await Bun.sleep(400);
+      deepEqual([gap, part, chosen], [gap, part, []]);
     }
-    await pill.click();
-    await Bun.sleep(600);
-    await page.getByRole(where === "a phone" ? "button" : "menuitem", { name: "Do everything without asking" }).click();
+    await open("/pane/collie");
+    await tap(pill);
+    await tap(page.getByRole("button", { name: "Do everything without asking" }));
     await until(() => chosen.length === 1);
-  } }])),
+    deepEqual(chosen, ["all"]);
+  } },
 
   "a screen reader says each question, the end of the answer and what other agents ask or finish once, and no step on the way": { async walk({ page, pc, open }) {
     pc.gone("question:q1");

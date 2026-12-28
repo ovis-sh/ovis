@@ -2,6 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Drawer } from "@base-ui/react/drawer";
 import { type MouseEvent, type ReactElement, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { closeLast, useBack } from "./back.ts";
+import { useMeant } from "./card.tsx";
 import { go } from "./go.ts";
 import { useListLive } from "./list-live.ts";
 import { type Choice, partsOf, usePressed, useKeeps } from "./more.tsx";
@@ -39,11 +40,16 @@ export function useSideFree(shown: boolean): void {
   }, [shown]);
 }
 
+/** So long a sheet has to have stood there before a finger or a pen chooses anything in it. */
+const STANDS_MS = 500;
 /** A panel that comes in over the page from below. It goes with a swipe, a tap beside it, Escape, and a phone's back. */
 export function Sheet({ label, trigger, tapped, open, onClose, focus, children }: { label: string; children: ReactNode } & ({ trigger: ReactElement; tapped: boolean; open?: never; onClose?: never; focus?: never } | { trigger?: never; tapped?: never; open: true; onClose: () => void; focus: () => HTMLElement | null })) {
   const [own, setOwn] = useState(tapped === true);
   useKeeps(own);
   const shown = open ?? own, show = (now: boolean): void => { if (!open) setOwn(now); else if (!now) onClose(); };
+  // it comes up under the finger that asked for it, and the second of two quick presses would choose what is there by then
+  const { isMeant, anew } = useMeant(shown || undefined), by = useRef("");
+  const onClickCapture = (event: MouseEvent): void => { if (event.detail === 0 || by.current === "mouse" || isMeant(STANDS_MS)) return; event.preventDefault(); event.stopPropagation(); anew(); };
   useBack(() => show(false), shown);
   useSideFree(shown);
   return (
@@ -52,7 +58,7 @@ export function Sheet({ label, trigger, tapped, open, onClose, focus, children }
       <Drawer.Portal>
         <Drawer.Backdrop className={`fixed inset-0 bg-scrim opacity-[calc(1-var(--drawer-swipe-progress))] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0 ${EASE}`} />
         <Drawer.Viewport className="fixed inset-0 flex items-end">
-          <Drawer.Popup {...focus && { initialFocus: () => focus() ?? true }} onTouchEndCapture={({ currentTarget: sheet }) => { if (isPulled(sheet)) show(false); }} className={`flex max-h-[calc(100%-1.5rem)] w-full flex-col rounded-t-xl border-t border-line bg-panel pb-safe shadow-drawer outline-none transition-transform [transform:translateY(var(--drawer-swipe-movement-y))] data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] ${EASE}`}>
+          <Drawer.Popup onPointerDownCapture={({ pointerType }) => { by.current = pointerType; }} onClickCapture={onClickCapture} {...focus && { initialFocus: () => focus() ?? true }} onTouchEndCapture={({ currentTarget: sheet }) => { if (isPulled(sheet)) show(false); }} className={`flex max-h-[calc(100%-1.5rem)] w-full flex-col rounded-t-xl border-t border-line bg-panel pb-safe shadow-drawer outline-none transition-transform [transform:translateY(var(--drawer-swipe-movement-y))] data-starting-style:[transform:translateY(100%)] data-ending-style:[transform:translateY(100%)] ${EASE}`}>
             <i className="mx-auto mt-2 mb-1 block h-1 w-9 flex-none rounded-full bg-line-strong" />
             <Drawer.Title className="sr-only">{label}</Drawer.Title>
             {children}
@@ -139,19 +145,12 @@ function useLate(choices: readonly Choice[]): { all: ReadonlyMap<string, Choice>
   return { all, late: came.current, keyOf: new Map([...all].map(([key, choice]) => [choice, key])) };
 }
 
-/** The last two presses on the page, the later one first. */
-let presses: readonly PointerEvent[] = [];
-window.addEventListener("pointerdown", (event) => { presses = [event, ...presses.slice(0, 1)]; }, { capture: true, passive: true });
-/** So soon after the first, and so near to it, the second of two presses is meant for what stood there before. */
-const TWICE_MS = 400, TWICE_PX = 32;
-const isSecond = (): boolean => { const [last, before] = presses; return before !== undefined && last!.timeStamp - before.timeStamp < TWICE_MS && Math.hypot(last!.clientX - before.clientX, last!.clientY - before.clientY) < TWICE_PX; };
-
 /** All that stands in it, which goes with it: what is held here is not there when it is opened again. */
 function Rows({ head, choices, row, inside, onClickCapture }: MenuProps & { onClickCapture?: (event: MouseEvent) => void }) {
   // a row that comes or goes in the middle of a press would put another one under the finger, which then gets the click. A finger may rest there for long
   const [pressed, press] = usePressed(60_000), still = useRef({ head, choices });
   if (!pressed) still.current = { head, choices };
-  const { all, late, keyOf } = useLate(still.current.choices), first = still.current.choices.filter((one) => !late.includes(keyOf.get(one)!)), box = useRef<HTMLDivElement>(null), was = useRef({ late: 0, hidden: 0 }), /** Nothing was pressed here yet. */ fresh = useRef(true);
+  const { all, late, keyOf } = useLate(still.current.choices), first = still.current.choices.filter((one) => !late.includes(keyOf.get(one)!)), box = useRef<HTMLDivElement>(null), was = useRef({ late: 0, hidden: 0 });
   // where the sheet has no more room to grow into, it is scrolled by as much
   useLayoutEffect(() => {
     const hidden = box.current!.scrollHeight - box.current!.clientHeight;
@@ -170,12 +169,7 @@ function Rows({ head, choices, row, inside, onClickCapture }: MenuProps & { onCl
     return choice.into ? <button key={key} type="button" {...look} /> : <Drawer.Close key={key} {...look} {...choice.uses} {...choice.href && { nativeButton: false, render: <a href={choice.href} data-replace={choice.replace} /> }} />;
   };
   return (
-    <div ref={box} onPointerDownCapture={press} onClickCapture={(event) => {
-      // it came up under a finger that pressed twice: the button that opened it stood there. A key presses nothing by accident
-      if (fresh.current && event.detail > 0 && isSecond()) { event.preventDefault(); event.stopPropagation(); return; }
-      fresh.current = false;
-      onClickCapture?.(event);
-    }} className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-5 [overflow-anchor:none]">
+    <div ref={box} onClickCapture={onClickCapture} onPointerDownCapture={press} className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-5 [overflow-anchor:none]">
       {still.current.head && <p className="truncate px-2 pt-2 pb-2.5 font-mono text-xs">{still.current.head}</p>}
       {late.length > 0 && <div className="mb-1 border-b border-hair">{late.map((key) => line(all.get(key)!, key))}</div>}
       {partsOf(first).map((those, at) => <div key={at} {...those[0].part && { role: "group", "aria-label": those[0].part }} className={at > 0 ? "mt-1 border-t border-hair" : ""}>
