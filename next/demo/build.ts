@@ -10,10 +10,11 @@ export function buildDemo(directory: string, site = false): void {
   // The earlier iframe was also linked directly. Keep its bookmarks without a second copy of the assets.
   if (site) {
     mkdirSync(join(directory, "app"), { recursive: true });
-    writeFileSync(join(directory, "app", "index.html"), `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex">
+    writeFileSync(join(directory, "app", "index.html"), `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><base href="../">
 <title>Ovis demo</title><script>
   const lang = new URLSearchParams(location.search).get("lang");
-  location.replace("../" + (/^(en|ko|ja|zh)$/.test(lang) ? "?lang=" + lang : "") + location.hash);
+  const home = location.pathname.replace(/\/app(?:\/index\.html)?\/?$/, "/");
+  location.replace(home + (/^(en|ko|ja|zh)$/.test(lang) ? "?lang=" + lang : "") + location.hash);
 </script><a href="../">Ovis demo</a>`);
   }
 }
