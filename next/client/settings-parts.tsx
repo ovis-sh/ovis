@@ -33,7 +33,7 @@ export const Card = ({ title, note, group, children }: { title?: string | undefi
 export const Unreached = ({ pc: { connection, brief, name }, gone, itself }: { pc: PcView; gone: (pc: string) => string; itself: string }) => connection !== "live" && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">
   {brief || connection === "connecting" ? t.connection.connecting : connection === "update" || connection === "refused" ? `${name || itself}: ${t.connection[connection]}` : gone(name || itself)}</p>;
 /** What few look for. A search finds it like the rest. */
-export function Fold({ title, open = false, group, children }: { title: string; /** How it stands before somebody presses it. */ open?: boolean; group?: string; children: ReactNode }) {
+export function Fold({ title, open = false, group, children }: { title: string; /** How it stands before somebody presses it. */ open?: boolean; group?: string | undefined; children: ReactNode }) {
   const w = useContext(Words), all = useRef<HTMLDivElement>(null), [changed, setChanged] = useState(0);
   // as many as one could undo; the rows know
   useEffect(() => setChanged(all.current?.querySelectorAll("[data-changed]").length ?? 0));
