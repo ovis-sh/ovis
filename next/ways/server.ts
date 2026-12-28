@@ -724,7 +724,7 @@ export class ScriptedPc {
     } else if (what === "message") {
       if (open) return { request, result: "refused", why: "question" };
       const message = Message.parse(body), { run } = this.entities.get("pc") as Pc;
-      if ((message.run ?? run) !== run) return { request, result: "refused", why: "conversation" };
+      if (message.run !== undefined && run !== undefined && message.run !== run) return { request, result: "refused", why: "conversation" };
       const into = message.conversation === null && !this.unread.has(pane) ? this.chats.get(pane) : undefined;
       if (message.conversation && message.conversation !== this.#conversationOf(pane)) return { request, result: "refused", why: "conversation" };
       const place = into && { conversation: this.#conversationOf(pane), after: into.at(-1)?.id ?? null };

@@ -774,3 +774,18 @@ it("types nothing more once the runtime is started anew while a message goes in"
   // between the words and Enter: nobody knows what became of them
   expect(await walk((typed) => typed.some((one) => "text" in one))).toEqual([["unclear", false], [{ text: "Go on" }]]);
 });
+
+it("gives the first message of a new agent to none that has its pane's id after the runtime was started anew", async () => {
+  const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));
+  const walk = async (anewAt: number): Promise<[unknown, Input[]]> => {
+    const typed: Input[] = [];
+    let looks = 0, words = "", run = "first";
+    const runtime = { kind: "herdr", screen: async () => { looks += 1; if (looks === anewAt) run = "second"; return words ? draft!.replace("leftover 글", words) : idle!; }, history: async () => "", running: async () => ({ folder: "/none", processes: [{ pid: NOBODY, argv: ["codex"] }], session: null }), state: async () => ({ agent: "codex", status: typed.length > 1 ? "working" : "idle", mark: String(typed.length), since: null }), type: async (_: string, input: Input, _access: unknown, still?: () => void) => { still?.(); typed.push(input); words = "text" in input ? input.text : ""; } } as unknown as Runtime;
+    const chats = new Chats(runtime), talk = new Talk(runtime, new Questions(runtime, chats), chats, new Receipts(null), new Turns(), () => {}, () => run);
+    const { result, ...more } = await talk.first("p", { request: crypto.randomUUID(), text: "Go on", files: [] }, new AbortController().signal);
+    return [[result, "why" in more && more.why], typed];
+  };
+  // at the first look for its line, and at the last one before it is typed
+  for (const anewAt of [1, 5]) expect([anewAt, await walk(anewAt)]).toEqual([anewAt, [["refused", "conversation"], []]]);
+  expect(await walk(Infinity)).toEqual([["delivered", false], [{ text: "Go on" }, { key: "enter" }]]);
+}, 20_000);

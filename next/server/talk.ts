@@ -166,12 +166,15 @@ export class Talk {
    * others may type there, as for the answer to that.
    */
   first(pane: string, given: Message & { agent?: string | undefined }, access: AbortSignal, begins?: Begins): Promise<Receipt> {
+    // its pane was made a moment ago, in this one
+    const run = this.run();
     return this.receipts.once(given.request, async () => {
       let target: { program: string | undefined; conversation: string | null } | undefined;
       try {
         let stands = 0;
         for (const end = Date.now() + STARTS_MS; stands < STANDS; await Bun.sleep(STARTED_MS)) {
           if (access.aborted || this.#ended) return { result: "refused", why: "failed" };
+          if (this.#isAnother(run)) return { result: "refused", why: "conversation" };
           // A launcher may give way to the agent before it names its session.
           // Once named, a gap can only be filled by that very same session.
           const found = await this.chats.find(pane, "", true).catch(() => null);
@@ -195,7 +198,7 @@ export class Talk {
       const pinned = target;
       if (!pinned) return { result: "refused", why: "no_agent" };
       return this.#inTurn(pane, async () => this.#ended ? { result: "refused", why: "failed" }
-        : this.#message(pane, { ...given, conversation: pinned.conversation }, access, false, pinned.program), begins);
+        : this.#message(pane, { ...given, conversation: pinned.conversation, run }, access, false, pinned.program), begins);
     });
   }
 
