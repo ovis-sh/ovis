@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import type { Agent, Claim, Picture, Records } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
-import { typedByCore } from "../agents/jsonl.ts";
+import { KNOWN, typedByCore } from "../agents/jsonl.ts";
 import type { GoesOn } from "../agents/work.ts";
 import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../protocol/v1.ts";
 import { belongs, holds, without } from "./belongs.ts";
@@ -49,7 +49,7 @@ export class Chats {
   /** The lines a record is known by, as long as it has not changed. */
   #lines = new Map<string, { mark: string; lines: string[] }>();
   /** By pane, the end of its record as it was read last. */
-  #ends = new Map<string, { mark: string; entries: Entry[] }>();
+  #ends = new Map<string, { mark: string; entries: Entry[]; wrote?: number | null | undefined }>();
   /** By the record of a helper. */
   #steps = new Map<string, { mark: string; step: string | undefined }>();
   #starts = new Map<string, { pids: string; at: number }>();
@@ -255,35 +255,6 @@ export class Chats {
     return (selected ?? likely) !== conversation || (current?.sure === true && this.selection(pane) !== conversation);
   }
 
-  /** Two short turns can leave the same terminal and the same status. In a record proven by the
-   * program, remember where it ends before Enter. Only a new user entry there can confirm the send. */
-  async confirmation(pane: string, conversation: string, words: string, prior: readonly string[] = []): Promise<(() => Promise<boolean>) | undefined> {
-    const before = this.#known.get(pane);
-    if (!before?.record || before.pid === undefined || !before.sure || before.proven === undefined || this.selection(pane) !== conversation) return;
-    const { agent, pid, record } = before, records = agentOf(agent)?.records;
-    if (!records) return;
-    const still = (): boolean => {
-      const now = this.#known.get(pane);
-      return now?.sure === true && now.proven !== undefined && now.pid === pid && now.agent === agent && now.record === record && this.selection(pane) === conversation;
-    };
-    if (!still()) return;
-    const known = (await records.read(record))?.entries ?? [], last = known.at(-1);
-    if (!last || !still()) return;
-    // Any earlier repeated messages must already be in the proven record. A
-    // message that arrived late after Enter belongs to the uncertainty of the
-    // earlier send and cannot prove this one.
-    const earlier = prior.length ? known.flatMap((entry) => entry.type === "user" ? [entry.text] : []).slice(-prior.length) : [];
-    if (earlier.length !== prior.length || earlier.some((text, i) => text !== prior[i])) return;
-    return async () => {
-      if (!still() || await this.hasLeft(pane, conversation) || !still()) return false;
-      const entries = (await records.read(record))?.entries ?? [];
-      const at = entries.findIndex((entry) => entry.id === last.id && entry.type === last.type);
-      if (at < 0 || !still() || await this.hasLeft(pane, conversation) || !still()) return false;
-      const users = entries.slice(at + 1).filter((entry) => entry.type === "user");
-      return users.length === 1 && users[0]!.text === words.trim();
-    };
-  }
-
   /** The model that its record says it runs, and which conversation that is; null where it is not certain that this is its own. */
   async recorded(pane: string): Promise<{ conversation: string; model: string | undefined } | null> {
     const { chat } = await this.find(pane, "", true);
@@ -321,15 +292,15 @@ export class Chats {
     return { state, count, conversation, terminal: found?.terminal, words: () => records.read(record) };
   }
 
-  /** The end of its record, with `work` what goes on there too; no entries where no record agrees with its terminal, which leaves that open. */
-  async last(pane: string, work: boolean): Promise<{ entries: readonly Entry[] } & GoesOn> {
+  /** The end of its record, with `work` what goes on there too; no entries where no record agrees with its terminal, which leaves that open. `wrote`: when a person wrote last, where that stands before these entries. */
+  async last(pane: string, work: boolean): Promise<{ entries: readonly Entry[]; wrote?: number | null | undefined } & GoesOn> {
     const { processes, chat } = await this.find(pane);
     if (!chat?.sure) return { entries: [], background: "unknown" };
     const { records, record } = chat, mark = `${record} ${await records.mark(record)}`, kept = this.#ends.get(pane);
-    const { entries } = kept?.mark === mark ? kept : (await records.read(record))!;
-    this.#ends.set(pane, { mark, entries });
+    const { entries, wrote } = kept?.mark === mark ? kept : (await records.read(record))!;
+    this.#ends.set(pane, { mark, entries, wrote });
     const told = work ? await records.work?.(record) : undefined;
-    return { entries, ...told?.goesOn(told.goesOn().background === true ? await this.#startOf(pane, processes) : 0) };
+    return { entries, wrote, ...told?.goesOn(told.goesOn().background === true ? await this.#startOf(pane, processes) : 0) };
   }
 
   /**
@@ -471,7 +442,7 @@ export class Chats {
     try {
       const mark = await records.mark(path), kept = this.#lines.get(path);
       if (kept?.mark === mark) return kept.lines;
-      const lines = (await records.read(path))?.shown.slice(-50) ?? [];
+      const lines = await records.known?.(path) ?? (await records.read(path))?.shown.slice(-KNOWN) ?? [];
       if (this.#lines.size > 1_000) this.#lines.clear();
       this.#lines.set(path, { mark, lines });
       return lines;

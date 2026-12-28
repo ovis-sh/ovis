@@ -3,7 +3,7 @@ import type { Locator, Page } from "playwright-core";
 import type { Limit, Pane, Pc } from "../protocol/v1.ts";
 import type { MockPairedDevice } from "./server-devices.ts";
 import type { ScriptedPc } from "./server.ts";
-import { gone, see, until, type Ways } from "./ways.ts";
+import { gone, see, tap, until, type Ways } from "./ways.ts";
 
 const DESKTOP = { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
 const device = (id: number, label: string, more: Partial<MockPairedDevice> = {}): MockPairedDevice =>
@@ -82,6 +82,45 @@ export const ACCESS_WAYS: Ways = {
     deepEqual([sent, pc.dev.signedOut], [[], false]);
     await see(page.getByText("Old phone"));
   } },
+
+  ...Object.fromEntries((["a finger", "a mouse"] as const).map((by): [string, Ways[string]] => [`two quick presses of ${by} on what asks first are no yes, wherever its button stands, and a press after that is`, { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    paired(pc);
+    const sent = asked(page, "POST", /\/revoke-all$/), sure = page.getByRole("alertdialog"), all = page.getByRole("button", { name: "Revoke all" }).first(), yes = sure.getByRole("button", { name: "Revoke all" }), no = sure.getByRole("button", { name: "Cancel" });
+    await open("/settings/devices");
+    await more(page);
+    await tap(all);
+    await see(yes);
+    await Bun.sleep(400);
+    const to = (await yes.boundingBox())!, y = to.y + to.height / 2;
+    await tap(no);
+    await gone(sure);
+    // scrolled to where the yes comes up
+    await all.evaluate((button, y) => {
+      let box = button.parentElement!;
+      while (box.scrollHeight <= box.clientHeight + 1) box = box.parentElement!;
+      const at = button.getBoundingClientRect();
+      box.scrollTop += at.y + at.height / 2 - y;
+    }, y);
+    await Bun.sleep(200);
+    const from = (await all.boundingBox())!, at = [Math.min(to.x + to.width / 2, from.x + from.width - 4), y] as const;
+    ok(from.y <= y && y <= from.y + from.height);
+    const press = (): Promise<void> => by === "a finger" ? page.touchscreen.tap(...at) : page.mouse.click(...at);
+    // with the last one the window comes late, as on a slow computer, and somebody has pressed again by then
+    for (const [gap, late] of [[40, 0], [70, 0], [100, 0], [140, 0], [200, 0], [0, 800]] as const) {
+      if (late) await page.evaluate(`document.addEventListener("click", () => { for (const end = performance.now() + ${late}; performance.now() < end;); }, { capture: true, once: true })`);
+      await press();
+      await Bun.sleep(gap);
+      await press();
+      await Bun.sleep(400);
+      deepEqual([gap, sent], [gap, []]);
+      // the second one may have come beside the window, which was still on its way
+      if (await sure.count() > 0) await tap(no);
+      await gone(sure);
+    }
+    await tap(all);
+    await tap(yes);
+    await until(() => sent.length === 1);
+  } }])),
 
   "a PC is removed only by a yes, once however often that is pressed, and stays with the reason where it was refused": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
@@ -163,6 +202,45 @@ export const ACCESS_WAYS: Ways = {
     await see(account);
     equal(await top(), before);
   } },
+
+  ...Object.fromEntries(["en", "ko", "ja", "zh"].map((language): [string, Ways[string]] => [`the devices stand at one place on a phone, whatever the account of the PC comes to, ${language}`, { async walk({ page, pc, open }) {
+    paired(pc);
+    const ends: Record<string, { is: object; says: Locator }> = {}, account = page.locator("[data-account-row]"), leads = account.locator("a:visible"), alert = account.getByRole("alert");
+    const none = { accountId: null, accountProvider: null, accountStrict: null, accountFail: false };
+    Object.assign(ends, { in: { is: { ...none, accountId: "0123456789abcdef", accountProvider: "github" }, says: account.getByText("0123456789ab") }, out: { is: none, says: leads }, refused: { is: { ...none, accountStrict: "strict" }, says: alert }, away: { is: { ...none, accountFail: true }, says: alert } });
+    // where the card of the devices stands in the page, in every frame
+    await page.addInitScript(() => {
+      const tops = new Set<number>(), look = (): void => {
+        const devices = document.querySelector("[data-account-row]")?.closest("section")?.nextElementSibling;
+        if (devices) tops.add(Math.round((devices.getBoundingClientRect().top - devices.parentElement!.getBoundingClientRect().top) * 2) / 2);
+        requestAnimationFrame(look);
+      };
+      Object.assign(window, { tops });
+      look();
+    });
+    await open("/settings/chat");
+    const table: Record<string, number[]> = {};
+    for (const [width, uiFontSize] of [[320, 14], [360, 14], [390, 14], [320, 20]] as const) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.evaluate((kept) => { localStorage.setItem("ovis:settings", kept); }, JSON.stringify({ language, uiFontSize }));
+      const tops = new Set<number>();
+      for (const [end, { is, says }] of Object.entries(ends)) {
+        Object.assign(pc.dev, is);
+        const go = pc.hold(/account\/status$/);
+        await open("/settings/devices");
+        await see(page.getByText("Old phone", { exact: true }));
+        equal(await leads.count() + await alert.count(), 0, "it is being read");
+        go();
+        await see(says);
+        const [needs, has] = await account.locator("> :first-child").evaluate((all) => [all.scrollHeight, all.clientHeight]);
+        ok(needs! <= has! + 1, `${width} px, ${uiFontSize}, ${end}: its words take ${needs} px of ${has}`);
+        for (const top of await page.evaluate<number[]>("[...tops]")) tops.add(top);
+      }
+      table[`${width} px, ${uiFontSize}`] = [...tops];
+    }
+    console.log(`     ${language} ${JSON.stringify(table)}`);
+    for (const [at, tops] of Object.entries(table)) equal(tops.length, 1, `${at}: ${tops.join(", ")}`);
+  } }])),
 
   "a sign-in that the PC refuses says why, and one that ends without an account says that nobody is signed in": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
