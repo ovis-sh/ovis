@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { relayConnection, relayDevice, relayFixture } from "../relay/test-helpers.ts";
 import type { RelayStatus } from "../../../packages/protocol/protocol.ts";
 import { withTestServer } from "../server-test-helpers.ts";
-import { PERSON_HEADER } from "../services/machines/next-pcs.ts";
+import { PERSON_HEADER } from "../services/machines/address-pc.ts";
 import { relayKeepsOut } from "./next-routes.ts";
 
 it("lets nobody into /v1 without signing in, nor from another page, and answers a path it does not have in JSON", () => withTestServer({ token: "secret", machines: false }, async ({ port }) => {

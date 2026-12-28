@@ -65,8 +65,8 @@ export interface ChromeOptions {
   readonly sites: (place: Place) => Sites;
   /** told as anything that is shown of it, or kept, is another */
   readonly changed: () => void;
-  /** told as nobody may use it any more without another yes: whoever sits there has ended what went on, or it has to be connected anew */
-  readonly ended: () => void;
+  /** Told as nobody may use it any more without another yes: whoever sits there has ended what went on, or it has to be connected anew. `before`: but for whom they have let in since then. */
+  readonly ended: (before?: number) => void;
   /** whether an agent may come back there for another page */
   readonly awaited: () => boolean;
   readonly waits?: Partial<typeof WAITS> | undefined;
@@ -106,6 +106,8 @@ export class PersonsChrome {
   private link: Link | undefined;
   private joining: Promise<void> | undefined;
   private leaving: Promise<void> | undefined;
+  /** since when nobody knows what became of the pages there */
+  private lostAt = Date.now();
   private rest: ReturnType<typeof setTimeout> | undefined;
   /** has what waits for the next try begin with it now */
   private wakes: () => void = () => { /* nothing waits */ };
@@ -116,14 +118,14 @@ export class PersonsChrome {
     this.at = at;
     this.name = name;
     this.waits = { ...WAITS, ...options.waits };
-    this.standing = { group, keeper, made: new Set(made), changed: options.changed };
+    this.standing = { group, keeper, made: new Map(made?.map((one) => [one, true])), changed: options.changed };
     Object.assign(this, { key, profile, mac, called, before, is: key === undefined ? "reaching" : "ready" });
   }
 
   /** What is to be kept of it: nothing before it is connected. */
   kept(): KeptChrome | undefined {
     const { id, at, name, key, profile, mac, called, before, standing: { group, keeper, made } } = this;
-    return key === undefined ? undefined : { id, at, name, key, profile, mac, ...called !== undefined && { called }, ...group !== undefined && { group }, ...keeper !== undefined && { keeper }, made: [...made], ...before !== undefined && { before } };
+    return key === undefined ? undefined : { id, at, name, key, profile, mac, ...called !== undefined && { called }, ...group !== undefined && { group }, ...keeper !== undefined && { keeper }, made: [...made.keys()], ...before !== undefined && { before } };
   }
   /** It is connected, whether or not it answers now. */
   get connected(): boolean { return this.key !== undefined; }
@@ -173,7 +175,7 @@ export class PersonsChrome {
   }
   /** They have said yes there: what is left of that is the key. The tab that they did it in goes, but nothing that they picked there themselves. */
   private async asks(chrome: Cdp, { far, found: { mac } }: Way): Promise<string> {
-    const { gate } = ownBrowser({ chrome, sites: this.sites(), mac, standing: { made: new Set(), changed() { /* nothing of it is kept */ } }, empties() { /* there are no pages */ } });
+    const { gate } = ownBrowser({ chrome, sites: this.sites(), mac, standing: { made: new Map(), changed() { /* nothing of it is kept */ } }, empties() { /* there are no pages */ } });
     const asks = async (): Promise<string> => {
       await gate.begins();
       const key = await keyOf(chrome);
@@ -258,14 +260,16 @@ export class PersonsChrome {
   };
 
   private async joins(): Promise<void> {
-    const { standing } = this;
+    const { standing } = this, had = [...standing.made.values()].includes(true);
+    let is = false;
     this.own = undefined;
     try {
-      // what stands there still is of a connection before this one: its window is good for the next, and its pages go
-      if ((standing.keeper === undefined && standing.made.size === 0) || !await this.comes(true, true)) {
+      // what stands there still is of a connection before this one: its window is good for the next, and its pages go. Where one was open it is looked at twice, as in cut
+      if (standing.made.size > 0 || standing.keeper !== undefined) is = await this.comes(true, true) || (had && await this.comes(true, true));
+      if (!is) {
         standing.keeper = undefined;
         standing.made.clear();
-        await this.comes(false, true);
+        if (!had) await this.comes(false, true);
       }
       this.tells("ready");
     } catch (error) {
@@ -273,6 +277,10 @@ export class PersonsChrome {
       this.fails(why);
       throw error instanceof NoChrome ? error : new NoChrome(why, error);
     }
+    if (is || !had) return;
+    // somebody has closed it there meanwhile
+    this.options.ended(this.lostAt);
+    throw new NoChrome("closed", new Error("its window is gone"));
   }
   /** Has the extension come with its key: into a window of Ovis's own, or to `resume` what stands there, and then says whether any of it does. */
   private async comes(resume: boolean, opens: boolean): Promise<boolean> {
@@ -347,7 +355,7 @@ export class PersonsChrome {
 
   /** The connection is gone, whoever has ended it. What stands there is taken up again, or closed, as soon as it is reached. */
   private async cut(left?: Left): Promise<void> {
-    const own = this.own!, { gate } = own, { standing, waits } = this, since = Date.now(), goesOn = (): boolean => this.own === own && (gate.has() || standing.made.size > 0);
+    const own = this.own!, { gate } = own, { standing, waits } = this, since = this.lostAt = Date.now(), goesOn = (): boolean => this.own === own && (gate.has() || standing.made.size > 0);
     this.lost();
     gate.cut();
     // on the page that the extension has for that
@@ -387,7 +395,8 @@ export class PersonsChrome {
     else this.tells("ready");
     gate.gives();
     this.own = undefined;
-    if (byPerson || why === "closed") this.options.ended();
+    // with a key that is good for nothing any more that is told already
+    if (!stands && this.connected) this.options.ended(since);
   }
 
   /** No page may be open there any more: then the connection goes too, in a while where an agent may want another one. `byPerson`: whoever sits there has ended it. */

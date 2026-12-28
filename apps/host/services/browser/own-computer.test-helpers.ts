@@ -26,7 +26,8 @@ export class Computer {
   private readonly late: (() => void)[] = [];
   /** so many groups Chrome shows beside their bookmarks from now on */
   kept = 0;
-  private readonly going = new Map<string, (errorText?: string) => void>();
+  /** by the name of its request, where a tab is on its way to, and what is told once that has led somewhere, or nowhere */
+  private readonly going = new Map<string, { url: string; ends: (errorText?: string) => void }>();
   private made = 0;
   /** is told before each thing that goes to and fro there */
   moment: (() => void) | undefined;
@@ -133,22 +134,23 @@ export class Computer {
     const tells = (method: string, params: Record<string, unknown>): void => { this.says(group, { method, params, sessionId }); };
     switch (method ?? "") {
       case "Page.navigate": {
-        // its request is named by where it goes, and it is answered once that has led somewhere, or nowhere
         const url = params["url"] as string;
         if (url.startsWith("chrome-extension:")) {
           answers({ frameId: tab.id, loaderId: url });
           return group.shows(new URL(url), tab);
         }
-        this.going.set(url, (errorText) => answers({ frameId: tab.id, loaderId: url, ...errorText !== undefined && { errorText } }));
-        return tells("Fetch.requestPaused", { requestId: url, frameId: tab.id, request: { url } });
+        const requestId = `request-${this.made += 1}`;
+        this.going.set(requestId, { url, ends: (errorText) => answers({ frameId: tab.id, loaderId: url, ...errorText !== undefined && { errorText } }) });
+        return tells("Fetch.requestPaused", { requestId, frameId: tab.id, request: { url } });
       }
       case "Fetch.failRequest":
-        answers();
-        return this.going.get(params["requestId"] as string)?.("net::ERR_BLOCKED_BY_CLIENT");
       case "Fetch.continueRequest": {
-        const url = tab.url = params["requestId"] as string;
+        const requestId = params["requestId"] as string, one = this.going.get(requestId);
         answers();
-        this.going.get(url)?.();
+        if (!one || !this.going.delete(requestId)) return;
+        if (method === "Fetch.failRequest") return one.ends("net::ERR_BLOCKED_BY_CLIENT");
+        const url = tab.url = one.url;
+        one.ends();
         tells("Page.frameNavigated", { frame: { id: tab.id, loaderId: url, url }, type: "Navigation" });
         tells("Page.loadEventFired", {});
         return tells("Page.frameStoppedLoading", { frameId: tab.id });

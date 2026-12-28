@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { EXTENSION } from "./own-extension.ts";
 import { far, type FarOptions, NotReached } from "./own-far.ts";
+import { sites } from "./own-sites.ts";
 
 const PORT = 4_711;
 /** `ssh` as it is started here: it writes down what it was asked for, and then is that. */
@@ -126,6 +127,49 @@ describe.skipIf(!has("ip", "ifconfig"))("what stands there", () => {
     untouched(dir);
   }));
 
+  /** That computer is this one, but for the system that it says it has, and what that says of its networks. */
+  const says = (system: "Darwin" | "Linux"): string => `echo "Allocated port ${PORT} for remote forward to $OVIS_TEST_SOCKET:-2" >&2
+{ printf '%s\\n' 'uname() { echo ${system}; }' '${system === "Darwin" ? "ifconfig" : "ip"}() { cat "$OVIS_TEST_SOCKET.networks"; }'; cat; } | /bin/sh`;
+  const looks = (system: "Darwin" | "Linux", networks: string, run: (given: { networks: () => Promise<readonly string[]>; opens: (host: string) => Promise<boolean> }) => Promise<void>): Promise<void> => withSsh(says(system), async ({ dir, reaches }) => {
+    writeFileSync(join(dir, "own.networks"), networks);
+    const there = await reaches({ program: "/nowhere", data: "/nowhere" });
+    try {
+      await run({ networks: async () => { await there.looks(); return there.networks(); }, opens: async (host) => { const its = sites({ resolve: async () => [], networks: there.networks }); return its.named(`http://${host}/`) && await its.leads(`http://${host}/`); } });
+    } finally { there.close(); }
+  });
+
+  test.each([
+    ["Linux", "3: ppp0    inet 93.184.216.34 peer 93.184.216.35/32 scope global ppp0\\       valid_lft forever preferred_lft forever\n"],
+    ["Darwin", "utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1380\n\tinet 93.184.216.34 --> 93.184.216.35 netmask 0xffffffff\n"],
+  ] as const)("%s: a line from one point to another has two ends, and neither is a site", (system, line) => looks(system, line, async ({ networks, opens }) => {
+    expect((await networks()).toSorted()).toEqual(["93.184.216.34/32", "93.184.216.35/32"]);
+    expect([await opens("93.184.216.34"), await opens("93.184.216.35"), await opens("93.184.216.36")]).toEqual([false, false, true]);
+  }));
+
+  test("each address that a system writes in its own way is known, with its bits", async () => {
+    await looks("Darwin", [
+      "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384", "\tinet 127.0.0.1 netmask 0xff000000", "\tinet6 ::1 prefixlen 128", "\tinet6 fe80::1%lo0 prefixlen 64 scopeid 0x1", "\tnd6 options=201<PERFORMNUD,DAD>",
+      "en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500", "\tether a4:83:e7:00:00:01", "\tinet 192.168.0.7 netmask 0xffffff00 broadcast 192.168.0.255", "\tinet6 2a00:1450:4001::7 prefixlen 64 autoconf secured",
+      "utun3: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1280", "\tinet 100.101.102.103 --> 100.101.102.103 netmask 0xffffffff", "\tinet6 2606:2800:220::1 --> 2606:2800:220::2 prefixlen 128", "\tinet 93.184.216.34 --> 93.184.216.35 netmask 0x0",
+    ].join("\n"), async ({ networks }) => {
+      expect(await networks()).toEqual(["127.0.0.1/8", "::1/128", "fe80::1/64", "192.168.0.7/24", "2a00:1450:4001::7/64", "100.101.102.103/32", "100.101.102.103/32", "2606:2800:220::1/128", "2606:2800:220::2/128", "93.184.216.34/32", "93.184.216.35/32"]);
+    });
+    await looks("Linux", [
+      "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever preferred_lft forever", "1: lo    inet6 ::1/128 scope host noprefixroute \\       valid_lft forever preferred_lft forever",
+      "2: eth0@if7    inet 172.17.0.2/16 brd 172.17.255.255 scope global eth0\\       valid_lft forever preferred_lft forever", "4: wg0    inet6 2a00:1450:4001::7 peer 2a00:1450:4001::8/127 scope global \\       valid_lft forever preferred_lft forever",
+    ].join("\n"), async ({ networks }) => {
+      expect(await networks()).toEqual(["127.0.0.1/8", "::1/128", "172.17.0.2/16", "2a00:1450:4001::7/127", "2a00:1450:4001::8/127"]);
+    });
+  });
+
+  test("one that cannot be read whole is not left out: an agent could not be kept out of it, so nothing is opened there", async () => {
+    const known = "1: lo    inet 127.0.0.1/8 scope host lo\n";
+    for (const [system, line] of [
+      ["Linux", `${known}3: ppp0    inet 93.184.216.34 peer ? scope global ppp0`], ["Linux", `${known}3: tun0    inet 93.184.216.34 scope global tun0`], ["Linux", `${known}3: tun0    inet 93.184.216.34/33 scope global tun0`], ["Linux", `${known}3: tun0    inet6 2606:2800:220:1 scope global`],
+      ["Darwin", "\tinet 127.0.0.1 netmask 0xff000000\n\tinet 93.184.216.34 --> 93.184.216.35 netmask"], ["Darwin", "\tinet 127.0.0.1 netmask 0xff000000\n\tinet6 2606:2800:220::1"], ["Darwin", ""],
+    ] as const) await looks(system, line, async ({ networks }) => { expect([line, await whyOf(networks())]).toEqual([line, "system"]); });
+  });
+
   test.skipIf(!has("nc"))("its Chrome is handed an address as a second start of it would, which stands in no list of programs", () => withSsh(REACHES, async ({ dir, reaches }) => {
     const { program, data, socket } = stands(dir), heard = Promise.withResolvers<string>(), args = [`--profile-directory=${ODD}`, "--new-window", "chrome-extension://it/connect.html?token=a%20key&more='$(touch pwned)'"];
     const chrome = createServer((line) => { line.once("data", (data) => { heard.resolve(data.toString()); line.end("ACK"); }); }).listen(socket), there = await reaches({ program, data });
@@ -159,8 +203,8 @@ ${there ? `${passes} | /bin/sh` : `/bin/sh | ${passes}`}'`;
       expect(await asks(() => reaches({ program, data }))).toEqual(lines === 0 ? ["silent"] : [...answers.slice(0, lines), ...answers.slice(lines).map(() => "silent")]);
     });
     let whole = 0;
-    // the first thing that is said to it has some fifty of them
-    for (let lines = 0; whole < answers.length - 1; lines += 5) await withSsh(cuts(lines, true), async ({ reaches }) => {
+    // the first thing that is said to it has some fifty of them, and each after that is one
+    for (let lines = 0; whole < answers.length - 1; lines += whole === 0 ? 5 : 1) await withSsh(cuts(lines, true), async ({ reaches }) => {
       const is = await asks(() => reaches({ program, data }));
       whole = is.filter((one) => one !== "silent").length;
       expect([lines, is]).toEqual([lines, whole === 0 ? ["silent"] : [...answers.slice(0, whole), ...answers.slice(whole).map(() => "silent")]]);

@@ -11,6 +11,8 @@ export interface InPane {
   kind: string | undefined;
   /** the conversation that it was in, null where that is not known for sure */
   conversation: string | null;
+  /** The same as the roster names it: this server's own look (browser-control.ts) may have another name for it. */
+  named: string | null;
   /** whether the kept roster has shown this pane, so a stale kept roster cannot prove that it closed */
   rosterSeen: boolean;
 }
@@ -19,6 +21,6 @@ export const sameAgent = (a: ControlAgent, b: ControlAgent): boolean =>
   a.terminal_id !== undefined && b.terminal_id !== undefined && a.terminal_id === b.terminal_id;
 export const agentIn = ({ tab_id, pane_id, terminal_id }: HerdrPane): ControlAgent => ({ tab_id, pane_id, ...(terminal_id ? { terminal_id } : {}) });
 export const inPane = (pane: HerdrPane, rosterSeen = true): InPane => {
-  const known = sessionBinding(pane, "now");
-  return { agent: agentIn(pane), kind: pane.agent ?? undefined, conversation: known && boundConversation(known), rosterSeen };
+  const known = sessionBinding(pane, "now"), named = known && boundConversation(known);
+  return { agent: agentIn(pane), kind: pane.agent ?? undefined, conversation: named, named, rosterSeen };
 };

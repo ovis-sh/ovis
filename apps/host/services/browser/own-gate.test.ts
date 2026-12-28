@@ -13,7 +13,7 @@ const SITES: Sites = { named: (url) => /^(?:https?|about|blob|chrome-error):/.te
 class Stand {
   readonly asked: Message[] = [];
   readonly told: Message[] = [];
-  readonly standing: Standing = { made: new Set(), changed: () => { this.kept.push([this.standing.keeper, ...this.standing.made]); } };
+  readonly standing: Standing = { made: new Map(), changed: () => { this.kept.push([this.standing.keeper, ...this.standing.made.keys()]); } };
   /** what stood there, each time that was told */
   readonly kept: (string | undefined)[][] = [];
   empty = 0;
@@ -23,6 +23,8 @@ class Stand {
   there: (() => void) | undefined = () => this.comes("keeper", "about:blank");
   /** a tab closes as soon as it is asked to */
   closes = true;
+  /** or says why it does not */
+  moves: string | undefined;
   /** what stands in each tab, by the name that Chrome has for its session */
   readonly urls = new Map<string, string>();
   answers: (message: Message) => CdpReply | undefined = () => ({ result: {} });
@@ -55,6 +57,7 @@ class Stand {
       return { result: { targetId: `made-${this.last}` } };
     }
     if (method === "Target.closeTarget") {
+      if (this.moves !== undefined) return { error: { code: -32_000, message: this.moves } };
       if (this.closes) this.goes(params["targetId"] as string);
       return { result: { success: true } };
     }
@@ -158,7 +161,7 @@ describe("what the gate lets through", () => {
     stand.asked.length = 0;
     await stand.gate.closes();
     expect(stand.asked.map(({ method, params }) => [method, params])).toEqual([targetId, "keeper"].map((id) => ["Target.closeTarget", { targetId: id }]));
-    expect([stand.empty, [...stand.standing.made]]).toEqual([1, []]);
+    expect([stand.empty, [...stand.standing.made.keys()]]).toEqual([1, []]);
   });
 
   test("a page never comes in front of what the person looks at", async () => {
@@ -207,11 +210,14 @@ describe("where a page may go", () => {
     stand.navigates(targetId, SITE);
     stand.says("Page.screencastFrame", { data: "a picture" }, real);
     const read = stand.call("Runtime.evaluate", { expression: whereScript }, session);
+    let title: unknown;
+    void stand.call("Target.getTargetInfo", { targetId }).then(({ targetInfo }) => { title = (targetInfo as { title: string }).title; });
     await settles();
-    expect([stand.events(), stand.heard()]).toEqual([[], []]);
+    expect([stand.events(), stand.heard(), title]).toEqual([[], [], undefined]);
     answers.resolve(true);
     await read;
     await settles();
+    expect(title).toBe("its title");
     expect(stand.events()).toEqual([["Page.frameNavigated", SITE], ["Page.screencastFrame", { data: "a picture" }], ["Target.targetInfoChanged", SITE]]);
     expect(stand.heard()).toEqual(["Runtime.evaluate"]);
   });
@@ -262,7 +268,7 @@ describe("a window that a page opens", () => {
     const [[first, url], ...rest] = stand.events() as [[string, unknown], ...[string, unknown][]];
     expect([first, url]).toEqual(["Target.attachedToTarget", SITE]);
     expect(rest).toEqual([["Page.frameNavigated", SITE], ["Page.lifecycleEvent", { name: "firstPaint", frameId: "window" }], ["Target.targetInfoChanged", SITE]]);
-    expect([...stand.standing.made]).toEqual([targetId, "window"]);
+    expect([...stand.standing.made.keys()]).toEqual([targetId, "window"]);
   });
 
   test("one that leads home is closed, and nobody hears of it", async () => {
@@ -273,6 +279,43 @@ describe("a window that a page opens", () => {
     expect(stand.events()).toEqual([]);
     expect(stand.asked.filter(({ method }) => method === "Target.closeTarget").map(({ params }) => params)).toEqual([{ targetId: "window" }]);
   });
+
+  /** Another address stands in it by the time that the one before is known: the connection was cut, or Chrome has let go of it for a moment. */
+  const HELD = "http://held.test/";
+  const comesAgain = async (how: "cut" | "let go of", before: string, now: string, known: boolean) => {
+    const answers = Promise.withResolvers<boolean>(), stand = await new Stand({ ...SITES, leads: async (url) => url === before ? answers.promise : url === HELD || SITES.leads(url) }).begins(), { targetId } = await stand.opens();
+    stand.comes("window", before, targetId);
+    await settles();
+    stand.events(); stand.heard();
+    if (how === "cut") {
+      stand.gate.cut();
+      // the extension names its sessions anew for each connection, and so gives the same names again
+      stand.chrome = stand.connects();
+      stand.there = () => { stand.comes("keeper", "about:blank"); stand.comes(targetId, SITE); stand.comes("window", now, targetId); };
+      await stand.gate.begins(stand.chrome, true);
+    } else {
+      stand.goes("window");
+      stand.comes("window", now, targetId);
+    }
+    await settles();
+    const first = stand.events().filter(([, what]) => what !== SITE || how === "let go of");
+    answers.resolve(known);
+    await settles();
+    return { stand, first, then: stand.events(), closed: stand.asked.filter(({ method }) => method === "Target.closeTarget").map(({ params }) => params!["targetId"]) };
+  };
+  for (const how of ["cut", "let go of"] as const) {
+    test(`it is ${how} while it is asked about, and another address stands in it by then: the yes to the one before is none to that`, async () => {
+      const { stand, first, then, closed } = await comesAgain(how, "http://slow.test/", HOME, true);
+      expect([first, then, closed]).toEqual([[], [], ["window"]]);
+      // nor is it told of afterwards
+      expect(await stand.call("Page.reload", {}, "window").catch(({ message }: Error) => message)).toBe("there is no such page");
+    });
+
+    test(`it is ${how} while it is asked about: a no to the one before does not close it where the next one may be`, async () => {
+      const { first, then, closed } = await comesAgain(how, "http://slow.test/", HELD, false);
+      expect([first, then, closed]).toEqual([[["Target.attachedToTarget", HELD], ["Page.frameNavigated", HELD], ["Target.targetInfoChanged", HELD]], [], []]);
+    });
+  }
 });
 
 describe("the window of its pages", () => {
@@ -320,6 +363,26 @@ describe("the window of its pages", () => {
     expect([stand.standing.keeper, stand.empty, stand.byPerson]).toEqual(["made-3", 1, false]);
     // and the next page comes beside it
     await stand.opens();
+  });
+
+  test("a page that Chrome does not close just then, as somebody moves a tab there, is closed as soon as it does", async () => {
+    jest.useFakeTimers();
+    try {
+      const stand = await new Stand().begins(), one = await stand.opens(), two = await stand.opens(), moves = "Tabs cannot be edited right now (user may be dragging a tab).";
+      stand.events(); stand.heard();
+      stand.moves = moves;
+      const closed = stand.call("Target.closeTarget", { targetId: one.targetId }), all = stand.gate.closes();
+      for (let nth = 0; nth < 2; nth += 1) {
+        await settles();
+        expect([stand.events(), [...stand.standing.made.keys()]]).toEqual([[], [one.targetId, two.targetId]]);
+        jest.advanceTimersByTime(1_000);
+      }
+      stand.moves = undefined;
+      await settles();
+      jest.advanceTimersByTime(1_000);
+      await Promise.all([closed, all]);
+      expect([stand.events().map(([method]) => method), [...stand.standing.made.keys()], stand.standing.keeper]).toEqual([["Target.targetDestroyed", "Target.targetDestroyed"], [], undefined]);
+    } finally { jest.useRealTimers(); }
   });
 
   test("is there still where it could not be closed", async () => {
@@ -383,13 +446,30 @@ describe("Chrome lets go of a tab", () => {
     expect(stand.events().map(([method]) => method)).toEqual(["Page.frameNavigated", "Page.lifecycleEvent", "Page.loadEventFired", "Page.frameStoppedLoading", "Target.targetInfoChanged"]);
   });
 
+  test("and once more before it is known whether what stood in it may be there: nobody hears what came of that", async () => {
+    const known = Promise.withResolvers<boolean>(), slow = "http://slow.test/";
+    const stand = await new Stand({ ...SITES, leads: async (url) => url === slow ? known.promise : SITES.leads(url) }).begins(), { targetId, real } = await stand.opens();
+    stand.events();
+    stand.goes(targetId);
+    stand.comes(targetId, slow, undefined, `${real}-again`);
+    await settles();
+    stand.says("Page.screencastFrame", { data: "what may not be seen", sessionId: 1 }, `${real}-again`);
+    stand.goes(targetId);
+    stand.comes(targetId, SITE);
+    await settles();
+    expect(stand.events().map(([method]) => method)).toEqual(["Page.frameNavigated", "Target.targetInfoChanged"]);
+    known.resolve(false);
+    await settles();
+    expect([stand.events(), [...stand.standing.made.keys()]]).toEqual([[], [targetId]]);
+  });
+
   test("for good, as somebody closes it", async () => {
     const stand = await new Stand().begins(), { targetId } = await stand.opens();
     stand.events();
     stand.goes(targetId);
     expect(stand.events()).toEqual([]);
     await stand.emptied.promise;
-    expect([stand.events(), stand.empty, stand.byPerson, [...stand.standing.made]]).toEqual([[["Target.targetDestroyed", targetId]], 1, false, []]);
+    expect([stand.events(), stand.empty, stand.byPerson, [...stand.standing.made.keys()]]).toEqual([[["Target.targetDestroyed", targetId]], 1, false, []]);
   });
 
   test("of all of them, by \"Cancel\" in Chrome's own bar: they end at once, and stay the person's", async () => {
@@ -399,7 +479,7 @@ describe("Chrome lets go of a tab", () => {
     expect(stand.events()).toEqual([["Target.targetDestroyed", one.targetId], ["Target.targetDestroyed", two.targetId]]);
     stand.comes(one.targetId, SITE);
     await settles();
-    expect([stand.heard(), [...stand.standing.made], stand.empty, stand.byPerson]).toEqual([[], [], 1, true]);
+    expect([stand.heard(), [...stand.standing.made.keys()], stand.empty, stand.byPerson]).toEqual([[], [], 1, true]);
   });
 
   test("a page that has crashed is closed, and one that asks whether it is to be left goes all the same", async () => {
@@ -435,9 +515,46 @@ describe("the connection is cut", () => {
     await settles();
     // the other one was closed meanwhile
     expect(stand.events().map(([method, what]) => [method, what])).toEqual(expect.arrayContaining([["Target.targetDestroyed", two.targetId], ["Page.frameNavigated", SITE]]));
-    expect([stand.standing.keeper, [...stand.standing.made]]).toEqual(["keeper", [one.targetId]]);
+    expect([stand.standing.keeper, [...stand.standing.made.keys()]]).toEqual(["keeper", [one.targetId]]);
     await stand.call("Page.reload", {}, one.session);
     expect(stand.heard()).toContain("Page.reload");
+  });
+
+  test("the extension gives its names out anew: each page is known by its tab, and one that was closed meanwhile is over, whoever has its name by then", async () => {
+    const back = async (...there: ("one" | "two")[]) => {
+      const stand = await new Stand().begins(), pages = { one: await stand.opens(), two: await stand.opens() }, names = [pages.one.real, pages.two.real];
+      stand.events();
+      stand.gate.cut();
+      stand.chrome = stand.connects();
+      stand.there = () => { stand.comes("keeper", "about:blank"); for (const [nth, one] of there.entries()) stand.comes(pages[one].targetId, `${SITE}${one}`, undefined, names[nth]); };
+      await stand.gate.begins(stand.chrome, true);
+      await settles();
+      const over = stand.events().filter(([method]) => method === "Target.targetDestroyed").map(([, id]) => id === pages.one.targetId ? "one" : "two"), stands = [];
+      for (const one of there) stands.push(((await stand.call("Target.getTargetInfo", { targetId: pages[one].targetId }))["targetInfo"] as { url: string }).url);
+      return [over, stands];
+    };
+    expect(await back("two", "one")).toEqual([[], [`${SITE}two`, `${SITE}one`]]);
+    expect(await back("two")).toEqual([["one"], [`${SITE}two`]]);
+  });
+
+  test("a yes to where a page went before is none to where it goes after that, by the same name and number", async () => {
+    const [before, after] = [Promise.withResolvers<boolean>(), Promise.withResolvers<boolean>()], first = "http://slow.test/";
+    const stand = await new Stand({ ...SITES, leads: async (url) => url === first ? before.promise : url === HOME ? after.promise : SITES.leads(url) }).begins(), { targetId, real } = await stand.opens();
+    const goes = (url: string): void => stand.says("Fetch.requestPaused", { requestId: "interception-job-1.0", frameId: targetId, resourceType: "Document", request: { url } }, real);
+    goes(first);
+    stand.gate.cut();
+    stand.chrome = stand.connects();
+    stand.there = () => { stand.comes("keeper", "about:blank"); stand.comes(targetId, SITE); };
+    await stand.gate.begins(stand.chrome, true);
+    await settles();
+    goes(HOME);
+    stand.asked.length = 0;
+    before.resolve(true);
+    await settles();
+    expect(stand.asked).toEqual([]);
+    after.resolve(false);
+    await settles();
+    expect(stand.asked.map(({ method }) => method)).toEqual(["Fetch.failRequest"]);
   });
 
   test("a window that opens meanwhile has the page in its size as that goes on, and nothing of the size before", async () => {
@@ -467,7 +584,7 @@ describe("the connection is cut", () => {
     expect(await stand.gate.begins(stand.chrome, true)).toBe(false);
     await settles();
     expect(stand.asked.filter(({ method }) => method === "Target.closeTarget").map(({ params }) => params)).toEqual([{ targetId: "its own" }]);
-    expect([stand.events(), stand.empty, stand.standing.keeper, [...stand.standing.made]]).toEqual([[], 0, "keeper", [targetId]]);
+    expect([stand.events(), stand.empty, stand.standing.keeper, [...stand.standing.made.keys()]]).toEqual([[], 0, "keeper", [targetId]]);
     await expect(stand.call("Page.reload", {}, session)).rejects.toThrow("is not reached just now");
     // tabs that they have put there themselves stay
     stand.chrome = stand.connects();
@@ -511,13 +628,13 @@ describe("the connection is cut", () => {
     stand.events(); stand.heard();
     stand.gate.cut();
     await stand.call("Target.closeTarget", { targetId });
-    expect([stand.events(), stand.empty, stand.byPerson, [...stand.standing.made]]).toEqual([[["Target.targetDestroyed", targetId]], 1, false, [targetId]]);
+    expect([stand.events(), stand.empty, stand.byPerson, [...stand.standing.made.keys()]]).toEqual([[["Target.targetDestroyed", targetId]], 1, false, [targetId]]);
     stand.chrome = stand.connects();
     stand.there = () => { stand.comes("keeper", "about:blank"); stand.comes(targetId, SITE); };
     expect(await stand.gate.begins(stand.chrome, true)).toBe(true);
     await settles();
     expect(stand.asked.filter(({ method }) => method === "Target.closeTarget").map(({ params }) => params)).toEqual([{ targetId }]);
-    expect([stand.events(), [...stand.standing.made]]).toEqual([[], []]);
+    expect([stand.events(), [...stand.standing.made.keys()]]).toEqual([[], []]);
   });
 
   test("where no other one comes a page is over, and its tab is closed as soon as there is one", async () => {
@@ -525,17 +642,17 @@ describe("the connection is cut", () => {
     stand.events();
     stand.gate.cut();
     stand.gate.gives();
-    expect([stand.events(), stand.empty, [...stand.standing.made]]).toEqual([[["Target.targetDestroyed", targetId]], 1, [targetId]]);
+    expect([stand.events(), stand.empty, [...stand.standing.made.keys()]]).toEqual([[["Target.targetDestroyed", targetId]], 1, [targetId]]);
   });
 
   test("a tab is closed that a server before this one had left there, and no other", async () => {
     const stand = new Stand();
-    stand.standing.made.add("left").add("long gone");
+    stand.standing.made.set("left", true).set("long gone", true);
     stand.there = () => { for (const id of ["left", "theirs"]) stand.comes(id, SITE); };
     await stand.gate.begins();
     await settles();
     expect(stand.asked.filter(({ method }) => method === "Target.closeTarget").map(({ params }) => params)).toEqual([{ targetId: "left" }]);
-    expect([...stand.standing.made]).toEqual([]);
+    expect([...stand.standing.made.keys()]).toEqual([]);
     expect(stand.events()).toEqual([]);
   });
 });

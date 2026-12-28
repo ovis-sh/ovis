@@ -1,7 +1,7 @@
 import { expect, it } from "bun:test";
 import { entitiesIn, type Entity, Event, type OwnChrome, type Question } from "../protocol/v1.ts";
 import type { Chromes } from "./chromes.ts";
-import { createNext, type Host } from "./index.ts";
+import { createNext, type Host, type Until } from "./index.ts";
 import type { Runtime } from "./runtime.ts";
 
 const MINE: OwnChrome = { id: "c1", name: "MacBook", is: "ready", panes: [] }, AT = "macbook";
@@ -10,9 +10,12 @@ const ASKED: Question = { kind: "question", id: "my Chrome 1", pane: "p", asked:
 /** This PC, whose agent in the pane `p` works, and what was done with the Chromes of its person. */
 function ovis({ has = true } = {}) {
   const done: unknown[][] = [], does = (what: string) => (...given: unknown[]): boolean => { done.push([what, ...given]); return given[0] !== "another"; };
-  let asked: Question | undefined, isThere = true;
+  let asked: Question | undefined, isThere = true, ends = (): void => undefined, held = 0;
+  /** the right to a request, which `ends` takes away */
+  const until: Until = (end) => { held += 1; ends = end; return () => { held -= 1; }; };
   const chromes: Chromes = {
-    shown: () => [MINE], computers: async () => [{ at: AT, name: "MacBook", detail: null }], begins: async (at) => { done.push(["begins", at]); return at === AT ? MINE.id : null; },
+    shown: () => [MINE], computers: async () => [{ at: AT, name: "MacBook", detail: null }],
+    begins: async (at, access?: AbortSignal) => { if (at === "slow") ends(); if (access?.aborted) return null; done.push(["begins", at]); return at === AT ? MINE.id : null; },
     again: does("again"), leaves: does("leaves"), forbids: does("forbids"), asked: (pane) => pane === "p" ? asked : undefined,
     answers: (question, yes) => { done.push(["answers", question, yes]); const was = asked?.id === question; if (was) asked = undefined; return was; },
   };
@@ -23,9 +26,11 @@ function ovis({ has = true } = {}) {
     read: async () => { if (!isThere) throw new Error("gone"); return { version: "1", workspaces: [{ kind: "workspace", id: "w", name: "shop", panes: ["p"], tabs: ["t"] }], tabs: [{ kind: "tab", id: "t", name: null, shape: { pane: "p" }, alone: null }], panes: [{ kind: "pane", id: "p", agent: { id: "claude", name: "Claude Code" }, status: "working", since: 3, given: null, titled: "Fix", terminal: "1", folder: "/shop" }], marks: new Map([["p", "1"]]) }; },
   };
   const next = createNext(runtime, null, host);
-  /** `person`: one for sure. `types`: it may use this PC. */
-  const ask = async (path: string, method: string, body?: unknown, { person = true, types = true } = {}): Promise<unknown[]> => {
-    const answer = (await next.fetch(new Request(`http://pc${path}`, { method, ...body !== undefined && { body: JSON.stringify(body) } }), undefined, null, types, person))!, text = await answer.text();
+  /** `person`: one for sure. `types`: it may use this PC. `ends`: until what it says is here. */
+  const ask = async (path: string, method: string, body?: unknown, { person = true, types = true, ends: late = false, signal }: { person?: boolean; types?: boolean; ends?: boolean; signal?: AbortSignal } = {}): Promise<unknown[]> => {
+    const sent = JSON.stringify(body), given = late ? new ReadableStream({ pull(stream) { ends(); stream.enqueue(new TextEncoder().encode(sent)); stream.close(); } }, { highWaterMark: 0 }) : sent;
+    const answer = (await next.fetch(new Request(`http://pc${path}`, { method, ...signal && { signal }, ...body !== undefined && { body: given, duplex: "half" } } as RequestInit), until, null, types, person))!, text = await answer.text();
+    expect([path, body, held]).toEqual([path, body, 0]);
     return [answer.status, ...text ? [JSON.parse(text)] : []];
   };
   return {
@@ -71,15 +76,28 @@ it("shows an agent that wants to work there as one that waits, with what its per
 
 it("takes the yes to that of a person alone, once, and says so where it is not asked any more", async () => {
   const { ask, asks, done } = ovis(), press = () => crypto.randomUUID();
-  const says = (options: string[], request = press(), more: { person?: boolean } = {}) => ask("/v1/panes/p/answer", "POST", { request, question: ASKED.id, options, text: null }, more);
+  const says = (options: string[], request = press(), more: { person?: boolean } = {}, also: object = {}) => ask("/v1/panes/p/answer", "POST", { request, question: ASKED.id, options, text: null, ...also }, more);
   asks(ASKED);
   // an agent would let itself in
   const [one, two, three] = [press(), press(), press()];
   expect(await says(["yes"], one, { person: false })).toEqual([200, { request: one, result: "refused", why: "failed" }]);
-  for (const options of [[], ["Yes"], ["maybe"]]) expect(await says(options)).toEqual([400, error("invalid")]);
+  for (const options of [[], ["Yes"], ["maybe"], ["yes", "no"], ["yes", "yes"]]) expect([options, await says(options)]).toEqual([options, [400, error("invalid")]]);
+  // nor is it one to go back to the question before, or to write something
+  for (const also of [{ back: true }, { text: "yes, but not my mail" }]) expect([also, await says(["yes"], press(), {}, also)]).toEqual([also, [400, error("invalid")]]);
   expect(done).toEqual([]);
   // the same press again, as its answer was lost
   for (let i = 0; i < 2; i++) expect(await says(["yes"], two)).toEqual([200, { request: two, result: "delivered" }]);
   expect(await says(["no"], three)).toEqual([200, { request: three, result: "gone", now: null }]);
   expect(done).toEqual([["answers", ASKED.id, true], ["answers", ASKED.id, false]]);
+});
+
+it("does nothing for a device whose access ends while what it says is on its way, or while that is begun", async () => {
+  const { ask, asks, done } = ovis(), request = crypto.randomUUID();
+  asks(ASKED);
+  for (const change of [{ do: "begin", at: AT }, { do: "again", chrome: "c1" }, { do: "leave", chrome: "c1" }, { do: "forbid", chrome: "c1", pane: "p" }]) expect([change, await ask("/v1/chromes", "POST", change, { ends: true })]).toEqual([change, [403, error("revoked")]]);
+  expect(await ask("/v1/chromes", "POST", { do: "begin", at: "slow" })).toEqual([403, error("revoked")]);
+  // nor for one of another PC, which has let go of its request then
+  expect(await ask("/v1/chromes", "POST", { do: "begin", at: AT }, { signal: AbortSignal.abort() })).toEqual([403, error("revoked")]);
+  expect(await ask("/v1/panes/p/answer", "POST", { request, question: ASKED.id, options: ["yes"], text: null }, { ends: true })).toEqual([200, { request, result: "refused", why: "failed" }]);
+  expect(done).toEqual([]);
 });

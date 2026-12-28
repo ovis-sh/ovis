@@ -65,8 +65,8 @@ export interface Far extends Place {
 }
 
 const ANSWERS_MS = 15_000, KNOWS_MS = 60_000;
-/** Lines of `ifconfig` or `ip`, as an address and its bits. */
-const NETWORK = /\binet6? ([\d.:a-f]+)(?:%\w+)?(?:\/(\d+)| (?:-->.*? )?(?:netmask 0x([\da-f]{8})|prefixlen (\d+)))/;
+/** A line of `ifconfig` or of `ip` that has an address, and what it says of that: the address, the other end of a line from one point to another, and the bits of both. */
+const ADDRESS = /^(?:\d+: \S+)?\s+inet6? (.*)/, NETWORK = /^([\d.:a-f]+)(?:%[^\s/]+)?(?: (?:peer|-->) ([\d.:a-f]+)(?:%[^\s/]+)?)?(?:\/(\d+)| netmask 0x([\da-f]{1,8})| prefixlen (\d+))(?=\s|$)/;
 const coded = (given: string, from: "utf8" | "base64", to: "utf8" | "base64"): string => Buffer.from(given, from).toString(to);
 const Profiles = z.record(z.string(), z.object({ name: z.string(), gaia_given_name: z.optional(z.string()), is_using_default_name: z.optional(z.boolean()) }));
 /** As Chrome names them itself: by who is signed in there, and by the profile's own name where they gave it one, or are in two. */
@@ -77,7 +77,18 @@ function called(given: string): Map<string, string> {
       [profile, !whose || whose === name ? name : plain && all.filter(([, other]) => other.gaia_given_name === whose).length === 1 ? whose : `${whose} (${name})`]));
   } catch { return new Map(); }
 }
-const bitsOf = (mask: string): number => parseInt(mask, 16).toString(2).replace(/0+$/, "").length;
+/** None, as a number, where it is not one run of ones. */
+const bitsOf = (mask: string): number => { const bits = 32 - Math.log2(2 ** 32 - parseInt(mask, 16)); return Number.isInteger(bits) ? bits : NaN; };
+/** The networks that such a line says, each as an address and its bits. An agent could not be kept out of one that is not understood, so that fails. */
+function networksOf(line: string): string[] {
+  const [, given] = ADDRESS.exec(line) ?? [];
+  if (given === undefined) return [];
+  const [, own = "", other, bits, mask, prefix] = NETWORK.exec(given) ?? [], ends = other === undefined ? [own] : [own, other], family = isIP(own), most = family === 4 ? 32 : 128;
+  const its = mask === undefined ? Number(bits ?? prefix) : bitsOf(mask);
+  if (family === 0 || ends.some((end) => isIP(end) !== family) || !(its <= most)) throw new NotReached("system", "it says of a network what is not understood");
+  // one of all addresses is that address alone
+  return ends.map((end) => `${end}/${its || most}`);
+}
 
 /**
  * What the shell does there. It is given on the connection, as all that it is asked: `<number> <what> <for what>`. Each answer is one
@@ -112,6 +123,7 @@ look() {
   # what the profiles are called, without the addresses of their accounts. Some an echo makes other signs of a backslash
   printf 'profiles %s\\n' "$(sed -nE 's/"(user_name|gaia_name|gaia_id)":"([^"\\\\]|\\\\.)*"/"\\1":""/g; s/.*"info_cache":(\\{.*\\}),"last_active_profiles".*/\\1/p' "$data/Local State")"
   for one in "$data"/*/Extensions/${EXTENSION}/*/manifest.json; do [ -f "$one" ] && echo "has \${one#"$data"/}"; done
+  echo networks
   if [ "$system" = Darwin ]; then ifconfig; else ip -o address; fi
 }
 hand() { plain "$1" | nc -U -w 5 "$(readlink "$data/SingletonSocket")"; }
@@ -202,12 +214,9 @@ export async function far({ host, socket, config, program, data, before }: FarOp
     const [its, self] = await Promise.all([inTime(port.promise, ANSWERS_MS), asks(shell(mark, ...[program, data, before].map((one = "") => coded(one, "utf8", "base64"))))]);
     const looks = async (): Promise<Found> => {
       const all = (await asks("look")).split("\n"), one = (word: string): string | undefined => all.find((line) => line.startsWith(`${word} `))?.slice(word.length + 1).trim() || undefined;
-      networks = all.flatMap((line) => {
-        const [, address = "", bits, mask, prefix] = NETWORK.exec(line) ?? [];
-        return isIP(address) === 0 ? [] : [`${address}/${bits ?? prefix ?? bitsOf(mask!)}`];
-      });
-      // an agent could not be kept out of them
-      if (networks.length === 0) throw new NotReached("system", "it does not say which networks it is in");
+      const its = all.slice(all.lastIndexOf("networks")).flatMap(networksOf);
+      if (its.length === 0) throw new NotReached("system", "it does not say which networks it is in");
+      networks = its;
       return {
         mac: one("system") === "Darwin", there: all.includes("there"), open: all.includes("open"), screen: all.includes("screen"), version: parseInt(one("version") ?? "0"), last: one("last"), profiles: called(one("profiles") ?? ""),
         having: new Map(all.flatMap((line) => { const [, profile, version] = /^has ([^/]+)\/Extensions\/\w+\/([^/_]+)/.exec(line) ?? []; return profile === undefined ? [] : [[profile, version!]]; })),

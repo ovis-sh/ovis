@@ -136,6 +136,12 @@ describe("a page in it", () => {
     expect([there.handed.length, there.open()]).toEqual([1, [1, 1]]);
   });
 
+  test("two at once at one address: each comes there", async () => {
+    const { there, chrome } = connected(), both = await Promise.all([opens(chrome), opens(chrome)]);
+    expect([both.map((page) => page.url()), there.ours().filter((url) => url === SHOP)]).toEqual([[SHOP, SHOP], [SHOP, SHOP]]);
+    await chrome.lets();
+  });
+
   test("goes only to the internet: not to Ovis, nor to a network of theirs", async () => {
     const { chrome } = connected(), page = await opens(chrome);
     for (const url of ["https://app.ovis.sh/", "http://192.168.0.1/", "http://localhost:7317/", "http://93.184.215.14:1@10.0.0.1/"]) await expect(page.navigate(url), url).rejects.toThrow("ERR_BLOCKED_BY_CLIENT");
@@ -244,6 +250,49 @@ describe("the way there is cut", () => {
     expect([there.ours(), chrome.is]).toEqual([["about:blank", "https://other.test/"], "ready"]);
   });
 
+  test("they close its window there meanwhile: once that is known its page is over, each yes ends, and nothing is opened anew", async () => {
+    const { there, chrome, told } = connected(), page = await opens(chrome);
+    there.loses();
+    await until(() => chrome.is === "away");
+    there.closesWindow();
+    there.is.reached = true;
+    await until(() => page.over() && there.open().join() === "0,0");
+    expect([chrome.is, chrome.why, chrome.connected, told.ended, there.ours()]).toEqual(["ready", undefined, true, 1, []]);
+  });
+
+  test("they close it once nobody waits any more, or this server was gone: it opens no other one before they have said yes again", async () => {
+    for (const goes of ["for long", "for good"]) {
+      const { there, chrome, dies } = connected({ waits: { gives: 20 } }), page = await opens(chrome);
+      if (goes === "for long") {
+        there.loses();
+        await until(() => page.over());
+        there.is.reached = true;
+      } else await dies();
+      there.closesWindow();
+      const next = connected({ there, kept: chrome.kept()! });
+      expect([goes, await whyOf(opens(next.chrome)), next.told.ended, next.chrome.is, next.chrome.connected, there.ours()]).toEqual([goes, "closed", 1, "ready", true, []]);
+      // which is said once
+      await opens(next.chrome);
+      expect([next.told.ended, there.ours()]).toEqual([1, ["about:blank", SHOP]]);
+      await next.chrome.forgets();
+    }
+  });
+
+  test("they close it while only its empty tab is in it: that is no end of a yes, cut or not", async () => {
+    for (const isCut of [false, true]) {
+      const { there, chrome, told } = connected({ waits: { rests: 60_000 } });
+      (await opens(chrome)).close();
+      await until(() => there.ours().join() === "about:blank");
+      if (isCut) there.loses();
+      there.closesWindow();
+      there.is.reached = true;
+      await until(() => there.open().join() === (isCut ? "1,0" : "0,0"));
+      await opens(chrome);
+      expect([isCut, told.ended, there.ours(), there.open()]).toEqual([isCut, 0, ["about:blank", SHOP], [1, 1]]);
+      await chrome.forgets();
+    }
+  });
+
   test("they look whether it is back, and do not wait for the next try", async () => {
     const { there, chrome } = connected({ waits: { again: [60_000] } }), page = await opens(chrome);
     there.loses();
@@ -350,7 +399,7 @@ test("the extension is not found for a moment, as Chrome puts another version of
 /** What comes to nobody ends a server: here it would end the test. */
 describe("whatever ends there, and at whichever moment, this server goes on, and so does whoever wants the next page", () => {
   /** all that is done there: they connect it, a page of it is used, and it is let go of */
-  const lives = async ({ there, chrome }: ReturnType<typeof chromeOf>): Promise<void> => {
+  const lives = async ({ there, chrome }: Pick<ReturnType<typeof chromeOf>, "there" | "chrome">): Promise<void> => {
     if (!chrome.connected) {
       void chrome.connects();
       await until(() => { there.allows?.(); return chrome.is === "ready" || chrome.is === "stopped"; });
@@ -360,17 +409,17 @@ describe("whatever ends there, and at whichever moment, this server goes on, and
     page.close();
     await chrome.lets();
   };
-  test.each<[string, (there: Computer) => void]>([
-    ["the way there is cut", (there) => { there.loses(); }], ["it falls asleep", (there) => { there.sleeps(); }], ["that Chrome is closed", (there) => { there.quits(); }],
-    ["they press \"Cancel\" in its bar", (there) => { there.cancels(); }], ["they disconnect it in the extension", (there) => { there.disconnects(); }],
-  ])("%s", async (_, ends) => {
+  test.each<[string, byPerson: boolean, (there: Computer) => void]>([
+    ["the way there is cut", false, (there) => { there.loses(); }], ["it falls asleep", false, (there) => { there.sleeps(); }], ["that Chrome is closed", true, (there) => { there.quits(); }],
+    ["they press \"Cancel\" in its bar", true, (there) => { there.cancels(); }], ["they disconnect it in the extension", true, (there) => { there.disconnects(); }],
+  ])("%s", async (_, byPerson, ends) => {
     let moments = 0;
     const whole = chromeOf();
     whole.there.moment = () => { moments += 1; };
     await lives(whole);
     expect(moments).toBeGreaterThan(40);
     await Promise.all(Array.from({ length: moments }, async (_, at) => {
-      const given = chromeOf({ waits: { asks: 100, comes: 1_000 } }), { there, chrome } = given;
+      const given = chromeOf({ waits: { asks: 100, comes: 1_000 } }), { there, chrome, told } = given;
       let nth = 0;
       there.moment = () => {
         if (nth++ !== at) return;
@@ -388,7 +437,13 @@ describe("whatever ends there, and at whichever moment, this server goes on, and
       // it is asked for again by whoever looks at it, and by its pages
       await chrome.looks();
       await until(() => chrome.is !== "away");
-      await lives(given);
+      const { ended } = told, next = await whyOf(lives(given));
+      // whoever has ended it there is asked once more before that (own-chromes.ts), and nobody else is
+      if (next !== "it did") {
+        expect([at, byPerson, next, told.ended]).toEqual([at, true, "closed", ended + 1]);
+        await lives(given);
+      }
+      if (!byPerson) expect([at, told.ended]).toEqual([at, 0]);
       await chrome.forgets();
       expect([at, chrome.kept(), there.open()]).toEqual([at, undefined, [0, 0]]);
     }));

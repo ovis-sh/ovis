@@ -201,11 +201,11 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     answer(pane, body, access, _request, _owner, person) {
       const given = Answer.safeParse(body).data;
       if (!given?.question.startsWith(OWN_CHROME)) return given ? talk.answer(pane, given, access, given.back ? undefined : answered(pane)) : null;
-      const { request, question, options: [option] } = given;
-      if (option !== "yes" && option !== "no") return null;
+      const { request, question, options: [option, ...more], text, back } = given;
+      if ((option !== "yes" && option !== "no") || more.length > 0 || text || back) return null;
       // an agent would let itself in
       if (!person) return Promise.resolve({ request, result: "refused", why: "failed" });
-      return receipts.once(request, async () => host?.chromes?.answers(question, option === "yes") ? { result: "delivered" } : { result: "gone", now: null });
+      return receipts.once(request, async () => access.aborted ? { result: "refused", why: "failed" } : host?.chromes?.answers(question, option === "yes") ? { result: "delivered" } : { result: "gone", now: null });
     },
     message: (pane, body, access, request) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access, spoken(pane, delivered(counts, request, ["chat_send"]))) : null; },
     model: (pane, body, access, request) => { const given = ModelChange.safeParse(body); return given.success ? talk.model(pane, given.data, access, delivered(counts, request, ["model_change"])) : null; },
@@ -634,9 +634,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/pages") return use("POST") ?? Response.json({ pages: host?.pages?.left().map(({ id, url, title }) => ({ id, url, title })) ?? [] } satisfies HeldPages, { headers: { "cache-control": "no-store" } });
       if (pathname === "/v1/chromes") {
         if (!host?.chromes) return failure(404, "not_found", "No Chrome can be connected to this PC");
-        const answer = await chromesOf(host.chromes, request, types, person);
-        if (request.method === "POST") void list.news();
-        return answer;
+        const access = new AbortController(), done = until?.(() => access.abort());
+        try {
+          const answer = await chromesOf(host.chromes, request, types, person, access.signal);
+          if (request.method === "POST") void list.news();
+          return answer ?? refusal(revoked());
+        } finally { done?.(); }
       }
       if (runtime.elsewhere && DISK.test(pathname) && !(there && pathname === "/v1/files" && request.method === "GET")) return failure(404, "elsewhere", "The files of that machine are not on this PC");
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);

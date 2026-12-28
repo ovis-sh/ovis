@@ -6,20 +6,18 @@
 import { LOCAL_MACHINE, pcServerId } from "../../../../packages/protocol/machines.ts";
 import type { Host, Until } from "../../../../next/server/index.ts";
 import type { Wired } from "../../../../next/server/terminals.ts";
-import { type OtherPc, ViewerWord } from "../../../../next/protocol/v1.ts";
+import { type OtherPc, OWN_CHROME, ViewerWord } from "../../../../next/protocol/v1.ts";
 import { jsonResponse } from "../../platform/http.ts";
 import { authenticatedWebSocket } from "../../platform/remote-websocket.ts";
 import { socketHandler } from "../../platform/socket-handler.ts";
 import { FILE_POLICY } from "../files/file-view.ts";
-import { INPUT_HARD_BYTES, MESSAGE_BYTES } from "./address-pc.ts";
+import { INPUT_HARD_BYTES, MESSAGE_BYTES, PERSON_HEADER } from "./address-pc.ts";
 import type { MachineManager } from "./machines.ts";
 
 const fail = (status: number, code: string, message: string): Response => jsonResponse({ error: { code, message } }, status);
 
 /** What a request says to the other PC, and what is told of its answer: nothing else crosses, no cookie, no key and no word of who asks. */
 const ASKED = ["content-type", "range", "if-match", "if-none-match"];
-/** A person asks for this, and no agent of this PC. */
-export const PERSON_HEADER = "x-ovis-person";
 const ANSWERED = ["content-type", "content-range", "content-disposition", "accept-ranges", "etag", "allow", "retry-after"];
 
 /** An answer that is still not there; the browser's own connection would end after 60 seconds without a word. */
@@ -49,6 +47,15 @@ export const nextHost = (machines: MachineManager | null): Pick<Host, "server" |
   },
 });
 
+/** What a program says to another PC. Undefined where only a person says that, of a Chrome of their own: a PC that the relay reaches takes each request for a person's. */
+async function byProgram(request: Request, path: string): Promise<Request["body"] | string | undefined> {
+  const [at = ""] = path.split("?");
+  if (at === "/v1/chromes") return undefined;
+  if (!/^\/v1\/panes\/[^/]+\/answer$/.test(at)) return request.body;
+  const said = await request.json().catch(() => null) as { question?: unknown } | null;
+  return String(said?.question).startsWith(OWN_CHROME) ? undefined : JSON.stringify(said);
+}
+
 /** Passes a request on to `path` (`/v1/…`, with its query) of a PC, `until` the right to it ends. `watches`: who asks may only watch, and does not hurry a PC that is off. `person`: they are a person for sure. */
 export async function passOn(machines: Pick<MachineManager, "endpoint" | "kindOf" | "stateOf" | "retryNow">, id: string, path: string, request: Request, watches: boolean, until?: Until, person = false): Promise<Response> {
   if (machines.kindOf(id) === undefined) return fail(404, "not_found", "There is no such PC here");
@@ -64,8 +71,13 @@ export async function passOn(machines: Pick<MachineManager, "endpoint" | "kindOf
   const lasts = (request.method === "GET" ? /^\/v1\/(?:events|files|panes\/[^/]+\/writing)(?:\?|$)/ : /^\/v1\/panes\/[^/]+\/aside$/).test(path);
   const access = new AbortController(), over = until?.(() => access.abort()) ?? (() => {});
   try {
+    const body = request.method === "GET" ? null : person ? request.body : await byProgram(request, path);
+    if (body === undefined) {
+      over();
+      return fail(403, "person_only", "Only a person says that, in a window of Ovis");
+    }
     const answer = await fetch(there.url + path, {
-      method: request.method, headers, body: request.method === "GET" ? null : request.body, redirect: "error",
+      method: request.method, headers, body, redirect: "error",
       signal: AbortSignal.any([request.signal, access.signal, ...lasts ? [] : [AbortSignal.timeout(ANSWER_MS)]]),
     });
     const passed = pick(answer.headers, ANSWERED), type = passed.get("content-type") ?? "";

@@ -457,7 +457,7 @@ export class BrowserControls implements PanelPages {
     const { panelId, fresh, own } = control;
     let page: ControlledPage;
     try {
-      page = await (own === undefined ? this.options.openPage : this.options.own!.openPage(own))({
+      page = await (own === undefined ? this.options.openPage : this.options.own!.openPage(own, control.keyHash === null ? undefined : terminalOf(control.agent)))({
         onFrame: (frame, at, drawnOf) => {
           if (this.controls.get(panelId) !== control) return;
           const front = frame ? control.page?.front() : undefined;
