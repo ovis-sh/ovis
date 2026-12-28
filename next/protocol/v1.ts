@@ -205,6 +205,8 @@ export const Chat = z.object({
   waits: z.optional(z.literal(true)),
   /** The messages that wait for the agent, whoever sent them, where its record tells: the oldest first. */
   queue: z.optional(z.array(z.string())),
+  /** A command waits in the agent's own queue that has it begin a new conversation: what is sent behind it is held on the PC until that is there. */
+  clears: z.optional(z.literal(true)),
   /** They can be read at once, with /v1/panes/:pane/now. */
   now: z.optional(z.literal(true)),
   /** When its agent is told to go on, as somebody asked for at /v1/panes/:pane/later; null where its program says that it goes on by itself once the limit is over. */
@@ -251,8 +253,8 @@ export type NewCollie = z.infer<typeof NewCollie>;
 export const PutAway = z.object({ id, name: z.string(), folder: z.string() });
 export type PutAway = z.infer<typeof PutAway>;
 /** What `GET /v1/collies` answers: those that were put away, the last first. The others are panes. */
-/** An agent that a Collie can be. `why`: it cannot be taken on this PC now. */
-export const CollieAgent = z.object({ id, name: z.string(), why: z.optional(word(["not_installed", "signed_out"], "signed_out")) });
+/** An agent that a Collie can be. `why`: it cannot be taken on this PC now. `lacks`: the provider of models that the person set up for it asks for the variable `needs`, which is not set; `failed`: it did not tell. */
+export const CollieAgent = z.object({ id, name: z.string(), why: z.optional(word(["not_installed", "signed_out", "lacks", "failed"], "failed")), needs: z.optional(z.string()) });
 export type CollieAgent = z.infer<typeof CollieAgent>;
 /** `agents`: missing from an Ovis with Claude alone. */
 export const PutAways = z.object({ away: z.array(PutAway), agents: z.optional(z.array(CollieAgent)) });
