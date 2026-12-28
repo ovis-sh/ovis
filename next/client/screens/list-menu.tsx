@@ -18,7 +18,8 @@ import { all } from "../settings.ts";
 import { used } from "../used.ts";
 import { isOwn, isReached, isRelayed } from "../way.ts";
 import { t } from "../words.ts";
-import { closesAlone, nameOf, onOf, treeOf } from "../workspaces.ts";
+import { nameOf, onOf, treeOf } from "../workspaces.ts";
+import { closesAlone } from "./closes-alone.ts";
 import { CloseWorkspace } from "./close.tsx";
 import { DeleteWorktree } from "./delete-worktree.tsx";
 import { words } from "./menu-words.ts";
@@ -90,7 +91,7 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree, write 
   };
   const subject = (): Subject | null => {
     if (!pc) return null;
-    if (kind === "pc") return { title: pc.name, stands: standsAt(pc), choices: ofPc(pc) };
+    if (kind === "pc") return { title: pc.name, stands: standsAt(pc), choices: ofPc(pc, searching) };
     // nor is it that of another one once its agent is gone
     if (!workspace || (agent !== undefined && !(pane && workspace.panes.includes(agent)))) return null;
     /** The PC the page belongs to keeps the pins of all of them, as for today's page. */

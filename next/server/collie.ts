@@ -1,10 +1,10 @@
 import { existsSync, readdirSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { dirname } from "node:path";
 import * as z from "zod/mini";
 import type { Agent, Records } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
 import { type AllowsChange, type Answer, COLLIE, type CollieAbout, type ConversationChange, type Entry, isCollie, type Message, type NewCollie, type PutAway, type Question, type Receipt, type Stop } from "../protocol/v1.ts";
-import { type Ask, Channel, NAME, nameIn, type Place, type Reply, type Went } from "./channel.ts";
+import { Channel, NAME, nameIn, type Place, type Went } from "./channel.ts";
 import { Chats, type Found, nameOf } from "./chats.ts";
 import { CollieList, type Row } from "./collie-list.ts";
 import type { Begins } from "./counts.ts";
@@ -12,6 +12,8 @@ import { HAND_ON, Hands, newsIn, type Starts } from "./hands.ts";
 import { type Look, Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
 import type { Found as Pane, Runtime, State } from "./runtime.ts";
+import type { Ask, Reply, Speaks } from "./speaks.ts";
+import { agentsHere, speaksOf } from "./speaks-all.ts";
 import { Talk } from "./talk.ts";
 import { settled } from "./writing.ts";
 
@@ -45,6 +47,10 @@ function aboutOf({ tool, input, description }: Ask): Pick<Question, "about" | "c
 const withHalves = (records: Records, channel: Channel): Records => ({
   ...records,
   mark: async (record) => `${await records.mark(record)} ${channel.halves.at(-1)?.at ?? ""}`,
+  async detail(record, entry) {
+    const all = await records.detail(record, entry), now = all?.call !== undefined && all.answer === null ? channel.saysNow(all.call) : null;
+    return all && now !== null ? { ...all, answer: now, goesOn: true } : all;
+  },
   async read(record, from = {}) {
     const stretch = await records.read(record, from);
     if (!stretch) return null;
@@ -54,7 +60,7 @@ const withHalves = (records: Records, channel: Channel): Records => ({
       return news && channel.isNews(news.id) ? { type: "note", id: entry.id, at: entry.at, of: "task", title: news.name, text: news.text, ...!news.isDone && { ended: "failed" } } : entry;
     }), since = "after" in from ? Number(from.after) - 1 : Number(stretch.before ?? -1), until = "before" in from && from.before !== undefined ? Number(from.before) : Infinity;
     for (const { run, session, at, place, text, line, stopped } of channel.halves) {
-      if (session !== basename(record, ".jsonl") || place <= since || place > until) continue;
+      if (!channel.program.isRecord(record, session) || place <= since || place > until) continue;
       // called as its line in the record will be, whose words take its place once that has an end
       const next = entries.findIndex((entry) => entry.at !== null && entry.at > at), id = line === undefined ? `half.${run}` : `${line}.0`;
       entries.splice(next < 0 ? entries.length : next, 0, ...text.trim() && !entries.some((entry) => entry.id === id) ? [{ type: "text" as const, id, at, text: settled(text) }] : [], { type: "note", id: `cut.${run}`, at, ...stopped ? { text: "Stopped", of: "stop" } : { text: "The answer was cut off here", of: "cut", failed: true } });
@@ -70,20 +76,27 @@ function strays(others: Others): string[] {
   return ids.flatMap((id) => { try { return nameIn(others.make(id).folder) ?? []; } catch { return []; } });
 }
 
-/** One Collie: Claude without a screen (./channel.ts), with a folder, a memory and conversations of its own, and what it handed to other agents. `id`: that of its pane. */
+/** One Collie: an agent without a screen (./channel.ts), with a folder, a memory and conversations of its own, and what it handed to other agents. `id`: that of its pane. */
 class Collie {
   readonly channel: Channel;
   readonly hands: Hands;
-  /** What is known of Claude where it has no screen: its record, and how it takes a file in. */
-  readonly agent: Agent;
+  /** What is known of that agent where it has no screen: its record, and how it takes a file in. */
+  get agent(): Agent { const { program } = this.channel; if (program.id !== this.#is?.of) this.#is = { of: program.id, agent: this.#agentBy(program) }; return this.#is.agent; }
+  #is: { of: string; agent: Agent } | undefined;
+
+  readonly #agentBy: (program: Speaks) => Agent;
 
   /** `list`: what a person has said of it. `beside`: where new folders for work are made. `atWork`: so many work for all of them. */
   constructor(readonly id: string, own: Runtime, place: Place, chats: Pick<Chats, "last">, private readonly list: CollieList | null, { beside, atWork }: { beside: string; atWork: () => number }) {
-    const channel = this.channel = new Channel(own, place), claude = agentOf("claude")!, { records } = claude;
-    this.agent = { id: COLLIE, name: NAME, staysAtWork: true, ...records && { records: withHalves(records, channel) }, names: (path) => claude.names?.(path) ?? path, ...claude.aside && { aside: claude.aside }, commands: async () => [{ name: "clear", about: "Start a new conversation" }], tells: (_record, hear) => {
+    const channel = this.channel = new Channel(own, place, speaksOf(list?.about(id)?.agent), async () => {
+      const isOpen = (): boolean => list?.about(id)?.agent === undefined, found = isOpen() ? (await agentsHere()).find(({ why }) => !why)?.id : undefined;
+      // somebody may have chosen while they were asked
+      return isOpen() ? found : undefined;
+    });
+    this.#agentBy = (program) => { const its = agentOf(program.id)!, { records } = its; return { id: COLLIE, name: NAME, staysAtWork: true, ...records && { records: withHalves(records, channel) }, names: (path) => its.names?.(path) ?? path, ...program.hasAside && its.aside && { aside: its.aside }, commands: async () => [{ name: "clear", about: "Start a new conversation" }], tells: (_record, hear) => {
       hear(channel.words);
       return channel.follow((what) => { if (what === "words") hear(channel.words); });
-    } };
+    } }; };
     this.hands = new Hands(own, chats, {
       home: place.home, beside, atWork, get closed() { return [...place.closed, ...place.others ? [place.others.homes, ...place.others.now()] : []]; }, session: () => channel.session, record: async () => (await this.find()).chat?.record, isFree: () => channel.isFree, handed: () => channel.handed, keep: (handed) => channel.hands(handed), note: (handed) => channel.noteHands(handed),
       number: () => channel.number(),
@@ -95,17 +108,17 @@ class Collie {
   /** As the runtime would tell of its pane. */
   get pane(): Pane {
     const { id, channel, list } = this, about = list?.about(id);
-    return { kind: "pane", id, ...list && { collie: { ...about && { name: about.name, about: about.about, face: about.face }, ...!list.isWhole && { unread: true as const } } }, agent: { id: COLLIE, name: NAME }, status: channel.status, folder: channel.home, given: about?.name ?? NAME, titled: null, terminal: `${id}.${channel.session}`, allows: { now: channel.allows, turn: channel.turn }, earlier: channel.earlier, hands: channel.handed.filter(({ works, conversation }) => works && conversation === channel.session).map(({ id, name, agent, pane }) => ({ id, name, agent, pane })) };
+    return { kind: "pane", id, ...list && { collie: { ...about && { name: about.name, about: about.about, face: about.face }, agent: channel.program.id, ...!list.isWhole && { unread: true as const } } }, agent: { id: COLLIE, name: NAME }, status: channel.status, folder: channel.home, given: about?.name ?? NAME, titled: null, terminal: `${id}.${channel.session}`, allows: { now: channel.allows, turn: channel.turn }, earlier: channel.earlier, hands: channel.handed.filter(({ works, conversation }) => works && conversation === channel.session).map(({ id, name, agent, pane }) => ({ id, name, agent, pane })) };
   }
   get state(): State { return { agent: COLLIE, status: this.channel.status, mark: this.channel.mark, since: null }; }
-  get processes(): { pid: number; argv: string[] }[] { const { pid } = this.channel; return pid === null ? [] : [{ pid, argv: ["claude"] }]; }
+  get processes(): { pid: number; argv: string[] }[] { const { pid } = this.channel; return pid === null ? [] : [{ pid, argv: [this.channel.program.id] }]; }
 
   /** Which record is its own nobody has to guess: it says which conversation it is in. */
   async find(): Promise<Found> {
     const { session, home: folder } = this.channel, { processes } = this, records = this.agent.records!, found = { terminal: "", folder, processes, agent: this.agent, program: undefined };
     let record = this.channel.record;
     if (session !== null && !(record && existsSync(record))) {
-      record = (await records.of({ folder, processes, session })).find((path) => basename(path, ".jsonl") === session);
+      record = (await records.of({ folder, processes, session })).find((path) => this.channel.program.isRecord(path, session));
       if (record && this.channel.session === session) this.channel.keep(session, record);
     }
     return record ? { ...found, chat: { conversation: nameOf(record), records, record, agrees: true, sure: true } } : { ...found, unsaid: true, chat: null };
@@ -239,6 +252,7 @@ export class Collies {
   /** Makes one, and answers its pane; the same request makes no second one. Throws where that cannot be written down, or its folders cannot be made. "working": another one is at something that may read in its home. */
   async make(given: NewCollie): Promise<{ pane: string } | "working"> {
     const list = this.#whole();
+    if (given.agent !== undefined && speaksOf(given.agent) === undefined) throw new Error(`No Collie can be ${given.agent}`);
     for (const { channel } of this.#all.values()) if (await channel.shuts()) return "working";
     const { id, state } = list.add(given, (id) => !existsSync(this.others!.home(id)));
     if (state !== "made" || this.#all.has(id)) return { pane: id };
@@ -248,8 +262,28 @@ export class Collies {
     this.#tell();
     return { pane: id };
   }
-  /** Another name, purpose or face, which the program hears of with its next conversation or start. */
-  change(id: string, about: CollieAbout): void { this.#whole().change(id, about); this.#tell(); }
+  /** Another name, purpose or face, which the program hears of with its next conversation or start; and another agent, with which a new conversation begins. */
+  async change(id: string, about: CollieAbout): Promise<"working" | "question" | null> {
+    // one after the other: two windows may want another thing each, and the last one holds whole
+    const before = this.#changes.get(id), now = (async () => { await before?.catch(() => {}); return this.#changeNow(id, about); })();
+    this.#changes.set(id, now);
+    try { return await now; } finally { if (this.#changes.get(id) === now) this.#changes.delete(id); }
+  }
+  readonly #changes = new Map<string, Promise<unknown>>();
+  async #changeNow(id: string, { agent, ...about }: CollieAbout): Promise<"working" | "question" | null> {
+    const list = this.#whole(), { channel } = this.#all.get(id)!;
+    if (agent !== undefined && speaksOf(agent) === undefined) throw new Error(`No Collie can be ${agent}`);
+    // written down first: where that fails nothing has changed, and where it does not become the other one all is as it was
+    const undo = list.change(id, { ...about, ...agent !== undefined && { agent } });
+    if (agent !== undefined && agent !== channel.program.id) {
+      const went = await channel.converse(null, agent).catch((error: unknown) => { undo(); throw error; });
+      if (went !== "all") undo();
+      if (went === "working" || went === "question") return went;
+      if (went !== "all") throw new Error("This Collie could not be made another agent");
+    }
+    this.#tell();
+    return null;
+  }
   /** Ends its program and takes it off the list. All that it wrote stays where it is. Not while it is at something. */
   async putAway(id: string): Promise<PutAway | "working" | "question"> {
     const one = this.#all.get(id), row = this.#whole().others.find((row) => row.id === id);

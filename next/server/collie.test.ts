@@ -265,7 +265,7 @@ runs("begins what was handed on once, however often that is read, asks for it in
 runs("takes a yes back with the request or the turn that it was said to", async () => {
   const { program, collie, talk, first } = there(), begun: unknown[] = [], work = { name: "Shop", agent: "codex", work: "Mend it" };
   collie.hands(async (one) => { begun.push(one); return { pane: "w9:p1", term: "tw9:p1", told: true }; });
-  for (const [id, over] of [["a", { type: "control_cancel_request", request_id: "a" }], ["b", { type: "result", subtype: "success" }]] as const) {
+  for (const [id, over] of [["a", { type: "control_cancel_request", request_id: "a" }], ["b", { type: "result", subtype: "success" }], ["c", { type: "control_cancel_request" }]] as const) {
     program.says(program.asks(id, "mcp__ovis__hand_on", work));
     await talk.answer(COLLIE, { request: `yes-${id}`, question: (await first()).id, options: ["yes"], text: null });
     await program.hears(1);
@@ -602,7 +602,7 @@ runs("goes on with the first one alone where the list cannot be read, and change
   // what the other one runs in stays out of Work, and somebody's own that is only called like it stands there
   const { collies, talk } = anew(runtimeOf([first.called(), first.home], [other.called(), other.home], ["Collie deadbeef", "/shop"])), { panes, workspaces } = await collies.runtime.read();
   expect(workspaces.map(({ name }) => name)).toEqual(["Collie deadbeef"]);
-  expect(panes.filter(({ id }) => isCollie(id)).map(({ id, collie }) => [id, collie])).toEqual([[COLLIE, { unread: true }]]);
+  expect(panes.filter(({ id }) => isCollie(id)).map(({ id, collie }) => [id, collie])).toEqual([[COLLIE, { agent: "claude", unread: true }]]);
   await expect(collies.make({ request: "two", name: "Blog", about: "", face: "tan" })).rejects.toThrow();
   expect(() => collies.change(COLLIE, { name: "Bori", about: "", face: "tan" })).toThrow();
   expect(readFileSync(list, "utf8")).toBe("{");
@@ -635,3 +635,21 @@ runs("makes one for a request and no second one, over the address too, and says 
   // never taken for a pane of Work
   for (const path of [`panes/${id}/message`, `panes/${id}/stop`, `collies/${id}`, `collies/${id}/gone`]) expect(await post(path, { request: crypto.randomUUID(), text: "Hello", files: [] })).toMatchObject([404, { error: { code: "gone" } }]);
 }, 10_000);
+
+runs("makes one no other agent where that cannot be written down", async () => {
+  const { id, list, anew } = two(), { collies } = anew(), agent = async (): Promise<string | undefined> => (await collies.runtime.read()).panes.find((one) => one.id === id)?.collie?.agent;
+  const before = await agent();
+  rmSync(list);
+  mkdirSync(list);
+  await expect(collies.change(id, { name: "Blog", about: "", face: "grey", agent: "codex" })).rejects.toThrow();
+  expect([before, await agent()]).toEqual(["claude", "claude"]);
+});
+
+runs("is what the last of two says that change it at once, whole", async () => {
+  const { other, id, kept, anew } = two(), { collies } = anew();
+  // no program is to be ended for it
+  other.ends();
+  expect(await Promise.all([collies.change(id, { name: "Blog", about: "", face: "grey", agent: "codex" }), collies.change(id, { name: "Shop", about: "", face: "tan", agent: "claude" })])).toEqual([null, null]);
+  expect((await collies.runtime.read()).panes.find((one) => one.id === id)).toMatchObject({ given: "Shop", collie: { face: "tan", agent: "claude" } });
+  expect(kept().find((one: { id: string }) => one.id === id)).toMatchObject({ name: "Shop", agent: "claude" });
+}, 20_000);

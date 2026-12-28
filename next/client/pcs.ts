@@ -124,6 +124,7 @@ function arranged(pcs: readonly PcView[]): PcView[] {
   });
 }
 
+
 /** The PC the page belongs to. */
 export const ownOf = (pcs: readonly PcView[]): PcView => pcs.find(({ id }) => id === null) ?? pcs[0]!;
 /** The PC of a place, as `address|pane`. */

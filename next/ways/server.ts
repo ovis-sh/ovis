@@ -8,7 +8,7 @@ import type { Hub, UsageAccount, UsageReport } from "../protocol/usage.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AgentUpdate, type AgentUpdates, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, type HeldPages, isSaid, keyOf, Late, LockChange, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, RunAgentUpdate, type Runs, type Shape, type Tab, TakeBack, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
+import { Again, type Agents, type AgentUpdate, type AgentUpdates, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, type Branches, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, type HeldPages, isSaid, keyOf, Late, LockChange, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, RunAgentUpdate, type Runs, type Shape, type Tab, TakeBack, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
 import { type Browsing, ScriptedBrowser } from "./browser.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 import { accessOf, createDevicesState, handleDevicesApi } from "./server-devices.ts";
@@ -100,6 +100,8 @@ export class ScriptedPc {
   changes: Changes | null = null;
   /** By `staged`, or `commits` and the first of them. Without one it is an older PC, which answers with `changes`. */
   readonly compared = new Map<string, Changes>();
+  /** Those that can be compared with; an older PC tells none. */
+  branches: string[] | null = null;
   agents: Agents["agents"] = [];
   /** What each of those offers before it is started. */
   readonly offers = new Map<string, Models>();
@@ -175,6 +177,14 @@ export class ScriptedPc {
   /** What the routes of today's screens answer about its pull requests, by route and number, and by the job of a log; and what was asked. */
   readonly pulls = new Map<string, unknown>();
   readonly pullsAsked: string[] = [];
+  /** How a pull request stands is told as it was asked for, but not before this. */
+  pullWaits: Promise<void> = Promise.resolve();
+  /** The end of a log is not told before this. */
+  logWaits: Promise<void> = Promise.resolve();
+  /** What it was asked to merge, when that is done, and why it is not. */
+  readonly merged: unknown[] = [];
+  merging: Promise<void> = Promise.resolve();
+  noMerge: { code: string; message: string } | null = null;
   integrations: IntegrationsResponse = { integrations: [] };
   /** 404 is what a PC says whose runtime has none of them. */
   integrationsFail: boolean | 404 = false;
@@ -546,6 +556,7 @@ export class ScriptedPc {
     }
     if (what === "changes") await this.part(path);
     if (what === "changes" && this.noGit) return Response.json({ error: { code: "git_unavailable", message: "git is not installed on this PC" } }, { status: 409 });
+    if (what === "changes" && query.has("branches") && this.branches) return Response.json({ branches: this.branches } satisfies Branches);
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.compared.get([query.get("of"), query.get("base")].filter(Boolean).join(" ")) ?? this.changes);
     if (what === "aside") {
       const asked = await request.json() as AsideQuestion;
@@ -673,10 +684,19 @@ export class ScriptedPc {
       await ofGit.cloning;
       return ofGit.noClone ? no(ofGit.noClone, 422) : Response.json({ path: asked.target_dir.replace("~", "/home/me"), cloned_via: "https" });
     }
-    const [, pullPc = "local", pullSub] = /^\/api\/(?:machines\/([^/]+)\/)?workspace\/(prs?|pr\/log)$/.exec(pathname) ?? [], ofPulls = pullSub && pcs().get(pullPc === "local" ? "" : pullPc);
+    const [, pullPc = "local", pullSub] = /^\/api\/(?:machines\/([^/]+)\/)?workspace\/(prs?|pr\/log|pr\/merge)$/.exec(pathname) ?? [], ofPulls = pullSub && pcs().get(pullPc === "local" ? "" : pullPc);
     if (ofPulls) {
       ofPulls.pullsAsked.push(pullSub + search);
+      if (pullSub === "pr/merge") {
+        // as a PC does with what is asked of one behind it (apps/host/routes/machine-api.ts)
+        if (pullPc !== "local" && request.headers.get("x-herdr-machine") !== "1") return Response.json({ error: { code: "invalid_machine_request", message: "Use PC controls from this app" } }, { status: 403 });
+        ofPulls.merged.push(await request.json());
+        await ofPulls.merging;
+        return ofPulls.noMerge ? Response.json({ error: ofPulls.noMerge }, { status: 409 }) : Response.json({ ok: true });
+      }
+      if (pullSub === "pr/log") await ofPulls.logWaits;
       const told = ofPulls.pulls.get([pullSub, searchParams.get("pr_number") ?? searchParams.get("job_id")].filter(Boolean).join(" "));
+      if (pullSub === "pr") await ofPulls.pullWaits;
       return told ? Response.json(told) : Response.json({ error: { code: "gh_signed_out", message: "gh on this PC is not signed in to GitHub" } }, { status: 409 });
     }
     const [, machId, machSub] = /^\/api\/machines\/([^/]+)\/(agent-catalog|integrations)$/.exec(pathname) ?? [];

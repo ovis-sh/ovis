@@ -242,16 +242,20 @@ export type AllowsChange = z.infer<typeof AllowsChange>;
 export const ConversationChange = z.object({ request, to: z.nullable(z.string()) });
 export type ConversationChange = z.infer<typeof ConversationChange>;
 /** What a person says of a Collie: its name in one line, what it is for, and which of the drawn faces it has. */
-export const CollieAbout = z.object({ name: z.string().check(z.trim(), z.minLength(1), z.maxLength(40), z.regex(/^[^\p{Cc}\u2028\u2029]+$/u)), about: z.string().check(z.trim(), z.maxLength(500)), face: z.string().check(z.regex(/^[a-z]{1,20}$/)) });
+export const CollieAbout = z.object({ name: z.string().check(z.trim(), z.minLength(1), z.maxLength(40), z.regex(/^[^\p{Cc}\u2028\u2029]+$/u)), about: z.string().check(z.trim(), z.maxLength(500)), face: z.string().check(z.regex(/^[a-z]{1,20}$/)), /** Which agent it is, one of `CollieAgent`; without it that stays as it is. Another one begins a new conversation. */ agent: z.optional(z.string().check(z.regex(/^[a-z]{1,20}$/))) });
 export type CollieAbout = z.infer<typeof CollieAbout>;
-/** `POST /v1/collies` makes one and answers a `Changed`: the same `request` makes no second one. A `Failure` with `working`: another one, begun by an Ovis from before there were several, is to end its turn first. `POST /v1/collies/:id` has a `CollieAbout`, which holds from its next conversation or start. */
+/** `POST /v1/collies` makes one and answers a `Changed`: the same `request` makes no second one. A `Failure` with `working`: another one, begun by an Ovis from before there were several, is to end its turn first. `POST /v1/collies/:id` has a `CollieAbout`, which holds from its next conversation or start; with another agent a `Failure` with `working` or `question` while it is at something. */
 export const NewCollie = z.extend(CollieAbout, { request });
 export type NewCollie = z.infer<typeof NewCollie>;
 /** What `POST /v1/collies/:id/gone` answers, or a `Failure` with `working` or `question` while it is at something: nothing of them is deleted, and `folder` has their notes. */
 export const PutAway = z.object({ id, name: z.string(), folder: z.string() });
 export type PutAway = z.infer<typeof PutAway>;
 /** What `GET /v1/collies` answers: those that were put away, the last first. The others are panes. */
-export const PutAways = z.object({ away: z.array(PutAway) });
+/** An agent that a Collie can be. `why`: it cannot be taken on this PC now. */
+export const CollieAgent = z.object({ id, name: z.string(), why: z.optional(word(["not_installed", "signed_out"], "signed_out")) });
+export type CollieAgent = z.infer<typeof CollieAgent>;
+/** `agents`: missing from an Ovis with Claude alone. */
+export const PutAways = z.object({ away: z.array(PutAway), agents: z.optional(z.array(CollieAgent)) });
 export type PutAways = z.infer<typeof PutAways>;
 
 /**
@@ -326,7 +330,7 @@ export type Work = z.infer<typeof Work>;
 
 /** GET /v1/panes/:pane/chat/:entry/:n?conversation= is the picture `n` of an entry that has `pictures`: a PNG, a JPEG, a GIF or a WebP. */
 /** GET /v1/panes/:pane/chat/:entry?conversation=, for an entry whose `detail` is true: all a tool was given, and what it answered. */
-export const Detail = z.object({ given: z.looseObject({}), answer: z.nullable(z.string()) });
+export const Detail = z.object({ given: z.looseObject({}), answer: z.nullable(z.string()), /** `answer` is what it has said so far: it goes on, and has more to tell in a moment. */ goesOn: z.optional(z.literal(true)) });
 export type Detail = z.infer<typeof Detail>;
 
 /**
@@ -704,6 +708,9 @@ export type Folder = z.infer<typeof Folder>;
  * `?of=branch` as where its branch left the main one; what is not committed counts in both. `?of=staged`: what the next
  * commit would take, and `?of=commits&base=&head=` what lies between two of them, the last one where no `head` is named.
  *
+ * `?of=branch&base=` compares with where it left that branch or commit instead. `?branches` answers with `Branches`; an
+ * older PC knows neither, and answers with the changes.
+ *
  * With `?from=&path=`, and `&was=` for a renamed one, what changed in one of them since the commit `from`, or from there
  * to `&to=`, as Git writes it, in plain text. One that is `new` has no such text: all of the file is.
  */
@@ -723,6 +730,10 @@ export const Changes = z.object({
   cut: z.boolean(),
 });
 export type Changes = z.infer<typeof Changes>;
+
+/** The branches a pane's one can be compared with, those of a remote with its name before them, the one with the last commit first: up to 200. */
+export const Branches = z.object({ branches: z.array(z.string()) });
+export type Branches = z.infer<typeof Branches>;
 
 /** GET /v1/load: what the PC has to do now, null for what it cannot tell. Sizes are in bytes, `cpu` is from 0 to 1. */
 export const Load = z.object({

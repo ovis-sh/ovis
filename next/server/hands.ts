@@ -7,7 +7,7 @@ import type { Runtime } from "./runtime.ts";
 
 /** What Claude calls the one tool that Ovis gives it, in the pipe they talk through. */
 export const HAND_ON = "mcp__ovis__hand_on";
-const Work = z.strictObject({ name: z.string().check(z.trim(), z.minLength(1), z.maxLength(60), z.regex(/^.+$/)), agent: z.enum(["claude", "codex"]), folder: z.optional(z.string().check(z.maxLength(4_096))), work: z.string().check(z.regex(/\S/), z.maxLength(20_000)) });
+export const Work = z.strictObject({ name: z.string().check(z.trim(), z.minLength(1), z.maxLength(60), z.regex(/^.+$/)), agent: z.enum(["claude", "codex"]), folder: z.optional(z.string().check(z.maxLength(4_096))), work: z.string().check(z.regex(/\S/), z.maxLength(20_000)) });
 export type Work = z.infer<typeof Work>;
 export const TOOL = {
   name: "hand_on",
@@ -126,6 +126,8 @@ export class Hands {
       if (open.length === 0) return;
       const { panes } = await this.runtime.read(), run = this.run(), changed = new Map<Handed, Handed>();
       for (const one of open.filter(({ gone }) => !gone)) {
+        // one that has changed since is another one than was looked at: the next look is for that
+        if (!this.own.handed().includes(one)) continue;
         if (one.pane === null) {
           if (!this.#opens.has(one.id)) changed.set(one, { ...one, gone: true, works: false, news: this.#news(`${JSON.stringify(one.name)} may have begun or not: Ovis was started again while it was being opened in ${one.folder}. Ask the person to look in Work before you hand it on once more.`) });
           continue;
@@ -153,8 +155,7 @@ export class Hands {
           if (one.run === this.run()) changed.set(one, { ...one, works: false, ran: false, news: this.#news(text) });
         }
       }
-      const news = new Map([...changed].map(([{ id }, one]) => [id, one]));
-      if (news.size > 0) this.own.note(this.own.handed().map((one) => news.get(one.id) ?? one));
+      if (changed.size > 0) this.own.note(this.own.handed().map((one) => changed.get(one) ?? one));
       await this.#tell();
     } catch (error) { console.warn("What Collie handed on could not be looked at:", error); } finally { this.#looks = false; }
   }
