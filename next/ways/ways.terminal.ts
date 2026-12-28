@@ -4436,6 +4436,34 @@ export const TERMINAL_WAYS: Ways = {
     // an empty line between two stays
     await line.fill("one\n\ntwo");
     await goes("one\r\rtwo\r");
+    // a break alone is the Enter that an empty line sends
+    await line.fill("\n");
+    await goes("\r");
+  } },
+
+  "a quick reply that ends in a line break presses Enter once, and so does a line pasted while the input line is shut": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { quickReplies: ["apt install jq\n"], keyBarItems: [{ type: "panel", panel: "replies" }, { type: "control", control: "paste" }] } });
+    const shell = pc.terminal("log"), bar = page.locator(".terminal").getByRole("group", { name: "Terminal keys", exact: true });
+    await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => 'echo one\\necho two\\n' } })");
+    shell.print("$ ");
+    await open("/pane/log/terminal");
+    await shows(page, "$");
+    // an x behind each shows that nothing more came in between
+    const once = async (sent: string): Promise<void> => {
+      await until(() => shell.typed.length >= sent.length);
+      await page.locator("textarea.xterm-helper-textarea").focus();
+      await page.keyboard.type("x");
+      await until(() => shell.typed.endsWith("x"));
+      equal(shell.typed, `${sent}x`);
+      shell.typed = "";
+    };
+    await tap(bar.getByRole("button", { name: "Quick replies", exact: true }));
+    await tap(page.locator(".terminal").getByRole("group", { name: "Quick replies", exact: true }).getByRole("button", { name: /^apt install jq/ }));
+    await once("apt install jq\r");
+    await tap(bar.getByRole("button", { name: "Paste", exact: true }));
+    await until(async () => (await page.getByRole("textbox", { name: "Input line" }).inputValue()).includes("echo two"));
+    await tap(page.getByRole("button", { name: "Send", exact: true }));
+    await once("echo one\recho two\r");
   } },
 
   "a file that arrives once somebody is at another terminal goes into none there": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

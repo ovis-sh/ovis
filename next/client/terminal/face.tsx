@@ -420,8 +420,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   const send = (written: string, insert: boolean): boolean => {
     // it may ask since the last drawing: what is put in would stand in the answer, and nobody would see it
     if (insert && box!.view.asks()) { box!.note(t.asksSecret); return false; }
-    // a text that was pasted brings the end of its last line along, and Send ends that itself: one Enter more could say yes to what the line asks
-    const text = written.replace(/\r?\n$/, "");
+    const text = insert ? written.replace(/\r?\n$/, "") : written;
     // without the Enter of the last line all others would run
     if (insert && text.includes("\n") && !takesLines()) { box!.note(t.oneLine); return false; }
     if (insert) { if (text.includes("\n")) box!.view.paste(text); else box!.view.type(text); }
