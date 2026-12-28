@@ -122,8 +122,8 @@ async function isOn(id: string, signal: AbortSignal): Promise<boolean | null> {
   if (key === undefined || keyIdOf(key) !== server_id) return null;
   const { checkPc } = await import("./lib/relay/pcStatus.ts");
   const found = await checkPc({ server_id, server_public_key: key, relay, ...name !== null && { name }, ...saved?.direct && { direct: saved.direct } }, { signal, relay: (url) => new WebSocket(url), ...direct && { direct } });
-  // without a relay that answered nobody knows
-  return found.kind === "answered" ? true : found.reason === "pc" ? false : null;
+  // without a relay that answered nobody knows, nor where one says that it is there and it only did not answer in time
+  return found.kind === "answered" ? true : found.reason === "pc" && !found.pcOnline ? false : null;
 }
 
 const who = async (): Promise<AccountSession | null> => await indexedAccountService.session() ?? null;
