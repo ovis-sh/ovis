@@ -5240,10 +5240,10 @@ export const WAYS: Ways = {
     const all = page.getByRole("dialog", { name: "Delegated tasks" });
     await see(all.getByText("Delegated to Codex · working"));
     equal(await all.getByRole("button", { name: /^Cancel task/ }).count(), 1);
-    await all.getByRole("button", { name: "Cancel task: Write the export" }).tap();
+    await tap(all.getByRole("button", { name: "Cancel task: Write the export" }));
     await see(all.getByText(/^Delegated to Codex · no longer waited for/));
     deepEqual(pc.typed, ["pay takes back d1"]);
-    await all.getByRole("link", { name: /Test the export/ }).tap();
+    await tap(all.getByRole("link", { name: /Test the export/ }));
     await until(() => new URL(page.url()).pathname === "/pane/export");
   } },
 
