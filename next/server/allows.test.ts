@@ -65,7 +65,9 @@ it("does all without a question where the person wants it so, but what names a p
   expect([alone("WebSearch", { query: "what is in ~/.ssh/id_rsa" }, "all"), alone("WebFetch", { url: "https://one.example/?a=/shop/.env" }, "all")]).toEqual([false, false]);
   for (const name of ["auth.json", "service-account.json", "service-account-prod.json", `service-account${"a".repeat(200)}.json`, "service-account a.json", "terraform.tfstate", "a.tfstate.backup", "id_dsa", "a.p12", "a.kdbx"]) expect([name, runs(`cat /shop/${name}`, "all"), alone("Write", { file_path: `/shop/${name}` }, "all")]).toEqual([name, false, false]);
   expect(["cat /etc/shadow", "cat /etc/ssh/a", "cat /etc/hosts"].map((command) => runs(command, "all"))).toEqual([false, false, true]);
-  expect(["cat chat_history.ts", "echo a.b_historyx", "echo monkey", "cat service-account.ts", "cat auth.json.ts2"].map((command) => runs(command, "all"))).toEqual([true, true, true, true, false]);
+  expect(["cat chat_history.ts", "echo a.b_historyx", "echo monkey", "cat service-account.ts", "cat auth.json.test.ts", "cat token..ts"].map((command) => runs(command, "all"))).toEqual([true, true, true, true, true, true]);
+  // a shell takes the quotes out of a word, wherever they stand in it
+  for (const command of ['cat service-acc"ount".json', "cat 'service-account'.json", 'cat /shop/service-acc"ount".json', 'cat .e"nv"', "cat ~/.s's'h/id", 'cat \\.env', 'cat /x/ov"is"/a', "cat sec'rets'.json", "cat secrets..json"]) expect([command, runs(command, "all")]).toEqual([command, false]);
   for (const place of ["/x/OVIS/a", "/x//ovis/a", "/x/a/../ovis", "/a b/../x/ovis/a"]) expect([alone("Write", { file_path: place }, "all"), runs(`cat '${place}'`, "all"), alone("WebSearch", { query: place }, "all")]).toEqual([false, false, false]);
   expect(alone("NotebookEdit", { file_path: "/a", notebook_path: "/shop/.env" }, "all")).toBe(false);
   expect(alone("WebSearch", { query: `${os.homedir()}/.config/a b/../gh/hosts.yml` }, "all")).toBe(false);
@@ -90,7 +92,9 @@ it("knows a file of keys by its name, for a command and for Claude's own tools a
     symlinkSync("notes", join(home, "vault"));
     symlinkSync("secrets", join(home, "plain"));
     expect(["notes", "token", "secrets", "vault", "plain"].map((name) => opens(join(home, name), []) !== null)).toEqual([true, true, false, false, false]);
-    expect(["secrets", "token.sqlite", "token.ts", "notes"].map((name) => alone("Write", { file_path: join(home, name), content: "" }, "all"))).toEqual([false, false, true, true]);
+    writeFileSync(join(home, ".env"), "");
+    symlinkSync(".env", join(home, "other"));
+    expect(["secrets", "token.sqlite", "vault", "plain", "other", "token.ts", "token..ts", "notes", "new"].map((name) => ["Write", "Edit"].map((tool) => alone(tool, { file_path: join(home, name) }, "all")))).toEqual([false, false, false, false, false, true, true, true, true].map((is) => [is, is]));
   } finally { rmSync(home, { recursive: true, force: true }); }
   // also where a shell is told it otherwise, and in a command inside of another
   expect(["cat<token.txt", "cat token.txt;true", "sh -c 'cat token.txt'", "cd a && cd b && cat credentials.json"].map((command) => runs(command, "all"))).toEqual([false, false, false, false]);
