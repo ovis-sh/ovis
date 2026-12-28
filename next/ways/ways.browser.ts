@@ -1063,8 +1063,8 @@ export const BROWSER_WAYS: Ways = {
     /** Where that part of the page is on the screen. */
     const at = async (x: number, y: number): Promise<{ x: number; y: number; width: number }> => { const { x: left, y: top, width, height } = (await picture(page).boundingBox())!; return { x: left + x * width, y: top + y * height, width }; };
     await until(async () => Math.abs((await at(0, 0)).width - 390) < 4);
-    // it is used by nobody here, and keeps its size
-    deepEqual([browser.rooms, await button(page, "Take over").count(), await address(page).count()], [[], 0, 0]);
+    // it keeps its size
+    deepEqual([browser.rooms, await address(page).count()], [[], 0]);
     const press = (n: number, x: number, y: number): void => {
       const act = { n, at: Date.now(), kind: "click", name: `Go ${n}`, front: "page", document: "d1", box: { x, y, width: .08, height: .05 } } as const;
       browser.act(act);

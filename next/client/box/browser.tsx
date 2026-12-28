@@ -40,8 +40,8 @@ function fit(picture: HTMLCanvasElement, box: HTMLElement): void {
 const say = (what: Parameters<typeof tell>[0]): void => { void import("../copied.ts").then(({ tell }) => tell(what), () => {}); };
 
 /** The two rows over a page are as high from the first moment, and whatever stands in them: for another size of its own a page may close what somebody has open there. */
-const BAR = "flex h-10 flex-none items-center gap-0.5 border-b border-hair px-1.5", ROW = "flex h-10.25 flex-none items-center gap-2 border-b border-hair px-3 text-xs/tight";
-const BUTTON = "flex h-7 flex-none items-center rounded-md px-2.5 text-xs font-semibold disabled:opacity-50", PLAIN = "border border-hair-strong bg-key text-text hover:text-strong", FIRST = "bg-primary text-on-primary hover:opacity-90";
+const BAR = "flex h-10 flex-none items-center gap-0.5 border-b border-hair px-1.5", ROW = "flex h-10.25 flex-none items-center gap-2 border-b border-hair px-3 text-xs/tight touch:h-13";
+const BUTTON = "flex h-7 flex-none items-center rounded-md px-2.5 text-xs font-semibold disabled:opacity-50 touch:h-11 touch:px-3.5 touch:text-sm", PLAIN = "border border-hair-strong bg-key text-text hover:text-strong", FIRST = "bg-primary text-on-primary hover:opacity-90";
 
 /** Who has the page, and what the person can do about that. */
 function Whose({ sign, says, more, isBad, asks, children }: { sign?: ReactNode; says: string; more?: string | undefined; /** `more` tells of something that came to nothing. */ isBad?: boolean; /** The page waits for them. */ asks?: boolean; children: ReactNode }) {
@@ -176,7 +176,7 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   const own = mine && !page.driven && !agent;
   useEffect(() => { ends.leaves?.(own ? () => line.ask({ type: "close" }) : null); return () => ends.leaves?.(null); }, [own]);
   /** Brings the phone's keyboard for what has the cursor in the page, or puts it away. */
-  const keys = touch && hears && <button type="button" className={`${TOOL} flex-none`} aria-label={t.keyboard} title={t.keyboard} onMouseDown={(event) => event.preventDefault()} onClick={() => { const { current } = field; if (document.activeElement === current) current!.blur(); else current!.focus({ preventScroll: true }); }}><Keyboard size={18} /></button>;
+  const keys = touch && hears && <button type="button" className={`${TOOL} flex-none max-wide:size-11`} aria-label={t.keyboard} title={t.keyboard} onMouseDown={(event) => event.preventDefault()} onClick={() => { const { current } = field; if (document.activeElement === current) current!.blur(); else current!.focus({ preventScroll: true }); }}><Keyboard size={18} /></button>;
   const chooses = hears && pick && <PagePick key={pick.id} pick={pick} picks={(value) => line.ask({ type: "pick", pick: pick.id, value })} back={toPage} takes={takes} />;
   return <Frame icon={Globe} name={name} {...ends}>
     {page === undefined && <>{!touch && <div className={BAR} />}<div className={ROW} /></>}
