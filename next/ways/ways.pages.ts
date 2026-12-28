@@ -530,35 +530,69 @@ export const PAGE_WAYS: Ways = {
   } },
 
   "what is marked in a file before its colours come stays marked, and they come once it is not": { ...DESKTOP, async walk({ page, pc, open }) {
-    const path = "/home/me/shop/first.ts", held: (() => void)[] = [];
     pc.gone("question:q1");
-    pc.files.set(path, "const first = 1;\n\n  let third = 'set';\n\n\nlast(first, third);\n");
     // the worker of the page would give the part that finds the colours past this
     await page.addInitScript(() => { Reflect.deleteProperty(Navigator.prototype, "serviceWorker"); });
-    let isHeld = true;
-    // what the highlighter knows of TypeScript is a part by itself
-    await page.route(/\/assets\/ts-[^/]+\.js$/, async (route) => {
-      if (isHeld) await new Promise<void>((go) => { held.push(go); });
+    // what the highlighter knows of a language is a part by itself
+    const held = new Map<string, () => void>();
+    await page.route(/\/assets\/(ts|py|css)-[^/]+\.js$/, async (route) => {
+      await new Promise<void>((go) => { held.set(/\/(\w+)-[^/]+$/.exec(route.request().url())![1]!, go); });
       await route.continue();
     });
-    await open(fileAt(path));
-    await see(page.locator('[data-n="6"]'));
-    await until(() => held.length > 0);
-    const box = linesOf(page), marked = (): Promise<string> => page.evaluate(() => getSelection()!.toString());
-    await box.evaluate((box) => {
-      const first = (n: number): Text => document.createTreeWalker(box.querySelector(`[data-n="${n}"]`)!, 4).nextNode() as Text;
-      getSelection()!.setBaseAndExtent(first(1), 6, first(6), 4);
-    });
+    const marked = (): Promise<string> => page.evaluate(() => getSelection()!.toString());
+    for (const [name, from, holds] of [["first.ts", "line", true], ["second.py", "before", true], ["third.css", "elsewhere", false]] as const) {
+      const path = `/home/me/shop/${name}`, language = name.split(".")[1]!;
+      pc.files.set(path, "return first;\n\n  color: red;\n\n\nreturn last;\n");
+      await open(fileAt(path));
+      await see(page.locator('[data-n="6"]'));
+      await until(() => held.has(language));
+      const box = linesOf(page);
+      let was = "";
+      // it stays by itself, before the colours are let go
+      await until(async () => {
+        await page.evaluate((from) => {
+          const line = (n: number): Text => document.createTreeWalker(document.querySelector(`[data-box] [data-n="${n}"]`)!, 4).nextNode() as Text;
+          let aside = document.getElementById("aside");
+          if (!aside) { aside = Object.assign(document.createElement("p"), { id: "aside", textContent: "Words before the lines" }); document.body.prepend(aside); }
+          const words = aside.firstChild as Text;
+          getSelection()!.setBaseAndExtent(from === "line" ? line(1) : words, from === "line" ? 7 : 0, from === "elsewhere" ? words : line(6), from === "elsewhere" ? words.length : 6);
+        }, from);
+        was = await marked();
+        await page.waitForTimeout(200);
+        return was !== "" && await marked() === was;
+      });
+      ok(was.startsWith(from === "line" ? "first;" : "Words") && was.endsWith(holds ? "return" : "lines"), was);
+      held.get(language)!();
+      if (holds) {
+        // long enough for them to come
+        await page.waitForTimeout(1_000);
+        equal(await marked(), was);
+        equal(await box.locator("span").count(), 0);
+        await page.evaluate(() => { getSelection()!.removeAllRanges(); });
+      }
+      await until(async () => await box.locator("span").count() > 0);
+      if (!holds) equal(await marked(), was);
+    }
+  } },
+
+  "code in an answer that is marked before its colours come stays marked": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { Reflect.deleteProperty(Navigator.prototype, "serviceWorker"); });
+    let go: (() => void) | undefined;
+    await page.route(/\/assets\/rs-[^/]+\.js$/, async (route) => { await new Promise<void>((done) => { go = done; }); await route.continue(); });
+    pc.say("pay", { type: "text", id: "code", at: Date.now(), text: "As it is:\n\n```rust\nlet first = 1;\n\nlet last = 2;\n```\n" });
+    await open("/pane/pay");
+    const code = page.getByRole("log").locator("figure code").last(), marked = (): Promise<string> => page.evaluate(() => getSelection()!.toString());
+    await see(code.getByText("let last = 2;"));
+    await until(() => go !== undefined);
+    await code.evaluate((code) => { const text = document.createTreeWalker(code, 4).nextNode() as Text; getSelection()!.setBaseAndExtent(text, 4, text, text.data.indexOf("last") + 4); });
     const was = await marked();
-    ok(was.startsWith("first = 1;") && was.endsWith("last"), was);
-    isHeld = false;
-    for (const go of held) go();
-    // long enough for them to come
-    await page.waitForTimeout(1_500);
+    ok(was.startsWith("first") && was.endsWith("last"), was);
+    go!();
+    await page.waitForTimeout(1_000);
     equal(await marked(), was);
-    equal(await box.locator("span").count(), 0);
     await page.evaluate(() => { getSelection()!.removeAllRanges(); });
-    await until(async () => await box.locator("span").count() > 0);
+    await until(async () => await code.locator("span").count() > 0);
   } },
 
   "an empty file is empty and no fault": { ...DESKTOP, async walk({ page, pc, open }) {
