@@ -78,6 +78,8 @@ export const Pc = z.object({
   lost: z.optional(time),
   /** It shows the web pages beside its panes, and lets a person use them and open one (/v1/panes/:pane/browser), which an older one does not. */
   browses: z.optional(z.literal(true)),
+  /** Who gives no room for such a page is shown it all the same (BrowserQuery), as a phone that only looks on. */
+  glances: z.optional(z.literal(true)),
   /** The web pages that a person has though their pane, which was `pane`, is gone: each is at /v1/panes/:pane/browser by its own `id`. */
   pages: z.optional(z.array(z.object({ id, pane: id }))),
 });
@@ -207,6 +209,8 @@ export const Pane = z.object({
   unrestored: z.optional(z.string()),
   /** Told of Collie alone. One that only a later version knows is as if it were not told. */
   allows: z.optional(z.object({ now: word(["ask", "small", "all"], "other"), /** So often it was chosen. */ turn: z.number() })),
+  /** The work that Collie handed on in this conversation and that is not done, the last first. `pane`: where its agent is, null while that is being opened. */
+  hands: z.optional(z.array(z.object({ id, name: z.string(), agent: id, pane: z.nullable(id) }))),
   /** Collie's conversations before this one, the last first. `title`: the first words said there, null where nobody knows them. `at`: when it was left. */
   earlier: z.optional(z.array(z.object({ conversation: z.string(), title: z.nullable(z.string()), at: z.number() }))),
 });

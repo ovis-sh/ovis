@@ -2655,6 +2655,31 @@ export const WAYS: Ways = {
     equal(pc.typed[1], "pay answers q3: 다시");
   } },
 
+  "while a Korean syllable is open in the search of the list Enter opens nothing and Esc empties nothing, and the next Enter opens what is found": { on: "chromium", size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/pane/pay/chat");
+    const keys = await page.context().newCDPSession(page), field = page.locator(".list").getByRole("searchbox"), here = new URL(page.url()).pathname, stays = async (words: string): Promise<void> => { await Bun.sleep(250); deepEqual([new URL(page.url()).pathname, await field.inputValue()], [here, words]); };
+    // the message box takes the keyboard as it comes
+    await until(() => page.evaluate("document.activeElement?.matches('main textarea') === true"));
+    await field.focus();
+    await keys.send("Input.imeSetComposition", { text: "환", selectionStart: 1, selectionEnd: 1 });
+    await until(async () => await field.inputValue() === "환");
+    await until(async () => await page.locator(".agents").getByRole("link", { name: "환불 화면" }).count() > 0 && await page.locator(".agents").getByRole("link", { name: "내보내기 버튼" }).count() === 0);
+    // the keys belong to the syllable, as an input method sends them
+    for (const key of ["Escape", "Enter"]) {
+      const { isComposing } = await field.evaluate((field, key) => { const event = new KeyboardEvent("keydown", { key, code: key, keyCode: 229, isComposing: true, bubbles: true, cancelable: true }); field.dispatchEvent(event); return { isComposing: event.isComposing }; }, key);
+      ok(isComposing);
+      await stays("환");
+    }
+    await keys.send("Input.insertText", { text: "환" });
+    for (const text of ["ㅂ", "부", "불"]) await keys.send("Input.imeSetComposition", { text, selectionStart: 1, selectionEnd: 1 });
+    await keys.send("Input.insertText", { text: "불" });
+    await stays("환불");
+    await page.keyboard.press("Enter");
+    await until(() => new URL(page.url()).pathname.startsWith("/pane/refund"));
+    deepEqual([await field.inputValue(), pc.typed], ["", []]);
+  } },
+
   "on Android one Enter opens what the list finds, and makes a folder, with a Korean syllable still open": { on: "chromium", device: ANDROID, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/new");
@@ -4717,6 +4742,31 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay gets 첫째", "pay gets 둘째", "pay stops"]);
   } },
 
+  "a file that is chosen behind @ stays the chosen one as the PC answers with more of them": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const rows = page.getByRole("option"), marked = page.locator('[role=option][aria-selected=true]'), fetch = pc.fetch.bind(pc);
+    const lets = Promise.withResolvers<void>();
+    // a PC answers with a few of many, the best of them first: with one letter more others are the best
+    pc.fetch = async (request, path, query, behind) => {
+      if (!path.endsWith("/files") || !query.has("named")) return fetch(request, path, query, behind);
+      if (query.get("named") !== "pay") return Response.json({ files: ["docs/pay-old.md", "lib/pay-table.ts", "web/pay-page.tsx"] });
+      await lets.promise;
+      return Response.json({ files: ["pay.ts", "pay/index.ts", "docs/pay-old.md", "lib/pay-table.ts", "web/pay-page.tsx"] });
+    };
+    await open();
+    await box(page).click();
+    await page.keyboard.type("see @pa");
+    await until(async () => await rows.count() === 3);
+    await page.keyboard.type("y");
+    await page.keyboard.press("ArrowDown");
+    await until(async () => (await marked.textContent())?.includes("pay-table.ts") === true);
+    lets.resolve();
+    await until(async () => await rows.count() === 5);
+    ok((await marked.textContent())!.includes("pay-table.ts"), `it is ${await marked.textContent()}`);
+    await page.keyboard.press("Enter");
+    equal(await box(page).inputValue(), "see @lib/pay-table.ts ");
+    deepEqual(pc.typed, []);
+  } },
   "a file is found behind @ by a few letters, anywhere in a message": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
@@ -9430,6 +9480,35 @@ export const WAYS: Ways = {
     await gone(page.getByText("원인은 재시도였습니다."));
   } },
 
+  "an earlier page of a conversation that comes once the terminal has gone on to another one leaves nothing of it in that chat, and a message goes to the new one": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.page = 30;
+    pc.another("pay", talk(...Array.from({ length: 60 }, (_, i) => [{ type: "user" as const, text: `Old order ${i}` }, { type: "text" as const, text: `Old answer ${i}. ${"It is done and was looked at. ".repeat(12)}` }]).flat()));
+    // the PC has read the page as the old conversation was there, and its answer is long on its way
+    const { promise, resolve } = Promise.withResolvers<void>(), fetch = pc.fetch.bind(pc);
+    let held = 0, late = 0;
+    pc.fetch = async (request, path, query, behind) => { const answer = await fetch(request, path, query, behind); if (late === 0 && path.endsWith("/chat") && query.has("before")) { held++; await promise; late++; } return answer; };
+    await open("/pane/pay/chat");
+    await see(page.getByText("Old order 59", { exact: true }));
+    // a chat is counted from its end: this is as far up as it goes
+    await until(async () => { await page.locator(".scroller").evaluate((box) => { box.scrollTop = -box.scrollHeight; }); return held > 0; });
+    pc.another("pay", talk({ type: "user", text: "A new order" }, { type: "text", text: "A new beginning" }));
+    await Bun.sleep(300);
+    resolve();
+    await until(() => late > 0);
+    await see(page.getByText("A new beginning"));
+    await gone(page.getByText(/^Old order/));
+    // what is read after that comes behind the late page, as one reading waits for the other
+    pc.say("pay", ...talk({ type: "text", text: "And one thing more" }).map((entry) => ({ ...entry, id: "more" })));
+    await see(page.getByText("And one thing more"));
+    deepEqual([await page.getByText(/^Old (?:order|answer)/).count(), await page.getByText("A new order", { exact: true }).count()], [0, 1]);
+    await box(page).fill("go on with that");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await until(() => pc.typed.length === 1);
+    deepEqual([pc.typed, await page.getByText(/^Old (?:order|answer)/).count()], [["pay gets go on with that"], 0]);
+  } },
+
   "nothing an agent writes runs in the page": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk({ type: "text", text: `<img src=x onerror="document.title='run'"> [a](javascript:document.title='run') **중요(important)**은 굵게` }));
@@ -13849,12 +13928,39 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     ok(await drawn() < 6_000, `${await drawn()} lines are drawn at the end`);
   } },
 
+  "what is marked in a change is copied as its lines stand, with the empty ones and without the numbers": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.changes = { ...pc.changes!, files: [{ path: "src/till.ts", was: null, what: "changed", added: 4, removed: 1, now: "t1" }] };
+    pc.patches.set("src/till.ts", "@@ -7,2 +7,5 @@\n const till = 1;\n-const old = 2;\n+const one = 2;\n+\n+\n+  const two = 3;\n");
+    await open("/pane/pay/changes");
+    const lines = page.locator(".lines");
+    await see(lines.getByText("const two = 3;"));
+    await page.evaluate(() => { const field = document.createElement("textarea"); field.id = "pasted"; field.style.cssText = "position:fixed;top:0;left:0;z-index:9999"; document.body.append(field); });
+    await lines.evaluate((box) => {
+      // colours cut the words of a line into many
+      const texts = (n: number): Text[] => { const all = document.createTreeWalker(box.querySelector(`[data-n="${n}"]`)!, NodeFilter.SHOW_TEXT), found: Text[] = []; while (all.nextNode()) found.push(all.currentNode as Text); return found; }, range = document.createRange(), last = texts(11).at(-1)!;
+      range.setStart(texts(7)[0]!, 0);
+      range.setEnd(last, last.data.replace(/\n$/, "").length);
+      (box as HTMLElement).focus();
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+    });
+    await page.keyboard.press("ControlOrMeta+c");
+    const field = page.locator("#pasted");
+    await field.focus();
+    await page.keyboard.press("ControlOrMeta+v");
+    await until(async () => await field.inputValue() !== "");
+    equal((await field.inputValue()).trimEnd(), "const till = 1;\nconst old = 2;\nconst one = 2;\n\n\n  const two = 3;");
+  } },
+
   "a line of what changed is picked and written about by the keys alone, and not where no agent would read it": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const picked = async (): Promise<string> => (await page.locator("[data-picked]").allTextContents()).join(), note = page.getByRole("textbox", { name: "Note" }), lines = page.locator(".lines");
     await open("/pane/pay/changes");
     await page.getByRole("button", { name: "src/routes/payments.ts", exact: true }).click();
     await see(page.getByText("Pick a line to add a note."));
+    // the words stand there before the lines do
+    await see(lines.locator("[data-n]"));
     const texts = await lines.locator("[data-n]").allTextContents();
     await lines.focus();
     await until(() => lines.evaluate((lines) => lines === document.activeElement));
@@ -13916,6 +14022,151 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => pc.typed.length === 1);
     ok(pc.typed[0]!.startsWith('pay gets > Diff note on "src/routes/payments.ts", additions side, line 13 (added)\n> PC "쓰래드리퍼", repository "/home/me/shop"\n'), pc.typed[0]);
     ok(pc.typed[0]!.endsWith("\n> ```\n>   const cached = await lookup(client.id, key, body);\n> ```\ndrop expired answers here\n\nand test it"), pc.typed[0]);
+  } },
+
+  "a note and a message that are too long together are not sent, which is said, and both stay until they fit": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/pane/pay/changes");
+    await page.getByRole("button", { name: /payments\.ts/ }).tap();
+    await page.locator('[data-s="+"]').first().tap();
+    await page.getByRole("button", { name: "Add a note" }).tap();
+    const note = page.getByRole("textbox", { name: "Note" });
+    await note.fill("n".repeat(19_000));
+    await page.getByRole("button", { name: "Add to next message" }).tap();
+    await gone(note);
+    await page.getByRole("link", { name: "Back", exact: true }).tap();
+    const chip = page.getByRole("button", { name: /^1 comment/ });
+    await see(chip);
+    // what is put in at once would be a file from 1,500 signs on
+    await box(page).fill("m".repeat(1_200));
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await see(page.getByText(/20,?000/));
+    await Bun.sleep(300);
+    deepEqual([pc.typed, await box(page).inputValue() === "m".repeat(1_200), await chip.count()], [[], true, 1]);
+    await box(page).fill("shorter");
+    await page.getByRole("button", { name: "Send", exact: true }).tap();
+    await until(() => pc.typed.length === 1);
+    ok(pc.typed[0]!.includes("n".repeat(19_000)) && pc.typed[0]!.endsWith("\n\nshorter"), pc.typed[0]!.slice(0, 200));
+    await gone(chip);
+  } },
+
+  "the lines of a changed file that come late stand in no other file that somebody has gone to meanwhile": { on: "chromium", size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const of = (path: string, now: string) => ({ path, was: null, what: "changed" as const, added: 1, removed: 0, now });
+    pc.changes = { ...pc.changes!, files: [of("src/slow.ts", "s1"), of("src/quick.ts", "q1")] };
+    pc.patches.set("src/slow.ts", "@@ -1,0 +1,1 @@\n+const slow = 1;\n");
+    pc.patches.set("src/quick.ts", "@@ -1,0 +1,1 @@\n+const quick = 1;\n");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const fetch = pc.fetch.bind(pc);
+    let asked = 0;
+    pc.fetch = async (request, path, query, behind) => { if (path.endsWith("/changes") && query.get("path") === "src/slow.ts") { asked++; await promise; } return fetch(request, path, query, behind); };
+    // the page has all of it, or has called it off
+    const over = new Promise<void>((done) => { for (const how of ["requestfinished", "requestfailed"] as const) page.on(how as "requestfinished", (request) => { if (request.url().includes("slow.ts")) done(); }); });
+    await open("/pane/pay/changes");
+    const file = (name: string): Locator => page.getByRole("button", { name, exact: true }), lines = page.locator(".lines");
+    await see(file("src/slow.ts"));
+    await file("src/slow.ts").click();
+    await until(() => asked > 0);
+    await file("src/quick.ts").click();
+    await see(lines.getByText("const quick = 1;"));
+    resolve();
+    await over;
+    await Bun.sleep(400);
+    deepEqual([await lines.getByText("const quick = 1;").count(), await page.getByText("const slow = 1;").count()], [1, 0]);
+    // and it is there once somebody goes to it
+    await file("src/slow.ts").click();
+    await see(lines.getByText("const slow = 1;"));
+  } },
+
+  "a note that is being written on a changed line leaves its pane as herdr begins anew, also while no page is open, and is kept under Recover unsent text": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const note = page.getByRole("textbox", { name: "Note" }), line = page.locator('[data-s="+"]').first(), file = page.getByRole("button", { name: /payments\.ts/ }), window = page.getByRole("dialog", { name: "Recover unsent text" });
+    const runs = (run: string): void => { pc.put({ ...pc.entities.get("pc") as Pc, run }); };
+    const begins = async (words: string): Promise<void> => {
+      await open("/pane/pay/changes");
+      await file.tap();
+      await line.tap();
+      await page.getByRole("button", { name: "Add a note" }).tap();
+      await note.fill(words);
+      await holds(page, "note:", words);
+    };
+    /** Another agent has that number now, and nothing of it: it is told, and can be read. */
+    const isLeft = async (words: string): Promise<void> => {
+      await until(async () => await note.count() === 0);
+      await until(() => page.evaluate((words) => Object.entries(localStorage).some(([key, kept]) => key.startsWith("ovis:unsent:") && (kept as string).includes(words)), words));
+      // the changes lie over it on a phone
+      if (page.url().endsWith("/changes")) await page.getByRole("link", { name: "Back", exact: true }).tap();
+      await see(page.getByText(/before the terminals were restarted is kept/));
+      await page.getByRole("button", { name: "Recover unsent text" }).first().tap();
+      await see(window.getByText(words));
+      await see(window.getByText(/Diff note on "src\/routes\/payments\.ts"/).first());
+      await page.keyboard.press("Escape");
+      await gone(window);
+      await open("/pane/pay/changes");
+      await file.tap();
+      await see(line);
+      await Bun.sleep(500);
+      equal(await note.count(), 0);
+    };
+    await begins("for the agent of before");
+    runs("second");
+    await isLeft("for the agent of before");
+    // and where nobody had a page open as that happened
+    await begins("for the second one");
+    await page.goto("about:blank");
+    runs("third");
+    await open("/pane/pay");
+    await isLeft("for the second one");
+    // two tabs write for two runs: neither takes the place of the other
+    await begins("for the third run, long");
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await until(async () => await other.getByRole("textbox", { name: "Note" }).inputValue().catch(() => "") === "for the third run, long");
+    runs("fourth");
+    await until(async () => await note.count() === 0 && await other.getByRole("textbox", { name: "Note" }).count() === 0);
+    await begins("for the fourth one");
+    const left = (): Promise<string[]> => page.evaluate(() => Object.entries(localStorage).flatMap(([key, kept]) => key.startsWith("ovis:unsent:") ? [(JSON.parse(kept as string) as { text: string }).text.split("\n").at(-1)!] : []).sort());
+    await until(async () => (await left()).length === 3);
+    await Bun.sleep(500);
+    deepEqual(await left(), ["for the agent of before", "for the second one", "for the third run, long"]);
+    await other.close();
+    // one that an Ovis of before had kept, which says no run, is still there after the update
+    await page.evaluate(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const all = target.result.transaction("kept", "readwrite"), kept = all.objectStore("kept");
+      const asked = kept.get("note:|pay|run fourth");
+      asked.onsuccess = () => { kept.put({ ...asked.result, text: "from the Ovis of before" }, "note:|pay"); kept.delete("note:|pay|run fourth"); };
+      all.oncomplete = () => { target.result.close(); done(); };
+    }; })`);
+    await page.reload();
+    await file.tap();
+    await until(async () => await note.inputValue().catch(() => "") === "from the Ovis of before");
+    // a tab that did not know the run yet went on with it there
+    await page.evaluate(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const all = target.result.transaction("kept", "readwrite"), kept = all.objectStore("kept"), asked = kept.get("note:|pay|run fourth");
+      asked.onsuccess = () => { kept.put({ ...asked.result, text: "from the Ovis of before, and more" }, "note:|pay"); };
+      all.oncomplete = () => { target.result.close(); done(); };
+    }; })`);
+    await page.reload();
+    await file.tap();
+    await until(async () => await note.inputValue().catch(() => "") === "from the Ovis of before, and more");
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await gone(note);
+    // it is gone for good, and what had been kept of it before does not bring it back
+    const notes = (): Promise<number> => page.evaluate<number>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const asked = target.result.transaction("kept").objectStore("kept").count(IDBKeyRange.bound("note:", "note:~")); asked.onsuccess = () => { target.result.close(); done(asked.result); }; }; })`);
+    await until(async () => await notes() === 0);
+    await Bun.sleep(500);
+    equal(await notes(), 0);
+    await page.reload();
+    await file.tap();
+    await see(line);
+    await Bun.sleep(500);
+    equal(await note.count(), 0);
+    // one of now stays as it is
+    await begins("for the third one");
+    await page.reload();
+    await file.tap();
+    await until(async () => await note.inputValue() === "for the third one");
+    deepEqual(pc.typed, []);
   } },
 
   "what is written about a line stands against what another tab wrote before, and nothing of that one is written over unseen": { async walk({ page, open }) {
@@ -14793,6 +15044,33 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(pc.typed, ["refund answers refund?: 1"]);
     await page.keyboard.type("tence");
     equal(await box(page).inputValue(), "half a sentence");
+  } },
+
+  "what work asks that Collie handed on is answered in Collie's chat alone, one after the other, and on top elsewhere": { async walk({ page, pc, open }) {
+    const card = page.getByRole("region", { name: "Question", exact: true }), hands = page.getByRole("region", { name: "Handed-on work" }), retry = pc.entities.get("pane:retry") as Pane;
+    pc.put({ ...retry, id: "collie", agent: { id: "collie", name: "Collie" }, status: "idle", title: "Collie", topic: undefined, hands: [{ id: "one", name: "Refunds", agent: "pi", pane: "refund" }, { id: "two", name: "Retries", agent: "claude", pane: "retry" }, { id: "three", name: "Prices", agent: "codex", pane: null }] });
+    await open("/pane/collie");
+    await see(hands.getByRole("link", { name: /Refunds.*Working/ }));
+    await see(hands.getByText("Starting"));
+    asks(pc, "refund");
+    await see(card.getByText("git push origin feat/idempotency"));
+    asks(pc, "retry");
+    await until(async () => await hands.getByText("Waits for your answer").count() === 2);
+    // a note would have come by now
+    await Bun.sleep(1_000);
+    deepEqual([await note(page).count(), await card.count()], [0, 1]);
+    await see(page.getByText("Refunds asks"));
+    await tap(card.getByRole("button", { name: /Yes This time only/ }));
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["refund answers refund?: 1"]);
+    pc.gone("question:refund?");
+    pc.change("refund", { status: "working" });
+    await see(page.getByText("Retries asks"));
+    await elsewhere(page, open);
+    pc.gone("question:retry?");
+    pc.change("retry", { status: "working" });
+    asks(pc, "refund", { id: "another" });
+    await see(note(page).getByText("환불 단추 만들기"));
   } },
 
   "the buttons for Collie's conversations stand with Collie alone, one PC knows nothing of another's, and no answer is no failure": { size: { width: 1280, height: 700 }, async walk({ page, pc, pcs, open }) {
@@ -16118,7 +16396,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.addInitScript(() => {
       delete (globalThis as { PushManager?: unknown }).PushManager;
       if (sessionStorage.getItem("http")) Object.defineProperty(globalThis, "isSecureContext", { value: false });
-      if (sessionStorage.getItem("app")) Object.assign(globalThis, { Capacitor: {} });
     });
     const bell = page.locator(".pane header").getByRole("button", { name: "Alerts on this device" }), said = page.locator(".pane header").getByRole("status");
     await open("/pane/count");
@@ -16137,11 +16414,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.reload();
     await bell.tap();
     await see(said.getByText("Alerts need an address with https"));
-    // an app that shows this page has alerts of its own
-    await page.evaluate("sessionStorage.setItem('app', '1')");
-    await page.reload();
-    await see(page.getByRole("heading", { name: "재고 세기" }));
-    equal(await bell.count(), 0);
   } },
 
   "the phone apps, which cover a page until its .boot is gone, uncover this one once something is drawn": { async walk({ page, open }) {
@@ -16186,14 +16458,50 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     ok(await page.getByRole("link", { name: /^landing/ }).isVisible(), "the other window is as it was");
   } },
 
-  "a PC's own page in the phone app leads to the native alert switch": { async walk({ page, open }) {
-    await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, served: true, troubled: () => Promise.resolve("unmade") });`);
+  "on a PC's own page in the phone app it is the phone that is asked for alerts, and the settings and the bell turn them on and off": { async walk({ page, open }) {
+    await page.addInitScript(`{
+      let may = sessionStorage.getItem("may") ?? "default";
+      const did = (what, is) => { sessionStorage.setItem("did", [sessionStorage.getItem("did"), what].filter(Boolean).join(" ")); return Promise.resolve(is); };
+      // a browser API may be there as well, and is not the one that counts
+      globalThis.Notification = class { static permission = "denied"; static requestPermission() { return did("browser", "denied"); } };
+      globalThis.ovisWay = (near) => ({ ...near, troubled: () => Promise.resolve(sessionStorage.getItem("off") ? "unmade" : null), alerts: { can: !sessionStorage.getItem("older"),
+        phone: { now: () => may, ask: () => { may = sessionStorage.getItem("says") ?? "granted"; sessionStorage.setItem("may", may); return did("phone", may); } },
+        on: () => did("on", true), anew: () => did("anew", true), off: () => did("off"), stay: () => did("stay"), test: () => did("test", "sent") } });
+    }`);
+    const did = (): Promise<string | null> => page.evaluate<string | null>("sessionStorage.getItem('did')"), alerts = page.getByRole("dialog"), button = (name: string): Locator => alerts.getByRole("button", { name, exact: true });
+    await page.context().addInitScript(() => { if (!sessionStorage.getItem("begun")) { sessionStorage.setItem("begun", "1"); sessionStorage.setItem("says", "denied"); } });
+    await open("/settings/alerts");
+    await button("Turn on alerts").tap();
+    await see(alerts.getByText("Allow notifications for Ovis in the phone's Settings, then try again."));
+    equal(await did(), "phone");
+    // allowed there, and back
+    await page.evaluate("sessionStorage.setItem('says', 'granted'); sessionStorage.setItem('may', 'default')");
+    await page.reload();
+    await button("Turn on alerts").tap();
+    await see(button("Alerts on this device: Turn off"));
+    await button("Send test").tap();
+    await see(alerts.getByText("Test notification sent."));
+    await button("Alerts on this device: Turn off").tap();
+    await see(button("Turn on alerts"));
+    // the button says so at once, and the switch is told a moment later
+    await until(async () => await did() === "phone phone on test off");
+    // what is wrong with them is said, and mended here
+    await page.evaluate("sessionStorage.setItem('off', '1'); localStorage.setItem('ovis:settings', '{}')");
     await open("/");
     await see(page.getByText("This device gets no alerts: its push subscription could not be made."));
-    const alerts = page.getByRole("link", { name: "Alerts", exact: true });
-    equal(await alerts.getAttribute("href"), "/?settings=alerts&today=%2F");
+    // a press right as a line comes is not meant for it
+    await tap(page.getByRole("button", { name: "Turn alerts on again" }));
+    await until(async () => / phone anew\b/.test((await did())!));
+    // an app from before it could have any says what helps, and has no bell that does nothing
+    await page.evaluate("sessionStorage.setItem('older', '1'); sessionStorage.removeItem('off')");
     await open("/settings/alerts");
-    equal(await page.getByRole("dialog").getByRole("link", { name: "Alerts", exact: true }).getAttribute("href"), "/?settings=alerts&today=%2Fsettings%2Falerts");
+    await see(alerts.getByText("Update the Ovis app to get alerts."));
+    equal(await button("Send test").isDisabled(), true);
+    equal(await button("Turn on alerts").count(), 0);
+    await open("/pane/pay");
+    await page.getByRole("button", { name: "More", exact: true }).tap();
+    await see(page.getByRole("dialog"));
+    equal(await page.getByRole("button", { name: /Alerts on this device/ }).count(), 0);
   } },
 
   "on app.ovis.sh the alerts of this device are turned on and off and tried in the settings and by the bell, and what was refused is said": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, open }) {
@@ -16217,6 +16525,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(button("Alerts on this device: Turn off"));
     equal(await did(), "on");
     equal(await page.evaluate("sessionStorage.getItem('early')"), null, "they are said to be on before they are");
+    // somebody takes the permission away in the browser's settings, and gives it back
+    const allows = (may: string): Promise<void> => page.evaluate((may) => { sessionStorage.setItem("may", may); dispatchEvent(new Event("focus")); }, may);
+    await see(alerts.getByRole("status").getByText("Alerts are on"));
+    await allows("denied");
+    await see(alerts.getByRole("status").getByText("Allow notifications in your browser settings, then try again."));
+    await allows("granted");
     await button("Send test").click();
     await see(alerts.getByText("Test notification sent."));
     // its push service has given the address up: another one is made
@@ -16231,6 +16545,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(button("Turn on alerts"));
     equal(await button("Send test").isDisabled(), true);
     equal(await page.evaluate("JSON.parse(localStorage.getItem('ovis:settings')).alertsOn"), false);
+    // the button says so at once, and the PC is told a moment later
+    await until(async () => await did() === "on test test anew off");
     // and by the bell over a pane
     await open("/pane/pay");
     const bell = page.getByRole("button", { name: "Alerts on this device" });
@@ -17801,6 +18117,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const settings = page.getByRole("dialog", { name: "Settings" }), writes = (): Promise<boolean> => box(page).evaluate((field) => field === field.ownerDocument.activeElement), opens = async (): Promise<void> => { await page.keyboard.press("Control+Shift+Comma"); await see(settings); };
     await box(page).focus();
     await opens();
+    // they are on their way, and held
+    await until(() => asked > 0);
     await page.keyboard.press("Escape");
     await gone(settings);
     await until(writes);
@@ -17809,7 +18127,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // who waits for them has the keyboard in them
     await opens();
     await box(page).evaluate((field) => { field.addEventListener("focus", () => { Object.assign(field, { taken: true }); }); });
-    ok(asked > 0, "the settings have another name now, so nothing is shown");
     come();
     await see(settings.getByRole("heading", { name: "Appearance", level: 1 }));
     await until(() => settings.evaluate((el) => el.contains(el.ownerDocument.activeElement)));
