@@ -2,7 +2,7 @@ import { expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
-import { goesAlone, isKeyName, KEY_NAMES, plainly, SECRETS } from "./allows.ts";
+import { goesAlone, isKeyName, KEY_NAMES, opens, plainly, SECRETS } from "./allows.ts";
 
 const MEMORY = "/x/ovis-collie/MEMORY.md", CLOSED = ["/x/ovis"];
 const alone = (tool: string, input: Record<string, unknown>, allows: "ask" | "small" | "all" = "small", memory: string | null = MEMORY): boolean => goesAlone(allows, { tool, input }, memory, CLOSED) !== null;
@@ -82,14 +82,18 @@ it("knows a file of keys by its name, for a command and for Claude's own tools a
   const byOvis = (name: string): boolean => isKeyName(`/shop/${name}`, true), byClaude = (name: string): boolean => patterns.some((one) => one.match(name.toLowerCase()));
   for (const name of KEYS) expect([name, byOvis(name), byClaude(name), alone("Bash", { command: `cat '/shop/${name}'` }, "all")]).toEqual([name, true, true, false]);
   for (const name of WORKS) expect([name, byOvis(name), byClaude(name), alone("Bash", { command: `cat /shop/${name}` }, "all")]).toEqual([name, false, false, true]);
-  // where a person wants it to do all, a file is asked about as well that has no ending
-  const home = realpathSync(mkdtempSync(join(os.tmpdir(), "keys-"))), all = (tool: string, input: Record<string, unknown>): boolean => goesAlone("all", { tool, input }, null, [], home) !== null;
+  // of what is named as a file by itself an ending is not needed, nor does a link hide the name
+  const home = realpathSync(mkdtempSync(join(os.tmpdir(), "keys-")));
   try {
-    mkdirSync(join(home, "sub/token"), { recursive: true });
-    for (const name of ["secrets", "sub/credentials"]) writeFileSync(join(home, name), "");
-    expect(["cat secrets", "cat secrets; ls", `cat ${home}/secrets`, "cd sub; cat credentials", "cd sub && cat credentials", "cat <secrets", "ls sub/token", "echo auth", "cat credentials"].map((command) => all("Bash", { command }))).toEqual([false, false, false, false, false, false, true, true, true]);
-    expect([all("Write", { file_path: `${home}/secrets`, content: "" }), all("Edit", { file_path: `${home}/token.sqlite` }), all("Write", { file_path: `${home}/token.ts`, content: "" })]).toEqual([false, false, true]);
+    mkdirSync(join(home, "token"));
+    for (const name of ["secrets", "notes"]) writeFileSync(join(home, name), "");
+    symlinkSync("notes", join(home, "vault"));
+    symlinkSync("secrets", join(home, "plain"));
+    expect(["notes", "token", "secrets", "vault", "plain"].map((name) => opens(join(home, name), []) !== null)).toEqual([true, true, false, false, false]);
+    expect(["secrets", "token.sqlite", "token.ts", "notes"].map((name) => alone("Write", { file_path: join(home, name), content: "" }, "all"))).toEqual([false, false, true, true]);
   } finally { rmSync(home, { recursive: true, force: true }); }
+  // also where a shell is told it otherwise, and in a command inside of another
+  expect(["cat<token.txt", "cat token.txt;true", "sh -c 'cat token.txt'", "cd a && cd b && cat credentials.json"].map((command) => runs(command, "all"))).toEqual([false, false, false, false]);
   // one without an ending may be a folder of work, or a word in a sentence
   expect([isKeyName("/shop/secrets", true), isKeyName("secrets"), byClaude("secrets")]).toEqual([true, false, false]);
   for (const command of ["cat 'token old.json'", 'cat "token old.json"', "cat token\\ old.json", "cat 'to'ken\\ old.json", "cat a/'token old.json'"]) expect([command, alone("Bash", { command }, "all")]).toEqual([command, false]);

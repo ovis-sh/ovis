@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { normalize, resolve } from "node:path";
+import { normalize } from "node:path";
 import type { Allows } from "../protocol/v1.ts";
 
 /** Where keys and passwords lie: the person's folders for them, and files that are called so wherever they are. */
@@ -140,27 +140,23 @@ export function opens(path: string, closed: readonly string[]): string | null {
   const isClosed = shut(closed), place = placeOf(path.replace(/^~(?=\/|$)/, homedir()));
   if (place === null || isClosed(path) || isClosed(place)) return null;
   try {
-    if (isKeyName(place, true) && !statSync(place).isDirectory()) return null;
+    // by the name it is asked for, and by that of what a link leads to
+    if ([path, place].some((one) => isKeyName(one, true)) && !statSync(place).isDirectory()) return null;
     return elsewhere().some((link) => place === link || place.startsWith(`${link}/`)) ? null : place;
   } catch { return null; }
 }
 
-/** Whether a word of this command is a file of keys that is there, from where it begins or from a folder that it goes to. */
-function namesKeys(command: string, home: string): boolean {
-  const words = wordsOf(command), folders = [home, ...words.flatMap((word, i) => words[i - 1] === "cd" ? [resolve(home, word.replace(/[;&|]+$/, ""))] : [])];
-  return words.map((word) => word.replace(/^[<>]+|[;&|)]+$/g, "")).some((word) => isKeyName(word, true) && folders.some((folder) => { try { return statSync(resolve(folder, word)).isFile(); } catch { return false; } }));
-}
 /**
  * With what Collie does this without a question, as the person has chosen; null where they are asked. That is so wherever it names
  * a place in which keys lie, and what it wants to know from them is always theirs to say. `memory`: its own notes, null while
- * they are no ordinary file. `home`: where a command begins.
+ * they are no ordinary file.
  */
-export function goesAlone(allows: Allows, { tool, input }: { tool: string; input: Record<string, unknown> }, memory: string | null, closed: readonly string[], home = "/"): Record<string, unknown> | null {
+export function goesAlone(allows: Allows, { tool, input }: { tool: string; input: Record<string, unknown> }, memory: string | null, closed: readonly string[]): Record<string, unknown> | null {
   if (allows === "ask" || tool === "AskUserQuestion") return null;
   const isClosed = shut(closed);
   const told = (key: string): string => typeof input[key] === "string" ? input[key] : "", command = told("command"), path = told("file_path");
   const names = [command, path, told("notebook_path"), told("url"), told("query"), told("folder"), told("work")].map((text) => text.replace(/~(?=\/)|\$HOME\b|\$\{HOME\}/g, homedir()));
-  if (names.some(isClosed) || [path, told("notebook_path")].some((one) => isKeyName(one, true)) || namesKeys(names[0]!, home)) return null;
+  if (names.some(isClosed) || [path, told("notebook_path")].some((one) => isKeyName(one, true))) return null;
   if (allows === "all") return input;
   if (!Object.hasOwn(SAYS, tool) || !Object.keys(input).every((key) => SAYS[tool]!.includes(key))) return null;
   if (tool === "Bash") {

@@ -247,7 +247,7 @@ export class Channel {
   #goes(ask: Ask): Record<string, unknown> | null {
     const memory = join(this.home, "MEMORY.md"), isOwn = (): boolean => { try { return this.#homeNow() === this.#found && !this.#linked(); } catch { return false; } };
     // news of one agent begins no other without the person
-    return this.#isStopped || !this.#asks.includes(ask) || (ask.tool === HAND_ON && this.#known.news) ? null : goesAlone(this.allows, ask, isOwn() ? memory : null, this.#closed, this.home);
+    return this.#isStopped || !this.#asks.includes(ask) || (ask.tool === HAND_ON && this.#known.news) ? null : goesAlone(this.allows, ask, isOwn() ? memory : null, this.#closed);
   }
   /** Says yes to it in the person's place, where they have chosen so. Where that does not reach the program they are asked after all. */
   #let(ask: Ask): void {
