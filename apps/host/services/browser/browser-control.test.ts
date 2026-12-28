@@ -279,6 +279,16 @@ describe("two agents", () => {
 });
 
 describe("a stale address", () => {
+  it("refuses a shell that does not own the panel and a pane that is absent without ending the real control", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panels } = await setup(dir, fake.open);
+    const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/", agentPane: "w1:p1" });
+    const { key } = await controls.start(id, "w1:p1");
+    await refused(controls.start(id, "w1:p3"), "browser_control_held");
+    await refused(controls.start(id, "w9:p9"), "pane_not_found");
+    expect((await controls.act(id, key, { kind: "read" })).kind).toBe("read");
+  }));
+
   it("does not resume a control when another run reuses pane and tab numbers without terminal IDs", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages();
     const { controls, panelId, roster } = await setup(dir, fake.open);
@@ -711,6 +721,16 @@ describe("the agent hands the page over", () => {
 });
 
 describe("the control ends", () => {
+  it("keeps reasons for only the last fifty ended controls", () => withTempDir("ovis-control-", async (dir) => {
+    const { controls, panels } = await setup(dir, pages().open);
+    for (let n = 0; n < 60; n++) {
+      const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: `https://example.com/${n}`, agentPane: "w1:p1" });
+      await controls.start(id, "w1:p1");
+      controls.close(id);
+    }
+    expect((controls as never as { endedReasons: Map<string, string> }).endedReasons.size).toBe(50);
+  }));
+
   it("with the agent's pane, with the panel, and with the server; not with a tab's hold while the panel stays", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages();
     const { controls, panels, panelId, roster } = await setup(dir, fake.open);

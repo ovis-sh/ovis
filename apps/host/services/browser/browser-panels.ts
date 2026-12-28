@@ -16,7 +16,7 @@ import {
   isLocalhostPage, ownersLeft, type BrowserPanel, type BrowserPanelDisplay, type BrowserPanelOwner, type BrowserPanelPlacement, type BrowserRefusal,
 } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
-import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
+import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { isJsonObject } from "../../platform/http.ts";
 import { damagedCopy, readStateDocument, writeStateDocument } from "../../platform/state-document.ts";
 
@@ -41,10 +41,11 @@ export type PanelRefusal = BrowserRefusal | keyof typeof OTHER_REFUSALS;
 
 export class BrowserPanelRefused extends Error {
   readonly status: number;
-  constructor(readonly code: PanelRefusal, says?: string) {
-    const { status, message } = { ...BROWSER_REFUSALS, ...OTHER_REFUSALS }[code];
-    super(says ?? message);
-    this.status = status;
+  /** `message`: what is so in this case, where that says more than the code does. */
+  constructor(readonly code: PanelRefusal, message?: string) {
+    const refusal = { ...BROWSER_REFUSALS, ...OTHER_REFUSALS }[code];
+    super(message ?? refusal.message);
+    this.status = refusal.status;
   }
 }
 
@@ -109,7 +110,7 @@ export class BrowserPanels {
   /** the owners read ahead of this PC's kept roster, by panel and tab, each with when it was read (ROSTER_LAG_MS) */
   private readonly ahead = new Map<string, number>();
   /** by the terminal of an agent's pane on this PC, which agent it was and the panel it opened last since this server started, with the tab it was put into */
-  private readonly byAgents = new Map<string, { agent: string | undefined; id: string; tab: string; at: number }>();
+  private readonly byAgents = new Map<string, { agent: string | undefined; id: string; tab: string; at: number; hasTerminal: boolean; herdr_lifetime?: string }>();
   /** set while an owner is held for having been read ahead: the rosters are asked again then, whether or not one changes */
   private recheck: ReturnType<typeof setTimeout> | undefined;
   private readonly path: string;
@@ -201,19 +202,29 @@ export class BrowserPanels {
   /** The agent pane that opened this panel for `paneId`, when the named pane is only its placement shell. */
   agentPaneFor(panelId: string, paneId: string): string | undefined {
     const panel = this.panels.get(panelId);
-    if (panel === undefined || this.agentIn(paneId)?.agent !== undefined) return undefined;
+    if (panel === undefined || !panel.owners.some(({ pane_id }) => pane_id === paneId) || this.agentIn(paneId)?.agent !== undefined) return undefined;
+    return this.openerOf(panelId, this.local())?.pane.pane_id;
+  }
+
+  /** What an agent put this page into, known by terminal ID or by pane ID within the same herdr lifetime. */
+  private openerOf(panelId: string, snapshot: SessionSnapshot | null | undefined): { opened: { tab: string; hasTerminal: boolean; herdr_lifetime?: string }; pane: HerdrPane } | undefined {
     for (const [terminal, opened] of this.byAgents) {
-      if (opened.id !== panelId) continue;
-      const pane = this.options.machines().find(({ id }) => id === LOCAL_MACHINE)?.snapshot?.panes.find((candidate) => (candidate.terminal_id || candidate.pane_id) === terminal);
-      if (pane?.agent !== undefined && pane.pane_id !== paneId) return pane.pane_id;
+      const pane = opened.id === panelId ? snapshot?.panes.find((candidate) => (candidate.terminal_id || candidate.pane_id) === terminal) : undefined;
+      if (pane === undefined) continue;
+      if (!opened.hasTerminal && opened.herdr_lifetime !== snapshot?.herdr_lifetime) continue;
+      return { opened, pane };
     }
     return undefined;
   }
 
+  private local(): SessionSnapshot | null | undefined {
+    return this.options.machines().find(({ id }) => id === LOCAL_MACHINE)?.snapshot;
+  }
+
   /** A pane of this PC as its roster shows it now: another one may get its id later, but not its terminal. */
-  private agentIn(paneId: string): { terminal: string; agent: string | undefined } | undefined {
-    const pane = this.options.machines().find(({ id }) => id === LOCAL_MACHINE)?.snapshot?.panes.find(({ pane_id }) => pane_id === paneId);
-    return pane && { terminal: pane.terminal_id || paneId, agent: pane.agent ?? undefined };
+  private agentIn(paneId: string): { terminal: string; agent: string | undefined; hasTerminal: boolean } | undefined {
+    const pane = this.local()?.panes.find(({ pane_id }) => pane_id === paneId);
+    return pane && { terminal: pane.terminal_id || paneId, agent: pane.agent ?? undefined, hasTerminal: pane.terminal_id !== undefined && pane.terminal_id !== "" };
   }
 
   private held(id: string): KeptPanel {
@@ -304,7 +315,7 @@ export class BrowserPanels {
     }
     this.listed.add(machineId);
     const by = agentPane === undefined ? undefined : this.agentIn(agentPane);
-    if (by) this.byAgents.set(by.terminal, { agent: by.agent, id: panel.id, tab: owner.tab_id, at: this.now() });
+    if (by) this.byAgents.set(by.terminal, { agent: by.agent, id: panel.id, tab: owner.tab_id, at: this.now(), hasTerminal: by.hasTerminal, ...(machine.snapshot?.herdr_lifetime === undefined ? {} : { herdr_lifetime: machine.snapshot.herdr_lifetime }) });
     const held = panel.owners.find((kept) => kept.tab_id === owner.tab_id);
     if (held === undefined || !sameOwner(held, owner)) {
       panel.owners = [...panel.owners.filter((kept) => kept !== held), owner];
@@ -381,21 +392,11 @@ export class BrowserPanels {
         const now = this.ownerNow(panel, owner, snapshot!);
         if (now !== undefined && !owners.some((kept) => kept.tab_id === now.tab_id)) owners.push(now);
       }
-      if (snapshot !== null && owners.length === 0) {
-        for (const [terminal, opened] of this.byAgents) {
-          if (opened.id !== panel.id) continue;
-          const pane = snapshot.panes.find((candidate) => (candidate.terminal_id || candidate.pane_id) === terminal);
-          if (pane === undefined) continue;
-          const inherited: KeptOwner = {
-            tab_id: pane.tab_id,
-            pane_id: pane.pane_id,
-            ...(pane.terminal_id ? { terminal_id: pane.terminal_id } : {}),
-            ...(snapshot.herdr_lifetime === undefined ? {} : { herdr_lifetime: snapshot.herdr_lifetime }),
-            placement: "pane",
-          };
-          if (!owners.some((owner) => owner.tab_id === inherited.tab_id)) owners.push(inherited);
-          break;
-        }
+      const opener = owners.length === 0 ? this.openerOf(panel.id, snapshot) : undefined;
+      if (opener) {
+        const { tab_id, pane_id, terminal_id } = opener.pane;
+        opener.opened.tab = tab_id;
+        owners.push({ tab_id, pane_id, ...(terminal_id ? { terminal_id } : {}), ...(snapshot?.herdr_lifetime === undefined ? {} : { herdr_lifetime: snapshot.herdr_lifetime }), placement: "pane" });
       }
       if (owners.length === panel.owners.length && owners.every((owner, at) => sameOwner(owner, panel.owners[at]!))) continue;
       changed = true;

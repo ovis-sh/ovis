@@ -75,6 +75,13 @@ describe("OvisError", () => {
     expect(hostile.message).not.toContain("extra");
   });
 
+  it("uses the protocol sentence for a browser refusal code and rejects arbitrary upstream words", () => {
+    const unavailable = fromHttpError(501, { error: { code: "browser_control_unavailable", message: "host detail" } });
+    expect(unavailable.message).toBe("An agent can drive a page of this PC only, in a Chrome, Chromium, Edge or Brave installed on it.");
+    const ended = fromHttpError(404, { error: { code: "browser_control_ended", message: "host detail" } });
+    expect(ended.message).toBe("This control ended, or Ovis was started again. Start a new one.");
+  });
+
   it("fromHttpError maps HTTP status codes without leaking upstream messages, bodies, or nested diagnostic fields", () => {
     const unauthorized = fromHttpError(401, { error: { code: "unauthorized", message: "Token required" } });
     expect(unauthorized.kind).toBe("unauthorized");

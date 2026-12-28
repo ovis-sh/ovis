@@ -51,6 +51,7 @@ import {
   type ControlHolder, type ControlStarted, type ControlState, type PageRead, type PersonInput,
 } from "../../../../packages/protocol/browser-control.ts";
 import { boundConversation, sessionBinding } from "../../../../packages/protocol/live-session.ts";
+import { BROWSER_CONTROL_END_REASONS } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { AgentCdp, type CdpSocket } from "./agent-cdp.ts";
@@ -217,6 +218,7 @@ const GONE = "That dialog is not open any more. browser.state says what is.";
 
 export class BrowserControls {
   private readonly controls = new Map<string, Control>();
+  private readonly endedReasons = new Map<string, string>();
   private readonly watched = new Map<string, Watched>();
   /** one count for every panel, so a panel's `seq` never goes back once its entry was dropped and made again */
   private changes = 0;
@@ -239,7 +241,7 @@ export class BrowserControls {
     // the panels let a panel go on their own too (a tab no roster ever showed, once their wait is over): its control
     // goes with it. Only the panel is checked here; a pane is checked against a roster as it comes (observe)
     this.unsubscribe = options.panels.subscribe(() => {
-      for (const control of [...this.controls.values()]) if (!taken(control) && this.panelLeft(control)) this.end(control);
+      for (const control of [...this.controls.values()]) if (!taken(control) && (this.paneLeft(control) || this.panelLeft(control))) this.end(control, this.endReason(control));
     });
   }
 
@@ -290,6 +292,19 @@ export class BrowserControls {
   private panelLeft({ listed, panelId }: Control): boolean {
     if (listed) try { this.options.panels.get(panelId); } catch { return true; }
     return false;
+  }
+
+  private ended(panelId: string): BrowserPanelRefused {
+    return new BrowserPanelRefused("browser_control_ended", this.endedReasons.get(panelId));
+  }
+
+  private rememberEndedReason(panelId: string, reason: string): void {
+    this.endedReasons.set(panelId, reason);
+    while (this.endedReasons.size > 50) this.endedReasons.delete(this.endedReasons.keys().next().value!);
+  }
+
+  private endReason(control: Control): string {
+    return this.paneLeft(control) ? BROWSER_CONTROL_END_REASONS.paneClosed : BROWSER_CONTROL_END_REASONS.pageClosed;
   }
 
   /** The control's pane as this PC's roster has it by now: as it moved it may have got another ID. */
@@ -359,7 +374,7 @@ export class BrowserControls {
       control.inflight = null;
     });
     // its pane, its panel or its browser went while the page loaded: no key for a control that is gone
-    if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
+    if (control.ended) throw this.ended(panelId);
     this.changed(panelId);
     return this.started(control, key);
   }
@@ -370,6 +385,7 @@ export class BrowserControls {
       panelId, ...pane, fresh: false, keyHash: null, opened: null, listed: true, startedAt: this.now(), page: null, window: null, seen: CONTROL_VIEWPORT, holder: "agent", personUntil: 0, heldAt: this.changes + 1,
       lastAction: null, unused: 0, called: false, lane: Promise.resolve(), sent: Promise.resolve(), turn: 0, inflight: null, acts: new PageActs(this.now, () => this.changed(panelId), () => ++this.acted), going: null, lastAct: null, ended: false, release: undefined, cdp: new Map(), ...given,
     };
+    this.endedReasons.delete(panelId);
     this.controls.set(panelId, control);
     this.looks ??= setInterval(() => this.look(), LOOK_MS).unref();
     this.changed(panelId);
@@ -385,7 +401,7 @@ export class BrowserControls {
   private look(): void {
     for (const control of [...this.controls.values()]) {
       control.unused = this.used(control) ? 0 : control.unused + 1;
-      if (control.unused >= MOST_UNUSED) this.end(control);
+      if (control.unused >= MOST_UNUSED) this.end(control, BROWSER_CONTROL_END_REASONS.unused);
     }
   }
 
@@ -404,7 +420,7 @@ export class BrowserControls {
         onChange: () => { if (this.controls.get(panelId) === control) this.changed(panelId); },
         onWindow: (window) => { for (const tool of control.cdp.values()) tool.came(window); },
         // the page or its browser crashed or was killed: there is no page left to drive
-        onExit: () => this.end(control),
+        onExit: () => this.end(control, BROWSER_CONTROL_END_REASONS.browserClosed),
       }, { fresh });
     } catch (error) {
       if (this.controls.get(panelId) === control) this.end(control);
@@ -413,7 +429,7 @@ export class BrowserControls {
     }
     if (control.ended) {
       page.close();
-      throw new BrowserPanelRefused("browser_control_ended");
+      throw this.ended(panelId);
     }
     control.page = page;
     void page.view(control.window);
@@ -493,7 +509,7 @@ export class BrowserControls {
   close(panelId: string): void {
     const control = this.controls.get(panelId);
     if (control === undefined) return;
-    this.end(control);
+    this.end(control, BROWSER_CONTROL_END_REASONS.pageClosed);
     if (control.listed && !this.panelLeft(control)) this.options.panels.close(panelId);
   }
 
@@ -575,7 +591,7 @@ export class BrowserControls {
     // a tool heard nothing since the person took the page, and what it knew of it is old: it connects anew
     for (const socket of [...control.cdp.keys()]) socket.close("The page is yours again. Connect anew.");
     // a page they had while its pane or its panel went has nobody to go back to
-    if (this.agentLeft(control)) return this.end(control);
+    if (this.agentLeft(control)) return this.end(control, this.endReason(control));
     void control.page?.view(control.window);
     if (!control.listed) void this.list(control);
     this.changed(control.panelId);
@@ -599,7 +615,7 @@ export class BrowserControls {
   /** The control `key` drives; refused when no control is left, or the key is another's. */
   private keyed(panelId: string, key: string): Control {
     const control = this.controls.get(panelId);
-    if (control === undefined || control.keyHash === null) throw new BrowserPanelRefused("browser_control_ended");
+    if (control === undefined || control.keyHash === null) throw this.ended(panelId);
     if (!timingSafeEqual(hash(key), control.keyHash)) throw new BrowserPanelRefused("browser_control_not_yours");
     return control;
   }
@@ -611,7 +627,7 @@ export class BrowserControls {
    */
   private agentTurn(control: Control, admitted: Admitted = control): ControlledPage {
     this.lapse(control);
-    if (control.ended || control.page === null || control.keyHash !== admitted.keyHash) throw new BrowserPanelRefused("browser_control_ended");
+    if (control.ended || control.page === null || control.keyHash !== admitted.keyHash) throw this.ended(control.panelId);
     if (control.holder === "person" || control.turn !== admitted.turn) throw new BrowserPanelRefused("browser_control_paused");
     return control.page;
   }
@@ -640,7 +656,7 @@ export class BrowserControls {
       } catch (error) {
         act.ends("failed", error instanceof ActionFailed ? error.why : error instanceof DialogOpen ? "dialog" : undefined);
         if (error instanceof BrowserPanelRefused || error instanceof ActionFailed) throw error;
-        if (control.ended) throw new BrowserPanelRefused("browser_control_ended");
+        if (control.ended) throw this.ended(control.panelId);
         if (error instanceof DialogOpen) throw new BrowserPanelRefused("browser_dialog_open");
         throw new ActionFailed("The page did not do it.");
       } finally {
@@ -809,7 +825,7 @@ export class BrowserControls {
    */
   take(panelId: string): BrowserControl {
     const control = this.controls.get(panelId);
-    if (control === undefined || control.page === null) throw new BrowserPanelRefused("browser_control_ended");
+    if (control === undefined || control.page === null) throw this.ended(panelId);
     // nobody's until now, it is theirs to hand over, as one that they opened is
     if (control.keyHash === null) control.opened ??= control.page.url();
     this.hold(control, Infinity);
@@ -822,7 +838,7 @@ export class BrowserControls {
    */
   async input(panelId: string, input: PersonInput, meant?: string): Promise<BrowserControl> {
     const control = this.controls.get(panelId);
-    if (control === undefined || control.page === null) throw new BrowserPanelRefused("browser_control_ended");
+    if (control === undefined || control.page === null) throw this.ended(panelId);
     this.hold(control, this.now() + PERSON_HOLD_MS);
     // a click sent before Chrome has handed over a wheel overtakes it
     await control.sent;
@@ -840,14 +856,14 @@ export class BrowserControls {
         case "answer-dialog": await control.page.answer(input.dialog, input.accept, input.text); break;
       }
     } catch {
-      throw control.ended ? new BrowserPanelRefused("browser_control_ended") : new ActionFailed("The page did not take the input.");
+      throw control.ended ? this.ended(panelId) : new ActionFailed("The page did not take the input.");
     }
     return this.shown(control);
   }
 
   handBack(panelId: string): BrowserControl {
     const control = this.controls.get(panelId);
-    if (control === undefined) throw new BrowserPanelRefused("browser_control_ended");
+    if (control === undefined) throw this.ended(panelId);
     if (control.holder === "person") {
       const waited = asked(control);
       control.lastAction = { by: "person", kind: "hand-back", at: this.now() };
@@ -913,9 +929,10 @@ export class BrowserControls {
     };
   }
 
-  private end(control: Control): void {
+  private end(control: Control, reason = "The browser control ended."): void {
     if (control.ended) return;
     control.ended = true;
+    this.rememberEndedReason(control.panelId, reason);
     clearTimeout(control.release);
     if (this.controls.get(control.panelId) === control) this.controls.delete(control.panelId);
     if (!control.listed) this.options.panels.release(control.panelId);
@@ -965,7 +982,7 @@ export class BrowserControls {
   /** Ends each control whose panel or agent pane is gone, but for a page a person has. For one that was handed over before the roster showed its agent they are called now. */
   observe(): void {
     for (const control of [...this.controls.values()]) {
-      if (!taken(control) && this.agentLeft(control)) this.end(control);
+      if (!taken(control) && this.agentLeft(control)) this.end(control, this.endReason(control));
       else if (asked(control) && !control.called && this.askedBy(this.paneId(control))) this.asks(control, true);
     }
   }
