@@ -9932,11 +9932,7 @@ export const WAYS: Ways = {
   "a PC that hands out these screens but takes nothing they ask, as behind a proxy, says so once and is not loaded again and again": { async walk({ page, pc, open }) {
     await open("/pane/export");
     await written(page);
-    // the page itself still comes, and all else is answered by a page of somebody else's
-    await page.route((url) => url.pathname.startsWith("/v1/"), (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
-    await page.routeWebSocket((url) => url.pathname.startsWith("/v1/"), (ws) => { void ws.close(); });
-    // by which a PC says that its page is of these screens
-    await page.route((url) => url.pathname === "/", (route) => route.request().isNavigationRequest() ? route.continue() : route.fulfill({ contentType: "text/html", body: '<!doctype html><meta name="ovis-new-first" content="1">' }));
+    pc.isKeptBack = true;
     let loads = 0;
     page.on("request", (request) => { if (request.isNavigationRequest()) loads += 1; });
     pc.cut();
@@ -11649,11 +11645,17 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.change("export", { page: undefined });
   } },
 
-  "an agent that uses a browser is told in one line, which leads to its pane in today's screens, where that is seen": { size: { width: 1000, height: 740 }, async walk({ page, pc, open }) {
-    const line = page.getByText("Using a browser"), shows = page.getByRole("link", { name: "Show in the old Ovis" }), url = "http://localhost:5173/";
+  "an agent that uses a browser is told in one line, which leads to the page itself, and in an app that brings the earlier screens along to its pane there": { size: { width: 1000, height: 740 }, async walk({ page, pc, open }) {
+    const line = page.getByText("Using a browser"), shows = page.getByRole("link", { name: "Show in the old Ovis" }), site = page.getByRole("link", { name: "localhost:5173" }), url = "http://localhost:5173/";
     // beside which pane it stands there the PC knows
     pc.change("export", { page: { url, at: 1, driven: "retry" } });
     await open("/pane/export");
+    await see(line);
+    // the page of a PC has no earlier screens to lead to
+    await see(site);
+    equal(await shows.count(), 0);
+    await page.addInitScript("{ const own = globalThis.ovisWay; globalThis.ovisWay = (near) => ({ ...(own ? own(near) : near), served: false }); }");
+    await page.reload();
     await see(line);
     const { pathname, searchParams } = new URL((await shows.getAttribute("href"))!, page.url());
     deepEqual([pathname, searchParams.get("machine"), searchParams.get("pane"), searchParams.get("view")], ["/", "local", "retry", "chat"]);
