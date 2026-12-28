@@ -59,14 +59,14 @@ it("sends a window one at a time once a picture stood there behind another one, 
 });
 
 it("never has so much on its way that the host would close the connection", () => {
-  expect(line(150, 100_000, 300_000).bytes).toBeLessThanOrEqual(960 * 1024);
+  expect(line(150, 100_000, 300_000).bytes).toBeLessThanOrEqual(768 * 1024);
   expect(line(150, 100_000, 900_000).most).toBe(1);
 });
 
 it("is back at two once a line gets narrow, and goes up again as it is wide", () => {
   let now = 0;
   using _clock = spyOn(performance, "now").mockImplementation(() => now);
-  const way = new OnTheirWay(), fills = (): number => { while (way.takes(100_000)) way.goes(100_000); return way.count; };
+  const way = new OnTheirWay(), fills = (): number => { while (way.takes(90_000)) way.goes(90_000); return way.count; };
   const answers = (ms: number, times: number): void => { for (let n = 0; n < times; n++) { fills(); now += ms; way.seen(way.count); } };
   answers(200, 10);
   expect(fills()).toBe(8);
@@ -78,4 +78,29 @@ it("is back at two once a line gets narrow, and goes up again as it is wide", ()
   way.seen(way.count);
   answers(200, 100);
   expect(fills()).toBe(8);
+});
+
+it("forgets how soon a large picture came once, also for the smaller ones", () => {
+  let now = 0;
+  using _clock = spyOn(performance, "now").mockImplementation(() => now);
+  const way = new OnTheirWay(), fills = (): number => { while (way.takes(60_000)) way.goes(60_000); return way.count; };
+  way.goes(200_000);
+  now += 60;
+  way.seen(1);
+  now += 70_000;
+  for (let n = 0; n < 20; n++) { fills(); now += 200; way.seen(way.count); }
+  expect(fills()).toBe(8);
+});
+
+it("hears that a picture stood in the window also of one that was sent before there were more", () => {
+  let now = 0;
+  using _clock = spyOn(performance, "now").mockImplementation(() => now);
+  const way = new OnTheirWay(), fills = (): number => { while (way.takes(60_000)) way.goes(60_000); return way.count; };
+  expect(fills()).toBe(2);
+  now += 200;
+  way.seen(1);
+  // three by now, and the second of the first two stood behind the first
+  now += 1;
+  way.seen(1, true);
+  expect(fills()).toBe(2);
 });

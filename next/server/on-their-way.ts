@@ -1,7 +1,7 @@
 /** So many pictures are on their way to a viewer on any line, and where there are two, so much of them. */
 const USUAL = 2, USUAL_BYTES = 512 * 1024;
-/** So many where the line has room for them, and so much: the host closes a connection that 1 MiB waits on. */
-const MOST = 8, MOST_BYTES = 960 * 1024;
+/** So many where the line has room for them, and so much: the host closes a connection that 1 MiB waits on, the words of the page among them. */
+const MOST = 8, MOST_BYTES = 768 * 1024;
 /** An answer is late that takes longer than the best one by so much of that, and by so many ms at least: a window draws 60 times a second. */
 const LATER = 0.1, LATER_MS = 20;
 /** So often one comes from the browser of a page that moves (FRAME_GAP_MS, apps/host/services/browser/controlled-page.ts): where that many are sent there is nothing to be had by more. */
@@ -19,7 +19,7 @@ const BEST_MS = 60_000;
  * How many pictures of a page one viewer is sent before it says to have seen the first. On a far line two are shown in the
  * time that one takes there and back, however wide it is. So there are more of them as long as each is answered as soon as
  * the best one was, and fewer once they come later: what a full line is sent stands in a queue, and is old as it is seen.
- * A window that is slower than its line, as Safari's engine may be, says that a picture `stood` there: it gets one at a time.
+ * A window that is slower than its line, as Safari's engine may be, says that a picture `stood` there: it gets one fewer each time, down to one at a time.
  */
 export class OnTheirWay {
   readonly #sent: { readonly size: number; readonly at: number }[] = [];
@@ -60,9 +60,10 @@ export class OnTheirWay {
     // where nothing has told yet, one more is tried, which goes out right behind the last one
     const isNarrow = (this.#passes.toSorted((a, b) => a.ms - b.ms)[this.#passes.length >> 1]?.ms ?? 0) > PASSES_MS, ms = now - last.at, step = Math.round(Math.log(last.size) / Math.log(1.5)), own = this.#best.get(step);
     if (!own || ms <= own.ms || now - own.at > BEST_MS) this.#best.set(step, { ms, at: now });
-    const best = Math.min(...[...this.#best].flatMap(([size, one]) => size >= step ? [one.ms] : [])), isLate = ms > best + Math.max(LATER_MS, best * LATER), least = stood ? 1 : USUAL;
+    const best = Math.min(...[...this.#best].flatMap(([size, one]) => size >= step && now - one.at <= BEST_MS ? [one.ms] : [])), isLate = ms > best + Math.max(LATER_MS, best * LATER), least = stood ? 1 : USUAL;
     if (isNarrow) this.#most = Math.min(this.#most, USUAL);
-    if (last.at < this.#changed) return;
+    // of one that was sent before the last change its time says nothing, but the window's word stands
+    if (last.at < this.#changed && !stood) return;
     if (isLate || stood) {
       if (this.#most <= least) return;
       this.#most -= 1;
