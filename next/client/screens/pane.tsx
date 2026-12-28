@@ -166,7 +166,7 @@ export function PaneScreen(props: ScreenProps) {
   }
 
   const menu = usePaneMenu(false);
-  useEarlyMenu(menu !== null, usePaneMenu.get, "tab", "pane");
+  useEarlyMenu(menu !== null, usePaneMenu.get, () => `${address}|${pc && countOf(pc)}`, "tab", "pane");
   const unsentPane = pc && unsentOf?.startsWith(`${address}|`) ? paneOf(pc, unsentOf.slice(address.length + 1)) : undefined;
 
   const changes = useChanges(pc, pc?.watch || covered || collie ? undefined : pane, ""), changed = changes && "files" in changes ? changes.files.length : 0;

@@ -39,8 +39,8 @@ async function sendsKorean(page: Page, field: Locator): Promise<void> {
   await page.keyboard.press("Enter");
 }
 
-/** Asks for the menu of `of` while `part` of the page, that has it, is still on its way. */
-const early = (part: string, of: (page: Page) => Locator, says: string): Ways[string]["walk"] => async ({ page, pc, open }) => {
+/** Asks for the menu of `of` while `part` of the page, that has it, is still on its way. `anew`: its terminals begin anew meanwhile, and that menu is asked for again. */
+const early = (part: string, of: (page: Page) => Locator, says: string, anew = false): Ways[string]["walk"] => async ({ page, pc, open }) => {
   pc.gone("question:q1");
   const letGo = await held(page, new RegExp(`/assets/${part}-[^/]+\\.js$`));
   await open("/pane/pay/terminal");
@@ -50,7 +50,14 @@ const early = (part: string, of: (page: Page) => Locator, says: string): Ways[st
   equal(await menu(page).count(), 0);
   // what was pressed is drawn anew meanwhile, as a list or a row of tabs may be
   await of(page).evaluate((on) => { const row = on.closest<HTMLElement>("[data-menu]")!; if (row.matches("[data-tab]")) row.replaceWith(row.cloneNode(true)); });
+  if (anew) await beginsAnew(page, pc, "second");
   await letGo();
+  if (anew) {
+    await come(page);
+    await page.waitForTimeout(300);
+    equal(await menu(page).count(), 0);
+    await of(page).click({ button: "right" });
+  }
   await see(entry(page, says));
 };
 /** Holds back a part of the page, that which draws a chat without `part`, until what it gives is called, which is over once the page has asked for it. */
@@ -1413,6 +1420,8 @@ export const MENU_WAYS: Ways = {
   } },
 
   "the right button on an agent opens its menu also before the part that has it is here, at the first visit": { ...PC, walk: early("list-menu", (page) => page.locator('.agents [data-menu="agent:|refund"]').first(), "Open beside") },
+  "the right button on an agent, pressed before the part that has its menu is here, opens none on what has its number in the next run": { ...PC, walk: early("list-menu", (page) => page.locator('.agents [data-menu="agent:|refund"]').first(), "Open beside", true) },
+  "the right button on a tab, pressed before the part that has its menu is here, opens none on what has its number in the next run": { ...PC, walk: early("pane-menu", (page) => row(page, "tab", "export-tab"), "Close tab", true) },
   "the right button on a tab opens its menu also before the part that has it is here, at the first visit": { ...PC, walk: early("pane-menu", (page) => row(page, "tab", "export-tab"), "Close tab") },
   "the right button in a terminal opens its menu also before the part that has it is here, at the first visit": { ...PC, walk: early("pane-menu", (page) => page.locator("section[data-menu='pane:pay']").first(), "Rename pane") },
 
