@@ -65,6 +65,11 @@ export const settle = async (
 const MOVED = "texts-moved:", MOVED_MS = 10_000;
 const sameText = ({ machine_id, pane_id, kind, text, message_id, agent_only }: Record<string, unknown>): string => JSON.stringify([machine_id, pane_id, kind, text, message_id, agent_only === true]);
 
+/** What waits to be found again by whoever is in: what is of another account is shown to that one alone, and stands for nothing here. */
+const foundAgain = (): Set<string> => {
+  const { account } = written(), all = Object.keys(localStorage).filter((key) => key.startsWith(UNSENT)).map((key) => json(recall(key) ?? ""));
+  return new Set(all.filter((one) => account === undefined || typeof one["account"] !== "string" || one["account"] === account).map(sameText));
+};
 /** The same text of the same run has the same key, whichever tab writes it down: one that does not see it there yet writes it over and not beside it. */
 const keyOf = (one: Record<string, unknown>): string => UNSENT + hashOf(JSON.stringify([sameText(one), one["run"], one["account"]]));
 
@@ -77,7 +82,7 @@ export async function recover(sent: Sent, title?: string): Promise<string | fals
   const flags = (sent.unsure ? "u" : "s") + (sent.what.files.some(({ name }) => !PASTED.test(name)) ? "f" : "");
   const act = (): string | false => {
     const pc = oldName(sent.address), one: Text = { kind: "pending", text, message_id: sent.request, ...sent.unsure && { unsure: true }, copy: true };
-    const there = new Set(Object.keys(localStorage).filter((key) => key.startsWith(UNSENT)).map((key) => sameText(json(recall(key) ?? ""))));
+    const there = foundAgain();
     if (there.has(sameText({ machine_id: pc, pane_id: sent.pane, ...one }))) return flags;
     const its = { machine_id: pc, pane_id: sent.pane, pane_title: title, run: keptRun(sent.address), at: Date.now(), ...written(), ...one }, key = keyOf(its), kept = JSON.stringify(its);
     remember(key, kept);
@@ -90,7 +95,7 @@ export async function recover(sent: Sent, title?: string): Promise<string | fals
 
 function leavePanes(address: string, run: string, own: readonly { pane: string; text: Text; ran?: string | undefined; left: () => void }[], title: (pane: string) => string | undefined, runtime?: string, moved = false): { left: number; were: number; all: boolean } {
   const pc = oldName(address), record = recall(RUN + pc), earlier = list(json(recall(EARLIER + pc) ?? "[]"));
-  const there = new Set(Object.keys(localStorage).filter((key) => key.startsWith(UNSENT)).map((key) => sameText(json(recall(key) ?? ""))));
+  const there = foundAgain();
   let left = 0, were = 0, all = true;
   const now = (): { left: number; were: number; all: boolean } => ({ left, were, all });
   // `ran`: the run they were written in, by which the pane is told from a later one of the same id. The earlier client leaves it alone

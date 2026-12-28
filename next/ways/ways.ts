@@ -13837,6 +13837,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(await finds(null), []);
     deepEqual(await finds("ben"), []);
     deepEqual(await finds("ana"), ["ana wrote this"]);
+    // the same words of another one are found again by that one too
+    await finds("ben");
+    await box(page).fill("ana wrote this");
+    await until(async () => await storedAs(page, "ovis:composer-draft:export") === "ana wrote this");
+    pc.put({ ...pc.entities.get("pc") as Pc, run: "third" });
+    await until(async () => await box(page).inputValue() === "");
+    await until(async () => await storedAs(page, "ovis:pane-lifetime:local") === "third");
+    deepEqual(await finds("ben"), ["ana wrote this"]);
   } },
 
   "words leave a pane only once it is known under which account they were written": { async walk({ page, pc, open }) {

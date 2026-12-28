@@ -5,13 +5,14 @@ import { hashOf } from "./chat/left-open.ts";
 import { copy } from "./copy.ts";
 import { type Drafts, isSame } from "./drafts.ts";
 import { go } from "./go.ts";
-import { atOnce } from "./kept.ts";
+import { atOnce, STORE_MS } from "./kept.ts";
 import { uuid } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { linkTo, paneOf, questionIn } from "./pcs.ts";
 import { isTaken, leased, oldName, oldPane, recall, remember, SENDING, unsentIn } from "./remember.ts";
 import { screenAt } from "./way.ts";
 import { runOf } from "./run.ts";
+import { soon } from "./soon.ts";
 import { isMine, UNSENT, written } from "./whose.ts";
 import { Window } from "./window.tsx";
 import { clock, language, since, t } from "./words.ts";
@@ -64,15 +65,16 @@ const write = (kept: Kept): boolean => { for (const [key, value] of Object.entri
 /** So long it is known that one was taken out: until every window has heard of it. */
 const AGENT_ONLY = "ovis:composer-agent-only:", TAKEN = "unsent-taken:", TAKEN_MS = 60_000;
 /** One window hears of what another one wrote to localStorage only a moment later, also behind a lock: it is this device's store that says who was first. A browser that has none goes by the other. */
-async function claim({ id, text }: Text): Promise<(() => void) | null> {
-  const key = TAKEN + hashOf(`${id}\n${text}`);
+async function claim({ id, text, at }: Text): Promise<(() => void) | null> {
+  // the same text may be written down there again
+  const key = TAKEN + hashOf(`${id}\n${at}\n${text}`);
   // where that store fails too both may be first: a text that is offered twice is better than one that is lost, and nothing sends it
   let first = true;
-  await atOnce([TAKEN], (now) => {
+  await soon(atOnce([TAKEN], (now) => {
     const over = [...now].filter(([, at]) => !(Date.now() - Number(at) < TAKEN_MS)).map(([key]) => [key, undefined] as const);
     first = !now.has(key) || over.some(([old]) => old === key);
     return new Map<string, unknown>(first ? [...over, [key, Date.now()]] : over);
-  });
+  }), STORE_MS, "store");
   return first ? () => { void atOnce([key], () => new Map([[key, undefined]])); } : null;
 }
 
