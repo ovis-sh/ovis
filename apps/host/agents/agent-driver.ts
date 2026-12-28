@@ -29,7 +29,7 @@ import { sessionResume } from "./common/resume.ts";
 import { isDshProcess } from "./dsh/dsh.ts";
 import { isHermesForeground } from "./hermes/hermes-process.ts";
 import { isOmoProcess, omoProcessIdentity } from "./omo/omo.ts";
-import { ownsTerminal } from "../../../next/agents/claude/program.ts";
+import { claudeOwnsTerminal } from "./claude/claude-argv.ts";
 import { startDshTui } from "./dsh/dsh-launch.ts";
 import { omoCommand, sendOmoCommand } from "./omo/omo-send.ts";
 import { parseOmpSuggestion } from "./omp/omp-input.ts";
@@ -121,7 +121,7 @@ const drivers = {
     approval: { ...claudeApprovals, selection: claudeHookSelection, generation: claudeGeneration },
     prompt: dialogs("claude", { suggestion: parseClaudeSuggestion }),
     stream: streamReaders.claude, resume: sessionResume("claude", "-r"),
-    model: (_pane, host) => host.claude(), typedModel: true, backslashContinuesLine: true, bangAsWords: " ", ownsTerminal, launch: { projectSettings: true, args: agentStartArgs, file: { installed: () => nativeClaude(), toStart: claudeProgram } },
+    model: (_pane, host) => host.claude(), typedModel: true, backslashContinuesLine: true, bangAsWords: " ", ownsTerminal: claudeOwnsTerminal, launch: { projectSettings: true, args: agentStartArgs, file: { installed: () => nativeClaude(), toStart: claudeProgram } },
     terminalModelReason: (canType) => canType
       ? "Ovis could not read Claude Code's models: pick one in its terminal with /model"
       : "Ovis types /model for Claude Code only on herdr-core: pick one in its terminal",
