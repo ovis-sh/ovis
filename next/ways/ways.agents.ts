@@ -667,6 +667,8 @@ export const AGENT_WAYS: Ways = {
     pc.gone("question:q1");
     shares(pc, GROUPS);
     let refused = 0;
+    // the worker of the page may ask for the part in its place, and WebKit does not tell of that
+    await page.addInitScript(() => { Reflect.deleteProperty(Navigator.prototype, "serviceWorker"); });
     await page.context().route(/\/taken[^/]*\.js/, (route) => { if (refused >= 2) return route.continue(); refused += 1; return route.abort(); });
     await open("/");
     // the PC says nothing more
