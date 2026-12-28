@@ -15,7 +15,7 @@ import { withBrowser, withBrowserPage } from "./browser-page.ts";
 import { markerShown, type RenderSample } from "./render-bench-page.ts";
 import { compareRender, LIMIT_MS, ROUNDS } from "./render-bench-report.ts";
 
-const SCENES = [{ name: "Terminal desktop", phone: false, limitMs: LIMIT_MS.desktop }, { name: "Terminal phone", phone: true, limitMs: LIMIT_MS.phone }] as const;
+const SCENES = [{ name: "Terminal desktop", phone: false }, { name: "Terminal phone", phone: true }] as const;
 const TIMEOUT_MS = 15_000;
 const CHUNK = "bench 0123456789 output\r\n".repeat(2_000), CHUNKS = 48, EVERY_MS = 4;
 
@@ -47,7 +47,7 @@ async function sample(browser: Browser, folder: string, phone: boolean): Promise
   }
 }
 
-const scenes = SCENES.map(({ name, phone, limitMs }) => ({ name, phone, limitMs, baseline: baselineDist === undefined ? null : [] as RenderSample[], candidate: [] as RenderSample[] }));
+const scenes = SCENES.map((scene) => ({ ...scene, limitMs: LIMIT_MS, baseline: baselineDist === undefined ? null : [] as RenderSample[], candidate: [] as RenderSample[] }));
 await withBrowser(undefined, async (browser) => {
   for (let round = 1; round <= ROUNDS; round++) {
     for (const { name, phone, baseline, candidate } of scenes) {

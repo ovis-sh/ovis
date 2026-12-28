@@ -1,8 +1,8 @@
 import type { RenderSample } from "./render-bench-page.ts";
 
 export const ROUNDS = 5;
-/** Unmeasured. */
-export const LIMIT_MS = { desktop: Infinity, phone: Infinity };
+/** 1.5 times what the terminal took on GitHub's runner (28 December 2026, three runs of five rounds): 291 to 297 ms on a desktop, 287 to 303 on a phone. */
+export const LIMIT_MS = 450;
 // Require both a large relative move and a user-noticeable absolute move to ignore runner jitter.
 const REGRESSION_FACTOR = 1.5;
 const REGRESSION_FLOOR_MS = 100;
