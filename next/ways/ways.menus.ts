@@ -558,8 +558,9 @@ export const MENU_WAYS: Ways = {
     const tree = page.getByRole("button", { name: /^Detached HEAD/ }), goes = Promise.withResolvers<void>();
     await see(tree);
     // the PC names the pane that stands there, as it makes no other
+    const fetch = pc.fetch.bind(pc);
     let asked = 0;
-    await page.route("**/v1/layout", async (route) => { asked++; await goes.promise; await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ pane: "export" }) }); });
+    pc.fetch = async (request, path, query, behind) => { if (path !== "/v1/layout") return fetch(request, path, query, behind); asked++; await goes.promise; return Response.json({ pane: "export" }); };
     await tree.click();
     await until(() => asked === 1);
     await page.keyboard.type("y", { delay: 20 });
