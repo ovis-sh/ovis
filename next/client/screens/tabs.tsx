@@ -11,7 +11,7 @@ import { composes, written } from "../keys.ts";
 import { later } from "../later.ts";
 import { change as ask, type Outcome } from "../layout.ts";
 import type { ScreenProps } from "../main.tsx";
-import { type Choice, More } from "../more.tsx";
+import { type Choice, More, useKept } from "../more.tsx";
 import { joins } from "../moves.ts";
 import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import { isLocked, lock, lockedBy } from "../locks.ts";
@@ -213,10 +213,10 @@ const PRESSING = ["blocked", "working", "done"] as const;
 /** What puts the tabs in another order, with a mouse and by the keys: it comes with the first of them that is near. */
 const useOrder = later(() => import("./order.ts"));
 
-/** Whether a button opens the menu of a right click, once that is here (`asks`). The first menu it had is not taken away while it is open. */
+/** Whether a button opens the menu of a right click, once that is here (`asks`). The first menu it had is not taken away while it is open, nor while a press waits for it (more.tsx). */
 export function useWhole(asks: boolean): boolean {
-  const whole = useRef(asks);
-  if (asks && !whole.current && !document.querySelector("[aria-haspopup][aria-expanded=true]")) whole.current = true;
+  const whole = useRef(asks), kept = useKept();
+  if (asks && !whole.current && !kept && !document.querySelector("[aria-haspopup][aria-expanded=true]")) whole.current = true;
   return whole.current;
 }
 
@@ -235,8 +235,7 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
     if (!front) return [];
     const states = panes.filter(({ agent }) => agent).map((one) => standOf(seen, `${pc.address}|${one.id}`, one));
     const agent = front.agent ? front : panes.find((one) => one.agent), background = panes.every((one) => one.status !== "working" || one.background);
-    const count = panes.reduce((sum, one) => sum + (one.backgroundCount ?? 0), 0);
-    return [{ tab, ids, on, panes, front, agent, pinned: isPinned(pc, tab), label: nameOfTab(pc, tab, counted.indexOf(tab), agent), sign: away || states.length === 0 ? null : <StatusSign status={PRESSING.find((state) => states.includes(state)) ?? (states.includes("idle") ? "idle" : "unknown")} failed={panes.some((one) => one.failed)} background={background} count={count} /> }];
+    return [{ tab, ids, on, panes, front, agent, pinned: isPinned(pc, tab), label: nameOfTab(pc, tab, counted.indexOf(tab), agent), sign: away || states.length === 0 ? null : <StatusSign status={PRESSING.find((state) => states.includes(state)) ?? (states.includes("idle") ? "idle" : "unknown")} failed={panes.some((one) => one.failed)} background={background} /> }];
   });
   /** The tab that the middle button closes, which took the focus, and those beside it, the next one first: that has it once this one is gone. */
   const leaves = useRef<{ tab: string; to: readonly string[] } | null>(null);
