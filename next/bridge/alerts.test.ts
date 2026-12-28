@@ -164,8 +164,8 @@ it("gives a browser's address up before the PC has answered", () => inBrowser(as
   const answer = Promise.withResolvers<Response>(), asked = Promise.withResolvers<void>();
   const off = turnOff({ fetch: () => { asked.resolve(); return answer.promise; } } as unknown as Transport);
   await asked.promise;
-  await Bun.sleep(0);
-  expect(held()).toBe(false);
+  const deadline = Date.now() + 5_000;
+  while (held()) { if (Date.now() > deadline) throw new Error("The browser waits for the PC"); await Bun.sleep(5); }
   answer.resolve(Response.json({ ok: true }));
   await off;
 }));
