@@ -12,6 +12,8 @@ import type { Turns } from "./turns.ts";
 const ANSWER_MS = 10_000, DRAWN_MS = 1_000, TAKEN_MS = 3_000, LOOK_MS = 30;
 /** So long a new agent gets until its line for messages is there, how often that is looked for, and for so many looks in a row it stands: one that starts draws more than once. */
 const STARTS_MS = 60_000, STARTED_MS = 200, STANDS = 3;
+/** So long a message waits where nobody knows which run of the runtime is there, as right after one has ended: whoever sent it hears of it well before they give up. */
+const KNOWN_MS = 10_000;
 /** So long after a stop an agent may take to put into its line what it had not begun on. */
 const BACK_MS = 500;
 /** A view of a command's own comes within this time, and has no line for so many looks in a row: a program that draws itself anew has it back sooner. */
@@ -166,11 +168,12 @@ export class Talk {
   /**
    * The first message of a new agent whose command could not take it: as any other, once its line is there. Whoever sends the
    * same one waits for this. Where the agent asks something first, as whether to trust the folder, it is not sent. Until then
-   * others may type there, as for the answer to that.
+   * others may type there, as for the answer to that. `term`: the terminal it is meant for, as the id of a pane can be given to
+   * another one while this waits. From its line on it is pinned by its program.
    */
-  first(pane: string, given: Message & { agent?: string | undefined }, access: AbortSignal, begins?: Begins): Promise<Receipt> {
-    // its pane was made a moment ago, in this one
-    const run = this.run();
+  first(pane: string, given: Message & { agent?: string | undefined; term?: string | undefined }, access: AbortSignal, begins?: Begins): Promise<Receipt> {
+    // its pane was made a moment ago, in this one, where nobody says in which
+    const run = given.run ?? this.run();
     return this.receipts.once(given.request, async () => {
       let target: { program: string | undefined; conversation: string | null } | undefined;
       try {
@@ -192,7 +195,9 @@ export class Talk {
           const look = await this.questions.look(pane).catch(() => null);
           if (look?.question) return { result: "refused", why: "question" };
           if (look?.agent && given.agent && look.agent.id !== given.agent) return { result: "refused", why: "conversation" };
-          const ready = look && (!found || look.agent === found.agent) && (!target?.conversation || conversation === target.conversation);
+          const terms = given.term === undefined ? undefined : await this.runtime.read().then(({ panes }) => panes.filter(({ id }) => id === pane).map(({ term }) => term), () => null);
+          if (terms && !terms.includes(given.term!)) return { result: "refused", why: "conversation" };
+          const ready = look && terms !== null && (!found || look.agent === found.agent) && (!target?.conversation || conversation === target.conversation);
           stands = ready && !look.early && line(look) ? stands + 1 : 0;
           if (stands >= STANDS && !target && look?.agent) target = { program: found?.program, conversation };
           if (stands < STANDS && Date.now() > end) return { result: "refused", why: !found?.program ? "no_agent" : target?.conversation && !conversation ? "conversation" : "no_input" };
@@ -345,6 +350,7 @@ export class Talk {
     const { request, conversation, text, files } = given;
     let typed = false, place: Place;
     try {
+      if (!await this.#isKnown(given.run, access)) return { result: "refused", why: "failed" };
       if (this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
       let before = await this.#look(pane);
       // each file on a line of its own: its path, which every agent reads, as this one takes it in by itself
@@ -658,8 +664,13 @@ export class Talk {
 
   /** Whether the runtime was started anew since `run`: the pane that was meant is gone, and another one may have its id. */
   #isAnother(run: string | undefined): boolean { return run !== undefined && (this.run() ?? run) !== run; }
-  /** For the runtime to call right before a key goes in, as each look before that takes time. */
-  #staysIn(run: string | undefined): () => void { return () => { if (this.#isAnother(run)) throw new Anew(); }; }
+  /** Waits until it is known which run is there now, for what was written in `run`; false where that stays unknown. */
+  async #isKnown(run: string | undefined, access?: AbortSignal): Promise<boolean> {
+    for (const end = Date.now() + KNOWN_MS; run !== undefined && this.run() === undefined; await Bun.sleep(STARTED_MS)) if (Date.now() > end || access?.aborted || this.#ended) return false;
+    return true;
+  }
+  /** For the runtime to call right before a key goes in, as each look before that takes time. One that nobody knows by then may be another one. */
+  #staysIn(run: string | undefined): () => void { return () => { if (run !== undefined && this.run() !== run) throw new Anew(); }; }
 
   /** Types at once; false where the access ended while this waited for the runtime, or that was started anew, and nothing was typed. */
   async #begin(pane: string, input: Input, access?: AbortSignal, run?: string): Promise<boolean> {
