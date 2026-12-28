@@ -5,6 +5,7 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { KEY_HEADER, PERSON_HOLD_MS, type AgentAction, type ControlFrame, type PageDialog, type PageFile } from "../../../../packages/protocol/browser-control.ts";
+import { BROWSER_CONTROL_END_REASONS, BROWSER_REFUSALS } from "../../../../packages/protocol/browser-panel.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { boundConversation, sessionBinding } from "../../../../packages/protocol/live-session.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
@@ -721,14 +722,38 @@ describe("the agent hands the page over", () => {
 });
 
 describe("the control ends", () => {
-  it("keeps reasons for only the last fifty ended controls", () => withTempDir("ovis-control-", async (dir) => {
-    const { controls, panels } = await setup(dir, pages().open);
-    for (let n = 0; n < 60; n++) {
-      const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: `https://example.com/${n}`, agentPane: "w1:p1" });
-      await controls.start(id, "w1:p1");
-      controls.close(id);
-    }
-    expect((controls as never as { endedReasons: Map<string, string> }).endedReasons.size).toBe(50);
+  it("and says why to who still has its key, where it knows", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages(), { controls, panels, roster } = await setup(dir, fake.open), told = (id: string, key: string): Promise<string> => controls.act(id, key, { kind: "read" }).then(() => "nothing", (error: unknown) => (error as Error).message);
+    /** what the key of a page beside its agent alone hears after `ends` */
+    const why = async (ends: (id: string, key: string) => void): Promise<string> => {
+      roster(ofIts({ agent: "claude" }));
+      const { id } = await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/", agentPane: "w1:p1" }), { key } = await controls.start(id, "w1:p1");
+      ends(id, key);
+      return told(id, key);
+    };
+    // the panel goes with its pane, before the control is looked at
+    expect(await why(() => { roster(TWO_TABS.slice(1)); })).toBe(BROWSER_CONTROL_END_REASONS.paneClosed);
+    expect(await why((id) => { panels.close(id); })).toBe(BROWSER_CONTROL_END_REASONS.pageClosed);
+    expect(await why((id) => { controls.close(id); })).toBe(BROWSER_CONTROL_END_REASONS.pageClosed);
+    expect(await why(() => { fake.opened.at(-1)!.crash(); })).toBe(BROWSER_CONTROL_END_REASONS.browserClosed);
+    // what its agent gave up itself is there still
+    expect(await why((id, key) => { controls.endByAgent(id, key); })).toBe(BROWSER_REFUSALS.browser_control_ended.message);
+    // for the last fifty
+    const first = await panels.open({ machineId: "local", paneId: "w1:p1", url: "https://example.com/first" }), { key } = await controls.start(first.id, "w1:p1");
+    controls.close(first.id);
+    for (let n = 0; n < 49; n++) await why((id) => { controls.close(id); });
+    expect(await told(first.id, key)).toBe(BROWSER_CONTROL_END_REASONS.pageClosed);
+    await why((id) => { controls.close(id); });
+    expect(await told(first.id, key)).toBe(BROWSER_REFUSALS.browser_control_ended.message);
+  }));
+
+  it("not for an agent that has just been started, whose pane the kept roster does not show yet, as another page opens", () => withTempDir("ovis-control-", async (dir) => {
+    const fresh = [...TWO_TABS, pane("w1:p4", "w1:t4", "term-d")], { controls, panels, roster: shows } = await setup(dir, pages().open, async () => roster(fresh));
+    const { id } = await panels.open({ machineId: "local", paneId: "w1:p4", url: "https://example.com/", agentPane: "w1:p4" }), { key } = await controls.start(id, "w1:p4");
+    await panels.open({ machineId: "local", paneId: "w1:p4", url: "https://example.com/second", agentPane: "w1:p4" });
+    expect(await controls.act(id, key, { kind: "read" })).toMatchObject({ kind: "read" });
+    shows(fresh);
+    expect(await controls.act(id, key, { kind: "read" })).toMatchObject({ kind: "read" });
   }));
 
   it("with the agent's pane, with the panel, and with the server; not with a tab's hold while the panel stays", () => withTempDir("ovis-control-", async (dir) => {
@@ -924,7 +949,7 @@ describe("a page that nobody uses", () => {
     expect(closed()).toBe(false);
     jest.advanceTimersByTime(1);
     expect([closed(), jest.getTimerCount()]).toEqual([true, 0]);
-    await refused(controls.act(panelId, key, { kind: "read" }), "browser_control_ended");
+    await expect(controls.act(panelId, key, { kind: "read" })).rejects.toMatchObject({ code: "browser_control_ended", message: BROWSER_CONTROL_END_REASONS.unused });
     expect(panels.get(panelId).url).toBe("http://localhost:5173/");
     await controls.start(panelId, "w1:p1");
     expect([fake.opened[1]!.closed, fake.opened[1]!.url()]).toEqual([false, "http://localhost:5173/"]);

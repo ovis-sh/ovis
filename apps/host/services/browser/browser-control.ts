@@ -241,7 +241,7 @@ export class BrowserControls {
     // the panels let a panel go on their own too (a tab no roster ever showed, once their wait is over): its control
     // goes with it. Only the panel is checked here; a pane is checked against a roster as it comes (observe)
     this.unsubscribe = options.panels.subscribe(() => {
-      for (const control of [...this.controls.values()]) if (!taken(control) && (this.paneLeft(control) || this.panelLeft(control))) this.end(control, this.endReason(control));
+      for (const control of [...this.controls.values()]) if (!taken(control) && this.panelLeft(control)) this.end(control, this.endReason(control));
     });
   }
 
@@ -303,6 +303,7 @@ export class BrowserControls {
     while (this.endedReasons.size > 50) this.endedReasons.delete(this.endedReasons.keys().next().value!);
   }
 
+  /** Which of the two it is. A page beside its agent alone goes with the pane, so that comes first. */
   private endReason(control: Control): string {
     return this.paneLeft(control) ? BROWSER_CONTROL_END_REASONS.paneClosed : BROWSER_CONTROL_END_REASONS.pageClosed;
   }
@@ -929,10 +930,10 @@ export class BrowserControls {
     };
   }
 
-  private end(control: Control, reason = "The browser control ended."): void {
+  private end(control: Control, reason?: string): void {
     if (control.ended) return;
     control.ended = true;
-    this.rememberEndedReason(control.panelId, reason);
+    if (reason) this.rememberEndedReason(control.panelId, reason);
     clearTimeout(control.release);
     if (this.controls.get(control.panelId) === control) this.controls.delete(control.panelId);
     if (!control.listed) this.options.panels.release(control.panelId);
