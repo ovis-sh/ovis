@@ -239,8 +239,10 @@ export const FILE_WAYS: Ways = {
     await gone(list);
     // in a narrow window it is the menu, as it was
     await page.setViewportSize({ width: 900, height: 800 });
-    await page.getByRole("button", { name: "Contents", exact: true }).click();
-    await page.getByText("Part 2", { exact: true }).last().click();
+    const menu = page.getByRole("button", { name: "Contents", exact: true });
+    await until(async () => await menu.getAttribute("aria-haspopup") !== null);
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Part 2", exact: true }).click();
     await until(async () => (await page.getByRole("heading", { name: "Part 2", exact: true }).boundingBox())!.y < 100);
   } },
   "the files of a folder are gone through by the keys of a tree": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
