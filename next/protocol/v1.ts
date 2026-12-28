@@ -358,7 +358,7 @@ export type Detail = z.infer<typeof Detail>;
  *   place_tab  a tab goes before another one of its workspace; null: behind them all
  *   order_workspaces  the workspaces stand in this order; one that is not named, after them
  *   to_workspace  a pane goes into a tab of its own in another workspace, with what runs in it. The name of its tab goes
- *              along where it was alone there. The pane keeps its id
+ *              along where it was alone there. The pane keeps its id. On herdr-core it may go to the `loose` one too
  *   bring      a pane of another tab comes right of the pane `beside`, and keeps its id too
  *   swap       two panes of a tab change places
  *   share      another share for one split of a tab. `path` leads to it: false for `first`, true for `second`

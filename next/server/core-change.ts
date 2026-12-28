@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { panesIn, shareAt } from "../protocol/shape.ts";
 import type { Change, Tab, Workspace } from "../protocol/v1.ts";
 import { closedFolder, Refusal } from "./ask.ts";
-import { checkoutOf, isOwn, OTHER, ownDocument, ownId, splitAt, swapped, withPanes } from "./core-layout.ts";
+import { APART, checkoutOf, isOwn, OTHER, ownDocument, ownId, splitAt, swapped, withPanes } from "./core-layout.ts";
 import { folderName, type Reading } from "./runtime.ts";
 import { add, open, type Opens, remove } from "./worktrees.ts";
 
@@ -120,7 +120,7 @@ export async function changeCore(
   /** What a terminal is labeled with to be in that tab. "" takes away what it brings along. */
   const into = (tab: Tab): Record<string, string> => {
     const workspace = seen.workspaces.find(({ tabs }) => tabs.includes(tab.id))!;
-    return { "ovis.worktree": "", ...shared(workspace), "ovis.tab": tab.name ?? "", "herdr.space": workspace.id, "herdr.tab": ownId(tab.id) };
+    return { [APART]: "", "ovis.worktree": "", ...shared(workspace), "ovis.tab": tab.name ?? "", "herdr.space": workspace.id, "herdr.tab": ownId(tab.id) };
   };
   /** Puts a terminal that has come into `tab` right of or under one that was there. */
   const beside = async (tab: Tab, made: string, pane: string, to: "right" | "down"): Promise<void> => arrange(tab.id, ({ shape }, now) => {
@@ -185,8 +185,8 @@ export async function changeCore(
     case "to_workspace": {
       mayChange(seen);
       const { name, shape } = tabOf(seen, change), home = spaceOf(change.workspace);
-      if (home.id === OTHER) throw new Error("These terminals belong to no workspace");
-      await label([change.pane], { "ovis.worktree": "", ...shared(home), "ovis.tab": "pane" in shape && name || "", "herdr.space": home.id, "herdr.tab": `ovis-${crypto.randomUUID()}` });
+      const place = home.id === OTHER ? { [APART]: "1", "ovis.workspace": "", "herdr.space": "", "herdr.tab": "" } : { [APART]: "", ...shared(home), "herdr.space": home.id, "herdr.tab": `ovis-${crypto.randomUUID()}` };
+      await label([change.pane], { "ovis.worktree": "", ...place, "ovis.tab": "pane" in shape && name || "" });
       break;
     }
     case "bring": {
