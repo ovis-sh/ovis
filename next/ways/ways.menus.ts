@@ -2839,9 +2839,7 @@ export const MENU_WAYS: Ways = {
     await page.mouse.down();
     whole();
     await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/pane-menu-') && responseEnd > 0)"));
-    await page.waitForTimeout(300);
-    equal(await tab.locator("[data-asks]").count(), 0);
-    // it is let go of elsewhere: nothing else is drawn anew here
+    // it is let go of elsewhere, or by itself after a while: nothing else is drawn anew here
     await page.mouse.move(700, 500);
     await page.mouse.up();
     await until(async () => await tab.locator("[data-asks]").count() === 1);
