@@ -1320,7 +1320,7 @@ export const TERMINAL_WAYS: Ways = {
       await see(page.getByText(whole).first());
       equal(`${order} ${mine.typed}`, `${order} `);
       pc.off = false;
-      await until(() => mine.opened > opened, 20_000);
+      await until(() => mine.opened > opened);
       await until(() => mine.typed === before);
       await Bun.sleep(700);
       equal(`${order} ${mine.typed}`, `${order} ${before}`);

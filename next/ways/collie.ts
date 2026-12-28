@@ -714,11 +714,13 @@ const WAYS: Way[] = [
       step(asks ? "they are pressed where a program asks for them in full" : n === 51 ? "they are pressed where it asks for nothing" : "they are pressed in the one after it");
       const file = join(ovis.home, `keys-${n}`), all = [...always, ...keys], wanted = all.map(([, bytes]) => `${bytes}|`).join(""), read = (): string => existsSync(file) ? readFileSync(file, "latin1") : "";
       await page.locator(".pane-terminal").click();
-      await page.keyboard.type(`clear; stty raw -echo; printf '${asks}reads-%s' $((${n}+20)); dd bs=1 count=${wanted.length} of=${file} 2> /dev/null; printf '${ends}'; stty sane; echo`);
+      await page.keyboard.type(`clear; stty raw -echo; printf '${asks}reads-%s' $((${n}+20)); dd bs=1 count=${wanted.length} of=${file} 2> /dev/null; printf '${ends}'; stty sane; echo; echo ended-$((${n}+20))`);
       await page.keyboard.press("Enter");
       await see(page.locator("section.terminal").getByText(`reads-${n + 20}`), "that the program reads");
       for (const [key] of all) { await page.keyboard.press(key); await page.keyboard.type("|"); }
       await until(() => read().length >= wanted.length, "all of them", 10_000).catch(() => {});
+      // what it asked for is taken back by then, or the next command would be typed with it
+      await see(page.locator("section.terminal").getByText(`ended-${n + 20}`), "that the program has ended");
       const said = (bytes: string): Record<string, string> => Object.fromEntries(bytes.split("|").slice(0, -1).map((one, at) => [all[at]?.[0] ?? `another one ${at}`, one]));
       same("What the program got", said(read()), said(wanted));
     }
