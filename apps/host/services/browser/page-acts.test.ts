@@ -25,10 +25,10 @@ it("leaves one that a person has cut short as it was then", () => {
   expect(all.all).toEqual([{ n: 1, kind: "type", at: 0, ends: "stopped", secret: true }]);
 });
 
-it("keeps the newest hundred", () => {
+it("keeps the last ten", () => {
   const { all } = acts();
-  for (let n = 0; n < 130; n++) all.did("click", {});
-  expect([all.all.length, all.all[0]?.n, all.all.at(-1)?.n]).toEqual([100, 31, 130]);
+  for (let n = 0; n < 13; n++) all.did("click", {});
+  expect([all.all.length, all.all[0]?.n, all.all.at(-1)?.n]).toEqual([10, 4, 13]);
 });
 
 it("tells nobody how many letters come one by one", () => {

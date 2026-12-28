@@ -23,7 +23,7 @@ export interface Shown {
   uses: boolean;
   /** What it was as the picture came that is shown of it, null where there is none. */
   drawn: Page | null;
-  /** What its agent has done there so far, the oldest first. */
+  /** What its agent did there last, the oldest first. */
   acts: readonly PageAct[];
   /** There is no connection, and not only for a moment. */
   lost: boolean;
@@ -37,7 +37,7 @@ const LOST_MS = 1_000;
 /** The PC says within a second what is marked (next-pages.ts), and Safari holds the place in the clipboard for two. */
 const COPIED_MS = 1_700;
 /** The PC keeps so many of them (page-acts.ts). */
-const MOST_ACTS = 100, NO_ACTS: readonly PageAct[] = [];
+const MOST_ACTS = 10, NO_ACTS: readonly PageAct[] = [];
 
 /** The web page beside one pane, over every connection it takes to show it. What is done while there is none is worth nothing later, and goes nowhere. */
 export class BrowserLine {

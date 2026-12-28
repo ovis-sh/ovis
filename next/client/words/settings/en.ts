@@ -141,7 +141,7 @@ export const words = {
       help: "On this device, the PCs list shows each workspace's agents under it." },
     hideAgents: { label: "Hide the Agents list" },
     agentMoves: { label: "Agents on a web page",
-      help: "What an agent does on a web page is shown over it, on this device. Full: its pointer moves, and a press is marked. Quiet: only where it is and what it does. Off: nothing over the page. The steps under the page stay.",
+      help: "What an agent does on a web page is shown over it, on this device. Full: its pointer moves, and a press is marked. Quiet: only where it is and what it does. Off: nothing over the page.",
       options: { full: "Full", quiet: "Quiet", off: "Off" } },
     statusSigns: { label: "Status indicators",
       help: "How an agent's state is marked in the list and on tabs, on this device. Classic leaves a ready agent unmarked. Earlier Ovis marks an agent at work with a dot that slowly dims and brightens, and is Classic otherwise. Dots and Symbols mark every state, as herdr's terminal app does. Herdr app marks them as that app does: while the list of agents shows, the rows of workspaces have no mark.",
