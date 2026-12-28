@@ -786,6 +786,29 @@ export const TERMINAL_WAYS: Ways = {
     equal(terminal.typed, "");
   } },
 
+  "a line that is back within a moment is told by no word, and the terminal stands as it did": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), lost = page.getByText("Connection lost. Coming back…"), start = new Date("2026-12-28T00:00:00Z");
+    await page.clock.install({ time: start });
+    terminal.print("$ here");
+    await open(TERMINAL);
+    await shows(page, "$ here");
+    await page.clock.pauseAt(new Date(start.getTime() + 60_000));
+    // the page itself begins it anew as somebody comes back to it, and the PC answers late
+    terminal.misses = true;
+    const { opened } = terminal;
+    await page.evaluate("dispatchEvent(new Event('online'))");
+    await until(() => terminal.opened > opened);
+    await page.clock.runFor(2_500);
+    equal(await lost.count(), 0);
+    await shows(page, "$ here");
+    await page.clock.runFor(700);
+    await see(lost.first());
+    terminal.misses = false;
+    terminal.cut();
+    await until(async () => { await page.clock.runFor(500); return await lost.count() === 0; });
+    await shows(page, "$ here");
+  } },
+
   "a terminal waits for the PC to confirm input even with a live list": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     const start = new Date("2026-12-28T00:00:00Z");
@@ -797,7 +820,9 @@ export const TERMINAL_WAYS: Ways = {
     await until(async () => { await page.clock.runFor(20); return terminal.opened > 0; });
     const footStatus = page.locator("footer");
     await see(footStatus.getByText("Connected", { exact: true }));
-    await page.clock.runFor(1_600);
+    await page.clock.runFor(2_500);
+    equal(await page.getByText("Opening the terminal…").count(), 0);
+    await page.clock.runFor(700);
     await see(footStatus.getByText("Opening the terminal…", { exact: true }));
     terminal.redraw();
     await page.clock.resume();
@@ -1185,6 +1210,8 @@ export const TERMINAL_WAYS: Ways = {
     await tap(canvas(page));
     pc.off = true;
     pc.cut();
+    // what goes out before that is seen may have arrived, and waits in no line
+    await see(page.getByText("Connection lost. Coming back…"));
     await page.keyboard.type("lss");
     await page.keyboard.press("Backspace");
     await page.keyboard.type(" -a");
@@ -1729,6 +1756,8 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => typing(page));
     pc.off = true;
     pc.cut();
+    // what is typed before the page has noticed is told of elsewhere
+    await see(page.getByText("Connection lost. Coming back…"));
     await page.keyboard.type("rm old");
     await goes("count");
     // the terminal that was typed in is put away before there is a line again
@@ -1746,6 +1775,71 @@ export const TERMINAL_WAYS: Ways = {
     await until(async () => await page.getByRole("textbox", { name: "Input line" }).inputValue() === "rm old");
     await Bun.sleep(500);
     deepEqual([mine.typed, theirs.typed], ["", "ls"]);
+  } },
+
+  "what is typed into a line that is dead before anybody has noticed is kept to be looked at once somebody has gone to another pane": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const mine = pc.terminal("pay"), theirs = pc.terminal("count"), goes = (pane: string): Promise<unknown> => page.evaluate((pane) => { history.pushState(null, "", `/pane/${pane}/terminal`); dispatchEvent(new PopStateEvent("popstate")); }, pane);
+    mine.print("$ mine");
+    theirs.print("$ theirs");
+    await open(TERMINAL);
+    await shows(page, "mine");
+    await canvas(page).click();
+    await until(() => typing(page));
+    mine.dead = true;
+    await page.keyboard.type("rm old");
+    await goes("count");
+    await shows(page, "theirs");
+    const note = page.getByRole("status").filter({ hasText: "The connection was lost as you left a terminal." });
+    await see(note);
+    await note.getByRole("button", { name: "Recover unsent text" }).click();
+    const window = page.getByRole("dialog", { name: "Recover unsent text" });
+    await see(window.getByText("rm old", { exact: true }));
+    await see(window.getByText("May have arrived already"));
+    await page.keyboard.press("Escape");
+    await gone(window);
+    // nothing types it, there or here, and it stands in no line that an Enter sends
+    mine.dead = false;
+    await goes("pay");
+    await shows(page, "mine");
+    await Bun.sleep(300);
+    deepEqual([mine.typed, theirs.typed, await page.getByRole("textbox", { name: "Input line" }).count()], ["", "", 0]);
+  } },
+
+  "what goes into the dead line of a shell behind an Enter may be a password: that something did is told, and it is kept nowhere": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const mine = pc.terminal("log"), theirs = pc.terminal("count");
+    mine.print("$ mine");
+    theirs.print("$ theirs");
+    await open("/pane/log/terminal");
+    await shows(page, "mine");
+    await canvas(page).click();
+    await until(() => typing(page));
+    await page.keyboard.type("sudo make");
+    await page.keyboard.press("Enter");
+    await until(() => mine.typed === "sudo make\r");
+    mine.print("\r\n");
+    mine.dead = true;
+    await page.keyboard.type("hunter2");
+    await page.evaluate(() => { history.pushState(null, "", "/pane/count/terminal"); dispatchEvent(new PopStateEvent("popstate")); });
+    await shows(page, "theirs");
+    const note = page.getByRole("status").filter({ hasText: "It was not kept, as it may have been a password." });
+    await see(note);
+    equal(await note.getByRole("button", { name: "Recover unsent text" }).count(), 0);
+    equal(await page.evaluate("JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes('hunter2')"), false);
+    // what may be kept of another terminal is told beside that, and led to
+    theirs.dead = true;
+    await canvas(page).click();
+    await until(() => typing(page));
+    await page.keyboard.type("rm old");
+    mine.dead = false;
+    await page.evaluate(() => { history.pushState(null, "", "/pane/log/terminal"); dispatchEvent(new PopStateEvent("popstate")); });
+    const both = page.getByRole("status").filter({ hasText: "It was not kept, as it may have been a password." }).filter({ hasText: "What you typed there last may not have arrived. It is kept." });
+    await see(both);
+    await see(both.getByRole("button", { name: "Recover unsent text" }));
+    await both.getByRole("button", { name: "Dismiss" }).click();
+    await gone(both);
+    deepEqual([mine.typed, theirs.typed], ["sudo make\r", ""]);
   } },
 
   "Esc and Ctrl+C of the keys go to the program while a word is composed in the line, whose words stay": { async walk({ page, pc, open }) {
@@ -5038,6 +5132,8 @@ export const TERMINAL_WAYS: Ways = {
       const rows = (): Promise<Record<string, number>> => menu.locator("button, a").evaluateAll((all) => Object.fromEntries(all.map((one) => [one.textContent, Math.round(one.getBoundingClientRect().top)])));
       await see(menu.getByRole("button", { name: "Find in terminal" }));
       await see(menu.getByText("Copy link"));
+      // it comes up from below: two looks at it may find it where it stood still for a moment
+      await until(() => menu.evaluate((menu) => menu.getAnimations().length === 0 && Math.round(menu.getBoundingClientRect().bottom) === innerHeight));
       const before = await until(async () => { const one = await rows(); await Bun.sleep(100); return JSON.stringify(one) === JSON.stringify(await rows()); }).then(rows);
       equal(await late.count(), 0);
       let stood = before;

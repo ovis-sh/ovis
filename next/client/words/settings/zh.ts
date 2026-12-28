@@ -46,7 +46,7 @@ export const words: SettingsWords = {
   },
   alerts: {
     device: "此设备上的提醒", turnOn: "开启提醒", turnOff: "关闭", httpsOnly: "推送提醒需要 HTTPS 或 localhost。在 iPhone 上请使用添加到主屏幕的应用。",
-    denied: "请在浏览器设置中允许通知，然后重试。", when: "何时提醒我", question: "需回应", permission: "需要权限",
+    denied: "请在浏览器设置中允许通知，然后重试。", deniedPhone: "请在手机的设置中允许 Ovis 的通知，然后重试。", when: "何时提醒我", question: "需回应", permission: "需要权限",
     longDone: "长时间的一轮完成", anyDone: "每一轮完成", workers: "其他 Agent 委托的任务完成", error: "因错误停止", sound: "播放提示音", fromPc: (name) => `来自 ${name} 的提醒`,
   },
   shortcuts: {
@@ -61,6 +61,7 @@ export const words: SettingsWords = {
     },
   },
   about: {
+    noTimings: "尚未测量", timed: (n) => `已测量 ${n} 次`, firstScreen: (ms) => `首屏通常 ${ms} 毫秒`,
     version: "Ovis", running: (v) => `正在运行 ${v}`, versionHelp: "此电脑上正在运行的 Ovis 版本。“更新并重启”会安装所显示的版本，然后重启 Ovis。", latest: "已是最新版本。", newer: (v) => `新版本 ${v} 可用。`, check: "检查更新", updateHerdr: "更新 herdr", updatingHerdr: "正在更新 herdr…", herdrFailed: "未能更新 herdr，且没有输出原因。",
     herdrHelp: "在运行此应用的电脑上安装最新的 herdr，并把正在运行的窗格迁移到新版本。窗格和 Agent 会继续运行，已打开的终端会重新连接。",
     herdrStale: (installed, running) => `已安装 herdr ${installed}，但正在运行的服务器是 ${running}。更新会把你的窗格移到已安装的版本上。`,
@@ -179,6 +180,7 @@ export const words: SettingsWords = {
     speed: { label: "此设备的响应速度" },
   },
   old: {
+    installApp: "将 Ovis 安装为应用", installHelp: "拥有独立的窗口和图标。",
     sidebar: "侧边栏", fileFormat: "文件格式", import: "导入", record: "录制", resetShortcuts: "重置快捷键", editKeyBar: "编辑按键栏", sendTest: "发送测试", copy: "复制", install: "安装",
     offHere: "在此设备上已关闭", alertsOff: "提醒已关闭", sent: "测试提醒已发送。请检查此设备是否收到。", sendFailed: "无法发送测试提醒。请重试。", missing: "此设备没有推送订阅。请重新开启提醒。",
     gone: "此设备的提醒连接已失效。请重新开启提醒以重新连接。", onAgain: "重新开启提醒", onlyWatches: "此设备只能查看。", sending: "正在发送…",
