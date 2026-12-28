@@ -32,6 +32,7 @@ import { hasEnded, isUnwritten, rowsOf } from "./rows.ts";
 import { isLeft } from "./scroll.ts";
 
 const useOpened = later(() => import("./opened.tsx"));
+const useHands = later(() => import("./hands.tsx"));
 /** So long after they sent a command nobody expects any more to be led anywhere for it. */
 const LEADS_MS = 5_000;
 /** So much later at most a PC sees that a turn is over. One that says after that that the agent works is right. */
@@ -147,15 +148,14 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
     all.push(drafts.of(draftKey));
     drafts.put(draftKey, all.reduce((before, next) => joined(before, next)));
   };
-  // A late receipt can belong to a different conversation or even a previous run with the same pane id.
-  const [lacks, setLacks] = useState<string | null>(null), lost = sent.flatMap(({ request, what, state, why, noEnter }) => {
+  // A late receipt can belong to a different conversation or a previous run with the same pane id.
+  const [lacks, setLacks] = useState<string | null>(null), lost = sent.some((one) => one.what.kind === "message" && isOpen(one)) ? [] : sent.flatMap(({ request, what, state, why, noEnter }) => {
     if (what.kind !== "message") return [];
     const refused = state === "refused" && (why === "not_installed" || why === "signed_out" || why === "linked" || (what.begun && (why === "conversation" || why === "no_agent")));
-    // The server emits noEnter only while the intended process and conversation still stand.
-    const stopped = state === "unclear" && noEnter && !isAnother(pc, what.run);
-    return stopped || (!sent.some((one) => one.what.kind === "message" && isOpen(one)) && refused) ? [{ request, text: what.text }] : [];
+    const stopped = state === "unclear" && noEnter && connected && what.run === run && what.conversation === conversation;
+    return refused || stopped ? [{ request, text: what.text }] : [];
   });
-  const opened = useOpened((pane.handed ?? pane.page) !== undefined);
+  const opened = useOpened((pane.handed ?? pane.page) !== undefined), hands = useHands((pane.hands ?? []).length > 0);
   const last = question && answerTo(sent, address, question), taken = last?.state === "delivered" ? last.request : undefined;
   // one that was taken before the question came up: somebody has come back to it since
   const [came, setCame] = useState({ question: question?.id, past: taken });
@@ -173,6 +173,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
       {/* one can still answer and write, and sees what did not go */}
       <Held of={conversation} instead={(again, error) => <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-safe-4 pb-2"><Broken again={again} error={error} />{rowsOf([], shows.filter((one) => isOpen(one) || isTrouble(one) || one.waits), { resting: false, thinking: false }).map((row) => <RowView key={row.id} row={row} reader={reader} act={act} />)}</div>}><Limits.Provider value={limits}><ChatBox ref={chat} reader={reader} pc={ofPc} pane={now} sent={shows} carded={question?.id} act={act} drafts={pc.watch || !pane.agent ? null : drafts} draftKey={draftKey} front={front} inSight={seen} offer={offer} ends={ends} /></Limits.Provider></Held>
       {question && <Card key={question.id} address={address} question={question} behind={behind} sent={answered} drafts={drafts} answer={answer} watch={pc.watch} terminal={terminal} />}
+      {hands && pane.hands && pane.hands.length > 0 && <hands.Hands pc={pc} hands={pane.hands} asks={question !== undefined} behind={behind} outbox={outbox} drafts={drafts} />}
       {opened && pane.agent && (pane.handed ? <opened.Handed pc={pc} pane={pane} /> : pane.page && <opened.Opened key={pane.page.at} pc={pc} pane={pane.id} page={pane.page} />)}
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
