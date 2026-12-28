@@ -123,9 +123,9 @@ look() {
   # what the profiles are called, without the addresses of their accounts. Some an echo makes other signs of a backslash
   printf 'profiles %s\\n' "$(sed -nE 's/"(user_name|gaia_name|gaia_id)":"([^"\\\\]|\\\\.)*"/"\\1":""/g; s/.*"info_cache":(\\{.*\\}),"last_active_profiles".*/\\1/p' "$data/Local State")"
   for one in "$data"/*/Extensions/${EXTENSION}/*/manifest.json; do [ -f "$one" ] && echo "has \${one#"$data"/}"; done
-  echo networks
-  if [ "$system" = Darwin ]; then ifconfig; else ip -o address; fi
+  networks
 }
+networks() { echo networks; if [ "$system" = Darwin ]; then ifconfig; else ip -o address; fi; }
 hand() { plain "$1" | nc -U -w 5 "$(readlink "$data/SingletonSocket")"; }
 start() {
   if [ "$system" = Darwin ] && [ -z "$own" ]; then open -g -a "Google Chrome"; else nohup "$program" "--user-data-dir=$data" >/dev/null 2>&1 </dev/null & fi
@@ -137,7 +137,7 @@ while read -r id what one; do
   look) look | says "$id" ;;
   hand) hand "$one" | says "$id" ;;
   start) start; echo | says "$id" ;;
-  name) name "$one" | says "$id" & ;;
+  name) { name "$one"; networks; } | says "$id" & ;;
   esac
 done
 } 2>/dev/null
@@ -209,15 +209,19 @@ export async function far({ host, socket, config, program, data, before }: FarOp
   const close = (): void => ssh.kill();
   port.promise.catch(() => undefined);
   let networks: string[] = [];
+  /** It says so with each name that it is asked for, too: somebody may have carried it into another one since. The lines that are left are what it was asked. */
+  const isIn = (answer: string): string[] => {
+    const all = answer.split("\n"), at = all.lastIndexOf("networks"), its = at < 0 ? [] : all.slice(at).flatMap(networksOf);
+    if (its.length === 0) throw new NotReached("system", "it does not say which networks it is in");
+    networks = its;
+    return all.slice(0, at);
+  };
   /** the names that are looked up just now */
   const looking = new Map<string, Promise<string[]>>();
   try {
     const [its, self] = await Promise.all([inTime(port.promise, ANSWERS_MS), asks(shell(mark, ...[program, data, before].map((one = "") => coded(one, "utf8", "base64"))))]);
     const looks = async (): Promise<Found> => {
-      const all = (await asks("look")).split("\n"), one = (word: string): string | undefined => all.find((line) => line.startsWith(`${word} `))?.slice(word.length + 1).trim() || undefined;
-      const its = all.slice(all.lastIndexOf("networks")).flatMap(networksOf);
-      if (its.length === 0) throw new NotReached("system", "it does not say which networks it is in");
-      networks = its;
+      const all = isIn(await asks("look")), one = (word: string): string | undefined => all.find((line) => line.startsWith(`${word} `))?.slice(word.length + 1).trim() || undefined;
       return {
         mac: one("system") === "Darwin", there: all.includes("there"), open: all.includes("open"), screen: all.includes("screen"), version: parseInt(one("version") ?? "0"), last: one("last"), profiles: called(one("profiles") ?? ""),
         having: new Map(all.flatMap((line) => { const [, profile, version] = /^has ([^/]+)\/Extensions\/\w+\/([^/_]+)/.exec(line) ?? []; return profile === undefined ? [] : [[profile, version!]]; })),
@@ -235,7 +239,7 @@ export async function far({ host, socket, config, program, data, before }: FarOp
         if (!/^[\w.-]+$/.test(host)) return Promise.resolve([]);
         const before = looking.get(host);
         if (before) return before;
-        const found = asks("name", host).then((answer) => [...new Set(answer.split("\n").filter((one) => isIP(one) !== 0))]), over = (): void => { looking.delete(host); };
+        const found = asks("name", host).then((answer) => [...new Set(isIn(answer).filter((one) => isIP(one) !== 0))]), over = (): void => { looking.delete(host); };
         looking.set(host, found);
         // whoever has that name may have it lead somewhere else a moment later
         found.then(over, over);

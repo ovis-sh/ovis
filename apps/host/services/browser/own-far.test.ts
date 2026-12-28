@@ -127,14 +127,15 @@ describe.skipIf(!has("ip", "ifconfig"))("what stands there", () => {
     untouched(dir);
   }));
 
-  /** That computer is this one, but for the system that it says it has, and what that says of its networks. */
+  /** That computer is this one, but for the system that it says it has, what that says of its networks, and where each name leads. */
   const says = (system: "Darwin" | "Linux"): string => `echo "Allocated port ${PORT} for remote forward to $OVIS_TEST_SOCKET:-2" >&2
-{ printf '%s\\n' 'uname() { echo ${system}; }' '${system === "Darwin" ? "ifconfig" : "ip"}() { cat "$OVIS_TEST_SOCKET.networks"; }'; cat; } | /bin/sh`;
-  const looks = (system: "Darwin" | "Linux", networks: string, run: (given: { networks: () => Promise<readonly string[]>; opens: (host: string) => Promise<boolean> }) => Promise<void>): Promise<void> => withSsh(says(system), async ({ dir, reaches }) => {
-    writeFileSync(join(dir, "own.networks"), networks);
+{ printf '%s\\n' 'uname() { echo ${system}; }' '${system === "Darwin" ? "ifconfig" : "ip"}() { cat "$OVIS_TEST_SOCKET.networks"; }' 'getent() { echo "93.184.215.14  STREAM $2"; }'; cat; } | /bin/sh`;
+  const looks = (system: "Darwin" | "Linux", networks: string, run: (given: { networks: () => Promise<readonly string[]>; opens: (host: string) => Promise<boolean>; moves: (networks: string) => void }) => Promise<void>): Promise<void> => withSsh(says(system), async ({ dir, reaches }) => {
+    const moves = (now: string): void => { writeFileSync(join(dir, "own.networks"), now); };
+    moves(networks);
     const there = await reaches({ program: "/nowhere", data: "/nowhere" });
     try {
-      await run({ networks: async () => { await there.looks(); return there.networks(); }, opens: async (host) => { const its = sites({ resolve: async () => [], networks: there.networks }); return its.named(`http://${host}/`) && await its.leads(`http://${host}/`); } });
+      await run({ moves, networks: async () => { await there.looks(); return there.networks(); }, opens: async (host) => { const its = sites(there); return its.named(`http://${host}/`) && await its.leads(`http://${host}/`); } });
     } finally { there.close(); }
   });
 
@@ -169,6 +170,15 @@ describe.skipIf(!has("ip", "ifconfig"))("what stands there", () => {
       ["Darwin", "\tinet 127.0.0.1 netmask 0xff000000\n\tinet 93.184.216.34 --> 93.184.216.35 netmask"], ["Darwin", "\tinet 127.0.0.1 netmask 0xff000000\n\tinet6 2606:2800:220::1"], ["Darwin", ""],
     ] as const) await looks(system, line, async ({ networks }) => { expect([line, await whyOf(networks())]).toEqual([line, "system"]); });
   });
+
+  test("it says which networks it is in with each name that it is asked for: somebody may have carried it into another one, and it is kept out of that from then on", () => looks("Linux", "1: lo    inet 127.0.0.1/8 scope host lo\n", async ({ networks, opens, moves }) => {
+    expect([await networks(), await opens("93.184.216.36")]).toEqual([["127.0.0.1/8"], true]);
+    moves("1: lo    inet 127.0.0.1/8 scope host lo\n2: eth0    inet 93.184.216.34/24 scope global eth0\n");
+    expect([await opens("shop.test"), await opens("93.184.216.36")]).toEqual([true, false]);
+    // one that is not understood opens nothing
+    moves("1: lo    inet 127.0.0.1/8 scope host lo\n2: eth0    inet 93.184.216.34 scope global eth0\n");
+    expect(await opens("shop.test")).toBe(false);
+  }));
 
   test("where a name leads is asked each time, and an answer is good for nobody who asks later: it may lead somewhere else by then", () => withSsh(`echo "Allocated port ${PORT} for remote forward to $OVIS_TEST_SOCKET:-2" >&2
 { printf '%s\\n' 'uname() { echo Linux; }' 'getent() { echo "$2" >> "$OVIS_TEST_SOCKET.looked"; cat "$OVIS_TEST_SOCKET.names"; }'; cat; } | /bin/sh`, async ({ dir, reaches }) => {
