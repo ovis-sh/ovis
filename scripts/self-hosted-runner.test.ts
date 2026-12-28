@@ -252,15 +252,16 @@ function runRunner(options: {
   const stderr = openSync(err, "w");
   const child = spawn("bash", ["-c", 'code=$1; shift; bash "$@"; echo "$?" > "$code"', "launcher", code, ...args], { env, stdio: ["ignore", stdout, stderr], detached: true });
   try {
-    // However long a loaded machine takes over its many small steps: hung is one that called and said nothing new for 10 s
-    for (let seen = "", since = Date.now(); !read(code).endsWith("\n"); Bun.sleepSync(5)) {
+    // However long a loaded machine takes over its many small steps: hung is one that calls and says nothing new. The test's own
+    // limit cannot end it while this waits
+    for (let seen = "", since = Date.now(), began = since; !read(code).endsWith("\n"); Bun.sleepSync(5)) {
       const now = read(logPath) + read(out) + read(err);
       if (now !== seen) [seen, since] = [now, Date.now()];
-      else if (Date.now() - since > 10_000) throw new Error(`the launcher hung:\n${now}`);
+      if (Date.now() - since > LOADED_BOUND_MS || Date.now() - began > HUNG_RUN_MS) throw new Error(`the launcher ${now === seen && Date.now() - since > LOADED_BOUND_MS ? "hung" : "never ended"}:\n${now}`);
     }
     return { result: { status: Number(read(code)), stdout: read(out), stderr: read(err) }, calls: read(logPath), envFile };
   } finally {
-    endAll(child.pid!);
+    endAll(tempDir);
     closeSync(stdout);
     closeSync(stderr);
     rmSync(tempDir, { recursive: true, force: true });
@@ -268,25 +269,19 @@ function runRunner(options: {
 }
 
 /**
- * Ends `pid`, which leads a group of its own, and all it started. run.sh runs its loops in groups of their own, which a signal to its own does not
- * reach, and a SIGKILL leaves its EXIT trap no chance to end them. Each is stopped before its children are looked for,
- * so none starts another one meanwhile.
+ * Ends all that was started for the run in `tempDir`, by the name of that folder, which each has in its environment and nothing
+ * else has. run.sh runs its loops in groups of their own, which a signal to its own does not reach and which outlive it, and a
+ * SIGKILL leaves its EXIT trap no chance to end them. Another one may be started before its turn comes: until none is left.
  */
-function endAll(pid: number): void {
-  const signal = (one: number, name: "SIGSTOP" | "SIGKILL"): void => {
-    try { process.kill(one, name); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
-  };
-  const all = new Set([pid]);
-  signal(pid, "SIGSTOP");
-  for (let before = 0; before < all.size;) {
-    before = all.size;
-    for (const line of spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" }).stdout.split("\n")) {
-      const [own, parent] = line.trim().split(/\s+/).map(Number);
-      if (own && parent && all.has(parent) && !all.has(own)) { all.add(own); signal(own, "SIGSTOP"); }
+function endAll(tempDir: string): void {
+  for (let left = true; left;) {
+    left = false;
+    for (const line of spawnSync("ps", ["axeww", "-o", "pid=,command="], { encoding: "utf8", maxBuffer: 1 << 28 }).stdout.split("\n")) {
+      if (!line.includes(`${tempDir}/`)) continue;
+      left = true;
+      try { process.kill(Number.parseInt(line, 10), "SIGKILL"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
     }
   }
-  // and its own group, where one it left behind has another parent by now
-  for (const one of [...all, -pid]) signal(one, "SIGKILL");
 }
 
 type RunnerOptions = NonNullable<Parameters<typeof runRunner>[0]>;
@@ -328,7 +323,7 @@ function launchRunner(options: RunnerOptions) {
     },
     async [Symbol.asyncDispose]() {
       // its loops outlive a SIGKILL of the launcher alone and would poll the fixtures deleted below
-      endAll(child.pid!);
+      endAll(tempDir);
       await exited;
       closeSync(stdout);
       closeSync(stderr);
@@ -1354,7 +1349,7 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
       const reached = await endsWithin(["sh", "-c", 'i=1; while [ "$i" -le "$1" ]; do echo go > "$0.$i"; i=$((i + 1)); done', gate, String(tokens)], LOADED_BOUND_MS);
       return { reached, calls: readFileSync(logPath, "utf8") };
     } finally {
-      endAll(child.pid!);
+      endAll(tempDir);
       await exited;
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -1699,7 +1694,7 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
         expect(readFileSync(logPath, "utf8").split("\n").some((call) => runnerRun.test(call))).toBe(false);
         expect(stderr).toContain("changed while this slot got ready");
       } finally {
-        endAll(child.pid!);
+        endAll(tempDir);
         await exited;
         rmSync(tempDir, { recursive: true, force: true });
       }
