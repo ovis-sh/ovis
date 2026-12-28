@@ -13,7 +13,7 @@ export function buildDemo(directory: string, site = false): void {
     writeFileSync(join(directory, "app", "index.html"), `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><base href="../">
 <title>Ovis demo</title><script>
   const lang = new URLSearchParams(location.search).get("lang");
-  const home = location.pathname.replace(/\/app(?:\/index\.html)?\/?$/, "/");
+  const home = location.pathname.replace(/[/]app(?:[/]index[.]html)?[/]?$/, "/");
   location.replace(home + (/^(en|ko|ja|zh)$/.test(lang) ? "?lang=" + lang : "") + location.hash);
 </script><a href="../">Ovis demo</a>`);
   }
