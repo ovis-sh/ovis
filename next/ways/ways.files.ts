@@ -230,8 +230,7 @@ export const FILE_WAYS: Ways = {
     await until(async () => await now() === "Part 4");
     const top = async (): Promise<number> => (await page.getByRole("heading", { name: "Part 4", exact: true }).boundingBox())!.y;
     await until(async () => await top() < 100);
-    await page.getByRole("heading", { name: "Part 4", exact: true }).hover();
-    await page.mouse.wheel(0, 1400);
+    await page.locator("article").evaluate((text) => { text.parentElement!.scrollTop += 1_400; });
     await until(async () => !["Part 0", "Part 4", ""].includes(await now()));
     // the last one cannot come up to the edge, and is the one all the same
     await row(10).click();
