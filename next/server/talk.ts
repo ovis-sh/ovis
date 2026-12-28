@@ -118,7 +118,8 @@ const rests = ({ status }: Look["state"]): boolean => status === "idle" || statu
 
 /** The one that types into the panes: one thing at a time in each, and never without having seen what it types into. */
 export class Talk {
-  #stopped = new Map<string, number>();
+  #stopped = new Map<string, /* each time that such keys went in, as far back as its agent knows of them */ readonly number[]>();
+  #pressed(pane: string): readonly number[] { return this.#stopped.get(pane) ?? []; }
   /** By pane, what was sent there in this turn, in order: an agent that is stopped may put some of it back into its line. `before` is the resting mark before a message that was delivered before the runtime reported working. */
   #said = new Map<string, { before: string | null; at: number; items: readonly Said[] }>();
   /** By pane, what it put back there, at which stop. */
@@ -559,7 +560,7 @@ export class Talk {
     try {
       const works = (now: Look | null): boolean => (now?.state.status === "working" && !now.state.background) || now?.state.status === "unknown";
       const keys = ({ agent, screen }: Look): string | null =>
-        Date.now() < (this.#stopped.get(pane) ?? 0) + AGAIN_MS ? null : agent?.stop ? agent.stop(screen) : "esc";
+        Date.now() < (this.#pressed(pane).at(-1) ?? 0) + AGAIN_MS ? null : agent?.stop ? agent.stop(screen) : "esc";
       let look = await this.#look(pane);
       const said = this.#said.get(pane);
       // a message that began this turn may have been delivered before the runtime heard that the agent works
@@ -579,8 +580,11 @@ export class Talk {
         : !works(now) ? { result: "delivered" } : keys(now) ? null : { result: "refused", why: "failed" };
       const ended = ends(look), stood = look && line(look);
       if (ended) return ended;
-      const forgets = look?.agent?.forgets === undefined ? 0 : (this.#stopped.get(pane) ?? -Infinity) + look.agent.forgets, left = forgets - Date.now();
-      if (left < FORGETS_MS.before && left > -FORGETS_MS.after) await Bun.sleep(left + FORGETS_MS.after);
+      // those of each stop, as a later one ends none of them
+      for (const at of look?.agent?.forgets === undefined ? [] : this.#pressed(pane)) {
+        const left = at + look!.agent!.forgets! - Date.now();
+        if (left < FORGETS_MS.before && left > -FORGETS_MS.after) await Bun.sleep(left + FORGETS_MS.after);
+      }
       if (await this.chats.hasLeft(pane, conversation, "", { stopping: true })) return { result: "refused", why: "conversation" };
       // that takes time, in which the turn may end: at rest the same key opens or closes something else
       look = await this.#look(pane);
@@ -622,11 +626,12 @@ export class Talk {
     for (let more = agent?.turn ? MORE : 0; ; more--) {
       access?.throwIfAborted();
       if (more < MORE && agent?.turn && await this.chats.hasLeft(pane, conversation, "", { stopping: true })) return false;
-      this.#stopped.set(pane, Date.now());
+      const earlier = this.#pressed(pane).filter((at) => Date.now() - at < (agent?.forgets ?? 0) + FORGETS_MS.after), begun = Date.now();
+      this.#stopped.set(pane, [...earlier, begun]);
       await this.#press(pane, key, access);
       // on a PC that is slow for a moment both a key and a look can take long
       const pressed = Date.now();
-      this.#stopped.set(pane, pressed);
+      this.#stopped.set(pane, [...earlier, begun, pressed]);
       let over = 0, draws = 0;
       await this.#see(pane, (now, from) => {
         over = isOver(now) ? over + 1 : 0;
