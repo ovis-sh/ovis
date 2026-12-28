@@ -20,16 +20,18 @@ export function useColours(path: string, texts: readonly string[]): Token[][][] 
   return done?.of === texts ? done.lines : null;
 }
 
-/** Whether one of these texts would have its colours and is only too long for them; of a language nobody knows it says nothing. */
+/** So much of a text tells whether it has any colours: the highlighter takes a language it does not know as well, and gives it none. */
+const PROBE = 2_000;
+/** Whether one of these texts would have its colours and is only too long for them. */
 export function useTooLong(path: string, texts: readonly string[]): boolean {
-  const language = languageOf(path), isLong = texts.some((text) => text.length > MOST), [known, setKnown] = useState<string | null>(null);
+  const long = texts.find((text) => text.length > MOST), [found, setFound] = useState<string>();
   useEffect(() => {
-    if (!isLong) return;
+    if (long === undefined) return;
     let here = true;
-    coloured("", language).then(() => { if (here) setKnown(language); }, () => {});
+    coloured(long.slice(0, PROBE), languageOf(path)).then((tokens) => { if (here && tokens?.some(({ type }) => type)) setFound(long); }, () => {});
     return () => { here = false; };
-  }, [language, isLong]);
-  return isLong && known === language;
+  }, [path, long]);
+  return long !== undefined && found === long;
 }
 export const TooLong = () => <p role="status" className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.longToColour}</p>;
 

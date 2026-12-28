@@ -311,11 +311,12 @@ export const FILE_WAYS: Ways = {
     pc.files.set(`${SHOP}/logo.svg`, "<svg/>"); pc.files.set(`${SHOP}/.env.local`, "A=1");
     await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/one.md`)}`);
     await see(page.locator("[data-box]").getByRole("heading", { name: "one.md" }));
-    const at = (name: string) => page.locator("[data-box]:not([hidden]) li a", { hasText: name }).first(), sign = async (name: string): Promise<string> => await at(name).locator("svg").first().getAttribute("class") ?? "";
+    const at = (name: string) => page.locator("[data-box]:not([hidden]) li a", { hasText: name }).first();
     await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
     await page.getByRole("button", { name: "Keep it here" }).last().click();
     await see(at("logo.svg"));
-    deepEqual([/image/.test(await sign("logo.svg")), /json/.test(await sign("package.json")), /text/.test(await sign("README.md"))], [true, true, true]);
+    // which one each has is told in kinds.test.ts
+    equal(new Set(await Promise.all(["logo.svg", "package.json", "README.md"].map((name) => at(name).locator("svg").first().innerHTML()))).size, 3);
     await page.getByRole("button", { name: "docs", exact: true }).click();
     await until(async () => await at("one.md").getAttribute("aria-current") === "true");
     equal(await at("two.md").getAttribute("data-open"), null);
@@ -332,8 +333,7 @@ export const FILE_WAYS: Ways = {
     await see(page.locator(".c-kwd").first());
     equal(await said.count(), 0);
     await go("long.txt", "words");
-    // its language was asked for as well by then
-    await page.waitForFunction(() => performance.getEntriesByType("resource").length > 0);
+    // the part that gives colours is here since the first file: what it says of this one comes at once
     await Bun.sleep(500);
     equal(await said.count(), 0);
   } },
