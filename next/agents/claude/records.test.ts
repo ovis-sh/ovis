@@ -301,6 +301,19 @@ it("tells what Claude wrote for whoever comes back, without how that is turned o
   expect((await records.work!(two, true)).worked).toBeWithin(69_000, 72_000);
 });
 
+it("counts no pause as work, between commands that Claude answers itself, before the next message or after a turn that was cut off", async () => {
+  const at = (seconds: number): string => new Date(Date.UTC(2026, 11, 28, 2) + seconds * 1_000).toISOString(), says = (seconds: number, stop: string | null, text: string): Json => line({ type: "assistant", timestamp: at(seconds), message: { stop_reason: stop, content: [{ type: "text", text }] } });
+  const asks = (seconds: number): Json => user("go", { timestamp: at(seconds), promptSource: "typed", permissionMode: "default" }), effort = (seconds: number): Json[] => ["<command-name>/effort</command-name>\n<command-args>medium</command-args>", "<local-command-stdout>Set effort level to medium</local-command-stdout>"].map((text) => user(text, { timestamp: at(seconds) }));
+  const worked = async (...lines: Json[]): Promise<number> => { const file = join(folder, `${crypto.randomUUID()}.jsonl`); writeFileSync(file, lines.map((value) => `${JSON.stringify(value)}\n`).join("")); return (await records.work!(file, true)).worked; };
+  const turn = [asks(0), says(14, "end_turn", "Done.")], commands = [1_161, 1_170, 3_390, 11_580].flatMap(effort);
+  expect(await worked(...turn, ...commands)).toBe(14_000);
+  expect(await worked(...turn, ...commands, asks(20_000), says(20_005, "end_turn", "Done."))).toBe(19_000);
+  // one on the way of a turn takes nothing of that away
+  expect(await worked(asks(0), says(5, null, "First."), ...effort(8), says(20, "end_turn", "Done."))).toBe(20_000);
+  // the program went in the midst of its turn
+  expect(await worked(asks(0), says(5, null, "First."), ...effort(9_000), ...effort(9_900), asks(10_000), says(10_002, "end_turn", "Done."))).toBe(7_000);
+});
+
 it("reads what a conversation is called once while its record stands as it did, and anew once it has more or was written anew", async () => {
   const file = join(folder, "called.jsonl"), asText = (...lines: Json[]): string => lines.map((one) => `${JSON.stringify(one)}\n`).join("");
   /** What it is called, and whether anything was read to tell. */

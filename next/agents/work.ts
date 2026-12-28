@@ -132,7 +132,8 @@ export class Work {
     if (begins || item.type === "over") { rests(); this.#questions.clear(); }
     if (asks) this.#questions.add(item.call);
     if (item.type === "answer" && this.#questions.delete(item.call) && item.at && this.#at) { rests(); this.#at = { from: item.at, to: item.at, asks: this.#questions.size > 0 }; }
-    if ((item.type !== "user" && item.type !== "text" && item.type !== "thinking" && item.type !== "call") || item.at === null) return;
+    // what a person says on the way is no work, and neither is a command such as `/effort` that comes while nobody works: only what the agent does next is
+    if ((item.type !== "user" && item.type !== "text" && item.type !== "thinking" && item.type !== "call") || (item.type === "user" && item.during) || item.at === null) return;
     if (this.#at?.asks && item.at > this.#at.to) rests();
     this.#at = { from: this.#at?.from ?? item.at, to: Math.max(this.#at?.to ?? 0, item.at), asks: asks || (item.type === "text" && item.asks === true) || (this.#at?.asks === true && this.#at.to === item.at) };
   }
