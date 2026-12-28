@@ -36,7 +36,7 @@ export function Beside({ list, toList, folded, fold, under, newSpace, children, 
   const open = <button type="button" data-unfolds {...use("sidebar_by_button")} className={`${TOOL} text-dim`} aria-label={t.showList} title={written("list", t.showList)} onClick={fold(false)}><PanelLeftOpen size={16} /></button>;
   return (
     <div inert={under} className="flex h-full overflow-clip bg-chrome">
-      {list && (folded ? <div className="relative z-40 flex flex-none">
+      {list && (folded ? <div className={`relative flex flex-none ${peeks ? "z-40" : ""}`}>
         <Held instead={() => <div className="pt-[calc(.5rem+var(--top))]">{open}</div>}><Strip {...strip} open={open} plus={plus} unfold={fold(false)} peeks={peeks} /></Held>
         {/* beside the strip, whose button keeps it open */ comes && peek && <peek.Peek peeks={peeks} setPeeks={setPeeks} width={wide}>{list()}</peek.Peek>}
       </div> : <>

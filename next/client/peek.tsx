@@ -13,14 +13,14 @@ const begun = (list: Element | null): boolean => document.querySelector("[data-d
  * which stands beside this, and goes once the mouse has left both.
  */
 export function Peek({ peeks, setPeeks, width, children }: { peeks: boolean; setPeeks: (now: boolean) => void; width: string; children: ReactNode }) {
-  const mark = useRef<HTMLSpanElement>(null), own = useRef<HTMLDivElement>(null);
+  const mark = useRef<HTMLSpanElement>(null), own = useRef<HTMLDivElement>(null), /** The mouse is on the button, which was answered: put away by Escape, the list comes again only once it has left. */ rests = useRef(false);
   useEffect(() => () => setPeeks(false), []);
   useEffect(() => {
     const both = mark.current!.parentElement!, over = new AbortController(), early = { capture: true, signal: over.signal };
     const button = (): HTMLElement | null => both.querySelector<HTMLElement>("[data-unfolds]");
     /** The field of the list that somebody writes in. */
     const writesIn = (): Element | null => { const at = document.activeElement; return at && own.current?.contains(at) && at.matches(FIELD) ? at : null; };
-    let timer: ReturnType<typeof setTimeout> | undefined, rests = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const stop = (): void => { clearTimeout(timer); timer = undefined; };
     const hide = (): void => {
       // the keyboard is not left on nothing
@@ -30,10 +30,10 @@ export function Peek({ peeks, setPeeks, width, children }: { peeks: boolean; set
     const leaves = (): void => { timer ??= setTimeout(() => { timer = undefined; if (begun(own.current) || writesIn()) leaves(); else hide(); }, GOES_MS); };
     /** The mouse is over `on`, or out of the window. A menu of the list is drawn elsewhere, and may go from under it. */
     const looks = (on: Node | null, buttons: number): void => {
+      const now = button()?.contains(on) === true, was = rests.current;
+      rests.current = now;
       if (peeks) { if (both.contains(on)) stop(); else leaves(); return; }
-      const now = button()?.contains(on) === true;
-      if (now === rests) return;
-      rests = now;
+      if (now === was) return;
       stop();
       // one that draws or marks something comes there with its button held
       if (now && buttons === 0) timer = setTimeout(() => setPeeks(true), COMES_MS);

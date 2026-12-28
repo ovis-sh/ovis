@@ -456,6 +456,20 @@ async function unanswered(comes: "late, and well" | "late, and lost" | "lost bef
   await leaves();
 }
 
+/** The list that is folded away, and the mouse that brings it. */
+function peeking(page: Page) {
+  const button = page.getByRole("button", { name: "Show workspace list" }), list = page.locator("[data-peek]");
+  return {
+    button, list,
+    onButton: async (): Promise<void> => page.mouse.move(...await middle(button), { steps: 3 }),
+    away: (): Promise<void> => page.mouse.move(900, 400, { steps: 3 }),
+    /** Longer than it takes to come or to go. */
+    stays: async (is: number): Promise<void> => { await Bun.sleep(600); equal(await list.count(), is); },
+    /** It is fetched only for who has chosen it. */
+    ready: async (): Promise<void> => { await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/peek-') && responseEnd > 0)")); await see(button); },
+  };
+}
+
 export const MENU_WAYS: Ways = {
   "a right click on a workspace has what can be done with it, and a group closes with its worktrees first": { ...PC, async walk({ page, pc, open }) {
     await open("/pane/pay");
@@ -1126,17 +1140,9 @@ export const MENU_WAYS: Ways = {
 
   "a list that is folded away comes over the pane as the mouse rests on its button, where somebody chose that, and goes with it": { size: { width: 1280, height: 700 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.onChange = () => null;
-    for (const id of ["blog", "tools"]) pc.put({ kind: "workspace", id, name: id, panes: [`${id}-p`], tabs: [`${id}-tab`], folder: `/home/me/${id}` }, { ...pc.entities.get("pane:log") as Pane, id: `${id}-p`, title: id }, { kind: "tab", id: `${id}-tab`, name: null, shape: { pane: `${id}-p` }, alone: null });
-    const desk = pc.entities.get("pc") as Pc;
-    pc.put({ ...desk, workspaces: [...desk.workspaces, "blog", "tools"], pins: [] });
     await page.addInitScript(() => { localStorage.setItem("ovis:next-list-folded", "1"); });
     await open("/pane/pay/terminal");
-    const button = page.getByRole("button", { name: "Show workspace list" }), list = page.locator("[data-peek]"), pane = page.locator("main.pane");
-    const onButton = async (): Promise<void> => { const { x, y, width, height } = (await button.boundingBox())!; await page.mouse.move(x + width / 2, y + height / 2, { steps: 3 }); };
-    const away = (): Promise<void> => page.mouse.move(900, 400, { steps: 3 });
-    /** Longer than it takes to come or to go. */
-    const stays = async (is: number): Promise<void> => { await Bun.sleep(700); equal(await list.count(), is); };
+    const { button, list, onButton, away, stays, ready } = peeking(page), pane = page.locator("main.pane");
     await see(button);
     // nobody has chosen it
     await away();
@@ -1150,8 +1156,7 @@ export const MENU_WAYS: Ways = {
     await see(page.locator(".pane-canvas").first());
     await away();
     await page.locator(".pane-canvas").first().click();
-    // it is fetched only for who has chosen it
-    await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/peek-') && responseEnd > 0)"));
+    await ready();
     const wide = (await pane.boundingBox())!.width, has = (): Promise<string> => page.evaluate(() => document.activeElement!.className), had = await has();
     await onButton();
     await see(list);
@@ -1171,6 +1176,30 @@ export const MENU_WAYS: Ways = {
     await list.locator('.agents [data-menu="agent:|export"]').getByRole("link").click();
     await until(() => new URL(page.url()).pathname.startsWith("/pane/export"));
     await stays(1);
+    // a press on the button keeps it
+    await onButton();
+    await see(list);
+    await button.click();
+    await see(page.getByRole("button", { name: "Hide workspace list" }));
+    await away();
+    await Bun.sleep(500);
+    equal(await list.count(), 0);
+    ok((await pane.boundingBox())!.width < wide);
+  } },
+
+  "a list that came with the mouse stays while somebody has something open or begun in it, and Escape puts it away": { size: { width: 1280, height: 700 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.onChange = () => null;
+    for (const id of ["blog", "tools"]) pc.put({ kind: "workspace", id, name: id, panes: [`${id}-p`], tabs: [`${id}-tab`], folder: `/home/me/${id}` }, { ...pc.entities.get("pane:log") as Pane, id: `${id}-p`, title: id }, { kind: "tab", id: `${id}-tab`, name: null, shape: { pane: `${id}-p` }, alone: null });
+    const desk = pc.entities.get("pc") as Pc;
+    pc.put({ ...desk, workspaces: [...desk.workspaces, "blog", "tools"], pins: [] });
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-list-folded", "1"); localStorage.setItem("ovis:settings", JSON.stringify({ sidebarPeek: true })); });
+    await open("/pane/pay/terminal");
+    const { button, list, onButton, away, stays, ready } = peeking(page);
+    await ready();
+    await away();
+    await onButton();
+    await see(list);
     // its menu, and a field somebody writes in, hold it though the mouse has left
     await menuOf(page, list.locator('[data-menu="workspace:|checkout"]').first());
     await page.mouse.move(1200, 650, { steps: 3 });
@@ -1190,6 +1219,12 @@ export const MENU_WAYS: Ways = {
     await gone(list);
     ok(await button.evaluate((button) => button === document.activeElement));
     await stays(0);
+    // nor as it moves on the button, from the sign in it to its edge
+    const { x: left, y: top } = (await button.boundingBox())!;
+    await page.mouse.move(left + 3, top + 3, { steps: 4 });
+    await stays(0);
+    // and folded or not, what lies over the page lies over the strip
+    equal(await button.evaluate((button) => getComputedStyle(button.closest("nav")!.parentElement!).zIndex), "auto");
     // whoever draws or marks something as far as the button wants no list
     await away();
     await page.mouse.down();
@@ -1211,15 +1246,6 @@ export const MENU_WAYS: Ways = {
     await page.keyboard.press("Escape");
     await page.mouse.up();
     await gone(list);
-    // a press on the button keeps it
-    await onButton();
-    await see(list);
-    await button.click();
-    await see(page.getByRole("button", { name: "Hide workspace list" }));
-    await away();
-    await Bun.sleep(500);
-    equal(await list.count(), 0);
-    ok((await pane.boundingBox())!.width < wide);
   } },
 
   "the row of the tabs stays where it was brought or drawn to though the browser moves it as its buttons are made anew": { ...PC, async walk({ page, pc, open }) {
