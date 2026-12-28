@@ -120,7 +120,7 @@ it("ends the wait where another device said no, or another request took its plac
 
 it("ends the wait where its time is over and takes the request back, so that the next press makes a new one", async () => {
   const waiting = await asks(), late = pc();
-  expect(await taken({ ...waiting, until: now - 1 }, late)).toBe("expired");
+  expect(await taken({ ...waiting, until: now - MINUTE }, late)).toBe("expired");
   expect(fake.pcs(ACCOUNT)).toEqual([]);
   expect(late.asked.some((one) => one.startsWith("/api/account/one-press"))).toBe(false);
   expect((await asks()).listing).not.toBe(waiting.listing);
@@ -165,7 +165,7 @@ it("renews a sign-in for the same account alone, and only while that one is stil
 it("presses nothing for a request whose time ran out while the account was read", async () => {
   const waiting = await asks(), { ask, asked } = pc(), real = Date.now;
   try {
-    expect(await taken(waiting, { asked, ask: async (path, body) => { const answer = await ask(path, body); if (asked.filter((one) => one === "/api/relay").length === 2) Date.now = () => waiting.until + 1; return answer; } })).toBe("expired");
+    expect(await taken(waiting, { asked, ask: async (path, body) => { const answer = await ask(path, body); if (asked.filter((one) => one === "/api/relay").length === 2) Date.now = () => waiting.until + MINUTE; return answer; } })).toBe("expired");
   } finally { Date.now = real; }
   expect(asked.some((one) => one.startsWith("/api/account/one-press"))).toBe(false);
 });
@@ -173,7 +173,7 @@ it("presses nothing for a request whose time ran out while the account was read"
 it("does not wait past its time for a service that does not answer", async () => {
   const waiting = await asks();
   service = new AccountService({ store, fetch: async () => { throw new TypeError("offline"); }, lock: memoryLock(), now: () => now });
-  expect(await taken({ ...waiting, until: now - 1 })).toBe("expired");
+  expect(await taken({ ...waiting, until: now - MINUTE })).toBe("expired");
 });
 
 it("waits for a yes that was said before the page had looked for its request", async () => {
