@@ -143,7 +143,8 @@ export const useArrange = later(() => import("./arrange.tsx"));
 function useOfSettings<T>(read: () => T): [is: T, put: (is: T) => void] {
   const version = useSyncExternalStore(subscribeSettings, settingsVersion), [kept, keep] = useState(() => ({ version, is: read() })), now = kept.version === version ? kept : { version, is: read() };
   if (now !== kept) keep(now);
-  return [now.is, (is) => keep({ version, is })];
+  // the settings may have changed since this was drawn: what somebody presses now comes after that
+  return [now.is, (is) => keep({ version: settingsVersion(), is })];
 }
 /** The order somebody chose for the agents, and what changes it. */
 export function useOrder(): [order: Order, reorder: (change: Partial<Order>) => void] {
