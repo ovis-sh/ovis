@@ -137,7 +137,7 @@ export const FILE_WAYS: Ways = {
     await long.close();
     await (await press("Open raw file")).close();
   } },
-  "the app that somebody installed copies the link to a document or a picture, where a tab would be another window": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+  "the app that somebody installed copies the link to any file, where a tab would be another window": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     pc.files.set(`${SHOP}/docs/a.md`, "# Guide");
     pc.files.set(`${SHOP}/logo.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>');
     await page.addInitScript(() => {
@@ -146,9 +146,11 @@ export const FILE_WAYS: Ways = {
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { (globalThis as { took?: string }).took = text; } } });
     });
     const box = page.locator("[data-box]:not([hidden])");
-    for (const name of ["docs/a.md", "logo.svg"]) {
+    // Ovis cannot show it
+    pc.files.set(`${SHOP}/shop.zip`, "PK");
+    for (const name of ["docs/a.md", "logo.svg", "shop.zip"]) {
       await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/${name}`)}`);
-      await see(name.endsWith(".md") ? box.getByRole("heading", { name: "Guide" }) : box.getByRole("img", { name: "logo.svg" }));
+      await see(name.endsWith(".md") ? box.getByRole("heading", { name: "Guide" }) : name.endsWith(".svg") ? box.getByRole("img", { name: "logo.svg" }) : box.getByText("Ovis cannot show this file."));
       await box.getByRole("button", { name: "More" }).click();
       equal(await page.getByText("Open in a tab of its own", { exact: true }).count(), 0);
       await page.getByText("Copy link", { exact: true }).click();
