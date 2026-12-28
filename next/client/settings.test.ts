@@ -177,6 +177,29 @@ it("keeps alertInput and alertDone device-only (no /api/preferences PUT, works w
   expect(settingsMod.alertsOf.question).toBe(true);
 });
 
+it("keeps what two devices changed of the order and the hidden accounts of the usage", async () => {
+  let rev = 1, there: Record<string, unknown> = { usageOrder: ["a", "b", "c"], usageHidden: ["a"] };
+  const own = { address: "", watch: false }, asked: unknown[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if ((init?.method ?? "GET") !== "PUT") return new Response(JSON.stringify({ revision: rev, settings: there }), { status: 200 });
+    const body = JSON.parse(typeof init!.body === "string" ? init!.body : "") as { settings: Record<string, unknown>; expected_revision?: number };
+    if (rev === 1) {
+      // another device shows the first again and has a new account at the end
+      rev = 2; there = { usageOrder: ["a", "b", "c", "d"], usageHidden: [] };
+      return new Response(JSON.stringify(preferencesConflict({ revision: rev, settings: there })), { status: 409 });
+    }
+    asked.push(body.expected_revision);
+    rev++; there = { ...there, ...body.settings };
+    return new Response(JSON.stringify({ revision: rev, settings: there }), { status: 200 });
+  }) as unknown as typeof fetch;
+  settingsMod.said.byPc = { ...there };
+  settingsMod.set("usageHidden", ["a", "b"], own);
+  settingsMod.set("usageOrder", ["b", "a", "c"], own);
+  await advance(700);
+  expect(there).toMatchObject({ usageOrder: ["b", "a", "c", "d"], usageHidden: ["b"] });
+  expect(asked).toEqual([2]);
+});
+
 it("debounces rapid edits, skips pending keys in take(), and merges quickReplies on 409 revision_conflict", async () => {
   const puts: { settings: Record<string, unknown>; expected_revision?: number }[] = [];
   let rev = 1;
@@ -1354,4 +1377,31 @@ it("says why a file brings no theme, and that there is no more room", async () =
   expect(await read("x".repeat(70_000))).toEqual(["too-large", undefined]);
   const themes = await Promise.all(Array.from({ length: 12 }, (_, i) => themeOf(`Theme ${i}`)));
   expect(await read("base00: '101418'\nbase05: 'e0e4e8'", { themes, dark: null, light: null })).toEqual(["full", 12]);
+});
+
+it("draws the signs of the Herdr app for whoever chose none, and leaves every choice as it is", () => {
+  const drawn = (kept: string | null, own: string | null = null): string => {
+    store.clear();
+    if (kept !== null) store.set("ovis:settings", kept);
+    if (own !== null) store.set("ovis:herdr-signs", own);
+    settingsMod.refresh(false);
+    settingsMod.apply();
+    return settingsMod.settings.signs;
+  };
+  // nothing was ever changed on this device, or something else in the new screens, which write down that alone
+  expect([drawn(null), drawn("{}"), drawn(JSON.stringify({ enterSends: false }))]).toEqual(["herdr", "herdr", "herdr"]);
+  // as v0.5.19 and the new screens before this keep what was chosen
+  for (const signs of ["classic", "dots", "symbols"]) expect(drawn(JSON.stringify({ statusIndicators: signs }))).toBe(signs);
+  expect(["classic", "dots"].flatMap((beside) => [JSON.stringify(beside), JSON.stringify(`earlier:${beside}`)].map((own) => drawn(JSON.stringify({ statusIndicators: beside }), own)))).toEqual(["herdr", "earlier", "herdr", "earlier"]);
+  expect([drawn("{}", '"classic"'), drawn("{}", '"earlier:classic"')]).toEqual(["herdr", "earlier"]);
+  // an earlier screen took another one since
+  expect(drawn(JSON.stringify({ statusIndicators: "symbols" }), '"classic"')).toBe("symbols");
+  // and what is chosen here stays over a reload, whatever stood there
+  for (const signs of ["classic", "herdr", "dots", "earlier", "symbols", "classic"]) {
+    settingsMod.set("statusIndicators", signs, LIVE);
+    expect(settingsMod.settings.signs).toBe(signs as never);
+    settingsMod.refresh(false);
+    settingsMod.apply();
+    expect(settingsMod.settings.signs).toBe(signs as never);
+  }
 });
