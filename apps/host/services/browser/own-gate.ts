@@ -201,13 +201,14 @@ export class Gate {
   }
   /** Its own window is there. */
   private keeps(): boolean { return this.others.has(this.standing.keeper ?? ""); }
+  /** Closes a tab there. Chrome does that to none while somebody moves one: then it is asked again, for a minute at most. */
   private async drops(targetId: string): Promise<void> {
-    const { chrome } = this;
-    await chrome.call("Target.closeTarget", { targetId }).catch(async (error: Error) => {
-      if (!MOVES.test(error.message)) throw error;
-      await new Promise((goes) => { setTimeout(goes, AGAIN_MS); });
-      return this.drops(targetId);
-    });
+    for (const deadline = Date.now() + 60 * AGAIN_MS; ;) {
+      const error = await this.chrome.call("Target.closeTarget", { targetId }).then(() => undefined, (error: Error) => error);
+      if (!error) return;
+      if (Date.now() > deadline || !MOVES.test(error.message)) throw error;
+      await Bun.sleep(AGAIN_MS);
+    }
   }
   /** Closes the last tab of all. */
   private async last(targetId: string): Promise<void> {
