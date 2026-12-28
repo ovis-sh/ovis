@@ -3924,6 +3924,30 @@ export const TERMINAL_WAYS: Ways = {
     ok(!await isUp(), "a zoom is taken for it");
   } },
 
+  "a terminal of a light theme is light to its edges, and dark once the theme is": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const grid = canvas(page);
+    /** How light the picture is, from 0 to 255, at the left and the right edge of the terminal and in its empty middle. */
+    const light = async (): Promise<number[]> => {
+      const { x, y, width, height } = (await grid.boundingBox())!, picture = (await page.screenshot({ clip: { x, y, width, height } })).toString("base64");
+      return page.evaluate(async (picture) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${picture}`;
+        await image.decode();
+        const { width, height } = image, drawn = Object.assign(document.createElement("canvas"), { width, height }).getContext("2d")!;
+        drawn.drawImage(image, 0, 0);
+        return [2, width >> 1, width - 3].map((x) => { const [red, green, blue] = drawn.getImageData(x, height >> 1, 1, 1).data; return Math.round((red! * 2 + green! * 7 + blue!) / 10); });
+      }, picture);
+    };
+    await chosen(page, { settings: { theme: "light" } });
+    pc.terminal("pay").print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    equal(await page.evaluate("document.documentElement.dataset.theme"), "light");
+    await until(async () => (await light()).every((one) => one > 200));
+    await page.evaluate("document.documentElement.dataset.theme = 'dark'");
+    await until(async () => (await light()).every((one) => one < 80));
+  } },
+
   "on a phone the terminal that comes after a closed one calls no keyboard": { async walk({ page, pc, open }) {
     await chosen(page, { settings: { defaultView: "terminal" } });
     pc.gone("question:q1");
