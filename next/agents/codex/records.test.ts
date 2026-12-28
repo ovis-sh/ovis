@@ -4,6 +4,7 @@ import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSyn
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Entry } from "../../protocol/v1.ts";
 import { records } from "./records.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "codex-records-"));
@@ -301,6 +302,22 @@ it("reads for its newest page the end of a long rollout, and little more for eac
   const tools = all.filter(({ type }) => type === "tool");
   expect([all.length - tools.length, tools.length, new Set(all.map(({ id }) => id)).size, all.every(({ id }, at) => at === 0 || Number(all[at - 1]!.id) < Number(id)), tools.every(({ ok }) => ok === true)]).toEqual([3, calls(2_131), all.length, true, true]);
 }, 30_000);
+
+it("tells page by page, as a chat asks for them, what it tells of all of a long rollout at once: every entry, and the files each turn changed", async () => {
+  // three turns of 150 commands, each tenth of which changes a file; the last one goes on
+  const file = join(folder, "paged.jsonl"), changed = (n: number): string => event("patch_apply_end", 0, { success: true, changes: { [`/shop/part${n % 4}.ts`]: { type: "update", unified_diff: `@@ -1 +1 @@\n-${n}\n+${n + 1}\n` } } });
+  const turn = (n: number): string => turnOf(`Turn ${n}`, n) + Array.from({ length: 150 }, (_, step) => stepOf(n * 150 + step) + (step % 10 ? "" : changed(n * 150 + step))).join("");
+  writeFileSync(file, turn(0) + event("task_complete", 1) + turn(1) + event("task_complete", 2) + turn(2));
+  const pages: Entry[][] = [];
+  for (let before: string | null | undefined; before !== null;) {
+    const page: { entries: Entry[]; before: string | null } = (await records.read(file, before === undefined ? { files: true } : { files: true, before }))!;
+    pages.unshift(page.entries);
+    before = page.before;
+  }
+  const whole = (await records.read(file, { after: "0", files: true }))!.entries, joined = pages.flat();
+  // each of the two turns that ended tells its files once
+  expect([pages.length > 3, whole.filter(({ type }) => type === "files").length, Bun.deepEquals(joined, whole)]).toEqual([true, 2, true]);
+});
 
 it("tells the lines a rollout is known by without a page of it, and reads for them only what it has got since", async () => {
   const file = join(folder, "known.jsonl"), copy = join(folder, "known-copy.jsonl"), looks: unknown[] = [];
