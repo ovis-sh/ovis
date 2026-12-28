@@ -61,9 +61,9 @@ export function AccountCard({ inAccount, changed: onChange, load = accountPage, 
       if (isOld()) return;
       setOf(all);
       // what was shown of one account is not shown of the next
-      if (shown.current !== now?.account) { shown.current = now?.account; setLists(null); setAdds(null); setEnds(null); }
-      // what was asked of one sign-in is not answered for the next
-      if (by.current !== now?.as) { by.current = now?.as; setAsks(null); }
+      if (shown.current !== now?.account) { shown.current = now?.account; setLists(null); setAdds(null); }
+      // what one sign-in was asked, may do or was refused is nothing to the next
+      if (by.current !== now?.as) { by.current = now?.as; setAsks(null); setEnds(null); if (now) setWhy(null); }
       setWho(now);
       if (!now) return;
       // what may be ended stands also where the lists cannot be read

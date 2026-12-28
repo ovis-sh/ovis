@@ -320,6 +320,15 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
     await page.evaluate("window.lets()");
     await until(() => page.evaluate<boolean>("window.answered === 2"));
     equal(await settings(page).getByRole("alert").count(), 0);
+    // nor what was told already
+    await page.evaluate("window.now = 'acct_one_of_mine'; tell()");
+    await see(settings(page).getByText("Account ID: acct_one_of_"));
+    await button(page, "Delete account").click();
+    await sure.getByRole("button", { name: "Delete account" }).click();
+    await see(settings(page).getByRole("alert").getByText("Cancel your subscription first, then delete the account."));
+    await other();
+    await see(settings(page).getByText("Account ID: acct_of_anot"));
+    equal(await settings(page).getByRole("alert").count(), 0);
     await page.evaluate("window.now = 'acct_one_of_mine'; window.says = null; tell()");
     await see(settings(page).getByText("Account ID: acct_one_of_"));
     await button(page, "Sign out every device").click();
