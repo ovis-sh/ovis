@@ -176,6 +176,8 @@ export const FILE_WAYS: Ways = {
     await see(page.getByRole("heading", { name: "Guide" }));
     await page.getByRole("button", { name: "Show beside the pane" }).click();
     await see(box.getByRole("heading", { name: "Guide" }));
+    // others work in that folder too: it is the one that was in front before
+    ok(path().startsWith("/pane/pay"), path());
     // what the old client wrote for everybody is no choice, its own key is
     await page.evaluate(() => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), fileOpen: "popup" })); });
     await page.reload();
@@ -203,14 +205,17 @@ export const FILE_WAYS: Ways = {
     await box.getByRole("button", { name: "More" }).click();
     await page.getByText("Reopen what was closed last", { exact: true }).click();
     await see(guide);
-    // from the page of another file it opens beside the pane, and Back leads to that page again
+    // from the page of another file it opens beside the pane that somebody came from: one step back, and that page is one on
     pc.files.set(`${SHOP}/docs/b.md`, "# Second");
     await shut();
+    await page.evaluate(() => { (globalThis as { stays?: boolean }).stays = true; });
     await page.evaluate((to) => { const link = document.createElement("a"); link.href = to; document.querySelector("main")!.append(link); link.click(); link.remove(); }, `/file/${encodeURIComponent(`${SHOP}/docs/b.md`)}`);
     await see(page.getByRole("heading", { name: "Second" }));
+    // a link to it is one of these screens: the page is not loaded anew
+    equal(await page.evaluate(() => (globalThis as { stays?: boolean }).stays), true);
     await page.keyboard.press("Control+Alt+KeyR");
     await see(guide);
-    await page.goBack();
+    await page.goForward();
     await see(page.getByRole("heading", { name: "Second" }));
   } },
 

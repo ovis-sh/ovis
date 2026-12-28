@@ -15,13 +15,14 @@ import { useBoxes } from "./pane.tsx";
 import type { Pane } from "../../protocol/v1.ts";
 
 /**
- * The pane that the file at `path` belongs to: the one whose folder it is in, the nearest, or else the one that was looked at
- * last. A PC without any, and a path that begins nowhere, have one that stands for none: what may be read is the same with each.
+ * The pane that the file at `path` belongs to: the one whose folder it is in, the nearest, and of several there or where none
+ * is the one that was looked at last. A PC without any, and a path that begins nowhere, have one that stands for none: what may be read is the same with each.
  */
 function homeOf(pc: PcView, path: string): Pane {
   const all = workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace));
-  const near = all.filter(({ folder }) => isIn(folder, path)).sort((a, b) => b.folder.length - a.folder.length), last = lastLooked([pc], false);
-  return WHOLE.test(path) ? near[0] ?? all.find(({ id }) => last !== undefined && `${last}/`.startsWith(`${linkTo(pc, id, "")}/`)) ?? all[0] ?? goneOf("") : goneOf("");
+  const last = lastLooked([pc], false), wasLast = ({ id }: Pane): boolean => last !== undefined && `${last}/`.startsWith(`${linkTo(pc, id, "")}/`);
+  const near = all.filter(({ folder }) => isIn(folder, path)).sort((a, b) => b.folder.length - a.folder.length || Number(wasLast(b)) - Number(wasLast(a)));
+  return WHOLE.test(path) ? near[0] ?? all.find(wasLast) ?? all[0] ?? goneOf("") : goneOf("");
 }
 
 /** The path, and the line behind it, in such an address. */

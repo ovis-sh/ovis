@@ -43,8 +43,8 @@ export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
 export { canReopen, reopen };
 /** Takes a file from its page to a box beside its pane; what was closed last opens there too. */
 export function ToSide({ pc, pane, workspace, at, covered }: Pick<BoxProps, "pc" | "pane"> & Pick<Place, "at"> & { workspace: string; covered: boolean }) {
-  const home = `${pc.address}|${workspace}`;
-  useKey("reopen", !covered && canReopen(home) ? () => { reopen(home, (id) => paneOf(pc, id) !== undefined); go(linkTo(pc, pane.id)); } : undefined);
+  const home = `${pc.address}|${workspace}`, any = `${pc.address}|`;
+  useKey("reopen", !covered && canReopen(any) ? () => { const beside = reopen(any, (id) => paneOf(pc, id) !== undefined); if (beside !== undefined) go(linkTo(pc, beside)); } : undefined);
   return <button type="button" className={TOOL} aria-label={t.besidePane} title={t.besidePane} onClick={() => { change(home, (all) => withOpen(all, { pane: pane.id, at })); go(linkTo(pc, pane.id), true); }}><PanelRight size={16} /></button>;
 }
 
