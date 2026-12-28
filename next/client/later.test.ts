@@ -31,8 +31,8 @@ it("asks for a part and its style at once, and runs it only when that is here, a
 it("lets what is first come first, and all others once one of those did not come", async () => {
   Object.assign(globalThis, { document: { querySelector: () => null } });
   const asked: string[] = [], { promise, resolve } = Promise.withResolvers<void>();
-  const under = later(async () => { asked.push("under"); resolve(); }), pressed = later(async () => { asked.push("pressed"); }), lost = later(async () => { asked.push("lost"); throw new Error("not here"); }, true);
-  const over = firstThat(60_000);
+  const under = later(async () => { asked.push("under"); resolve(); }), pressed = later(async () => { asked.push("pressed"); }), lost = later(async () => { asked.push("lost"); throw new Error("not here"); }, "first");
+  const { came: over } = firstThat(60_000);
   under.want();
   // what somebody asks for themselves waits for nothing
   await pressed.get();
@@ -40,4 +40,20 @@ it("lets what is first come first, and all others once one of those did not come
   await lost.get().catch(() => {});
   await Promise.all([over, promise]);
   expect(asked).toEqual(["pressed", "lost", "under"]);
+});
+
+it("brings the screen that lies under it before all else that has waited, and those one after the other", async () => {
+  Object.assign(globalThis, { document: { querySelector: () => null } });
+  const asked: string[] = [], begun = Promise.withResolvers<void>(), comes = Promise.withResolvers<void>();
+  const menu = later(async () => { asked.push("menu"); }), screen = later(() => { asked.push("screen"); begun.resolve(); return comes.promise; }, "next"), opened = later(async () => { asked.push("opened"); });
+  const { came } = firstThat(0);
+  menu.want(); screen.want();
+  expect(asked).toEqual([]);
+  await begun.promise;
+  // what somebody opens meanwhile has room between them
+  await opened.get();
+  expect(asked).toEqual(["screen", "opened"]);
+  comes.resolve();
+  await came;
+  expect(asked).toEqual(["screen", "opened", "menu"]);
 });

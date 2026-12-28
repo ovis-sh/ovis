@@ -37,14 +37,14 @@ const PAGES: readonly (readonly [heading: "agents" | "connections" | null, pages
   [null, [["experimental", FlaskConical], ["about", Info]]],
 ];
 const GROUPS = PAGES.flatMap(([, pages]) => pages);
-const useAgentsPages = later(() => import("./settings-agents.tsx"), true);
+const useAgentsPages = later(() => import("./settings-agents.tsx"), "first");
 const AGENT_PAGES = new Set<Group>(["agents", "permissions", "models", "usage", "runtime", "experimental"]);
 const LATER_PAGES = new Set<Group>(["shortcuts", "devices", "github"]);
-const useShortcuts = later(() => import("./settings-shortcuts.tsx"), true);
+const useShortcuts = later(() => import("./settings-shortcuts.tsx"), "first");
 const Shortcuts = ({ w }: { w: SettingsWords }) => { const mod = useShortcuts(); useStands(mod !== null); return mod ? <mod.ShortcutsPage w={w} /> : <Awaited part={useShortcuts} />; };
-const useEditor = later(() => import("./key-bar-editor.tsx"), true), KEY_BAR = `${HOME}/settings/key-bar`;
+const useEditor = later(() => import("./key-bar-editor.tsx"), "first"), KEY_BAR = `${HOME}/settings/key-bar`;
 const LazyEditor = ({ w, children }: { w: SettingsWords; children: ReactNode }) => { const mod = useEditor(); useStands(mod !== null); return mod ? <mod.KeyBarEditor w={w}>{children}</mod.KeyBarEditor> : <Awaited part={useEditor} />; };
-const useDevices = later(() => import("./settings-devices.tsx"), true), useGitHub = later(() => import("./settings-github.tsx"), true);
+const useDevices = later(() => import("./settings-devices.tsx"), "first"), useGitHub = later(() => import("./settings-github.tsx"), "first");
 const LazyDevices = (props: { pcs: readonly PcView[]; watchOnly: boolean; ofAccount: boolean; load: ReactNode; children: ReactNode }) => { const mod = useDevices(); /* the page of the account stands once that is known, and tells it by itself */ useStands(mod !== null && !props.ofAccount); return mod ? <mod.DevicesSettings {...props} /> : <Awaited part={useDevices} />; };
 const LazyGitHub = (props: { pcs: readonly PcView[]; watchOnly: boolean }) => { const mod = useGitHub(); useStands(mod !== null); return mod ? <mod.GitHubSettings {...props} /> : <Awaited part={useGitHub} />; };
 const THEMES: readonly ThemeKey[] = ["amber", "charcoal", "codex", "catppuccin", "catppuccin-latte", "tokyo-night", "tokyo-night-day"];
