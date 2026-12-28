@@ -560,6 +560,11 @@ const WAYS: Way[] = [
     step("the page is loaded anew, on a phone"); await page.setViewportSize({ width: 390, height: 844 }); await page.reload(); await see(noted, "the card of what it noted, again"); await shot("phone");
     step("it says something, and does nothing but note"); await write(page, "산책은 저녁 여덟 시야 [only]"); await see(words(page, "산책 시간을 적어 두었습니다."), "what claude says then");
     await page.reload(); await see(noted.filter({ hasText: "산책은 저녁 여덟 시" }), "the card of the second note"); await did.last().click(); await see(words(page, "먼저 적어 둘게요."), "what it had said on the way"); await see(noted.filter({ hasText: "산책은 저녁 여덟 시" }), "the note, still there beside that");
+    step("it thinks, and does nothing but note, where somebody wants to see what it thinks"); await write(page, "비 오면 쉬자 [mull]"); await see(words(page, "비 오는 날도 적어 두었습니다."), "what claude says then");
+    await page.evaluate(() => localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}") as object, showThinking: true }))); await page.reload();
+    await see(noted.filter({ hasText: "비 오는 날은 산책을 쉼" }), "the card of the third note"); await did.last().click();
+    // what it changed comes below that a moment later, and moves it
+    await see(main(page).getByText("- 비 오는 날은 산책을 쉼").last(), "what the step changed"); await main(page).locator("summary", { hasText: /^생각$/ }).click(); await see(words(page, "비 오는 날은 어떻게 할지 생각해 봅니다."), "what it had thought");
   } },
 
   { name: "11 the terminal it runs in is seen neither in Work nor in today's screens, also not for a moment", async walk(walk) {

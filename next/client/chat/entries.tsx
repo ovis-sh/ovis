@@ -231,8 +231,8 @@ function TurnLine({ turn: { id, way, took, open }, turn, reader, onFold }: { tur
   const tools = toolsOf(way), notes = way.flatMap((row) => row.kind === "entry" && row.entry.type === "note" ? row.tries ?? [row.entry] : []), many = (of: "session" | "task"): number => notes.filter((note) => note.of === of).length;
   const failed = tools.filter(({ ok }) => ok === false).length + notes.filter((note) => note.failed || note.ended === "failed").length, got = many("session"), ended = many("task");
   const what = [took !== null && took >= 500 ? t.workedFor(spent(took)) : t.worked, ...counted(tools), ...got > 0 ? [t.messagesGot(got)] : [], ...ended > 0 ? [t.tasksEnded(ended)] : [], ...failed > 0 ? [t.failedOnes(failed)] : []];
-  const said = way.some((row) => row.kind !== "work"), only = tools.every((tool) => isNoted(tool, home ?? ""));
-  // what it said on the way is opened by that card, also where it did nothing but note
+  const said = way.some((row) => row.kind !== "work" || row.entries.some(({ type }) => type === "thinking")), only = tools.every((tool) => isNoted(tool, home ?? ""));
+  // what it said and thought on the way is opened by that card, also where it did nothing but note
   const carded = useCarded(tools, true, failed > 0 ? [t.failedOnes(failed)] : said && only ? [t.worked] : [], open, () => onFold(turn), reader);
   return (
     <div className="work" data-turn={id}>
@@ -261,7 +261,9 @@ function WorkRow({ work, live, reader, within }: { work: Work; live: Live; reade
       {step ? <span className="flex min-w-0 items-center gap-1.5">{state && <span className="flex-none">{state} ·</span>}<step.icon size={13} className="flex-none" /><Given words={step.words} tool={lone!} /></span>
         : <span className="min-w-0">{[state, ...what, ...ends].filter(Boolean).join(" · ")}</span>}</>;
   const steps = (look: string, isNamed: boolean): ReactNode => <ul className={look}>{work.entries.map((entry) => <li key={entry.id}>{entry.type === "tool" ? <ToolRow tool={entry} isNamed={isNamed} shared={shared} working={live?.status === "working"} reader={reader} /> : <Thought id={entry.id} text={entry.text} />}</li>)}</ul>;
-  const carded = useCarded(tools, !live && tools.length > 0, failed > 0 ? [t.failedOnes(failed)] : [], open, () => setOpen(!open), reader);
+  // beside a note alone stands what it thought before, and that is opened by a card of steps
+  const home = useContext(CollieHome), isThought = tools.length < work.entries.length && tools.every((tool) => isNoted(tool, home ?? ""));
+  const carded = useCarded(tools, !live && tools.length > 0, failed > 0 ? [t.failedOnes(failed)] : isThought ? [t.thought] : [], open, () => setOpen(!open), reader);
   return within ? <div className="work">{steps("", false)}{carded?.notes}</div> : (
     <div className="work">
       {carded ? carded.done : (isBare && !lone.detail ? <div className={LINE}>{line}{apart}</div>
