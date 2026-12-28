@@ -64,7 +64,8 @@ export const settle = async (
 };
 /** One tab hears of what another one wrote to localStorage only a moment later, also behind a lock. So this device's store says for so long that the panes of a PC were left for `run`, which came after `from`: what a tab that is still at that one sees there has gone, or is of `run`. */
 const MOVED = "texts-moved:", MOVED_MS = 10_000;
-const sameText = ({ machine_id, pane_id, kind, text, message_id, agent_only }: Record<string, unknown>): string => JSON.stringify([machine_id, pane_id, kind, text, message_id, agent_only === true]);
+/** A line that may have arrived is another one than the same words that never went out. */
+const sameText = ({ machine_id, pane_id, kind, text, message_id, agent_only, unsure }: Record<string, unknown>): string => JSON.stringify([machine_id, pane_id, kind, text, message_id, agent_only === true, kind === "line" && unsure === true]);
 
 /** What waits to be found again by whoever is in: what is of another account is shown to that one alone, and stands for nothing here. */
 const foundAgain = (): Set<string> => {
