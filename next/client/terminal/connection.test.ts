@@ -465,6 +465,25 @@ it("tells of what went into a dead line of a shell that something did, and keeps
   sockets.at(-1)!.cut();
   expect([line.close((text) => { told.push(text); }), told.splice(0)]).toEqual(["", [null]]);
 
+  // nor is it a text to write on where the line was greeted anew, before its screen is there or as it is lost once more
+  for (const isLost of [false, true]) {
+    [slow, up] = [null, true];
+    opens();
+    await there();
+    press(["sudo make", "\r"]);
+    await Bun.sleep(1);
+    slow = [];
+    press(["hunter2"]);
+    // it has not come, and nothing is answered yet on the new line either
+    slow = [];
+    goesOn = () => {};
+    sockets.at(-1)!.cut();
+    while (line.line().state !== "live") await Bun.sleep(1);
+    if (isLost) { up = false; sockets.at(-1)!.cut(); }
+    expect([line.close((text) => { told.push(text); }), told.splice(0)]).toEqual(["", [null]]);
+    goesOn = null;
+  }
+
   // an agent that comes there meanwhile makes no message of it
   [slow, up] = [null, true];
   opens();

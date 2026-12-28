@@ -364,7 +364,10 @@ export class TerminalConnection {
     if (isLive && unsure && socket && went.length > 0) this.#hearsOn(socket, () => { tell(this.#typing); });
     else socket?.close(1000);
     if (lost) tell(inOrder(keys, this.#held));
-    return asText(said(all).filter(isPlain).map(({ bytes }) => bytes));
+    // where the line was greeted anew, what had gone out before stands as not sent again, and may be a password still
+    const back = said(all), n = back.findIndex((one) => one.unsafe === true);
+    if (n >= 0 && (isLive || state === "lost" || state === "opening")) unsure?.(null);
+    return asText((n < 0 ? back : back.slice(0, n)).filter(isPlain).map(({ bytes }) => bytes));
   }
   /** Nothing goes out any more and nothing is shown: until the PC has said that all arrived or that the terminal has ended, or is gone, or was quiet for too long. */
   #hearsOn(socket: WebSocket, over: () => void): void {
