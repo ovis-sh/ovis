@@ -1271,6 +1271,19 @@ export const MENU_WAYS: Ways = {
     const sent = pc.typed.length;
     await page.keyboard.press("Escape");
     await gone(list);
+    // where something else is open, that has the first one, and the list the next
+    const model = page.locator(".composer [aria-haspopup=dialog]").first(), choice = page.getByRole("dialog", { name: "Model and reasoning" });
+    await away();
+    await model.click();
+    await see(choice);
+    await onButton();
+    await see(list);
+    await page.keyboard.press("Escape");
+    await gone(choice);
+    equal(await list.count(), 1);
+    await page.keyboard.press("Escape");
+    await gone(list);
+    await page.locator(".composer textarea").focus();
     await Bun.sleep(300);
     equal(pc.typed.length, sent);
     await page.keyboard.press("Escape");

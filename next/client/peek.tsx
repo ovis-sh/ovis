@@ -43,6 +43,8 @@ export function Peek({ peeks, setPeeks, width, children }: { peeks: boolean; set
     if (!peeks) window.addEventListener("pointerdown", stop, early);
     else window.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || composes(event) || begun(own.current)) return;
+      // what is open elsewhere on the page has the first one
+      if (document.querySelector("[aria-haspopup][aria-expanded=true]") || document.activeElement?.closest("[role=dialog], [role=alertdialog]")) return;
       const field = writesIn();
       if (field && !(field instanceof HTMLInputElement && field.type === "search" && field.value === "")) return;
       hide();
