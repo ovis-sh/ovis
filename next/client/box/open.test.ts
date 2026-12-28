@@ -119,3 +119,18 @@ test("what was closed last comes back first, but for that of a pane that is gone
   reopen(w, () => true);
   expect(boxes()).toHaveLength(3);
 });
+
+test("one that somebody has opened since is passed over, and one that is being edited keeps its place", () => {
+  const w = "reopen|busy", boxes = (): readonly Open[] => { let all: readonly Open[] = []; change(w, (now) => { all = now; return now; }); return all; }, shut = (name: string): void => close(w, boxes().find((box) => box.at === `file/${name}`)!.id);
+  for (const name of ["a.md", "b.md"]) change(w, (all) => withOpen(all, at(name)));
+  shut("a.md"); shut("b.md");
+  change(w, (all) => withOpen(all, at("b.md")));
+  expect(reopen(w, () => true)).toBe("p");
+  expect(shown(boxes())).toEqual(["file/b.md", "file/a.md"]);
+  // eight stand there at most, and the oldest of them is being written in
+  shut("a.md");
+  for (let i = 0; i < 7; i++) change(w, (all) => withOpen(all, at(`${i}.md`)));
+  const written = boxes().find((box) => box.at === "file/b.md")!.id;
+  reopen(w, () => true, [written]);
+  expect([shown(boxes()).includes("file/b.md"), shown(boxes()).includes("file/a.md"), boxes().length]).toEqual([true, true, 8]);
+});

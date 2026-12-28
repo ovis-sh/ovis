@@ -531,8 +531,10 @@ export class ScriptedPc {
       await this.answering;
       return new Response(`  ${JSON.stringify(this.aside)}`, { headers: { "content-type": "application/x-ndjson" } });
     }
-    if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(), below = `${query.get("below") ?? "/home/me/shop"}/`; const at = (path: string): number => this.written.get(below + path) ?? Date.now() - 86_400_000, files = [...this.files.keys()].filter((path) => path.startsWith(below)).map((path) => path.slice(below.length)).filter((path) => path.toLowerCase().includes(named) && !(query.has("plain") && /(?:^|\/)\./.test(path)));
-      return Response.json((query.has("documents") && this.written.size > 0 ? { files: files.sort((one, other) => at(other) - at(one)), changed: files.map(at) } : { files }) satisfies NamedFiles); }
+    if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(), below = `${query.get("below") ?? "/home/me/shop"}/`; const at = (path: string): number | undefined => this.written.get(below + path), files = [...this.files.keys()].filter((path) => path.startsWith(below)).map((path) => path.slice(below.length)).filter((path) => path.toLowerCase().includes(named) && !(query.has("plain") && /(?:^|\/)\./.test(path)));
+      // those without a time come last, as from a PC
+      const timed = files.filter((path) => at(path) !== undefined).sort((one, other) => at(other)! - at(one)!);
+      return Response.json((query.has("documents") && this.written.size > 0 ? { files: [...timed, ...files.filter((path) => at(path) === undefined)], changed: timed.map((path) => at(path)!) } : { files }) satisfies NamedFiles); }
     if (what === "work") {
       const { pages, plan, tasks } = this.work.get(pane) ?? { tasks: [], plan: [] };
       this.worked += 1;
