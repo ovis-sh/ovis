@@ -8,7 +8,7 @@ import { type ControlFrame, ONE_CHARACTER } from "../../../../packages/protocol/
 import type { BrowserControls } from "./browser-control.ts";
 import { BrowserPanelRefused, type PanelRefusal } from "./browser-panels.ts";
 import { inTime } from "./chrome-cdp.ts";
-import type { ControlledPage, PageWindow } from "./controlled-page.ts";
+import { type ControlledPage, NotStarted, type PageWindow } from "./controlled-page.ts";
 import type { OpenField } from "./page-fields.ts";
 import type { InputCall } from "./page-input.ts";
 import { markedScript, shapeScript } from "./page-scripts.ts";
@@ -251,6 +251,6 @@ export function nextPages(controls: BrowserControls): Pages {
       return controls.resize(page, room);
     },
     gives: async (pane, ...what) => await controls.takenBy(controls.beside(pane)?.id ?? "")?.gives(...what) ?? false,
-    does: (...what) => done(...what).catch((error: unknown) => ({ type: "failed", why: error instanceof BrowserPanelRefused ? WHY[error.code] ?? "failed" : "failed" })),
+    does: (...what) => done(...what).catch((error: unknown) => ({ type: "failed", why: error instanceof BrowserPanelRefused ? WHY[error.code] ?? "failed" : "failed", ...error instanceof Error && error.cause instanceof NotStarted && { name: error.cause.browser } })),
   };
 }

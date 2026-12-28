@@ -51,14 +51,14 @@ import {
   type ControlHolder, type ControlStarted, type ControlState, type PageRead, type PersonInput,
 } from "../../../../packages/protocol/browser-control.ts";
 import { boundConversation, sessionBinding } from "../../../../packages/protocol/live-session.ts";
-import { BROWSER_CONTROL_END_REASONS } from "../../../../packages/protocol/browser-panel.ts";
+import { BROWSER_CONTROL_END_REASONS, browserNotStarted } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machines.ts";
 import type { HerdrPane, SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { AgentCdp, type CdpSocket } from "./agent-cdp.ts";
 import { AgentCdpServer, type CdpConnection } from "./agent-cdp-server.ts";
 import { BrowserPanelRefused, type BrowserPanels } from "./browser-panels.ts";
 import { inTime } from "./chrome-cdp.ts";
-import { type ControlledPage, IsFile, type OpenPage, type PageView, type PageWindow } from "./controlled-page.ts";
+import { type ControlledPage, IsFile, NotStarted, type OpenPage, type PageView, type PageWindow } from "./controlled-page.ts";
 import { type ActFacts, type GoingAct, PageActs, siteOf } from "./page-acts.ts";
 import { DialogOpen } from "./page-dialogs.ts";
 import { clicked, type InputCall, pressed, typed, wheeled } from "./page-input.ts";
@@ -437,8 +437,8 @@ export class BrowserControls {
       }, { fresh });
     } catch (error) {
       if (this.controls.get(panelId) === control) this.end(control);
-      console.warn(`Could not start a browser for a page: ${error instanceof Error ? error.message : String(error)}`);
-      throw new BrowserPanelRefused("browser_control_unavailable");
+      console.warn(`Could not open a page for a pane: ${error instanceof Error ? error.message : String(error)}`);
+      throw error instanceof NotStarted ? new BrowserPanelRefused("browser_control_unavailable", browserNotStarted(error.browser), { cause: error }) : new BrowserPanelRefused("browser_control_unavailable");
     }
     if (control.ended) {
       page.close();

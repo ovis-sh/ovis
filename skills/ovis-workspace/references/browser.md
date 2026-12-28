@@ -110,7 +110,7 @@ you hold drives only the page it was returned for.
 | `browser_control_held` | Another agent drives this page. Tell the person; never take it over. |
 | `browser_control_not_yours` | The key is not this page's. Use the key `browser.control` returned for this panel. |
 | `browser_control_ended` | Your control ended. Start a new one only if the person still wants the page driven, and read the page before you act: only one that you left with `browser.end` in this conversation is as it was. Any other begins at the panel's address, and what stood in a form there is gone. The sign-ins of before stay unless they were `fresh`. |
-| `browser_control_unavailable` | This PC has no Chrome, Chromium, Edge or Brave, or the panel is another PC's. Tell the person. |
+| `browser_control_unavailable` | The browser of this PC did not start: the message names it, and Ovis's log says why. Or this PC has no Chrome, Chromium, Edge or Brave, or the panel is another PC's. Tell the person. |
 | `browser_dialog_open` | A dialog of the page is open. `browser.state` says which: answer it as in step 3, or hand the page over. Then read the page again: a call that it cut short may be done in part. |
 | `browser_leads_to_file` | The address is that of a file. This PC saves it into its folder for downloads: look for it there (step 3). The page stays where it was. |
 | `browser_action_failed` | The page did not finish it: part of it may have happened (typed text half in, a click that landed). Read again and check what changed before you repeat a write; when you cannot tell, stop and tell the person. |
