@@ -598,6 +598,20 @@ try {
   await button(last.page, "Back").tap();
   note("the account is looked after on the first page too, and nothing is deleted without a second answer");
   await button(last.page, "Manage account").tap();
+  fake.signInAs("google", "acct_by_google");
+  await button(last.page, "Add Google").tap();
+  // the provider sends the browser back, to the account, and this device is signed in by that way from then on
+  await button(last.page, "Remove GitHub").waitFor();
+  assert.equal(await button(last.page, "Remove Google").count(), 0, "the way of this very sign-in stays");
+  assert.equal(new URL(last.page.url()).hash, "", "the sign-in's return has left the address");
+  await shot(last.page, "ways");
+  await button(last.page, "Remove GitHub").tap();
+  const without = last.page.getByRole("alertdialog", { name: "Remove GitHub from your account?" });
+  await without.waitFor();
+  await stood(without);
+  await without.getByRole("button", { name: "Remove" }).tap();
+  await button(last.page, "Add GitHub").waitFor();
+  note("another way to sign in is added at the provider's own page, and removed by a second answer");
   await button(last.page, "Delete account").tap();
   await sure.waitFor();
   await stood(sure);
