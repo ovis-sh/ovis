@@ -226,6 +226,9 @@ export type ModelChange = z.infer<typeof ModelChange>;
 /** POST /v1/panes/collie/allows: what it does without a question from now on, and what it asks already with it. `turn`: that of the choice it takes the place of. After another one it is refused, so none that comes late undoes a later one. */
 export const AllowsChange = z.object({ request, allows: Allows, turn: z.number() });
 export type AllowsChange = z.infer<typeof AllowsChange>;
+/** POST /v1/panes/collie/conversation: goes on with one of the pane's `earlier` ones, or with a new one for null. The one it leaves is an earlier one then. Not while it works or asks. */
+export const ConversationChange = z.object({ request, to: z.nullable(z.string()) });
+export type ConversationChange = z.infer<typeof ConversationChange>;
 
 /**
  * POST /v1/panes/:pane/aside: a question beside the conversation, which never enters it. `before`: what was asked and
@@ -395,7 +398,7 @@ export type Begun = z.infer<typeof Begun>;
 export const TerminalQuery = z.object({
   viewer: id, seen: z.optional(z.coerce.number().check(z.int(), z.gte(0))),
   mark: z.optional(z.string().check(z.maxLength(100))),
-  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")), packed: z.optional(z.literal("1")), behind: z.optional(z.literal("1")),
+  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")), packed: z.optional(z.literal("1")), behind: z.optional(z.literal("1")), company: z.optional(z.literal("1")),
   wish: z._default(z.coerce.number().check(z.int(), z.gte(0)), 0),
   history: z._default(z.coerce.number().check(z.int(), z.gte(0), z.lte(100_000)), 0),
 });
@@ -416,6 +419,8 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
  *           program on the PC holds it and gives it its size, which nobody here can change meanwhile. `kept`: only its size has
  *           changed: whoever has the lines above it keeps them, as they are not sent again
  *   shown   and here it is whole. A viewer shows it in one step, and nothing flickers
+ *   company whether somebody else looks at it over this server, who may type too. It is no frame, and is told after `here` and
+ *           whenever it changes, to a viewer whose address asks for it. Before it was, nobody knows
  *   end     the program is over; or the pane is not there; or somebody else has the terminal now. A connection that closes
  *           without this was lost, and the viewer comes back
  */
@@ -424,6 +429,7 @@ export const TerminalWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("typed"), bytes: z.number() }),
   z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean(), theirs: z.optional(z.literal(true)), kept: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("shown") }),
+  z.object({ type: z.literal("company"), is: z.boolean() }),
   z.object({ type: z.literal("end"), why: word(["exited", "gone", "taken", "ended"], "ended") }),
 ]);
 export type TerminalWord = z.infer<typeof TerminalWord>;
