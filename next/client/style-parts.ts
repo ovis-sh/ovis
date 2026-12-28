@@ -22,13 +22,13 @@ function statements(css: string): string[] {
 }
 
 const plain = (name: string): string => name.replace(/\\([0-9a-f]{1,6}) ?|\\(.)/gi, (_, code: string | undefined, sign: string) => code ? String.fromCodePoint(parseInt(code, 16)) : sign);
-/** The classes that something has to have for a selector; what stands in parentheses may be one of several. */
+/** The classes that something has to have for a selector; what stands in parentheses may be one of several, and in brackets is none. */
 function classesOf(selector: string): string[] {
   let outer = "", depth = 0;
   for (const part of selector.match(/\\[0-9a-f]{1,6} ?|\\.|[^\\]/gis) ?? []) {
-    if (part === ")") depth -= 1;
+    if (part === ")" || part === "]") depth -= 1;
     if (depth === 0) outer += part;
-    if (part === "(") depth += 1;
+    if (part === "(" || part === "[") depth += 1;
   }
   return [...outer.matchAll(/\.((?:\\[0-9a-f]{1,6} ?|\\.|[\w-]|[^\0-\x7f])+)/gi)].map(([, name]) => plain(name!));
 }
@@ -38,8 +38,10 @@ const selectorsOf = (head: string): string[] => head.match(/(?:\\.|\((?:\\.|[^\\
 /** `code`: all that draws before the rest is here. A class that it does not name is in no picture of it. */
 export function styleParts(css: string, code: string): { first: string; rest: string } {
   const text = code.replace(/\\(["'`])/g, "$1"), words = new Set(text.split(/[\s"'`${}\\]+/)), known = new Map<string, boolean>();
+  // what a name begins with that is put together
+  const begun = [...words].filter((word) => /[a-z]-$/i.test(word));
   // one with a sign at which the text is cut is looked for in all of it
-  const has = (name: string): boolean => { const had = known.get(name) ?? (/[\s"'`${}\\]/.test(name) ? text.includes(name) : words.has(name)); known.set(name, had); return had; };
+  const has = (name: string): boolean => { const had = known.get(name) ?? (/[\s"'`${}\\]/.test(name) ? text.includes(name) : words.has(name) || begun.some((word) => name.startsWith(word))); known.set(name, had); return had; };
   /** Of a rule that has others within it nobody looks which: it stays. */
   const isFirst = (one: string): boolean => {
     const at = one.indexOf("{"), head = one.slice(0, at);

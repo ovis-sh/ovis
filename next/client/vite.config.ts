@@ -90,7 +90,7 @@ const styleOfFirst: Plugin = {
   generateBundle: { order: "post", handler(_options, bundle) {
     const page = bundle["index.html"], [, at] = /<link rel="stylesheet"[^>]* href="([^"]+)"/.exec(page?.type === "asset" ? String(page.source) : "") ?? [], name = at && Object.keys(bundle).find((file) => at.endsWith(`/${file}`)), whole = name && bundle[name];
     if (page?.type !== "asset" || !whole || whole.type !== "asset") throw new Error("the page of next/client names no style of its own any more");
-    const drawing = new Set(Object.values(bundle).flatMap((file) => file.type === "chunk" && (file.isEntry || (file.isDynamicEntry && /\/next\/client\/[^?]+\.ts$/.test(file.facadeModuleId ?? "") && file.code.includes("className"))) ? file.fileName : []));
+    const drawing = new Set(Object.values(bundle).flatMap((file) => file.type === "chunk" && (file.isEntry || (file.isDynamicEntry && /\/next\/client\/[^?]+\.ts$/.test(file.facadeModuleId ?? "") && /\bclass(?:Name|List)\b/.test(file.code))) ? file.fileName : []));
     // with what they cannot run without
     for (const file of drawing) { const part = bundle[file]; if (part?.type === "chunk") for (const other of part.imports) drawing.add(other); }
     const code = [...drawing].flatMap((file) => { const part = bundle[file]; return part?.type === "chunk" ? part.code : []; });

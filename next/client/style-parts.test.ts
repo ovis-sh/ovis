@@ -19,6 +19,8 @@ it("leaves out only what nothing of the first picture can have", () => {
   for (const css of [".a,.b{x:y}", ".a:is(.b,.c){x:y}", "[data-on] *{x:y}", ".a:not(.b){x:y}"]) expect(first(css, "a")).toBe(css);
   for (const css of [".a.b{x:y}", ".a .b{x:y}", ".a>.b{x:y}"]) expect(first(css, "a")).toBe("");
   expect(first(".b{&.a{x:y}}", "a")).toBe(".b{&.a{x:y}}");
+  expect(first(`[data-a=".b"]{x:y}`, "a")).toBe(`[data-a=".b"]{x:y}`);
+  expect(first(".c-key{x:y}.d-key{x:y}", "`c-${type}`")).toBe(".c-key{x:y}");
   // a part of a longer name is not it
   expect(first(".p-1{x:y}", "`p-1.5 ${a}p-12 touch:p-1`")).toBe("");
   expect(first(".p-1{x:y}", "`${a} p-1${b}`")).not.toBe("");
