@@ -461,7 +461,23 @@ it("tells of what went into a dead line of a shell that something did, and keeps
   press(["hunter2"]);
   up = false;
   sockets.at(-1)!.cut();
-  expect([line.close((text) => { told.push(text); }), told]).toEqual(["", [null]]);
+  expect([line.close((text) => { told.push(text); }), told.splice(0)]).toEqual(["", [null]]);
+
+  // a shell that somebody ended lost no line, whether that is known before it is left or after
+  for (const isKnown of [true, false]) {
+    [slow, up] = [null, true];
+    opens();
+    await there();
+    press(["ls", "\r"]);
+    await Bun.sleep(1);
+    slow = [];
+    press(["exit", "\r"]);
+    if (isKnown) sockets.at(-1)!.says({ type: "end", why: "exited" });
+    line.close((text) => { told.push(text); });
+    if (!isKnown) sockets.at(-1)!.says({ type: "end", why: "exited" });
+    sockets.at(-1)!.cut();
+    expect(told).toEqual([]);
+  }
 });
 
 it("dropping the whole line held for an unknown question leaves no confirmation wait", async () => {

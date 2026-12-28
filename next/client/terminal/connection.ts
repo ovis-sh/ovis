@@ -354,11 +354,11 @@ export class TerminalConnection {
     if (isLive && unsure && socket && isLeft()) this.#hearsOn(socket, () => { if (isLeft()) unsure(textOf(this.#typing).trim() ? textOf(this.#typing) : null); });
     else {
       socket?.close(1000);
-      if (!isLive && !hasAgent && all.some(({ bytes, unsafe }) => unsafe && !isMouse(bytes))) unsure?.(null);
+      if ((state === "lost" || state === "opening") && !hasAgent && all.some(({ bytes, unsafe }) => unsafe && !isMouse(bytes))) unsure?.(null);
     }
     return textOf(all);
   }
-  /** Nothing goes out any more and nothing is shown: until the PC has said that all arrived, or is gone, or was quiet for too long. */
+  /** Nothing goes out any more and nothing is shown: until the PC has said that all arrived or that the terminal has ended, or is gone, or was quiet for too long. */
   #hearsOn(socket: WebSocket, over: () => void): void {
     const ends = (): void => {
       clearTimeout(waits);
@@ -369,8 +369,9 @@ export class TerminalConnection {
     socket.onclose = ends;
     socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => {
       const word = typeof data === "string" ? TerminalWord.safeParse(JSON.parse(data)).data : undefined;
-      if (word?.type !== "typed") return;
-      this.#hasTyped(word.bytes);
+      // to one that has ended nothing can arrive, and no line was lost
+      if (word?.type === "end") this.#typing = [];
+      if (word?.type === "typed") this.#hasTyped(word.bytes);
       if (this.#typing.length === 0) ends();
     };
   }
