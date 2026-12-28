@@ -268,8 +268,8 @@ export class Alerts {
 
 const tagOf = ({ id }: Pick<Source, "id">, pane: { id: string }): string => id === null ? pane.id : `${id} ${pane.id}`;
 
-/** By what it asks, for its id is another one after each start of Ovis. */
-const markOf = ({ text, about, options }: Question): string => new Bun.CryptoHasher("sha256").update(JSON.stringify([text, about, options.map(({ label }) => label)])).digest("base64url").slice(0, 16);
+/** By what it asks, for its id is another one after each start of Ovis. One that Ovis asks itself does not outlast that, and another one of the same page is of another conversation. */
+const markOf = ({ id, tool, text, about, options }: Question): string => new Bun.CryptoHasher("sha256").update(JSON.stringify([text, about, options.map(({ label }) => label), ...tool === OWN_CHROME ? [id] : []])).digest("base64url").slice(0, 16);
 
 const WORDS = {
   en: { chrome: (pc: string) => `Work in your own Chrome on ${pc}?`, finished: "Finished.", failed: "Stopped on an error", question: "Waits for an answer", yes: "Yes", no: "No", computer: "You can do this at a computer." },

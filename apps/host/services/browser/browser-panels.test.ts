@@ -177,14 +177,15 @@ describe("opening a panel", () => {
     panels.pages = { drivenFrom: () => undefined, unusedFor: (id) => unused.get(id) ?? Infinity };
     for (let n = 1; n <= MAX_PANELS_PER_PC; n++, now += 1_000) await open(n);
     await refused(open(9), "browser_panels_full");
-    // the first is asked for once more, the second is in use, and the third was used after the fourth was asked for
+    // the first is asked for once more, and then another one by the same agent; the second is in use, and the third was used after the fourth was asked for
     now = PLACE_MS - 1;
     await open(1, "w1:p2");
+    await open(5, "w1:p2");
     unused.set("panel-0002", 0).set("panel-0003", PLACE_MS);
     now = PLACE_MS + 60_000;
     await open(9);
     await open(10);
-    expect(panels.list().map(({ url }) => url.at(-1))).toEqual(["1", "2", "3", "6", "7", "8", "9", "0"]);
+    expect(panels.list().map(({ url }) => url.at(-1))).toEqual(["1", "2", "3", "5", "7", "8", "9", "0"]);
     // a restart finds them as they are
     expect(registry(dir, here()).list()).toEqual(panels.list());
   }));

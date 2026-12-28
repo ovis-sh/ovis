@@ -561,9 +561,10 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *           there are, or one; or a whole `folder`. It goes with whatever else they do where that field is, which gets none
  *           then, and stays while a window comes in front of it or a dialog opens. Of several it is the first
  *           `note`: what it did last that no picture shows. It is `saving` the file of that `name`; has `saved` it in that `folder` of
- *           the PC, under a name beside its own where there was one; or has not: it was `unsaved`, or too `large`, or too `many`
- *           were begun at once. Or it was refused another of its `windows`. `most`: so many bytes, files or windows it may.
- *           `anew`: the browser has a new profile on the PC, and whoever was signed in to a site there signs in once more.
+ *           the PC, under a name beside its own where there was one (no `folder`: where the person's own Chrome puts its files, on its
+ *           computer); or has not: it was `unsaved`, or too `large`, or too `many` were begun at once. Or it was refused another of
+ *           its `windows`. `most`: so many bytes, files or windows it may. `anew`: the browser has a new profile on the PC, and
+ *           whoever was signed in to a site there signs in once more.
  *           It stays until somebody has `read` it, or goes on in the page some time after, and is told whoever has that
  *           `chrome`: it is in the person's own Chrome, on the computer of that name, with what they are signed in to there; `away` while that does not answer
  *           `ended`, beside a `page` that is null: why the last one is over that was in that Chrome, where nobody has ended it here

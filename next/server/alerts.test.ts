@@ -150,7 +150,12 @@ it("asks in their own words whether an agent may work in their Chrome, with a ye
     ["Work in your own Chrome on MacBook?\nhttps://shop.test/", "yes: Yes,no: No"], ["MacBook의 내 Chrome에서 작업해도 될까요?\nhttps://shop.test/", "yes: 예,no: 아니요"],
     ["MacBook の自分の Chrome で作業してもよいですか？\nhttps://shop.test/", "yes: はい,no: いいえ"], ["允许在 MacBook 上你自己的 Chrome 中工作吗？\nhttps://shop.test/", "yes: 是,no: 否"],
   ]);
-  tell({ type: "change", put: [pane("working")], gone: ["question:one"] });
+  // another conversation there asks for the same page: the buttons of the first answer nothing any more
+  const [{ mark }] = phones[0]!.slice(-1) as [Alert & { kind: "call" }];
+  tell({ type: "change", put: [asks("next", "https://shop.test/")], gone: ["question:one"] });
+  await pass(12);
+  expect(phones[0]!.slice(-2)).toMatchObject([{ kind: "over", mark }, { kind: "call", question: "next", buttons: [{ option: "yes" }, { option: "no" }] }]);
+  tell({ type: "change", put: [pane("working")], gone: ["question:next"] });
   put(pane("blocked"), asks("two", `https://shop.test/${"x".repeat(300)}`));
   await pass(12);
   expect(phones[0]!.at(-1)).toMatchObject({ question: "two", buttons: [] });

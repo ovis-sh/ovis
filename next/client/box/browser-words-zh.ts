@@ -14,7 +14,7 @@ export const zh: Words = {
   fromDevice: "从此设备选择…", onPc: (pc) => `或输入 ${pc} 上文件的名称或路径`,
   uploading: "正在上传…", notUploaded: "未能上传。请重试。", tooLarge: (files) => `文件太大：${files}。单个文件最大 32 MB。`, onlySoMany: (n) => `一次最多可以给页面 ${n} 个文件。`,
   did: {
-    saving: ({ name }) => `正在保存 ${name}…`, saved: ({ name, folder, pc }) => `${name} 已保存到 ${pc} 的 ${folder}`, unsaved: ({ name, pc }) => `无法将 ${name} 保存到 ${pc}`,
+    saving: ({ name }) => `正在保存 ${name}…`, saved: ({ name, folder, pc }) => `${name} 已保存到 ${pc}${folder && ` 的 ${folder}`}`, unsaved: ({ name, pc }) => `无法将 ${name} 保存到 ${pc}`,
     large: ({ name, most }) => `${name} 超过 ${most / 2 ** 30} GB，未保存`, many: ({ most }) => `页面一次最多可以保存 ${most} 个文件。要继续保存，请在页面上再按一次`,
     windows: ({ most }) => `页面最多可以打开 ${most} 个窗口。要再打开，请先关闭一个`, anew: ({ pc }) => `${pc} 的 Ovis 浏览器已重新设置。之前登录过的网站，请再登录一次`,
   },

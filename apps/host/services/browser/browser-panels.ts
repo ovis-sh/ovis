@@ -121,6 +121,8 @@ export class BrowserPanels {
   private readonly ahead = new Map<string, number>();
   /** by the terminal of an agent's pane on this PC, which agent it was and the panel it opened last since this server started, with the tab it was put into */
   private readonly byAgents = new Map<string, { agent: string | undefined; id: string; tab: string; at: number; hasTerminal: boolean; herdr_lifetime?: string; own?: boolean }>();
+  /** when each panel was asked for last, since this server started */
+  private readonly asked = new Map<string, number>();
   /** which agent pane opened a placed page for each panel owner, separate from the agent's latest-page record above */
   private readonly byPlacement = new Map<string, { terminal: string; hasTerminal: boolean; herdr_lifetime?: string }>();
   /** set while an owner is held for having been read ahead: the rosters are asked again then, whether or not one changes */
@@ -325,8 +327,7 @@ export class BrowserPanels {
   private makesPlace(): void {
     const all = this.list(LOCAL_MACHINE), now = this.now();
     if (all.length + this.reserved.size < MAX_PANELS_PER_PC) return;
-    const askedAt = (id: string): number[] => [...this.byAgents.values()].filter((last) => last.id === id).map(({ at }) => at);
-    const [oldest] = all.map(({ id, opened_at }) => ({ id, unused: Math.min(this.pages?.unusedFor(id) ?? 0, now - Math.max(opened_at, ...askedAt(id))) })).sort((a, b) => b.unused - a.unused);
+    const [oldest] = all.map(({ id, opened_at }) => ({ id, unused: Math.min(this.pages?.unusedFor(id) ?? 0, now - (this.asked.get(id) ?? opened_at)) })).sort((a, b) => b.unused - a.unused);
     if (!oldest || oldest.unused < PLACE_MS) throw new BrowserPanelRefused("browser_panels_full");
     this.close(oldest.id);
   }
@@ -381,6 +382,7 @@ export class BrowserPanels {
       this.panels.set(panel.id, panel);
       this.release(panel.id);
     }
+    this.asked.set(panel.id, this.now());
     this.listed.add(machineId);
     if (by) {
       const lifetime = openerSnapshot?.herdr_lifetime;
@@ -423,6 +425,7 @@ export class BrowserPanels {
     panel.owners = owners;
     if (owners.length > 0) return true;
     this.panels.delete(panel.id);
+    this.asked.delete(panel.id);
     this.forgetPlacement(panel.id);
     return false;
   }

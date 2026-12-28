@@ -21,7 +21,7 @@ const TAILNETS = "ts.net";
 export function ownChromes(stateDir: string, machines: Pick<MachineManager, "list" | "listSshCandidates">, over: OwnChromesOptions["over"], env: Record<string, string | undefined> = process.env, platform = process.platform): OwnChromes | undefined {
   if (platform === "win32") return undefined;
   const { OVIS_OWN_CHROME: program, OVIS_OWN_CHROME_DATA: data, OVIS_OWN_CHROME_SSH: config, OVIS_OWN_CHROME_ALLOWS: allows } = env;
-  if ((program === undefined) !== (data === undefined)) throw new Error("OVIS_OWN_CHROME and OVIS_OWN_CHROME_DATA are given together: one alone would reach the person's own profile");
+  if ((program !== undefined || data !== undefined) && !(program && data)) throw new Error("OVIS_OWN_CHROME and OVIS_OWN_CHROME_DATA are given together: with one alone, or an empty one, this would reach the person's own profile");
   return new OwnChromes({
     stateDir, over, door, machines: () => machines.list(),
     far: (options) => far({ ...options, config, program, data }),

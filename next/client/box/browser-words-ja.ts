@@ -14,7 +14,7 @@ export const ja: Words = {
   fromDevice: "このデバイスから…", onPc: (pc) => `または ${pc} にあるファイルの名前かパス`,
   uploading: "アップロード中…", notUploaded: "アップロードできませんでした。もう一度お試しください。", tooLarge: (files) => `大きすぎます: ${files}。1 ファイル 32 MB までです。`, onlySoMany: (n) => `ページに一度に渡せるファイルは ${n} 件までです。`,
   did: {
-    saving: ({ name }) => `${name} を保存中…`, saved: ({ name, folder, pc }) => `${name} を ${pc} の ${folder} に保存しました`, unsaved: ({ name, pc }) => `${name} を ${pc} に保存できませんでした`,
+    saving: ({ name }) => `${name} を保存中…`, saved: ({ name, folder, pc }) => `${name} を ${pc} ${folder && `の ${folder} `}に保存しました`, unsaved: ({ name, pc }) => `${name} を ${pc} に保存できませんでした`,
     large: ({ name, most }) => `${name} は ${most / 2 ** 30} GB を超えるため保存しませんでした`, many: ({ most }) => `ページが一度に保存できるファイルは ${most} 件までです。続けて保存するには、ページでもう一度押してください`,
     windows: ({ most }) => `ページが開けるウィンドウは ${most} 個までです。さらに開くには、先に 1 つ閉じてください`, anew: ({ pc }) => `${pc} の Ovis ブラウザーを新しくしました。サインインしていたサイトには、もう一度サインインしてください`,
   },

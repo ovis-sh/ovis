@@ -24,6 +24,7 @@ function works(pc: ScriptedPc, page: object = {}): ReturnType<ScriptedPc["browse
   pc.change("pay", { status: "working", since: Date.now(), page: { url: MAIL, at: Date.now(), driven: "pay", chrome: "macbook" } });
   return browser;
 }
+const NOT_DONE = "Not done.";
 const TERMS = /^As you are signed in there, on macbook\. This conversation does not ask again\./;
 
 export const OWN_CHROME_WAYS: Ways = {
@@ -68,6 +69,37 @@ export const OWN_CHROME_WAYS: Ways = {
     deepEqual(pc.chromed, [{ do: "leave", chrome: "mac" }]);
     // these settings are open still
     await see(window(page, "Settings"));
+    // so is one whose PC has not said yet that it is on its way
+    pc.computers = [{ at: "macbook", name: "macbook", detail: null }];
+    chrome(pc);
+    const begins = pc.hold(/^\/v1\/chromes begin$/);
+    await button(page, "Connect").click();
+    await button(window(page, "Connect my Chrome"), "Connect: macbook").click();
+    await until(() => pc.chromed.length === 2);
+    await page.keyboard.press("Escape");
+    await gone(window(page, "Connect my Chrome"));
+    begins();
+    await until(() => pc.chromed.length === 3);
+    // and one whose PC has answered, though its list does not have it yet
+    await button(page, "Connect").click();
+    await button(window(page, "Connect my Chrome"), "Connect: macbook").click();
+    await see(window(page, "Connect my Chrome").locator("[aria-current=step]").getByText("Connect to macbook", { exact: true }));
+    await page.keyboard.press("Escape");
+    await until(() => pc.chromed.length === 5);
+    // but one that somebody has connected at another device meanwhile stays
+    await button(page, "Connect").click();
+    chrome(pc, "ready");
+    await see(page.getByText("Chrome on macbook"));
+    const late = pc.hold(/^\/v1\/chromes begin$/);
+    await button(window(page, "Connect my Chrome"), "Connect: macbook").click();
+    await until(() => pc.chromed.length === 6);
+    await page.keyboard.press("Escape");
+    late();
+    await button(page, "Disconnect").click();
+    await button(page.getByRole("alertdialog", { name: "Disconnect the Chrome on macbook?" }), "Disconnect").click();
+    await gone(page.getByRole("alertdialog"));
+    const begin = { do: "begin", at: "macbook" }, leave = { do: "leave", chrome: "mac" };
+    deepEqual(pc.chromed.slice(1), [begin, leave, begin, leave, begin, leave]);
   } },
 
   "their own Chrome in the settings: who may use it, to take that back, asleep, and its end": { ...PC, async walk({ page, pc, open }) {
@@ -76,8 +108,19 @@ export const OWN_CHROME_WAYS: Ways = {
     works(pc);
     await open(SETTINGS);
     await see(page.getByText("Chrome on macbook, profile “Work”"));
+    // what came to nothing is said where it was pressed, and not of the next thing
+    const failed = page.getByRole("alert").getByText(NOT_DONE);
+    pc.loseNext = 1;
     await button(page, "Take back from 결제 중복 막기").click();
-    await until(() => pc.chromed.length === 1);
+    await see(failed);
+    await button(page, "Disconnect").click();
+    await see(page.getByRole("alertdialog", { name: "Disconnect the Chrome on macbook?" }));
+    await gone(failed);
+    await page.keyboard.press("Escape");
+    await button(page, "Take back from 결제 중복 막기").click();
+    await until(() => pc.chromed.length === 2);
+    pc.chromed.shift();
+    equal(await failed.count(), 0);
     chrome(pc, "ready", { panes: ["export"] });
     await gone(button(page, "Take back from 결제 중복 막기"));
     // it sleeps: that is said, and to ask whether it is back is a press
@@ -143,6 +186,11 @@ export const OWN_CHROME_WAYS: Ways = {
     await which.click();
     equal(await item(/^Ovis browser/).isDisabled(), true);
     await page.keyboard.press("Escape");
+    // what the page saves is on that computer, in a folder that nobody here knows
+    browser.put({ note: { id: "1", kind: "saved", name: "report.pdf" } });
+    await see(page.getByText("report.pdf is saved on macbook", { exact: true }));
+    browser.put({ note: { id: "2", kind: "unsaved", name: "report.pdf" } });
+    await see(page.getByText("report.pdf could not be saved on macbook", { exact: true }));
     // its computer sleeps: the page waits, and says so
     browser.put({ chrome: { name: "macbook", away: true } });
     await see(page.getByText("macbook does not answer. It may be asleep. The page goes on once it is back."));
@@ -158,6 +206,17 @@ export const OWN_CHROME_WAYS: Ways = {
     await item(/^My Chrome/).click();
     await until(() => browser.did.filter(({ type }) => type === "open").length === 2);
     deepEqual(browser.did.filter(({ type }) => type === "open").at(-1), { type: "open", url: MAIL, chrome: "mac" });
+    // with no page there yet the choice is for the address that comes next
+    browser.put(null);
+    await open(PLACE);
+    await see(which.getByText("Ovis browser"));
+    await which.click();
+    await item(/^My Chrome/).click();
+    await see(which.getByText("My Chrome"));
+    await page.getByRole("textbox", { name: "Address", exact: true }).fill("mail.example.com");
+    await page.keyboard.press("Enter");
+    await until(() => browser.did.filter(({ type }) => type === "open").length === 3);
+    deepEqual(browser.did.at(-1), { type: "open", url: "https://mail.example.com/", chrome: "mac" });
   } },
 
   "a page in their own Chrome that is over says why, and its chat whose Chrome the agent uses": { ...PC, async walk({ page, pc, open }) {

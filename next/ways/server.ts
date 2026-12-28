@@ -247,7 +247,7 @@ export class ScriptedPc {
   /** The fonts somebody put on it for its devices, each by its family, and what was asked of them. */
   readonly fonts = new Map<string, Blob>();
   readonly fontsAsked: string[] = [];
-  /** Those that were asked for, and those that come late, as also what changes the layout and the changed files can: `hold` says until when. */
+  /** Those that were asked for, and those that come late, as also what changes the layout, the changed files and a Chrome of the person's own can: `hold` says until when. */
   readonly parts: string[] = [];
   readonly #late: [file: RegExp, until: Promise<void>][] = [];
   hold(file: RegExp): () => void {
@@ -540,6 +540,8 @@ export class ScriptedPc {
       if (request.method === "GET") return Response.json({ computers: this.computers } satisfies ChromeComputers);
       const change = ChromeChange.parse(await request.json());
       this.chromed.push(change);
+      await this.part(`${path} ${change.do}`);
+      if (this.loseNext > 0) { this.loseNext -= 1; return new Response(null, { status: 504 }); }
       return change.do === "begin" ? Response.json({ chrome: "mac" } satisfies ChromeBegun) : new Response(null, { status: 204 });
     }
     if (path === "/v1/files") return this.#file(request, query);
