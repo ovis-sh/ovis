@@ -2860,7 +2860,10 @@ export const WAYS: Ways = {
     for (const on of [page, stays]) { await storeSaid(on); equal(await box(on).inputValue(), "Said there"); }
     // one that is just being opened puts nothing old over what is written meanwhile, and what is written on in it stands there once
     await blocks(other);
+    await page.addInitScript("{ const { getAll } = IDBObjectStore.prototype; IDBObjectStore.prototype.getAll = function (range, ...rest) { if (String(range?.lower).startsWith('draft:')) globalThis.asksStore = true; return getAll.call(this, range, ...rest); }; }");
     await page.reload({ waitUntil: "commit" });
+    // it has read what was noted, and hears of nothing until the store has answered or taken too long
+    await until(() => page.evaluate<boolean>("globalThis.asksStore === true"));
     await box(stays).fill("And written on");
     await has("And written on");
     await box(page).fill("And written on, and more");

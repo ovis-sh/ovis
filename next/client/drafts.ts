@@ -118,7 +118,8 @@ export class Drafts {
       drafts.#early = null;
       for (const id of new Set([...then.keys(), ...now.keys()])) if (!now.has(id)) drafts.#fetch(id); else if (now.get(id) !== then.get(id)) drafts.#hear(id);
     };
-    if (!here) { drafts.#early = new Map(); for (const id of then.keys()) drafts.#hear(id); }
+    // as they stand by now: nobody told this page of what another window noted while it waited for the store
+    if (!here) { drafts.#early = new Map(); for (const { id } of noted()) drafts.#hear(id); }
     if (here) settle(); else void all.then((all) => {
       for (const [id, was] of all) {
         // it is shown already, and what was written since goes on from there: the store adds the files alone
