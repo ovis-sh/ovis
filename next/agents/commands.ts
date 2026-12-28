@@ -82,8 +82,11 @@ export async function skills(root: string, { deep = 1, named = false, told = nam
   return found;
 }
 
-/** The command files in `root`, and in its folders down to `deep`: `git/commit.md` is `git:commit`. */
-export async function files(root: string, { between = ":", deep = 4 }: { between?: string; deep?: number } = {}): Promise<Command[]> {
+/** The skill that lies in this very folder. */
+export const skillAt = (folder: string, { off, ...looks }: Pick<Looks, "named" | "told"> & { off?: (folder: string) => boolean } = {}): Promise<Command[]> => skills(dirname(folder), { ...looks, off: (at) => at !== folder || off?.(at) === true });
+
+/** The command files in `root`, and in its folders down to `deep`: `git/commit.md` is `git:commit`. `named`, `told`, `off`: as with skills, of which some programs take such files too. */
+export async function files(root: string, { between = ":", deep = 4, named = false, told = named, off }: { between?: string; deep?: number } & Pick<Looks, "named" | "told" | "off"> = {}): Promise<Command[]> {
   const found: Command[] = [], seen = new Set<string>(), room = { left: NAMES };
   let folders = [{ at: root, before: "" }];
   for (let depth = 0; depth < deep; depth++) {
@@ -93,7 +96,7 @@ export async function files(root: string, { between = ":", deep = 4 }: { between
       if (place === null || seen.has(place)) continue;
       seen.add(place);
       const { folders: inner, files } = await inside(at, room);
-      for (const file of files) if (file.endsWith(".md")) { const top = await text(file); if (top !== null) found.push(...read(top, before + basename(file, ".md"))); }
+      for (const file of files) if (file.endsWith(".md") && !(typeof off === "function" ? off(file) : off?.has(file))) { const top = await text(file); if (top !== null) found.push(...read(top, before + basename(file, ".md"), named, told)); }
       next.push(...inner.map((folder) => ({ at: folder, before: `${before}${basename(folder)}${between}` })));
     }
     folders = next;
