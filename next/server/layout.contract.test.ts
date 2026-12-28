@@ -362,7 +362,7 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: deletes no 
   try {
     const main = (await act({ do: "new_workspace", folder: shop }))!, till = (await act({ do: "new_workspace", folder: root, name: "Till" }))!;
     const pane = (await act({ do: "new_worktree", workspace: (await of(main)).id, branch: "fix/pay" }))!, tree = await of(pane), folder = join(root, ".herdr/worktrees/shop/fix-pay");
-    await runtime.type(pane, { command: "while sleep 0.1; do date > at-work; done" });
+    await runtime.type(pane, { command: `while [ ! -e ${join(root, "stop")} ]; do date > at-work; sleep 0.1; done; echo > ${join(root, "stopped")}` });
     await until(() => existsSync(join(folder, "at-work")));
     writeFileSync(join(folder, "notes.md"), "kept nowhere else");
     // the worktree's workspace stays, with a shell of its own
@@ -382,6 +382,9 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: deletes no 
     await runtime.type(waits, { command: `(cd / && echo > ${join(root, "elsewhere")} && exec sleep 600)` });
     await until(() => existsSync(join(root, "elsewhere")));
     await act({ do: "to_workspace", pane: waits, workspace: (await of(till)).id });
+    // what it wrote last is there before anything is taken away
+    writeFileSync(join(root, "stop"), "");
+    await until(() => existsSync(join(root, "stopped")));
     await act({ do: "close", pane });
     await until(async () => !(await runtime.read()).panes.some(({ id }) => id === pane));
     if (runtime.kind === "herdr") await until(async () => (await runtime.read()).panes.find(({ id }) => id === waits)?.folder === "/");

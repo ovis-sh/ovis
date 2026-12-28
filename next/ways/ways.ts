@@ -9948,7 +9948,8 @@ export const WAYS: Ways = {
       history.pushState = (state, unused, to) => { of.places.push({ at: String(to), touches: of.touches }); push(state, unused, to); of.touches = 0; };
     });
     const places = (): Promise<{ at: string; touches: number }[]> => page.evaluate("globalThis.places"), path = (): string => new URL(page.url()).pathname, list = page.getByRole("dialog", { name: "Workspaces" });
-    const none = async (step: string): Promise<void> => { await page.waitForTimeout(300); deepEqual([step, (await places()).filter(({ touches }) => touches === 0)], [step, []]); };
+    /** Whatever adds a place from here on needs a touch of its own. */
+    const none = async (step: string): Promise<void> => { await page.waitForTimeout(300); deepEqual([step, (await places()).filter(({ touches }) => touches === 0)], [step, []]); await page.evaluate("globalThis.touches = 0"); };
     await open("/");
     await page.getByRole("link", { name: /^내보내기 버튼/ }).first().tap();
     await until(() => path().startsWith("/pane/export"));
@@ -9983,14 +9984,13 @@ export const WAYS: Ways = {
     const anew = await page.context().newPage();
     try {
       await anew.addInitScript(() => {
-        const of = globalThis as unknown as { added: string[] }, push = history.pushState.bind(history);
-        of.added = [];
-        history.pushState = (state, unused, to) => { of.added.push(String(to)); push(state, unused, to); };
+        // so many places it had as its first page came, also where that was loaded again since
+        sessionStorage.setItem("places", sessionStorage.getItem("places") ?? String(history.length));
       });
       await anew.goto(new URL("/", page.url()).href);
       await until(() => new URL(anew.url()).pathname.startsWith("/pane/export"));
       await anew.waitForTimeout(300);
-      deepEqual(await anew.evaluate("globalThis.added"), []);
+      equal(await anew.evaluate("history.length - Number(sessionStorage.getItem('places'))"), 0);
     } finally { await anew.close(); }
   } },
 
