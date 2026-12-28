@@ -11598,7 +11598,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   "new work: an agent in a folder, an earlier conversation in a new tab, and all of it closed again": { async walk({ page, pc, open }) {
     await open("/");
     await page.getByRole("button", { name: /^PCs:/ }).tap();
-    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
+    await tap(page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }));
     await see(page.getByRole("heading", { name: "New workspace" }));
     // the folder is found by going into the ones above it
     await page.getByRole("button", { name: "Browse" }).tap();
@@ -11642,7 +11642,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   "new work: a half typed path shows the folders it may become, and what was written waits for who looks something up": { async walk({ page, pc, open }) {
     await open("/");
     await page.getByRole("button", { name: /^PCs:/ }).tap();
-    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
+    await tap(page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }));
     const folder = page.getByRole("textbox", { name: "Directory", exact: true }), name = page.getByRole("textbox", { name: /workspace label/ });
     await page.getByRole("button", { name: "Browse" }).tap();
     await see(page.getByRole("button", { name: "src", exact: true }));
@@ -11661,7 +11661,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.goBack();
     await see(page.getByRole("link", { name: /checkout-api/ }));
     await page.getByRole("button", { name: /^PCs:/ }).tap();
-    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
+    await tap(page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }));
     await until(async () => await name.inputValue() === "refunds");
     await page.reload();
     await until(async () => await name.inputValue() === "refunds" && await folder.inputValue() === "/home/me/shop/src");
@@ -12696,7 +12696,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/");
     await page.evaluate("localStorage.setItem('ovis:recent-directories:local', JSON.stringify(['/srv/feature-payment-retry-with-the-same-key', '/srv/fix-login', '/srv/feat-refunds']))");
     await page.getByRole("button", { name: /^PCs:/ }).tap();
-    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
+    await tap(page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }));
     const recent = page.getByRole("list", { name: "Recent folders" });
     await see(recent);
     for (const name of ["shop", "fix-login", "feat-refunds"]) ok(await recent.getByText(name, { exact: true }).evaluate((one) => one.scrollWidth <= one.clientWidth), `${name} is cut off`);
@@ -12711,7 +12711,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // today's Ovis keeps them too
     await page.evaluate("localStorage.setItem('ovis:recent-directories:local', JSON.stringify(Array.from({ length: 9 }, (_, n) => `/srv/work${n}`)))");
     await page.getByRole("button", { name: /^PCs:/ }).tap();
-    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
+    await tap(page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }));
     const folder = page.getByRole("textbox", { name: "Directory", exact: true }), recent = page.getByRole("list", { name: "Recent folders" }).getByRole("button"), name = page.getByRole("textbox", { name: "New folder" });
     await see(recent);
     const shown = await recent.count();
@@ -12875,7 +12875,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {
     await open("/");
     await page.getByRole("button", { name: /^PCs:/ }).tap();
-    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
+    await tap(page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }));
     pc.loseNext = 1;
     await page.getByRole("button", { name: "Start", exact: true }).tap();
     await see(page.getByText(/It may have started all the same/));
@@ -12887,7 +12887,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(new URL(page.url()).pathname, "/");
     // nor does it lead away from the next work somebody begins
     await page.getByRole("button", { name: /^PCs:/ }).tap();
-    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
+    await tap(page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }));
     await Bun.sleep(300);
     await see(page.getByRole("button", { name: "Start", exact: true }));
     equal(new URL(page.url()).pathname, "/new");
@@ -12972,7 +12972,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pcs.get("mini")!.cut();
     await see(page.getByRole("region", { name: "맥미니" }).getByText(/^No answer\./));
     await page.getByRole("button", { name: /^PCs:/ }).tap();
-    await page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }).tap();
+    await tap(page.getByRole("dialog", { name: /^PCs:/ }).getByRole("button", { name: "New work", exact: true }));
     await see(choice);
     deepEqual([await choice.allTextContents(), await choice.getAttribute("aria-pressed")], [["쓰래드리퍼"], "true"]);
   } },
