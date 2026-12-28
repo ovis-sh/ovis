@@ -762,7 +762,7 @@ it("types nothing more once the runtime is started anew while a message goes in"
     const typed: Input[] = [];
     let looks = 0, words = over ?? "", run = "first";
     const turn = (): void => { if (when(typed, looks)) run = "second"; };
-    const runtime = { kind: "herdr", screen: async () => { looks += 1; turn(); return line(words); }, running: async () => { throw new Error("Nobody asks for this"); }, state: async () => ({ agent: "codex", status: "idle", mark: "1", since: null }), type: async (_: string, input: Input) => { typed.push(input); words = "text" in input ? input.text : "key" in input && input.key.startsWith("ctrl") ? "" : words; turn(); } } as unknown as Runtime;
+    const runtime = { kind: "herdr", screen: async () => { looks += 1; turn(); return line(words); }, running: async () => { throw new Error("Nobody asks for this"); }, state: async () => ({ agent: "codex", status: "idle", mark: "1", since: null }), type: async (_: string, input: Input, _access: unknown, still?: () => void) => { still?.(); typed.push(input); words = "text" in input ? input.text : "key" in input && input.key.startsWith("ctrl") ? "" : words; turn(); } } as unknown as Runtime;
     const chats = new Chats(runtime), talk = new Talk(runtime, new Questions(runtime, chats), chats, new Receipts(null), new Turns(), () => {}, () => run);
     const { result, ...more } = await talk.message("p", { request: crypto.randomUUID(), text: "Go on", files: [], run: "first", over });
     return [[result, "why" in more && more.why], typed];

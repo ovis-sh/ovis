@@ -114,6 +114,9 @@ function rows(screen: string, words: string): [hold: number, begin: number] {
 const more = (now: readonly number[], before: readonly number[]): boolean => now.some((times, at) => times > before[at]!);
 const rests = ({ status }: Look["state"]): boolean => status === "idle" || status === "done";
 
+/** The runtime was started anew: the pane that was meant is gone, and another one may have its id. */
+class Anew extends Error {}
+
 /** The one that types into the panes: one thing at a time in each, and never without having seen what it types into. */
 export class Talk {
   #stopped = new Map<string, number>();
@@ -382,7 +385,7 @@ export class Talk {
       if (!await this.#begin(pane, { text: words }, access, given.run)) {
         // a stop looks for all that was said in what the agent gives back
         if (this.#said.get(pane) === note) { if (prev) this.#said.set(pane, prev); else this.#said.delete(pane); }
-        return { result: "refused", why: "failed" };
+        return { result: "refused", why: this.#isAnother(given.run) ? "conversation" : "failed" };
       }
       // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer
       const old = shown(before.screen, words, true), [held0, began0] = rows(before.screen, words);
@@ -643,14 +646,13 @@ export class Talk {
 
   /** Whether the runtime was started anew since `run`: the pane that was meant is gone, and another one may have its id. */
   #isAnother(run: string | undefined): boolean { return run !== undefined && (this.run() ?? run) !== run; }
-  /** Right before a key goes in, as each look before that takes time. */
-  #staysIn(run: string | undefined): void { if (this.#isAnother(run)) throw new Error("The runtime was started anew"); }
+  /** For the runtime to call right before a key goes in, as each look before that takes time. */
+  #staysIn(run: string | undefined): () => void { return () => { if (this.#isAnother(run)) throw new Anew(); }; }
 
-  /** Types at once; false where the access ended while this waited for the runtime, and nothing was typed. */
+  /** Types at once; false where the access ended while this waited for the runtime, or that was started anew, and nothing was typed. */
   async #begin(pane: string, input: Input, access?: AbortSignal, run?: string): Promise<boolean> {
-    this.#staysIn(run);
-    try { await this.runtime.type(pane, input, access); return true; } catch (error) {
-      if (access?.aborted && error === access.reason) return false;
+    try { await this.runtime.type(pane, input, access, this.#staysIn(run)); return true; } catch (error) {
+      if ((access?.aborted && error === access.reason) || error instanceof Anew) return false;
       throw error;
     }
   }
@@ -661,8 +663,7 @@ export class Talk {
       // two Esc that come together are one key to a program that waits for the rest of one, as OpenCode does for 20 ms
       if (at > 0) await Bun.sleep(KEY_MS);
       access?.throwIfAborted();
-      this.#staysIn(run);
-      await this.runtime.type(pane, { key }, access);
+      await this.runtime.type(pane, { key }, access, this.#staysIn(run));
     }
   }
 
