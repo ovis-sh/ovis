@@ -175,9 +175,10 @@ function ChatPage({ w, own, watchOnly, phone }: { w: SettingsWords; own: PcView;
         <div className="flex flex-wrap gap-2 pt-1"><button type="button" className={BTN} disabled={watchOnly || replies.length >= 12} onClick={() => set("quickReplies", [...replies, ""], own)}><Plus size={14} aria-hidden="true" />{w.chat.addReply}</button><button type="button" className={BTN_GHOST} disabled={watchOnly} onClick={() => set("quickReplies", [...DEFAULT_REPLIES], own)}>{w.chat.restoreReplies}</button></div>
       </div></Found>}
     </Card>
-    <Fold title={w.more}>
-      <Card group="file-viewer" title={w.sections.files}>
-        {!phone && <Row icon={PanelRight} label={w.chat.openFiles} help={w.help.openFiles} wide undo={back("fileOpen", "split", settings.opensLarge)}><Segmented label={w.chat.openFiles} value={settings.opensLarge ? "popup" : "split"} onChange={(v) => set("fileOpen", v, own)} options={[{ value: "split", label: w.chat.besidePane }, { value: "popup", label: w.chat.wholePage }]} /></Row>}
+    {!phone && <Card group="file-viewer" title={w.sections.files}><Row icon={PanelRight} label={w.chat.openFiles} help={w.help.openFiles} wide undo={back("fileOpen", "split", settings.opensLarge)}><Segmented label={w.chat.openFiles} value={settings.opensLarge ? "popup" : "split"} onChange={(v) => set("fileOpen", v, own)} options={[{ value: "split", label: w.chat.besidePane }, { value: "popup", label: w.chat.wholePage }]} /></Row></Card>}
+    {/* a phone has the others alone, and a link to the files leads to them */}
+    <Fold title={w.more} group={phone ? "file-viewer" : undefined}>
+      <Card group="file-viewer-more" title={w.sections.files}>
         <SwitchRow icon={WrapText} label={w.chat.wrapCode} help={w.help.wrapCode} preview={<span className={`relative block h-7.5 w-22 overflow-hidden rounded-sm border border-hair bg-well px-1 py-0.5 text-2xs leading-tight ${settings.wraps ? "wrap-anywhere whitespace-pre-wrap" : "whitespace-pre"}`}><code className="font-mono">const total = items.reduce(sum, 0);</code></span>} usual={false} checked={settings.wraps} onChange={(v) => set("wrapCode", v, own)} />
       </Card>
     </Fold>
