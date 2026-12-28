@@ -17,12 +17,15 @@ it.skipIf(process.platform === "win32")("offers what its first version brings al
     return (await commands(join(home, "shop"))).filter(({ name, about }) => name === "customize-opencode" || about === "Written here");
   };
   const names = async (env?: Record<string, string>): Promise<string[]> => (await offered(env)).map(({ name }) => name);
-  put("bin/opencode", "#!/bin/sh\necho 1.18.4\n", 0o755);
+  put("bin/opencode", "#!/bin/sh\necho It says no version\n", 0o755);
   mkdirSync(join(home, "shop/.git"), { recursive: true });
   for (const at of [".config/opencode/skills/own", ".claude/skills/of-claude", ".agents/skills/shared", "moved/skills/elsewhere"]) skill(at);
   // it takes none without its name, with another one than its folder's, or with too much to say
   put(".claude/skills/nameless/SKILL.md", "---\ndescription: Written here\n---\n"); put(".claude/skills/mismatch/SKILL.md", "---\nname: other\ndescription: Written here\n---\n"); skill(".claude/skills/Upper");
   try {
+    // nobody knows which version it is, and it is asked again
+    expect(await names()).toEqual([]);
+    put("bin/opencode", "#!/bin/sh\necho 1.18.4\n", 0o755);
     expect(await names()).toEqual(["customize-opencode", "of-claude", "own", "shared"]);
     for (const [name, left] of [[OFF[0]!, ["customize-opencode", "own"]], [OFF[1]!, ["customize-opencode", "own", "shared"]], [OFF[2]!, ["customize-opencode", "own", "shared"]]] as const) expect([name, await names({ [name]: "1" })]).toEqual([name, [...left]]);
     expect(await names({ [OFF[0]!]: "0" })).toEqual(["customize-opencode", "of-claude", "own", "shared"]);
@@ -30,7 +33,9 @@ it.skipIf(process.platform === "win32")("offers what its first version brings al
     if (process.platform === "linux") {
       const runs = Bun.spawn(["sleep", "60"], { env: { PATH: before["PATH"], [OFF[0]!]: "true" } });
       await offered();
-      try { expect((await commands(join(home, "shop"), [{ pid: runs.pid, argv: ["opencode"] }])).some(({ name }) => name === "of-claude" || name === "shared")).toBe(false); } finally { runs.kill(); await runs.exited; }
+      // the shell that started it so has nothing of that in its own surroundings
+      const shell = Bun.spawn(["sleep", "60"], { env: { PATH: before["PATH"] } }), others = async (argv: string[]): Promise<boolean> => (await commands(join(home, "shop"), [{ pid: shell.pid, argv: ["sh", "-c", "OPENCODE_DISABLE_EXTERNAL_SKILLS=true opencode"] }, { pid: runs.pid, argv }])).some(({ name }) => name === "of-claude" || name === "shared");
+      try { expect([await others(["opencode"]), await others(["node", "/usr/bin/opencode"]), await others(["another"])]).toEqual([false, false, true]); } finally { for (const one of [runs, shell]) { one.kill(); await one.exited; } }
     }
     // the person's own of that name goes before
     skill(".config/opencode/skills/customize-opencode");

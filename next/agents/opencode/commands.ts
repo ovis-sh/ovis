@@ -20,8 +20,14 @@ const written = async (folder: string): Promise<Command[]> => (await Promise.all
 /** Null while nobody knows. */
 let second: Promise<boolean | null> | undefined;
 export async function commands(folder: string, processes: Running["processes"] = []): Promise<Command[]> {
-  const project = await upwards(folder), given = (await Promise.all(processes.map(({ pid, argv }) => settingsOf(pid, argv)))).find((one) => one), told = (name: string): string => (given ? given(name) : process.env[name]) || "", isOn = (name: string): boolean => /^(?:1|true)$/.test(told(name));
-  const isSecond = await (second ??= run(["opencode", "--version"]).then((said) => { if (said === null) second = undefined; return said === null ? null : /\bv?([2-9]|\d\d)\.\d+\.\d/.test(said); }));
+  const project = await upwards(folder), itself = processes.filter(({ argv }) => argv.slice(0, 2).some((word) => /(?:^|[\\/])\.?opencode(?:\.exe)?$/i.test(word)));
+  // a shell that started it with settings of its own has others
+  const given = (await Promise.all((itself.length > 0 ? itself : processes).map(({ pid, argv }) => settingsOf(pid, argv)))).find((one) => one), told = (name: string): string => (given ? given(name) : process.env[name]) || "", isOn = (name: string): boolean => /^(?:1|true)$/.test(told(name));
+  const isSecond = await (second ??= run(["opencode", "--version"]).then((said) => {
+    const major = /\bv?(\d+)\.\d+\.\d/.exec(said ?? "")?.[1];
+    if (major === undefined) second = undefined;
+    return major === undefined ? null : Number(major) >= 2;
+  }));
   // it may have been started so that it leaves the skills of others alone, or those of Claude
   const others = isOn("OPENCODE_DISABLE_EXTERNAL_SKILLS") ? [] : [".agents", ...isOn("OPENCODE_DISABLE_CLAUDE_CODE_SKILLS") || isOn("OPENCODE_DISABLE_CLAUDE_CODE") ? [] : [".claude"]];
   const places = [...project.map((at) => join(at, ".opencode")), told("OPENCODE_CONFIG_DIR") || join(configs(), "opencode")], shared = [...project, homedir()].flatMap((at) => others.map((kind) => join(at, kind)));
