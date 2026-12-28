@@ -52,17 +52,17 @@ export const settle = async (
 ): Promise<ReturnType<typeof leavePanes>> => {
   const act = async (): Promise<ReturnType<typeof leavePanes>> => {
     const of = oldName(address), first = typeof run === "function" ? run() : { run, runtime };
-    const moved = recall(RUN + of) === first.run ? undefined : await soon(stored<{ run: string; at: number }>(MOVED + of), STORE_MS, "store");
+    const seen = recall(RUN + of), moved = seen === first.run ? undefined : await soon(stored<{ run: string; from?: string | null; at: number }>(MOVED + of), STORE_MS, "store");
     const now = typeof run === "function" ? run() : first, was = recall(RUN + of);
-    const done = leavePanes(address, now.run, own, title, now.runtime ?? (now.pc?.entities.get("pc") as Pc | undefined)?.runtime, moved?.run === now.run && Date.now() - moved.at < MOVED_MS);
-    if (was !== now.run && recall(RUN + of) === now.run) await soon(write(MOVED + of, { run: now.run, at: Date.now() }), STORE_MS, "store");
+    const done = leavePanes(address, now.run, own, title, now.runtime ?? (now.pc?.entities.get("pc") as Pc | undefined)?.runtime, moved?.run === now.run && moved.from === seen && Date.now() - moved.at < MOVED_MS);
+    if (was !== now.run && recall(RUN + of) === now.run) await soon(write(MOVED + of, { run: now.run, from: was, at: Date.now() }), STORE_MS, "store");
     return done;
   };
   await known();
   // the tabs of this client hear of it at once, and what one has written another is to see
   return "locks" in navigator ? navigator.locks.request("ovis-earlier", act) : act();
 };
-/** One tab hears of what another one wrote to localStorage only a moment later, also behind a lock. So this device's store says for so long that the panes of a PC were left for `run`: what a tab still sees there by then has gone, or is of that run. */
+/** One tab hears of what another one wrote to localStorage only a moment later, also behind a lock. So this device's store says for so long that the panes of a PC were left for `run`, which came after `from`: what a tab that is still at that one sees there has gone, or is of `run`. */
 const MOVED = "texts-moved:", MOVED_MS = 10_000;
 const sameText = ({ machine_id, pane_id, kind, text, message_id, agent_only }: Record<string, unknown>): string => JSON.stringify([machine_id, pane_id, kind, text, message_id, agent_only === true]);
 
