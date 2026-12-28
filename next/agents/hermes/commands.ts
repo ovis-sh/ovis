@@ -1,4 +1,6 @@
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import type { Command } from "../agent.ts";
 import { listed, own, skills, yaml } from "../commands.ts";
 import { STORE } from "./records.ts";
@@ -15,7 +17,17 @@ const OWN = {
 
 /** Written in small letters with a line between the words. */
 const plain = (name: string): string => name.toLowerCase().replace(/[ _]/g, "-").replace(/[^\p{L}\p{N}-]/gu, "").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "");
-export async function commands(): Promise<Command[]> {
-  const home = dirname(STORE), { disabled } = Object((await yaml(join(home, "config.yaml")))["skills"]) as { disabled?: unknown }, off = Array.isArray(disabled) ? disabled : [];
-  return listed(own(OWN), (await skills(join(home, "skills"), { deep: 5, named: true, told: false })).flatMap((skill) => off.includes(skill.name) || !plain(skill.name) ? [] : [{ ...skill, name: plain(skill.name) }]));
+export async function commands(folder = process.cwd()): Promise<Command[]> {
+  const home = dirname(STORE), config = await yaml(join(home, "config.yaml")), settings = Object(config["skills"]);
+  const values = (value: unknown): string[] => Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : typeof value === "string" ? [value] : [];
+  const disabled = new Set(values(settings.disabled)), userHome = process.env[process.platform === "win32" ? "USERPROFILE" : "HOME"] ?? home;
+  const expand = (path: string): string => resolve(home, path.replace(/^~(?=\/|$)/, userHome));
+  const roots = [join(home, "skills")];
+  if (Array.isArray(settings.trusted_project_dirs)) for (const root of settings.trusted_project_dirs) if (typeof root === "string" && resolve(folder).startsWith(`${resolve(root)}/`) && existsSync(join(root, ".git"))) roots.unshift(join(root, ".hermes", "skills"), join(root, ".agents", "skills"));
+  if (typeof settings.create_dir === "string") roots.push(expand(settings.create_dir));
+  roots.push(...values(settings.external_dirs).map(expand));
+  const found = (await Promise.all([...new Set(roots)].map((root) => skills(root, { deep: 5, named: true, told: false })))).flat().flatMap((skill) => disabled.has(skill.name) || !plain(skill.name) ? [] : [{ ...skill, name: plain(skill.name) }]);
+  const bundlesDir = join(home, "skill-bundles"), bundleFiles = await readdir(bundlesDir).catch(() => []), bundles = (await Promise.all(bundleFiles.filter((name) => /\.ya?ml$/.test(name)).map(async (name) => { const bundle = await yaml(join(bundlesDir, name)), members = values(bundle.skills), title = typeof bundle.name === "string" ? bundle.name : name.replace(/\.ya?ml$/, ""); return members.length && plain(title) ? [{ name: plain(title), about: typeof bundle.description === "string" ? bundle.description : `Load ${members.length} skills as a bundle` }] : []; }))).flat();
+  const quickValue = config.quick_commands, quick = quickValue && typeof quickValue === "object" && !Array.isArray(quickValue) ? own(Object.fromEntries(Object.entries(quickValue).map(([name, value]) => [name, typeof value === "object" && value && "description" in value ? String(value.description) : `Run /${name}`]))) : values(quickValue).map((name, at) => ({ name: String(at), about: name }));
+  return listed(own(OWN), quick, bundles, found);
 }

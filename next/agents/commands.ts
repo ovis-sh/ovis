@@ -43,7 +43,7 @@ function read(top: string, name: string, named = false, told = named): Command[]
   let of: Record<string, unknown> = {};
   try { of = Object(Bun.YAML.parse(/^---\r?\n([^]*?)\r?\n---/.exec(top)?.[1] ?? "")) as typeof of; } catch { /* it has its name */ }
   if (/^(?:false|no|off|0)$/.test(said(of, "user-invocable")) || said(of, "disable-slash-command") === "true") return [];
-  const own = of["name"], about = typeof of["description"] === "string" ? of["description"].replace(/\s+/g, " ").trim().slice(0, 200) : "";
+  const own = of["name"], about = typeof of["description"] === "string" ? of["description"].replace(/\s+/g, " ").trim().slice(0, 200) : (top.replace(/^---\r?\n[^]*?\r?\n---\s*/, "").split(/\r?\n/).find((line) => line.trim() && !line.trim().startsWith("#"))?.trim().slice(0, 200) ?? "");
   if (told && !about) return [];
   return [{ name: named && typeof own === "string" && /^.{1,100}$/.test(own) ? own : name, about }];
 }
