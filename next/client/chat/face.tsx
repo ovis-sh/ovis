@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t as notices } from "../card-words.ts";
 import { Broken } from "../broken.tsx";
 import { type Back, Composer } from "../composer.tsx";
@@ -136,11 +136,13 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
     brought.by = view.request;
     go(linkTo(pc, pane.id, "terminal"), true);
   }, [view?.request]);
+  const saysWhy = ({ why, noEnter }: Pick<Sent, "why" | "noEnter">): void => { if (why || noEnter) setLacks(why ? t.why[why] : notices.messageUnclear); };
   // into the box, with their files where they were sent from here, before what was begun since; and out of the chat, whose record does not have them
   const returned = (messages: Back): void => {
     const all = messages.map(({ request, text }): Draft => {
-      const what = outbox.items().find((item) => item.request === request)?.what;
+      const { what, why, noEnter } = outbox.items().find((item) => item.request === request) ?? {};
       outbox.forget(request);
+      saysWhy({ why, noEnter });
       return what?.kind === "message" ? asDraft(what) : { text, files: [] };
     });
     all.push(drafts.of(draftKey));
@@ -151,8 +153,9 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
     // the last first, as each goes before what is there
     for (const request of requests.toReversed()) await outbox.take(request, () => {
       const { what, why, noEnter } = outbox.items().find((item) => item.request === request) ?? {};
-      if (what?.kind !== "message") return false;
-      puts(() => { if (why || noEnter) setLacks(why ? t.why[why] : notices.messageUnclear); drafts.put(draftKey, joined(asDraft(what), drafts.of(draftKey))); });
+      // the pane may have gone on to another conversation while the store was asked, or somebody away from this chat
+      if (what?.kind !== "message" || !lostNow.current.includes(request)) return false;
+      puts(() => { saysWhy({ why, noEnter }); drafts.put(draftKey, joined(asDraft(what), drafts.of(draftKey))); });
       return true;
     }, true);
   };
@@ -163,6 +166,8 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
     const stopped = state === "unclear" && noEnter && connected && what.run === run && what.conversation === conversation;
     return refused || stopped ? [request] : [];
   });
+  const lostNow = useRef<readonly string[]>([]);
+  useLayoutEffect(() => { lostNow.current = lost; return () => { lostNow.current = []; }; });
   const opened = useOpened((pane.handed ?? pane.page) !== undefined), hands = useHands((pane.hands ?? []).length > 0);
   const last = question && answerTo(sent, address, question), taken = last?.state === "delivered" ? last.request : undefined;
   // one that was taken before the question came up: somebody has come back to it since
