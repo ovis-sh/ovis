@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test";
 import { bindingChords, HERDR_PREFIX_ACTIONS as OURS, parseHerdrBinding, resolveHerdrKeys } from "../../packages/protocol/herdr-keys.ts";
 import { chordsOf, HERDR_PREFIX_ACTIONS } from "../client/herdr-binding.ts";
+import { mapOf } from "../client/herdr-chords.ts";
 
 const parsed = (text: string) => { const one = parseHerdrBinding(text); return one && { prefixed: one.prefixed, range: one.range, chords: bindingChords(one, "switch_tab").map(({ chord }) => chord) }; };
 
@@ -12,6 +13,12 @@ it("reads each binding of herdr as the PC does that resolves them, and knows the
   const all = [...usual.prefixes, ...Object.values(usual.bindings).flat(), ...["", "prefix+", " prefix+ ", "prefix"].flatMap((before) => held.flatMap((mods) => names.flatMap((name) => [`${before}${mods}${name}`, `${before}${name}${mods && "+"}${mods.slice(0, -1)}`])))];
   expect(all.length).toBeGreaterThan(5_000);
   expect(all.filter((text) => JSON.stringify(ordered(chordsOf(text))) !== JSON.stringify(ordered(parsed(text)))).slice(0, 12)).toEqual([]);
+  // and which tab each of them leads to, also where a PC would not have told it
+  for (const action of ["switch_tab", "zoom"] as const) {
+    const ours = (text: string) => mapOf({ prefix: "ctrl+b", prefixes: ["ctrl+b"], bindings: { ...usual.bindings, ...Object.fromEntries(OURS.map((one) => [one, []])), [action]: [text] } })?.bindings.map(({ chord, index }) => [chord.key, index]) ?? [];
+    const theirs = (text: string) => { const one = parseHerdrBinding(text); return one?.prefixed ? bindingChords(one, action).map(({ chord, index }) => [chord.key, index]) : []; };
+    expect(all.filter((text) => JSON.stringify(ours(text)) !== JSON.stringify(theirs(text))).slice(0, 12), action).toEqual([]);
+  }
 });
 
 /** Whatever the order of its fields. */
