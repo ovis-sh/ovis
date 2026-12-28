@@ -66,7 +66,8 @@ export function watch(ids: readonly string[], isOn: (id: string, signal: AbortSi
     const { id, at } = one, on = await isOn(id, signal).catch(() => null);
     if (signal.aborted) return false;
     asking.delete(id);
-    await alone(() => { put(id, [at, on]); });
+    // where it cannot be kept, what was known before says nothing any more either
+    await alone(() => { put(id, [at, on]); if (recall(`${KEY}:${id}`) !== JSON.stringify([at, on])) put(id, undefined); });
     heard();
     return true;
   };
@@ -85,12 +86,13 @@ export function watch(ids: readonly string[], isOn: (id: string, signal: AbortSi
     for (const [id, before] of asking) put(id, before);
     asking.clear();
   };
+  const seen = (): void => { if (document.hidden) stop(); else look(); };
   look();
   const timer = setInterval(look, 5_000);
-  document.addEventListener("visibilitychange", look);
+  document.addEventListener("visibilitychange", seen);
   window.addEventListener("pagehide", stop);
   window.addEventListener("pageshow", look);
-  return () => { stop(); clearInterval(timer); document.removeEventListener("visibilitychange", look); window.removeEventListener("pagehide", stop); window.removeEventListener("pageshow", look); };
+  return () => { stop(); clearInterval(timer); document.removeEventListener("visibilitychange", seen); window.removeEventListener("pagehide", stop); window.removeEventListener("pageshow", look); };
 }
 
 /** Which of these PCs answer, as far as anybody knows. They are not asked while the page `rests`. */

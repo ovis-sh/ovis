@@ -87,6 +87,31 @@ it("asks no further for a page that is put away, and lets the next page ask at o
   expect(asked).toHaveLength(8);
 });
 
+it("asks no further while nobody looks at the page, and goes on once somebody does", async () => {
+  opens();
+  await settled();
+  const seen = (hidden: boolean): void => { Object.assign(document, { hidden }); document.dispatchEvent(new Event("visibilitychange")); };
+  seen(true);
+  expect(signals.map(({ aborted }) => aborted)).toEqual([true, true]);
+  for (const answer of answers.splice(0)) answer(false);
+  await settled();
+  expect(asked).toEqual(["pc0", "pc1"]);
+  seen(false);
+  await settled();
+  expect(asked).toEqual(["pc0", "pc1", "pc0", "pc1"]);
+});
+
+it("says nothing of a PC whose new answer cannot be kept", async () => {
+  kept.set("ovis:first-on:pc0", JSON.stringify([Date.now() - 61_000, true]));
+  ends.push(watch(["pc0"], () => { const { promise, resolve } = Promise.withResolvers<boolean | null>(); answers.push(resolve); return promise; }, () => {}));
+  await settled();
+  expect(answers).toHaveLength(1);
+  localStorage.setItem = () => { throw new Error("full"); };
+  answers[0]!(false);
+  await settled();
+  expect(kept.has("ovis:first-on:pc0")).toBe(false);
+});
+
 it("writes back nothing but its own as a page goes, and leaves what another one has found meanwhile", async () => {
   opens();
   await settled();
