@@ -28,7 +28,7 @@ export const words: SettingsWords = {
     theme: "主题", dark: "深色", light: "浅色", system: "跟随系统", darkTheme: "深色主题", lightTheme: "浅色主题", before: "上一组主题", after: "下一组主题", showDark: "显示深色主题", showLight: "显示浅色主题",
     uiFontSize: "界面字号", uiFont: "界面字体", uiFontCustom: "自定义界面字体", custom: "自定义", terminalFont: "终端字体",
     terminalLineHeight: "终端行高", terminalFontSize: "终端字号", chatFont: "聊天字体", chatFontSize: "聊天字号", fileFontSize: "文件字号", density: "密度", comfortable: "宽松", compact: "紧凑",
-    language: "语言", pcLoad: "在状态栏显示电脑负载", showUsage: "显示套餐用量", dec: (label) => `减小${label}`, inc: (label) => `增大${label}`,
+    language: "语言", pcLoad: "在状态栏显示电脑负载", showUsage: "显示套餐用量", between: (min, max) => `请输入 ${min}–${max}px 之间的数值。`, dec: (label) => `减小${label}`, inc: (label) => `增大${label}`,
   },
   chat: {
     defaultView: "窗格默认视图", auto: "自动", chat: "聊天", terminal: "终端", thinking: "显示思考过程", hidden: "隐藏", folded: "折叠", expanded: "展开",
@@ -50,6 +50,8 @@ export const words: SettingsWords = {
     longDone: "长时间的一轮完成", anyDone: "每一轮完成", workers: "其他 Agent 委托的任务完成", error: "因错误停止", sound: "播放提示音", fromPc: (name) => `来自 ${name} 的提醒`,
   },
   shortcuts: {
+    herdr: { title: "herdr 前缀键", use: "使用 herdr 前缀键", prefix: "前缀键", tabs: "转到第 1-9 个标签页", untold: "此 PC 未报告 herdr 的按键。", unusable: "config.toml 中的 herdr 前缀键无法在此使用，因此不会占用任何按键。",
+      help: "按下 herdr 前缀键后，再按此 PC 的 herdr config.toml 绑定的键，即可在这里执行下方列出的操作。前缀键将不再发送到窗格（按两次即可发送），输入框、对话框和输入法输入保留其按键。" },
     pressing: "请按键…", press: "请按下新的快捷键，或按 Escape 取消。", recordFor: (name) => `录制“${name}”的快捷键`, taken: "已分配", saveAnyway: "仍然保存",
     chord: "按住 Ctrl 或 Alt（可同时按 Shift），再按一个键。", chordMac: "按住 ⌘、Ctrl 或 ⌥（可同时按 Shift），再按一个键。", key: "该键不能用作快捷键。", reserved: "该快捷键由浏览器或操作系统占用。",
     terminal: (keys) => `${keys} 是终端按键，Shell、编辑器和 Agent 都会用到。保存后，它将不再传到窗格。`, browser: (keys) => `浏览器或操作系统可能会拦截 ${keys}。`,

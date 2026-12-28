@@ -126,8 +126,11 @@ function without(own: ScriptedPc, id: string): void {
   const pc = own.entities.get("pc") as Pc;
   own.put({ ...pc, others: pc.others!.filter((other) => other.id !== id) });
 }
-/** What the browser itself does with a right click there: its own menu comes only where the page did not take it. */
-const taken = (page: Page): Promise<boolean> => page.evaluate("new Promise((done) => addEventListener('contextmenu', (event) => setTimeout(() => done(event.defaultPrevented)), { capture: true, once: true }))");
+/** Hears the next one that asks for a menu before the page does: of what it was, and whether the page has taken it. It listens once this is over; what it gives waits for that one. */
+const hears = async (page: Page): Promise<() => Promise<unknown>> => {
+  await page.evaluate("globalThis.asked = null; addEventListener('contextmenu', (event) => { const of = event.target.closest('[data-menu]')?.dataset.menu ?? null; setTimeout(() => { globalThis.asked = [of, event.defaultPrevented]; }); }, { capture: true, once: true });");
+  return async () => { await until(async () => await page.evaluate("asked !== null") === true); return page.evaluate("asked"); };
+};
 
 /** A finger that rests somewhere for so long, and is lifted. In Chromium it is one of the browser's own; WebKit has none for a script. */
 export async function rest(page: Page, on: Locator, ms: number, by = 0): Promise<void> {
@@ -189,7 +192,7 @@ const make = (page: Page): Locator => page.getByRole("button", { name: "Create w
 const field = (page: Page, name: string): Locator => page.getByRole("textbox", { name, exact: true });
 
 /** The page has drawn what came of all that was done until now, and its PC has heard what it asked for by then. */
-const settles = (page: Page): Promise<unknown> => page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => fetch('/v1/load').then(done, done))))");
+export const settles = (page: Page): Promise<unknown> => page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => fetch('/v1/load').then(done, done))))");
 /** What moves the tabs has come. */
 const movable = async (page: Page): Promise<void> => {
   await page.locator("[data-tab]").first().hover();
@@ -721,6 +724,67 @@ export const MENU_WAYS: Ways = {
     for (const says of ["On · by its address", "Runtime: herdr-core"]) await see(menu(page).getByText(says, { exact: true }));
     await entry(page, "New workspace").click();
     await until(() => new URL(page.url()).pathname === "/pc/mini/new");
+  } },
+
+  "a file that the PC does not take is named beside its message, and both go once, with another press": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const fetch = pc.fetch.bind(pc), box = page.locator(".composer textarea"), mine = page.locator(".mine", { hasText: "read this" });
+    let refuses = true;
+    pc.fetch = async (request, path, query, behind) => refuses && path.endsWith("/pieces") ? Response.json({ error: { code: "failed", message: "The disk is full" } }, { status: 507 }) : fetch(request, path, query, behind);
+    await open("/pane/pay/chat");
+    await see(box);
+    await page.locator("input[type=file]").setInputFiles({ name: "report.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(100) });
+    await box.fill("read this");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await see(mine.getByText("Not sent."));
+    await see(mine.getByText("report.pdf"));
+    deepEqual(pc.typed, []);
+    refuses = false;
+    await mine.getByRole("button", { name: "Try again" }).click();
+    await until(() => pc.typed.length > 0);
+    await gone(mine.getByText("Not sent."));
+    deepEqual([pc.typed, pc.uploads], [["pay gets read this /shop/.ovis/report.pdf"], [{ name: "report.pdf", size: 100 }]]);
+  } },
+
+  "a message whose receipt is lost as the connection breaks is typed once, and stands once in the chat as that is back": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const box = page.locator(".composer textarea"), mine = page.locator(".mine", { hasText: "Only once" });
+    await open("/pane/pay/chat");
+    await see(box);
+    pc.loseNext = 1;
+    pc.delayMs = 600;
+    await box.fill("Only once");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await until(() => pc.typed.length === 1);
+    // it is typed there, and nobody here hears of that
+    pc.off = true;
+    pc.cut();
+    await page.waitForTimeout(1_000);
+    pc.delayMs = 0;
+    pc.off = false;
+    // the page asks after it by the same request
+    await until(() => [...pc.asked.values()].some((times) => times > 1));
+    await gone(mine.getByText(/Sending|No connection|Not sent/));
+    await page.waitForTimeout(1_000);
+    deepEqual(pc.typed, ["pay gets Only once"]);
+    equal(await mine.count(), 1);
+    equal(await box.inputValue(), "");
+  } },
+
+  "a device that only watches sees which agent is muted, and has no menu to change that": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("export", { quiet: true });
+    pc.watch = true;
+    const asked: string[] = [], on = page.locator(".agents").getByRole("link", { name: /내보내기 버튼/ }).first();
+    page.on("request", (one) => { if (one.url().endsWith("/v1/mute")) asked.push(one.url()); });
+    await open("/pane/pay");
+    await see(on);
+    await see(page.locator(".agents").getByRole("img", { name: "Alerts muted" }));
+    await come(page);
+    await on.click({ button: "right" });
+    await page.waitForTimeout(500);
+    equal(await menu(page).count(), 0);
+    deepEqual(asked, []);
   } },
 
   "an agent is muted from its row, one of another PC too, and heard again": { ...PC, async walk({ page, pcs, open }) {
@@ -1618,17 +1682,21 @@ export const MENU_WAYS: Ways = {
     await see(page.locator("section.terminal .pane-canvas"));
     // text that is marked somewhere else keeps nobody from a menu
     await page.evaluate(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector(".pane header, main header")!); getSelection()!.addRange(range); });
-    const agent = page.locator('.agents [data-menu="agent:|refund"]').first(), isOurs = (): Promise<boolean> => agent.evaluate((on) => new Promise((done) => { on.addEventListener("contextmenu", (event) => { setTimeout(() => { done(event.defaultPrevented); }); }, { once: true }); }));
-    const ours = isOurs();
-    await agent.click({ button: "right" });
-    equal(await ours, true);
-    await page.locator("section.terminal .pane-canvas").first().click();
-    // and what a key asks for is not taken for a press
-    const keys = isOurs();
-    await agent.focus();
+    const agent = page.locator('.agents [data-menu="agent:|refund"]').first();
+    const canvas = page.locator("section.terminal .pane-canvas").first(), link = agent.getByRole("link").first();
+    // what a key asks for is not taken for a press, also right after one
+    await canvas.click();
+    const key = await hears(page);
+    await link.focus();
     await page.keyboard.press("ContextMenu");
-    await agent.dispatchEvent("contextmenu", { bubbles: true, cancelable: true, button: 0 });
-    equal(await keys, false);
+    // WebKit on Linux makes none of that key
+    await link.dispatchEvent("contextmenu", { bubbles: true, cancelable: true, button: 0 });
+    deepEqual(await key(), ["agent:|refund", false]);
+    const press = await hears(page);
+    await agent.click({ button: "right" });
+    deepEqual(await press(), ["agent:|refund", true]);
+    // the last thing before the part comes: nothing else takes the place of what was asked for
+    await canvas.click();
     await letGo();
     await page.waitForTimeout(700);
     equal(await menu(page).count(), 0);
@@ -1898,9 +1966,9 @@ export const MENU_WAYS: Ways = {
     await gone(menu(page));
     for (const own of [page.locator(".composer textarea"), says]) {
       if (own === says) await says.click({ clickCount: 3 });
-      const was = taken(page);
+      const was = await hears(page);
       await own.click({ button: "right", position: { x: 20, y: 10 } });
-      equal(await was, false);
+      equal((await was() as [string | null, boolean])[1], false);
       equal(await menu(page).count(), 0);
     }
   } },
@@ -3896,6 +3964,62 @@ export const MENU_WAYS: Ways = {
     await goes("export", () => tab("export"));
     await settles(page);
     equal(await page.locator(".mine").getByRole("button", { name: "Send", exact: true }).count(), 0);
+  } },
+
+  "what an agent proposes to say next stands with that agent alone, is taken by Tab and sent once, and is gone from the box with what one sends": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}") as object, defaultView: "chat" })); });
+    const box = page.locator(".composer textarea"), proposes = (): Promise<string | null> => box.getAttribute("placeholder"), words = "run the tests";
+    const goes = async (pane: string): Promise<void> => { await row(page, "tab", `${pane}-tab`).click(); await until(() => new URL(page.url()).pathname.split("/")[2] === pane); await see(box); };
+    pc.change("pay", { status: "done", suggestion: words });
+    pc.change("export", { status: "done" });
+    await open("/pane/pay/chat");
+    await until(async () => await proposes() === words);
+    // the one beside it has none, and Tab puts none in there
+    await goes("export");
+    await settles(page);
+    ok(await proposes() !== words, "it stands with another agent");
+    await box.press("Tab");
+    equal(await box.inputValue(), "");
+    await goes("pay");
+    await until(async () => await proposes() === words);
+    // whoever has written something of their own keeps that
+    await box.fill("no, wait");
+    await box.press("Tab");
+    equal(await box.inputValue(), "no, wait");
+    await box.fill("");
+    await box.press("Tab");
+    equal(await box.inputValue(), words);
+    equal(pc.typed.length, 0);
+    await box.press("Enter");
+    await until(() => pc.typed.length === 1);
+    // also before the PC has told that its agent is at work, and by Tab no more than by the eye
+    await until(async () => await proposes() !== words);
+    await box.press("Tab");
+    equal(await box.inputValue(), "");
+    // an older reading that comes now brings it back no more than a look at another tab
+    pc.change("pay", { title: "read before" });
+    await goes("export");
+    await goes("pay");
+    await settles(page);
+    ok(await proposes() !== words, "it is there again");
+    pc.change("pay", { status: "working", since: Date.now(), suggestion: undefined });
+    await settles(page);
+    // proposed once more after that turn it is another one, though in the same words and where nobody knows since when it rests
+    pc.change("pay", { status: "done", since: undefined, suggestion: words });
+    await until(async () => await proposes() === words);
+    // one's own words answer it as well, and those that were held until now
+    await box.fill("something else");
+    await box.press("Alt+Enter");
+    await until(async () => await box.inputValue() === "" && await proposes() === words);
+    await page.locator(".mine", { hasText: "something else" }).getByRole("button", { name: "Send", exact: true }).click();
+    await until(async () => await proposes() !== words);
+    pc.change("pay", { status: "working" });
+    await settles(page);
+    pc.change("pay", { status: "done", suggestion: words });
+    await until(async () => await proposes() === words);
+    equal(await box.inputValue(), "");
+    deepEqual(pc.typed, [`pay gets ${words}`, "pay gets something else"]);
   } },
 
   "a held message that the browser's store does not give out holds up none behind it, and goes once it does": { ...PC, on: "chromium", async walk({ page, pc, open }) {
