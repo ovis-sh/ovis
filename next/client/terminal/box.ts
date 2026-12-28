@@ -605,6 +605,8 @@ export class TerminalBox {
     else if (this.#shown.marked && this.opened.copies()) this.#moved ??= setTimeout(() => this.#forget(), MOVED_MS);
     if (!this.line.type(bytes, this.#shown.question !== null, whole)) return;
     const [, turned, page] = this.opened.keeps ? [] : WHEEL.exec(said) ?? [];
+    // whoever turns again is not at the end that was asked for before: its answer would say so
+    if (turned || page) this.#finder.drop();
     if (turned || page) this.#up = Math.max(0, this.#up + (turned === "4" || page === "5" ? 1 : -1) * (page ? Math.ceil(this.view.rows / (this.view.oneRow ? 1 : HERDR_MOUSE_SCROLL_LINES)) : 1));
     // who types is taken to the newest line by the runtime too
     else if (bytes[0] !== 0x1b) { this.#up = 0; this.#jumped = false; this.#return(); }
