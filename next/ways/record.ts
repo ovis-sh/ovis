@@ -1,19 +1,34 @@
 import type { BrowserContext, Page } from "playwright-core";
 
-interface Record { did: string[]; now: () => string[] }
-/** So many of the last things that happened on a page are told, and so long a page may take to tell them. */
+interface Told { tellsWay: (what: string) => Promise<void>; standsNow: () => string[] }
+/** So many of the last things that happened on a page are told, and so long a page may take to tell how it stands. */
 const MOST = 24, TELLS_MS = 2_000;
+/** Kept here and not on the page: one that is loaded again, or answers no more, has told all until then. */
+const did = new WeakMap<Page, { since: number; lines: string[] }>();
+function note(page: Page, what: string): void {
+  const its = did.get(page) ?? { since: performance.now(), lines: [] };
+  did.set(page, its);
+  its.lines.push(`${Math.round(performance.now() - its.since)} ${what}`);
+  if (its.lines.length > MOST) its.lines.shift();
+}
 
-/** Has each page of `context` write down what is pressed on it, what has the keyboard and where it goes: a press that comes to nothing leaves nothing else to see. */
-export const records = (context: BrowserContext): Promise<unknown> => context.addInitScript((most) => {
+/** Writes down for each page of `context` what is pressed on it, what has the keyboard and where it goes: a press that comes to nothing leaves nothing else to see. */
+export async function records(context: BrowserContext): Promise<void> {
+  context.on("page", (page) => { page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) note(page, `goes to ${URL.parse(frame.url())?.pathname ?? frame.url()}`); }); });
+  await context.exposeBinding("tellsWay", ({ page }, what: string) => { note(page, what); });
+  await context.addInitScript(watches);
+}
+
+/** On the page itself. */
+function watches(): void {
   if (window !== top) return;
-  const did: string[] = [], SHOWS_MS = 300;
+  const SHOWS_MS = 300, own = globalThis as unknown as Told, tells = own.tellsWay;
   const nameOf = (one: EventTarget | null): string => {
     if (!(one instanceof Element)) return one === document ? "the page" : "nothing";
     const on = one.closest("a, button, input, textarea, select, summary, [role], [data-menu]") ?? one, words = on.getAttribute("aria-label") ?? on.textContent;
     return `${on.tagName.toLowerCase()}${on.getAttribute("role") ? `[${on.getAttribute("role")}]` : ""} "${words.trim().slice(0, 40)}"${on.isConnected ? "" : " (taken away)"}`;
   };
-  const says = (what: string): void => { did.push(`${Math.round(performance.now())} ${what}`); if (did.length > most) did.shift(); };
+  const says = (what: string): void => { tells(what).catch(() => {}); };
   let down: EventTarget | null = null;
   for (const kind of ["pointerdown", "pointerup", "pointercancel", "click", "contextmenu"]) addEventListener(kind, (event) => {
     const { target } = event;
@@ -25,19 +40,18 @@ export const records = (context: BrowserContext): Promise<unknown> => context.ad
     drawn.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   }, true);
   addEventListener("focusin", ({ target }) => { says(`the keyboard to ${nameOf(target)}`); }, true);
-  addEventListener("popstate", () => { says(`back or on to ${location.pathname}`); }, true);
-  Object.defineProperty(globalThis, "record", { value: {
-    did,
-    now: () => [`${Math.round(performance.now())} at ${location.pathname}, ${document.hidden ? "hidden" : "seen"}, the keyboard is with ${nameOf(document.activeElement)}`,
-      ...[...document.querySelectorAll("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")].map((one) => `open: ${nameOf(one)}, ${one.checkVisibility() ? "seen" : "not seen"}: ${(one as HTMLElement).innerText.replace(/\s+/g, " ").slice(0, 160)}`)],
-  } satisfies Record });
-}, MOST);
+  own.standsNow = () => [`at ${location.pathname}, ${document.hidden ? "hidden" : "seen"}, the keyboard is with ${nameOf(document.activeElement)}`,
+    ...[...document.querySelectorAll<HTMLElement>("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")].map((one) => `open: ${nameOf(one)}, ${one.getClientRects().length > 0 && getComputedStyle(one).visibility === "visible" ? "seen" : "not seen"}: ${one.innerText.replace(/\s+/g, " ").slice(0, 160)}`)];
+}
 
-/** What was written down on each of them, for whoever reads why a way has fallen. */
+/** What was written down of each of them, for whoever reads why a way has fallen. */
 export async function recorded(pages: readonly Page[]): Promise<string> {
-  const told = await Promise.all(pages.map((page, i) => Promise.race([
-    page.evaluate(() => { const { did, now } = (globalThis as unknown as { record: Record }).record; return [...did, ...now()]; }).catch(() => ["it tells nothing"]),
-    Bun.sleep(TELLS_MS).then(() => ["it does not answer"]),
-  ]).then((lines) => `page ${i + 1}:\n${lines.map((line) => `  | ${line}`).join("\n")}`)));
+  const told = await Promise.all(pages.map(async (page, i) => {
+    const now = await Promise.race([
+      page.evaluate(() => (globalThis as unknown as Told).standsNow()).catch(() => ["it does not tell how it stands"]),
+      Bun.sleep(TELLS_MS).then(() => ["it does not answer"]),
+    ]);
+    return `page ${i + 1}:\n${[...did.get(page)?.lines ?? [], ...now].map((line) => `  | ${line}`).join("\n")}`;
+  }));
   return told.join("\n");
 }
