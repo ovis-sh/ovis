@@ -395,7 +395,7 @@ export type Begun = z.infer<typeof Begun>;
 export const TerminalQuery = z.object({
   viewer: id, seen: z.optional(z.coerce.number().check(z.int(), z.gte(0))),
   mark: z.optional(z.string().check(z.maxLength(100))),
-  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")), packed: z.optional(z.literal("1")), behind: z.optional(z.literal("1")),
+  columns: cells, rows: cells, fit: z.optional(z.enum(["always", "alone"])), take: z.optional(z.literal("1")), watches: z.optional(z.literal("1")), packed: z.optional(z.literal("1")), behind: z.optional(z.literal("1")), company: z.optional(z.literal("1")),
   wish: z._default(z.coerce.number().check(z.int(), z.gte(0)), 0),
   history: z._default(z.coerce.number().check(z.int(), z.gte(0), z.lte(100_000)), 0),
 });
@@ -416,6 +416,8 @@ export type TerminalQuery = z.input<typeof TerminalQuery>;
  *           program on the PC holds it and gives it its size, which nobody here can change meanwhile. `kept`: only its size has
  *           changed: whoever has the lines above it keeps them, as they are not sent again
  *   shown   and here it is whole. A viewer shows it in one step, and nothing flickers
+ *   company whether somebody else looks at it over this server, who may type too. It is no frame, and is told after `here` and
+ *           whenever it changes, to a viewer whose address asks for it. Before it was, nobody knows
  *   end     the program is over; or the pane is not there; or somebody else has the terminal now. A connection that closes
  *           without this was lost, and the viewer comes back
  */
@@ -424,6 +426,7 @@ export const TerminalWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("typed"), bytes: z.number() }),
   z.object({ type: z.literal("screen"), columns: z.number(), rows: z.number(), yours: z.boolean(), theirs: z.optional(z.literal(true)), kept: z.optional(z.literal(true)) }),
   z.object({ type: z.literal("shown") }),
+  z.object({ type: z.literal("company"), is: z.boolean() }),
   z.object({ type: z.literal("end"), why: word(["exited", "gone", "taken", "ended"], "ended") }),
 ]);
 export type TerminalWord = z.infer<typeof TerminalWord>;
@@ -481,6 +484,7 @@ export type BrowserQuery = z.input<typeof BrowserQuery>;
  *   page    the first word, and again whenever it is another one: the page as it is now, null where the pane has none.
  *           `url` is "" until it has come to its first address. `taken`: a person has it until they give it back, and no
  *           agent can do anything there or see it. `driven`: an agent has it otherwise; without that nobody does.
+ *           `other`: then the agent that is in the pane by now is not known for the one that left it there, which alone goes on in it.
  *           `reason`: what that agent asks the person to do there, in words of its own, as it handed the page over.
  *           `pictured`: the address that the pictures after this word are still of, where the page has another one by now.
  *           `document`: what they are of, by a name that is another one whenever a page has come, also the same one anew.
@@ -524,19 +528,20 @@ const PagePick = z.object({
 const PageFile = z.object({ id, from: z.string(), takes: z.optional(z.string()), many: z.optional(z.literal(true)), folder: z.optional(z.literal(true)) });
 const PageNote = z.object({ id, kind: word(["saving", "saved", "unsaved", "large", "many", "windows", "anew"], undefined), name: z.optional(z.string()), folder: z.optional(z.string()), most: z.optional(z.number()) });
 export const BrowserWord = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), document: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), reason: z.optional(z.string()), shape: z.optional(z.string()), front: z.optional(z.string()), window: z.optional(z.literal(true)), dialog: z.optional(PageDialog), pick: z.optional(PagePick), file: z.optional(PageFile), note: z.optional(PageNote), blank: z.optional(z.literal(true)) })) }),
+  z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), document: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), other: z.optional(z.literal(true)), reason: z.optional(z.string()), shape: z.optional(z.string()), front: z.optional(z.string()), window: z.optional(z.literal(true)), dialog: z.optional(PageDialog), pick: z.optional(PagePick), file: z.optional(PageFile), note: z.optional(PageNote), blank: z.optional(z.literal(true)) })) }),
   z.object({ type: z.literal("failed"), why: word(["browser", "full", "address", "gone", "stuck", "file", "failed"], "failed"), file: z.optional(z.string()) }),
   z.object({ type: z.literal("copied"), n: z.int(), text: z.nullable(z.string()) }),
 ]);
 export type BrowserWord = z.infer<typeof BrowserWord>;
 
 /**
- * What a viewer says there. In a page that no person has, only `take`, `close` and `read` do something. `front`, where a word has it:
+ * What a viewer says there. In a page that no person has, only `take`, `close`, `read` and, where nobody has it, `open` do something. `front`, where a word has it:
  * what they had before them as they did that, by its name in `page`: that whose picture was drawn by then, and not only
  * received. For a word that an input method writes it is what they had before them as they began that. It is done there, and
  * nowhere where another one stands in front by now. Without it, as an older client says it, whatever stands there is meant.
  *
- *   open      goes to that address, in a page of its own where the pane has none: that one a person has from its beginning
+ *   open      goes to that address, in a page of its own where the pane has none or one that nobody has, which stays behind
+ *             it: that one a person has from its beginning
  *   take      a person has the page from now on. What its agent does just then ends there
  *   give      its agent has it back. One that a person opened is offered to the agents of the PC, and goes on as it is
  *   close     the page ends, whoever has it
@@ -609,6 +614,7 @@ export type HeldPages = z.infer<typeof HeldPages>;
  * PUT, with the new text as the body, writes a file only with the `ETag` it was read with as `If-Match`, and answers its
  * new `ETag`; 412 says that it has changed since, and with which `ETag`: nothing was written. With `If-None-Match: *` it
  * makes an empty file, or with `&folder` a folder, and those on the way to it (201), or says that the name is taken (409).
+ * Of a machine that herdr-core reaches files and folders are only read, by the Ovis that runs there: 424 says why none could be asked. Where nothing is there it names no others, whatever `named` and `meant` ask for.
  * `Allow` names PUT for a folder in which this may be done. A folder for new work is made without a pane, and `Allow` of one read without a pane says whether it may.
  */
 export const Folder = z.object({

@@ -2,8 +2,8 @@ import { afterEach, expect, it } from "bun:test";
 import type { Entity, Pane } from "../protocol/v1.ts";
 import type { Transport } from "./lib/transport.ts";
 import { nextPc } from "./lib/nextShell.ts";
-import { fakeIndexedDB } from "../../apps/web/src/lib/indexedDB.fake.ts";
-import { memoryStorage, withLanguages } from "../../apps/web/src/lib/test-helpers.ts";
+import { fakeIndexedDB } from "./lib/indexedDB.fake.ts";
+import { memoryStorage, withLanguages } from "./lib/test-helpers.ts";
 import { type Shown, stayRegistered, test, tidyAlerts, troubled, turnOff, turnOn, wishes } from "./alerts.ts";
 
 const HERE = "a".repeat(32), THERE = "b".repeat(32);
