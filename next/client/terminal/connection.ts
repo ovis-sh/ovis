@@ -34,8 +34,8 @@ export interface Line {
   confirming: boolean;
 }
 
-/** The `n`th thing that was typed. `went`: it was sent on this connection, and may have arrived. `blind`: the terminal asked for a password by the time the line was back, and this may be it. `unseen`: nothing was shown since the Enter before it, which may have asked for one. */
-interface Typed { n: number; bytes: Uint8Array<ArrayBuffer>; at: number; secret: boolean; went: boolean; blind?: boolean; unseen?: boolean }
+/** The `n`th thing that was typed. `went`: it was sent on this connection, and may have arrived. `blind`: the terminal asked for a password by the time the line was back, and this may be it. `unsafe`: it went out behind an Enter, or as the screen asked for what it hides, and may be one too. */
+interface Typed { n: number; bytes: Uint8Array<ArrayBuffer>; at: number; secret: boolean; went: boolean; blind?: boolean; unsafe?: boolean }
 
 /** After a gap this short, what was typed in it still means what it did, and goes out by itself, but for an Enter: that sets to work what nobody has looked at since. */
 const SAME_MOMENT_MS = 10_000;
@@ -120,7 +120,7 @@ export class TerminalConnection {
   /** Bytes the PC has said to have typed, and what came after them. */
   #typed = 0;
   #confirming: ReturnType<typeof setTimeout> | undefined;
-  /** An Enter went out, and nothing was shown since. */
+  /** An Enter went out: what it began may ask for a password, and nothing tells for certain that it does not. */
   #entered = false;
   #typing: Typed[] = [];
   /** What the person is asked about, in the order in which it was typed. */
@@ -337,11 +337,12 @@ export class TerminalConnection {
 
   /**
    * Says what is typed here and not there, as a text to write on. Without an agent only up to an Enter: a password may stand
-   * behind that. `unsure` hears later of what had gone out where the PC never says that it arrived: the line may have been dead already.
+   * behind that. `unsure` hears later of what had gone out where the PC never says that it arrived, as the line may have been dead already: null where
+   * something had, but nothing that is no password for certain.
    */
-  close(unsure?: (text: string) => void): string {
+  close(unsure?: (text: string | null) => void): string {
     const { state } = this.#line, isLive = state === "live", all = inOrder(isLive ? this.#typing.filter(({ went }) => !went) : this.#typing, this.#held), hasAgent = this.pane.hasAgent(), socket = this.#socket;
-    const textOf = (typed: readonly Typed[]): string => asText((hasAgent ? typed : atEnter(typed)[0]).flatMap(({ bytes, secret, blind, unseen }) => secret || blind || (unseen && !hasAgent) || isMouse(bytes) ? [] : [bytes]));
+    const textOf = (typed: readonly Typed[]): string => asText((hasAgent ? typed : atEnter(typed)[0]).flatMap(({ bytes, secret, blind, unsafe }) => secret || blind || (unsafe && !hasAgent) || isMouse(bytes) ? [] : [bytes]));
     this.#closed = true;
     clearInterval(this.#asking);
     window.removeEventListener("online", this.#back);
@@ -349,8 +350,12 @@ export class TerminalConnection {
     for (const comes of COMES) window.removeEventListener(comes, this.#front);
     for (const timer of [this.#retry, this.#quiet, this.#telling, this.#deciding, this.#confirming]) clearTimeout(timer);
     this.#typing = this.#typing.filter(({ went }) => went);
-    if (isLive && unsure && socket && textOf(this.#typing)) this.#hearsOn(socket, () => { const text = textOf(this.#typing); if (text.trim()) unsure(text); });
-    else socket?.close(1000);
+    const isLeft = (): boolean => this.#typing.some(({ bytes }) => !isMouse(bytes));
+    if (isLive && unsure && socket && isLeft()) this.#hearsOn(socket, () => { if (isLeft()) unsure(textOf(this.#typing).trim() ? textOf(this.#typing) : null); });
+    else {
+      socket?.close(1000);
+      if (!isLive && !hasAgent && all.some(({ bytes, unsafe }) => unsafe && !isMouse(bytes))) unsure?.(null);
+    }
     return textOf(all);
   }
   /** Nothing goes out any more and nothing is shown: until the PC has said that all arrived, or is gone, or was quiet for too long. */
@@ -477,7 +482,6 @@ export class TerminalConnection {
   }
 
   #print(bytes: Uint8Array): void {
-    this.#entered = false;
     this.#came++;
     if (this.#whole) {
       this.#whole.parts.push(bytes);
@@ -596,7 +600,7 @@ export class TerminalConnection {
 
   #send(typed: Typed): void {
     typed.went = true;
-    typed.unseen = this.#entered;
+    typed.unsafe = this.#entered || this.pane.hides();
     if (atEnter([typed])[1].length > 0) this.#entered = true;
     if (!isMouse(typed.bytes)) this.#waitForInput();
     this.#socket?.send(typed.bytes);

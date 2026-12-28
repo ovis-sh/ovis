@@ -69,7 +69,7 @@ export class Drafts {
   #own: Map<string, Own>;
   /** What each PC runs now, by address; `sure` once it said so itself. */
   #runs = new Map<string, { pc: PcView; run: string; sure: boolean }>();
-  #left = new Map<string, "restarted" | "cut">();
+  #left = new Map<string, "restarted" | "cut" | "unkept">();
   #gone = "";
   #changed = new Set<() => void>();
   /** Counts what did not come from the box itself: then the box takes the draft over. */
@@ -245,8 +245,12 @@ export class Drafts {
     // with files alone the words stay what they were begun as
     this.put(pane, { text: all, files: [...now.files, ...files], ...!text && { to: now.to } }, keeps(all));
   }
-  /** What was typed into a terminal that was left, and may have arrived: it is kept to be looked at, and stands in no line that an Enter sends. */
-  unsure(pane: string, text: string, title: string): void { this.#settle(addressOf(pane), new Map([[this.#id(pane), { text, files: [] }]]), () => title, false, "cut"); }
+  /** What was typed into a terminal that was left, and may have arrived: it is kept to be looked at, and stands in no line that an Enter sends. null: it may be a password, and that something was typed is all that is told. */
+  unsure(pane: string, text: string | null, title: string): void {
+    const address = addressOf(pane);
+    if (text === null) { if (!this.#left.has(address)) { this.#left.set(address, "unkept"); this.#tell(); } return; }
+    this.#settle(address, new Map([[this.#id(pane), { text, files: [] }]]), () => title, false, "cut");
+  }
   /** Whether this device's disk has the words that were just put into this box; undefined where it takes long to say so. */
   stands(pane: string): Promise<boolean | undefined> {
     const place = this.#place(pane);

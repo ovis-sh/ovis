@@ -1777,6 +1777,32 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual([mine.typed, theirs.typed, await page.getByRole("textbox", { name: "Input line" }).count()], ["", "", 0]);
   } },
 
+  "what goes into the dead line of a shell behind an Enter may be a password: that something did is told, and it is kept nowhere": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const mine = pc.terminal("log"), theirs = pc.terminal("count");
+    mine.print("$ mine");
+    theirs.print("$ theirs");
+    await open("/pane/log/terminal");
+    await shows(page, "mine");
+    await canvas(page).click();
+    await until(() => typing(page));
+    await page.keyboard.type("sudo make");
+    await page.keyboard.press("Enter");
+    await until(() => mine.typed === "sudo make\r");
+    mine.print("\r\n");
+    mine.dead = true;
+    await page.keyboard.type("hunter2");
+    await page.evaluate(() => { history.pushState(null, "", "/pane/count/terminal"); dispatchEvent(new PopStateEvent("popstate")); });
+    await shows(page, "theirs");
+    const note = page.getByRole("status").filter({ hasText: "It was not kept, as it may have been a password." });
+    await see(note);
+    equal(await note.getByRole("button", { name: "Recover unsent text" }).count(), 0);
+    equal(await page.evaluate("JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes('hunter2')"), false);
+    await note.getByRole("button", { name: "Dismiss" }).click();
+    await gone(note);
+    deepEqual([mine.typed, theirs.typed], ["sudo make\r", ""]);
+  } },
+
   "Esc and Ctrl+C of the keys go to the program while a word is composed in the line, whose words stay": { async walk({ page, pc, open }) {
     await chosen(page, { settings: { terminalInputMode: "line", keyBarItems: [{ type: "key", key: "Escape" }, { type: "key", key: "ctrl-c" }] } });
     const terminal = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" });

@@ -406,7 +406,7 @@ it("gives what is not typed as a text to write on, in a shell only up to an Ente
 
 
 it("tells after it was closed what had gone out and never arrived, as the line was dead already, and nothing of what did", async () => {
-  const told: string[] = [], closes = (): string => line.close((text) => { told.push(text); });
+  const told: (string | null)[] = [], closes = (): string => line.close((text) => { told.push(text); });
   slow = [];
   press(["r", "m", " ", "o", "l", "d"]);
   // nobody knows yet: it is no text to write on, and nothing is said of it
@@ -425,33 +425,43 @@ it("tells after it was closed what had gone out and never arrived, as the line w
   for (const comes of slow.splice(0)) comes();
   sockets.at(-1)!.cut();
   expect(told).toEqual([]);
+});
 
-  // what stands behind an Enter in a shell may be a password, and what a screen does not show is one
+it("tells of what went into a dead line of a shell that something did, and keeps nothing that may be a password", async () => {
   agent = false;
-  for (const [keys, secret, left] of [["sudo make\rhunter2", false, ["sudo make"]], ["hunter2", true, []]] as const) {
+  const told: (string | null)[] = [], ends = async (before: readonly string[], shows: readonly string[], keys: readonly string[], secret = false): Promise<void> => {
     slow = null;
     opens();
     await there();
-    slow = [];
-    press([keys], { secret });
-    closes();
-    sockets.at(-1)!.cut();
-    expect(told.splice(0)).toEqual([...left]);
-  }
-  // so may what is typed before the answer to an Enter shows, though the PC has that Enter
-  for (const [answer, left] of [[null, []], ["$ ", ["hunter2"]]] as const) {
-    slow = null;
-    opens();
-    await there();
-    press(["sudo make", "\r"]);
+    press(before);
     await Bun.sleep(1);
-    if (answer !== null) sockets.at(-1)!.prints(answer);
+    for (const part of shows) sockets.at(-1)!.prints(part);
     slow = [];
-    press(["hunter2"]);
-    closes();
+    press(keys, { secret });
+    expect(line.close((text) => { told.push(text); })).toBe("");
     sockets.at(-1)!.cut();
-    expect(told.splice(0)).toEqual([...left]);
-  }
+  };
+  await ends([], [], ["make"]);
+  await ends([], [], ["sudo make\rhunter2"]);
+  expect(told.splice(0)).toEqual(["make", "sudo make"]);
+  // what was begun may ask for one by then, whatever shows
+  for (const shows of [[], ["\r\n"], ["make\r\n"], ["\r\n$ "]]) await ends(["sudo make", "\r"], shows, ["hunter2"]);
+  await ends([], [], ["hunter2"], true);
+  hides = true;
+  await ends([], [], ["hunter2"]);
+  expect(told.splice(0)).toEqual([null, null, null, null, null, null]);
+
+  // and once the loss was noticed
+  [slow, hides] = [null, false];
+  opens();
+  await there();
+  press(["sudo make", "\r"]);
+  await Bun.sleep(1);
+  slow = [];
+  press(["hunter2"]);
+  up = false;
+  sockets.at(-1)!.cut();
+  expect([line.close((text) => { told.push(text); }), told]).toEqual(["", [null]]);
 });
 
 it("dropping the whole line held for an unknown question leaves no confirmation wait", async () => {
