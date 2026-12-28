@@ -408,13 +408,13 @@ it("gives what is not typed as a text to write on, in a shell only up to an Ente
 it("dropping the whole line held for an unknown question leaves no confirmation wait", async () => {
   question = undefined;
   await gap(2_000, "ls", "\r");
-  for (const end = performance.now() + 2000; !line.line().confirming && performance.now() < end;) await Bun.sleep(10);
+  for (const end = performance.now() + 4_000; !line.line().confirming && performance.now() < end;) await Bun.sleep(10);
   expect(line.line().confirming).toBe(true);
   ahead += 6_000;
   await is("", "ls⏎");
   line.settle(false);
   expect([typed, line.line().confirming, line.line().held]).toEqual(["", false, null]);
-});
+}, 10_000);
 
 it("a burst with continuing receipts never says it is waiting, but a repeated count does not hide a stall", () => {
   jest.useFakeTimers();
@@ -427,7 +427,16 @@ it("a burst with continuing receipts never says it is waiting, but a repeated co
       slow.shift()!();
       expect(line.line().confirming).toBe(false);
     }
-    jest.advanceTimersByTime(300);
+    // a PC that is busy counts each of them late, one after the other
+    for (let i = 0; i < 8; i++) {
+      press(["c"]);
+      jest.advanceTimersByTime(1_500);
+      expect(line.line().confirming).toBe(false);
+      while (slow.length) slow.shift()!();
+    }
+    press(["d"]);
+    jest.advanceTimersByTime(2_900);
+    expect(line.line().confirming).toBe(false);
     sockets.at(-1)!.says({ type: "typed", bytes: typed.length });
     jest.advanceTimersByTime(100);
     expect(line.line().confirming).toBe(true);
@@ -439,19 +448,19 @@ it("a burst with continuing receipts never says it is waiting, but a repeated co
 it("shows a wait for the PC list before offering an Enter after a gap", async () => {
   question = undefined;
   await gap(2_000, "ls", "\r");
-  for (const end = performance.now() + 2000; !line.line().confirming && performance.now() < end;) await Bun.sleep(10);
+  for (const end = performance.now() + 4_000; !line.line().confirming && performance.now() < end;) await Bun.sleep(10);
   expect([line.line().confirming, line.line().held, typed]).toEqual([true, null, ""]);
   question = null;
   await is("ls", "⏎");
   expect(line.line().confirming).toBe(false);
-});
+}, 10_000);
 
 it("a terminal taken while input is unconfirmed no longer says it is waiting", () => {
   jest.useFakeTimers();
   try {
     slow = [];
     press(["x"]);
-    jest.advanceTimersByTime(400);
+    jest.advanceTimersByTime(3_000);
     expect(line.line().confirming).toBe(true);
     sockets.at(-1)!.says({ type: "end", why: "taken" });
     expect([line.line().state, line.line().confirming]).toEqual(["taken", false]);

@@ -54,6 +54,8 @@ const TOLD_MS = 5_000;
 /** An agent that gets an Enter in one go with a text takes it for one more line of that: so far apart it knows it for one. */
 const APART_MS = 150;
 const RETRY_MS = [0, 500, 1_000, 2_000, 4_000];
+/** What is over sooner is said to nobody: a PC that is busy answers late for a moment, and what stands there stays as it is. */
+export const SAY_MS = 3_000;
 /** Somebody looks at this page, and at no other window. A page that is shown again has its focus a moment after that. */
 export const isHere = (): boolean => !document.hidden && document.hasFocus();
 /** Somebody who comes to it. */
@@ -566,7 +568,7 @@ export class TerminalConnection {
     this.#confirming = setTimeout(() => {
       this.#confirming = undefined;
       if (this.#line.state === "live" && this.#typing.some((part) => !isMouse(part.bytes))) this.#show({ confirming: true });
-    }, 400);
+    }, SAY_MS);
   }
 
   #send(typed: Typed): void {
