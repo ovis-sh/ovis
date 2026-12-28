@@ -235,15 +235,17 @@ export const FILE_WAYS: Ways = {
     // the last one cannot come up to the edge, and is the one all the same
     await row(10).click();
     await until(async () => await now() === "Part 10");
-    // read anew with other headings, nobody is at the one of that number any more
-    pc.files.set(`${SHOP}/docs/plan.md`, `${Array.from({ length: 8 }, (_, i) => i ? `## New ${i}` : "# Begun").join("\n\n")}\n\n${pc.files.get(`${SHOP}/docs/plan.md`)}`);
+    // read anew with one more heading, nobody is at the one of the number that was pressed any more: in a short text nothing else moves
+    pc.files.set(`${SHOP}/docs/short.md`, "## One\n\n## Two\n\n## Three");
+    await open(`/file/${encodeURIComponent(`${SHOP}/docs/short.md`)}`);
+    await list.getByRole("button", { name: "Three", exact: true }).click();
+    await until(async () => await now() === "Three");
+    pc.files.set(`${SHOP}/docs/short.md`, "# Begun\n\n## One\n\n## Two\n\n## Three");
     await page.getByRole("button", { name: "More" }).last().click();
     await page.getByText("Load again", { exact: true }).click();
-    await see(list.getByRole("button", { name: "Begun", exact: true }));
-    // the one that somebody reads: the last that has come up to the edge
-    const read = (): Promise<string> => page.locator("article").evaluate((text) => { const { top } = text.parentElement!.getBoundingClientRect(); return [...text.querySelectorAll("[data-at]")].filter((one) => one.getBoundingClientRect().top - top <= 32).at(-1)?.textContent ?? ""; });
-    await until(async () => await now() !== "" && await now() === await read());
-    ok(await now() !== "Part 2", "that is the one of the number that was pressed");
+    await until(async () => await now() === "Begun");
+    await open(`/file/${encodeURIComponent(`${SHOP}/docs/plan.md`)}`);
+    await until(async () => await now() === "Part 0");
     await page.getByRole("button", { name: "Contents", exact: true }).click();
     await gone(list);
     // in a narrow window it is the menu, as it was
