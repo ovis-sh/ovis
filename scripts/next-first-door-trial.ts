@@ -554,6 +554,44 @@ try {
     note("and by one that carries the client of 0.5.19 it is opened in that, also from the address of the new screens");
   }
 
+  const barn = await startPc("Barn"), shed = await startPc("Shed"), forgets = await device(), ids: string[] = [];
+  running.push(barn, shed);
+  for (const pc of [barn, shed]) {
+    const offer = await pc.offer();
+    await forgets.page.goto(links(offer));
+    await read(forgets.page);
+    await button(forgets.page, "Connect").tap();
+    await inNew(forgets.page, offer.server_id);
+    ids.push(offer.server_id);
+  }
+  await forgets.page.goto(`${APP}/#pcs`);
+  // it goes also where that PC is gone for good
+  await barn.off();
+  const goes = forgets.page.getByRole("alertdialog", { name: "Forget Barn?" });
+  await button(forgets.page, "Forget Barn").tap();
+  await goes.getByText("the PC keeps listing this device until it is removed there").waitFor();
+  await goes.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 650))); }));
+  await shot(forgets.page, "forget");
+  await goes.getByRole("button", { name: "Cancel" }).tap();
+  await goes.waitFor({ state: "hidden" });
+  await shot(forgets.page, "forget-list");
+  await button(forgets.page, "Barn").waitFor();
+  await button(forgets.page, "Forget Barn").tap();
+  await goes.waitFor();
+  await goes.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 650))); }));
+  await goes.getByRole("button", { name: "Forget" }).tap();
+  // what lies under the question has no name for anybody as long as that stands
+  await goes.waitFor({ state: "hidden" });
+  await button(forgets.page, "Forget Shed").waitFor();
+  assert.equal(await forgets.page.getByText("Barn", { exact: true }).count(), 0, "it stands there still");
+  await forgets.page.reload();
+  await button(forgets.page, "Forget Shed").waitFor();
+  assert.equal(await button(forgets.page, "Barn").count(), 0, "it came back");
+  assert.equal(enrolled(barn), 1, "the PC lists this device until it is removed there");
+  await button(forgets.page, "Shed").tap();
+  await inNew(forgets.page, ids[1]!);
+  note("a PC is forgotten by a second answer, also one that is off, and the others stay");
+
   // no PC is on, and none is needed for it
   const last = await device();
   await last.page.goto(`${APP}/`);
@@ -573,6 +611,53 @@ try {
   await button(last.page, "Back").tap();
   note("the account is looked after on the first page too, and nothing is deleted without a second answer");
   await button(last.page, "Manage account").tap();
+  // one that is another account's is refused as that, with the way out of it
+  fake.signInAs("google", "acct_by_google");
+  const theirs = await device();
+  await theirs.page.goto(`${APP}/`);
+  await button(theirs.page, "Sign in with Google").tap();
+  await button(theirs.page, "Sign out").waitFor();
+  await button(last.page, "Add Google").tap();
+  await last.page.getByRole("alert").getByText("That sign-in is linked to another Ovis account.").waitFor();
+  await last.page.getByRole("link", { name: "See how" }).waitFor();
+  // and is nothing to somebody who signs in here while the browser is away
+  await button(last.page, "Add Google").waitFor();
+  const back = Promise.withResolvers<void>();
+  let left = 0;
+  await last.context.route(`${ACCOUNT}/v1/signin/google**`, async (route) => { left += 1; await back.promise; await route.fallback(); });
+  await button(last.page, "Add Google").tap();
+  await until(new Promise<void>((there) => { const looks = setInterval(() => { if (left > 0) { clearInterval(looks); there(); } }, 25); }), "the way to the provider");
+  const beside = await last.context.newPage();
+  await beside.goto(`${APP}/`);
+  await button(beside, "Sign out").tap();
+  fake.signInAs("github", "acct_beside");
+  await button(beside, "Sign in with GitHub").tap();
+  await button(beside, "Sign out").waitFor();
+  back.resolve();
+  await last.page.waitForURL(`${APP}/`);
+  await last.page.getByText("Account ID: acct_beside").waitFor();
+  assert.equal(await last.page.getByText("linked to another Ovis account").count() + await last.page.getByRole("alert").count(), 0, "it is told to somebody else");
+  await button(beside, "Sign out").tap();
+  fake.signInAs("github", "acct_mine");
+  await button(beside, "Sign in with GitHub").tap();
+  await button(beside, "Manage account").waitFor();
+  await beside.close();
+  await last.page.reload();
+  await button(last.page, "Manage account").tap();
+  fake.signInAs("google", "acct_new_by_google");
+  await button(last.page, "Add Google").tap();
+  // the provider sends the browser back, to the account, and this device is signed in by that way from then on
+  await button(last.page, "Remove GitHub").waitFor();
+  assert.equal(await button(last.page, "Remove Google").count(), 0, "the way of this very sign-in stays");
+  assert.equal(new URL(last.page.url()).hash, "", "the sign-in's return has left the address");
+  await shot(last.page, "ways");
+  await button(last.page, "Remove GitHub").tap();
+  const without = last.page.getByRole("alertdialog", { name: "Remove GitHub from your account?" });
+  await without.waitFor();
+  await stood(without);
+  await without.getByRole("button", { name: "Remove" }).tap();
+  await button(last.page, "Add GitHub").waitFor();
+  note("another way to sign in is added at the provider's own page, and removed by a second answer");
   await button(last.page, "Delete account").tap();
   await sure.waitFor();
   await stood(sure);

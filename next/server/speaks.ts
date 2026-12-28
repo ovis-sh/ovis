@@ -2,7 +2,7 @@ import * as z from "zod/mini";
 import type { CollieAbout } from "../protocol/v1.ts";
 
 /** Why nothing was begun: its program is not on this PC, nobody is signed in with it, or something that it reads at its start is no file of its own; it is too old for what is asked of it, goes by other rules than it was told, or has tools that Ovis does not know. */
-export type Missing = "not_installed" | "signed_out" | "linked" | "too_old" | "other_rules" | "other_tools";
+export type Missing = "not_installed" | "signed_out" | "linked" | "too_old" | "other_rules" | "other_tools" | "lacks";
 /** What is said to something that it asks for. */
 export type Reply = { behavior: "allow"; updatedInput?: Record<string, unknown> } | { behavior: "deny"; message?: string };
 /** It asks whether it may use this tool; or, with its own tool for that, what the person thinks. */
@@ -33,17 +33,25 @@ export type Heard =
   | { is: "over" };
 
 /** How Ovis speaks with the program of an agent that has no screen (./channel.ts): what it is started with, and what its lines mean. */
+/** Where programs lie that a shell without the person's own settings may not find, beside the `places` of each agent. */
+export const USUAL_PLACES = ["/usr/local/bin", "/opt/homebrew/bin"] as const;
 export interface Speaks {
   /** As ../agents/ calls it, and the command that starts it. */
   readonly id: string;
+  /** What it is called where one is chosen. */
+  readonly name: string;
   /** Where it lies beside what the shell knows, as the shell writes that. */
   readonly places: readonly string[];
-  /** Whether somebody is signed in with it: a command of the shell that fails where not. */
+  /** Whether it can be used by whoever this is: a command of the shell, by what it ends with (`whyNot`). */
   readonly signedIn: string;
+  /** What that says is the first that is heard of a start, and has nothing in it that is not to be written down. */
+  readonly isTold?: true;
   /** What it is started with, as the shell reads it: `$D` is `folder`, that of this start, which has `files` in it. `closed`: what it reads nowhere, a pattern each. */
   start(closed: readonly string[], session: string | null, folder: string): { files: Readonly<Record<string, string>>; with: string; /** What the shell does first. */ before?: string; /** What the voice of this start is to say of it. */ told?: object; /** Which tools it has that it may not have: nothing goes to it before that is known. */ counts?: { found: Promise<string[]>; end: () => void } };
   /** Which of ./collie-looks.ts it is given, as it has no such tools of its own. */
   readonly looks?: readonly string[];
+  /** A question by the way can be asked of a copy of it, which does no more than it may itself. */
+  readonly hasAside?: true;
   /** Ovis runs commands for it: ./collie-runs.ts. */
   readonly runs?: true;
   /** Whether this file is the record of that conversation. */
@@ -77,5 +85,7 @@ export interface Voice {
   tells(call: Pick<Call, "call"> & Partial<Call>, text: string, isError: boolean): object;
   hears(line: string): readonly Heard[];
 }
+/** By what `signedIn` ended with. `lacks`: a variable that it asks for is not set. */
+export const whyNot = (code: number | null): "signed_out" | "lacks" | "failed" | undefined => code === 0 ? undefined : code === 4 ? "lacks" : code === 5 || code === null ? "failed" : "signed_out";
 /** For the shell, whatever is in it. */
 export const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`;
