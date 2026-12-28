@@ -1,9 +1,8 @@
-import { ChevronLeft, PanelRight } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import { useCallback, useRef } from "react";
 import { Awaited } from "../awaited.tsx";
 import { isIn, placed, WHOLE } from "../box/first.ts";
 import { change, thingAt, withOpen } from "../box/open.ts";
-import { t as words } from "../box/words.ts";
 import { cameFrom, go } from "../go.ts";
 import type { ScreenProps } from "../main.tsx";
 import { TOOL, useNarrow } from "../parts.tsx";
@@ -41,7 +40,7 @@ function Page({ pcs, at, path: own, covered }: ScreenProps) {
   if (!pc || !pane || !boxes) return <main className="grid h-full place-items-center bg-panel p-8 text-center text-dim">{pane ? <Awaited part={useBoxes} /> : <span><None pcs={pcs} pc={pc} />{/* its Ovis is from before these screens, and shows the file in its own */ pc?.connection === "update" && <> <a className="text-accent" href={`${today(pc.address)}&${new URLSearchParams({ read: fileIn(file) })}`}>{t.openInOld}</a></>}</span>}</main>;
   return <main className="h-full min-w-0 bg-panel wide:pt-safe"><boxes.Box pc={pc} pane={pane} at={file} covered={covered} ends={{
     before: <a className={`back ${TOOL}`} href={cameFrom() ?? (pane.id ? linkTo(pc, pane.id) : `${HOME}/`)} aria-label={t.back} title={t.back}><ChevronLeft size={20} /></a>,
-    after: !narrow && workspace && <button type="button" className={TOOL} aria-label={words.besidePane} title={words.besidePane} onClick={() => { change(`${pc.address}|${workspace.id}`, (all) => withOpen(all, { pane: pane.id, at: file })); go(linkTo(pc, pane.id), true); }}><PanelRight size={16} /></button>,
+    after: !narrow && workspace && <boxes.ToSide act={() => { change(`${pc.address}|${workspace.id}`, (all) => withOpen(all, { pane: pane.id, at: file })); go(linkTo(pc, pane.id), true); }} />,
     linkFor, show: (at) => { if (!covered) go(linkFor(at), true); },
   }} /></main>;
 }

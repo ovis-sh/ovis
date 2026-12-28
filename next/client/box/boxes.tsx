@@ -1,4 +1,4 @@
-import { Bot, ChevronLeft, Maximize2, Pin, X } from "lucide-react";
+import { Bot, ChevronLeft, Maximize2, PanelRight, Pin, X } from "lucide-react";
 import { type RefObject, useCallback, useRef } from "react";
 import type { Pane } from "../../protocol/v1.ts";
 import { Broken } from "../broken.tsx";
@@ -37,6 +37,9 @@ export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
   const key = nameOf({ at, ...given });
   return kind === "file" ? <FileBox key={key} {...given} at={what} named={named} /> : kind === "web" ? <WebBox key={key} {...given} at={what} /> : kind === "helper" ? <HelperBox key={key} {...given} at={what} /> : <ChangesBox key={key} {...given} />;
 }
+
+/** Takes a file from its page to a box beside its pane. */
+export const ToSide = ({ act }: { act: () => void }) => <button type="button" className={TOOL} aria-label={t.besidePane} title={t.besidePane} onClick={act}><PanelRight size={16} /></button>;
 
 /** The boxes beside a pane, one under the other, and the edge between them and it. `size`: how wide that one is to be. */
 export function Boxes({ pc, pane: beside, workspace, boxes, agent, busy, size, resize }: { /** What an agent's box shows. */ agent: (box: Open) => Beside | undefined; pc: PcView; pane: Pane; workspace: string; boxes: readonly Open[]; busy: RefObject<Set<number>>; size: number | null; resize: (size: number | null) => void }) {

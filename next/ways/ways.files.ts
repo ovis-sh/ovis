@@ -134,9 +134,9 @@ export const FILE_WAYS: Ways = {
     await page.reload();
     await box.getByRole("link", { name: "the next one" }).click();
     await see(box.getByRole("heading", { name: "Second" }));
-    await open("/settings/chat");
-    await page.getByRole("button", { name: "More settings" }).or(page.getByRole("group", { name: "Open files" })).first().click().catch(() => {});
-    await page.evaluate(() => { localStorage.setItem("ovis:file-open", '"popup"'); });
+    await open("/settings/chat?at=file-viewer");
+    await page.getByRole("radio", { name: "On the whole page" }).or(page.getByRole("button", { name: "On the whole page" })).first().click();
+    equal(await page.evaluate(() => localStorage.getItem("ovis:file-open")), '"popup"');
     await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/a.md`)}`);
     await until(() => path() === `/file/${SHOP}/docs/a.md`);
     await page.getByRole("link", { name: "the next one" }).click();
