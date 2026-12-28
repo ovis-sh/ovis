@@ -487,6 +487,7 @@ export class ScriptedPc {
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
+    if (what === "chat" && this.chatsLost !== null) { this.chatsLost += 1; return new Response(null, { status: 503 }); }
     const picture = entry && /^.+\/(\d+)$/.exec(entry) && this.pictures.get(entry);
     if (picture) return new Response(Buffer.from(picture, "base64"), { headers: { "content-type": "image/png" } });
     if (what === "chat" && entry === "search") {
@@ -498,7 +499,6 @@ export class ScriptedPc {
       });
       return Response.json({ conversation: this.#conversationOf(pane), before: start > 0 ? String(start) : null, ends: query.has("before") ? [query.get("before")!] : [], finds } satisfies Finds);
     }
-    if (what === "chat" && this.chatsLost !== null) { this.chatsLost += 1; return new Response(null, { status: 503 }); }
     if (what === "chat") {
       const helper = query.get("helper"), task = helper === null ? undefined : this.work.get(pane)?.tasks.find(({ id }) => id === helper);
       if (helper !== null) this.helped += 1;

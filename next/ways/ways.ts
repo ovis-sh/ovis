@@ -4846,7 +4846,8 @@ export const WAYS: Ways = {
     await page.mouse.move(below.x + below.width - 4, below.y + below.height / 2, { steps: 6 });
     await page.mouse.up();
     await quoted();
-    await page.mouse.click(x + 6, y + height / 2, { clickCount: 3 });
+    const now = (await last.boundingBox())!;
+    await page.mouse.click(now.x + 6, now.y + now.height / 2, { clickCount: 3 });
     await quoted();
   } },
 
@@ -12336,7 +12337,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/pc/mini/new");
     await see(page.getByRole("textbox", { name: "Directory", exact: true }));
     await Bun.sleep(300);
-    deepEqual((await titles()).filter((folder) => folder?.startsWith("/srv")), []);
+    deepEqual((await titles()).filter((folder) => /srv|worktrees|scratch/.test(folder ?? "")), []);
+    // it stands before the other one from now on
+    await open("/new");
+    await see(recent.first());
+    deepEqual((await titles()).filter((folder) => /srv|worktrees|scratch/.test(folder ?? "")), ["/srv/older", "/srv/one"]);
   } },
 
   "new work: a new project gets its folder from a phone, a hidden folder is found, and so is every recent one": { async walk({ page, pc, open }) {
