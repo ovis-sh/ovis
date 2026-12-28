@@ -4410,6 +4410,34 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual(steps(), [2 * page1, 2 * page1, "x"]);
   } },
 
+  "a text that is pasted into the open input line with the end of its last line is sent with one Enter, and not with two": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { terminalInputMode: "line", keyBarItems: [{ type: "control", control: "paste" }] } });
+    const shell = pc.terminal("log"), line = page.getByRole("textbox", { name: "Input line" }), send = page.getByRole("button", { name: "Send", exact: true });
+    await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: async () => 'echo one\\necho two\\n' } })");
+    shell.print("$ ");
+    await open("/pane/log/terminal");
+    await shows(page, "$");
+    // what is typed behind it shows that nothing more came
+    const goes = async (sent: string): Promise<void> => {
+      await tap(send);
+      await until(async () => await line.inputValue() === "" && shell.typed.length >= sent.length);
+      await line.fill("next");
+      await tap(send);
+      await until(() => shell.typed.endsWith("next\r"));
+      equal(shell.typed, `${sent}next\r`);
+      shell.typed = "";
+    };
+    await tap(page.getByRole("button", { name: "Paste" }));
+    await until(async () => (await line.inputValue()).includes("echo two"));
+    await goes("echo one\recho two\r");
+    // the browser's own menu pastes it there as well
+    await line.fill("sudo apt install jq\n");
+    await goes("sudo apt install jq\r");
+    // an empty line between two stays
+    await line.fill("one\n\ntwo");
+    await goes("one\r\rtwo\r");
+  } },
+
   "a file that arrives once somebody is at another terminal goes into none there": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const mine = pc.terminal("pay"), theirs = pc.terminal("count"), arrives = Promise.withResolvers<boolean>(), sent = Promise.withResolvers<void>();
