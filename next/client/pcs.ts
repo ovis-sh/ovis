@@ -129,6 +129,11 @@ function arranged(pcs: readonly PcView[]): PcView[] {
 export const ownOf = (pcs: readonly PcView[]): PcView => pcs.find(({ id }) => id === null) ?? pcs[0]!;
 /** The PC of a place, as `address|pane`. */
 export const pcAt = (pcs: readonly PcView[], place: string | undefined): PcView | undefined => pcs.find(({ address }) => place?.startsWith(`${address}|`));
+/** What runs in a pane, by `address|pane`, and where. One that is in no workspace, as a Collie, is nowhere. */
+export function placeAt(pcs: readonly PcView[], key: string): { pc: PcView; workspace: Workspace; pane: Pane } | undefined {
+  const pc = pcAt(pcs, key), pane = pc && paneOf(pc, key.slice(pc.address.length + 1)), workspace = pane && workspacesOf(pc).find(({ panes }) => panes.includes(pane.id));
+  return workspace && { pc, workspace, pane };
+}
 /** Those that are not hidden on this device, in the old client; a link and an alert open a pane of any. */
 export function shownOf(pcs: readonly PcView[]): readonly PcView[] {
   const all = pcs.filter(({ twin }) => !twin), shown = all.filter(({ id }) => !settings.hiddenPcs.includes(id ?? "local"));
@@ -176,14 +181,15 @@ export function besideOf(was: PcView, now: PcView, pane: string): string | undef
 }
 /** The face that the pane was left with, where it is the last one that this device showed: a link may have named another than it would open with by itself, and that is nobody's choice for the days to come. */
 const leftWith = (pc: PcView, pane: string): string | undefined => { const last = recall(LAST), chat = linkTo(pc, pane, "").slice(HOME.length); return last === chat || last === `${chat}/chat` ? "" : last === `${chat}/terminal` ? "terminal" : undefined; };
-/** Where a window goes that was not told where: to the pane that was looked at last on this device, of those there are; where these screens are new to it, to the one today's showed last; else to the first agent of its own PC, or its first terminal. `waits`: wait for a PC that is still connecting instead of skipping to an earlier one. `guesses`: false for whoever has a list to choose from where nothing was looked at yet. */
-export function lastLooked(pcs: readonly PcView[], waits = true, guesses = true): string | undefined {
+/** Where a window goes that was not told where: to the pane that was looked at last on this device, of those there are; where these screens are new to it, to the one today's showed last; else to the first agent of its own PC, or its first terminal. `waits`: wait for a PC that is still connecting instead of skipping to an earlier one. `guesses`: false for whoever has a list to choose from where nothing was looked at yet. `stands`: whether one stands on the screen beside whatever comes, by `address|pane`. */
+export function lastLooked(pcs: readonly PcView[], waits = true, guesses = true, stands?: (key: string) => boolean): string | undefined {
   // the page's own PC comes back first, and says a moment later how the others do
   const page = ownOf(pcs), shown = shownOf(pcs), on = shown.filter((pc) => !isAway(pcs, pc) || (pc.connection === "lost" && page.connection === "live"));
   // on app.ovis.sh somebody chose this PC: a pane of another one is not to stand in its place
   const held = !SERVED ? [page] : on.length > 0 ? on : shown;
   const all = held.flatMap((pc) => workspacesOf(pc).flatMap((workspace) => panesOf(pc, workspace)).map((pane) => ({ pc, pane }))), own = all.filter(({ pc }) => pc === page);
   for (const key of viewed()) {
+    if (stands?.(key)) continue;
     const found = all.find(({ pc, pane }) => key === `${pc.address}|${pane.id}`);
     if (found) return linkTo(found.pc, found.pane.id, leftWith(found.pc, found.pane.id));
     if (waits && pcAt(held, key)?.connection === "connecting") return undefined;
