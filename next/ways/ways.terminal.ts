@@ -1724,6 +1724,7 @@ export const TERMINAL_WAYS: Ways = {
     await open(TERMINAL);
     await shows(page, "mine");
     await canvas(page).click();
+    await until(() => typing(page));
     pc.off = true;
     pc.cut();
     await page.keyboard.type("rm old");
@@ -1733,6 +1734,7 @@ export const TERMINAL_WAYS: Ways = {
     pc.off = false;
     await shows(page, "theirs");
     await canvas(page).click();
+    await until(() => typing(page));
     await page.keyboard.type("ls");
     await until(() => theirs.typed.endsWith("ls"));
     equal(theirs.typed, "ls");
