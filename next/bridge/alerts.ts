@@ -7,7 +7,6 @@ import { indexedAccountService } from "../../packages/account/service.ts";
 import { watchAccountDoorbell } from "./lib/account/doorbell.ts";
 import { LANGUAGE_SETTINGS, resolveLanguage } from "./lib/i18n/language.ts";
 import { alertIsOver, closeAlerts, refreshNotificationState } from "./lib/notifications.ts";
-import { ApiError } from "@ovis/sdk/host";
 import { ensurePushSubscription, heldPushSubscription, pushSupported, registerPendingPush, removeOtherPushSubscriptions, removePushSubscription, testDevicePush } from "./lib/push.ts";
 import { indexedDeviceStore, indexedPendingPush } from "./lib/relay/device.ts";
 import { readPushHealth, refreshPushHealth } from "./lib/pushHealth.ts";
@@ -59,7 +58,7 @@ export async function test(pc: Transport): Promise<Tried> {
     return is === "sent" || is === "missing" ? is : "failed";
   } catch (error) {
     const known: Partial<Record<string, Tried>> = { subscription_not_found: "missing", subscription_gone: "gone", read_only: "watch" };
-    return known[error instanceof ApiError ? error.code ?? "" : ""] ?? "failed";
+    return known[String((error as { code?: unknown } | null)?.code)] ?? "failed";
   }
 }
 
