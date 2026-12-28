@@ -335,6 +335,7 @@ export class BrowserControls {
       if (this.heldByPerson(panelId)) throw new BrowserPanelRefused("browser_control_paused");
       if (!left && !fresh && held.page !== null && goesOn(held, pane)) {
         this.unkey(held, false);
+        if (pane.conversation === null || pane.conversation !== held.conversation || !sameAgent(pane.agent, held.agent)) held.acts.empties();
         Object.assign(held, { ...pane, keyHash: hash(key), startedAt: this.now(), seen: CONTROL_VIEWPORT, unused: 0 } satisfies Partial<Control>);
         this.controls.delete(panelId);
         this.controls.set(panelId, held);

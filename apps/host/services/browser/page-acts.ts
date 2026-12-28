@@ -42,6 +42,13 @@ export class PageActs {
   /** The oldest first. Each is another object once more is known of it, and so is the list. */
   get all(): readonly PageAct[] { return this.#all; }
 
+  /** Another agent goes on in the page, and has done none of them. */
+  empties(): void {
+    if (!this.#all.length) return;
+    this.#all = [];
+    this.changed();
+  }
+
   /** `letter`: one that is pressed by itself. */
   begins(kind: ActKind, letter = false): GoingAct {
     const began = this.now();

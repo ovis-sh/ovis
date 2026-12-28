@@ -2012,6 +2012,30 @@ describe("whoever is shown the page", () => {
     expect(controls.beside("w1:p3")!.acts).toBe(acts);
   }));
 
+  it("hears nothing of what one agent did in a person's page once another goes on there, and all of it while the same conversation does", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages(), { controls, panels, roster } = await setup(dir, finds(fake, { x: 40, y: 60, name: "Go", facts: FACTS })), has = (value: string): void => { roster([...TWO_TABS.slice(0, 2), { ...TWO_TABS[2]!, ...talks(value) }]); };
+    has("one");
+    await controls.openBeside("w1:p3", "http://localhost:5173/");
+    const { id } = controls.beside("w1:p3")!, listed = new Promise<void>((resolve) => { panels.subscribe(resolve); }), names = (): unknown[] => controls.beside("w1:p3")!.acts.map(({ kind, ends }) => [kind, ends]);
+    controls.handBack(id);
+    await listed;
+    const { key } = await controls.start(id, "w1:p3");
+    await controls.act(id, key, { kind: "click", selector: "#go" });
+    controls.endByAgent(id, key);
+    const again = await controls.start(id, "w1:p3"), press = fake.hold("click"), clicked = controls.act(id, again.key, { kind: "click", selector: "#go" }).catch(() => undefined);
+    expect(names()).toEqual([["click", "done"]]);
+    await press.began;
+    // it is under way as the other one comes
+    controls.endByAgent(id, again.key);
+    expect(names()).toEqual([["click", "done"], ["click", "stopped"]]);
+    has("two");
+    await controls.start(id, "w1:p3");
+    expect(names()).toEqual([]);
+    press.release();
+    await clicked;
+    expect([names(), fake.opened.length]).toEqual([[], 1]);
+  }));
+
   it("hears of a page that its agent begins anew by other numbers", () => withTempDir("ovis-control-", async (dir) => {
     const { controls, panelId } = await setup(dir, pages().open);
     await controls.start(panelId, "w1:p1");
