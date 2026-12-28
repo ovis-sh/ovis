@@ -170,6 +170,20 @@ describe.skipIf(!has("ip", "ifconfig"))("what stands there", () => {
     ] as const) await looks(system, line, async ({ networks }) => { expect([line, await whyOf(networks())]).toEqual([line, "system"]); });
   });
 
+  test("where a name leads is asked each time, and an answer is good for nobody who asks later: it may lead somewhere else by then", () => withSsh(`echo "Allocated port ${PORT} for remote forward to $OVIS_TEST_SOCKET:-2" >&2
+{ printf '%s\\n' 'uname() { echo Linux; }' 'getent() { echo "$2" >> "$OVIS_TEST_SOCKET.looked"; cat "$OVIS_TEST_SOCKET.names"; }'; cat; } | /bin/sh`, async ({ dir, reaches }) => {
+    const leads = (address: string): void => { writeFileSync(join(dir, "own.names"), `${address}  STREAM shop.test\n${address}  DGRAM\n`); };
+    leads("93.184.215.14");
+    const there = await reaches();
+    try {
+      expect(await Promise.all([there.resolve("shop.test"), there.resolve("shop.test")])).toEqual([["93.184.215.14"], ["93.184.215.14"]]);
+      // both have asked at once
+      expect(readFileSync(join(dir, "own.looked"), "utf8")).toBe("shop.test\n");
+      leads("192.168.0.1");
+      expect(await there.resolve("shop.test")).toEqual(["192.168.0.1"]);
+    } finally { there.close(); }
+  }));
+
   test.skipIf(!has("nc"))("its Chrome is handed an address as a second start of it would, which stands in no list of programs", () => withSsh(REACHES, async ({ dir, reaches }) => {
     const { program, data, socket } = stands(dir), heard = Promise.withResolvers<string>(), args = [`--profile-directory=${ODD}`, "--new-window", "chrome-extension://it/connect.html?token=a%20key&more='$(touch pwned)'"];
     const chrome = createServer((line) => { line.once("data", (data) => { heard.resolve(data.toString()); line.end("ACK"); }); }).listen(socket), there = await reaches({ program, data });

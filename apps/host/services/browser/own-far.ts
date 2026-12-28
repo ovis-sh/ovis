@@ -64,7 +64,7 @@ export interface Far extends Place {
   close(): void;
 }
 
-const ANSWERS_MS = 15_000, KNOWS_MS = 60_000;
+const ANSWERS_MS = 15_000;
 /** A line of `ifconfig` or of `ip` that has an address, and what it says of that: the address, the other end of a line from one point to another, and the bits of both. */
 const ADDRESS = /^(?:\d+: \S+)?\s+inet6? (.*)/, NETWORK = /^([\d.:a-f]+)(?:%[^\s/]+)?(?: (?:peer|-->) ([\d.:a-f]+)(?:%[^\s/]+)?)?(?:\/(\d+)| netmask 0x([\da-f]{1,8})| prefixlen (\d+))(?=\s|$)/;
 const coded = (given: string, from: "utf8" | "base64", to: "utf8" | "base64"): string => Buffer.from(given, from).toString(to);
@@ -209,7 +209,8 @@ export async function far({ host, socket, config, program, data, before }: FarOp
   const close = (): void => ssh.kill();
   port.promise.catch(() => undefined);
   let networks: string[] = [];
-  const known = new Map<string, Promise<string[]>>();
+  /** the names that are looked up just now */
+  const looking = new Map<string, Promise<string[]>>();
   try {
     const [its, self] = await Promise.all([inTime(port.promise, ANSWERS_MS), asks(shell(mark, ...[program, data, before].map((one = "") => coded(one, "utf8", "base64"))))]);
     const looks = async (): Promise<Found> => {
@@ -231,12 +232,13 @@ export async function far({ host, socket, config, program, data, before }: FarOp
       async opens() { await asks("start"); },
       networks: () => networks,
       resolve(host) {
-        const before = known.get(host);
+        if (!/^[\w.-]+$/.test(host)) return Promise.resolve([]);
+        const before = looking.get(host);
         if (before) return before;
-        const found = /^[\w.-]+$/.test(host) ? asks("name", host).then((answer) => [...new Set(answer.split("\n").filter((one) => isIP(one) !== 0))]) : Promise.resolve([]);
-        known.set(host, found);
-        const forgets = (): void => { known.delete(host); };
-        found.then((all) => { if (all.length === 0) forgets(); else setTimeout(forgets, KNOWS_MS).unref(); }, forgets);
+        const found = asks("name", host).then((answer) => [...new Set(answer.split("\n").filter((one) => isIP(one) !== 0))]), over = (): void => { looking.delete(host); };
+        looking.set(host, found);
+        // whoever has that name may have it lead somewhere else a moment later
+        found.then(over, over);
         return found;
       },
     };
