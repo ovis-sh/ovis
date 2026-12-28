@@ -5701,7 +5701,8 @@ export const WAYS: Ways = {
       await see(quote);
       await quote.click();
       await until(async () => (await box(page).inputValue()) === "> The key is kept now.\n\n");
-      await box(page).fill("");
+      // it is emptied by selecting all and a Delete, and with the next picture the quote puts the caret at its end: between the two nothing would go
+      await until(async () => { await box(page).fill(""); return await box(page).inputValue() === ""; });
       await page.evaluate("getSelection().removeAllRanges()");
       await gone(quote);
     };
@@ -18320,7 +18321,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await rows.count(), 0);
     await drawn(400);
     await see(rows.first());
-    equal(Math.abs((await edge.boundingBox())!.y - 400) < 12, true);
+    // the first of them stands there from the first move on, and the edge only once the last one is drawn
+    await until(async () => Math.abs((await edge.boundingBox())!.y - 400) < 12);
     equal(await page.getByRole("button", { name: /update/ }).count(), 0);
     equal(pc.agentUpdatesAsked.length, 0);
   } },
