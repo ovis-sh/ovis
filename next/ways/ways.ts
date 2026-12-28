@@ -3466,6 +3466,25 @@ export const WAYS: Ways = {
     await gone(page.locator(".mine", { hasText: "invoices" }));
   } },
 
+  "a skill with a colon in its name is found past that, and one with a dollar sign in the middle of a sentence, and each is put in as it is written": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.commands = [{ name: "skill:pdf-tools", about: "Reads a PDF", inside: true }, { name: "hud:setup", about: "Sets it up", inside: true }, { name: "compact", about: "Summarize" }, { name: "web:open", about: "Opens a page", sign: "$", inside: true }];
+    await open();
+    const rows = page.getByRole("option");
+    for (const [typed, found, put] of [["/skill:pd", "/skill:pdf-tools", "/skill:pdf-tools "], ["/hud:", "/hud:setup", "/hud:setup "], ["see $web:o", "$web:open", "see $web:open "]] as const) {
+      await box(page).fill(typed);
+      await until(async () => await rows.count() === 1 && (await rows.first().innerText()).startsWith(found));
+      await page.keyboard.press("Enter");
+      await until(async () => await box(page).inputValue() === put);
+      equal(await rows.count(), 0);
+    }
+    // a command stands at the beginning alone
+    await box(page).fill("see /compa");
+    await Bun.sleep(200);
+    equal(await rows.count(), 0);
+    deepEqual(pc.typed, []);
+  } },
+
   "a command is found by its letters and its description, /resume opens the list here, and what one printed stands below it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "done" });
