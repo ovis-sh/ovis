@@ -56,9 +56,11 @@ beforeEach(async () => {
   opens();
   await there();
 });
-afterEach(() => { line.close(); clock.mockReset(); Object.assign(globalThis, before); });
+afterEach(() => { for (const one of lines.splice(0)) one.close(); clock.mockReset(); Object.assign(globalThis, before); });
 
-const opens = (left?: number): void => { line = new TerminalConnection("/v1/panes/p/terminal", { show: async () => {}, print: async () => {}, resized() {} }, { columns: 80, rows: 24 }, 0, "alone", { hasAgent: () => agent, hides: () => hides, question: () => question }, left); };
+/** All that a test opened: one that is left open would find in the next test that the machine slept, and begin all anew there. */
+const lines: TerminalConnection[] = [];
+const opens = (left?: number): void => { line = new TerminalConnection("/v1/panes/p/terminal", { show: async () => {}, print: async () => {}, resized() {} }, { columns: 80, rows: 24 }, 0, "alone", { hasAgent: () => agent, hides: () => hides, question: () => question }, left); lines.push(line); };
 const there = async (): Promise<void> => { while (line.line().state !== "live" || !line.line().caught) await Bun.sleep(1); };
 /** Each of these is a key, but `whole` ones are a line that is sent. */
 const press = (keys: readonly string[], { secret = false, whole = false } = {}): void => { for (const key of keys) line.type(new TextEncoder().encode(key), secret, whole); };
