@@ -26,8 +26,9 @@ export function ownChromes(stateDir: string, machines: Pick<MachineManager, "lis
     stateDir, over, door, machines: () => machines.list(),
     far: (options) => far({ ...options, config, program, data }),
     sites: (place) => sites(place, { homes: [TAILNETS, hostname()], ...allows !== undefined && { allows: allows.split(",") } }),
+    // those that Tailscale says are on now stand first: somebody may have a hundred servers in there, and their laptop below them
     computers: async () => config === undefined
-      ? (await machines.listSshCandidates()).map(({ destination, name, detail }) => ({ at: destination, name, detail }))
+      ? [...await machines.listSshCandidates()].sort((a, b) => Number(b.tailnet !== undefined) - Number(a.tailnet !== undefined)).map(({ destination, name, detail }) => ({ at: destination, name, detail }))
       : (await sshConfigHosts(await readFile(config, "utf8"))).map(({ alias, hostname }) => ({ at: alias, name: alias, detail: hostname })),
   });
 }

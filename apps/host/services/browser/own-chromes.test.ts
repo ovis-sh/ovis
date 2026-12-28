@@ -62,6 +62,11 @@ const run = (does: (given: Awaited<ReturnType<typeof ovis>> & { id: string; dir:
 });
 
 describe("an agent asks for the person's own Chrome", () => {
+  test("of the computers to choose from those that are on now stand first", () => withTempDir("ovis-own-", async (dir) => {
+    const one = (name: string, tailnet?: string) => ({ name, destination: name, detail: null, source: "ssh_config" as const, ...tailnet !== undefined && { tailnet } }), laptop = "laptop.example.ts.net";
+    const own = ownChromes(dir, { list: () => [], listSshCandidates: async () => [one("build-1"), one("build-2"), one("my-mac", laptop), one("build-3"), one("laptop", laptop)] }, () => undefined, {}, "linux");
+    expect((await own!.computers()).map(({ at }) => at)).toEqual(["my-mac", "laptop", "build-1", "build-2", "build-3"]);
+  }));
   test("a PC with Windows cannot do that: nobody is offered it, and an agent is told so", () => withTempDir("ovis-own-", async (dir) => {
     const own = ownChromes(dir, { list: () => [], listSshCandidates: async () => [] }, () => undefined, {}, "win32"), machines = [pc(PANES)], panels = new BrowserPanels({ stateDir: dir, machines: () => machines });
     const controls = new BrowserControls({ own, panels, machines: () => machines, openPage: async () => { throw new Error("nothing opens"); }, localSnapshot: async () => machines[0]!.snapshot! });
