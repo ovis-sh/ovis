@@ -51,6 +51,8 @@ export class ScriptedPc {
   answering: Promise<void> = Promise.resolve();
   /** The panes in whose queue messages wait. */
   readonly waits = new Set<string>();
+  /** The panes in which a command for a new conversation waits: what is sent there is held on the PC. */
+  readonly clears = new Set<string>();
   /** By pane, when its agent is told to go on after a limit, as somebody asked for; null where it does so by itself. */
   readonly later = new Map<string, number | null>();
   /** By pane, what its record tells to wait. */
@@ -177,6 +179,14 @@ export class ScriptedPc {
   /** What the routes of today's screens answer about its pull requests, by route and number, and by the job of a log; and what was asked. */
   readonly pulls = new Map<string, unknown>();
   readonly pullsAsked: string[] = [];
+  /** How a pull request stands is told as it was asked for, but not before this. */
+  pullWaits: Promise<void> = Promise.resolve();
+  /** The end of a log is not told before this. */
+  logWaits: Promise<void> = Promise.resolve();
+  /** What it was asked to merge, when that is done, and why it is not. */
+  readonly merged: unknown[] = [];
+  merging: Promise<void> = Promise.resolve();
+  noMerge: { code: string; message: string } | null = null;
   integrations: IntegrationsResponse = { integrations: [] };
   /** 404 is what a PC says whose runtime has none of them. */
   integrationsFail: boolean | 404 = false;
@@ -676,10 +686,19 @@ export class ScriptedPc {
       await ofGit.cloning;
       return ofGit.noClone ? no(ofGit.noClone, 422) : Response.json({ path: asked.target_dir.replace("~", "/home/me"), cloned_via: "https" });
     }
-    const [, pullPc = "local", pullSub] = /^\/api\/(?:machines\/([^/]+)\/)?workspace\/(prs?|pr\/log)$/.exec(pathname) ?? [], ofPulls = pullSub && pcs().get(pullPc === "local" ? "" : pullPc);
+    const [, pullPc = "local", pullSub] = /^\/api\/(?:machines\/([^/]+)\/)?workspace\/(prs?|pr\/log|pr\/merge)$/.exec(pathname) ?? [], ofPulls = pullSub && pcs().get(pullPc === "local" ? "" : pullPc);
     if (ofPulls) {
       ofPulls.pullsAsked.push(pullSub + search);
+      if (pullSub === "pr/merge") {
+        // as a PC does with what is asked of one behind it (apps/host/routes/machine-api.ts)
+        if (pullPc !== "local" && request.headers.get("x-herdr-machine") !== "1") return Response.json({ error: { code: "invalid_machine_request", message: "Use PC controls from this app" } }, { status: 403 });
+        ofPulls.merged.push(await request.json());
+        await ofPulls.merging;
+        return ofPulls.noMerge ? Response.json({ error: ofPulls.noMerge }, { status: 409 }) : Response.json({ ok: true });
+      }
+      if (pullSub === "pr/log") await ofPulls.logWaits;
       const told = ofPulls.pulls.get([pullSub, searchParams.get("pr_number") ?? searchParams.get("job_id")].filter(Boolean).join(" "));
+      if (pullSub === "pr") await ofPulls.pullWaits;
       return told ? Response.json(told) : Response.json({ error: { code: "gh_signed_out", message: "gh on this PC is not signed in to GitHub" } }, { status: 409 });
     }
     const [, machId, machSub] = /^\/api\/machines\/([^/]+)\/(agent-catalog|integrations)$/.exec(pathname) ?? [];
@@ -1043,7 +1062,7 @@ export class ScriptedPc {
     return Response.json({
       from: "record", conversation, fresh: before === null && after === null, entries: all.slice(start, end),
       before: after === null && start > 0 ? String(start) : null, after: before === null ? String(open < 0 ? all.length : open) : null,
-      ...this.waits.has(pane) && { waits: true }, ...this.#queued.get(pane), ...this.later.has(pane) && { later: this.later.get(pane)! }, ...this.runs.has(pane) && { runs: this.runs.get(pane) }, ...this.models.has(pane) && { program: `p${this.entities.has(`pane:${pane}`) ? (this.entities.get(`pane:${pane}`) as Pane).agent?.id : ""}` }, ...helper !== null && { helper }, ...task && { task },
+      ...this.waits.has(pane) && { waits: true }, ...this.clears.has(pane) && { clears: true }, ...this.#queued.get(pane), ...this.later.has(pane) && { later: this.later.get(pane)! }, ...this.runs.has(pane) && { runs: this.runs.get(pane) }, ...this.models.has(pane) && { program: `p${this.entities.has(`pane:${pane}`) ? (this.entities.get(`pane:${pane}`) as Pane).agent?.id : ""}` }, ...helper !== null && { helper }, ...task && { task },
     });
   }
 

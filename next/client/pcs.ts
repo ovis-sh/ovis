@@ -2,7 +2,7 @@ import { panesIn } from "../protocol/shape.ts";
 import { isCollie } from "../protocol/v1-first.ts";
 import type { Pane, Pc, Pin, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
 import { onClosed } from "./closed.ts";
-import { keep } from "./kept.ts";
+import { inTime, writeAll } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
 import { standing } from "./placing.ts";
 import { LAST, oldName, oldPane, recall, remember } from "./remember.ts";
@@ -57,16 +57,19 @@ export class Pcs {
     clearTimeout(this.#keeping);
     this.#keeping = undefined;
     // also what is held from the others for a moment
-    const views = this.#known();
+    const views = this.#known(), all = new Map<string, PcKept | undefined>(), /** As of when each is told here. */ seenAt = new Map<string, number>();
     for (const { address, entities, seen, watch } of views) {
       if (seen === null || seen === this.#written.get(address)) continue;
       this.#written.set(address, seen);
-      void keep(`pc:${address}`, { entities: [...entities.values()].map((entity) => entity.kind === "question" ? { ...entity, screen: undefined } : entity), seen, watch } satisfies PcKept);
+      seenAt.set(`pc:${address}`, seen);
+      all.set(`pc:${address}`, { entities: [...entities.values()].map((entity) => entity.kind === "question" ? { ...entity, screen: undefined } : entity), seen, watch });
     }
-    for (const address of this.#written.keys()) if (!views.some((view) => view.address === address)) {
+    for (const [address, seen] of this.#written) if (!views.some((view) => view.address === address)) {
       this.#written.delete(address);
-      if (!isElsewhere(address)) void keep(`pc:${address}`, undefined);
+      if (!isElsewhere(address)) { seenAt.set(`pc:${address}`, seen); all.set(`pc:${address}`, undefined); }
     }
+    // another window may have heard from it later
+    void inTime(writeAll(all, (key, now) => ((now as PcKept | undefined)?.seen ?? 0) <= seenAt.get(key)!));
   };
 
   #open = (): void => {
@@ -121,13 +124,6 @@ function arranged(pcs: readonly PcView[]): PcView[] {
   });
 }
 
-/** The order of all PCs once `pc` stands on the other side of the one before it (-1) or after it (1) in the list; null at that end. One that is not here now, or hidden, keeps its place in it. */
-export function movedPc(pcs: readonly PcView[], pc: PcView, by: -1 | 1): string[] | null {
-  const named = ({ id }: PcView): string => id ?? "local", shown = shownOf(pcs), at = shown.indexOf(pc), next = at < 0 ? undefined : shown[at + by];
-  if (!next) return null;
-  const rest = [...new Set([...settings.pcOrder, ...pcs.map(named)])].filter((one) => one !== named(pc)), to = rest.indexOf(named(next)) + (by > 0 ? 1 : 0);
-  return [...rest.slice(0, to), named(pc), ...rest.slice(to)];
-}
 
 /** The PC the page belongs to. */
 export const ownOf = (pcs: readonly PcView[]): PcView => pcs.find(({ id }) => id === null) ?? pcs[0]!;

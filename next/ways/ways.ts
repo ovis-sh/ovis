@@ -2589,6 +2589,44 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "half a thought");
   } },
 
+  "a copy that the browser refuses late takes the keyboard from nobody who types by then, and one refused at once gives it back": { size: { width: 1100, height: 800 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.another("pay", talk({ type: "user", text: "Which?" }, { type: "text", text: "**Two** orders." }));
+    await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => new Promise((_, no) => { globalThis.refuse = () => no(new Error('not allowed')); }) } }); addEventListener('copy', () => { taken.push(document.activeElement.value ?? null); })");
+    await open();
+    await page.getByText("orders.").tap();
+    const button = page.getByRole("button", { name: "Copy as markdown" });
+    await button.click();
+    await box(page).focus();
+    await page.keyboard.type("half a ");
+    await page.evaluate("refuse()");
+    await page.keyboard.type("thought");
+    equal(await box(page).inputValue(), "half a thought");
+    deepEqual(await page.evaluate("taken"), []);
+    // as a phone's keyboard puts words in, without a key
+    await button.click();
+    await box(page).focus();
+    await page.keyboard.insertText(", 그리고");
+    await page.evaluate("refuse()");
+    await page.keyboard.insertText(" 더");
+    equal(await box(page).inputValue(), "half a thought, 그리고 더");
+    deepEqual(await page.evaluate("taken"), []);
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await page.evaluate("refuse()");
+    await until(async () => await page.evaluate("taken.length") === 1);
+    deepEqual(await page.evaluate("taken"), ["**Two** orders."]);
+    ok(await button.evaluate((one) => one === document.activeElement), "the button has the keyboard again");
+    // a menu that closes moves the focus by itself, and nobody types
+    await page.getByRole("button", { name: "More", exact: true }).first().click();
+    await page.getByRole("menuitem", { name: "Copy link" }).click();
+    await gone(page.getByRole("menuitem", { name: "Copy link" }));
+    await page.evaluate("refuse()");
+    await until(async () => await page.evaluate("taken.length") === 2);
+    ok((await page.evaluate("taken") as string[])[1]!.includes("/pane/pay"), "the link is copied");
+  } },
+
   "a draft stays with its pane": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
@@ -3043,6 +3081,22 @@ export const WAYS: Ways = {
     equal(await missing.count(), 2);
     pc.say("pay", { type: "user", id: "both", at: Date.now(), text: "Call it 2.1\nAnd tell the others", files: [] });
     await gone(missing);
+  } },
+
+  "a message behind a /new that waits says so, and is with the PC, so that nobody takes it back": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.clears.add("pay");
+    pc.change("pay", { status: "working", since: Date.now() });
+    await open();
+    await see(box(page));
+    const row = page.locator(".mine");
+    pc.delayMs = 6_000;
+    await write(page, "Begin with the tests");
+    await until(async () => await row.getByRole("status").textContent() === "Waits for the one before it");
+    equal(await row.getByRole("button", { name: "Cancel" }).count(), 0);
+    pc.delayMs = 0;
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["pay gets Begin with the tests"]);
   } },
 
   "a message says when it takes long and what it waits for, and the last of those that wait for the agent how many they are": { async walk({ page, pc, open }) {
@@ -11372,6 +11426,62 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     }
   } },
 
+  "a folded line longer than its view stays at its beginning as the letters come after it, moved by nobody, until somebody scrolls": { size: { width: 360, height: 420 }, async walk({ page, pc, open }) {
+    const notes = "/home/me/shop/notes.txt", long = `START_HERE ${"longword ".repeat(300)}END_HERE`;
+    pc.files.set(notes, `${[...Array.from({ length: 250 }, (_, i) => `row ${i + 1}`), long, ...Array.from({ length: 60 }, (_, i) => `row ${i + 252}`)].join("\n")}\n`);
+    const box = page.locator("pre.lines"), frames = (): Promise<unknown> => page.evaluate("new Promise((done) => { let n = 0; const next = () => { if (++n > 15) done(); else requestAnimationFrame(next); }; next(); })");
+    const place = (): Promise<{ top: number; scroll: number }> => box.evaluate((box) => ({ top: box.querySelector("[data-n='251']")!.getBoundingClientRect().top - box.getBoundingClientRect().top, scroll: box.scrollTop }));
+    const letters = pc.hold(/\/JetBrainsMono-/), opened = open(`/pane/pay/file/${encodeURIComponent(`${notes}#L251`)}`);
+    await see(page.locator("[data-n='251']"));
+    await until(async () => Math.abs((await place()).top) < 1);
+    await frames();
+    const { scroll } = await place();
+    letters();
+    await opened;
+    await until(() => page.evaluate<boolean>("[...document.fonts].some(({ family, status }) => family.includes('Ovis Mono') && status === 'loaded')"));
+    await frames();
+    // WebKit moves a box by itself as what is in it gets higher: by one pixel here, and now and then by all that the line has grown
+    const after = await place();
+    deepEqual([after.scroll, Math.abs(after.top) < 1], [scroll, true], `it stands at ${after.top}`);
+    // whoever has scrolled is not brought back
+    await box.evaluate((box) => { box.scrollTop += 200; });
+    await frames();
+    await page.setViewportSize({ width: 360, height: 380 });
+    await frames();
+    equal((await place()).scroll, scroll + 200);
+    equal(await box.evaluate((box) => box.style.overflowAnchor), "");
+    // also at the very place where the line stood: it is theirs from then on
+    await box.evaluate((box, scroll) => { box.scrollTop = scroll; }, scroll);
+    await frames();
+    await box.evaluate((box) => { (box.querySelector("[data-n='1']") as HTMLElement).style.paddingTop = "120px"; box.style.overflowAnchor = "none"; });
+    await frames();
+    await page.setViewportSize({ width: 360, height: 420 });
+    await frames();
+    equal((await place()).scroll, scroll);
+  } },
+
+  "a line that a large file is opened at stays in sight as what stands above it is drawn, however high that is": { size: { width: 360, height: 420 }, async walk({ page, pc, open }) {
+    const notes = "/home/me/shop/large.txt", many = 6_000, /** The first of its part: the one above it is on the screen too, or WebKit leaves it as high as it was guessed. */ line = 4_001;
+    pc.files.set(notes, `${Array.from({ length: many }, (_, i) => i % 7 === 3 ? `row ${i + 1} ${"longword ".repeat(40)}` : `row ${i + 1}`).join("\n")}\n`);
+    const box = page.locator("pre.lines"), parts = (): Promise<number> => box.locator(".part").count();
+    await page.addInitScript(`{
+      // the parts above are drawn once this says so
+      const Real = IntersectionObserver; globalThis.near = [];
+      globalThis.IntersectionObserver = class extends Real { constructor(then, how) { super((...told) => { if (!globalThis.held) then(...told); else near.push(() => then(...told)); }, how); } };
+      globalThis.held = true;
+    }`);
+    await open(`/pane/pay/file/${encodeURIComponent(`${notes}#L${line}`)}`);
+    const place = (): Promise<number> => box.evaluate((box, line) => box.querySelector(`[data-n="${line}"]`)!.getBoundingClientRect().top - box.getBoundingClientRect().top, line);
+    await see(page.locator(`[data-n="${line}"]`));
+    await until(async () => { const top = await place(); return top > 0 && top < 368; });
+    const before = await parts(), high = await box.evaluate((box) => box.scrollHeight);
+    await page.evaluate("held = false; for (const one of near.splice(0)) one()");
+    await until(async () => await parts() > before && await box.evaluate((box) => box.scrollHeight) > high + 100);
+    await page.evaluate("new Promise((done) => { let n = 0; const next = () => { if (++n > 15) done(); else requestAnimationFrame(next); }; next(); })");
+    const top = await place();
+    ok(top > 0 && top < 368, `it stands at ${top}`);
+  } },
+
   "a folded line longer than its view opens at its beginning": { size: { width: 360, height: 420 }, async walk({ page, pc, open }) {
     const notes = "/home/me/shop/notes.txt", long = `START_HERE ${"longword ".repeat(300)}END_HERE`;
     const lines = [...Array.from({ length: 39 }, (_, i) => `row ${i + 1}`), long, ...Array.from({ length: 210 }, (_, i) => `row ${i + 41}`), long];
@@ -11828,6 +11938,25 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.setViewportSize({ width: 390, height: 844 });
     await button("Close the search").tap();
     await see(files);
+  } },
+
+  "what is found in the changed lines stays in sight as the lines above it that did not change are unfolded": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const path = "src/routes/payments.ts", same = Array.from({ length: 450 }, (_, i) => `// line ${i + 1} ${"longword ".repeat(i % 5 * 8)}`);
+    pc.files.set(`/home/me/shop/${path}`, `${[...same, "const cached = 1;", "const b = 2;"].join("\n")}\n`);
+    pc.patches.set(path, `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -451,1 +451,2 @@\n+const cached = 1;\n const b = 2;\n`);
+    await open("/pane/pay/changes");
+    await page.getByRole("button", { name: path, exact: true }).tap();
+    await page.getByRole("button", { name: "Find in these lines", exact: true }).tap();
+    await page.keyboard.type("cached");
+    await see(page.getByText("1 of 1", { exact: true }));
+    const box = page.locator("pre.lines"), found = box.locator("[data-mark]");
+    const place = (): Promise<number> => found.evaluate((row) => { const box = row.closest("pre")!; return (row.getBoundingClientRect().top - box.getBoundingClientRect().top) / box.clientHeight; });
+    await page.getByRole("button", { name: "450 unchanged lines" }).tap();
+    await see(box.locator("[data-n='450']"));
+    await page.evaluate("new Promise((done) => { let n = 0; const next = () => { if (++n > 15) done(); else requestAnimationFrame(next); }; next(); })");
+    const at = await place();
+    ok(at > 0 && at < 1, `it stands at ${at} of the box`);
   } },
 
   "files: the documents alone, how large each is, the folder above and that of the person": { async walk({ page, pc, open }) {
@@ -12880,6 +13009,77 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), 0);
   } },
 
+  "words that wait for their turn at the store, and how the PCs stand, are written down as the page is closed": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(`{
+      globalThis.wrote = [];
+      const { put, get } = IDBObjectStore.prototype;
+      IDBObjectStore.prototype.put = function (value, key) { wrote.push(String(key)); return put.call(this, value, key); };
+      // a look into the store that takes long, once somebody says so: asked again and again it keeps its turn. What the page knows of its account stands in another one, which holds up nothing here
+      const { commit } = IDBTransaction.prototype;
+      IDBTransaction.prototype.commit = function () { if (this !== globalThis.looks || !globalThis.slow) commit?.call(this); };
+      IDBObjectStore.prototype.get = function (key) { const asked = get.call(this, key); if (globalThis.slow && !globalThis.looks && this.transaction.db.name === "ovis-next") { globalThis.looks = this.transaction; const again = () => { if (globalThis.slow) get.call(this, key).onsuccess = again; }; asked.addEventListener("success", again); } return asked; };
+    }`);
+    await open("/pane/pay/chat");
+    await see(box(page));
+    await page.waitForTimeout(500);
+    await page.evaluate("globalThis.slow = true");
+    // what looks first begins, and does not end
+    pc.say("pay", { type: "text", id: "new", at: Date.now(), text: "Said just now." });
+    await see(page.getByText("Said just now."));
+    await until(() => page.evaluate<boolean>("globalThis.looks !== undefined"));
+    await page.evaluate("wrote.length = 0");
+    await page.locator("input[type=file]").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("words") });
+    await see(page.getByText("notes.txt"));
+    const files = (): Promise<boolean> => page.evaluate<boolean>("wrote.some((key) => key.startsWith('draft:'))");
+    await page.waitForTimeout(300);
+    equal(await files(), false, "it waited for nothing here, and so shows nothing");
+    pc.change("export", { title: "Told right before" });
+    await see(page.getByText("Told right before").first());
+    // no task runs any more after that, as in a page that is closed
+    const begun = await page.evaluate<string[]>(`(async () => { wrote.length = 0; dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false })); for (let i = 0; i < 50; i += 1) await null; return wrote; })()`);
+    ok(begun.some((key) => key.startsWith("draft:")) && begun.includes("pc:"), begun.join());
+    // and the store does it, once it has done what was before. A private window of WebKit, as this one, keeps no file
+    await page.evaluate(`globalThis.slow = false; globalThis.takesNone = ${page.context().browser()!.browserType().name() === "webkit"}`);
+    await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const db = target.result, all = db.transaction("kept").objectStore("kept"), files = all.getAllKeys(), pcs = all.getAll("pc:");
+      pcs.onsuccess = () => { db.close(); done((takesNone || files.result.some((key) => key.startsWith("draft:"))) && JSON.stringify(pcs.result).includes("Told right before")); };
+    }; })`));
+  } },
+
+  "a page of several PCs that is left and stands still from then on holds up no other page at the store": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
+    await open("/pane/pay/chat");
+    const log = page.getByRole("log"), beside = await page.context().newPage();
+    await see(log.getByText(/^Turn 59\./));
+    await log.evaluate((el) => { el.scrollBy(0, -1_000); });
+    await beside.goto(new URL("/favicon.ico", page.url()).href);
+    const store = "new Promise((done) => { indexedDB.open('ovis-next').onsuccess = ({ target }) => { globalThis.db = target.result; done(); }; })";
+    await beside.evaluate(store);
+    // for another app, where it is only out of sight for a moment first, and for another page, where it is left at once
+    for (const leaves of ["for another app", "for another page"]) {
+      // each of them has something new to be written down
+      for (const [address, one] of pcs) for (const entity of one.entities.values()) if (entity.kind === "pane") { one.change(entity.id, { title: `${entity.title} ${leaves}` }); break; } else ok(address !== undefined);
+      await until(async () => (await page.locator(".agents").innerText()).includes(leaves));
+      await page.waitForTimeout(200);
+      await page.evaluate(`{
+        if (${leaves === "for another page"}) dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+        Object.defineProperty(document, "hidden", { value: true, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+        // what is asked for right then may still go out, and nothing is heard any more
+        setTimeout(() => { const from = Date.now(); while (Date.now() - from < 2_500); }, ${leaves === "for another page" ? 0 : 100});
+      }`);
+      await Bun.sleep(250);
+      const waited = await beside.evaluate<number>("new Promise((done) => { const from = Date.now(), all = db.transaction('kept', 'readwrite'); all.objectStore('kept').put(1, 'beside'); all.oncomplete = () => done(Date.now() - from); })");
+      ok(waited < 1_200, `${leaves}: another page waited ${waited} ms`);
+      await page.evaluate("delete document.hidden; dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); document.dispatchEvent(new Event('visibilitychange'))");
+      // and all of them are written down in the end
+      await until(async () => (await beside.evaluate<string>("new Promise((done) => { const all = db.transaction('kept').objectStore('kept').getAll(IDBKeyRange.bound('pc:', 'pc:~')); all.onsuccess = () => done(JSON.stringify(all.result)); })")).split(leaves).length > pcs.size);
+    }
+    await beside.close();
+  } },
+
   "a page that is left holds nothing open in the store, or Safari freezes it so and every page after it waits, and keeps what it began once somebody comes back": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
@@ -12896,7 +13096,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
         return all;
       };
       IDBTransaction.prototype.commit = function () { going.delete(this); commit.call(this); };
-      IDBTransaction.prototype.abort = function () { abort.call(this); going.delete(this); };
+      // it throws for one that has had its last answer and ends by itself, as after a commit
+      IDBTransaction.prototype.abort = function () { try { abort.call(this); } finally { going.delete(this); } };
     }`);
     await open();
     const log = page.getByRole("log"), has = (): Promise<boolean> => page.evaluate(() => new Promise<boolean>((done) => {
@@ -12923,8 +13124,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       await turn();
       done([before, going.size]);
     }; })`);
-    ok(before > 0);
-    equal(after, 0);
+    // the chat's own waits for that of the PCs before it, or was given up: it is done below, once somebody is back
+    equal(after, 0, `of ${before} before`);
     equal(await has(), false);
     await page.evaluate(`delete document.hidden; dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))`);
     await until(has);
