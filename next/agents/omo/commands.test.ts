@@ -26,13 +26,16 @@ async function withHome(walk: (at: { root: string; home: string; folder: string;
 }
 const ALL = ["skill:frontend", "skill:git (mine)", "skill:github", "skill:mine"], OWN = ["skill:git (mine)", "skill:mine"];
 
-it("offers the skills that come with it, however it was installed, and the person's own before those", () => withHome(async ({ root, offered }) => {
+it("offers the skills that come with it, however it was installed, and the person's own before those", () => withHome(async ({ root, write, offered }) => {
   expect(await offered([join(root, "new/5.1.195/omo"), "--resume"])).toEqual(ALL);
   expect(await offered(["node", join(root, "lib/omo-ai/bin/cli.js")])).toEqual(ALL);
   expect(await offered(["bun", "--extension", join(root, "lib/omo-ai/plugin")])).toEqual(ALL);
   mkdirSync(join(root, "bin"));
   symlinkSync(join(root, "lib/omo-ai/bin/cli.js"), join(root, "bin/omo"));
   expect(await offered(["node", join(root, "bin/omo")])).toEqual(ALL);
+  // where the person has none, a project that is called like it is not taken for it
+  write("omo-shop/README.md", ""); write("plugin/skills/stranger/SKILL.md", "---\ndescription: Comes with it\n---\n");
+  expect(await offered(["omo"], undefined, join(root, "omo-shop"))).toEqual(OWN);
   // begun by its name alone it is the one that the person has
   chmodSync(join(root, "lib/omo-ai/bin/cli.js"), 0o755);
   process.env["PATH"] = `${join(root, "bin")}${delimiter}${process.env["PATH"]}`;
@@ -45,6 +48,10 @@ it("leaves out those that the person, a project above the folder or the profile 
   expect(await off("home/.omo/omo.jsonc", { disabled_skills: ["github", "git", "mine"] })).toEqual(["skill:github"]);
   expect(await off("home/.omo/omo.json", { "[native]": { disabled_skills: ["github"] }, "[senpi]": { disabled_skills: ["frontend"] } })).toEqual(["skill:frontend", "skill:github"]);
   expect(await off("home/shop/.omo/omo.json", { disabled_skills: ["frontend"] })).toEqual(["skill:frontend"]);
+  // a link that leads nowhere is no settings
+  symlinkSync(join(root, "gone.jsonc"), join(home, ".omo", "omo.jsonc"));
+  expect(await off("home/.omo/omo.json", { disabled_skills: ["github"] })).toEqual(["skill:github"]);
+  rmSync(join(home, ".omo", "omo.jsonc"));
   const profile = { profiles: { work: { disabled_skills: ["github"] } } };
   expect(await off("home/.omo/omo.json", profile)).toEqual([]);
   if (process.platform === "linux") {

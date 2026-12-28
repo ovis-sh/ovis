@@ -19,9 +19,9 @@ const OWN = {
 async function brought(folder: string, processes: Running["processes"]): Promise<string | null> {
   const named = processes.flatMap(({ pid, argv }) => [...argv.filter((word) => /[\\/]omo(?:\.exe)?$|[\\/]omo-ai[\\/]/i.test(word)), ...process.platform === "linux" ? [`/proc/${pid}/exe`] : []]);
   // begun by its name alone, where nothing else tells what that was
-  const byName = processes.some(({ argv }) => argv.some((word) => /^omo(?:\.(?:exe|cmd))?$/i.test(word))) ? [async () => (await locate("omo"))?.path ?? ""] : [];
+  const byName = processes.some(({ argv }) => argv.some((word) => /^omo(?:\.(?:exe|cmd))?$/i.test(word))) ? [async () => (await locate("omo"))?.path] : [];
   for (const word of [...named.map((one) => () => Promise.resolve(one)), ...byName]) {
-    const at = await word().then((one) => realpath(resolve(folder, one))).catch(() => null), pack = at && /^.*[\\/]omo-ai(?=[\\/])/.exec(at)?.[0];
+    const at = await word().then((one) => one === undefined ? null : realpath(resolve(folder, one))).catch(() => null), pack = at && /^.*[\\/]omo-ai(?=[\\/])/.exec(at)?.[0];
     for (const root of at ? [...pack ? [pack] : [], ...basename(at).startsWith("omo") ? [dirname(at)] : []] : []) {
       const skills = join(root, "plugin", "skills");
       if (await stat(skills).then((is) => is.isDirectory(), () => false)) return skills;
@@ -44,7 +44,7 @@ async function turnedOff(folder: string, processes: Running["processes"]): Promi
   const given = (await Promise.all(processes.map(({ pid, argv }) => settingsOf(pid, argv)))).find((one) => one), told = (name: string): string => given?.(name) || "";
   const profile = told("OMO_PROFILE") || told("OCX_PROFILE") || /(?:^|[\\/])profiles[\\/]([^\\/]+)[\\/]*$/.exec(told("OPENCODE_CONFIG_DIR"))?.[1];
   const linked = await Promise.all(files.map(async (file) => await there(file) === "file" ? json(file) : {})), mine = join(home, ".omo", "omo.jsonc");
-  const all = [await json(await there(mine) ? mine : join(home, ".omo", "omo.json")), ...linked], of = (settings: unknown, name: string): object => Object((settings as Record<string, unknown>)[name]) as object;
+  const all = [await json(await stat(mine).then(() => true, () => false) ? mine : join(home, ".omo", "omo.json")), ...linked], of = (settings: unknown, name: string): object => Object((settings as Record<string, unknown>)[name]) as object;
   return new Set(all.flatMap((settings) => [settings, ...profile ? [of(of(settings, "profiles"), profile)] : []]).flatMap((one) => [one, of(one, "[native]"), of(one, "[senpi]")])
     .flatMap((one) => { const names = (one as { disabled_skills?: unknown }).disabled_skills; return Array.isArray(names) ? names.flatMap((name) => typeof name === "string" ? [name.trim()] : []) : []; }));
 }
