@@ -13149,7 +13149,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const log = page.getByRole("log"), beside = await page.context().newPage();
     await see(log.getByText(/^Turn 59\./));
     await log.evaluate((el) => { el.scrollBy(0, -1_000); });
-    await beside.goto(new URL("/favicon.ico", page.url()).href);
+    // of the same address, and Ovis does not run there. One that is not there breaks off a visit in Chromium now and then
+    await beside.goto(new URL("/sw.js", page.url()).href);
     const store = "new Promise((done) => { indexedDB.open('ovis-next').onsuccess = ({ target }) => { globalThis.db = target.result; done(); }; })";
     await beside.evaluate(store);
     // for another app, where a phone lets it go on for a while: what it writes down as it goes out of sight takes some milliseconds, more on a slow machine,
