@@ -394,7 +394,9 @@ export class TerminalConnection {
     this.#blind();
     clearTimeout(this.#confirming);
     this.#confirming = undefined;
+    const asked = !this.#line.caught;
     this.#show({ state: "lost", since, confirming: false });
+    if (asked) this.#tellLeft();
   }
   #lost(socket: WebSocket): void {
     if (this.#socket !== socket) return;
@@ -404,9 +406,7 @@ export class TerminalConnection {
     this.#heard();
     const { state } = this.#line;
     if (this.#closed || state === "exited" || state === "gone" || state === "taken" || state === "ended") return;
-    const asked = state === "live" && !this.#line.caught;
     this.#cut();
-    if (asked) this.#tellLeft();
     this.#retry = setTimeout(() => this.#connect(), RETRY_MS[Math.min(this.#tries++, RETRY_MS.length - 1)]);
   }
 
@@ -431,9 +431,7 @@ export class TerminalConnection {
       if (!waits()) return;
       this.#connect(true);
       this.#returning = setTimeout(() => {
-        if (!waits() || this.#greeted) return;
-        this.#cut(since);
-        this.#tellLeft();
+        if (waits() && !this.#greeted) this.#cut(since);
       }, SAY_MS - BACK_MS);
     }, BACK_MS);
   };

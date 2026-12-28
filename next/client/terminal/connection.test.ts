@@ -533,3 +533,13 @@ it("shows what was typed on a line that somebody comes back to where no new one 
   while (line.line().state === "live") await Bun.sleep(5);
   expect([line.line().state, line.line().held, typed]).toEqual(["lost", "ls", ""]);
 }, 10_000);
+
+it("shows what was typed on a line that somebody comes back to as the network is back before that has answered", () => {
+  sockets[0]!.send = () => {};
+  returns(60_000);
+  press(["l", "s"]);
+  expect(line.line().held).toBe(null);
+  silent();
+  window.dispatchEvent(new Event("online"));
+  expect([line.line().state, line.line().held, typed]).toEqual(["lost", "ls", ""]);
+});
