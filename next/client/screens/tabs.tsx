@@ -208,10 +208,13 @@ export const nameOfTab = (pc: PcView, tab: Tab, place: number, agent = panesIn(t
 /** So long after a change beside the row a browser may tell that it moved it, and longer where it is busy: it tells before it draws. */
 const BESIDE_MS = 150;
 /** Whether something was a short while ago: until that time is over and two frames were drawn since. */
-function lately(): { now: () => void; is: () => boolean } {
-  let count = 0;
-  const over = (): void => { count--; };
-  return { now: () => { count++; setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(over)), BESIDE_MS); }, is: () => count > 0 };
+function lately(): { now: () => void; is: () => boolean; over: () => void } {
+  let last: object | null = null;
+  return {
+    now: () => { const mine = last = {}; setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => { if (last === mine) last = null; })), BESIDE_MS); },
+    is: () => last !== null,
+    over: () => { last = null; },
+  };
 }
 
 const PRESSING = ["blocked", "working", "done"] as const;
@@ -291,6 +294,8 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
     const beside = new MutationObserver((changes) => { if (changes.some(({ target }) => !on.contains(target))) made.now(); });
     beside.observe(on.parentElement!, { childList: true, subtree: true });
     for (const kind of ["wheel", "touchmove", "pointerdown", "keydown"]) on.addEventListener(kind, moved.now, { signal, passive: true });
+    // a page that is put away draws nothing: what somebody did before that is long ago once it is back
+    document.addEventListener("visibilitychange", moved.over, { signal });
     on.addEventListener("scroll", () => {
       if (on.scrollLeft < at.current && made.is() && !moved.is() && !on.querySelector("[data-drawn]")) on.scrollLeft = at.current;
       at.current = on.scrollLeft;

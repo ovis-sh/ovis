@@ -991,8 +991,9 @@ export const MENU_WAYS: Ways = {
     const isIn = (): Promise<boolean> => strip.evaluate((strip) => { const box = strip.firstElementChild!.getBoundingClientRect(), { left, right } = strip.querySelector("[data-on]")!.getBoundingClientRect(); return left >= box.left - 2 && right <= box.right + 2; });
     await until(async () => await strip.getByRole("button", { name: /more tabs$/ }).getAttribute("aria-haspopup") !== null && await isIn());
     // as WebKit does while what stands beside the row is made anew
-    const isMoved = (): Promise<void> => strip.evaluate((strip) => new Promise((done) => {
+    const isMoved = (): Promise<void> => strip.evaluate((strip) => new Promise((done, fails) => {
       const beside = strip.querySelector("[data-rest]")!, row = strip.firstElementChild!;
+      if (row.scrollLeft < 77) return fails(new Error(`The row stands at ${row.scrollLeft} and cannot be moved back by 77`));
       // the page hears of it first, however late that is
       row.addEventListener("scroll", () => setTimeout(done), { once: true });
       beside.append("");
