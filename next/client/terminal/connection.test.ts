@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, it, jest, spyOn } from "bun:test";
 import type { TerminalWord } from "../../protocol/v1.ts";
-import { WINDOWS_CTRL_ENTER } from "../../../packages/protocol/herdr-input.ts";
 import { TerminalConnection } from "./connection.ts";
 
 /** What was typed into the terminal, whether an agent runs there, which question the list of its PC tells of (undefined: that is not here), and whether the screen asks for a password. */
@@ -463,7 +462,8 @@ it("tells of what went into a dead line of a shell that something did, and keeps
   expect(told.splice(0)).toEqual(["make", "sudo make", null, "make"]);
   // what was begun may ask for one by then, whatever shows
   for (const shows of [[], ["\r\n"], ["make\r\n"], ["\r\n$ "]]) await ends(["sudo make", "\r"], shows, ["hunter2"]);
-  await ends(["sudo make", WINDOWS_CTRL_ENTER], [], ["hunter2"]);
+  // Ctrl+Enter, as a console of Windows has it
+  await ends(["sudo make", "\x1b[13;28;10;1;8;1_\x1b[13;28;10;0;8;1_"], [], ["hunter2"]);
   await ends([], [], ["hunter2"], true);
   hides = true;
   await ends([], [], ["hunter2"]);
