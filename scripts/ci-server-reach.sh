@@ -10,17 +10,7 @@
 set -euo pipefail
 
 client='^(apps/web/public|packages/terminal|next/(client|bridge)|changelog\.d)/.'
-shared='^next/bridge/lib/(account|relay|i18n)/|^next/bridge/lib/(nativeApp|shellMode|pcNames|phone)\.ts$|^packages/terminal/(colorMath|platform)\.ts
-
-seen=0
-while IFS= read -r path || [ -n "$path" ]; do
-  [ -n "$path" ] || continue
-  seen=1
-  if [[ $path =~ $client ]] && ! [[ $path =~ $shared ]]; then continue; fi
-  echo "server=true"; exit 0
-done
-if [ "$seen" = 1 ]; then echo "server=false"; else echo "server=true"; fi
-
+shared='^next/bridge/lib/(account|relay|i18n)/|^next/bridge/lib/(nativeApp|shellMode|pcNames|phone)\.ts$|^packages/terminal/(colorMath|platform)\.ts$'
 
 seen=0
 while IFS= read -r path || [ -n "$path" ]; do
