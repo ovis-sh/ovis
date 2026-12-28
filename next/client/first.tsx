@@ -5,6 +5,7 @@ import { useAsks, wantSignIn } from "./asks.ts";
 import { AsksCard } from "./asks-card.tsx";
 import { BTN, BTN_PRIMARY } from "./buttons.ts";
 import { FRESH_MS, useMeant } from "./card.tsx";
+import { useOn } from "./first-on.ts";
 import { w } from "./first-words.ts";
 import { followTheme } from "./settings.ts";
 import { SignInWays } from "./settings-account.tsx";
@@ -39,6 +40,7 @@ export interface Entrance {
   /** The PC that a link or a QR code wants to pair with. Nothing is done before somebody says so. */ readonly asked: () => { readonly name: string; /** null for one that is opened by its address. */ readonly id: string | null; readonly wantsAccount: boolean } | null;
   readonly drop: () => void;
   readonly pcs: () => readonly { readonly id: string; readonly name: string }[]; readonly follow: (changed: () => void) => void;
+  /** Whether that PC answers just now, without anything of it being opened; null where nobody can tell. */ readonly isOn: (id: string, signal: AbortSignal) => Promise<boolean | null>;
   /** Each leads on, or says why not. `as` is the sign-in that the card named, or null for none. */
   readonly visit: (id: string, signal: AbortSignal) => Promise<Ended>; readonly pair: (as: string | null, signal: AbortSignal) => Promise<Ended>; readonly open: (text: string, signal: AbortSignal) => Promise<Ended>;
   /** The page of this app in the store of its phone. */ readonly store?: string;
@@ -46,6 +48,9 @@ export interface Entrance {
 }
 
 const FIELD = "h-11 w-full min-w-0 rounded-md border border-edge bg-input px-3 text-field text-strong shadow-sunk", NOTE = "text-xs/normal text-dim wrap-anywhere", HEAD = "text-lg font-semibold text-strong wrap-anywhere";
+
+/** So long the PCs of the account may take to come after a sign-in. */
+const SHUT_MS = 8_000;
 
 function First({ to }: { to: Entrance }) {
   const [account, setAccount] = useState<Account | null>(), { again: renews } = useAsks(), [who, setWho] = useState<SignedIn | null>(), [pcs, setPcs] = useState(to.pcs), [asked, setAsked] = useState(to.asked);
@@ -57,6 +62,18 @@ function First({ to }: { to: Entrance }) {
   const look = useCallback(() => { if (account !== undefined) void (account?.who() ?? Promise.resolve(null)).then(setWho, () => setWho(null)); }, [account]);
   useEffect(() => { void to.account.then(setAccount); to.follow(() => setPcs(to.pcs())); }, [to]);
   useEffect(() => { look(); return account?.follow(look); }, [account, look]);
+
+  /** Of an account that has none here: that it has none at all, or that this device cannot open them, as where its key was not registered. */
+  const [none, setNone] = useState<"noPcs" | "shut" | null>(null);
+  useEffect(() => {
+    setNone(null);
+    if (!who || pcs.length > 0) return;
+    let over = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const tell = (now: "noPcs" | "shut"): void => { if (!over) setNone(now); };
+    // right after a sign-in they are on their way
+    who.pcs().then((all) => { if (all.every(({ waits }) => waits)) tell("noPcs"); else if (!over) timer = setTimeout(() => { tell("shut"); }, SHUT_MS); }, () => { /* the service said nothing of them */ });
+    return () => { over = true; clearTimeout(timer); };
+  }, [who, pcs.length]);
 
   /** One at a time. `at` names what is under way. */
   const run = async (at: string, act: (signal: AbortSignal) => Promise<Ended>): Promise<void> => {
@@ -89,6 +106,7 @@ function First({ to }: { to: Entrance }) {
     begun.current = true;
     void account.who().then(async (now) => { if (now === null && await account.signIn(to.begins!, new AbortController().signal, () => {}) === "done") signedIn(); });
   }, [account]);
+  const on = useOn(pcs.map(({ id }) => id), to.isOn, asked !== null || blocked !== null || busy !== null);
   const { isMeant } = useMeant(asked && `${asked.id ?? asked.name} ${asked.wantsAccount ? who?.as : ""}`);
 
   const frame = (inside: ReactNode) => <main className="flex min-h-full bg-panel p-4 pt-safe pb-safe text-sm text-text"><div className="m-auto flex w-full max-w-100 flex-col gap-5 rounded-xl border border-hair bg-frame p-6 shadow-edge"><img src="/icons/icon-192.png?v=sheep2" alt="" width="44" height="44" className="rounded-md" />{inside}</div><AsksCard pcs={null} /></main>;
@@ -124,11 +142,11 @@ function First({ to }: { to: Entrance }) {
     {cleared && pcs.length === 0 && who === null && <p role="status" className={NOTE}>{w.cleared}</p>}
     {said}
     {to.here && why && <button type="button" className={BTN_PRIMARY} disabled={busy !== null} onClick={() => void run(to.here!, (signal) => to.visit(to.here!, signal))}>{t.tryAgain}</button>}
-    {pcs.length > 0 && <ul className="flex flex-col gap-2">{pcs.map(({ id, name }) => <li key={id}><button type="button" className={`${BTN} w-full justify-start`} disabled={busy !== null} onClick={() => void run(id, (signal) => to.visit(id, signal))}><Laptop size={16} aria-hidden="true" /><span className="min-w-0 truncate">{name}</span>{busy === id && <span role="status" className="ml-auto text-xs text-dim">{t.connection.connecting}</span>}</button></li>)}</ul>}
+    {pcs.length > 0 && <ul className="flex flex-col gap-2">{pcs.map(({ id, name }) => <li key={id} className="relative"><button type="button" className={`${BTN} w-full justify-start pr-24`} disabled={busy !== null} onClick={() => void run(id, (signal) => to.visit(id, signal))}><Laptop size={16} aria-hidden="true" /><span className="min-w-0 truncate">{name}</span></button><span role="status" className="pointer-events-none absolute inset-y-0 right-3 flex items-center gap-1.5 text-xs text-dim">{busy === id ? t.connection.connecting : on.has(id) && <><i aria-hidden="true" className={`size-2 rounded-full ${on.get(id) ? "bg-done" : "bg-faint"}`} />{on.get(id) ? w.on : w.off}</>}</span></li>)}</ul>}
     {account && who !== undefined && <section className="flex flex-col gap-2 border-t border-hair pt-4">
-      {who ? <div className="flex items-center gap-3"><p className="min-w-0 flex-1">{accountWords.signedIn(PROVIDERS[who.provider] ?? who.provider)}{pcs.length === 0 && <span className={`block ${NOTE}`}>{w.noPcs}</span>}</p><button type="button" className={BTN} onClick={() => void who.signOut()}>{accountWords.signOut}</button></div>
+      {who ? <div className="flex items-center gap-3"><p className="min-w-0 flex-1">{accountWords.signedIn(PROVIDERS[who.provider] ?? who.provider)}{none && <span className={`block ${NOTE}`}>{w[none]}</span>}</p><button type="button" className={BTN} onClick={() => { who.signOut().catch(() => { setWhy("failed"); }); }}>{accountWords.signOut}</button></div>
         : <p>{w.account}</p>}
-      {(!who || renews) && signIn}
+      {(!who || renews || none === "shut") && signIn}
     </section>}
     <form className="flex flex-col gap-2 border-t border-hair pt-4" onSubmit={submit}>
       <label htmlFor="to">{w.link}</label><p className={NOTE}>{to.scan ? w.howApp : w.how}</p>
