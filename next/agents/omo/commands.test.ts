@@ -5,7 +5,7 @@ import { delimiter, dirname, join } from "node:path";
 import { commands } from "./commands.ts";
 
 /** A home with OmO in it both ways it is installed, and a project two folders deep. */
-async function withHome(walk: (at: { root: string; home: string; folder: string; write: (file: string, text: string) => void; offered: (argv: string[], pid?: number) => Promise<string[]> }) => Promise<void>): Promise<void> {
+async function withHome(walk: (at: { root: string; home: string; folder: string; write: (file: string, text: string) => void; offered: (argv: string[], pid?: number, at?: string) => Promise<string[]> }) => Promise<void>): Promise<void> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "omo-commands-"))), home = join(root, "home"), folder = join(home, "shop", "apps", "web"), before = { ...process.env };
   const write = (file: string, text: string): void => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); };
   const skill = (at: string, about = "Comes with it"): void => write(`${at}/SKILL.md`, `---\ndescription: ${about}\n---\n`);
@@ -18,7 +18,7 @@ async function withHome(walk: (at: { root: string; home: string; folder: string;
   delete process.env["PI_CODING_AGENT_DIR"];
   Object.assign(process.env, { HOME: home, USERPROFILE: home });
   // no process has such a number
-  const offered = async (argv: string[], pid = 2 ** 30): Promise<string[]> => (await commands(folder, [{ pid, argv }])).filter(({ about }) => /^(?:Comes with it|Mine|My own way)$/.test(about)).map(({ name, about }) => about === "My own way" ? `${name} (mine)` : name);
+  const offered = async (argv: string[], pid = 2 ** 30, at = folder): Promise<string[]> => (await commands(at, [{ pid, argv }])).filter(({ about }) => /^(?:Comes with it|Mine|My own way)$/.test(about)).map(({ name, about }) => about === "My own way" ? `${name} (mine)` : name);
   try { await walk({ root, home, folder, write, offered }); } finally {
     for (const name of ["PI_CODING_AGENT_DIR", "HOME", "USERPROFILE", "PATH"]) if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name];
     rmSync(root, { recursive: true });
@@ -56,6 +56,10 @@ it("leaves out those that the person, a project above the folder or the profile 
   rmSync(join(home, "shop", ".omo"), { recursive: true });
   symlinkSync(join(root, "elsewhere"), join(home, "shop", ".omo"));
   expect(await offered([program])).toEqual(ALL);
+  // nor does what lies above the person's folder count, also where a link led into that
+  write(".omo/omo.json", JSON.stringify({ disabled_skills: ["github"] }));
+  symlinkSync(home, join(root, "way-in"));
+  expect(await offered([program], undefined, join(root, "way-in", "shop", "apps", "web"))).toEqual(ALL);
 }));
 
 it.skipIf(process.platform === "win32")("waits for no file that never answers", () => withHome(async ({ root, home, offered }) => {

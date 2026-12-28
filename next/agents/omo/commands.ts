@@ -17,9 +17,9 @@ const OWN = {
 
 /** The skills that come with it: beside the program, as it is installed by now, or in its package `omo-ai`, whatever runs that. */
 async function brought(folder: string, processes: Running["processes"]): Promise<string | null> {
-  const named = processes.flatMap(({ pid, argv }) => [...argv.filter((word) => /[\\/]omo(?:\.exe)?$|[\\/]omo-ai[\\/]/.test(word)), ...process.platform === "linux" ? [`/proc/${pid}/exe`] : []]);
+  const named = processes.flatMap(({ pid, argv }) => [...argv.filter((word) => /[\\/]omo(?:\.exe)?$|[\\/]omo-ai[\\/]/i.test(word)), ...process.platform === "linux" ? [`/proc/${pid}/exe`] : []]);
   // begun by its name alone, where nothing else tells what that was
-  const byName = processes.some(({ argv }) => argv.includes("omo")) ? [async () => (await locate("omo"))?.path ?? ""] : [];
+  const byName = processes.some(({ argv }) => argv.some((word) => /^omo(?:\.(?:exe|cmd))?$/i.test(word))) ? [async () => (await locate("omo"))?.path ?? ""] : [];
   for (const word of [...named.map((one) => () => Promise.resolve(one)), ...byName]) {
     const at = await word().then((one) => realpath(resolve(folder, one))).catch(() => null), pack = at && /^.*[\\/]omo-ai(?=[\\/])/.exec(at)?.[0];
     for (const root of at ? [...pack ? [pack] : [], ...basename(at).startsWith("omo") ? [dirname(at)] : []] : []) {
@@ -32,9 +32,10 @@ async function brought(folder: string, processes: Running["processes"]): Promise
 
 /** Those that somebody turned off, by their folder: in their own settings, and in those of the folder and of each above it, by the profile it runs with as well. */
 async function turnedOff(folder: string, processes: Running["processes"]): Promise<Set<string>> {
-  const home = homedir(), ends = new Set([home, await realpath(home).catch(() => home)]), files: string[] = [];
+  const home = homedir(), real = (path: string): Promise<string> => realpath(path).catch(() => path), top = await real(home), files: string[] = [];
   const there = (path: string): Promise<"link" | "file" | null> => lstat(path).then((is) => is.isSymbolicLink() ? "link" : "file", () => null);
-  for (let at = resolve(folder); !ends.has(at); at = dirname(at)) {
+  // a link may lead into the person's folder: what lies above that is nobody's project
+  for (let at = resolve(folder); at !== home && await real(at) !== top; at = dirname(at)) {
     const own = join(at, ".omo");
     // of a project it follows no link
     if (await there(own) === "file") files.push(join(own, await there(join(own, "omo.jsonc")) === "file" ? "omo.jsonc" : "omo.json"));
