@@ -64,6 +64,8 @@ export const Pc = z.object({
   looks: z.optional(z.literal(true)),
   /** What somebody chose there for all their devices, by the names today's settings have. What nobody chose is not among it. */
   settings: z.optional(z.looseObject({})),
+  /** The pane that herdr's own window has in front. */
+  front: z.optional(id),
   /** To let go of a mark in a terminal copies nothing, as somebody chose for herdr itself there (`copy_on_select`). */
   only_marks: z.optional(z.literal(true)),
   /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
@@ -235,6 +237,8 @@ export const Question = z.object({
   many: z.boolean(),
   /** An answer in one's own words is possible. */
   write: z.boolean(),
+  /** One may go on without an answer: with neither an option nor words. Where a PC does not say so, one may not. */
+  optional: z.optional(z.literal(true)),
   /** The agent asks it in words of its own, its `text` is Markdown, and no answer allows it anything. `about` is then a word on it, as which of how many it is. */
   prose: z.optional(z.literal(true)),
   /** It asks whether the agent may use this tool of its own, by its name there. The words are Ovis's, and so are the two answers, `yes` and `no`: whoever draws it has its own for them. */
