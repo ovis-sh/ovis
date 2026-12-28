@@ -8,6 +8,8 @@ const settles = async (): Promise<void> => { for (let turn = 0; turn < 30; turn 
 const HOME = "http://home.test/", SITE = "https://shop.test/", OUT = "chrome-extension://it/out";
 /** Every site is one, but that at home. */
 const SITES: Sites = { named: (url) => /^(?:https?|about|blob|chrome-error):/.test(url) && !url.startsWith("http://named-home.test"), leads: async (url) => !url.startsWith(HOME), came: (url, address) => !url.startsWith("http:") || address === FAR };
+/** How Chrome asks for a document. For a file that a link has it fetch it does so without that. */
+const DOCUMENT = { "Upgrade-Insecure-Requests": "1" };
 /** A site of plain http, and where it is found: in the internet, or in their network by the time that Chrome goes there. */
 const PLAIN = "http://plain.test/", FAR = "93.184.215.14", NEAR = "192.168.0.9";
 
@@ -93,7 +95,7 @@ class Stand {
   /** One is on its way to a tab, or to a frame in one, and is asked for. */
   async starts(frameId: string, url: string, session = `pw-${frameId}`, name = url): Promise<void> {
     this.says("Page.frameStartedNavigating", { frameId, url, loaderId: name, navigationType: "differentDocument" }, session);
-    this.says("Fetch.requestPaused", { requestId: name, frameId, resourceType: "Document", request: { url } }, session);
+    this.says("Fetch.requestPaused", { requestId: name, frameId, resourceType: "Document", request: { url, headers: DOCUMENT } }, session);
     await settles();
   }
   /** It has come from there. */
@@ -213,7 +215,7 @@ describe("what the gate lets through", () => {
 describe("where a page may go", () => {
   const paused = async (stand: Stand, url: string, real: string, frameId: string): Promise<unknown> => {
     stand.asked.length = 0;
-    stand.says("Fetch.requestPaused", { requestId: "r", frameId, resourceType: "Document", request: { url } }, real);
+    stand.says("Fetch.requestPaused", { requestId: "r", frameId, resourceType: "Document", request: { url, headers: DOCUMENT } }, real);
     await settles();
     return stand.asked.map(({ method, params }) => [method, params]);
   };
@@ -287,7 +289,7 @@ describe("where a page may go", () => {
     stand.events(); stand.heard();
     joins("one", "");
     await settles();
-    expect(stand.asked.filter(({ sessionId }) => sessionId === "one").map(({ method }) => method)).toEqual(["Fetch.enable", "Inspector.enable", "Target.setAutoAttach", "Page.enable", "Runtime.runIfWaitingForDebugger"]);
+    expect(stand.asked.filter(({ sessionId }) => sessionId === "one").map(({ method }) => method)).toEqual(["Page.enable", "Fetch.enable", "Inspector.enable", "Target.setAutoAttach", "Runtime.runIfWaitingForDebugger"]);
     expect(stand.events()).toEqual([]);
     // whoever asks for them hears of those that are there
     await stand.call("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{ type: "iframe" }] }, session);
@@ -335,7 +337,7 @@ describe("where a page may go", () => {
     stand.events(); stand.heard();
     await stand.starts(targetId, SITE, real, "one");
     // the same document is led on, which Chrome asks for once more, and by plain http
-    stand.says("Fetch.requestPaused", { requestId: "led on", frameId: targetId, resourceType: "Document", request: { url: PLAIN } }, real);
+    stand.says("Fetch.requestPaused", { requestId: "led on", frameId: targetId, resourceType: "Document", request: { url: PLAIN, headers: DOCUMENT } }, real);
     await settles();
     stand.tells.clear();
     // nobody has said where that has come from
@@ -381,7 +383,7 @@ describe("where a document has come from", () => {
     expect(asked(stand).map(([method]) => method)).toEqual(["Network.disable"]);
     // it leads on to https, where nothing is to be said any more
     await stand.starts(targetId, PLAIN);
-    stand.says("Fetch.requestPaused", { requestId: "led on", frameId: targetId, resourceType: "Document", request: { url: SITE } }, real);
+    stand.says("Fetch.requestPaused", { requestId: "led on", frameId: targetId, resourceType: "Document", request: { url: SITE, headers: DOCUMENT } }, real);
     await settles();
     expect(asked(stand).map(([method]) => method)).toEqual(["Network.enable", "Fetch.continueRequest", "Network.disable", "Fetch.continueRequest"]);
     // Chrome knows nothing of it by the time that it may go on
@@ -409,6 +411,58 @@ describe("where a document has come from", () => {
       expect([how, stand.told.splice(0).filter(({ id }) => id === undefined)]).toEqual([how, [{ method: "Target.targetDestroyed", params: { targetId, strayed: true } }]]);
       await expect(read).rejects.toThrow("there is no such page");
     }
+  });
+
+  test("a device of theirs that leads on to another address says something by that, too: nothing of it is told. A step that Chrome takes by itself is nobody's", async () => {
+    const steps = async (from: Record<string, unknown>, how = "the page") => {
+      const stand = await new Stand().begins(), { targetId, real } = await stand.opens(), frameId = how === "the page" ? targetId : "a frame";
+      stand.events(); stand.heard();
+      await stand.starts(frameId, PLAIN, real, "one");
+      stand.says("Network.requestWillBeSent", { requestId: "one", loaderId: "one", frameId, type: "Document", request: { url: `${SITE}?token=of-theirs` }, redirectResponse: { url: PLAIN, status: 302, ...from } }, real);
+      stand.says("Fetch.requestPaused", { requestId: "led on", frameId, resourceType: "Document", request: { url: `${SITE}?token=of-theirs`, headers: DOCUMENT } }, real);
+      await settles();
+      stand.says("Page.frameNavigated", { frame: { id: frameId, loaderId: "one", url: `${SITE}?token=of-theirs`, ...how !== "the page" && { parentId: targetId } }, type: "Navigation" }, real);
+      await settles();
+      return [stand.events().map(([method]) => method), stand.heard()];
+    };
+    const comes = [["Page.frameNavigated", "Target.targetInfoChanged"], []], closes = [["Target.targetDestroyed"], ["Target.closeTarget"]];
+    expect(await steps({ remoteIPAddress: FAR, remotePort: 80 })).toEqual(comes);
+    // from http to https, as it knows that site
+    expect(await steps({ remoteIPAddress: "", remotePort: 0 })).toEqual(comes);
+    for (const how of ["the page", "a frame of it"]) expect([how, await steps({ remoteIPAddress: NEAR, remotePort: 80 }, how)]).toEqual([how, closes]);
+  });
+
+  test("a file that a link has it fetch is asked for as a document is, without a name of its own: its yes is none to the page that is on its way, and Chrome says nothing of theirs for it", async () => {
+    const stand = await new Stand().begins(), { targetId, real } = await stand.opens();
+    const fetches = async (requestId: string, url: string): Promise<void> => {
+      stand.says("Fetch.requestPaused", { requestId, frameId: targetId, resourceType: "Document", request: { url, headers: { Referer: SITE } } }, real);
+      await settles();
+    };
+    await stand.loads(targetId, PLAIN);
+    await settles();
+    asked(stand); stand.events();
+    // nobody would ever know where one of plain http comes from
+    for (const url of [`${SITE}file`, `${PLAIN}file`, HOME]) await fetches(url, url);
+    expect(asked(stand)).toEqual([["Fetch.continueRequest", real], ["Fetch.failRequest", real], ["Fetch.failRequest", real]]);
+    await stand.starts(targetId, `${PLAIN}another`);
+    await fetches("a file", `${SITE}file`);
+    expect(asked(stand)).toEqual([["Network.enable", real], ["Fetch.continueRequest", real], ["Fetch.continueRequest", real]]);
+    stand.arrives(targetId, `${PLAIN}another`, NEAR);
+    stand.navigates(targetId, `${PLAIN}another`);
+    await settles();
+    expect(stand.events()).toEqual([["Target.targetDestroyed", targetId]]);
+  });
+
+  test("a yes is for one site: it is none to a page of another one that has the same name", async () => {
+    // the page goes on to another address while its first one is asked for, and Chrome's question for the first comes only then
+    const stand = await new Stand().begins(), { targetId, real } = await stand.opens();
+    stand.events();
+    await stand.starts(targetId, PLAIN, real, "two");
+    stand.says("Fetch.requestPaused", { requestId: "one", frameId: targetId, resourceType: "Document", request: { url: SITE, headers: DOCUMENT } }, real);
+    await settles();
+    stand.says("Page.frameNavigated", { frame: { id: targetId, loaderId: "two", url: PLAIN }, type: "Navigation" }, real);
+    await settles();
+    expect(stand.events()).toEqual([["Target.targetDestroyed", targetId]]);
   });
 
   test("a page of plain http goes on after a cut as it was there, and one that has come meanwhile is closed: nobody has seen from where", async () => {
@@ -775,14 +829,14 @@ describe("the connection is cut", () => {
   test("a yes to where a page went before is none to where it goes after that, by the same name and number", async () => {
     const [before, after] = [Promise.withResolvers<boolean>(), Promise.withResolvers<boolean>()], first = "https://slow.test/";
     const stand = await new Stand({ ...SITES, leads: async (url) => url === first ? before.promise : url === HOME ? after.promise : SITES.leads(url) }).begins(), { targetId, real } = await stand.opens();
-    const goes = (url: string): void => stand.says("Fetch.requestPaused", { requestId: "interception-job-1.0", frameId: targetId, resourceType: "Document", request: { url } }, real);
-    goes(first);
+    const goes = (url: string): Promise<void> => stand.starts(targetId, url, real, "interception-job-1.0");
+    await goes(first);
     stand.gate.cut();
     stand.chrome = stand.connects();
     stand.there = () => { stand.comes("keeper", "about:blank"); stand.comes(targetId, SITE); };
     await stand.gate.begins(stand.chrome, true);
     await settles();
-    goes(HOME);
+    await goes(HOME);
     stand.asked.length = 0;
     before.resolve(true);
     await settles();

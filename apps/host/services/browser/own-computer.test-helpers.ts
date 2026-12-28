@@ -123,7 +123,7 @@ export class Computer {
     const name = `document-${this.made += 1}`, sessionId = `on ${frameId}`;
     this.going.set(name, { url, ends: ends?.bind(undefined, name) });
     this.says(group, { method: "Page.frameStartedNavigating", params: { frameId, url, loaderId: name, navigationType: "differentDocument" }, sessionId });
-    this.says(group, { method: "Fetch.requestPaused", params: { requestId: name, frameId, request: { url } }, sessionId });
+    this.says(group, { method: "Fetch.requestPaused", params: { requestId: name, frameId, request: { url, headers: { "Upgrade-Insecure-Requests": "1" } } }, sessionId });
   }
 
   private takes(group: Group, { id, method, params = {}, sessionId }: Message): void {

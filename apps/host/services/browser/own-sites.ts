@@ -38,7 +38,7 @@ export interface Sites {
   readonly named: (url: string, inPage?: boolean) => boolean;
   /** Whether its name leads to the internet, and nowhere else. One that is not found does not. */
   readonly leads: (url: string) => Promise<boolean>;
-  /** Whether a document may have come from there: of plain http only with the `address` that Chrome says it reached, and by its own port. At another one a proxy has answered, which has it from wherever. */
+  /** Whether a document may have come from there, or whoever leads on to one: of plain http only with the `address` that Chrome says it reached, and by its own port. At another one a proxy has answered, which has it from wherever. */
   readonly came: (url: string, address?: string, port?: number) => boolean;
 }
 

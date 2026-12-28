@@ -6,8 +6,8 @@
  *
  * Whoever asks here has their own tabs alone: those that were made for them, and the windows that these open. Whatever else stands
  * in the group is somebody's own: nobody is told of it, and it stays as it is. Each document of those tabs, and of the frames in
- * them, waits until it is known that an agent may go there (own-sites.ts). Of one of plain http Chrome says as it comes where it has
- * really come from. Where that may not be its tab is closed, and nobody hears any more of it.
+ * them, waits until it is known that an agent may go there (own-sites.ts). Of one of plain http Chrome says at each step of its way who
+ * has really answered. Where that may not be its tab is closed, and nobody hears any more of it.
  */
 import * as z from "zod/mini";
 import { aside, type Cdp, type CdpEvent, type CdpReply, inTime, type Message } from "./chrome-cdp.ts";
@@ -108,6 +108,10 @@ export interface Standing {
 /** What stands in a frame, as Chrome tells of it. The next one there has another `loaderId`, at the same address too. */
 interface Document { readonly id: string; readonly loaderId: string; readonly url: string; readonly parentId?: string }
 interface Tree { readonly frame: Document; readonly childFrames?: readonly Tree[] }
+/** What Chrome says of whoever has answered, for a document or for a step on the way to it. */
+interface Answered { readonly url: string; readonly remoteIPAddress?: string; readonly remotePort?: number }
+/** All that a yes goes by. */
+const siteOf = (url: string): string => URL.canParse(url) ? new URL(url).origin : url;
 
 /** What Chrome has a session for: a tab, or a frame of another site in one. */
 interface Session {
@@ -125,8 +129,8 @@ interface Session {
   wants: boolean;
   /** the document that is to come next, by its frame */
   readonly next: Map<string, string>;
-  /** Those on their way of which Chrome is to say where they come from, and whether they were asked for. It does so for as long as there is one: the person's cookies are in what it says. */
-  readonly coming: Map<string, boolean>;
+  /** Those on their way of which Chrome is to say where they come from. It does so for as long as there is one: the person's cookies are in what it says. */
+  readonly coming: Set<string>;
 }
 interface Tab extends Session {
   /** the page that has opened it */
@@ -135,8 +139,8 @@ interface Tab extends Session {
   visit: number;
   /** what it was asked that stays */
   readonly kept: Map<string, Params>;
-  /** its last documents that had a yes, frames among them. With false it is only known where one has come from, and that this may be */
-  readonly passed: Map<string, boolean>;
+  /** Its last documents, frames among them: the site that each had a yes for, and whether Chrome has said that it comes from where it may. */
+  readonly passed: Map<string, { readonly site?: string; readonly seen?: true }>;
   /** the last one that was to come there and had a no */
   refused: string;
   /** It has just come, or Chrome has let go of it: it is not known what stands in it. */
@@ -380,7 +384,7 @@ export class Gate {
   }
 
   private adds(targetId: string, real: string, opener?: string): Tab {
-    const tab: Tab = { name: crypto.randomUUID(), real, targetId, opener, visit: 0, under: undefined, held: false, told: false, wants: false, next: new Map(), coming: new Map(), kept: new Map(), passed: new Map(), refused: "", away: true, doubts: 0, unheard: [], unasked: [], get tab(): Tab { return tab; } };
+    const tab: Tab = { name: crypto.randomUUID(), real, targetId, opener, visit: 0, under: undefined, held: false, told: false, wants: false, next: new Map(), coming: new Set(), kept: new Map(), passed: new Map(), refused: "", away: true, doubts: 0, unheard: [], unasked: [], get tab(): Tab { return tab; } };
     this.tabs.set(targetId, tab);
     this.names.set(tab.name, tab);
     this.reals.set(real, tab);
@@ -392,11 +396,12 @@ export class Gate {
   /** Has Chrome ask here before it fetches a document for that tab or frame, and hold each new frame of another site until that is so there too. */
   private async holds(session: Session): Promise<void> {
     await Promise.all(([
+      // first of all what is on its way there has a name
+      ["Page.enable", {}],
       ["Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document" }] }],
       // it says when a tab has crashed
       ["Inspector.enable", {}],
       ["Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "iframe" }] }],
-      ["Page.enable", {}],
     ] as const).map(([method, params]) => this.chrome.call(method, params, session.real)));
     session.held = true;
   }
@@ -408,27 +413,28 @@ export class Gate {
 
   /** Chrome asks for a document, and once more at each step that it is led on. */
   private async judges({ requestId, request, frameId }: Params, session: Session): Promise<void> {
-    const { real, tab } = session, { visit } = tab, { url } = request as { url: string }, its = session.next.get(frameId as string) ?? "", may = await this.may(url, frameId !== tab.targetId);
+    const { real, tab } = session, { visit } = tab, { url, headers } = request as { url: string; headers: Params }, isPlain = !this.sites.came(url);
+    // a file that a link has it fetch is asked for as a document is. Chrome gives it no name, and never says where it comes from
+    const its = "Upgrade-Insecure-Requests" in headers ? session.next.get(frameId as string) ?? "" : "", may = !(isPlain && its === "") && await this.may(url, frameId !== tab.targetId);
     // the next one gives the same names to others
     if (tab.visit !== visit) return;
-    tab.passed.delete(its);
-    if (!may && frameId === tab.targetId) tab.refused = its;
-    if (may && !this.sites.came(url)) this.follows(session, its, true);
-    else {
-      this.settles(session, its);
-      if (may) this.passes(tab, its, true);
+    if (its !== "") {
+      if (may) this.passes(tab, its, { site: siteOf(url) });
+      else if (frameId === tab.targetId) tab.refused = its;
+      if (may && isPlain) this.follows(session, its);
+      else this.settles(session, its);
     }
     // where it was given up meanwhile Chrome does not know it any more
     await this.chrome.call(may ? "Fetch.continueRequest" : "Fetch.failRequest", { requestId, ...!may && { errorReason: "AccessDenied" } }, real).catch(() => this.settles(session, its));
   }
-  private passes({ passed }: Tab, loaderId: string, whole: boolean): void {
-    passed.set(loaderId, whole);
+  private passes({ passed }: Tab, loaderId: string, more: { readonly site: string } | { readonly seen: true }): void {
+    passed.set(loaderId, { ...passed.get(loaderId), ...more });
     const [first] = passed.keys();
     if (passed.size > MOST_PASSED) passed.delete(first!);
   }
   /** Chrome is to say where that one comes from. */
-  private follows({ real, coming }: Session, loaderId: string, asked: boolean): void {
-    coming.set(loaderId, asked);
+  private follows({ real, coming }: Session, loaderId: string): void {
+    coming.add(loaderId);
     void this.chrome.call("Network.enable", SAYS_WHERE, real).catch(() => undefined);
   }
   /** That one is not on its way any more. */
@@ -437,22 +443,28 @@ export class Gate {
   }
   /** Chrome says where a document has come from, which stands there in a moment. */
   private arrives(session: Session, { type, frameId, loaderId, response }: Params): void {
-    const { tab, coming } = session, name = loaderId as string, { url, remoteIPAddress, remotePort } = response as { url: string; remoteIPAddress?: string; remotePort?: number };
-    if (type !== "Document" || tab.passed.get(name)) return;
-    if (!this.sites.came(url, remoteIPAddress, remotePort)) return aside(() => this.strays(tab));
-    const asked = coming.get(name) === true;
-    this.passes(tab, name, asked);
-    this.settles(session, name);
-    if (!asked) aside(() => this.doubts(tab, this.fits(tab, { loaderId: name, url }, frameId !== tab.targetId)));
+    if (type !== "Document") return;
+    const { tab } = session, its = { loaderId: loaderId as string, url: (response as Answered).url };
+    if (!this.came(response as Answered)) return aside(() => this.strays(tab));
+    this.passes(tab, its.loaderId, { seen: true });
+    this.settles(session, its.loaderId);
+    if (!this.isKnown(tab, its)) aside(() => this.doubts(tab, this.fits(tab, its, frameId !== tab.targetId)));
   }
+  private came({ url, remoteIPAddress, remotePort }: Answered): boolean { return this.sites.came(url, remoteIPAddress, remotePort); }
 
+  /** Whether that document had a yes, for the site that it is of, and it is known where it has come from. */
+  private isKnown({ passed }: Tab, { loaderId, url }: Pick<Document, "loaderId" | "url">): boolean {
+    const { site, seen = false } = passed.get(loaderId) ?? {};
+    return site === siteOf(url) && (seen || this.sites.came(url));
+  }
   /** Whether a document may be there for which nobody was asked. */
-  private async fits(tab: Tab, { loaderId, url }: Pick<Document, "loaderId" | "url">, inPage: boolean): Promise<boolean> {
-    if (tab.passed.get(loaderId)) return true;
+  private async fits(tab: Tab, its: Pick<Document, "loaderId" | "url">, inPage: boolean): Promise<boolean> {
+    const { loaderId, url } = its;
+    if (this.isKnown(tab, its)) return true;
     // nobody has seen where one of plain http has come from
-    if (!tab.passed.has(loaderId) && !this.sites.came(url)) return false;
+    if (!tab.passed.get(loaderId)?.seen && !this.sites.came(url)) return false;
     const may = await this.may(url, inPage);
-    if (may) this.passes(tab, loaderId, true);
+    if (may) this.passes(tab, loaderId, { site: siteOf(url) });
     return may;
   }
   /** The document that stands there already, once it is known that all in it may. */
@@ -484,11 +496,17 @@ export class Gate {
         const { frameId, loaderId, navigationType } = params as { frameId: string; loaderId: string; navigationType: string };
         session.next.set(frameId, loaderId);
         // what a window opens with went out with nobody asked. Of what it only goes back to nothing more is said
-        if (navigationType === "differentDocument" && frameId === tab.targetId && tab.opener !== undefined && !tab.told && !tab.passed.has(loaderId)) tab.coming.set(loaderId, false);
+        if (navigationType === "differentDocument" && frameId === tab.targetId && tab.opener !== undefined && !tab.told && !tab.passed.has(loaderId)) tab.coming.add(loaderId);
         return;
       }
       case "Fetch.requestPaused": aside(() => this.judges(params, session)); return;
       case "Network.responseReceived": this.arrives(session, params); return;
+      case "Network.requestWillBeSent": {
+        // whoever leads one on says something by that, too. Where nobody has answered Chrome does so by itself, as from http to https
+        const { type, redirectResponse: step } = params as { type?: string; redirectResponse?: Answered };
+        if (type === "Document" && step?.remoteIPAddress && !this.came(step)) aside(() => this.strays(tab));
+        return;
+      }
       case "Network.loadingFailed": this.settles(session, params["requestId"] as string); return;
       case "Target.attachedToTarget": aside(() => this.joins(session, params)); return;
       case "Target.detachedFromTarget": this.leaves(params["sessionId"] as string); return;
@@ -508,7 +526,7 @@ export class Gate {
         return;
       case "Page.frameNavigated": {
         const frame = params["frame"] as Document, inPage = frame.parentId !== undefined || session !== tab;
-        if (!tab.passed.get(frame.loaderId)) aside(() => this.doubts(tab, this.fits(tab, frame, inPage)));
+        if (!this.isKnown(tab, frame)) aside(() => this.doubts(tab, this.fits(tab, frame, inPage)));
         this.settles(session, frame.loaderId);
         tells(method, params);
         if (!inPage) this.changed(tab);
@@ -565,7 +583,7 @@ export class Gate {
     const { visit, real, targetId, opener: openerId } = tab, isOver = (): boolean => tab.visit !== visit;
     try {
       // the window itself stands for what it opens with, until that is named
-      if (openerId !== undefined && !tab.told) this.follows(tab, tab.name, false);
+      if (openerId !== undefined && !tab.told) this.follows(tab, tab.name);
       await this.holds(tab);
       if (isOver()) return;
       for (const [method, params] of tab.kept) void this.chrome.call(method, params, real).catch(() => undefined);
@@ -662,7 +680,7 @@ export class Gate {
 
   /** A frame of another site, which stands still until its documents are held. */
   private async joins(under: Session, { sessionId, targetInfo }: Params): Promise<void> {
-    const real = sessionId as string, { targetId, url } = targetInfo as { targetId: string; url: string }, frame: Session = { name: real, real, targetId, tab: under.tab, under, held: false, told: false, wants: false, next: new Map(), coming: new Map() };
+    const real = sessionId as string, { targetId, url } = targetInfo as { targetId: string; url: string }, frame: Session = { name: real, real, targetId, tab: under.tab, under, held: false, told: false, wants: false, next: new Map(), coming: new Set() };
     this.names.set(real, frame);
     this.reals.set(real, frame);
     const holds = this.holds(frame);
