@@ -1405,6 +1405,27 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     return { ...s, prefix };
   }
 
+  it("tells an end that was appended to a record over 64 MiB within a moment, also while no whole check of it is due", async () => {
+    const s = fixture("longest.jsonl"), last = 16 * MIB;
+    // as Claude writes: each end on a line of its own behind what is there
+    writeFileSync(s.path, filler.repeat(Math.ceil(66 * MIB / filler.length)));
+    const started = await waitCommandHistory(s.path, last);
+    expect(started).toMatchObject({ complete: true, ends: [] });
+    const told: string[][] = [];
+    release.push(watchCommandHistory(s.path, () => { told.push(commandHistory(s.path, last, false)!.ends.map((end) => end.id)); })!);
+    let bytes = 0;
+    wrapReads((_, work) => (file) => work({ ...file, window: async (position, length) => { const raw = await file.window(position, length); bytes += raw.length; return raw; } }));
+    for (const id of ["one", "two", "three"]) {
+      appendFileSync(s.path, json({ type: "progress", value: id }) + notice(id));
+      const since = performance.now();
+      while (!commandHistory(s.path, last, true)!.ends.some((end) => end.id === id) && performance.now() - since < 5_000) await Bun.sleep(50);
+      expect(commandHistory(s.path, last, false)!.ends.map((end) => end.id)).toContain(id);
+      expect(performance.now() - since).toBeLessThan(5_000);
+    }
+    // for each the end of the record that is asked for is read, as ever, and never all of it
+    expect(bytes).toBeLessThan(statSync(s.path).size);
+  }, 30_000);
+
   it("reads an explicit waiter's suffix before an overdue prefix check (#5607)", async () => {
     const s = await overdueHistory(20, 17);
     wrapReads((_, work) => (file) => work({
