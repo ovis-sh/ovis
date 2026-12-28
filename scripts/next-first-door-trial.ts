@@ -302,6 +302,19 @@ try {
   assert.ok(shut.page.url().startsWith(APP), "nobody is led to a page that is not there");
   note("PCs that this device cannot open, and a service that is away, are told as such");
 
+  const leaves = await device();
+  await leaves.page.goto(`${APP}/`);
+  await button(leaves.page, "Sign in with GitHub").tap();
+  await button(leaves.page, "Sign out").waitFor();
+  await leaves.context.route(`${ACCOUNT}/**`, (route) => route.abort());
+  await button(leaves.page, "Sign out").tap();
+  await button(leaves.page, "Sign in with GitHub").waitFor();
+  assert.equal(await leaves.page.getByRole("alert").count(), 0, "whoever is out is told of no failure");
+  await leaves.page.reload();
+  await button(leaves.page, "Sign in with GitHub").waitFor();
+  assert.equal(await button(leaves.page, "Sign out").count(), 0, "it is not signed in again");
+  note("somebody signs out here also while the service is away");
+
   const app = await device();
   await app.context.addInitScript(() => { Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [{ name: "OvisAuth", methods: [{ name: "authenticate" }] }], nativePromise: async (plugin: string) => { if (plugin === "OvisAuth") { (window as { asked?: number }).asked = 1; throw Object.assign(new Error("The sign-in was cancelled"), { code: "cancelled" }); } return {}; } } }); });
   await app.page.goto(`${APP}/`);
