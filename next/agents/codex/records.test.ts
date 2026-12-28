@@ -1,6 +1,7 @@
-import { afterAll, expect, it } from "bun:test";
+import { afterAll, expect, it, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { records } from "./records.ts";
@@ -255,3 +256,24 @@ it("knows whether a command was left running whose end it does not tell", async 
   const waits = script("a", "await tools.exec_command({cmd:'make'})", "Script running with cell ID 3\nWall time 10 seconds\nOutput:\n");
   expect([await after(waits), await after(waits + call("b", "wait", { cell_id: "3" }, "").replace(/Chunk ID: 1/, "Script completed"))]).toEqual([true, false]);
 });
+
+it("takes all of a long rollout for its newest page, and reads all of it again for each command more: the fault that 257 found", async () => {
+  const file = join(folder, "long.jsonl"), step = (n: number): string => [{ type: "function_call", call_id: `c${n}`, name: "exec_command", arguments: '{"cmd":"ls"}' }, { type: "function_call_output", call_id: `c${n}`, output: "x".repeat(9_000) }].map((payload) => `${JSON.stringify({ type: "response_item", payload })}\n`).join("");
+  writeFileSync(file, Array.from({ length: 2_000 }, (_, n) => step(n)).join(""));
+  await using handle = await open(file);
+  const spy = spyOn(Object.getPrototypeOf(handle) as { read(bytes: Buffer, offset: number, size: number, at: number): Promise<unknown> }, "read");
+  /** A look at its newest page: how many entries that has, whether it is all of the rollout, and how many bytes were read for it. */
+  const looked = async (): Promise<{ entries: number; whole: boolean; read: number }> => {
+    spy.mockClear();
+    const { entries, before } = (await records.read(file))!;
+    return { entries: entries.length, whole: before === null, read: spy.mock.calls.reduce((sum, [, , size]) => sum + size, 0) };
+  };
+  try {
+    // 18 MB of 2,000 commands. Each answer is told under a second name too, which no call has: so no page is ever closed
+    const first = await looked(), size = 18_000_000;
+    expect([first.entries, first.whole, first.read > size]).toEqual([2_000, true, true]);
+    appendFileSync(file, step(2_000));
+    const next = await looked();
+    expect([next.entries, next.whole, next.read > size]).toEqual([2_001, true, true]);
+  } finally { spy.mockRestore(); }
+}, 30_000);
