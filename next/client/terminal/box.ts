@@ -401,10 +401,12 @@ export class TerminalBox {
     const finds = this.#finder.drop();
     if (this.#moves) return this.#return();
     if (finds || this.#jumped) return void this.#finder.toEnd();
-    const { left, top, width, height } = this.box.getBoundingClientRect(), at = { clientX: left + width / 2, clientY: top + height / 2 };
-    for (let left = this.#up; left > 0; left--) this.view.wheel(1, at);
+    const { left, top, width, height } = this.box.getBoundingClientRect(), at = { clientX: left + width / 2, clientY: top + height / 2 }, turned = this.#up;
+    for (let left = turned; left > 0; left--) this.view.wheel(1, at);
     this.#up = 0;
     this.#look();
+    // a program that reads the wheel is back by that. Where the runtime has moved its own lines, those that came since lie further down
+    if (turned > 0 && !this.opened.keeps) void this.#finder.toEnd();
   }
   /** Shows the page before or after this one, two lines of which stay in sight. Where no old lines are kept, that is the program's to do. */
   turnPage(by: -1 | 1): void {
