@@ -15693,6 +15693,59 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await field.click({ trial: true, position: { x: 20, y: 16 } });
   } },
 
+  "a note that a finger pushes up goes away and answers nothing, also from its yes, and one of a finish goes by itself, but not under a finger": { on: "chromium", size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    await elsewhere(page, open);
+    const touch = await page.context().newCDPSession(page), at = new URL(page.url()).pathname;
+    const finger = (type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0): Promise<unknown> => touch.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+    const middle = async (what: Locator): Promise<[number, number]> => { const { x, y, width, height } = (await what.boundingBox())!; return [x + width / 2, y + height / 2]; };
+    // a mouse that pushes it and is let go on the very button: a browser makes a press of that
+    asks(pc, "refund", { id: "pushed by a mouse" });
+    const yes = note(page).getByRole("button", { name: "Yes" });
+    await see(yes);
+    await Bun.sleep(1_500);
+    const { x: left, y: top, width, height } = (await yes.boundingBox())!;
+    ok(height > 30, `${height} px`);
+    await page.mouse.move(left + width / 2, top + height - 3);
+    await page.mouse.down();
+    await page.mouse.move(left + width / 2, top + 4, { steps: 6 });
+    await page.mouse.up();
+    await Bun.sleep(500);
+    deepEqual([pc.typed, new URL(page.url()).pathname], [[], at]);
+    await gone(note(page));
+    pc.gone("question:pushed by a mouse");
+    for (const name of ["Yes", "No"]) {
+      asks(pc, "refund", { id: `pushed from ${name}` });
+      const button = note(page).getByRole("button", { name });
+      await see(button);
+      // it can have been read by now: a press counts
+      await Bun.sleep(1_500);
+      const [x, y] = await middle(button);
+      await finger("touchStart", x, y);
+      for (let step = 1; step <= 6; step++) { await finger("touchMove", x, y - step * 12); await Bun.sleep(16); }
+      await finger("touchEnd");
+      await gone(note(page));
+      await Bun.sleep(500);
+      deepEqual([name, pc.typed, new URL(page.url()).pathname], [name, [], at]);
+      pc.gone(`question:pushed from ${name}`);
+    }
+    // what needs no answer, after two minutes of work
+    pc.change("retry", { status: "working", since: Date.now() - 120_000 });
+    await Bun.sleep(300);
+    pc.change("retry", { status: "done", since: Date.now() });
+    const line = note(page).getByRole("link").first();
+    await see(line);
+    const [x, y] = await middle(line);
+    await finger("touchStart", x, y);
+    await Bun.sleep(5_500);
+    equal(await note(page).count(), 1);
+    // to the side, which is no press and no push
+    for (let step = 1; step <= 5; step++) { await finger("touchMove", x + step * 10, y); await Bun.sleep(16); }
+    await finger("touchEnd");
+    deepEqual([pc.typed, new URL(page.url()).pathname], [[], at]);
+    await gone(note(page));
+    equal(new URL(page.url()).pathname, at);
+  } },
+
   "a press on a note counts for what stood there when it began": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     await elsewhere(page, open);
     asks(pc, "refund");
