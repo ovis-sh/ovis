@@ -2587,6 +2587,19 @@ export const MENU_WAYS: Ways = {
     await sends.nth(2).click();
     await see(one.getByText(/A command stands in the message box/));
     equal(await said(), "/compact");
+    // herdr begins anew while the log is on its way: whoever has that pane then is told nothing
+    await field.evaluate((field) => { field.scrollTop = 0; });
+    pc.pulls.set("pr/log 7", { job_id: "7", text: "expected 3", truncated: true });
+    const log = Promise.withResolvers<void>();
+    pc.logWaits = log.promise;
+    await sends.first().click();
+    await see(one.getByText("Reading its log…").last());
+    await beginsAnew(page, pc, "another");
+    log.resolve();
+    await see(one.getByText(/ is not there any more, so it went nowhere\.$/));
+    equal(await sends.count(), 0);
+    ok(!(await page.evaluate<string>("JSON.stringify(localStorage)")).includes("expected 3"));
+    deepEqual(pc.typed, []);
   } },
 
   "a pull request is merged only by a yes of its own, as it stands right then, and once however often that is pressed": { ...PC, async walk({ page, pc, open }) {
@@ -2644,6 +2657,9 @@ export const MENU_WAYS: Ways = {
     await merge.click();
     await see(sure);
     await page.waitForTimeout(400);
+    // its pane goes to another folder meanwhile: what was asked about is what goes
+    pc.change("refund", { folder: "/elsewhere" });
+    await page.waitForTimeout(300);
     await yes.evaluate((yes) => { for (let i = 0; i < 3; i++) (yes as HTMLButtonElement).click(); });
     await until(() => pc.merged.length === 2);
     await page.keyboard.press("Escape");
@@ -2654,6 +2670,7 @@ export const MENU_WAYS: Ways = {
     await see(one.getByText("Merged.", { exact: true }));
     await gone(merge);
     equal(pc.merged.length, 2);
+    ok(!JSON.stringify(pc.merged).includes("/elsewhere"));
     const { head_oid, base_ref, method, number, repo } = (pc.merged as readonly unknown[]).at(-1) as Record<string, unknown>;
     deepEqual({ head_oid, base_ref, method, number, repo }, { head_oid: "b".repeat(40), base_ref: "main", method: "squash", number: 482, repo: "me/shop" });
   } },

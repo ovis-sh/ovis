@@ -29,7 +29,7 @@ function amiss({ checks = [], threads = [], threads_truncated: more }: Stands): 
  * asks. What is merged is the commit that was read then, into the base of then: the PC refuses anything else. `anew` reads it again past what the PC keeps.
  */
 export function Merge({ pc, number, repo, asks, view, anew, look }: { pc: PcView; number: number; repo: string; asks: Record<string, string>; view: Stands; anew: () => Promise<Stands | null>; /** Has the window show it as it is by now. */ look: () => void }) {
-  const [busy, setBusy] = useState<"looks" | "merges" | null>(null), [sure, setSure] = useState<Stands | null>(null), [said, setSaid] = useState<string | null>(null), going = useRef(false), here = useRef(true);
+  const [busy, setBusy] = useState<"looks" | "merges" | null>(null), [sure, setSure] = useState<{ now: Stands; at: string; from: Record<string, string> } | null>(null), [said, setSaid] = useState<string | null>(null), going = useRef(false), here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const why = whyNot(view), method = view.merge_method ?? "merge";
   const asked = async (): Promise<void> => {
@@ -43,16 +43,17 @@ export function Merge({ pc, number, repo, asks, view, anew, look }: { pc: PcView
     setBusy(null);
     // nobody is asked about another one than they have read
     if (!now?.head_oid || !now.mergeable || now.head_oid !== view.head_oid || now.base_ref !== view.base_ref || now.merge_method !== view.merge_method) { setSaid(now ? whyNot(now) ?? pw.changed : pw.not.other); return look(); }
-    setSure(now);
+    // what is asked about is what goes, whatever becomes of its pane and folder meanwhile
+    setSure({ now, at: pcApi(pc, "workspace/pr/merge"), from: asks });
   };
-  const merges = async ({ head_oid, base_ref }: Stands): Promise<void> => {
+  const merges = async ({ now: { head_oid, base_ref }, at, from }: NonNullable<typeof sure>): Promise<void> => {
     if (going.current) return;
     going.current = true;
     setBusy("merges");
     setSaid(null);
     let failed: string | null = null;
     try {
-      const answer = await fetch(pcApi(pc, "workspace/pr/merge"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...asks, number, repo, head_oid, base_ref, method }), signal: within(90_000) });
+      const answer = await fetch(at, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...from, number, repo, head_oid, base_ref, method }), signal: within(90_000) });
       if (!answer.ok) { const { code, message } = await readError(answer, pw.refused); failed = code === "pull_request_changed" ? pw.changed : code === "merge_queue" ? pw.not.queue : message; }
     } catch { failed = t.maybeDone; }
     going.current = false;
@@ -65,6 +66,6 @@ export function Merge({ pc, number, repo, asks, view, anew, look }: { pc: PcView
   return <div className="flex flex-col items-end gap-1.5 pt-4 sheet:items-stretch">
     {(said ?? why) !== null && <p role="status" className="text-sm text-dim wrap-anywhere">{said ?? why}</p>}
     {view.state === "open" && <button type="button" className={`${BTN} disabled:opacity-50`} disabled={why !== null || busy !== null} onClick={() => void asked()}><GitMerge size={16} aria-hidden />{busy === "looks" ? pw.looks : pw.merge[method]}</button>}
-    {sure && <Sure title={pw.sure(number)} text={pw.asks(sure.title, sure.head_ref, sure.base_ref)} said={amiss(sure).join(" ") || null} yes={busy === "merges" ? pw.merging : pw.merge[method]} busy={busy === "merges"} act={() => void merges(sure)} onClose={() => { if (!going.current) setSure(null); }} />}
+    {sure && <Sure title={pw.sure(number)} text={pw.asks(sure.now.title, sure.now.head_ref, sure.now.base_ref)} said={amiss(sure.now).join(" ") || null} yes={busy === "merges" ? pw.merging : pw.merge[method]} busy={busy === "merges"} act={() => void merges(sure)} onClose={() => { if (!going.current) setSure(null); }} />}
   </div>;
 }

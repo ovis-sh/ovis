@@ -13,6 +13,7 @@ import { canBegin, linkTo, paneOf, panesOf, todays, toldBy, workspacesOf } from 
 import { type Asked, ICONS, type Pulls, reposOf, TINTS } from "./pull.tsx";
 import { pcApi, readError } from "./settings-parts.tsx";
 import { Merge, type Stands } from "./pull-merge.tsx";
+import { countOf } from "./run.ts";
 import { checkText, placeOf, type Thread, threadText } from "./pull-text.ts";
 import { pw } from "./pull-words.ts";
 import { fetch, HOME, SERVED } from "./way.ts";
@@ -121,11 +122,12 @@ const Rows = ({ all, pc, onShow }: { all: readonly One[]; pc: PcView; onShow: (o
 })}</ul>;
 
 /** The agent that what somebody read of a pull request is for, and what puts words into its message box: they go out with nobody's press but there. Says why where they do not fit. */
-interface To { name: string; link: string; put: (words: string) => string | null }
+interface To { /** Which one: its PC, the run of herdr there, whose panes have their ids anew after it, and its pane. */ who: string; name: string; link: string; put: (words: string) => string | null }
 type Sent = "reads" | { said: string; added: boolean };
 /** Puts what `words` gives into that box, and says so under the row. */
 function useSend(to: To | null): { send: (what: string, words: () => Promise<{ text: string; lacks?: boolean }>) => ReactNode; note: ReactNode } {
-  const [sent, setSent] = useState<Sent | null>(null), here = useRef(true);
+  const [sent, setSent] = useState<Sent | null>(null), here = useRef(true), by = useRef(to);
+  useEffect(() => { by.current = to; });
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const press = async (words: () => Promise<{ text: string; lacks?: boolean }>): Promise<void> => {
     if (!to || sent === "reads") return;
@@ -133,7 +135,8 @@ function useSend(to: To | null): { send: (what: string, words: () => Promise<{ t
     const { text, lacks = false } = await words();
     // whoever has gone on meanwhile finds nothing in a box that they did not see it go into
     if (!here.current) return;
-    const why = to.put(text);
+    // nor is another agent told that has its place by then
+    const why = by.current?.who === to.who ? by.current.put(text) : pw.gone(to.name);
     setSent({ said: why ?? (lacks ? pw.noLog(to.name) : pw.added(to.name)), added: why === null });
   };
   return {
@@ -186,7 +189,7 @@ function Detail({ pc, one, asks, to, times, again, onState }: { pc: PcView; one:
     <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-dim"><Badge state={state} />{read && <span className="flex min-w-0 items-center gap-1 font-mono wrap-anywhere"><GitBranch size={12} aria-hidden className="flex-none" />{read.head_ref} → {read.base_ref}</span>}{author && <span>{w.by(`@${author}`)}</span>}</p>
     {why ? <Trouble why={why} /> : !read ? <Line>{w.reading}</Line> : <>
       <Heading count={read.checks.length > 0 && w.counts(many("fail"), many("pending"), many("pass"))}>{w.checks}</Heading>
-      {read.checks.length === 0 ? <p className="px-2 py-2 text-sm text-dim">{w.noChecks}</p> : <ul className={LIST}>{read.checks.map((check, i) => <CheckRow key={`${check.workflow}/${check.name} ${check.job_id ?? i}`} pc={pc} check={check} number={one.number} to={to} times={times} first={i === 0} log={(job) => `workspace/pr/log?${query({ job_id: job, host })}`} />)}</ul>}
+      {read.checks.length === 0 ? <p className="px-2 py-2 text-sm text-dim">{w.noChecks}</p> : <ul className={LIST}>{read.checks.map((check, i) => <CheckRow key={`${check.workflow}/${check.name} ${check.job_id ?? i}`} pc={pc} check={check} number={one.number} to={read.threads ? to : null} times={times} first={i === 0} log={(job) => `workspace/pr/log?${query({ job_id: job, host })}`} />)}</ul>}
       {read.threads && <><Heading count={read.threads.length > 0 && read.threads.length}>{pw.threads}</Heading>
         {read.threads.length === 0 ? <p className="px-2 py-2 text-sm text-dim">{pw.noThreads}</p> : <ul className={LIST}>{read.threads.map((thread, i) => <ThreadRow key={thread.url ?? i} {...{ thread, to }} number={one.number} />)}</ul>}
         {read.threads_truncated && <p className="px-2 py-2 text-xs text-dim">{pw.first(read.threads.length)}</p>}</>}
@@ -228,12 +231,12 @@ export function PullWindow({ pcs, drafts, asked: { of, url }, onClose }: { pcs: 
   const at = of.lastIndexOf("|"), pc = pcs.find(({ address }) => address === of.slice(0, at)), now = pc && workspacesOf(pc).find(({ id }) => id === of.slice(at + 1));
   const [was] = useState(now), workspace = now ?? was, pulls = was?.pulls ?? [], repo = reposOf(pulls), opens = now?.front ?? now?.panes[0], ones = pulls.map((pull): One => ({ ...pull, pane: opens, more: repo(pull.url) }));
   const direct = ones.find((one) => one.url === url), [chosen, choose] = useState<One | null>(null), one = chosen ?? direct, [times, setTimes] = useState(0), [stands, setStands] = useState<View["state"]>("open");
-  const anyPane = pc && workspacesOf(pc).flatMap((each) => panesOf(pc, each))[0], /** Where they can still be read once the last pane there has closed. */ [before] = useState(anyPane?.folder);
+  const anyPane = pc && workspacesOf(pc).flatMap((each) => panesOf(pc, each))[0], /** Where they can still be read once the last pane there has closed. */ [before] = useState(anyPane?.folder), /** Whose panes the window tells of: in the next run the same ids are other ones. */ [run] = useState(pc && countOf(pc));
   if (!pc) return null;
   const all = workspace ? ones : null, from = (one?.pane !== undefined && paneOf(pc, one.pane)) || anyPane, folder = from?.folder ?? before;
   // the agent of its workspace that somebody looked at last; without one there nothing can be sent
-  const its = one?.pane === undefined ? undefined : workspacesOf(pc).find(({ panes }) => panes.includes(one.pane!)), agents = its && !pc.watch ? panesOf(pc, its).filter(({ agent }) => agent !== null) : [], agent = agents.find(({ id }) => id === lastOf(pc.address, agents.map(({ id }) => id)));
-  const to: To | null = agent ? { name: agent.title || agent.agent!.name, link: linkTo(pc, agent.id, ""), put: (words) => {
+  const its = one?.pane === undefined ? undefined : workspacesOf(pc).find(({ panes }) => panes.includes(one.pane!)), agents = its && !pc.watch && countOf(pc) === run ? panesOf(pc, its).filter(({ agent }) => agent !== null) : [], agent = agents.find(({ id }) => id === lastOf(pc.address, agents.map(({ id }) => id)));
+  const to: To | null = agent ? { who: `${pc.address}|${run}|${agent.id}`, name: agent.title || agent.agent!.name, link: linkTo(pc, agent.id, ""), put: (words) => {
     const chat = `${pc.address}|${agent.id}`, draft = drafts.of(chat), next = draftBehind(draft, words);
     // never cut, nor put behind a command, which would run it: then the box stays as it was
     if (isCommand(draft.text)) return pw.command;
