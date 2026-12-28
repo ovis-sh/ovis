@@ -14457,7 +14457,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
           // somebody comes back meanwhile, and all was well before: that does not turn them on
           document.dispatchEvent(new Event("visibilitychange"));
           await new Promise((done) => setTimeout(done, 300));
-          if (document.querySelector('button[aria-label="Alerts on this device"]')?.getAttribute("aria-pressed") === "true") sessionStorage.setItem("early", "1");
+          if (document.querySelector('button[aria-label="Alerts on this device"]')?.getAttribute("aria-pressed") === "true" || document.querySelector('button[aria-label="Alerts on this device: Turn off"]')) sessionStorage.setItem("early", "1");
         }).then(() => { if (how === "throws") throw new Error("The line broke"); return how === null; }); }, anew: () => did("anew", true), off: () => did("off"), stay: () => did("stay"), test: () => did("test", sessionStorage.getItem("test") ?? "sent") } });
     }`);
     const did = (): Promise<string | null> => page.evaluate<string | null>("sessionStorage.getItem('did')"), alerts = page.getByRole("dialog"), button = (name: string): Locator => alerts.getByRole("button", { name, exact: true });
@@ -14467,6 +14467,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await button("Turn on alerts").click();
     await see(button("Alerts on this device: Turn off"));
     equal(await did(), "on");
+    equal(await page.evaluate("sessionStorage.getItem('early')"), null, "they are said to be on before they are");
     await button("Send test").click();
     await see(alerts.getByText("Test notification sent."));
     // its push service has given the address up: another one is made
