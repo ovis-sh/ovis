@@ -66,6 +66,8 @@ export class ScriptedPc {
   changing: Promise<void> = Promise.resolve();
   /** By whole path, the texts on its disk. A path that begins nowhere is from the folder of its pane. */
   readonly files = new Map<string, string>();
+  /** When a document was written, by its path; without any this PC tells no times, as an older one. */
+  readonly written = new Map<string, number>();
   /** A deterministic in-memory tag for browser-side scripted file reads. */
   readonly #versions = new Map<string, { text: string; tag: number }>();
   #version(path: string, text: string): number {
@@ -255,6 +257,8 @@ export class ScriptedPc {
   }
   /** Its Ovis is from before /v1. */
   old = false;
+  /** Something before it, as a proxy, lets its page through and answers all that these screens ask with a page of its own. */
+  isKeptBack = false;
   /** It hands out the page of the build before, which begins with a file of its own and is this one otherwise. */
   before = false;
   /** The connection ends in the middle of its page. */
@@ -549,7 +553,10 @@ export class ScriptedPc {
       await this.answering;
       return new Response(`  ${JSON.stringify(this.aside)}`, { headers: { "content-type": "application/x-ndjson" } });
     }
-    if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(), below = `${query.get("below") ?? (this.entities.get(`pane:${pane}`) as Pane | undefined)?.folder ?? "/home/me/shop"}/`; return Response.json({ files: [...this.files.keys()].filter((path) => path.startsWith(below)).map((path) => path.slice(below.length)).filter((path) => path.toLowerCase().includes(named) && !(query.has("plain") && /(?:^|\/)\./.test(path))) } satisfies NamedFiles); }
+    if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(), below = `${query.get("below") ?? (this.entities.get(`pane:${pane}`) as Pane | undefined)?.folder ?? "/home/me/shop"}/`; const at = (path: string): number | undefined => this.written.get(below + path), files = [...this.files.keys()].filter((path) => path.startsWith(below)).map((path) => path.slice(below.length)).filter((path) => path.toLowerCase().includes(named) && !(query.has("plain") && /(?:^|\/)\./.test(path)));
+      // those without a time come last, as from a PC
+      const timed = files.filter((path) => at(path) !== undefined).sort((one, other) => at(other)! - at(one)!);
+      return Response.json((query.has("documents") && this.written.size > 0 ? { files: [...timed, ...files.filter((path) => at(path) === undefined)], changed: timed.map((path) => at(path)!) } : { files }) satisfies NamedFiles); }
     if (what === "work") {
       const { pages, plan, tasks, handed, ...rest } = this.work.get(pane) ?? { tasks: [], plan: [] };
       this.worked += 1;
@@ -925,7 +932,7 @@ export class ScriptedPc {
     await this.reading;
     const part = Number(/^bytes=0-(\d+)$/.exec(request.headers.get("range") ?? "")?.[1] ?? NaN) + 1, long = text.length > 8 * 1024 * 1024;
     if (long && !part) return none(413, "too_large");
-    return send({ "content-type": path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".pdf") ? "application/pdf" : "text/plain; charset=utf-8", etag: tag(text), "content-disposition": `${query.has("download") ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(path.split("/").at(-1)!)}`, allow: long ? "GET" : "GET, PUT", ...long && { "content-range": `bytes 0-${part - 1}/${text.length}` } }, long ? text.slice(0, part) : text, long ? 206 : 200);
+    return send({ "content-type": path.endsWith(".svg") ? "image/svg+xml" : path.endsWith(".pdf") ? "application/pdf" : path.endsWith(".zip") ? "application/octet-stream" : "text/plain; charset=utf-8", etag: tag(text), "content-disposition": `${query.has("download") ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(path.split("/").at(-1)!)}`, allow: long ? "GET" : "GET, PUT", ...long && { "content-range": `bytes 0-${part - 1}/${text.length}` } }, long ? text.slice(0, part) : text, long ? 206 : 200);
   }
 
   /** Does what new work needs, and writes down the rest. */
@@ -1113,7 +1120,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       if (pc) return !pc.off && server.upgrade(request, { data: { ...what === "browser" ? { browser: pc.browser(pane) } : { terminal: pc.terminal(pane) }, query: searchParams } }) ? undefined : new Response(null, { status: 502 });
       // an Ovis from before these screens answers with its page whatever it does not know
       if (pathname === "/" && pcs().get("")!.old) return new Response("<!doctype html><title>Ovis</title>The earlier screens", { headers: { "content-type": "text/html" } });
-      if (path && pcs().get("")!.old) return new Response("<!doctype html>", { headers: { "content-type": "text/html" } });
+      if (path && (pcs().get("")!.old || pcs().get("")!.isKeptBack)) return new Response("<!doctype html>", { headers: { "content-type": "text/html" } });
       const news = path === "/v1/events" && request.headers.has("upgrade") ? pcs().get(other ?? "") : undefined;
       if (news && !news.hung && !news.silent) return !news.off && !news.requests && server.upgrade(request, { data: telling(news.events(searchParams, pcs())) }) ? undefined : new Response(null, { status: 502 });
       if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams, pcs()) ?? new Response(null, { status: 502 });
