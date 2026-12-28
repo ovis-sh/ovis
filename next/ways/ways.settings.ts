@@ -920,6 +920,34 @@ export const SETTINGS_WAYS: Ways = {
     await has("tokyo-night", "charcoal");
   } },
 
+  "who opens the settings by their address has them first, and then what lies under them": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const asked = (name: RegExp): boolean => pc.parts.some((path) => name.test(path)), devices = pc.hold(/\/settings-devices-/);
+    await open("/settings/devices");
+    // the list of the pages is there, and the open one is asked for before anything of the terminal under it
+    await see(sheet(page).getByRole("link", { name: "PCs & devices" }));
+    await until(() => asked(/\/settings-devices-/));
+    equal(asked(/\/face-/), false);
+    devices();
+    await see(sheet(page).getByText("More settings"));
+    await until(() => asked(/\/face-/));
+    await sheet(page).getByRole("button", { name: "Close settings" }).click();
+    await see(page.locator("section.terminal .pane-canvas"));
+  } },
+
+  "who leaves the settings before they are here has what lies under them at once": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const devices = pc.hold(/\/settings-devices-/);
+    await open("/settings/devices");
+    await see(sheet(page).getByRole("link", { name: "PCs & devices" }));
+    await until(() => pc.parts.some((path) => path.includes("/settings-devices-")));
+    await page.keyboard.press("Escape");
+    await gone(sheet(page));
+    // sooner than the time after which nobody waits for the settings any more
+    await page.locator("section.terminal .pane-canvas").first().waitFor({ timeout: 5_000 });
+    devices();
+  } },
+
   "Ovis is installed as an app from the settings, only where the browser offers it": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/settings/devices");

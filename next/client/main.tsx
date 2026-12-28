@@ -18,7 +18,7 @@ import { arrive, isHere, tellHere } from "./here.ts";
 import { takeKey } from "./key.ts";
 import { keptUnder, STORE_MS } from "./kept.ts";
 import { keysNow, onKey, useKey } from "./keys.ts";
-import { type Later, later } from "./later.ts";
+import { firstThat, type Later, later } from "./later.ts";
 import { letters } from "./letters.ts";
 import { useFollow } from "./follow-focus.ts";
 import { follow } from "./linked.ts";
@@ -531,14 +531,16 @@ const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const at = screenAt(location.href).slice(HOME.length), opened = match("/pane/:pane", at);
 // opened at a chat, as from an alert: what is said in it comes beside what draws it
 if (opened) askAhead(opened["pc"]!, opened["pane"]!);
+/** Opened at the settings: they come first, and all that lies under them after. */
+const settingsStand = /^\/settings(?:\/|$)/.test(at) && !leaving ? firstThat() : undefined;
 /** What draws the chat or the terminal that was opened has the line to itself, for so long at most: all that nobody waits for comes after it, and never on a page that begins nothing (arrival.ts). */
 const first = leaving ? new Promise<never>(() => {}) : learned.then(() => {
   const drawn = opened ? useChat.get() : match("/pane/:pane/terminal", at) && useTerminal.get().then(({ engine }) => engine);
-  return drawn && Promise.race([drawn.catch(() => {}), wait(10_000)]);
+  return drawn ? Promise.race([drawn.catch(() => {}), wait(10_000)]) : settingsStand;
 });
 if (!leaving) start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
 // they come beside a chat. Until they are here, or without a connection, the browser draws them with the device's own
-const typed = (opened ? learned : first).then(letters).catch(() => {});
+const typed = (opened || settingsStand ? learned : first).then(letters).catch(() => {});
 // a font somebody chose may be on the PC alone; until it is here the words are drawn as on a device without it
 const { uiFont, chatFont } = settings;
 if (uiFont || chatFont) void first.then(() => import("./pc-fonts.ts")).then(({ fontsOfPc }) => fontsOfPc([uiFont, chatFont].filter(Boolean).join())).catch(() => {});
