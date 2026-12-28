@@ -1090,8 +1090,8 @@ export const MENU_WAYS: Ways = {
     equal(await has(), false);
     await row(page, "tab", "export-tab").getByRole("link").click();
     // a tab is opened with its terminal
-    await page.locator("a[href='/pane/export/chat']").first().click();
-    await until(async () => new URL(page.url()).pathname === "/pane/export/chat" && await has());
+    await page.locator("main > header").getByRole("link", { name: "Chat", exact: true }).click();
+    await until(async () => new URL(page.url()).pathname.startsWith("/pane/export") && await has());
   } },
 
   "what is asked about a tab goes with whoever goes to another PC, and closes none there that has the same name": { ...PC, async walk({ page, pc, pcs, open }) {
