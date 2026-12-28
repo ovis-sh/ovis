@@ -1052,6 +1052,60 @@ export const BROWSER_WAYS: Ways = {
     equal(browser.viewers.length, 0);
   } },
 
+  "a web page beside a chat: on a phone one looks on, makes the page larger with two fingers, moves it with one, and goes back to the chat with a swipe": { size: { width: 390, height: 760 }, device: { platform: "iPhone", touch: 5 }, async walk({ page, pc, open }) {
+    const browser = await atWork(page, pc);
+    pc.put({ ...pc.entities.get("pc") as Pc, browses: true, glances: true });
+    browser.put({ front: "page", document: "d1" });
+    browser.draw(await shot(page, { width: 1280, height: 800, written: true }));
+    await open();
+    await tap(line(page).getByRole("link", { name: "Show it" }));
+    await see(picture(page));
+    /** Where that part of the page is on the screen. */
+    const at = async (x: number, y: number): Promise<{ x: number; y: number; width: number }> => { const { x: left, y: top, width, height } = (await picture(page).boundingBox())!; return { x: left + x * width, y: top + y * height, width }; };
+    await until(async () => Math.abs((await at(0, 0)).width - 390) < 4);
+    // it is used by nobody here, and keeps its size
+    deepEqual([browser.rooms, await button(page, "Take over").count(), await address(page).count()], [[], 0, 0]);
+    const press = (n: number, x: number, y: number): void => {
+      const act = { n, at: Date.now(), kind: "click", name: `Go ${n}`, front: "page", document: "d1", box: { x, y, width: .08, height: .05 } } as const;
+      browser.act(act);
+      browser.act({ ...act, ends: "done" });
+    };
+    press(1, .8, .7);
+    await see(page.getByText("Press “Go 1”"));
+    // by itself it stays as it is
+    const whole = await at(0, 0);
+    ok(Math.abs(whole.width - 390) < 4);
+    equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"), true);
+    /** Each finger goes from the first to the last of its places, one after another. */
+    const drags = (...fingers: (readonly [x: number, y: number])[][]): Promise<void> => picture(page).evaluate((canvas, fingers) => {
+      const says = (type: string, id: number, [x, y]: readonly [x: number, y: number]): void => void canvas.dispatchEvent(new PointerEvent(type, { pointerId: id + 7, pointerType: "touch", clientX: x, clientY: y, bubbles: true }));
+      fingers.forEach((all, id) => says("pointerdown", id, all[0]!));
+      for (let step = 1; step < fingers[0]!.length; step++) fingers.forEach((all, id) => says("pointermove", id, all[step]!));
+      fingers.forEach((all, id) => says("pointerup", id, all.at(-1)!));
+    }, fingers);
+    // what lies between two fingers stays there as they go apart
+    const y = Math.round(whole.y) + 80, spot = { x: (200 - whole.x) / whole.width, y: (y - whole.y) / (whole.width * 800 / 1280) };
+    await drags([[180, y], [160, y], [140, y]], [[220, y], [240, y], [260, y]]);
+    const near = await at(spot.x, spot.y);
+    deepEqual([Math.round(near.width / whole.width), Math.abs(near.x - 200) < 2, Math.abs(near.y - y) < 2], [3, true, true]);
+    await drags([[100, 300], [130, 300], [160, 300]]);
+    const moved = await at(spot.x, spot.y);
+    deepEqual([Math.round(moved.x - near.x), Math.round(moved.y - near.y)], [60, 0]);
+    // nor does the agent take it elsewhere
+    press(2, .1, .1);
+    await see(page.getByText("Press “Go 2”"));
+    deepEqual(await at(spot.x, spot.y), moved);
+    await drags([[60, y], [100, y], [180, y]], [[340, y], [300, y], [200, y]]);
+    ok(Math.abs((await at(0, 0)).width - 390) < 4);
+    browser.put({ taken: true, reason: REASON });
+    await see(page.getByText(quoted));
+    await see(page.getByText(AT_COMPUTER));
+    // where all of it is seen the same finger leads back to the chat
+    await drags([[100, 300], [160, 300], [220, 300]]);
+    await until(() => new URL(page.url()).pathname === "/pane/pay");
+    deepEqual([browser.did, browser.rooms], [[], []]);
+  } },
+
   "a web page beside a chat: who may only watch reads what an agent asks for there, and is sent nowhere for it": { ...PC, async walk({ page, pc, open }) {
     const browser = await atWork(page, pc);
     pc.watch = true;

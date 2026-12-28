@@ -2,7 +2,7 @@ import type { Pane } from "../protocol/v1.ts";
 import { BROWSER, useOpen } from "./box/open.ts";
 import { useNarrow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
-import { linkTo, showsPages, workspacesOf } from "./pcs.ts";
+import { linkTo, showsPages, usesPages, workspacesOf } from "./pcs.ts";
 
 /** Whether the page in the PC's browser stands beside the pane on this device, and says all of itself there. */
 export function useBesideIt(pc: PcView, pane: string): boolean {
@@ -10,8 +10,8 @@ export function useBesideIt(pc: PcView, pane: string): boolean {
   return showsPages(pc) && !narrow && open.some((box) => box.at === BROWSER && box.pane === pane);
 }
 
-/** What the pane's agent asks somebody to do in the page that it handed over, for where that page does not say it itself; and the way there, on a device that shows it. */
+/** What the pane's agent asks somebody to do in the page that it handed over, for where that page does not say it itself; and the way there, on a device where that can be done. */
 export function useHanded(pc: PcView, pane: Pane): Pane["handed"] & { href: string | undefined } | null {
   const beside = useBesideIt(pc, pane.id);
-  return pane.handed && !beside ? { ...pane.handed, href: showsPages(pc) ? linkTo(pc, pane.id, BROWSER) : undefined } : null;
+  return pane.handed && !beside ? { ...pane.handed, href: usesPages(pc) ? linkTo(pc, pane.id, BROWSER) : undefined } : null;
 }

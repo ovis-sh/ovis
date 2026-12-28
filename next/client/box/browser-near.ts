@@ -1,0 +1,79 @@
+import { drags, type Point } from "../fingers.ts";
+
+/** How a page lies in its box: so much larger than it fits, and moved by so much. */
+export interface View { by: number; x: number; y: number }
+interface Size { width: number; height: number }
+
+const WHOLE: View = { by: 1, x: 0, y: 0 };
+const NEAREST = 5;
+/** So far to the right one finger goes back to the chat, where all of the page is seen. */
+const BACK = 80;
+
+/**
+ * No side of the page leaves its edge of the box for nothing: what is smaller than the box stands in its middle, and at its top.
+ * Its lower side goes no higher than where that was as all was seen: else a page that is lower than the box would not stay
+ * under two fingers.
+ */
+export function held({ by, x, y }: View, page: Size, box: Size): View {
+  const left = (box.width - page.width) / 2, free = box.width - page.width * by, below = Math.min(page.height, box.height) - page.height * by;
+  return { by, x: free >= 0 ? free / 2 - left : Math.min(-left, Math.max(free - left, x)), y: Math.min(0, Math.max(below, y)) };
+}
+
+/** The page of an agent on a phone: all of it, until a finger moves it or two make it larger. Its size there is nobody's business but this one's. */
+export class Near {
+  #parts: { box: HTMLElement; page: HTMLElement } | null = null;
+  #view = WHOLE;
+
+  constructor(private readonly back: () => void) {}
+
+  get by(): number { return this.#view.by; }
+
+  /** `page` lies in `box` until what this returns is called. */
+  stands(box: HTMLElement, page: HTMLElement): () => void {
+    const over = new AbortController(), fingers = new Map<number, Point>(), hears = <T extends "pointerdown" | "pointermove" | "pointerup" | "pointercancel">(type: T, does: (event: PointerEvent) => void): void => box.addEventListener(type, does, { signal: over.signal });
+    this.#parts = { box, page };
+    /** Where one finger began that may go back, and whether it has moved anything. */
+    let from: Point | null = null, goes = false;
+    hears("pointerdown", ({ pointerId, clientX: x, clientY: y, target }) => {
+      if ((target as Element).closest("button")) return;
+      fingers.set(pointerId, { x, y });
+      from = fingers.size === 1 && this.#view.by === 1 ? { x, y } : null;
+      goes = fingers.size > 1;
+    });
+    hears("pointermove", ({ pointerId, clientX: x, clientY: y }) => {
+      const before = fingers.get(pointerId);
+      // one that rests trembles
+      if (!before || (!goes && Math.hypot(x - before.x, y - before.y) < 5)) return;
+      goes = true;
+      const { page: size, box: room } = this.#sizes()!;
+      // where all of it is seen one finger has nothing to move but the page as a whole, to the chat behind it
+      if (from && (size.height <= room.height || Math.abs(x - from.x) > Math.abs(y - from.y))) { page.style.transform = `translate(${Math.max(0, x - from.x)}px, ${this.#view.y}px)`; return; }
+      from = null;
+      const { across, down, by, at } = drags(fingers, pointerId, { x, y })!, { left, top } = box.getBoundingClientRect(), view = this.#view;
+      const next = Math.max(1, Math.min(NEAREST, view.by * by)), real = next / view.by, middle = { x: at.x - left - (room.width - size.width) / 2, y: at.y - top };
+      this.#draws(held({ by: next, x: middle.x - (middle.x - view.x) * real + across, y: middle.y - (middle.y - view.y) * real + down }, size, room));
+    });
+    for (const type of ["pointerup", "pointercancel"] as const) hears(type, ({ pointerId, clientX: x, clientY: y }) => {
+      if (!fingers.delete(pointerId) || !from) return;
+      const across = x - from.x, leads = type === "pointerup" && across > BACK && across > 2 * Math.abs(y - from.y);
+      from = null;
+      if (leads) this.back();
+      else this.#draws(this.#view);
+    });
+    return () => { over.abort(); this.#parts = null; };
+  }
+
+  /** The page or its box has another size. */
+  resized(): void { const { page, box } = this.#sizes()!; this.#draws(held(this.#view, page, box)); }
+
+  #sizes(): { page: Size; box: Size } | null {
+    const all = this.#parts;
+    return all && { page: { width: all.page.offsetWidth, height: all.page.offsetHeight }, box: { width: all.box.clientWidth, height: all.box.clientHeight } };
+  }
+  #draws(view: View): void {
+    const { page } = this.#parts!;
+    this.#view = view;
+    page.style.transform = view.by === 1 && !view.y ? "" : `translate(${view.x}px, ${view.y}px) scale(${view.by})`;
+    page.style.setProperty("--near", `${view.by}`);
+  }
+}

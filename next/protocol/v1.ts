@@ -481,10 +481,12 @@ const side = z.coerce.number().check(z.int(), z.gte(1), z.lte(4_000)), sharpness
  *
  *   viewer    as with a terminal: one whose connection was lost keeps its place for a while
  *   width, height, sharpness  the room it has. The page gets that of the window which was opened last, or used last. Any
- *             other one shows all of it all the same, smaller or larger. With no window left the agent has 1280 by 800
+ *             other one shows all of it all the same, smaller or larger. With no window left the agent has 1280 by 800.
+ *             All three are left out by who only looks on, as a phone: it is told and shown all, and the page keeps the size it has
  *   watches   whoever looks may do no more than that, though the PC may that passes it on
  */
-export const BrowserQuery = z.object({ viewer: id, width: side, height: side, sharpness, watches: z.optional(z.literal("1")) });
+export const BrowserQuery = z.object({ viewer: id, width: z.optional(side), height: z.optional(side), sharpness: z.optional(sharpness), watches: z.optional(z.literal("1")) })
+  .check(z.refine(({ width, height, sharpness }) => new Set([width, height, sharpness].map((one) => one === undefined)).size === 1));
 export type BrowserQuery = z.input<typeof BrowserQuery>;
 
 /**

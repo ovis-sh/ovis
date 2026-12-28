@@ -6,11 +6,14 @@ import { MAC } from "../keys.ts";
 import { SMALL, StatusSign } from "../parts.tsx";
 import { paneOf } from "../pcs.ts";
 import { write } from "../terminal/place.ts";
+import { touch } from "../settings.ts";
 import { isRelayed, SERVED } from "../way.ts";
+import { t as words } from "../words.ts";
 import { PageDialog } from "./browser-asks.tsx";
 import { PageFile } from "./browser-file.tsx";
 import { drives } from "./browser-input.ts";
 import { type Act, type Ask, BrowserLine, type Page, type Room } from "./browser-line.ts";
+import { Near } from "./browser-near.ts";
 import { PagePick } from "./browser-pick.tsx";
 import { AgentHand, useManner } from "./browser-shows.tsx";
 import { t } from "./browser-words.ts";
@@ -29,9 +32,9 @@ function roomIn(box: HTMLElement, sharpest: number): Room {
   const by = into(box), side = (pixels: number): number => Math.max(1, Math.min(MOST_PX, Math.floor(pixels * by + 0.01)));
   return { width: side(box.clientWidth), height: side(box.clientHeight), sharpness: Math.max(0.1, Math.min(sharpest, devicePixelRatio / by)) };
 }
-/** Shows all of the picture, as large as there is room. One that is as large as it was asked for is shown dot by dot: over the fraction of one it would blur. */
+/** Shows all of the picture, as large as there is room; for a finger, which moves what is higher than the box, as wide as that. One that is as large as it was asked for is shown dot by dot: over the fraction of one it would blur. */
 function fit(picture: HTMLCanvasElement, box: HTMLElement): void {
-  const { width, height } = picture, fits = Math.min(box.clientWidth * devicePixelRatio / width, box.clientHeight * devicePixelRatio / height), by = Math.abs(fits - 1) * Math.max(width, height) < 2 ? 1 : fits;
+  const { width, height } = picture, fits = Math.min(box.clientWidth * devicePixelRatio / width, touch ? Infinity : box.clientHeight * devicePixelRatio / height), by = Math.abs(fits - 1) * Math.max(width, height) < 2 ? 1 : fits;
   Object.assign(picture.style, { width: `${width * by / devicePixelRatio}px`, height: `${height * by / devicePixelRatio}px` });
 }
 
@@ -42,7 +45,7 @@ const BAR = "flex h-10 flex-none items-center gap-0.5 border-b border-hair px-1.
 const BUTTON = "flex h-7 flex-none items-center rounded-md px-2.5 text-xs font-semibold disabled:opacity-50", PLAIN = "border border-hair-strong bg-key text-text hover:text-strong", FIRST = "bg-primary text-on-primary hover:opacity-90";
 
 /** Who has the page, and what the person can do about that. */
-function Whose({ sign, says, more, isBad, asks, children }: { sign?: ReactNode; says: string; more?: string | undefined; /** `more` tells of something that came to nothing. */ isBad?: boolean; /** The page waits for them. */ asks?: boolean; children: ReactNode }) {
+function Whose({ sign, says, more, isBad, asks, children }: { sign?: ReactNode; says: string; more?: string | undefined; /** `more` tells of something that came to nothing. */ isBad?: boolean; /** The page waits for them. */ asks?: boolean; children?: ReactNode }) {
   return <div className={`${ROW} ${asks ? "bg-blocked-soft" : ""}`}>
     {sign}<p role="status" className="min-w-0 flex-1" title={[says, more].filter(Boolean).join("\n")}><span className="block truncate font-medium text-strong">{says}</span>{more && <span className={`block truncate ${isBad ? "text-blocked" : "text-dim"}`}>{more}</span>}</p>{children}
   </div>;
@@ -73,16 +76,18 @@ function Address({ url, goes, wrong, changes, input, back }: { url: string; goes
   </form>;
 }
 
-/** The web page beside a pane, in the browser of its PC: its agent uses it, or a person, who can take it over, use it with their mouse and keys as in any browser, and give it back. */
-export function Browser({ pc, pane, ends }: BoxProps) {
+/** The web page beside a pane, in the browser of its PC: its agent uses it, or a person, who can take it over, use it with their mouse and keys as in any browser, and give it back. With a finger they only look on, move it and make it larger: the page keeps its size. `empty`: what stands there then while there is no page. */
+export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNode }) {
   const [line] = useState(() => new BrowserLine(`${pc.address}/v1/panes/${encodeURIComponent(pane.id)}/browser`)), { page, sent, uses, drawn, lost, failed, acts } = useSyncExternalStore(line.subscribe, line.now);
   const box = useRef<HTMLDivElement>(null), picture = useRef<HTMLCanvasElement>(null), field = useRef<HTMLTextAreaElement>(null), address = useRef<HTMLInputElement>(null), take = useRef<HTMLButtonElement>(null);
-  const sharpest = isRelayed(pc.address) ? SHARPEST_RELAYED : SHARPEST, mine = uses && page?.taken === true, { dialog, pick, file, note } = page ?? {}, /** What they press and write goes to the page. */ hears = mine && !dialog && !file;
+  const sharpest = isRelayed(pc.address) ? SHARPEST_RELAYED : SHARPEST, mine = uses && !touch && page?.taken === true, { dialog, pick, file, note } = page ?? {}, /** What they press and write goes to the page. */ hears = mine && !dialog && !file;
   const agent = pane.agent?.name, /** Its turn is over: it has the page still, and does nothing there. */ rests = pane.status === "idle" || pane.status === "done", /** Its pane is gone, and a person has it still. */ isLeft = !paneOf(pc, pane.id);
   /** What the page is; or what it was as it was drawn last, while that is all there is to see of it: another window has come in front since, or there is no connection, and it may have gone on. */
   const is = drawn && (drawn.front !== page?.front || lost && drawn.url !== page?.url) ? drawn : page, url = sent ?? is?.url ?? "";
 
+  const sheet = useRef<HTMLDivElement>(null), back = useRef(ends.back), [near] = useState(() => touch ? new Near(() => back.current?.()) : undefined);
   const manner = useManner(), last = acts.at(-1), works = page?.driven === true && !page.taken;
+  back.current = ends.back;
 
   /** Puts what is marked there into the clipboard, whose place the browser holds until it has come; with nothing marked it keeps what it has. */
   async function copies(): Promise<void> {
@@ -94,22 +99,26 @@ export function Browser({ pc, pane, ends }: BoxProps) {
     if (had) field.current?.focus({ preventScroll: true });
   }
   // what is still held down comes up before the connection ends
-  useLayoutEffect(() => drives(picture.current!, field.current!, {
+  useLayoutEffect(() => near?.stands(box.current!, sheet.current!), [near]);
+  useLayoutEffect(() => touch ? undefined : drives(picture.current!, field.current!, {
     say: (word) => { const { page, uses } = line.now(); return uses && page?.taken === true && line.say(word); }, seen: line.seen,
     ask: line.ask, leave: () => address.current!.focus(), copy: () => void copies(), tooLong: () => say("long"), scale: () => into(box.current!),
   }), [line]);
-  useLayoutEffect(() => line.start(roomIn(box.current!, sharpest), (image) => {
+  useLayoutEffect(() => line.start(touch ? null : roomIn(box.current!, sharpest), (image) => {
     const { width, height } = image, canvas = picture.current!;
     // a new size empties it
-    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+    const isOther = canvas.width !== width || canvas.height !== height;
+    if (isOther) Object.assign(canvas, { width, height });
     canvas.getContext("2d", { alpha: false })!.drawImage(image, 0, 0);
     fit(canvas, box.current!);
+    if (isOther) near?.resized();
   }), [line]);
   useLayoutEffect(() => {
     const over = new AbortController(), resized = (): void => {
       if (box.current!.clientWidth === 0) return;
-      line.size(roomIn(box.current!, sharpest));
+      if (!touch) line.size(roomIn(box.current!, sharpest));
       fit(picture.current!, box.current!);
+      near?.resized();
     }, sizes = new ResizeObserver(resized);
     sizes.observe(box.current!);
     // the window may go to a screen that is sharper
@@ -137,7 +146,7 @@ export function Browser({ pc, pane, ends }: BoxProps) {
     if (page === undefined || !first.current) return;
     first.current = false;
     if (goes && !(page?.taken || page?.driven || page?.url === goes)) open(goes);
-    else if (page === null && !isLeft && !document.activeElement?.matches("input, textarea, [contenteditable]")) address.current!.focus();
+    else if (page === null && !touch && !isLeft && !document.activeElement?.matches("input, textarea, [contenteditable]")) address.current!.focus();
   }, [page]);
 
   function open(typed: string): boolean {
@@ -152,34 +161,35 @@ export function Browser({ pc, pane, ends }: BoxProps) {
     return url !== null;
   }
   const press = (what: Act | Ask, focus = false) => (): void => { if (focus) toPage(); line.ask(typeof what === "string" ? { type: what } : what); };
-  const act = (label: string, type: Act, look = PLAIN) => <button key={type} ref={type === "take" ? take : undefined} type="button" disabled={lost} className={`${BUTTON} ${look}`} onClick={press(type, type === "take")}>{label}</button>;
+  const act = (label: string, type: Act, look = PLAIN) => !touch && <button key={type} ref={type === "take" ? take : undefined} type="button" disabled={lost} className={`${BUTTON} ${look}`} onClick={press(type, type === "take")}>{label}</button>;
 
   const name = is?.title || url.replace(/^https?:\/\//i, "").replace(/\/.*$/s, "") || t.webPage;
   // nobody else would have it back
   const own = mine && !page.driven && !agent;
   useEffect(() => { ends.leaves?.(own ? () => line.ask({ type: "close" }) : null); return () => ends.leaves?.(null); }, [own]);
   return <Frame icon={Globe} name={name} {...ends}>
-    {page === undefined && <><div className={BAR} /><div className={ROW} /></>}
-    {uses && page !== undefined && !(isLeft && !page) && <div className={BAR}>
+    {page === undefined && <>{!touch && <div className={BAR} />}<div className={ROW} /></>}
+    {uses && !touch && page !== undefined && !(isLeft && !page) && <div className={BAR}>
       {page && ([[ArrowLeft, t.pageBack, "back", page.back], [ArrowRight, t.pageForward, "forward", page.forward], [RotateCw, t.reload, "reload", true]] as const).map(([Icon, label, type, can]) => <button key={type} type="button" className={`${TOOL} disabled:pointer-events-none disabled:opacity-40`} aria-label={label} title={label} disabled={!mine || lost || !can} onClick={press(type, true)}>
         <Icon size={15} className={type === "reload" && page.loading ? "animate-spin" : ""} /></button>)}
       <Address url={url} goes={mine || page === null ? open : null} wrong={failed === "address"} changes={() => line.fails(null)} input={address} back={toPage} />
       {mine && page.window && <button type="button" title={t.backToPage} disabled={lost} className={`${BUTTON} ${PLAIN}`} onClick={press({ type: "close_window", window: page.front! }, true)}>{t.closeWindow}</button>}
     </div>}
     {uses && page && (isLeft ? <Whose says={t.terminalClosed}>{act(t.closePage, "close")}</Whose>
+      : touch && page.taken ? <Whose asks={page.reason !== undefined} says={page.reason ? `“${page.reason}”` : t.hadElsewhere} more={page.reason && words.atComputer} />
       : mine && page.driven ? <Whose asks sign={<Hand size={15} className="flex-none text-blocked" aria-hidden />} says={page.reason ? `“${page.reason}”` : t.youHave} more={t.cannotSee(agent ?? t.anAgent)}>{act(page.reason ? t.handDone : t.giveBack, "give", FIRST)}</Whose>
       : mine ? agent && <Whose says={t.youHave}>{act(t.handTo(agent), "give")}</Whose>
       : page.driven ? <Whose sign={!rests && <StatusSign status={pane.status} background={pane.background} />} says={t[rests ? "used" : "uses"](agent ?? t.anAgent)} more={!rests && last ? t.act(last) : undefined} isBad={last?.ends === "failed"}>{act(t.takeOver, "take")}</Whose>
       : <Whose says={t.nobodyUses} more={agent && !page.other ? t.goesOn(agent) : undefined}>{act(t.closePage, "close")}{act(t.useIt, "take")}</Whose>)}
     {/* where it was pressed, nothing happens before they have it: the button that gives it to them says so */}
-    <div ref={box} className="relative flex min-h-0 flex-1 flex-col overflow-hidden" onMouseDown={() => { if (!mine) take.current?.focus(); }}>
-      <div className={`relative mx-auto flex-none ${drawn && page ? "" : "hidden"}`}>
+    <div ref={box} className={`relative flex min-h-0 flex-1 flex-col overflow-hidden ${touch ? "touch-none" : ""}`} onMouseDown={() => { if (!mine) take.current?.focus(); }}>
+      <div ref={sheet} className={`relative mx-auto flex-none origin-top-left ${drawn && page ? "" : "hidden"}`}>
         <canvas ref={picture} role="img" aria-label={name} className="block" style={{ cursor: mine && page.shape || "default" }} />
-        {uses && <AgentHand line={line} picture={picture} agent={pane.agent} has={!page || (!page.taken && !page.driven) ? null : page.taken ? "person" : "agent"} ends={rests} />}
+        {uses && <AgentHand near={near} line={line} picture={picture} agent={pane.agent} has={!page || (!page.taken && !page.driven) ? null : page.taken ? "person" : "agent"} ends={rests} />}
         {hears && pick && <PagePick key={pick.id} pick={pick} picks={(value) => line.ask({ type: "pick", pick: pick.id, value })} back={toPage} takes={takes} />}
       </div>
       {/* it stands where the mouse is, which is not its own */}
-      <textarea ref={field} disabled={!hears} aria-label={t.keysGoThere(MAC ? "⌘L" : "Ctrl+L")} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} className="peer pointer-events-none absolute top-0 left-0 size-px resize-none overflow-hidden opacity-0" />
+      {!touch && <textarea ref={field} disabled={!hears} aria-label={t.keysGoThere(MAC ? "⌘L" : "Ctrl+L")} autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false} className="peer pointer-events-none absolute top-0 left-0 size-px resize-none overflow-hidden opacity-0" />}
       <i aria-hidden className="pointer-events-none absolute inset-0 border border-accent opacity-0 peer-focus:opacity-60" />
       {drawn && manner !== "off" && (works && !rests || mine && page.driven) && <i aria-hidden data-to={mine ? "person" : "agent"} className="agent-edge pointer-events-none absolute inset-0" />}
       {mine && file && <PageFile key={`file ${file.id}`} file={file} pc={pc} pane={pane} isLeft={isLeft} lost={lost} hidden={dialog !== undefined} failed={failed === "file"} takes={takes} back={toPage} gives={(files) => { toPage(); line.ask({ type: "files", file: file.id, files }); }} />}
@@ -187,7 +197,7 @@ export function Browser({ pc, pane, ends }: BoxProps) {
       {/* over the page: with a room of its own it would give that another size each time. What became of a file stands in the card, whose head tells who asks for one, unless a dialog hides that */}
       <p role="status" className="pointer-events-none absolute inset-x-0 top-0 border-b border-hair bg-chrome px-3 py-2 text-xs text-dim empty:hidden">{lost ? t.lost : failed && !(failed === "file" && mine && file && !dialog) && t.failed[failed]}</p>
       <div role="status" className="absolute inset-x-0 bottom-0 flex items-center gap-2 border-t border-hair bg-chrome py-1 pr-1 pl-3 text-xs text-text empty:hidden">{uses && note && <Did note={note} pc={pc.name} lost={lost} reads={press({ type: "read", note: note.id }, hears)} />}</div>
-      {!uses ? <Note>{t.onlyWatches}</Note> : page === null ? <Note>{isLeft ? t.pageClosed : <><b className="font-semibold text-strong">{t.noPage}</b><br />{t.opensOn(pc.name)}{agent && <><br />{t.showsToo(agent)}</>}</>}</Note> : !drawn && <Note>{t.opening}</Note>}
+      {!uses ? <Note>{t.onlyWatches}</Note> : page === null && empty && !isLeft ? empty : page === null ? <Note>{isLeft ? t.pageClosed : <><b className="font-semibold text-strong">{t.noPage}</b><br />{t.opensOn(pc.name)}{agent && <><br />{t.showsToo(agent)}</>}</>}</Note> : !drawn && <Note>{t.opening}</Note>}
     </div>
   </Frame>;
 }
