@@ -26,7 +26,7 @@ describe("a pull request's reach into the server-side jobs", () => {
     ["a script", ["scripts/install-herdr-core.ts"]],
     ["a dependency", ["bun.lock"], ["package.json"]],
     ["ci.yml and the action its jobs set up with", [".github/workflows/ci.yml"], [".github/actions/setup-ci/action.yml"]],
-    ["the client build's config", ["next/demo/vite.config.ts"]],
+    ["the server of the screens, and what they agree on", ["next/server/core.ts"], ["next/protocol/v1.ts"]],
     ["the client's account and relay code, which the ovis command shares", ["next/bridge/lib/relay/shellState.ts"], ["next/bridge/lib/account/myPcs.ts"], ["next/bridge/lib/nativeApp.ts"], ["next/bridge/lib/shellMode.ts"]],
     ["the client code that code loads", ["next/bridge/lib/i18n/language.ts"], ["packages/terminal/colorMath.ts"]],
     ["the docs", ["docs/development.md"]],
@@ -68,7 +68,7 @@ describe("a pull request's reach into the server-side jobs", () => {
         for (const line of (step.run ?? "").split("\n")) {
           for (const word of line.split(/[\s"()]+/)) {
             const path = normalize(word.replace(/^\.\//, ""));
-            if (/^(apps\/(?:host|cli)|server|packages\/(?:protocol|crypto|mux|ghostty-wasm|terminal|hc)|scripts|apps\/web\/src)\//.test(path) && existsSync(join(root, path))) for (const test of tests(path)) add(test, `ci.yml ${id}`);
+            if (/^(apps\/(?:host|cli)|server|packages\/(?:protocol|crypto|mux|ghostty-wasm|terminal|hc)|scripts|next)\//.test(path) && existsSync(join(root, path))) for (const test of tests(path)) add(test, `ci.yml ${id}`);
           }
         }
       }
@@ -119,9 +119,9 @@ describe("a pull request's reach into the server-side jobs", () => {
 
 describe("ci.yml and the server-side jobs a change cannot reach", () => {
   it("gives bun test only paths from the repository's root, which match no file of the client's", () => {
-    // bun test's bare filter (apps/host/x) also selects a client test such as apps/web/src/lib/server/x-view.test.ts: ./apps/host/x does not
+    // bun test's bare filter (apps/host/x) also selects every test whose path has it somewhere: ./apps/host/x does not
     const bare = SERVER_JOBS.flatMap((id) => (ci.jobs[id]!.steps ?? []).flatMap((step) => (step.run ?? "").split("\n")))
-      .flatMap((line) => line.split(/[\s"()]+/)).filter((word) => /^(apps\/(?:host|cli)|server|packages\/(?:protocol|crypto|mux|ghostty-wasm|terminal|hc)|scripts|apps\/web\/src)\//.test(word));
+      .flatMap((line) => line.split(/[\s"()]+/)).filter((word) => /^(apps\/(?:host|cli)|server|packages\/(?:protocol|crypto|mux|ghostty-wasm|terminal|hc)|scripts|next)\//.test(word));
     expect(bare).toEqual([]);
   });
 
