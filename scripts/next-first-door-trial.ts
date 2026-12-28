@@ -84,7 +84,9 @@ async function oldShell(): Promise<string> {
   return into;
 }
 const now = servePagesSite(shell, 0), old = servePagesSite(await oldShell(), 0);
-let site = now, carries = false, edits = false, changed = 0, sockets = 0;
+let site = now, carries = false, edits = false, changed = 0;
+/** The addresses at which the relay was asked for a PC, each of which names it. */
+const dialled: string[] = [];
 // what a route below does not answer finds no address: a browser asks for where it was sent on to by itself
 const browser = await chromium.launch({ executablePath: chromePath(), headless: true, args: ["--no-sandbox", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"] });
 const faults: string[] = [], sent: string[] = [], logged: string[] = [];
@@ -109,7 +111,7 @@ async function device(more: Parameters<typeof browser.newContext>[0] = {}): Prom
     await route.fulfill({ status: answer.status, headers: { ...Object.fromEntries(answer.headers), "access-control-allow-origin": APP }, body: Buffer.from(await answer.arrayBuffer()) });
   });
   await context.routeWebSocket(/^wss:\/\/relay\.test\//, (ws) => {
-    sockets += 1;
+    dialled.push(ws.url());
     // as a relay does that writes into what the two agree on: the PC reads the same, and has got other bytes
     const edited = new Proxy(ws, { get: (from, key) => key !== "onMessage" ? Reflect.get(from, key, from).bind(from) : (hears: (message: string | Buffer) => void) => { from.onMessage((message) => {
       const text = message.toString();
@@ -189,13 +191,14 @@ try {
     await page.getByRole("alert").getByText(words).waitFor();
   }
   const forged = { ...second, server_public_key: first.server_public_key };
-  const opened = sockets;
+  /** The list looks whether the PCs that are known answer, but for nobody else. */
+  const isDialled = (): boolean => dialled.some((url) => url.includes(second.server_id));
   await page.getByLabel("Link or address of a PC").fill(links(forged));
   await button(page, "Open").tap();
   await read(page);
   await button(page, "Connect").tap();
   await page.getByRole("alert").getByText("The key in this link is not that PC's.").waitFor();
-  assert.deepEqual([enrolled(laptop), sockets], [0, opened], "nothing is paired, nor is anybody asked");
+  assert.deepEqual([enrolled(laptop), isDialled()], [0, false], "nothing is paired, nor is anybody asked");
   await button(page, "Cancel").tap();
   await page.getByLabel("Link or address of a PC").fill(links(second));
   await button(page, "Open").tap();
@@ -203,13 +206,23 @@ try {
   await read(page);
   await button(page, "Connect").tap();
   await inNew(page, second.server_id);
-  assert.equal(enrolled(laptop), 1);
+  assert.deepEqual([enrolled(laptop), isDialled()], [1, true]);
   note("a pasted link pairs the second PC, and what is no such link, is damaged or forged pairs nothing");
 
   await page.goto(`${APP}/#pcs`);
   await button(page, "Laptop").waitFor();
+  /** What the list says of one, beside its name. */
+  const isSaid = (name: string, word: string) => page.getByRole("listitem").filter({ hasText: name }).getByRole("status").filter({ hasText: word });
+  for (const name of ["Desk", "Laptop"]) await isSaid(name, "On").waitFor({ timeout: 30_000 });
   await shot(page, "pcs");
   await laptop.off();
+  // a PC is asked once in a minute, whichever page of this browser asks
+  await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (/^ovis:first-on:|^ovis-pc-check-opened$/.test(key)) localStorage.removeItem(key); });
+  await page.reload();
+  await isSaid("Laptop", "Off").waitFor({ timeout: 60_000 });
+  await isSaid("Desk", "On").waitFor({ timeout: 30_000 });
+  await shot(page, "pcs-one-off");
+  note("the list says which PC is on");
   await button(page, "Laptop").tap();
   await page.getByRole("alert").getByText("The PC does not answer.").waitFor({ timeout: 60_000 });
   await shot(page, "off");
@@ -296,6 +309,50 @@ try {
   assert.equal(desk.devices.account(), "acct_mine", "the PC itself is in the account");
   note("one press then brings the PC and this device into the account, and opens the new screens");
 
+
+  for (const [at, leads] of [["/#pcs", "/manifest.webmanifest"], [`/s/${wants.server_id}/next/#/`, `/s/${wants.server_id}/manifest.webmanifest`]] as const) {
+    const named = await other.context.newPage();
+    await named.goto(APP + at);
+    assert.deepEqual(await named.locator("link[rel=manifest]").evaluateAll((all) => all.map((one) => new URL((one as HTMLLinkElement).href).pathname)), [leads]);
+    await named.close();
+  }
+  note("an icon is made for the PC whose page is open, and on the first page for none");
+
+  const shut = await device();
+  await shut.context.route(`${ACCOUNT}/v1/devices/challenge`, (route) => route.fulfill({ status: 503, headers: { "access-control-allow-origin": APP }, body: "{}" }));
+  await shut.page.goto(`${APP}/`);
+  await button(shut.page, "Sign in with GitHub").tap();
+  await shut.page.getByText("Your account has PCs, but this device cannot open them yet.").waitFor();
+  assert.equal(await shut.page.getByText("No PC is in this account yet.").count(), 0);
+  await button(shut.page, "Sign out").tap();
+  await button(shut.page, "Sign in with GitHub").waitFor();
+  await shut.context.route(`${ACCOUNT}/**`, (route) => route.abort());
+  await button(shut.page, "Sign in with GitHub").tap();
+  await shut.page.getByRole("alert").getByText("The account service cannot be reached just now.").waitFor();
+  assert.ok(shut.page.url().startsWith(APP), "nobody is led to a page that is not there");
+  note("PCs that this device cannot open, and a service that is away, are told as such");
+
+  const leaves = await device();
+  await leaves.page.goto(`${APP}/`);
+  await button(leaves.page, "Sign in with GitHub").tap();
+  await button(leaves.page, "Sign out").waitFor();
+  await leaves.context.route(`${ACCOUNT}/**`, (route) => route.abort());
+  await button(leaves.page, "Sign out").tap();
+  await button(leaves.page, "Sign in with GitHub").waitFor();
+  assert.equal(await leaves.page.getByRole("alert").count(), 0, "whoever is out is told of no failure");
+  await leaves.page.reload();
+  await button(leaves.page, "Sign in with GitHub").waitFor();
+  assert.equal(await button(leaves.page, "Sign out").count(), 0, "it is not signed in again");
+  note("somebody signs out here also while the service is away");
+
+  const app = await device();
+  await app.context.addInitScript(() => { Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => "ios", PluginHeaders: [{ name: "OvisAuth", methods: [{ name: "authenticate" }] }], nativePromise: async (plugin: string) => { if (plugin === "OvisAuth") { (window as { asked?: number }).asked = 1; throw Object.assign(new Error("The sign-in was cancelled"), { code: "cancelled" }); } return {}; } } }); });
+  await app.page.goto(`${APP}/`);
+  await button(app.page, "Sign in with GitHub").tap();
+  await app.page.waitForFunction(() => (window as { asked?: number }).asked === 1);
+  await button(app.page, "Sign in with GitHub").waitFor();
+  assert.equal(await app.page.getByRole("alert").count(), 0, "whoever calls it off themselves is told of no failure");
+  note("a sign-in that somebody calls off in the app is no failure");
 
   // the relay goes away, and the account's service does not
   const listed = fake.pcs("acct_mine")[0]!, fiveAgo = new Date(Date.now() - 300_000).toISOString();

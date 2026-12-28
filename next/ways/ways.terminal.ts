@@ -3456,7 +3456,7 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.type("more");
     await until(() => pc.terminal("new1").typed === "ls -la \r\x1b[Amore");
     equal(pc.layouts.length, 1);
-    // from a menu, which gives the keyboard back to where it was: the one of a right click, by a click and by a key, and the one of a button
+    // from a menu, which gives the keyboard back to where it was: the one of a right click, by a click and by a key, and the one of a tab, asked for by the keys
     const split = page.getByRole("menuitem", { name: "Split right" }), tab = page.locator(".pane nav [data-on]");
     // one press is enough also before the part that has the menu is here: it is kept, and a second one would meet the menu that comes for the first
     const menu = async (): Promise<void> => { await page.locator(".pane-canvas").click({ button: "right" }); await see(split); };
@@ -3471,7 +3471,7 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.type("who\n");
     await at("new3");
     await until(() => pc.terminal("new3").typed === "who\r");
-    await tab.locator("[aria-haspopup=menu]").press("Enter");
+    await tab.getByRole("link").press("Shift+F10");
     await split.click();
     await page.keyboard.type("id\n");
     await at("new4");
@@ -4456,6 +4456,21 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => terminal.typed !== "");
     // all pages share the clipboard, and another one may have copied since
     notEqual(terminal.typed, "\x03");
+  } },
+
+  "a paste that the browser refuses says so, and where it will not ask again, that its settings allow it": { async walk({ page, pc, open }) {
+    await page.addInitScript(`globalThis.state = "denied"; const refuses = async () => { throw new DOMException("no", "NotAllowedError"); };
+      Object.defineProperty(navigator, "clipboard", { value: { read: refuses, readText: refuses } }); navigator.permissions.query = async () => ({ state });`);
+    pc.terminal("pay").print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    const paste = page.getByRole("button", { name: "Paste", exact: true });
+    await tap(paste);
+    await see(page.getByText("Not pasted: the browser blocks the clipboard here. Allow it in this site's settings."));
+    await page.evaluate("state = 'prompt'");
+    await tap(paste);
+    await see(page.getByText("Not pasted: the browser did not allow it"));
+    equal(pc.terminal("pay").typed, "");
   } },
 
   "where herdr itself copies no mark, to let go of one copies nothing, and it stays until Ctrl+C has": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

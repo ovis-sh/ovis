@@ -105,6 +105,8 @@ export interface Agent {
    * title only tells what it does now. Without this function all of the title is the name.
    */
   topic?(title: string): string | null | undefined;
+  /** What it calls the conversation in its reports to herdr-core counts before the title of its terminal. */
+  reportsTopic?: true;
   /** Whether it says that it makes its conversation shorter now: that may take a minute, and is nothing of what it was asked to do. */
   compacts?(screen: Screen): boolean;
   /**
@@ -148,6 +150,9 @@ export interface Agent {
 
   /** How it is asked something beside its conversation. */
   aside?: Aside;
+
+  /** It loses an Enter that comes sooner after the words than this, in ms, though it shows them already. */
+  entersAfter?: number;
 
   /** What makes words of a message that starts with "!", which many run in the shell of their pane and ask nobody; "" where it is words by itself. Tried with the program: without this nobody knows, and none is sent. */
   shell?: string;
