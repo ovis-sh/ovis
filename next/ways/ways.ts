@@ -14516,8 +14516,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await stands("/");
     await page.touchscreen.tap(380, 500);
     await stands("/pane/export");
+    // while the list still goes away a finger is let go of on that, and presses nothing
+    await gone(page.getByRole("dialog"));
     // or nothing, where nothing is left
-    await page.getByRole("link", { name: "Back", exact: true }).tap();
+    await tap(page.getByRole("link", { name: "Back", exact: true }));
     await stands("/");
     await page.getByRole("link", { name: /환불 화면/ }).first().tap();
     await stands("/pane/refund");
