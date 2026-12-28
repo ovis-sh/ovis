@@ -998,8 +998,8 @@ export async function probeDirect(offer: RelayOffer, direct: string, socketFor: 
  * (`refused`: a close of RELAY_REFUSALS before it assigned the connection, or a full room's after it), or the carrier failed with nothing said (`unreachable`: no assignment,
  * an error or a dropped socket; a relay's HTTP 429 before the upgrade looks the same to a browser).
  * `offlineGraceMs` (relays only): once the relay's `assigned` says no PC is connected (`pc_online: false`), the probe
- * waits only this long more for one before it is `silent`; a relay that says nothing of the PC gets the full `ms`.
- * `pcOnline`: the relay had said that a PC is connected (`pc_online: true`), so its silence does not show that it is off.
+ * waits only this long more for one before it is `silent`; one that says nothing of the PC gets the full `ms`.
+ * `pcOnline`: the relay has it connected.
  */
 export type PcProbe = { readonly kind: "answered"; readonly ms: number } | { readonly kind: "silent"; readonly pcOnline?: true } | { readonly kind: "refused" } | { readonly kind: "unreachable" };
 
@@ -1020,7 +1020,7 @@ export function probePc(offer: RelayOffer, via: { readonly direct: string } | { 
     let secure: SecureChannel | undefined;
     let settled = false;
     let assignedAt: number | undefined;
-    let pcOnline = false;
+    let silent: PcProbe = { kind: "silent" };
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
     const settle = (answer: PcProbe): void => {
       if (settled) return;
@@ -1034,7 +1034,7 @@ export function probePc(offer: RelayOffer, via: { readonly direct: string } | { 
       socket.close(4000, "probe done");
       resolve(answer);
     };
-    const failed = (): void => settle(assignedAt === undefined ? unreachable : { kind: "silent", ...pcOnline && { pcOnline: true as const } });
+    const failed = (): void => settle(assignedAt === undefined ? unreachable : silent);
     const timer = setTimeout(failed, ms);
     const aborted = (): void => settle(unreachable);
     signal?.addEventListener("abort", aborted, { once: true });
@@ -1063,7 +1063,7 @@ export function probePc(offer: RelayOffer, via: { readonly direct: string } | { 
       if (typeof value !== "object" || value === null || !("type" in value) || value.type !== "assigned") { settle(unreachable); return; }
       const started = performance.now();
       assignedAt = started;
-      pcOnline = "relay" in via && "pc_online" in value && value.pc_online === true;
+      if ("pc_online" in value && value.pc_online === true) silent = { kind: "silent", pcOnline: true };
       if ("relay" in via && via.offlineGraceMs !== undefined && "pc_online" in value && value.pc_online === false) {
         if (via.offlineGraceMs <= 0) { failed(); return; }
         graceTimer = setTimeout(failed, via.offlineGraceMs);
