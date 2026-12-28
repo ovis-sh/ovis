@@ -1294,14 +1294,27 @@ export const TERMINAL_WAYS: Ways = {
     terminal.print("$ here");
     await open(TERMINAL);
     await shows(page, "$ here");
+    const types = async (words: string): Promise<void> => {
+      terminal.typed = "";
+      await tap(canvas(page));
+      await until(() => typing(page));
+      await page.keyboard.type(words);
+      await until(() => terminal.typed.length >= words.length);
+      await Bun.sleep(300);
+      // once: the one before it takes nothing any more
+      equal(terminal.typed, words);
+    };
     await breaks(true);
     await until(() => terminal.opened === 2);
+    await shows(page, "$ here");
+    await types("ls");
     await breaks(false);
     await see(page.getByText("This terminal could not be drawn."));
     await tap(page.getByRole("button", { name: "Open it again" }));
     await until(() => terminal.opened === 3);
     await shows(page, "$ here");
     await gone(page.getByText("This terminal could not be drawn."));
+    await types("pwd");
   } },
 
   "who types goes on where the line is opened and closed, a file and a line sent before go into it, and a photo that goes as it is says so": { async walk({ page, pc, open }) {
@@ -4946,9 +4959,14 @@ export const TERMINAL_WAYS: Ways = {
       pc.takes = () => { sent.resolve(); return arrives.promise; };
       await page.locator("section.terminal input[type=file]").first().setInputFiles({ name: "late.txt", mimeType: "text/plain", buffer: Buffer.from("late") });
       await sent.promise;
-      // the line says nothing any more, and what goes into it arrives nowhere
+      // the line is cut, and says nothing when it is taken up again: what goes into it arrives nowhere
+      const { opened } = terminal;
       terminal.dead = true;
       terminal.cut();
+      await until(() => terminal.opened > opened);
+      // the file is not there yet, and nothing is said to be
+      equal(terminal.typed, "");
+      equal(await goes.count(), 0);
       arrives.resolve(true);
       await until(() => pc.uploads.length === n + 1);
       await Bun.sleep(900);
