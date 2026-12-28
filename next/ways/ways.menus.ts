@@ -473,8 +473,8 @@ function peeking(page: Page) {
     away: (): Promise<void> => page.mouse.move(900, 400, { steps: 3 }),
     /** Longer than it takes to come or to go. */
     stays: async (is: number): Promise<void> => { await Bun.sleep(600); equal(await list.count(), is); },
-    /** It is fetched only for who has chosen it. */
-    ready: async (): Promise<void> => { await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/peek-') && responseEnd > 0)")); await see(button); },
+    /** It is fetched only for who has chosen it, and hears the mouse once it stands beside the strip. */
+    ready: async (): Promise<void> => { await page.locator("nav:has([data-unfolds]) + span[hidden]").waitFor({ state: "attached" }); await settles(page); },
   };
 }
 
@@ -1260,15 +1260,31 @@ export const MENU_WAYS: Ways = {
     await page.keyboard.press("Escape");
     await page.mouse.up();
     await gone(list);
-    // in a chat the Escape that puts it away stops no agent, and the next one does
+  } },
+
+  "the Escape that puts away a list that came with the mouse stops no agent, and is first for what is open elsewhere": { size: { width: 1280, height: 700 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
     pc.change("pay", { status: "working" });
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-list-folded", "1"); localStorage.setItem("ovis:settings", JSON.stringify({ sidebarPeek: true })); });
     await open("/pane/pay/chat");
+    const { list, onButton, away, ready } = peeking(page);
     await ready();
     await away();
     await page.locator(".composer textarea").fill("and also");
+    const sent = pc.typed.length;
+    // also one that comes in the very moment in which the list does
+    await page.evaluate(() => { new MutationObserver((_, all) => {
+      if (!document.querySelector("[data-peek]")) return;
+      all.disconnect();
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      document.body.dataset["pressed"] = "";
+    }).observe(document.body, { childList: true, subtree: true }); });
+    await onButton();
+    await page.locator("body[data-pressed]").waitFor();
+    await gone(list);
+    await away();
     await onButton();
     await see(list);
-    const sent = pc.typed.length;
     await page.keyboard.press("Escape");
     await gone(list);
     // where something else is open, that has the first one, and the list the next

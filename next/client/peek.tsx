@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { composes } from "./keys.ts";
 
 /** So long a mouse rests on the button until the list comes, and is gone from both until that goes. */
@@ -15,7 +15,8 @@ const begun = (list: Element | null): boolean => document.querySelector("[data-d
 export function Peek({ peeks, setPeeks, width, children }: { peeks: boolean; setPeeks: (now: boolean) => void; width: string; children: ReactNode }) {
   const mark = useRef<HTMLSpanElement>(null), own = useRef<HTMLDivElement>(null), /** The mouse is on the button, which was answered: put away by Escape, the list comes again only once it has left. */ rests = useRef(false);
   useEffect(() => () => setPeeks(false), []);
-  useEffect(() => {
+  // from the moment the list is seen: an Escape right after that would go to the agent
+  useLayoutEffect(() => {
     const both = mark.current!.parentElement!, over = new AbortController(), early = { capture: true, signal: over.signal };
     const button = (): HTMLElement | null => both.querySelector<HTMLElement>("[data-unfolds]");
     /** The field of the list that somebody writes in. */
