@@ -53,12 +53,8 @@ export async function openField(frames: Frames, { width, height }: { width: numb
     x += field.x * wide;
     y += field.y * high;
     if ("kind" in field) {
-      if (mac && field.kind === "list") await runs(toldFieldScript);
-      else {
-        // the page hears of no key: what is open has the keyboard
-        await chrome.call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, whole);
-        await runs(closeFieldScript);
-      }
+      // all that is done to the page, and to that field alone: they may press the next one right now
+      await runs(mac && field.kind === "list" ? toldFieldScript : closeFieldScript);
       const [left, right] = [part(x, width), part(x + field.width * wide, width)], [top, bottom] = [part(y, height), part(y + field.height * high, height)];
       const pick = { ...field, x: left, y: top, width: right - left, height: bottom - top };
       return { pick, choose: async (value) => { await runs(chooseScript(value)); } };

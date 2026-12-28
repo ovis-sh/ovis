@@ -229,7 +229,7 @@ export const openFieldScript = `(() => {
     return { ...place, kind: it.type, value: it.value, min: it.min || undefined, max: it.max || undefined, step: it.step || undefined };
   }
   const options = [...it.options].filter((one) => ![one, one.parentElement].some((shown) => getComputedStyle(shown).display === "none")), chosen = options.indexOf(it.selectedOptions[0]);
-  globalThis.ovis = { field, options, noted };
+  globalThis.ovis = { field, options, noted, found: noted };
   return {
     ...place, kind: "list", value: chosen < 0 ? "" : String(chosen), more: Math.max(0, options.length - ${MOST_OPTIONS}) || undefined,
     options: options.slice(0, ${MOST_OPTIONS}).map((one) => {
@@ -239,11 +239,27 @@ export const openFieldScript = `(() => {
   };
 })()`;
 
-/** Forgets the one that was noted: it is told of once. */
-export const toldFieldScript = "ovis.noted = undefined";
+/** Forgets the one that was noted as it was found: it is told of once. One that was opened since is noted anew. */
+export const toldFieldScript = "ovis.noted === ovis.found && (ovis.noted = undefined)";
 
-/** Closes what is open still, as no key closed it. */
-export const closeFieldScript = `ovis.field.matches(":open") && (ovis.field.blur(), ovis.field.focus())`;
+/**
+ * Closes what that field has open, and nothing that was opened since: for a moment, of which nothing is drawn, it is shown in another way,
+ * and with that Chrome takes its window away. The page hears of that only where it insists on how the field is shown: then its style is
+ * another one for that moment. A key would close whatever is open by then, and just after it opened leaves some of them open.
+ */
+export const closeFieldScript = `(() => {
+  const { field } = ovis, { style } = field, { display } = getComputedStyle(field), other = (display.startsWith("inline") ? "inline-" : "") + (display.endsWith("flex") ? "block" : "flex");
+  // Chrome works out how it is shown once somebody asks
+  const isOpen = () => getComputedStyle(field).display && field.matches(":open");
+  const shown = field.animate({ display: [other, other] }, { duration: 1, fill: "both" }), insists = isOpen();
+  shown.cancel();
+  if (!insists) return;
+  const had = field.hasAttribute("style"), was = [style.getPropertyValue("display"), style.getPropertyPriority("display")];
+  style.setProperty("display", other, "important");
+  isOpen();
+  style.setProperty("display", ...was);
+  if (!had) field.removeAttribute("style");
+})()`;
 
 /** Gives the field found last that value, unless it has gone, has it already or does not take it. */
 export const chooseScript = (value: string): string => `(() => {

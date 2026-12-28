@@ -595,6 +595,13 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await field.waitFor({ state: "detached" });
     await page.mouse.click(...await on(page, 100, 430));
     await field.fill("#2f6f4e");
+    // the first one closes the palette of this browser
+    await until("the field is closed", async () => { await page.keyboard.press("Escape"); return await field.count() === 0; });
+    // the page hears the next key, and no palette that is open still where nobody sees it
+    await page.keyboard.press("F2");
+    await says("where 인천", "where 부산", "day 2026-12-31", "tint #2f6f4e", "F2");
+    await page.keyboard.press("Space");
+    await field.waitFor();
     await page.mouse.click(...await on(page, 50, 36));
     await field.waitFor({ state: "detached" });
     // they are not as quick as this script: some milliseconds after a press beside it, Chrome now and then gives one in a frame of another site to the page around that
@@ -605,7 +612,7 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("panel", 
     await list.waitFor();
     await under(500);
     await option("오후").click();
-    await says("where 인천", "where 부산", "day 2026-12-31", "tint #2f6f4e", "beside 오후");
+    await says("where 인천", "where 부산", "day 2026-12-31", "tint #2f6f4e", "F2", "beside 오후");
     await until("it shows them", () => sharp(page));
     await saveEvidence(page, evidence, "live-chosen.png");
     await button(page, "돌려주기").click();
