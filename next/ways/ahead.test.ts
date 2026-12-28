@@ -24,6 +24,11 @@ it("takes the large ones as they are: they come once somebody asks for them", ()
   expect(lacksAway(built({ ...entry(FACE, picture), [FACE]: `import{p}from"./${picture}"`, [picture]: "" }))).toEqual([`${FACE} is kept, and needs ${picture}, which is not`]);
 });
 
+it("takes no offence at a name of the page's own files, which are kept whatever they are called", () => {
+  const own = "picture-name-6R8U9-Sq.js", { html, ...rest } = built({ ...entry(FACE), [FACE]: `import{t}from"./${own}"`, [own]: "" });
+  expect(lacksAway({ ...rest, html: `${html}<link rel="modulepreload" href="/next/assets/${own}">` })).toEqual([]);
+});
+
 it("says so where the worker is written otherwise", () => {
   expect(() => lacksAway({ ...built(entry()), worker: "" })).toThrow("does not say any more");
 });

@@ -25,7 +25,7 @@ export function lacksAway({ html, worker, files }: Built): string[] {
   if (own.length === 0) throw new Error("The page names no file of its own");
   const isLarge = (name: string): boolean => large.test(`/next/assets/${name}`);
   const kept = new Set([...own, ...[...code.matchAll(names)].map(([, name]) => name!).filter((name) => !isLarge(name))]);
-  const faults = [...files.keys()].filter((name) => isLarge(name) && !LARGE_ONES.test(nameOf(name)))
+  const faults = [...files.keys()].filter((name) => !kept.has(name) && isLarge(name) && !LARGE_ONES.test(nameOf(name)))
     .map((name) => `${name} is taken for a large part by its name, and not kept: call its file something else`);
   const needs = (name: string, all = new Set<string>()): Set<string> => {
     for (const [, next] of files.get(name)?.matchAll(/(?:from|import)\s*["'`]\.\/([\w.-]+\.js)["'`]/g) ?? []) if (!all.has(next!)) { all.add(next!); needs(next!, all); }
