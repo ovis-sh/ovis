@@ -246,13 +246,47 @@ function runRunner(options: {
   runners?: { id: number; name: string; busy: boolean }[];
 } = {}) {
   const { tempDir, args, env, logPath, envFile } = prepareRunner(options);
+  const read = (path: string): string => (existsSync(path) ? readFileSync(path, "utf8") : "");
+  const [out, err, code] = ["stdout", "stderr", "code"].map((name) => join(tempDir, name)) as [string, string, string];
+  const stdout = openSync(out, "w");
+  const stderr = openSync(err, "w");
+  const child = spawn("bash", ["-c", 'code=$1; shift; bash "$@"; echo "$?" > "$code"', "launcher", code, ...args], { env, stdio: ["ignore", stdout, stderr], detached: true });
   try {
-    const result = spawnSync("bash", args, { encoding: "utf8", timeout: 10_000, env });
-    expect(result.error).toBeUndefined();
-    return { result, calls: existsSync(logPath) ? readFileSync(logPath, "utf8") : "", envFile };
+    // However long a loaded machine takes over its many small steps: hung is one that called and said nothing new for 10 s
+    for (let seen = "", since = Date.now(); !read(code).endsWith("\n"); Bun.sleepSync(5)) {
+      const now = read(logPath) + read(out) + read(err);
+      if (now !== seen) [seen, since] = [now, Date.now()];
+      else if (Date.now() - since > 10_000) throw new Error(`the launcher hung:\n${now}`);
+    }
+    return { result: { status: Number(read(code)), stdout: read(out), stderr: read(err) }, calls: read(logPath), envFile };
   } finally {
+    endAll(child.pid!);
+    closeSync(stdout);
+    closeSync(stderr);
     rmSync(tempDir, { recursive: true, force: true });
   }
+}
+
+/**
+ * Ends `pid`, which leads a group of its own, and all it started. run.sh runs its loops in groups of their own, which a signal to its own does not
+ * reach, and a SIGKILL leaves its EXIT trap no chance to end them. Each is stopped before its children are looked for,
+ * so none starts another one meanwhile.
+ */
+function endAll(pid: number): void {
+  const signal = (one: number, name: "SIGSTOP" | "SIGKILL"): void => {
+    try { process.kill(one, name); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+  };
+  const all = new Set([pid]);
+  signal(pid, "SIGSTOP");
+  for (let before = 0; before < all.size;) {
+    before = all.size;
+    for (const line of spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" }).stdout.split("\n")) {
+      const [own, parent] = line.trim().split(/\s+/).map(Number);
+      if (own && parent && all.has(parent) && !all.has(own)) { all.add(own); signal(own, "SIGSTOP"); }
+    }
+  }
+  // and its own group, where one it left behind has another parent by now
+  for (const one of [...all, -pid]) signal(one, "SIGKILL");
 }
 
 type RunnerOptions = NonNullable<Parameters<typeof runRunner>[0]>;
@@ -266,7 +300,6 @@ function launchRunner(options: RunnerOptions) {
   const { tempDir, args, env, logPath } = prepared;
   const stdout = openSync(join(tempDir, "stdout"), "w");
   const stderr = openSync(join(tempDir, "stderr"), "w");
-  // Its own process group lets disposal reach the slot loops too, and nothing else.
   const child = spawn("bash", args, { env, stdio: ["ignore", stdout, stderr], detached: true });
   const exited = new Promise<number | null>((resolve) => child.once("exit", (code) => resolve(code)));
   const calls = () => (existsSync(logPath) ? readFileSync(logPath, "utf8") : "");
@@ -294,13 +327,8 @@ function launchRunner(options: RunnerOptions) {
       }
     },
     async [Symbol.asyncDispose]() {
-      // the whole group: its slot loops outlive a SIGKILL of the launcher alone (no EXIT trap runs) and would
-      // poll the fixtures deleted below
-      try {
-        process.kill(-child.pid!, "SIGKILL");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-      }
+      // its loops outlive a SIGKILL of the launcher alone and would poll the fixtures deleted below
+      endAll(child.pid!);
       await exited;
       closeSync(stdout);
       closeSync(stderr);
@@ -1255,7 +1283,7 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
       chmodSync(join(bin, tool), 0o755);
     }
     const result = spawnSync("bash", [script, "--repo", "owner/repo", "--once", "--env-file", "-"], {
-      cwd, encoding: "utf8", timeout: 10_000, input: "",
+      cwd, encoding: "utf8", timeout: LOADED_BOUND_MS, input: "",
       env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` },
     });
     expect(result.error).toBeUndefined();
@@ -1326,11 +1354,7 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
       const reached = await endsWithin(["sh", "-c", 'i=1; while [ "$i" -le "$1" ]; do echo go > "$0.$i"; i=$((i + 1)); done', gate, String(tokens)], LOADED_BOUND_MS);
       return { reached, calls: readFileSync(logPath, "utf8") };
     } finally {
-      try {
-        process.kill(-child.pid!, "SIGKILL");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-      }
+      endAll(child.pid!);
       await exited;
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -1675,11 +1699,7 @@ describe.skipIf(process.platform === "win32")("self-hosted runner launcher", () 
         expect(readFileSync(logPath, "utf8").split("\n").some((call) => runnerRun.test(call))).toBe(false);
         expect(stderr).toContain("changed while this slot got ready");
       } finally {
-        try {
-          process.kill(-child.pid!, "SIGKILL");
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-        }
+        endAll(child.pid!);
         await exited;
         rmSync(tempDir, { recursive: true, force: true });
       }
