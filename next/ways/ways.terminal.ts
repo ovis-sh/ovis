@@ -4616,13 +4616,14 @@ export const TERMINAL_WAYS: Ways = {
     // the cells of its first two letters and of its last one
     for (const at of [0, 1, 2, 3, word.length * 2 - 2, word.length * 2 - 1]) {
       const finger: At = [screen.x + (first + at + 0.5) * cell, screen.y + (row + 0.5) * line];
-      await fingers(page, [{ 1: finger }], 700);
-      await see(copy);
-      // to let go of it may have copied it already
-      await page.evaluate("taken.length = 0");
-      await tap(copy);
-      await until(async () => await page.evaluate<number>("taken.length") > 0);
-      deepEqual([at, await page.evaluate("taken.at(-1)")], [at, word]);
+      // to let go of it copies it, and so does the button
+      for (const copies of [() => fingers(page, [{ 1: finger }], 700), () => tap(copy)]) {
+        await page.evaluate("taken.length = 0");
+        await copies();
+        await until(async () => await page.evaluate<number>("taken.length") > 0);
+        deepEqual([at, await page.evaluate("taken")], [at, [word]]);
+        await see(copy);
+      }
       // the mark stays for whoever wants more of it, until a finger touches elsewhere
       await fingers(page, [{ 1: [screen.x + 20 * cell, screen.y + 9.5 * line] }]);
       await gone(copy);
