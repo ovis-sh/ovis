@@ -160,13 +160,14 @@ function Hunks({ path, patch, whole }: { path: string; patch: string; whole: (()
   return <div ref={box} className="flex min-h-0 flex-1 flex-col" onKeyDown={(event) => {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") { event.preventDefault(); setWords(words ?? ""); box.current?.querySelector<HTMLInputElement>("input[type=search]")?.select(); }
   }}>
-    <div className="flex flex-none items-center gap-0.5 border-b border-hair bg-chrome px-safe-3 text-dim"><span className="min-w-0 flex-1 truncate font-mono text-xs" title={path}>{path}</span>
+    {/* on a phone a name that has no room beside the signs stands above them */}
+    <div className={`flex flex-none items-center border-b border-hair bg-chrome px-safe-3 text-dim ${narrow ? "flex-wrap" : ""}`}><span className={`min-w-0 truncate font-mono text-xs ${narrow ? "flex-auto pt-1" : "flex-1"}`} title={path}>{path}</span><div className="ml-auto flex flex-none items-center gap-0.5">
       {!narrow && <button type="button" className={TOOL} aria-label={layout} title={room ? layout : t.noRoom} disabled={!room} onClick={() => { setTwo(!beside); change({ diffStyle: beside ? "unified" : "split" }); }}>{beside ? <Rows2 size={15} /> : <Columns2 size={15} />}</button>}
       <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={t.foldAround} title={t.foldAround} aria-pressed={folds} disabled={all.length === 0} onClick={() => setFolds(!folds)}><FoldVertical size={15} /></button>
       <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={t.findInLines} title={t.findInLines} aria-pressed={words !== null} disabled={hunks.length === 0} onClick={() => { if (words === null) setWords(""); else ends(); }}><Search size={15} /></button>
       <button type="button" className={TOOL} aria-label={t.copyPath} title={t.copyPath} onClick={() => void copyTold(path, "path")}><Link size={15} /></button>
       <button type="button" className={TOOL} aria-label={t.copyPatch} title={t.copyPatch} onClick={() => void copyTold(patch, "text")}><Copy size={15} /></button>
-    </div>
+    </div></div>
     {isLong && <TooLong />}
     {words !== null && <FindBar words={words} at={found ? finds.indexOf(found) : -1} all={finds.length} onWords={(words) => { setWords(words); setNth(0); }} onStep={(by) => { if (found) setNth((finds.indexOf(found) + by + finds.length) % finds.length); }} onEnd={ends} />}
     {hunks.length === 0 ? <Note>{/^new file mode/m.test(patch) && !patch.includes("Binary files") ? t.emptyFile : t.notShown}</Note> : <Lines own={own} most={Math.max(...hunks.map(({ after }) => after))} go={found ? `${found.hunk} ${found.line} ${found.from} ${beside}` : null} wrap label={nameOf(path)}>
