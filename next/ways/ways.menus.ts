@@ -7,7 +7,15 @@ import { enters, gone, openList, picks, see, tap, until, type Ways } from "./way
 import { chosen, fingers, middle, typing } from "./ways.terminal.ts";
 
 const PC = { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } };
+/** As wide as a PC, and used by fingers. */
+const TABLET = { size: PC.size };
 const menu = (page: Page): Locator => page.getByRole("menu");
+/** Presses the three dots of a tab, which stand there under a finger, or with the focus in it. */
+const tapsDots = async (tab: Locator): Promise<void> => {
+  const dots = tab.getByRole("button", { name: /^Actions for/ });
+  await dots.focus();
+  await dots.tap();
+};
 /** Its terminals begin anew, and count from the first again; undefined: nobody knows which run it is. It is over once the page shows what came with it. */
 const beginsAnew = async (page: Page, pc: ScriptedPc, run: string | undefined): Promise<void> => {
   const name = `anew ${++begun}`;
@@ -694,7 +702,7 @@ export const MENU_WAYS: Ways = {
     await page.getByRole("button", { name: "Go on with an earlier conversation" }).click();
     await see(page.getByRole("button", { name: /환불 메일 문구/ }));
     await out(page);
-    deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["New workspace", "Rename…", "Disconnect", "Hide on this device", "Remove PC…"]);
+    deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["New workspace", "Rename…", "Disconnect", "Move up", "Move down", "Hide on this device", "Remove PC…"]);
     // under its name it says whether it runs, how it is reached and with what
     for (const says of ["On · by its address", "Runtime: herdr-core"]) await see(menu(page).getByText(says, { exact: true }));
     await entry(page, "New workspace").click();
@@ -1755,14 +1763,14 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.layouts, [{ do: "alone", pane: "retry", on: true }]);
   } },
 
-  "three dots come to a row of the list and to a tab under the mouse, and open what a right click does": { ...PC, async walk({ page, pc, open }) {
+  "three dots come to a row of the list under the mouse, and open what a right click does": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.onChange = () => null;
     pc.put({ ...pc.entities.get("pane:export") as Pane, plan: { done: 1, total: 3, current: "Write the test" } });
     await open("/pane/pay");
     await come(page);
     const said = (): Promise<string[]> => menu(page).getByRole("menuitem").evaluateAll((all) => all.map((one) => one.textContent));
-    for (const [on, around] of [[row(page, "workspace", "|checkout"), ".."], [row(page, "agent", "|export"), "xpath=."], [row(page, "pc", "/pc/mini|"), "xpath=."], [row(page, "tab", "export-tab"), "xpath=."]] as const) {
+    for (const [on, around] of [[row(page, "workspace", "|checkout"), ".."], [row(page, "agent", "|export"), "xpath=."], [row(page, "pc", "/pc/mini|"), "xpath=."]] as const) {
       const dots = on.locator(around).locator("[data-asks]"), seen = (): Promise<boolean> => dots.evaluate((dots) => { const { width } = dots.parentElement!.getBoundingClientRect(); return width > 0 && dots.getBoundingClientRect().width > 0 && Number(getComputedStyle(dots).opacity) > .9; });
       await page.mouse.move(900, 500);
       await until(async () => !await seen());
@@ -1907,7 +1915,7 @@ export const MENU_WAYS: Ways = {
     pc.onChange = () => null;
     const mini = row(page, "pc", "/pc/mini|");
     await open("/pc/mini/pane/flag");
-    deepEqual(await menuOf(page, row(page, "pc", "|")), ["New workspace", "Sort workspaces by name"]);
+    deepEqual(await menuOf(page, row(page, "pc", "|")), ["New workspace", "Sort workspaces by name", "Move down"]);
     await entry(page, "Sort workspaces by name").click();
     await until(() => pc.layouts.length === 1);
     // a worktree stays under its repository
@@ -1941,6 +1949,35 @@ export const MENU_WAYS: Ways = {
     await entry(page, "Connect").click();
     await until(() => pc.keeps.length === 2);
     deepEqual(pc.keeps, [["mini", "PATCH", { enabled: false }], ["mini", "PATCH", { enabled: true }]]);
+  } },
+
+  "a PC goes up and down in the list by its menu, in every window and after a reload, one that is away keeps its place, and a new one comes last": { ...PC, async walk({ page, pc, pcs, open }) {
+    // as somebody had arranged them in today's Ovis, with one that is not here now
+    await page.addInitScript(`localStorage["ovis:pc-order"] ??= '["mini","gone","local"]'`);
+    await open("/pane/pay");
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    /** Beside a name it says there that its PC is still on its way. */
+    const stand = async (...names: string[]): Promise<void> => {
+      for (const on of [page, other]) { let now: string[] = []; await until(async () => { now = (await on.locator(".pc h3 button .truncate").allTextContents()).filter((name) => name !== "Connecting…"); return now.join("|") === names.join("|"); }).catch(() => deepEqual(now, names)); }
+    };
+    const goes = async (address: string, way: "up" | "down"): Promise<void> => { await menuOf(page, row(page, "pc", `${address}|`)); await entry(page, `Move ${way}`).click(); };
+    const ways = async (address: string): Promise<string[]> => { const all = (await menuOf(page, row(page, "pc", `${address}|`))).filter((label) => label.startsWith("Move")); await page.keyboard.press("Escape"); await gone(menu(page)); return all; };
+    await stand("맥미니", "쓰래드리퍼", "호스트해치");
+    deepEqual([await ways("/pc/mini"), await ways(""), await ways("/pc/hatch")], [["Move down"], ["Move up", "Move down"], ["Move up"]]);
+    await goes("/pc/mini", "down");
+    await stand("쓰래드리퍼", "맥미니", "호스트해치");
+    await goes("/pc/hatch", "up");
+    await stand("쓰래드리퍼", "호스트해치", "맥미니");
+    // the one that was away is back where it stood, and one that nobody has seen before is the last
+    const desk = pc.entities.get("pc") as Pc;
+    for (const id of ["gone", "spare"]) pcs.set(id, pcs.get("mini")!);
+    pc.put({ ...desk, others: [{ id: "spare", name: "새 PC" }, ...desk.others!, { id: "gone", name: "노트북" }] });
+    await stand("노트북", "쓰래드리퍼", "호스트해치", "맥미니", "새 PC");
+    await page.reload();
+    await stand("노트북", "쓰래드리퍼", "호스트해치", "맥미니", "새 PC");
+    // this device alone has that order
+    deepEqual(pc.keeps, []);
   } },
 
   "a PC is hidden from its row, nobody stays at it, and it is shown again by today's Ovis": { ...PC, async walk({ page, open }) {
@@ -2547,6 +2584,234 @@ export const MENU_WAYS: Ways = {
     await gone(all);
   } },
 
+  "what somebody said of a pull request, and the log of a check that failed, go into the message box of its agent, and out with nobody's press but there": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const comment = { path: "src/refund.ts", line: 41, outdated: false, author: "joon", body: "This rounds twice.\n<img src=x onerror=alert(1)>", comments: 2, url: "https://github.com/me/shop/pull/482#discussion_r1" };
+    pc.pulls.set("pr 482", { number: 482, title: "Refund button for paid orders", author: "mina", url: "https://github.com/me/shop/pull/482", state: "open", draft: false, head_ref: "refund-page", base_ref: "main", head_oid: "a".repeat(40), merge_state: "blocked", merge_queue: false, mergeable: false, merge_method: "squash", threads_truncated: false,
+      checks: [{ name: "unit", workflow: "CI", state: "fail", url: "https://github.com/me/shop/actions/runs/1/job/7", job_id: "7" }, { name: "lint", workflow: "CI", state: "pass", url: null, job_id: null }], threads: [comment, { ...comment, path: "src/button.tsx", line: null, outdated: true, author: null, body: "Keep it off", comments: 1, url: null }] });
+    pc.pulls.set("pr/log 7", { job_id: "7", text: "expected 3\n```\n1 fail", truncated: true });
+    await open("/pane/refund/chat");
+    const field = page.locator(".composer textarea"), one = page.getByRole("dialog", { name: "Pull request #482" }), said = (): Promise<string> => field.inputValue();
+    await field.fill("Look at this:");
+    await come(page);
+    await row(page, "workspace", "|refund").locator("small").click();
+    // what GitHub has is a text, and no page
+    await see(one.getByText("<img src=x onerror=alert(1)>"));
+    await see(one.getByText("1 more on GitHub"));
+    await see(one.getByText("Outdated"));
+    await see(one.getByText("Required checks or reviews have not passed yet."));
+    equal(await one.getByRole("button", { name: "Squash and merge" }).isDisabled(), true);
+    const sends = one.getByRole("button", { name: /^Put it into the message box of / });
+    equal(await sends.count(), 3);
+    await sends.nth(1).click();
+    await see(one.getByText(/^In the message box of .+ Look at it there, then press Send\./));
+    equal(await said(), "Look at this:\n\nReview comment on src/refund.ts:41 in pull request #482 from @joon (https://github.com/me/shop/pull/482#discussion_r1):\n\n> This rounds twice.\n> <img src=x onerror=alert(1)>");
+    await sends.first().click();
+    await until(async () => (await said()).includes("The check"));
+    // in a fence that nothing in the log closes
+    ok((await said()).endsWith('The check "CI / unit" failed on pull request #482 (https://github.com/me/shop/actions/runs/1/job/7).\nThe last lines of its log:\n\n````\nexpected 3\n```\n1 fail\n````'), await said());
+    // without its log it goes all the same, and that is said
+    pc.pulls.delete("pr/log 7");
+    await sends.first().click();
+    await see(one.getByText(/without its log, which could not be read\./));
+    deepEqual([pc.typed, pc.merged], [[], []]);
+    await one.getByRole("link", { name: "Show it" }).first().click();
+    await gone(one);
+    await stands(page, "/pane/refund");
+    // nor behind a command, which would run it
+    await field.fill("/compact");
+    await row(page, "workspace", "|refund").locator("small").click();
+    await sends.nth(2).click();
+    await see(one.getByText(/A command stands in the message box/));
+    equal(await said(), "/compact");
+    // herdr begins anew while the log is on its way: whoever has that pane then is told nothing
+    await field.evaluate((field) => { field.scrollTop = 0; });
+    pc.pulls.set("pr/log 7", { job_id: "7", text: "expected 3", truncated: true });
+    const log = Promise.withResolvers<void>();
+    pc.logWaits = log.promise;
+    await sends.first().click();
+    await see(one.getByText("Reading its log…").last());
+    await beginsAnew(page, pc, "another");
+    log.resolve();
+    await see(one.getByText(/ is not there any more, so it went nowhere\.$/));
+    equal(await sends.count(), 0);
+    ok(!(await page.evaluate<string>("JSON.stringify(localStorage)")).includes("expected 3"));
+    // nor does a window that is opened while nobody knows which run is there
+    await page.keyboard.press("Escape");
+    await gone(one);
+    await beginsAnew(page, pc, undefined);
+    await row(page, "workspace", "|refund").locator("small").click();
+    await see(one.getByText("1 more on GitHub"));
+    equal(await sends.count(), 0);
+    deepEqual(pc.typed, []);
+  } },
+
+  "a pull request is merged only by a yes of its own, as it stands right then, and once however often that is pressed": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const view = { number: 482, title: "Refund button for paid orders", author: "mina", url: "https://github.com/me/shop/pull/482", state: "open", draft: false, head_ref: "refund-page", base_ref: "main", head_oid: "a".repeat(40), merge_state: "clean", merge_queue: false, mergeable: true, merge_method: "squash", threads: [], threads_truncated: false, checks: [{ name: "lint", workflow: "CI", state: "pass", url: null, job_id: null }] };
+    pc.pulls.set("pr 482", view);
+    await open("/pane/refund/chat");
+    await come(page);
+    await row(page, "workspace", "|refund").locator("small").click();
+    const one = page.getByRole("dialog", { name: "Pull request #482" }), merge = one.getByRole("button", { name: "Squash and merge" }), sure = page.getByRole("alertdialog", { name: "Merge pull request #482?" }), yes = sure.getByRole("button", { name: "Squash and merge" });
+    await see(one.getByText("No open review threads."));
+    // two quick presses on the first button are no yes, wherever the second one stands
+    const { x, y, width, height } = (await merge.boundingBox())!;
+    await page.mouse.dblclick(x + width / 2, y + height / 2);
+    await see(sure);
+    await see(sure.getByText("GitHub merges refund-page into main as it stands now."));
+    // it is in order: nothing is said against it
+    equal(await sure.getByRole("alert").count(), 0);
+    await page.waitForTimeout(400);
+    deepEqual(pc.merged, []);
+    await has(sure.getByRole("button", { name: "Cancel" }));
+    await page.keyboard.press("Enter");
+    await gone(sure);
+    deepEqual(pc.merged, []);
+    // somebody has pushed since it was shown: nobody is asked about what they have not read
+    pc.pulls.set("pr 482", { ...view, head_oid: "b".repeat(40), title: "Refund button, and more" });
+    await merge.click();
+    await see(one.getByText("It has changed since it was shown. Look at it again before you merge."));
+    await see(one.getByText("Refund button, and more"));
+    equal(await sure.count(), 0);
+    // nor where GitHub would not any more
+    pc.pulls.set("pr 482", { ...view, head_oid: "b".repeat(40), mergeable: false, merge_state: "dirty" });
+    await merge.click();
+    await see(one.getByText("The branch has conflicts with its base."));
+    pc.pulls.set("pr 482", { ...view, head_oid: "b".repeat(40) });
+    await one.getByRole("button", { name: "Read again" }).click();
+    await until(() => merge.isEnabled());
+    // what is not in order and GitHub lets pass is said with the question, as it is by then
+    const check = { name: "unit", workflow: "CI", url: null, job_id: null }, thread = { path: "a.ts", line: 1, outdated: false, author: null, body: "Why?", comments: 1, url: null };
+    pc.pulls.set("pr 482", { ...view, head_oid: "b".repeat(40), merge_state: "unstable", checks: [{ ...check, state: "fail" }, { ...check, name: "build", state: "pending" }, { ...check, name: "e2e", state: "pending" }], threads: [thread] });
+    await merge.click();
+    await see(sure.getByRole("alert").getByText("1 check has failed. 2 checks still run. 1 review thread is open."));
+    await sure.getByRole("button", { name: "Cancel" }).click();
+    await gone(sure);
+    // what the PC says no to stands there
+    pc.noMerge = { code: "merge_refused", message: "At least 1 approving review is required" };
+    await merge.click();
+    await page.waitForTimeout(400);
+    await yes.click();
+    await see(one.getByText("At least 1 approving review is required"));
+    pc.noMerge = null;
+    const done = Promise.withResolvers<void>();
+    pc.merging = done.promise;
+    await until(() => merge.isEnabled());
+    await merge.click();
+    await see(sure);
+    await page.waitForTimeout(400);
+    // its pane goes to another folder meanwhile: what was asked about is what goes
+    pc.change("refund", { folder: "/elsewhere" });
+    await page.waitForTimeout(300);
+    await yes.evaluate((yes) => { for (let i = 0; i < 3; i++) (yes as HTMLButtonElement).click(); });
+    await until(() => pc.merged.length === 2);
+    await page.keyboard.press("Escape");
+    await see(sure);
+    pc.pulls.set("pr 482", { ...view, state: "merged", mergeable: false, head_oid: "b".repeat(40) });
+    done.resolve();
+    await gone(sure);
+    await see(one.getByText("Merged.", { exact: true }));
+    await gone(merge);
+    equal(pc.merged.length, 2);
+    ok(!JSON.stringify(pc.merged).includes("/elsewhere"));
+    const { head_oid, base_ref, method, number, repo } = (pc.merged as readonly unknown[]).at(-1) as Record<string, unknown>;
+    deepEqual({ head_oid, base_ref, method, number, repo }, { head_oid: "b".repeat(40), base_ref: "main", method: "squash", number: 482, repo: "me/shop" });
+  } },
+
+  "a pull request of a PC behind this one is merged by that one, and where not all threads could be read nobody is told that none is open": { ...PC, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const mini = pcs.get("mini")!, url = "https://github.com/me/tools/pull/9";
+    mini.put({ ...mini.entities.get("workspace:cli") as Workspace, pulls: [{ number: 9, url, title: "Retry", state: "open" }] });
+    mini.pulls.set("pr 9", { number: 9, title: "Retry", author: null, url, state: "open", draft: false, head_ref: "retry", base_ref: "main", head_oid: "c".repeat(40), merge_state: "clean", merge_queue: false, mergeable: true, merge_method: "merge", threads: [], threads_truncated: true, checks: [] });
+    await open("/pane/pay/chat");
+    await come(page);
+    await row(page, "workspace", "/pc/mini|cli").locator("small").click();
+    const one = page.getByRole("dialog", { name: "Pull request #9" }), sure = page.getByRole("alertdialog"), unread = "Not all review threads could be read; some may be open.";
+    await see(one.getByText(unread));
+    equal(await one.getByText("No open review threads.").count(), 0);
+    await one.getByRole("button", { name: "Merge pull request" }).click();
+    await see(sure.getByRole("alert").getByText(unread));
+    await page.waitForTimeout(400);
+    await sure.getByRole("button", { name: "Merge pull request" }).click();
+    await see(one.getByText("Merged.", { exact: true }));
+    deepEqual([mini.merged.length, pc.merged.length], [1, 0]);
+  } },
+
+  "a yes merges what the question named, whatever the PC has by then, and a merge under way is of that one alone": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const view = { number: 482, title: "Refund button for paid orders", author: "mina", url: "https://github.com/me/shop/pull/482", state: "open", draft: false, head_ref: "refund-page", base_ref: "main", head_oid: "a".repeat(40), merge_state: "clean", merge_queue: false, mergeable: true, merge_method: "squash", threads: [], threads_truncated: false, checks: [] };
+    pc.pulls.set("pr 482", view);
+    await open("/pane/refund/chat");
+    await come(page);
+    await row(page, "workspace", "|refund").locator("small").click();
+    const one = page.getByRole("dialog", { name: "Pull request #482" }), merge = one.getByRole("button", { name: "Squash and merge" }), sure = page.getByRole("alertdialog", { name: "Merge pull request #482?" });
+    await merge.click();
+    await see(sure.getByText("To take it back on GitHub takes a new pull request."));
+    // its workspace has another one now, another method is the usual one, and gh is signed in as somebody who may not
+    const other = { number: 500, url: "https://github.com/them/other/pull/500", title: "Another one", state: "open" as const };
+    pc.put({ ...pc.entities.get("workspace:refund") as Workspace, pulls: [other], name: "changed once" });
+    pc.pulls.set("pr 482", { ...view, merge_method: "rebase" }).set("pr 500", { ...view, number: 500, url: other.url, merge_method: "rebase" });
+    pc.noMerge = { code: "merge_refused", message: "lee does not have the correct permissions to execute `MergePullRequest`" };
+    await see(page.locator(".list").getByText("changed once"));
+    await page.waitForTimeout(400);
+    const held = Promise.withResolvers<void>();
+    pc.merging = held.promise;
+    await sure.getByRole("button", { name: "Squash and merge" }).click();
+    await until(() => pc.merged.length === 1);
+    // and once more while it is under way
+    pc.put({ ...pc.entities.get("workspace:refund") as Workspace, pulls: [{ ...other, number: 501 }], name: "changed twice" });
+    await see(page.locator(".list").getByText("changed twice"));
+    held.resolve();
+    await gone(sure);
+    await see(one.getByText("lee does not have the correct permissions"));
+    const { number, repo, method, head_oid, base_ref } = (pc.merged as readonly unknown[]).at(-1) as Record<string, unknown>;
+    deepEqual([pc.merged.length, number, repo, method, head_oid, base_ref], [1, 482, "me/shop", "squash", "a".repeat(40), "main"]);
+  } },
+
+  "the question whether to merge is of what the window shows, though that is read again before it comes or behind it": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const view = { number: 482, title: "Refund button for paid orders", author: "mina", url: "https://github.com/me/shop/pull/482", state: "open", draft: false, head_ref: "refund-page", base_ref: "main", head_oid: "a".repeat(40), merge_state: "clean", merge_queue: false, mergeable: true, merge_method: "squash", threads: [], threads_truncated: false, checks: [] };
+    const asked = (): number => pc.pullsAsked.filter((one) => one.startsWith("pr?")).length, held = (): (() => void) => { const { promise, resolve } = Promise.withResolvers<void>(); pc.pullWaits = promise; return resolve; };
+    /** Whatever comes of an answer is on the screen after it. */
+    const settles = (): Promise<unknown> => page.waitForTimeout(400);
+    pc.pulls.set("pr 482", view);
+    await open("/pane/refund/chat");
+    await come(page);
+    await row(page, "workspace", "|refund").locator("small").click();
+    const one = page.getByRole("dialog", { name: "Pull request #482" }), merge = (how: string): Locator => one.getByRole("button", { name: `${how} and merge` }), again = one.getByRole("button", { name: "Read again" }), sure = page.getByRole("alertdialog");
+    await see(merge("Squash"));
+    // the press reads it, and before that is answered the window has it as another one
+    let before = asked();
+    const late = held();
+    await merge("Squash").click();
+    await until(() => asked() === before + 1);
+    pc.pullWaits = Promise.resolve();
+    pc.pulls.set("pr 482", { ...view, merge_method: "rebase" });
+    await again.click();
+    await until(() => asked() === before + 2);
+    await settles();
+    late();
+    await see(one.getByText("It has changed since it was shown. Look at it again before you merge."));
+    equal(await sure.count(), 0);
+    await until(() => merge("Rebase").isEnabled());
+    await settles();
+    // what the window reads comes while the question stands
+    before = asked();
+    const behind = held();
+    pc.pulls.set("pr 482", { ...view, merge_method: "rebase", base_ref: "release" });
+    await again.click();
+    await until(() => asked() === before + 1);
+    pc.pullWaits = Promise.resolve();
+    pc.pulls.set("pr 482", { ...view, merge_method: "rebase" });
+    await merge("Rebase").click();
+    await see(sure);
+    behind();
+    await gone(sure);
+    await see(one.getByText("refund-page → release"));
+    deepEqual(pc.merged, []);
+  } },
+
   "a finger begins work in a worktree of a pull request that has none, from the list and from the one": { async walk({ page, pc, open }) {
     const url = "https://github.com/me/shop/pull/9";
     pc.pulls.set("prs", { items: [{ repo: "me/shop", repo_name: "shop", host: "github", url, number: 9, title: "Without one", head_ref: "a", base_ref: "main", state: "open", draft: false, author: "mina", checks_state: "none", checks_label: "", review_decision: null, pane_id: null, workspace_id: null, repo_workspace_id: null }], repos_checked: 1, cli_warning: null });
@@ -2761,11 +3026,11 @@ export const MENU_WAYS: Ways = {
     equal(await page.getByRole("menuitem", { name: "Pull requests" }).count(), 0);
     await out(page);
     // which PCs this device lists is its own affair
-    deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["Hide on this device"]);
+    deepEqual(await menuOf(page, row(page, "pc", "/pc/mini|")), ["Move up", "Move down", "Hide on this device"]);
     equal(await row(page, "pc", "|").count(), 0);
   } },
 
-  "a tab under the mouse has its close beside its menu, gets no wider by that, and closes though another one is open": { ...PC, async walk({ page, pc, open }) {
+  "a tab under the mouse has its close, gets no wider by that, and closes though another one is open": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.put({ ...pc.entities.get("pc") as Pc, looks: true });
     for (const id of ["pay", "export", "retry"]) pc.change(id, { status: "idle", background: undefined });
@@ -2777,7 +3042,7 @@ export const MENU_WAYS: Ways = {
     const before = await sizes(), close = tab.locator("button[title='Close tab']");
     // nor does the open one, which would push the next from under the mouse
     await page.mouse.move(...await middle(row(page, "tab", "pay-tab")));
-    await see(row(page, "tab", "pay-tab").locator("[data-asks]"));
+    await settles(page);
     equal(await sizes(), before);
     await page.mouse.move(...await middle(tab));
     await until(async () => (await close.boundingBox())!.width > 20 && await close.evaluate((close) => { const { x, y, width, height } = close.getBoundingClientRect(); return close.contains(document.elementFromPoint(x + width / 2, y + height / 2)); }));
@@ -2786,6 +3051,54 @@ export const MENU_WAYS: Ways = {
     await gone(tab);
     deepEqual(pc.layouts, [{ do: "close_tab", tab: "export-tab", resting: true }]);
     equal(new URL(page.url()).pathname, "/pane/pay/chat");
+  } },
+
+  "a tab has no three dots under a mouse, whose right button opens its menu as the keys do, and has them again for a finger": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/pane/pay/chat");
+    await come(page);
+    const tab = row(page, "tab", "export-tab"), dots = page.locator("[data-tab]").getByRole("button", { name: /^Actions for/ });
+    for (const id of ["pay-tab", "export-tab"]) { await row(page, "tab", id).hover(); equal(await dots.count(), 0); }
+    const whole = await menuOf(page, tab);
+    ok(["Rename tab", "Split right", "Split down", "Close tab"].every((name) => whole.includes(name)), whole.join());
+    await page.keyboard.press("Escape");
+    await gone(menu(page));
+    // with the focus on the tab, which a press of the mouse does not give it
+    const link = tab.getByRole("link");
+    equal(await link.getAttribute("aria-keyshortcuts"), "Shift+F10");
+    for (const key of ["Shift+F10", "ContextMenu"]) {
+      await link.focus();
+      await page.keyboard.press(key);
+      await until(async () => (await menu(page).getByRole("menuitem").locator("span").allInnerTexts()).join() === whole.join());
+      await page.keyboard.press("Escape");
+      await gone(menu(page));
+      await until(() => link.evaluate((link) => link === document.activeElement));
+    }
+    // a computer that is touched as well: no tab moves before the finger has pressed. The mouse lies elsewhere
+    await page.mouse.move(700, 500);
+    const told = (type: string, by: string): Promise<void> => tab.evaluate((tab, [type, by]) => { tab.dispatchEvent(new PointerEvent(type!, { pointerType: by!, bubbles: true })); }, [type, by]);
+    await told("pointerover", "touch");
+    await settles(page);
+    equal(await dots.count(), 0);
+    await told("click", "touch");
+    await until(async () => await dots.count() === 3);
+    equal(await link.getAttribute("aria-keyshortcuts"), null);
+    await told("pointerover", "mouse");
+    await gone(dots);
+  } },
+
+  "who may only watch goes to another pane of a tab by the right button in a narrow window, and is offered no more there": { size: { width: 700, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab");
+    pc.watch = true;
+    pc.put({ kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: "Both", shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "export" } }, alone: null });
+    await open("/pane/pay/chat");
+    const items = await menuOf(page, row(page, "tab", "pay-tab"));
+    ok(items.includes("내보내기 버튼") && !items.some((name) => /^(?:Rename|Close|Move|New|Pin|Split)/.test(name)), items.join());
+    await entry(page, "내보내기 버튼").click();
+    await until(() => new URL(page.url()).pathname.startsWith("/pane/export"));
+    // one with a single pane has none
+    equal(await page.locator("[data-tab='retry-tab'][data-menu]").count(), 0);
   } },
 
   "a tab that is let go of on a workspace of the list goes there, and nowhere on its own one or with two panes": { ...PC, async walk({ page, pc, open }) {
@@ -3251,14 +3564,13 @@ export const MENU_WAYS: Ways = {
     equal(await asks(page).count(), 0);
   } },
 
-  "a press on the button of a tab opens its menu, also where the whole one comes before the small one it waits for": { ...PC, async walk({ page, pc, open }) {
+  "a press on the button of a tab opens its menu, also where the whole one comes before the small one it waits for": { ...TABLET, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     // held at the PC: once the worker has the page, what it asks for goes past a route of the browser
     const small = pc.hold(/\/menu-(?!words-)/), whole = pc.hold(/\/pane-menu-/);
     await open("/pane/pay/chat");
     const tab = page.locator("[data-tab='export-tab']"), waits = tab.locator("button[aria-busy=true]");
-    await tab.hover();
-    await tab.getByRole("button", { name: /^Actions for/ }).click();
+    await tapsDots(tab);
     await see(waits);
     whole();
     // it is drawn by then, and the press still waits
@@ -3268,32 +3580,31 @@ export const MENU_WAYS: Ways = {
     await see(menu(page));
   } },
 
-  "a press on the button of a tab that is called off leaves it to the whole menu, as soon as that is here": { ...PC, async walk({ page, pc, open }) {
+  "a press on the button of a tab that is called off leaves it to the whole menu, as soon as that is here": { ...TABLET, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const small = pc.hold(/\/menu-(?!words-)/), whole = pc.hold(/\/pane-menu-/);
     await open("/pane/pay/chat");
     const tab = page.locator("[data-tab='export-tab']"), dots = tab.getByRole("button", { name: /^Actions for/ });
-    await tab.hover();
-    await page.mouse.move(...await middle(dots));
-    await page.mouse.down();
+    const finger = (on: Locator, type: string): Promise<void> => on.evaluate((on, type) => { on.dispatchEvent(new PointerEvent(type, { pointerType: "touch", pointerId: 7, isPrimary: true, bubbles: true })); }, type);
+    await finger(dots, "pointerdown");
     whole();
     await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/pane-menu-') && responseEnd > 0)"));
     // it is let go of elsewhere, or by itself after a while: nothing else is drawn anew here
-    await page.mouse.move(700, 500);
-    await page.mouse.up();
+    await finger(page.locator("body"), "pointerup");
     await until(async () => await tab.locator("[data-asks]").count() === 1);
     equal(await menu(page).count(), 0);
     small();
   } },
 
-  "the middle button on the first small menu of a tab closes nothing": { ...PC, async walk({ page, pc, open }) {
+  "the middle button on the first small menu of a tab closes nothing": { ...TABLET, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     // the whole menu does not come: held at the PC, as the worker asks past a route of the browser
     pc.hold(/\/pane-menu-/);
     await open("/pane/pay/chat");
     const tab = row(page, "tab", "export-tab");
-    await page.locator("[data-tab='export-tab']").hover();
-    await page.locator("[data-tab='export-tab']").getByRole("button", { name: /^Actions for/ }).click();
+    // the button that has the menu takes the place of the one before it, and the focus from that
+    await see(page.locator("[data-tab='export-tab'] button[aria-haspopup=menu]"));
+    await tapsDots(page.locator("[data-tab='export-tab']"));
     await see(menu(page));
     await menu(page).getByRole("menuitem").last().click({ button: "middle" });
     await settles(page);
@@ -3364,6 +3675,53 @@ export const MENU_WAYS: Ways = {
     equal((pc.entities.get("pc") as Pc).pins?.some(({ locked }) => locked), false);
     await until(async () => await tab.getByRole("img", { name: /is locked/ }).count() === 0);
     deepEqual([pc.lockings, pc.layouts], [[], []]);
+  } },
+
+  "messages that are held for two agents each stay with their own while somebody goes from tab to tab and to another workspace, and go to it alone, once, as one of them is sent": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const box = page.locator(".composer textarea"), held = (text: string): Locator => page.locator(".mine", { hasText: text });
+    const goes = async (pane: string, press: () => Promise<void>): Promise<void> => { await press(); await until(() => new URL(page.url()).pathname.split("/")[2] === pane); await see(box); };
+    const holds = async (text: string): Promise<void> => { await box.fill(text); await box.press("Alt+Enter"); await see(held(text).getByRole("button", { name: "Send", exact: true })); equal(await box.inputValue(), ""); };
+    const tab = (id: string): Promise<void> => row(page, "tab", `${id}-tab`).click(), agent = (title: string): Promise<void> => page.locator(".agents").getByRole("link", { name: title }).first().click();
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}") as object, defaultView: "chat" })); });
+    await open("/pane/pay/chat");
+    await see(box);
+    await holds("One for pay");
+    await holds("Two for pay");
+    // the next tab, and another workspace
+    await goes("export", () => tab("export"));
+    equal(await page.locator(".mine", { hasText: "for pay" }).count(), 0);
+    await holds("One for export");
+    await goes("refund", () => agent("환불 단추 만들기"));
+    equal(await page.locator(".mine", { hasText: /for (?:pay|export)/ }).count(), 0);
+    equal(pc.typed.length, 0);
+    // back at the first by a tab, each has its own, and one goes, once
+    await goes("export", () => agent("내보내기 버튼"));
+    await see(held("One for export"));
+    await goes("pay", () => tab("pay"));
+    await see(held("Two for pay"));
+    equal(await held("One for export").count(), 0);
+    await held("One for pay").getByRole("button", { name: "Send", exact: true }).click();
+    await until(() => pc.typed.length === 1);
+    // whoever goes on at that very moment sends nothing more
+    await goes("export", () => tab("export"));
+    await settles(page);
+    deepEqual(pc.typed, ["pay gets One for pay"]);
+    await see(held("One for export"));
+    await held("One for export").getByRole("button", { name: "Send", exact: true }).click();
+    await until(() => pc.typed.length === 2);
+    await goes("pay", () => tab("pay"));
+    await settles(page);
+    deepEqual(pc.typed, ["pay gets One for pay", "export gets One for export"]);
+    // what went is held no more, there and after a reload, so nobody sends it once more
+    for (const again of [false, true]) {
+      if (again) await page.reload();
+      await see(held("Two for pay").getByRole("button", { name: "Send", exact: true }));
+      equal(await page.getByRole("button", { name: "Send", exact: true }).and(page.locator(".mine button")).count(), 1);
+    }
+    await goes("export", () => tab("export"));
+    await settles(page);
+    equal(await page.locator(".mine").getByRole("button", { name: "Send", exact: true }).count(), 0);
   } },
 
   "a held message that the browser's store does not give out holds up none behind it, and goes once it does": { ...PC, on: "chromium", async walk({ page, pc, open }) {
