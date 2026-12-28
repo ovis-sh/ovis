@@ -65,7 +65,7 @@ const [desk, laptop] = [await startPc("Desk"), await startPc("Laptop")];
 let shell = process.env["FIRST_DOOR_SHELL"];
 if (!shell) {
   shell = join(root, "shell");
-  const built = Bun.spawnSync([process.execPath, "--bun", join(repo, "node_modules/.bin/vite"), "build", "next/client", "--config", "next/bridge/shell.vite.config.ts", "--outDir", shell, "--emptyOutDir", "--bypass-lock", "--logLevel", "warn"], { cwd: repo, env: { ...process.env, OVIS_NEXT_SHELL: "1", OVIS_NEXT_DOOR: "1" }, stdout: "inherit", stderr: "inherit" });
+  const built = Bun.spawnSync([process.execPath, "--bun", join(repo, "node_modules/.bin/vite"), "build", "next/client", "--config", "next/bridge/shell.vite.config.ts", "--outDir", shell, "--emptyOutDir", "--bypass-lock", "--logLevel", "warn"], { cwd: repo, stdout: "inherit", stderr: "inherit" });
   if (built.exitCode !== 0) throw new Error(`the shell did not build (exit ${built.exitCode})`);
 }
 /** The shell of v0.5.19 as it was published; three tries, as the network of a runner may fail once. */

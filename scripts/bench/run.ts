@@ -13,22 +13,22 @@ import { busyNow, cleanRevision, load1, loadRecord, overLoaded, readCommit, read
 import { summaryMarkdown, type BenchResult } from "./report.ts";
 
 /** Each dimension's scripts, run one after another as processes of their own: one that fails or changes its environment touches no other. */
-const SCRIPTS: Readonly<Record<Dimension, readonly string[]>> = {
+const SCRIPTS: Readonly<Partial<Record<Dimension, readonly string[]>>> = {
   correctness: ["correctness.ts", "approvals.ts"],
   chat: ["chat.ts"],
-  speed: ["speed.ts"],
-  calm: ["calm.ts"],
 };
+/** Speed and calm were measured on the screens of 0.5.19, and their scripts went with those. What the screens of now take is measured by next-client.ts. */
+const MEASURED = DIMENSIONS.filter((dimension) => SCRIPTS[dimension] !== undefined);
 const SCRIPT_LIMIT_MS = 45 * 60_000;
 
 export const EXIT = { ok: 0, failed: 1, loaded: 4 } as const;
 
 export function parseOnly(only: string | undefined): Dimension[] {
-  if (only === undefined) return [...DIMENSIONS];
+  if (only === undefined) return MEASURED;
   const asked = only.split(",").map((name) => name.trim()).filter(Boolean);
-  const unknown = asked.filter((name) => !DIMENSIONS.some((dimension) => dimension === name));
-  if (unknown.length > 0 || asked.length === 0) throw new Error(`--only takes ${DIMENSIONS.join(", ")}; not ${only}`);
-  return DIMENSIONS.filter((dimension) => asked.includes(dimension));
+  const unknown = asked.filter((name) => !MEASURED.some((dimension) => dimension === name));
+  if (unknown.length > 0 || asked.length === 0) throw new Error(`--only takes ${MEASURED.join(", ")}; not ${only}`);
+  return MEASURED.filter((dimension) => asked.includes(dimension));
 }
 
 /** The run's exit code: a loaded machine outranks a failed dimension, since nothing measured there counts. */
@@ -71,7 +71,7 @@ async function runDimension(dimension: Dimension, options: DimensionOptions): Pr
   const seconds = (): number => Math.round((performance.now() - started) / 100) / 10;
   const parts: DimensionResult[] = [];
   try {
-    for (const script of SCRIPTS[dimension]) parts.push(await runScript(script, options));
+    for (const script of SCRIPTS[dimension] ?? []) parts.push(await runScript(script, options));
   } catch (error) {
     // a script that failed costs the dimension its "ok", not the measurements the earlier scripts finished
     parts.push({ metrics: {}, unmeasured: [], failed: [{ id: dimension, reason: error instanceof Error ? error.message : String(error) }] });

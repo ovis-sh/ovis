@@ -282,6 +282,18 @@ describe("the page of the new screens in the hosted shell", () => {
     expect(await worker.navigate(`/s/${"a".repeat(32)}/`)).toBe(today);
   });
 
+  it("keeps that of 0.5.19 beside them too, and opens it without a network", async () => {
+    const worker = serviceWorker({}, stamped("aaaaaaaaaaaa")), before = `/s/${"a".repeat(32)}/before/`;
+    await worker.update();
+    worker.network.shell = 'the first page<meta name="ovis-before" content="1" />';
+    await worker.navigate(`/s/${"a".repeat(32)}/`);
+    worker.network.shell = "that of 0.5.19";
+    expect(await worker.navigate(before)).toBe("that of 0.5.19");
+    worker.network.online = false;
+    expect(await worker.navigate(before)).toBe("that of 0.5.19");
+    expect(await worker.navigate(`/s/${"a".repeat(32)}/`)).toContain("the first page");
+  });
+
   it("keeps the build before until both pages have come anew", async () => {
     const before = `${current}-aaaaaaaaaaaa`;
     const worker = serviceWorker({ [before]: { "/": "old", "/next/": "old new one" } }, stamped("bbbbbbbbbbbb"));
