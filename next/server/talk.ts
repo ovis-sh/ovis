@@ -418,7 +418,8 @@ export class Talk {
       const ready = (now: Look | null): boolean => now !== null && now.agent === agent && !now.question && !now.early && stands(now);
       // A retry would paste twice where the program cannot tell us that its line still holds the first paste.
       const stopped = async (now: Look | null): Promise<Result> => {
-        const restore = held !== undefined && now?.agent === agent && (!into || !await hasLeft(words)) && !this.#isAnother(given.run);
+        const restore = held !== undefined && now?.agent === agent && !this.#isAnother(given.run) &&
+          (!into || !await hasLeft(words)) && (now !== null && (stands(now) || (now.state.mark === state.mark && !more(shown(now.screen, words), old))));
         return { result: "unclear", place, ...restore && { noEnter: true } };
       };
       const pasted = await this.#see(pane, ready, 1);

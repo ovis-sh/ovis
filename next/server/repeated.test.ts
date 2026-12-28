@@ -40,17 +40,19 @@ it("only a single new user entry in the same proven record can confirm a repeat"
   expect(await confirm!()).toBe(false);
 });
 
-it.each(["one", "both", "second lost", "first late", "switch"])("a long text on an unchanged screen is sent once per request (%s)", async (which) => {
+it.each(["one", "both", "second lost", "first late", "switch", "terminal first"])("a long text on an unchanged screen is sent once per request (%s)", async (which) => {
   const box = await Bun.file(new URL("../agents/claude/recordings/2.1.354-input-paste.ansi", import.meta.url)).text();
   const empty = box.replace("[Pasted text #1 +12 lines]", ""), paste = box.replace("[Pasted text #1 +12 lines]", `[Pasted Content ${text.length} chars]`);
   const typed: Input[] = [], entries: Entry[] = [answer];
   let draft = false, turns = 0, proof = record;
   const pc = runtime(() => proof);
+  if (which === "terminal first") pc.state = async () => ({ agent: "claude", status: turns ? "working" : "idle", mark: turns ? "moved" : "same", since: null });
   // The last few words fill the screen again after the second message, with no change to the status.
   pc.screen = async () => (which === "one" || turns ? text.slice(-100) + "\n" : "") + (draft ? paste : empty);
   pc.type = async (_, input) => {
     typed.push(input);
     draft = "text" in input;
+    if (which === "terminal first" && "text" in input) { draft = false; turns = 1; entries.push(user("terminal")); }
     if (which === "switch") proof = "/shop/other.jsonl";
     if ("key" in input && input.key === "enter") {
       turns++;
@@ -72,6 +74,13 @@ it.each(["one", "both", "second lost", "first late", "switch"])("a long text on 
       expect(first.result).toBe("unclear");
       expect(first).not.toHaveProperty("noEnter");
       expect(typed).toEqual([{ text }]);
+      return;
+    }
+    if (which === "terminal first") {
+      expect(first).toMatchObject({ result: "unclear" });
+      expect(first).not.toHaveProperty("noEnter");
+      expect(typed).toEqual([{ text }]);
+      expect(entries.filter((entry) => entry.type === "user")).toHaveLength(1);
       return;
     }
     expect(first.result).toBe("delivered");
