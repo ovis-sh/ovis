@@ -14,7 +14,7 @@ import { useNow } from "../parts.tsx";
 import { chatSettings as settings } from "./settings.ts";
 import { spent, t } from "./words.ts";
 import { attachedIn, NAMED, sentAs } from "./attached.ts";
-import { PICTURE } from "../picture-name.ts";
+import { PICTURE } from "../image-name.ts";
 import { answerOf } from "./card.tsx";
 import { didOf, HELPS, kindOf, LISTS, ownName, pathsOf, serverOf, workOf } from "./did.ts";
 import { FileName } from "./file-name.tsx";

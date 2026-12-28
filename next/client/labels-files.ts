@@ -1,6 +1,6 @@
 import { freeIn, labelOf, NO_PICTURES, type Pictures, type Words } from "./labels.ts";
 import type { Attached } from "./outbox.ts";
-import { PICTURE } from "./picture-name.ts";
+import { PICTURE } from "./image-name.ts";
 
 // How the files of a message come into it and go out: labels.ts comes with the first picture of the page, and this with the chat.
 
