@@ -14437,7 +14437,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       const did = (what, is) => { sessionStorage.setItem("did", [sessionStorage.getItem("did"), what].filter(Boolean).join(" ")); return Promise.resolve(is); };
       // a browser API may be there as well, and is not the one that counts
       globalThis.Notification = class { static permission = "denied"; static requestPermission() { return did("browser", "denied"); } };
-      globalThis.ovisWay = (near) => ({ ...near, troubled: () => Promise.resolve(sessionStorage.getItem("off") ? "unmade" : null), alerts: { can: true,
+      globalThis.ovisWay = (near) => ({ ...near, troubled: () => Promise.resolve(sessionStorage.getItem("off") ? "unmade" : null), alerts: { can: !sessionStorage.getItem("older"),
         phone: { now: () => may, ask: () => { may = sessionStorage.getItem("says") ?? "granted"; sessionStorage.setItem("may", may); return did("phone", may); } },
         on: () => did("on", true), anew: () => did("anew", true), off: () => did("off"), stay: () => did("stay"), test: () => did("test", "sent") } });
     }`);
@@ -14464,6 +14464,16 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // a press right as a line comes is not meant for it
     await tap(page.getByRole("button", { name: "Turn alerts on again" }));
     await until(async () => / phone anew\b/.test((await did())!));
+    // an app from before it could have any says what helps, and has no bell that does nothing
+    await page.evaluate("sessionStorage.setItem('older', '1'); sessionStorage.removeItem('off')");
+    await open("/settings/alerts");
+    await see(alerts.getByText("Update the Ovis app to get alerts."));
+    equal(await button("Send test").isDisabled(), true);
+    equal(await button("Turn on alerts").count(), 0);
+    await open("/pane/pay");
+    await page.getByRole("button", { name: "More", exact: true }).tap();
+    await see(page.getByRole("dialog"));
+    equal(await page.getByRole("button", { name: /Alerts on this device/ }).count(), 0);
   } },
 
   "on app.ovis.sh the alerts of this device are turned on and off and tried in the settings and by the bell, and what was refused is said": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, open }) {

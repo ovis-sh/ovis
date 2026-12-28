@@ -19,10 +19,10 @@ window.addEventListener("storage", ({ key }) => { if (key === FAILED) refused = 
 /** An iPhone can only as an app on the home screen, and a page without https nowhere. */
 export const canAlert = (): boolean => alerts ? alerts.can : SERVED && "Notification" in window && "PushManager" in window && "serviceWorker" in navigator && "locks" in navigator;
 
-/** Whether they are turned on and off here, and not on another page. */
-export const turnsHere = alerts !== undefined || SERVED;
 /** An app asks its phone, in whose settings somebody allows it. */
 export const byPhone = alerts?.phone !== undefined;
+/** Whether they are turned on and off here: not in an app from before it could have any. */
+export const turnsHere = alerts ? alerts.can || !byPhone : SERVED;
 export const permission = (): NotificationPermission => alerts?.phone ? alerts.phone.now() : Notification.permission;
 
 /** Only Chrome and what is built from it, on Android and on a PC, may show less after a push than before. */
