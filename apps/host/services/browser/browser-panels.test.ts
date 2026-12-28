@@ -223,6 +223,33 @@ describe("a panel and its tab", () => {
     expect(panels.openedByAgent("w1:p1")?.url).toBe("https://example.com/");
   }));
 
+  it("keeps an opener record for each placement while one agent opens another page", () => withTempDir("ovis-panels-", async (dir) => {
+    const machines = [pc("local", "local", roster([
+      { ...pane("w1:p1", "w1:t1", "term-a"), agent: "claude" },
+      pane("w1:p2", "w1:t2", "term-b"), pane("w1:p3", "w1:t3", "term-c"),
+    ]))];
+    const panels = registry(dir, machines);
+    const first = await panels.open({ machineId: "local", paneId: "w1:p2", url: "https://example.com/", placement: "pane", agentPane: "w1:p1" });
+    const second = await panels.open({ machineId: "local", paneId: "w1:p3", url: "https://example.com/", placement: "pane", agentPane: "w1:p1" });
+    expect(first.id).toBe(second.id);
+    machines[0] = pc("local", "local", roster([{ ...pane("w1:p1", "w1:t1", "term-a"), agent: "claude" }]));
+    panels.observe(machines);
+    expect(panels.get(first.id).owners).toEqual([{ tab_id: "w1:t1", pane_id: "w1:p1", terminal_id: "term-a", placement: "pane" }]);
+  }));
+
+  it("records an opener that only the current roster shows", () => withTempDir("ovis-panels-", async (dir) => {
+    const opener = { ...pane("w1:p1", "w1:t1", "term-a"), agent: "claude" };
+    const placement = pane("w1:p2", "w1:t2", "term-b");
+    const machines = [pc("local", "local", roster([placement]))];
+    const current = roster([opener, placement]);
+    const panels = new BrowserPanels({ stateDir: dir, machines: () => machines, localSnapshot: async () => current });
+    const panel = await panels.open({ machineId: "local", paneId: "w1:p2", url: "https://example.com/", placement: "pane", agentPane: "w1:p1" });
+    machines[0] = pc("local", "local", current);
+    machines[0] = pc("local", "local", roster([opener]));
+    panels.observe(machines);
+    expect(panels.get(panel.id).owners).toEqual([{ tab_id: "w1:t1", pane_id: "w1:p1", terminal_id: "term-a", placement: "pane" }]);
+  }));
+
   it("inherits a no-terminal opener only within the same herdr lifetime", () => withTempDir("ovis-panels-", async (dir) => {
     const bare = (id: string, tab: string, agent?: string): HerdrPane => {
       const { terminal_id: _terminal, ...rest } = pane(id, tab, "synthetic");

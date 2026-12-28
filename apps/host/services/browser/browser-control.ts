@@ -103,10 +103,14 @@ interface InPane {
   kind: string | undefined;
   /** the conversation that it was in, null where that is not known for sure */
   conversation: string | null;
+  /** whether the kept roster has shown this pane, so a stale kept roster cannot prove that it closed */
+  rosterSeen: boolean;
 }
 
 interface Control extends InPane {
   readonly panelId: string;
+  /** whether the kept roster has shown the agent pane since this control began */
+  paneSeenInRoster: boolean;
   /** an empty profile of its own instead of the agent profile */
   readonly fresh: boolean;
   /** another one at each start of an agent; null while none drives it: a person opened it, or its agent is done with it (browser.end) */
@@ -145,6 +149,8 @@ interface Control extends InPane {
   /** the one that `lastAction` is of, where that is the agent's */
   lastAct: Pick<GoingAct, "secret" | "at"> | null;
   ended: boolean;
+  /** why this control ended, kept on the object for calls that were waiting while a replacement started */
+  endedReason: string | null;
   release: ReturnType<typeof setTimeout> | undefined;
   /** the agent's own DevTools Protocol connections to the page (agent-cdp.ts), closed with the control */
   readonly cdp: Map<CdpSocket, AgentCdp>;
@@ -191,9 +197,9 @@ const scrolled = (page: PageWindow, dx: number, dy: number): InputCall => wheele
 /** The window that stands in front of the page, if one does. */
 const windowOf = (page: ControlledPage | null): PageWindow | undefined => page?.front() === page ? undefined : page?.front();
 const agentIn = ({ tab_id, pane_id, terminal_id }: HerdrPane): ControlAgent => ({ tab_id, pane_id, ...(terminal_id ? { terminal_id } : {}) });
-const inPane = (pane: HerdrPane): InPane => {
+const inPane = (pane: HerdrPane, rosterSeen = true): InPane => {
   const known = sessionBinding(pane, "now");
-  return { agent: agentIn(pane), kind: pane.agent ?? undefined, conversation: known && boundConversation(known) };
+  return { agent: agentIn(pane), kind: pane.agent ?? undefined, conversation: known && boundConversation(known), rosterSeen };
 };
 /**
  * Whether the agent that is in a pane by now goes on in the page as it is. Any does in one that is a person's. In one that an
@@ -283,10 +289,10 @@ export class BrowserControls {
   private async pane(paneId: string, drives = false): Promise<InPane> {
     const inRoster = (roster: SessionSnapshot | null | undefined | void): HerdrPane | undefined => roster?.panes.find((candidate) => candidate.pane_id === paneId);
     const kept = inRoster(this.local()?.snapshot);
-    if (kept && !drives) return inPane(kept);
+    if (kept && !drives) return inPane(kept, true);
     const roster = await this.options.localSnapshot?.().catch((error: unknown) => { if (!kept) throw error; }), now = inRoster(roster), pane = now ?? kept;
     if (pane === undefined) throw new BrowserPanelRefused("pane_not_found");
-    return { ...inPane(pane), conversation: roster && now ? await this.options.conversation?.(roster, paneId) ?? null : null };
+    return { ...inPane(pane, kept !== undefined), conversation: roster && now ? await this.options.conversation?.(roster, paneId) ?? null : null };
   }
 
   private panelLeft({ listed, panelId }: Control): boolean {
@@ -296,6 +302,10 @@ export class BrowserControls {
 
   private ended(panelId: string): BrowserPanelRefused {
     return new BrowserPanelRefused("browser_control_ended", this.endedReasons.get(panelId));
+  }
+
+  private endedControl(control: Control): BrowserPanelRefused {
+    return new BrowserPanelRefused("browser_control_ended", control.endedReason ?? undefined);
   }
 
   private rememberEndedReason(panelId: string, reason: string): void {
@@ -309,8 +319,10 @@ export class BrowserControls {
   }
 
   /** The control's pane as this PC's roster has it by now: as it moved it may have got another ID. */
-  private paneOf({ agent }: Control): HerdrPane | undefined {
-    return this.local()?.snapshot?.panes.find((candidate) => sameAgent(agent, agentIn(candidate)));
+  private paneOf(control: Control): HerdrPane | undefined {
+    const found = this.local()?.snapshot?.panes.find((candidate) => sameAgent(control.agent, agentIn(candidate)));
+    if (found) control.paneSeenInRoster = true;
+    return found;
   }
 
   private paneId(control: Control): string { return (this.paneOf(control) ?? control.agent).pane_id; }
@@ -318,7 +330,7 @@ export class BrowserControls {
   /** Whether the pane is gone from this PC's roster. A roster not read counts as still there. */
   private paneLeft(control: Control): boolean {
     const local = this.local();
-    return local?.state === "connected" && local.snapshot !== null && this.paneOf(control) === undefined;
+    return local?.state === "connected" && local.snapshot !== null && control.paneSeenInRoster && this.paneOf(control) === undefined;
   }
 
   /** Whether the panel or the agent's pane is gone. */
@@ -339,7 +351,7 @@ export class BrowserControls {
    */
   async start(panelId: string, paneId: string, fresh = false): Promise<ControlStarted> {
     if (this.options.panels.get(panelId).machine_id !== LOCAL_MACHINE) throw new BrowserPanelRefused("browser_control_unavailable");
-    const opener = this.options.panels.agentPaneFor(panelId, paneId);
+    const opener = await this.options.panels.agentPaneFor(panelId, paneId);
     const pane = await this.pane(opener ?? paneId, true);
     if (this.stopped) throw new BrowserPanelRefused("browser_control_unavailable");
     // read again after the wait for the roster: the panel may be gone by now
@@ -375,7 +387,7 @@ export class BrowserControls {
       control.inflight = null;
     });
     // its pane, its panel or its browser went while the page loaded: no key for a control that is gone
-    if (control.ended) throw this.ended(panelId);
+    if (control.ended) throw this.endedControl(control);
     this.changed(panelId);
     return this.started(control, key);
   }
@@ -383,8 +395,8 @@ export class BrowserControls {
   /** A control kept before anything is waited for: whoever asks for the panel meanwhile finds it there. */
   private keep(panelId: string, pane: InPane, given: Partial<Control>): Control {
     const control: Control = {
-      panelId, ...pane, fresh: false, keyHash: null, opened: null, listed: true, startedAt: this.now(), page: null, window: null, seen: CONTROL_VIEWPORT, holder: "agent", personUntil: 0, heldAt: this.changes + 1,
-      lastAction: null, unused: 0, called: false, lane: Promise.resolve(), sent: Promise.resolve(), turn: 0, inflight: null, acts: new PageActs(this.now, () => this.changed(panelId), () => ++this.acted), going: null, lastAct: null, ended: false, release: undefined, cdp: new Map(), ...given,
+      panelId, ...pane, paneSeenInRoster: pane.rosterSeen, fresh: false, keyHash: null, opened: null, listed: true, startedAt: this.now(), page: null, window: null, seen: CONTROL_VIEWPORT, holder: "agent", personUntil: 0, heldAt: this.changes + 1,
+      lastAction: null, unused: 0, called: false, lane: Promise.resolve(), sent: Promise.resolve(), turn: 0, inflight: null, acts: new PageActs(this.now, () => this.changed(panelId), () => ++this.acted), going: null, lastAct: null, ended: false, endedReason: null, release: undefined, cdp: new Map(), ...given,
     };
     this.endedReasons.delete(panelId);
     this.controls.set(panelId, control);
@@ -430,7 +442,7 @@ export class BrowserControls {
     }
     if (control.ended) {
       page.close();
-      throw this.ended(panelId);
+      throw this.endedControl(control);
     }
     control.page = page;
     void page.view(control.window);
@@ -628,7 +640,7 @@ export class BrowserControls {
    */
   private agentTurn(control: Control, admitted: Admitted = control): ControlledPage {
     this.lapse(control);
-    if (control.ended || control.page === null || control.keyHash !== admitted.keyHash) throw this.ended(control.panelId);
+    if (control.ended || control.page === null || control.keyHash !== admitted.keyHash) throw this.endedControl(control);
     if (control.holder === "person" || control.turn !== admitted.turn) throw new BrowserPanelRefused("browser_control_paused");
     return control.page;
   }
@@ -657,7 +669,7 @@ export class BrowserControls {
       } catch (error) {
         act.ends("failed", error instanceof ActionFailed ? error.why : error instanceof DialogOpen ? "dialog" : undefined);
         if (error instanceof BrowserPanelRefused || error instanceof ActionFailed) throw error;
-        if (control.ended) throw this.ended(control.panelId);
+        if (control.ended) throw this.endedControl(control);
         if (error instanceof DialogOpen) throw new BrowserPanelRefused("browser_dialog_open");
         throw new ActionFailed("The page did not do it.");
       } finally {
@@ -857,7 +869,7 @@ export class BrowserControls {
         case "answer-dialog": await control.page.answer(input.dialog, input.accept, input.text); break;
       }
     } catch {
-      throw control.ended ? this.ended(panelId) : new ActionFailed("The page did not take the input.");
+      throw control.ended ? this.endedControl(control) : new ActionFailed("The page did not take the input.");
     }
     return this.shown(control);
   }
@@ -933,6 +945,7 @@ export class BrowserControls {
   private end(control: Control, reason?: string): void {
     if (control.ended) return;
     control.ended = true;
+    control.endedReason = reason ?? null;
     if (reason) this.rememberEndedReason(control.panelId, reason);
     clearTimeout(control.release);
     if (this.controls.get(control.panelId) === control) this.controls.delete(control.panelId);

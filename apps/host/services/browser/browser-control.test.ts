@@ -195,6 +195,24 @@ describe("starting a control", () => {
     expect(control.agent.pane_id).toBe("w1:p1");
   }));
 
+  it("resolves each placement owner to its own opener when agents reuse one page address", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panels, roster } = await setup(dir, fake.open);
+    const panes = [
+      { ...TWO_TABS[0]!, agent: "claude" }, { ...TWO_TABS[1]!, agent: "codex" },
+      TWO_TABS[2]!, pane("w1:p4", "w1:t4", "term-d"),
+    ];
+    roster(panes);
+    const first = await panels.open({ machineId: "local", paneId: "w1:p3", url: "https://example.com/", placement: "pane", agentPane: "w1:p1" });
+    const second = await panels.open({ machineId: "local", paneId: "w1:p4", url: "https://example.com/", placement: "pane", agentPane: "w1:p2" });
+    expect(first.id).toBe(second.id);
+    expect(await panels.agentPaneFor(first.id, "w1:p3")).toBe("w1:p1");
+    expect(await panels.agentPaneFor(first.id, "w1:p4")).toBe("w1:p2");
+    const control = await controls.start(first.id, "w1:p3");
+    await refused(controls.start(first.id, "w1:p4"), "browser_control_held");
+    expect((await controls.act(first.id, control.key, { kind: "read" })).kind).toBe("read");
+  }));
+
   it("is told by the pane of its agent, with the panel's address and the pane it is shown beside, until it ends", () => withTempDir("ovis-control-", async (dir) => {
     const { controls, panels, panelId, tick, roster } = await setup(dir, pages().open);
     expect(controls.drivenBy("w1:p3")).toBeUndefined();
@@ -304,6 +322,45 @@ describe("a stale address", () => {
     expect(second.control.agent).toEqual({ tab_id: "w1:t1", pane_id: "w1:p1" });
     expect(fake.opened).toHaveLength(2);
     expect(fake.opened[0]!.closed).toBe(true);
+  }));
+
+  it("does not let a current agent in the placement pane replace the opener's control", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panels, roster } = await setup(dir, fake.open);
+    roster([{ ...TWO_TABS[0]!, agent: "claude" }, TWO_TABS[1]!, TWO_TABS[2]!]);
+    const panel = await panels.open({ machineId: "local", paneId: "w1:p2", url: "https://example.com/", placement: "pane", agentPane: "w1:p1" });
+    const first = await controls.start(panel.id, "w1:p2");
+    roster([{ ...TWO_TABS[0]!, agent: "claude" }, { ...TWO_TABS[1]!, agent: "codex" }, TWO_TABS[2]!]);
+    await refused(controls.start(panel.id, "w1:p2"), "browser_control_held");
+    expect((await controls.act(panel.id, first.key, { kind: "read" })).kind).toBe("read");
+  }));
+
+  it("does not call a pane closed while its new agent is only in the fresh roster a pane closure", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const fresh = [...TWO_TABS, { ...pane("w1:p4", "w1:t4", "term-d"), agent: "claude" }];
+    const current = roster(fresh);
+    const { controls, panels, roster: setRoster } = await setup(dir, fake.open, async () => current);
+    const panel = await panels.open({ machineId: "local", paneId: "w1:p4", url: "https://example.com/", placement: "pane", agentPane: "w1:p4" });
+    const started = await controls.start(panel.id, "w1:p4");
+    panels.close(panel.id);
+    await refused(controls.act(panel.id, started.key, { kind: "read" }), "browser_control_ended");
+    const error = await controls.act(panel.id, started.key, { kind: "read" }).then(() => null, (failure: unknown) => failure as Error);
+    expect(error?.message).toBe(BROWSER_CONTROL_END_REASONS.pageClosed);
+    setRoster(fresh);
+  }));
+
+  it("keeps an ended start's reason when a replacement starts before its page load answers", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId, roster } = await setup(dir, fake.open);
+    const loading = fake.hold("navigate");
+    const first = controls.start(panelId, "w1:p1");
+    await loading.began;
+    roster(TWO_TABS.slice(1));
+    const replacement = controls.start(panelId, "w1:p2");
+    loading.release();
+    const failure = await first.then(() => null, (error: unknown) => error as Error);
+    await replacement;
+    expect(failure).toMatchObject({ code: "browser_control_ended", message: BROWSER_CONTROL_END_REASONS.paneClosed });
   }));
 
   it("a closed panel, or a pane ID given out again to another terminal, ends the control", () => withTempDir("ovis-control-", async (dir) => {

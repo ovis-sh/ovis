@@ -111,6 +111,8 @@ export class BrowserPanels {
   private readonly ahead = new Map<string, number>();
   /** by the terminal of an agent's pane on this PC, which agent it was and the panel it opened last since this server started, with the tab it was put into */
   private readonly byAgents = new Map<string, { agent: string | undefined; id: string; tab: string; at: number; hasTerminal: boolean; herdr_lifetime?: string }>();
+  /** which agent pane opened a placed page for each panel owner, separate from the agent's latest-page record above */
+  private readonly byPlacement = new Map<string, { terminal: string; hasTerminal: boolean; herdr_lifetime?: string }>();
   /** set while an owner is held for having been read ahead: the rosters are asked again then, whether or not one changes */
   private recheck: ReturnType<typeof setTimeout> | undefined;
   private readonly path: string;
@@ -200,21 +202,50 @@ export class BrowserPanels {
   }
 
   /** The agent pane that opened this panel for `paneId`, when the named pane is only its placement shell. */
-  agentPaneFor(panelId: string, paneId: string): string | undefined {
+  async agentPaneFor(panelId: string, paneId: string): Promise<string | undefined> {
     const panel = this.panels.get(panelId);
-    if (panel === undefined || !panel.owners.some(({ pane_id }) => pane_id === paneId) || this.agentIn(paneId)?.agent !== undefined) return undefined;
-    return this.openerOf(panelId, this.local())?.pane.pane_id;
+    if (panel === undefined) return undefined;
+    const snapshot = await this.currentSnapshot();
+    const requested = snapshot?.panes.find(({ pane_id }) => pane_id === paneId);
+    const owner = panel.owners.find(({ pane_id }) => pane_id === paneId);
+    if (requested === undefined || owner === undefined || requested.agent !== undefined || !this.sameOwnerRoster(owner, requested, snapshot)) return undefined;
+    return this.openerOf(panelId, snapshot, owner.tab_id)?.pane.pane_id;
   }
 
   /** What an agent put this page into, known by terminal ID or by pane ID within the same herdr lifetime. */
-  private openerOf(panelId: string, snapshot: SessionSnapshot | null | undefined): { opened: { tab: string; hasTerminal: boolean; herdr_lifetime?: string }; pane: HerdrPane } | undefined {
+  private openerOf(panelId: string, snapshot: SessionSnapshot | null | undefined, ownerTab?: string): { opened: { tab: string; hasTerminal: boolean; herdr_lifetime?: string }; pane: HerdrPane } | undefined {
+    const records = [...this.byPlacement.entries()]
+      .filter(([key]) => key.startsWith(`${panelId}\n`) && (ownerTab === undefined || key === `${panelId}\n${ownerTab}`))
+      .map(([, opening]) => opening);
+    for (const opening of records) {
+      const pane = snapshot?.panes.find((candidate) => (candidate.terminal_id || candidate.pane_id) === opening.terminal);
+      if (pane === undefined) continue;
+      if (!opening.hasTerminal && (opening.herdr_lifetime === undefined || opening.herdr_lifetime !== snapshot?.herdr_lifetime)) continue;
+      return { opened: { tab: pane.tab_id, hasTerminal: opening.hasTerminal, ...(opening.herdr_lifetime === undefined ? {} : { herdr_lifetime: opening.herdr_lifetime }) }, pane };
+    }
+    // A panel opened before per-owner records existed can still use the latest agent record.
     for (const [terminal, opened] of this.byAgents) {
       const pane = opened.id === panelId ? snapshot?.panes.find((candidate) => (candidate.terminal_id || candidate.pane_id) === terminal) : undefined;
-      if (pane === undefined) continue;
-      if (!opened.hasTerminal && opened.herdr_lifetime !== snapshot?.herdr_lifetime) continue;
-      return { opened, pane };
+      if (pane !== undefined && (opened.hasTerminal || (opened.herdr_lifetime !== undefined && opened.herdr_lifetime === snapshot?.herdr_lifetime))) return { opened, pane };
     }
     return undefined;
+  }
+
+  private async currentSnapshot(): Promise<SessionSnapshot | null | undefined> {
+    const cached = this.local();
+    if (!this.options.localSnapshot) return cached;
+    return this.options.localSnapshot().catch(() => cached);
+  }
+
+  private sameOwnerRoster(owner: KeptOwner, pane: HerdrPane, snapshot: SessionSnapshot | null | undefined): boolean {
+    if (owner.terminal_id !== undefined && owner.terminal_id !== "") return owner.terminal_id === pane.terminal_id;
+    return owner.herdr_lifetime !== undefined && owner.herdr_lifetime === snapshot?.herdr_lifetime;
+  }
+
+  private placementKey(panelId: string, tabId: string): string { return `${panelId}\n${tabId}`; }
+
+  private forgetPlacement(panelId: string): void {
+    for (const key of this.byPlacement.keys()) if (key.startsWith(`${panelId}\n`)) this.byPlacement.delete(key);
   }
 
   private local(): SessionSnapshot | null | undefined {
@@ -222,8 +253,8 @@ export class BrowserPanels {
   }
 
   /** A pane of this PC as its roster shows it now: another one may get its id later, but not its terminal. */
-  private agentIn(paneId: string): { terminal: string; agent: string | undefined; hasTerminal: boolean } | undefined {
-    const pane = this.local()?.panes.find(({ pane_id }) => pane_id === paneId);
+  private agentIn(paneId: string, snapshot = this.local()): { terminal: string; agent: string | undefined; hasTerminal: boolean } | undefined {
+    const pane = snapshot?.panes.find(({ pane_id }) => pane_id === paneId);
     return pane && { terminal: pane.terminal_id || paneId, agent: pane.agent ?? undefined, hasTerminal: pane.terminal_id !== undefined && pane.terminal_id !== "" };
   }
 
@@ -238,7 +269,7 @@ export class BrowserPanels {
   }
 
   /** The pane's tab as its PC's roster shows it; `ahead` where only a read taken now does, which the kept roster is still behind. */
-  private async owner(machine: Machine, paneId: string): Promise<{ owner: KeptOwner; ahead: boolean }> {
+  private async owner(machine: Machine, paneId: string): Promise<{ owner: KeptOwner; ahead: boolean; snapshot: SessionSnapshot }> {
     let snapshot = machine.snapshot;
     let pane = snapshot?.panes.find((candidate) => candidate.pane_id === paneId);
     let ahead = false;
@@ -250,6 +281,7 @@ export class BrowserPanels {
     if (pane === undefined || snapshot === null) throw new BrowserPanelRefused("pane_not_found");
     return {
       ahead,
+      snapshot,
       owner: {
         tab_id: pane.tab_id, pane_id: pane.pane_id,
         ...(pane.terminal_id ? { terminal_id: pane.terminal_id } : {}), ...(snapshot.herdr_lifetime === undefined ? {} : { herdr_lifetime: snapshot.herdr_lifetime }),
@@ -314,8 +346,17 @@ export class BrowserPanels {
       this.release(panel.id);
     }
     this.listed.add(machineId);
-    const by = agentPane === undefined ? undefined : this.agentIn(agentPane);
-    if (by) this.byAgents.set(by.terminal, { agent: by.agent, id: panel.id, tab: owner.tab_id, at: this.now(), hasTerminal: by.hasTerminal, ...(machine.snapshot?.herdr_lifetime === undefined ? {} : { herdr_lifetime: machine.snapshot.herdr_lifetime }) });
+    let by = agentPane === undefined ? undefined : this.agentIn(agentPane, found.snapshot);
+    let openerSnapshot = found.snapshot;
+    if (agentPane !== undefined && by === undefined && machine.id === LOCAL_MACHINE && this.options.localSnapshot) {
+      openerSnapshot = await this.options.localSnapshot().catch(() => found.snapshot);
+      by = this.agentIn(agentPane, openerSnapshot);
+    }
+    if (by) {
+      const lifetime = openerSnapshot?.herdr_lifetime;
+      this.byAgents.set(by.terminal, { agent: by.agent, id: panel.id, tab: owner.tab_id, at: this.now(), hasTerminal: by.hasTerminal, ...(lifetime === undefined ? {} : { herdr_lifetime: lifetime }) });
+      if (placement === "pane") this.byPlacement.set(this.placementKey(panel.id, owner.tab_id), { terminal: by.terminal, hasTerminal: by.hasTerminal, ...(lifetime === undefined ? {} : { herdr_lifetime: lifetime }) });
+    }
     const held = panel.owners.find((kept) => kept.tab_id === owner.tab_id);
     if (held === undefined || !sameOwner(held, owner)) {
       panel.owners = [...panel.owners.filter((kept) => kept !== held), owner];
@@ -352,6 +393,7 @@ export class BrowserPanels {
     panel.owners = owners;
     if (owners.length > 0) return true;
     this.panels.delete(panel.id);
+    this.forgetPlacement(panel.id);
     return false;
   }
 
@@ -396,6 +438,9 @@ export class BrowserPanels {
       if (opener) {
         const { tab_id, pane_id, terminal_id } = opener.pane;
         opener.opened.tab = tab_id;
+        const terminal = terminal_id || pane_id;
+        const latest = this.byAgents.get(terminal);
+        if (latest) latest.tab = tab_id;
         owners.push({ tab_id, pane_id, ...(terminal_id ? { terminal_id } : {}), ...(snapshot?.herdr_lifetime === undefined ? {} : { herdr_lifetime: snapshot.herdr_lifetime }), placement: "pane" });
       }
       if (owners.length === panel.owners.length && owners.every((owner, at) => sameOwner(owner, panel.owners[at]!))) continue;
