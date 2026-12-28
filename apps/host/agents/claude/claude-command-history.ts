@@ -23,6 +23,8 @@ interface Entry {
   checkedTick: number;
   check: { next: number; version: HistoryVersion; at: number; tick: number } | null;
   checkedAt: number;
+  /** How much of it the last reading from its first byte took, begun at `checkedAt`: what is appended since moves no check away. */
+  whole: number;
   lastGrewAt: number;
   dirtySince: number;
   scanNext: boolean;
@@ -76,10 +78,10 @@ export function paceWholeChecksForTests(free: number, perMs: number): () => void
 }
 /** How long the reading of so much of a record is paid for. */
 const paid = (bytes: number): number => Math.max(0, bytes - wholeChecks.free) / wholeChecks.perMs;
-/** Until then the last whole check of a long record is paid for. */
-let paidUntil = -Infinity;
+/** Since when and until when the last whole check of a long record is paid for. A clock set back to before its beginning ends that. */
+let paidFrom = -Infinity, paidUntil = -Infinity;
 /** Before then a watch's whole check does not begin: the last one of any long record, and this one's own reading (its first is its scan). */
-const pacedAt = (entry: Entry): number => entry.waiters > 0 || entry.offset <= wholeChecks.free ? -Infinity : Math.max(paidUntil, entry.checkedAt + paid(entry.offset));
+const pacedAt = (entry: Entry, now: number): number => entry.waiters > 0 || entry.offset <= wholeChecks.free ? -Infinity : Math.max(now < paidFrom ? -Infinity : paidUntil, entry.checkedAt + paid(entry.whole));
 /**
  * A same-size rewrite within one filesystem timestamp tick keeps the version (on Windows it often
  * does: two writes a millisecond apart share mtime and ctime). A check vouches for a version it saw
@@ -129,7 +131,7 @@ export function commandHistory(path: string, limit: number, schedule = true, nee
     }
     entry = {
       path, session: basename(path, ".jsonl"), version, limit, offset: 0, skipping: false, cutAt: null, spans: [], checked: null, checkedThrough: 0, checkedFrom: -Infinity, checkedTick: -Infinity, check: null,
-      checkedAt: -Infinity, lastGrewAt: -Infinity, dirtySince: -Infinity, scanNext: false, checks: 0, wanted: 0, waiters: 0, ends: [], queued: false, listeners: new Set(), failures: 0, retryAt: 0, timer: null, turns: 0, restarts: 0, leasing: null,
+      checkedAt: -Infinity, whole: 0, lastGrewAt: -Infinity, dirtySince: -Infinity, scanNext: false, checks: 0, wanted: 0, waiters: 0, ends: [], queued: false, listeners: new Set(), failures: 0, retryAt: 0, timer: null, turns: 0, restarts: 0, leasing: null,
     };
   }
   entries.set(path, entry);
@@ -285,7 +287,7 @@ function due(entry: Entry, now: number): "scan" | "check" | number | null {
     if (entry.waiters > 0 || entry.scanNext) return "scan";
     const doubtful = (entry.cutAt !== null && entry.offset < entry.cutAt) || (entry.checked !== null && entry.checkedFrom - entry.checked.mtimeMs < RACY_MS);
     const dirtyAt = entry.dirtySince > now ? now : entry.dirtySince;
-    const overdue = entry.spans.length > 0 && dirtyAt !== -Infinity && now >= Math.max(entry.checkedAt + CHECK_INTERVAL_MS, dirtyAt + (doubtful ? CHECK_INTERVAL_MS : MAX_UNVERIFIED_MS), pacedAt(entry));
+    const overdue = entry.spans.length > 0 && dirtyAt !== -Infinity && now >= Math.max(entry.checkedAt + CHECK_INTERVAL_MS, dirtyAt + (doubtful ? CHECK_INTERVAL_MS : MAX_UNVERIFIED_MS), pacedAt(entry, now));
     return overdue ? "check" : "scan";
   }
   if (entry.checked !== null && entry.checkedThrough >= entry.offset && sameVersion(entry.checked, entry.version)) {
@@ -296,17 +298,17 @@ function due(entry: Entry, now: number): "scan" | "check" | number | null {
     // otherwise hold it back for good
     const waited = entry.waiters > 0 && entry.checks < entry.wanted;
     const tickPast = entry.checked.mtimeMs + RACY_MS;
-    const at = Math.max(Math.min(waited ? tickPast : Math.max(entry.checkedAt + CHECK_INTERVAL_MS, tickPast), Math.max(entry.checkedAt, entry.checkedFrom) + CHECK_INTERVAL_MS), pacedAt(entry));
+    const at = Math.max(Math.min(waited ? tickPast : Math.max(entry.checkedAt + CHECK_INTERVAL_MS, tickPast), Math.max(entry.checkedAt, entry.checkedFrom) + CHECK_INTERVAL_MS), pacedAt(entry, now));
     return now >= at ? "check" : at;
   }
   if (entry.checked === null || entry.checkedThrough < entry.offset || (entry.waiters > 0 && entry.checks < entry.wanted)) return "check";
   if (entry.checkedFrom - entry.checked.mtimeMs < RACY_MS || now < entry.checkedFrom || (entry.cutAt !== null && entry.offset < entry.version.size)) {
-    const at = Math.max(Math.max(entry.checkedAt, entry.checkedFrom) + CHECK_INTERVAL_MS, pacedAt(entry));
+    const at = Math.max(Math.max(entry.checkedAt, entry.checkedFrom) + CHECK_INTERVAL_MS, pacedAt(entry, now));
     return now >= at ? "check" : at;
   }
   const grewAt = entry.lastGrewAt > now ? now : entry.lastGrewAt;
   const dirtyAt = entry.dirtySince === -Infinity || entry.dirtySince > now ? grewAt : entry.dirtySince;
-  const at = Math.max(entry.checkedAt + CHECK_INTERVAL_MS, Math.min(grewAt + CHECK_INTERVAL_MS, dirtyAt + MAX_UNVERIFIED_MS), pacedAt(entry));
+  const at = Math.max(entry.checkedAt + CHECK_INTERVAL_MS, Math.min(grewAt + CHECK_INTERVAL_MS, dirtyAt + MAX_UNVERIFIED_MS), pacedAt(entry, now));
   return now >= at ? "check" : at;
 }
 
@@ -403,6 +405,7 @@ async function step(entry: Entry): Promise<void> {
             entry.checkedThrough = 0;
             entry.checkedFrom = Date.now();
             entry.checkedAt = entry.checkedFrom;
+            entry.whole = Math.max(entry.limit, entry.version.size);
             entry.checkedTick = performance.now();
           }
           const extendsChecked = entry.checked !== null && sameVersion(entry.checked, now) && entry.checkedThrough === entry.offset;
@@ -567,7 +570,8 @@ async function check(entry: Entry, file: TranscriptFile, now: HistoryVersion, st
     entry.checkedAt = Date.now();
     entry.check = { next: 0, version: now, at: entry.checkedAt, tick: performance.now() };
     entry.checks++;
-    if (entry.offset > wholeChecks.free) paidUntil = entry.checkedAt + paid(entry.offset);
+    entry.whole = entry.offset;
+    if (entry.whole > wholeChecks.free) [paidFrom, paidUntil] = [entry.checkedAt, entry.checkedAt + paid(entry.whole)];
   }
   const pass = entry.check;
   while (pass.next < entry.spans.length) {
@@ -612,7 +616,7 @@ async function check(entry: Entry, file: TranscriptFile, now: HistoryVersion, st
 
 export function resetCommandHistory(): void {
   generation++;
-  paidUntil = -Infinity;
+  paidFrom = paidUntil = -Infinity;
   cancel.abort();
   cancel = new AbortController();
   for (const entry of [...entries.values()]) discard(entry);

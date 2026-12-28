@@ -1405,6 +1405,37 @@ describe("incremental state machine parity and I/O (#5607)", () => {
     return { ...s, prefix };
   }
 
+  it("reads a long record whole at the pace of its last reading, however fast it grows since, and also after the clock was set back", async () => {
+    const old = Math.floor(Date.now() / 1000) - 60, body = notice("suite").replace("enqueue", "dequeue") + filler.repeat(4);
+    release.push(paceWholeChecksForTests(MIB, 3 * MIB / 60_000));
+    let clockNow = Date.now();
+    using _clock = spyOn(Date, "now").mockImplementation(() => clockNow);
+    // what is appended costs more than the pace: with it counted in, a check would move on for ever
+    const more = json({ type: "progress", value: "x".repeat(400 * 1024) });
+    // a second one of its kind, once the clock was set back by an hour
+    for (const [name, back] of [["fast.jsonl", 0], ["after-the-clock.jsonl", 3_600_000]] as const) {
+      const s = fixture(name);
+      writeFileSync(s.path, body);
+      utimesSync(s.path, old, old);
+      // the one before has been read whole just now, and paid for from here on
+      clockNow -= back;
+      expect(await waitCommandHistory(s.path, body.length)).toMatchObject({ complete: true, ends: [] });
+      release.push(watchCommandHistory(s.path, () => {})!);
+      // written over and grown before anybody looks: at the same length it would be read anew at once
+      patchAt(s.path, 0, notice("suite"));
+      let passes = 0;
+      do {
+        clockNow += 5_500;
+        appendFileSync(s.path, more);
+        commandHistory(s.path, body.length, true);
+        await commandHistorySettled();
+      } while (++passes < 40 && !commandHistory(s.path, body.length, false)!.ends.length);
+      // its own reading is paid for in a minute, and that of the one before is over with its clock
+      expect(passes).toBeGreaterThanOrEqual(10);
+      expect(passes).toBeLessThan(16);
+    }
+  }, 20_000);
+
   it("tells an end that was appended to a record over 64 MiB within a moment, also while no whole check of it is due", async () => {
     const s = fixture("longest.jsonl"), last = 16 * MIB;
     // as Claude writes: each end on a line of its own behind what is there
