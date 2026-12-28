@@ -48,7 +48,10 @@ export function Lines({ own, most, mark = null, go: to = mark, wrap, label, chil
     // a keyboard that comes up after it leaves less room
     const room = new ResizeObserver(again);
     for (const one of [host, ...host.children]) room.observe(one);
-    const over = (): void => { isOver = true; host.style.overflowAnchor = ""; host.removeEventListener("scroll", moved); room.disconnect(); document.fonts?.removeEventListener("loadingdone", again); };
+    // lines that somebody unfolds come between them
+    const news = new MutationObserver((all) => { for (const { addedNodes } of all) for (const one of addedNodes) if (one instanceof Element) room.observe(one); again(); });
+    news.observe(host, { childList: true });
+    const over = (): void => { isOver = true; host.style.overflowAnchor = ""; host.removeEventListener("scroll", moved); room.disconnect(); news.disconnect(); document.fonts?.removeEventListener("loadingdone", again); };
     const moved = (): void => { if (host.scrollTop !== at) over(); };
     host.addEventListener("scroll", moved);
     return over;

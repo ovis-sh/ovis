@@ -11885,6 +11885,25 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(files);
   } },
 
+  "what is found in the changed lines stays in sight as the lines above it that did not change are unfolded": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const path = "src/routes/payments.ts", same = Array.from({ length: 450 }, (_, i) => `// line ${i + 1} ${"longword ".repeat(i % 5 * 8)}`);
+    pc.files.set(`/home/me/shop/${path}`, `${[...same, "const cached = 1;", "const b = 2;"].join("\n")}\n`);
+    pc.patches.set(path, `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -451,1 +451,2 @@\n+const cached = 1;\n const b = 2;\n`);
+    await open("/pane/pay/changes");
+    await page.getByRole("button", { name: path, exact: true }).tap();
+    await page.getByRole("button", { name: "Find in these lines", exact: true }).tap();
+    await page.keyboard.type("cached");
+    await see(page.getByText("1 of 1", { exact: true }));
+    const box = page.locator("pre.lines"), found = box.locator("[data-mark]");
+    const place = (): Promise<number> => found.evaluate((row) => { const box = row.closest("pre")!; return (row.getBoundingClientRect().top - box.getBoundingClientRect().top) / box.clientHeight; });
+    await page.getByRole("button", { name: "450 unchanged lines" }).tap();
+    await see(box.locator("[data-n='450']"));
+    await page.evaluate("new Promise((done) => { let n = 0; const next = () => { if (++n > 15) done(); else requestAnimationFrame(next); }; next(); })");
+    const at = await place();
+    ok(at > 0 && at < 1, `it stands at ${at} of the box`);
+  } },
+
   "files: the documents alone, how large each is, the folder above and that of the person": { async walk({ page, pc, open }) {
     pc.files.set("/home/me/shop/docs/refunds.md", "# Refunds");
     pc.files.set("/home/me/todo.md", "later");
