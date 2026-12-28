@@ -1,4 +1,4 @@
-import { realpath, stat } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { Command, Running } from "../agent.ts";
 import { folders, inside, json, listed, own, text, upwards, yaml } from "../commands.ts";
@@ -75,7 +75,8 @@ async function filesIn(folder: string, deep: boolean): Promise<string[]> {
     seen.add(place);
     const { folders, files } = await inside(at, room);
     all.push(...files.sort().filter((file) => file.endsWith(".md") && !left(file)));
-    if (deep) next.push(...folders.sort());
+    // a link would lead out of it
+    if (deep) next.push(...(await Promise.all(folders.sort().map(async (one) => await lstat(one).then((is) => is.isDirectory(), () => false) ? [one] : []))).flat());
   }
   return all;
 }
@@ -89,7 +90,8 @@ async function portable(at: string): Promise<boolean | null> {
     && ["version", "description", "homepage", "repository", "license"].every((key) => says[key] === undefined || typeof says[key] === "string");
 }
 const isPortable = ({ name, file, fields }: Skill): boolean => fields["name"] === basename(dirname(file)) && name.length <= 64 && name === name.toLowerCase() && /^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u.test(name) && String(fields["description"]).length <= 1024
-  && Object.keys(fields).every((key) => ["name", "description", "license", "allowed-tools", "metadata", "compatibility"].includes(key)) && ["license", "allowed-tools", "compatibility"].every((key) => fields[key] === undefined || typeof fields[key] === "string");
+  && Object.keys(fields).every((key) => ["name", "description", "license", "allowed-tools", "metadata", "compatibility"].includes(key)) && ["license", "allowed-tools", "compatibility"].every((key) => fields[key] === undefined || typeof fields[key] === "string")
+  && (typeof fields["compatibility"] !== "string" || fields["compatibility"].length <= 500) && (fields["metadata"] === undefined || (fields["metadata"] !== null && typeof fields["metadata"] === "object" && !Array.isArray(fields["metadata"]) && Object.values(fields["metadata"]).every((value) => typeof value === "string")));
 
 /** What a second skill of one name is called by: its plugin, the folder that has it, or the program it is made for. */
 function spaceOf(file: string, { plugin, of }: Place): string {
@@ -118,7 +120,7 @@ export async function commands(folder: string, processes: Running["processes"] =
 
   const plugins = async (): Promise<Place[]> => {
     const isOurs = Array.isArray(ours["extensions"]), named = either("extensions").map((at): Place => ({ at: expand(at), level: isOurs ? "Project" : "User", of: "omp-plugins", isPlugin: true })), installed = new Map<string, Place>(), bought = new Map<string, Place[]>();
-    const nearest = (await Promise.all(all.map(async (at) => await isThere(join(at, ".omp")) || await isThere(join(at, ".git")) ? [at] : []))).flat()[0] ?? folder, repository = last === null ? top! : folder;
+    const nearest = (await Promise.all(all.map(async (at) => await isThere(join(at, ".omp")) || await isThere(join(at, ".git")) ? [at] : []))).flat()[0] ?? folder, repository = (await Promise.all(all.map(async (at) => await isThere(join(at, ".git")) ? [at] : []))).flat()[0] ?? folder;
     const scopes = [user(join(root, "plugins"), "omp-plugins"), near(join(nearest, ".omp", "plugins"), "omp-plugins")], off = strings((await json(join(folder, ".omp", "plugin-overrides.json")))["disabled"]);
     for (const { at, level, of } of scopes) {
       const [lock, wanted] = await Promise.all([json(join(at, "omp-plugins.lock.json")), json(join(at, "package.json"))]), known = object(lock["plugins"]);
@@ -137,7 +139,7 @@ export async function commands(folder: string, processes: Running["processes"] =
     }
     return [...named, ...installed.values(), ...[...bought.values()].flat()];
   };
-  const forms = await Promise.all((await plugins()).map(async (place) => ({ place, form: await portable(place.at) }))), kept = (isBought: boolean): Place[] => forms.flatMap(({ place, form }) => form === null && (place.plugin !== undefined) === isBought ? [place] : []), strict = forms.flatMap(({ place, form }) => form ? [place] : []);
+  const forms = await Promise.all((await plugins()).map(async (place) => ({ place, form: await portable(place.at) }))), kept = (isBought: boolean): Place[] => forms.flatMap(({ place, form }) => form === null && (place.plugin !== undefined) === isBought ? [place] : []), strict = [true, false].flatMap((isBought) => forms.flatMap(({ place, form }) => form && (place.plugin !== undefined) === isBought ? [place] : []));
   /** Where a plugin has them: its manifest may name other folders in it. */
   const foldersOf = async ({ at, plugin }: Place, kind: "skills" | "commands"): Promise<string[]> => {
     if (plugin === undefined) return [join(at, kind)];

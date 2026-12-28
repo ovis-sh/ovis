@@ -62,15 +62,21 @@ it("offers the skills and commands of the plugins that are on, by the folders th
   put("strict/plugin.json", JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "strict" }));
   skill("strict/skills/fits", undefined, "name: fits\n"); skill("strict/skills/odd", undefined, "name: odd\nextra: 1\n"); skill("outside/slips", undefined, "name: slips\n"); symlinkSync(join(home, "outside/slips"), join(home, "strict/skills/slips"), "junction");
   skill("cache/hud/skills/bought"); put("cache/hud/tools/check.md", command); put("outside/stray.md", command); put("cache/hud/.claude-plugin/plugin.json", JSON.stringify({ commands: ["./tools", "../../outside"] })); skill("cache/off/skills/turned-off");
-  installed({ "hud@shop": [{ installPath: join(home, "cache/hud") }, null], "off@shop": [{ installPath: join(home, "cache/off"), enabled: false }], odd: 1 });
+  skill("strict/skills/heavy", undefined, "name: heavy\nmetadata:\n  size: 3\n");
+  // two for any program: the one that was bought goes before
+  skill("strict/skills/both", undefined, "name: both\n"); put("cache/any/plugin.json", JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json", name: "any" })); skill("cache/any/skills/both", "Written for any", "name: both\n");
+  // of a project it is there in that project alone
+  for (const of of ["here", "elsewhere"]) skill(`cache/${of}/skills/of-${of}`);
+  installed({ "any@shop": [{ installPath: join(home, "cache/any") }], "here@shop": [{ installPath: join(home, "cache/here"), scope: "project", projectPath: join(home, "shop") }], "elsewhere@shop": [{ installPath: join(home, "cache/elsewhere"), scope: "project", projectPath: join(home, "other") }], "hud@shop": [{ installPath: join(home, "cache/hud") }, null], "off@shop": [{ installPath: join(home, "cache/off"), enabled: false }], odd: 1 });
   put(".omp/plugins/omp-plugins.lock.json", JSON.stringify({ plugins: { on: {}, off: { enabled: false } } }));
   for (const name of ["on", "off"]) { put(`.omp/plugins/node_modules/${name}/package.json`, JSON.stringify({ omp: {} })); skill(`.omp/plugins/node_modules/${name}/skills/pack-${name}`); }
-  expect(await offered()).toEqual([...skills("bought", "fits", "of-ext", "pack-on"), "hud:check", "run-ext"].sort());
+  expect(await offered()).toEqual([...skills("both", "bought", "fits", "of-ext", "of-here", "pack-on", "strict/both"), "hud:check", "run-ext"].sort());
   put(".claude/settings.json", JSON.stringify({ enabledPlugins: { "hud@shop": false } }));
-  expect(await offered()).toEqual([...skills("fits", "of-ext", "pack-on"), "run-ext"].sort());
+  expect(await offered()).toEqual([...skills("both", "fits", "of-ext", "of-here", "pack-on", "strict/both"), "run-ext"].sort());
 }));
 
-it("offers command files and prompts, but none that Git leaves alone or that is called like what omp does itself", () => withHome(async ({ put, offered }) => {
+it("offers command files and prompts, but none that Git leaves alone or that is called like what omp does itself", () => withHome(async ({ home, put, offered }) => {
+  put("outside/stray.md", "---\ndescription: Written here\n---\n"); mkdirSync(join(home, ".claude/commands"), { recursive: true }); symlinkSync(join(home, "outside"), join(home, ".claude/commands/out"), "junction");
   for (const file of [`${WEB}/.omp/commands/deploy.md`, `${WEB}/.omp/commands/mine.md`, `${WEB}/.omp/commands/kept.md`, ".claude/commands/team/check.md", `${AGENT}/prompts/model.md`, `${AGENT}/prompts/q.md`, `${AGENT}/prompts/deep/ask.md`, `${WEB}/.github/prompts/from-github.prompt.md`, `${WEB}/.github/prompts/note.md`]) put(file, "---\ndescription: Written here\n---\n");
   put(".codex/prompts/file.md", "---\nname: renamed\ndescription: Written: with a colon [in] it\n---\n");
   put("shop/.gitignore", "# mine\nmine.md\n/kept.md\n");
