@@ -34,6 +34,20 @@ describe("one host over an injected transport", () => {
     ]);
   });
 
+  it("requests GPU readings only when enabled for the selected PC", async () => {
+    const { client, calls } = fixture(Response.json({}), Response.json({}), Response.json({}), Response.json({}));
+    await client.settings.fetchSystem("local");
+    await client.settings.fetchSystem("local", undefined, true);
+    await client.settings.fetchSystem("other-pc");
+    await client.settings.fetchSystem("other-pc", undefined, true);
+    expect(calls.map(({ path }) => path)).toEqual([
+      "/api/system",
+      "/api/system?gpu=1",
+      "/api/machines/other-pc/system",
+      "/api/machines/other-pc/system?gpu=1",
+    ]);
+  });
+
   it("expands a compact roster and retries an unreadable one with the full fields", async () => {
     const compact = { id: "pc", snapshot: { panes: [], agent_refs: [] } };
     const broken = { id: "pc", snapshot: { panes: [], agent_refs: [{ pane_id: "unknown" }] } };

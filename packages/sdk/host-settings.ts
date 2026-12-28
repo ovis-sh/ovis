@@ -227,8 +227,9 @@ export function createSettingsRequests(http: HostHttp) {
     return getJson("/api/runtime/move", { cache: "no-store", signal });
   }
 
-  function fetchSystem(machineId: string, signal?: AbortSignal): Promise<unknown> {
-    return getJson(machinePath(machineId, "system"), { cache: "no-store", ...(signal && { signal }) });
+  function fetchSystem(machineId: string, signal?: AbortSignal, includeGpu = false): Promise<unknown> {
+    const path = machinePath(machineId, "system");
+    return getJson(includeGpu ? `${path}?gpu=1` : path, { cache: "no-store", ...(signal && { signal }) });
   }
 
   return {

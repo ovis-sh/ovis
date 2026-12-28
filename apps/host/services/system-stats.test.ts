@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import type { SystemGpu } from "../../../packages/protocol/system.ts";
 import { cpuPercent, cpuTimesOf, createSystemSampler, DISK_STALE_MS, diskOf, diskReader, type ReadPath, handleSystemRequest, parseMeminfo, parseVmStat, realIo, STALE_MS, type SystemIo } from "./system-stats.ts";
 
 const MEMINFO = `MemTotal:       16384000 kB
@@ -214,6 +215,68 @@ describe("the sampler", () => {
     await late.promise;
     advance(5000);
     expect((await sampler.read()).disks[0]?.percent).toBe(60);
+  });
+
+  it("samples GPUs only for details GETs and shares recent results", async () => {
+    const gpu = { name: "GPU", percent: 0, vram: null };
+    const pending = Promise.withResolvers<SystemGpu[]>();
+    const { io, advance } = fakeIo();
+    let asked = 0;
+    const sampler = createSystemSampler(io, { readGpuStats: () => { asked += 1; return pending.promise; } });
+    const request = async (query = "", method = "GET") => {
+      const response = await handleSystemRequest(new Request(`http://x/api/system${query}`, { method }), sampler);
+      return response.json();
+    };
+
+    expect(await request()).not.toHaveProperty("gpus");
+    expect(await request("?gpu=0")).not.toHaveProperty("gpus");
+    expect(await request("?gpu=1", "HEAD")).not.toHaveProperty("gpus");
+    expect(asked).toBe(0);
+
+    const first = request("?gpu=1");
+    const second = request("?gpu=1");
+    expect(await request()).not.toHaveProperty("gpus");
+    expect(asked).toBe(1);
+    pending.resolve([gpu]);
+    for (const report of await Promise.all([first, second])) expect(report).toMatchObject({ gpus: [gpu], cpu_count: 4 });
+
+    expect(await request("?gpu=1")).toMatchObject({ gpus: [gpu] });
+    expect(await request()).not.toHaveProperty("gpus");
+    expect(asked).toBe(1);
+    advance(5000);
+    expect(await request("?gpu=1")).toMatchObject({ gpus: [gpu] });
+    expect(asked).toBe(2);
+  });
+
+  it("returns base readings after the GPU deadline and never retries while the provider is stuck", async () => {
+    const late = Promise.withResolvers<SystemGpu[]>();
+    const gpu = { name: "GPU", percent: 64, vram: null };
+    const { io, advance } = fakeIo();
+    let asked = 0;
+    const sampler = createSystemSampler(io, { gpuCapMs: 20, readGpuStats: () => { asked += 1; return late.promise; } });
+    expect(await sampler.read(true)).toMatchObject({ cpu_count: 4, gpus: [] });
+    advance(5000);
+    expect(await sampler.read(true)).toMatchObject({ cpu_count: 4, gpus: [] });
+    expect(asked).toBe(1);
+    late.resolve([gpu]);
+    await late.promise;
+    await sampler.read();
+
+    expect(await sampler.read(true)).toMatchObject({ gpus: [gpu] });
+    expect(asked).toBe(1);
+  });
+
+  it("briefly caches rejected GPU probes without affecting base reports", async () => {
+    let asked = 0;
+    const { io, advance } = fakeIo();
+    const sampler = createSystemSampler(io, { readGpuStats: async () => { asked += 1; throw new Error("No GPU driver"); } });
+    expect(await sampler.read(true)).toMatchObject({ gpus: [] });
+    expect(await sampler.read(true)).toMatchObject({ gpus: [] });
+    expect(await sampler.read()).not.toHaveProperty("gpus");
+    expect(asked).toBe(1);
+    advance(5000);
+    expect(await sampler.read(true)).toMatchObject({ gpus: [] });
+    expect(asked).toBe(2);
   });
 
   it("serves GET as JSON that is never cached, and refuses writes", async () => {

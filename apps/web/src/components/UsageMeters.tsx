@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { Check, ChevronDown, ChevronRight, Clock, Layers, Monitor, RefreshCw, RotateCw, Server } from "lucide-react";
+import { ChevronDown, ChevronRight, Clock, RefreshCw, RotateCw } from "lucide-react";
 
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
 import type { ProviderUsage, UsageCredits, UsageWindow } from "../../../../packages/protocol/protocol.ts";
@@ -44,12 +44,12 @@ import {
   type WindowSeverity,
 } from "../lib/usage.ts";
 import { AgentMark } from "./AgentMark.tsx";
+import { PcSourceMenu } from "./PcSourceMenu.tsx";
 import { Skeleton } from "./Skeleton.tsx";
 import { badgeClasses } from "./ui/Badge.tsx";
 import { Button } from "./ui/Button.tsx";
 import { cn } from "./ui/cn.ts";
 import { framePanelClasses } from "./ui/Frame.tsx";
-import { UiMenu, UiMenuContent, UiMenuRadioGroup, UiMenuRadioItem, UiMenuTrigger } from "./ui/Menu.tsx";
 import { UiMeterBar, type MeterTone } from "./ui/Meter.tsx";
 import { tally, usageCounters } from "../lib/usageCounters.ts";
 import { UiPopover, UiPopoverContent, UiPopoverTrigger } from "./ui/Popover.tsx";
@@ -454,12 +454,9 @@ export function UsageMeters({ onLocalLogin, watching = false }: { /** opens a si
       kind: "remote" as const,
     })),
   ];
-  const selected = sources.find((source) => source.id === selectedSourceValue);
-  const sourceName = selected?.label ?? `${selectedSourceValue} · ${t("Offline")}`;
-  if (!selected && selectedSourceValue !== ALL_USAGE_MACHINES) {
-    sources.push({ id: selectedSourceValue, label: sourceName, kind: "remote" });
+  if (!sources.some((source) => source.id === selectedSourceValue) && selectedSourceValue !== ALL_USAGE_MACHINES) {
+    sources.push({ id: selectedSourceValue, label: `${selectedSourceValue} · ${t("Offline")}`, kind: "remote" });
   }
-  const SourceIcon = selectedSourceValue === ALL_USAGE_MACHINES ? Layers : selectedSourceValue ? Server : Monitor;
   const drawn = settings.showUsage && (shown.length > 0 || selectable);
   usePhoneSheetBack(() => setOpen(false), open && drawn);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -549,33 +546,14 @@ export function UsageMeters({ onLocalLogin, watching = false }: { /** opens a si
               <span className="shrink-0 text-text-strong text-sm font-semibold tracking-[var(--tracking-tight)] leading-none">{t("Subscription usage")}</span>
               <div className="ml-auto flex items-center gap-1 pointer-coarse:gap-2 min-w-0">
                 {selectable && (
-                  <UiMenu>
-                    <UiMenuTrigger
-                      disabled={watching}
-                      aria-label={`${t("Read usage from")} · ${sourceName}`}
-                      title={sourceName}
-                      className={cn(
-                        "usage-source-trigger relative inline-flex items-center gap-1 min-w-0 max-w-[136px] h-[var(--pointer-target)] px-2 rounded-sm border [border-width:var(--hairline)] border-border-hairline bg-control-bg shadow-highlight text-xs font-medium text-text cursor-pointer hover-fine:hover:bg-hover data-[popup-open]:bg-hover transition-colors focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)] disabled:opacity-60",
-                        COARSE_HIT_EXPANDER,
-                      )}
-                    >
-                      <SourceIcon size={11} aria-hidden="true" className="shrink-0 text-text-dim" />
-                      <span className="truncate flex-1 text-left">{sourceName}</span>
-                      <ChevronDown size={10} aria-hidden="true" className="shrink-0 text-text-dim" />
-                    </UiMenuTrigger>
-                    <UiMenuContent overModal side="bottom" align="end" sideOffset={4} aria-label={t("Read usage from")}
-                      className="w-[max(180px,var(--anchor-width))] max-w-[calc(100vw-24px)] [scrollbar-width:thin]">
-                      <UiMenuRadioGroup value={selectedSourceValue} onValueChange={(id) => update({ usageSource: id })}>
-                        {sources.map(({ id, label, kind }) => (
-                          <UiMenuRadioItem closeOnClick key={id || "__local__"} value={id} className="w-full aria-checked:bg-hover [@media(pointer:coarse)]:min-h-11">
-                            {kind === "all" ? <Layers aria-hidden="true" /> : kind === "remote" ? <Server aria-hidden="true" /> : <Monitor aria-hidden="true" />}
-                            <span className="flex-1 truncate" title={label}>{label}</span>
-                            {selectedSourceValue === id && <Check aria-hidden="true" />}
-                          </UiMenuRadioItem>
-                        ))}
-                      </UiMenuRadioGroup>
-                    </UiMenuContent>
-                  </UiMenu>
+                  <PcSourceMenu
+                    label={t("Read usage from")}
+                    value={selectedSourceValue}
+                    sources={sources}
+                    onValueChange={(id) => update({ usageSource: id })}
+                    disabled={watching}
+                    className="usage-source-trigger"
+                  />
                 )}
                 <button
                   type="button"

@@ -626,7 +626,8 @@ describe("usage API", () => {
 
 describe("system API", () => {
   const report: SystemReport = { sampled_at: 1, platform: "linux", uptime_s: 5, cpu_count: 2, cpu_percent: 10, memory: null, load: null, disks: [] };
-  const sampler = { read: async () => report };
+  const detailed: SystemReport = { ...report, gpus: [{ name: "GPU 0", percent: 17, vram: { used: 2 ** 30, total: 2 ** 33 } }] };
+  const sampler = { read: async (includeGpu = false) => includeGpu ? detailed : report };
 
   it("answers GET without caching and keeps it behind the token gate", async () => {
     const dir = mkdtempSync(join(tmpdir(), "herdr-system-contract-"));
@@ -638,6 +639,11 @@ describe("system API", () => {
       expect(answered.status).toBe(200);
       expect(answered.headers.get("cache-control")).toBe("no-store");
       expect(await answered.json()).toEqual(report);
+      const details = await fetch(`http://localhost:${open.port}/api/system?gpu=1`);
+      expect(details.headers.get("cache-control")).toBe("no-store");
+      expect(await details.json()).toEqual(detailed);
+      expect((await fetch(`http://localhost:${gated.port}/api/system?gpu=1`)).status).toBe(401);
+      expect((await fetch(`http://localhost:${machineServer.port}/api/system?gpu=1`)).status).toBe(404);
       expect((await fetch(`http://localhost:${gated.port}/api/system`)).status).toBe(401);
       const withToken = await fetch(`http://localhost:${gated.port}/api/system`, { headers: { authorization: "Bearer system-test-token" } });
       expect(withToken.status).toBe(200);

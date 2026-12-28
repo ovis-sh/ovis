@@ -10,7 +10,11 @@ export interface SystemState {
   unavailable: boolean;
 }
 
-export function useSystemStats(machineId: string, enabled: boolean, retryKey: string): SystemState {
-  const { answer, unavailable } = usePcPoll(fetchSystem, SYSTEM_TIMING, machineId, enabled, retryKey);
+function fetchSystemDetails(machineId: string, signal: AbortSignal): Promise<SystemReport> {
+  return fetchSystem(machineId, signal, true);
+}
+
+export function useSystemStats(machineId: string, enabled: boolean, retryKey: string, details = false): SystemState {
+  const { answer, unavailable } = usePcPoll(details ? fetchSystemDetails : fetchSystem, SYSTEM_TIMING, machineId, enabled, retryKey);
   return { report: answer, unavailable };
 }
