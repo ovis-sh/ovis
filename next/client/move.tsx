@@ -127,7 +127,7 @@ function Result({ plan, status }: { plan: MovePlan; status: Extract<MoveStatus, 
 const NONE: MovePlan = { workspaces: [], panes: [], ready: false, revision: "" };
 /** Shows what becomes of every pane, begins the move, and stays with it until it is over. `hears` keeps the PC's last answer for the row that opened this. */
 export function Move({ own, answer, hears, moved, onSwitch, onClose }: { own: PcView; answer: Answer; hears: (answer: Answer) => void; /** It is done: the PC begins anew on herdr-core. */ moved: () => void; onSwitch: () => void; onClose: () => void }): ReactNode {
-  const [busy, setBusy] = useState(false), [failed, setFailed] = useState<string | null>(null), [seen, setSeen] = useState(false), [all, setAll] = useState<MoveStopAllOffer | null>(null), [agreed, setAgreed] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false), [looks, setLooks] = useState(false), /** Something is being done, which the window stays with; a plan that is only asked for anew holds nobody. */ stays = busy && !looks, [failed, setFailed] = useState<string | null>(null), [seen, setSeen] = useState(false), [all, setAll] = useState<MoveStopAllOffer | null>(null), [agreed, setAgreed] = useState<string | null>(null);
   const { status } = answer, { state } = status, ended = state === "rolled_back" || state === "interrupted";
   const view = state === "waiting" || state === "moving" || state === "done" ? state : ended && !seen ? "result" : "plan", plan = answer.available ? answer.plan : NONE;
   // what a press has just read is not put back by an answer from before it
@@ -158,17 +158,17 @@ export function Move({ own, answer, hears, moved, onSwitch, onClose }: { own: Pc
     }
     return agentIn(pane) !== null && <a className={BTN} href={linkTo(own, pane.pane_id)}>{say("Open the agent's pane")}</a>;
   };
-  const no = <button type="button" className={BTN} disabled={busy} onClick={onClose}>{say(view === "plan" ? "Cancel" : "Close")}</button>;
+  const no = <button type="button" className={BTN} disabled={stays} onClick={onClose}>{say(view === "plan" ? "Cancel" : "Close")}</button>;
   // what a press does may put another button in its place, which the second press of a double one is not for
   const once = (event: MouseEvent): void => { if (event.detail > 1) { event.preventDefault(); event.stopPropagation(); } };
-  return <Window wide title={say("Move everything to herdr-core")} busy={busy} onClose={onClose} foot={<div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2" onClickCapture={once}>{
+  return <Window wide title={say("Move everything to herdr-core")} busy={stays} onClose={onClose} foot={<div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2" onClickCapture={once}>{
     view === "plan" ? <><button type="button" className={`${BTN_GHOST} mr-auto`} disabled={busy} onClick={onSwitch}>{say("Switch the view only, without moving")}</button>{no}
       <button type="button" className={BTN_PRIMARY} disabled={busy || !agrees || !answer.available} onClick={() => void act(async () => { await ask(own, "", { body: { revision: plan.revision } }); setSeen(false); })}>{say(plan.ready ? "Move everything" : "Move everything once all work is done")}</button></>
     : view === "waiting" ? all ? <><button type="button" className={BTN} disabled={busy} onClick={() => setAll(null)}>{say("Back")}</button><button type="button" className={BTN_DANGER} disabled={busy} onClick={() => { const { token } = all; setAll(null); void act(() => ask(own, "/stop-all", { body: { token } })); }}>{say("End and move")}</button></>
       : <><button type="button" className={BTN} disabled={busy} onClick={() => void act(() => ask(own, "", { method: "DELETE" }))}>{say("Cancel")}</button>
         <button type="button" className={BTN_PRIMARY} disabled={busy || !untried} onClick={() => void act(async () => { const asked = await ask(own, "/stop-all", { body: {} }) as MoveStopAllOffer; if (asked.panes.length > 0) setAll(asked); })}>{say(untried ? "End all and move now" : "Waiting for work to finish…")}</button></>
     : view === "result" ? <>{no}{offer && offer.panes.length > 0 && <button type="button" className={BTN} disabled={busy} onClick={() => void act(() => ask(own, "/reopen", { body: offer }))}>{offer.panes.length === 1 ? say("Reopen 1 agent in herdr") : say("Reopen {n} agents in herdr", { n: offer.panes.length })}</button>}
-      {answer.available && <button type="button" className={BTN_PRIMARY} disabled={busy} onClick={() => void act(async () => setSeen(true))}>{say("Try again")}</button>}</>
+      {answer.available && <button type="button" className={BTN_PRIMARY} disabled={busy} onClick={() => { setLooks(true); void act(async () => setSeen(true)).finally(() => setLooks(false)); }}>{say("Try again")}</button>}</>
     : no}</div>}>
     <div data-move={view} onClickCapture={once} className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain px-5 pt-1 pb-5">
       {view === "plan" && <Plan plan={plan} />}

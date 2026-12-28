@@ -447,10 +447,16 @@ export const SETTINGS_WAYS: Ways = {
     await window.getByRole("button", { name: "Reopen 1 agent in herdr" }).dblclick();
     await see(window.getByText("Some terminals the move started on herdr-core may still run."));
     deepEqual(pc.moveAsked, [["POST /reopen", { move: "m1", panes: ["p1"] }]]);
+    // the plan is asked for anew, and whoever wants to leave meanwhile is not held; but nothing is begun with one that may be old
+    const held = Promise.withResolvers<void>(), isPlan = (url: URL): boolean => url.pathname.endsWith("/api/runtime/move");
+    await page.route(isPlan, async (route) => { await held.promise; await route.continue().catch(() => {}); });
     await window.getByRole("button", { name: "Try again" }).click();
     await see(window.locator('[data-moves="p1"]'));
+    equal(await window.getByRole("button", { name: /^Move everything|^Wait/ }).isDisabled(), true);
     await page.keyboard.press("Escape");
     await gone(window);
+    held.resolve();
+    await page.unroute(isPlan);
     // one that an earlier move left holds the next one back
     pc.moveAsked.length = 0;
     pc.runtimeMove = { ...moveOf(), previous: { checked: true, shells: 1, running: [{ command: "vim", cwd: "/home/me/shop" }], others: 0 } } as MovePlanResponse;
