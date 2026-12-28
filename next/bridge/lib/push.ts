@@ -309,6 +309,8 @@ async function unsubscribeDevice(): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("The PC did not answer")), PC_ANSWERS_MS); });
   try {
-    await Promise.all([Promise.race([unregisterPushSubscription(subscription.endpoint).then(() => { pcTook(null); }), late]), subscription.unsubscribe()]);
+    // an answer that comes late may find that the PC has another one by now
+    const gone = unregisterPushSubscription(subscription.endpoint).then(() => { if (pcTaken() === subscription.endpoint) pcTook(null); });
+    await Promise.all([Promise.race([gone, late]), subscription.unsubscribe()]);
   } finally { clearTimeout(timer); }
 }

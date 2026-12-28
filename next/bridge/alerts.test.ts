@@ -2,6 +2,7 @@ import { afterEach, expect, it } from "bun:test";
 import type { Entity, Pane } from "../protocol/v1.ts";
 import type { Transport } from "./lib/transport.ts";
 import { nextPc } from "./lib/nextShell.ts";
+import { pushStillStands } from "./lib/push.ts";
 import { fakeIndexedDB } from "./lib/indexedDB.fake.ts";
 import { memoryStorage, withLanguages } from "./lib/test-helpers.ts";
 import { type Shown, stayRegistered, test, tidyAlerts, troubled, turnOff, turnOn, wishes } from "./alerts.ts";
@@ -168,4 +169,30 @@ it("gives a browser's address up before the PC has answered", () => inBrowser(as
   while (held()) { if (Date.now() > deadline) throw new Error("The browser waits for the PC"); await Bun.sleep(5); }
   answer.resolve(Response.json({ ok: true }));
   await off;
+}));
+
+it("keeps what it knows of a new address where the PC's answer about the one before comes only then", () => inBrowser(async () => {
+  localStorage.setItem("ovis:settings", JSON.stringify({ alertsOn: true }));
+  const { pushManager } = (await navigator.serviceWorker.getRegistration())!, first = await pushManager.getSubscription() as unknown as Record<string, unknown>;
+  let now: PushSubscription | null = { ...first, unsubscribe: async () => { now = null; return true; } } as unknown as PushSubscription;
+  const second = { ...first, endpoint: "https://push.example/two", toJSON: () => ({ endpoint: "https://push.example/two", keys: {} }) } as unknown as PushSubscription;
+  Object.assign(pushManager, { getSubscription: async () => now, subscribe: async () => now = second });
+  const answer = Promise.withResolvers<Response>(), asked = Promise.withResolvers<void>(), { setTimeout } = globalThis, late: (() => void)[] = [];
+  const says = Response.json({ public_key: "a2V5", ok: true });
+  // the ten seconds that the PC has are over when this says so
+  globalThis.setTimeout = ((end: () => void, ms?: number) => ms === 10_000 ? (late.push(end), 0) : setTimeout(end, ms)) as unknown as typeof setTimeout;
+  try {
+    const off = turnOff({ fetch: () => { asked.resolve(); return answer.promise; } } as unknown as Transport);
+    await asked.promise;
+    for (const end of late) end();
+    await off;
+  } finally { globalThis.setTimeout = setTimeout; }
+  localStorage.setItem("ovis:settings", JSON.stringify({ alertsOn: true }));
+  expect(await turnOn({ fetch: async () => says.clone() } as unknown as Transport)).toBe(true);
+  expect(await pushStillStands()).toBe(true);
+  // that it was read is told, and what comes of it is done before the store is asked below
+  const read = Promise.withResolvers<void>(), last = says.clone();
+  answer.resolve(new Proxy(last, { get: (of, name) => { if (name === "ok") read.resolve(); const is: unknown = Reflect.get(of, name, of); return typeof is === "function" ? is.bind(of) as unknown : is; } }));
+  await read.promise;
+  expect(await pushStillStands()).toBe(true);
 }));
