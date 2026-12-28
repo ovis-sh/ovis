@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import type { Notices } from "../protocol/v1.ts";
-import { alertTrouble, appAlerts, TURNED, turnOn, turnOnAnew } from "./alerts.ts";
+import { alertTrouble, appAlerts, TURNED, turnOn, turnOnAnew, turnsHere } from "./alerts.ts";
 import { install, installedNow, offerNow, onOffer } from "./install-app.ts";
 import { useAsks } from "./asks.ts";
 import { useMeant } from "./card.tsx";
@@ -12,7 +12,7 @@ import type { PcView } from "./pc.ts";
 import { pcOf, shownOf } from "./pcs.ts";
 import { recall, remember } from "./remember.ts";
 import { saved } from "./settings.ts";
-import { ACCOUNT, APP, devicesAt, fetch, HOME, inAppAlerts, PAGE, SERVED } from "./way.ts";
+import { ACCOUNT, APP, devicesAt, fetch, HOME, PAGE, SERVED } from "./way.ts";
 import { clock, language, t } from "./words.ts";
 
 const WORDS = {
@@ -184,13 +184,13 @@ export function Notice({ pc, pcs }: { pc: PcView; pcs: readonly PcView[] }) {
   const close = (line: Line): void => { setAway((put) => [...put, line.name]); putDown(line); };
   // the line stays until one is back: another one in its place would take the link along before the browser follows it
   const settings = (words: string, page: string, line?: Omit<Line, "text">, section?: string): ReactNode => {
-    // A PC has these pages here, and so has an app that can switch its alerts.
-    const here = section === "account" || SERVED || (page === "alerts" && inAppAlerts !== undefined), { href, onClick } = here ? { href: section ? ACCOUNT : page === "environments" ? devicesAt() : `${HOME}/settings/${page}`, onClick: () => {} } : settingsLink(live, page, section);
+    // A PC has these pages here. The app and the account sign-in still use the earlier settings.
+    const here = section === "account" || (SERVED && !(page === "alerts" && appAlerts)), { href, onClick } = here ? { href: section ? ACCOUNT : page === "environments" ? devicesAt() : `${HOME}/settings/${page}`, onClick: () => {} } : settingsLink(live, page, section);
     // over these screens that page is only laid, and the line would stand under it still
     return <a className={LINK} href={href} onClick={(event) => { if (line) { putDown(line); if (here) setTimeout(() => setAway((put) => [...put, line.name])); } onClick(event); }}>{words}</a>;
   };
   // where another page looks after the alerts, that is where they are turned on
-  const again = (turn: () => Promise<boolean>): ReactNode => SERVED && !appAlerts ? <button type="button" className={LINK} disabled={turning} onClick={() => {
+  const again = (turn: () => Promise<boolean>): ReactNode => turnsHere ? <button type="button" className={LINK} disabled={turning} onClick={() => {
     setTurning(true);
     turn().catch((error: unknown) => { console.warn(error); }).finally(() => { setTurning(false); ask((n) => n + 1); });
   }}>{turning ? WORDS.turning : WORDS.again}</button> : settings(WORDS.alerts, "alerts");

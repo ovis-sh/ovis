@@ -30,9 +30,8 @@ export const words = {
     haptics: "Vibrate on key press", attachButton: "Attach files button", clipboard: "Clipboard from a pane", images: "Show pictures in the terminal", codexDrag: "Codex panes: let Codex select and scroll",
   },
   alerts: {
-    updateApp: "This version of the app has no alerts. Update the app.", deniedPhone: "The phone allows this app no notifications. Change that in the phone's settings.",
     device: "Alerts on this device", turnOn: "Turn on alerts", turnOff: "Turn off", httpsOnly: "Push alerts need HTTPS or localhost, and on iPhone the home-screen app.",
-    denied: "Allow notifications in your browser settings, then try again.", when: "Alert me when", question: "Needs input", permission: "Needs permission",
+    denied: "Allow notifications in your browser settings, then try again.", deniedPhone: "Allow notifications for Ovis in the phone's Settings, then try again.", when: "Alert me when", question: "Needs input", permission: "Needs permission",
     longDone: "Long turn finished", anyDone: "Any turn finished", workers: "Task for another agent finished", error: "Stopped on an error", sound: "Play sounds", fromPc: (name: string) => `Alerts from ${name}`,
   },
   shortcuts: {
@@ -145,6 +144,9 @@ export const words = {
     agentTree: { label: "Agents under workspaces",
       help: "On this device, the PCs list shows each workspace's agents under it." },
     hideAgents: { label: "Hide the Agents list" },
+    agentMoves: { label: "Agents on a web page",
+      help: "What an agent does on a web page is shown over it, on this device. Full: its pointer moves, and a press is marked. Quiet: only where it is and what it does. Off: nothing over the page.",
+      options: { full: "Full", quiet: "Quiet", off: "Off" } },
     statusSigns: { label: "Status indicators",
       help: "How an agent's state is marked in the list and on tabs, on this device. Classic leaves a ready agent unmarked. Earlier Ovis marks an agent at work with a dot that slowly dims and brightens, and is Classic otherwise. Dots and Symbols mark every state, as herdr's terminal app does. Herdr app marks them as that app does: while the list of agents shows, the rows of workspaces have no mark.",
       options: { classic: "Classic", earlier: "Earlier Ovis", herdr: "Herdr app", dots: "Dots", symbols: "Symbols" } },

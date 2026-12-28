@@ -29,7 +29,7 @@ import { type Asked, pullChoices, PullFoot, useOpens } from "../pull.tsx";
 import { standOf } from "../read.ts";
 import { Restarted } from "../restarted.tsx";
 import { settings, settingsVersion, subscribeSettings, touch } from "../settings.ts";
-import { isAnother, runOf } from "../run.ts";
+import { countOf, isAnother } from "../run.ts";
 import { shows, use, used, viewed } from "../used.ts";
 import { HOME, isOwn, screenAt, today } from "../way.ts";
 import { None, useAway } from "../why.tsx";
@@ -250,14 +250,14 @@ export function PaneScreen(props: ScreenProps) {
           <span className={`contents ${narrow ? TO_ACTS : ""} wide:*:order-2`}>{more}</span>
         </div>
       </header>
-      {menu && pc && pane && workspace && <menu.PaneMenu key={`menu ${home} ${runOf(pc)}`} {...{ pc, workspace, layout, offered }} shown={pane} />}
+      {menu && pc && pane && workspace && <menu.PaneMenu key={`menu ${home} ${countOf(pc)}`} {...{ pc, workspace, layout, offered }} shown={pane} />}
       {steps && !covered && pc && pane && workspace && <steps.Steps {...{ pcs, pc, workspace, pane, layout }} />}
       <Restarted pcs={pcs} />
       {unsent && unsentOf?.startsWith(`${address}|`) && <unsent.Unsent key={unsentOf} {...{ pcs, drafts }} here={pc && unsentPane && { pc, pane: unsentPane }} onClose={() => askFor(null)} />}
       {narrow && strip}
       {narrow && pc && pane && shown !== "terminal" && why && <why.Trouble pcs={pcs} pc={pc} />}
       {layout.said}
-      {gone && (gone === "restarted" || holdsUnsent) && left && <left.Gone kind={gone} look={() => askUnsent(`${address}|${at["pane"]}`)} close={() => drafts.readLeft(address)} />}
+      {gone && (/restarted|unkept/.test(gone) || holdsUnsent) && left && <left.Gone kind={gone} look={() => askUnsent(`${address}|${at["pane"]}`)} close={() => drafts.readLeft(address)} />}
       {pc && pane ? <div data-beside={!narrow && home ? home : undefined} data-panes={(tab ? panesIn(tab.shape) : [pane.id]).map((id) => `${address}|${id}`).join("\n")} className="flex min-h-0 flex-1 wide:bg-chrome">
         <div className="flex min-w-0 flex-1 flex-col wide:bg-chrome wide:px-0.75"><Panes key={address} pc={pc} tab={tab} shown={pane} layout={layout}
           beside={boxed ? { from: open.map(({ pane }) => pane), draw: (size, resize) => loaded && <loaded.Boxes pc={pc} pane={pane} workspace={home} boxes={open} agent={agentOf} busy={busy} size={size} resize={resize} /> } : null}

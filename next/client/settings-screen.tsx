@@ -1,8 +1,8 @@
-import { ALargeSmall, AppWindow, ArrowDownUp, ArrowLeft, Bell, BellRing, Bot, Brain, CheckCheck, ChevronLeft, ChevronRight, CircleDot, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileText, FlaskConical, FoldVertical, Gauge, GitPullRequest, Globe, Hand, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, ListTree, LockKeyhole, type LucideIcon, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Monitor, MonitorDown, Mouse, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, Paperclip, Plus, Rows3, Search, Server, ShieldAlert, ShieldCheck, Sparkles, SquareTerminal, SunMoon, TextCursorInput, Timer, Type, Underline, Vibrate, Volume2, WrapText, X, Zap } from "lucide-react";
+import { ALargeSmall, AppWindow, ArrowDownUp, ArrowLeft, Bell, BellRing, Bot, Brain, CheckCheck, ChevronLeft, ChevronRight, CircleDot, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileText, FlaskConical, FoldVertical, Gauge, GitPullRequest, Globe, Hand, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, ListTree, LockKeyhole, type LucideIcon, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Monitor, MonitorDown, Mouse, MousePointer2, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, Paperclip, Plus, Rows3, Search, Server, ShieldAlert, ShieldCheck, Sparkles, SquareTerminal, SunMoon, TextCursorInput, Timer, Type, Underline, Vibrate, Volume2, WrapText, X, Zap } from "lucide-react";
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { DEFAULT_KEY_BAR_LAYOUT, editKeyBar, type KeyBarEdit, keyBarEditRefusal, keyBarItemId, keyBarItemLabel, type KeyBarLayout, keyBarLayoutOf, PREDICTIVE_ECHO_CHOICES } from "../../packages/terminal/index.ts";
 import { isOrdered, keepOrder, type Order, orderNow } from "./agent-order.ts";
-import { alertsNow, canAlert, type Tried, tryAlert, TURNED, turnOff, turnOn, turnOnAnew } from "./alerts.ts";
+import { alertsNow, appAlerts, canAlert, permission, type Tried, tryAlert, TURNED, turnOff, turnOn, turnOnAnew } from "./alerts.ts";
 import { Awaited } from "./awaited.tsx";
 import { chatSettings, DEFAULT_REPLIES } from "./chat/settings.ts";
 import { copyTold } from "./copy.ts";
@@ -17,12 +17,12 @@ import { ownOf, pcOf } from "./pcs.ts";
 import { recall } from "./remember.ts";
 import { BTN, BTN_GHOST, BTN_PRIMARY, CARD, Card, Chip, Chips, Choice, Fold, folded, FontField, Found, INPUT, KEY_ICONS, Row, Segmented, Sought, Stepper, stepRadio, SwitchRow, useSought, Words } from "./settings-parts.tsx";
 import { HerdrRow } from "./settings-herdr.tsx";
-import { alertsOf, alertsOff, all, chatSize, chosen, fields, fileSize, heard, notifySettings, saved, set, setAlerts, settings, settingsVersion, subscribeSettings, touch, uiSize } from "./settings.ts";
+import { alertsOf, alertsOff, all, chatSize, chosen, fields, fileSize, heard, notifySettings, saved, set, settings, settingsVersion, subscribeSettings, touch, uiSize } from "./settings.ts";
 import { askAgain, discardFailed, editThemes, RENDERER_CHOICES, RENDERER_KEY, retrySave, storedRenderer, syncPc, useSaveState } from "./settings-sync.ts";
 import { ThemeFile, useBrought } from "./settings-theme-files.tsx";
 import { CountsRow, VersionRow } from "./settings-update.tsx";
 import { barNow, HISTORY_MB, keepBar, SIZES, smallScreen, terminalSettings } from "./terminal/settings.ts";
-import { type AppAlertsNow, HOME, inAppAlerts, NARROW } from "./way.ts";
+import { APP, DOOR, HOME, NARROW } from "./way.ts";
 import { isOutdated, t } from "./words.ts";
 import type { SettingsWords } from "./words/settings/en.ts";
 import { report } from "./timings.ts";
@@ -60,6 +60,8 @@ export const useNarrow = matching(NARROW);
 const usePhone = matching("(pointer: coarse) and (max-width: 500px), (pointer: coarse) and (max-height: 500px)"), useDarkSystem = matching("(prefers-color-scheme: dark)");
 /** Whether somebody turned it on: in a record of its own. */
 const kept = (name: string): boolean => saved(name) === true;
+/** Leads to where today's settings do it. */
+const Leads = ({ on, page, section, icon: Icon, name, children }: { on: boolean; page: Group; section?: string; icon?: LucideIcon; name?: string; children: string }) => <a className={`${BTN} flex-none whitespace-nowrap`} aria-label={name} {...settingsLink(on, page, section)}>{Icon && <Icon size={16} aria-hidden="true" />}{children}</a>;
 
 const REACHES = touch ? 0 : 22;
 function ThemeStrip({ w, own, watchOnly, side, onSide }: { w: SettingsWords; own: PcView; watchOnly: boolean; side: "dark" | "light"; onSide: (s: "dark" | "light") => void }) {
@@ -145,6 +147,7 @@ function AppearancePage({ w, own, watchOnly }: { w: SettingsWords; own: PcView; 
     </Card>
     <Card group="interface">
       <Row icon={Rows3} label={a.density} help={w.help.density} wide undo={all["density"] === "compact" && (() => set("density", "comfortable", own))}><Segmented label={a.density} value={all["density"] === "compact" ? "compact" : "comfortable"} onChange={(v) => set("density", v, own)} options={[{ value: "comfortable", label: a.comfortable }, { value: "compact", label: a.compact }]} /></Row>
+      <Row icon={MousePointer2} label={w.rows.agentMoves.label} help={w.rows.agentMoves.help} wide undo={settings.agentMoves !== "full" && (() => set("agentMoves", "full", own))}><Segmented label={w.rows.agentMoves.label} value={settings.agentMoves} onChange={(v) => set("agentMoves", v, own)} options={(["full", "quiet", "off"] as const).map((value) => ({ value, label: w.rows.agentMoves.options[value] }))} /></Row>
       <Row icon={Languages} label={a.language} help={w.help.language} undo={!watchOnly && !!settings.language && (() => set("language", "system", own))} state={isOutdated() && <span className="inline-flex items-center gap-2 text-accent">{w.reloadLanguage}<button type="button" className="underline" onClick={() => location.reload()}>{w.reload}</button></span>}><Choice label={a.language} value={here} disabled={watchOnly} onChange={(v) => set("language", v, own)} options={[{ value: "system", label: a.system }, { value: "en", label: "English" }, { value: "ko", label: "한국어" }, { value: "ja", label: "日本語" }, { value: "zh", label: "简体中文" }]} /></Row>
     </Card>
     <SidebarCard w={w} order={orderNow()} />
@@ -254,49 +257,30 @@ function TerminalPage({ w, own, pcs, phone, found }: { w: SettingsWords; own: Pc
   </>;
 }
 
+/** Nobody tells of a permission that changed in the browser's or the phone's settings: it is read as somebody comes back. */
+const ALERTS_CHANGE = [TURNED, "storage", "focus", "visibilitychange"];
+function hearAlerts(changed: () => void): () => void { for (const ev of ALERTS_CHANGE) window.addEventListener(ev, changed); return () => { for (const ev of ALERTS_CHANGE) window.removeEventListener(ev, changed); }; }
+
 function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: readonly PcView[] }) {
   const [busy, setBusy] = useState(false), [tried, setTried] = useState<Tried | "tries" | null>(null), [msg, setMsg] = useState<string | null>(null);
-  const browsers = useSyncExternalStore((fn) => { for (const ev of [TURNED, "storage"]) window.addEventListener(ev, fn); return () => { for (const ev of [TURNED, "storage"]) window.removeEventListener(ev, fn); }; }, alertsNow);
-  // an app has its own, and the phone may have been told otherwise while somebody was away
-  const [app, setApp] = useState<AppAlertsNow | null>(null), shown = useRef(app);
-  shown.current = app;
-  useEffect(() => {
-    if (!inAppAlerts) return;
-    // what was said of the last press holds no longer once the phone says otherwise
-    const stands = (is: AppAlertsNow): void => { if (is !== shown.current) setMsg(null); setApp(is); };
-    const ask = (): void => { if (!document.hidden) void inAppAlerts!.now().then(stands, () => stands("none")); };
-    ask();
-    document.addEventListener("visibilitychange", ask);
-    return () => document.removeEventListener("visibilitychange", ask);
-  }, []);
-  const now = inAppAlerts ? app === "on" ? "on" : "off" : browsers;
-  const supported = inAppAlerts ? app !== "none" : canAlert(), denied = inAppAlerts ? app === "denied" : supported && Notification.permission === "denied";
+  const now = useSyncExternalStore(hearAlerts, alertsNow), may = useSyncExternalStore(hearAlerts, () => canAlert() ? permission() : null);
+  const supported = canAlert(), denied = supported && may === "denied", refusal = APP ? w.alerts.deniedPhone : w.alerts.denied;
   const togglePush = async (): Promise<void> => {
     setBusy(true); setMsg(null); setTried(null);
-    if (inAppAlerts) {
-      const on = now === "off";
-      setAlerts(on);
-      try { const is = await inAppAlerts.turn(on); setApp(is); setMsg(!on ? t.alertsOff : is === "on" ? t.alertsOn : is === "denied" ? null : t.alertsFailed); } catch {
-        // off is what the settings of this device say by then, whatever the phone answered
-        if (!on) setApp("off");
-        setMsg(on ? t.alertsFailed : t.alertsOff);
-      } finally { setBusy(false); }
-      return;
-    }
-    try { if (now !== "off") { await turnOff(); setMsg(t.alertsOff); } else { const ok = await turnOn(); setMsg(ok ? t.alertsOn : Notification.permission === "denied" ? w.alerts.denied : t.alertsFailed); } }
+    try { if (now !== "off") { await turnOff(); setMsg(t.alertsOff); } else { const ok = await turnOn(); setMsg(ok ? t.alertsOn : permission() === "denied" ? refusal : t.alertsFailed); } }
     catch { setMsg(t.alertsFailed); } finally { setBusy(false); }
   };
   const sendOne = async (): Promise<void> => {
     setBusy(true); setMsg(null); setTried("tries");
-    setTried(await (inAppAlerts?.test ?? tryAlert)().catch(() => "failed" as const)); setBusy(false);
+    setTried(await tryAlert().catch(() => "failed" as const)); setBusy(false);
   };
   // without an address there is nothing to send to: they are turned on once more, for a new one
   const anew = async (): Promise<void> => {
     setBusy(true); setTried(null);
-    setMsg(await (inAppAlerts ? inAppAlerts.turn(true).then((is) => { setApp(is); return is === "on"; }) : turnOnAnew()).catch(() => false) ? t.alertsOn : t.alertsFailed); setBusy(false);
+    setMsg(await turnOnAnew().catch(() => false) ? t.alertsOn : t.alertsFailed); setBusy(false);
   };
   const lost = tried === "missing" || tried === "gone", came = tried && tried !== "tries" ? { sent: w.old.sent, missing: w.old.missing, gone: w.old.gone, watch: w.old.onlyWatches, failed: w.old.sendFailed }[tried] : null;
-  const state = msg ?? came ?? (!supported ? inAppAlerts ? w.alerts.updateApp : w.alerts.httpsOnly : denied ? inAppAlerts ? w.alerts.deniedPhone : w.alerts.denied : now === "off" ? alertsOff() ? w.old.alertsOff : w.old.offHere : t.alertsNow(now));
+  const state = msg ?? came ?? (!supported ? w.alerts.httpsOnly : denied ? refusal : now === "off" ? alertsOff() ? w.old.alertsOff : w.old.offHere : t.alertsNow(now));
   const pcsOff = Array.isArray(heard["pcsOff"]) ? heard["pcsOff"].filter((x): x is string => typeof x === "string") : [];
   return <>
     <Card>
@@ -380,6 +364,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
   const pageOf = (id: Group, sought = false): ReactNode => id === "appearance" ? <AppearancePage w={w} own={own} watchOnly={watchOnly} />
     : id === "chat" ? <ChatPage w={w} own={own} watchOnly={watchOnly} phone={phone} />
     : id === "terminal" ? <TerminalPage w={w} own={own} pcs={pcs} phone={phone} found={() => setQuery("")} />
+    : id === "alerts" && appAlerts ? <Card><Row icon={BellRing} label={w.alerts.device}><Leads on={on} page="alerts">{w.groups.alerts}</Leads></Row></Card>
     : id === "alerts" ? <AlertsPage w={w} own={own} pcs={pcs} />
     : id === "shortcuts" ? <Shortcuts w={w} />
     : id === "devices" ? <LazyDevices pcs={pcs} watchOnly={watchOnly} ofAccount={at["page"] === "account" && !sought} load={<Card group="remote-more"><SwitchRow label={w.appearance.pcLoad} note={w.help.pcLoad} usual checked={settings.pcLoad} onChange={(v) => set("pcLoad", v, own)} /></Card>}>
@@ -421,7 +406,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
         {!(narrow && searching) && <div className={`flex flex-none flex-col ${narrow ? "gap-4" : "gap-2"}`} onKeyDown={walk}>
           {narrow && banners}
           {PAGES.map(([heading, pages], i) => group(i, heading && w.sections[heading], pages.filter(([id]) => groups.some(([one]) => one === id)).map(navLink)))}
-          {group("other", null, <a {...settingsLink(on)} className={`flex items-center ${line} font-medium text-text hover:bg-row-hover`}>{inside(ExternalLink, w.otherSettings)}</a>)}
+          {DOOR === undefined && group("other", null, <a {...settingsLink(on)} className={`flex items-center ${line} font-medium text-text hover:bg-row-hover`}>{inside(ExternalLink, w.otherSettings)}</a>)}
         </div>}
       </nav>}
       {/* under a search the page stays as it was, with what somebody was writing there */}

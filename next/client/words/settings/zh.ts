@@ -45,9 +45,8 @@ export const words: SettingsWords = {
     haptics: "按键时振动", attachButton: "附加文件按钮", clipboard: "从窗格写入剪贴板", images: "在终端显示图片", codexDrag: "Codex 窗格：由 Codex 选择和滚动",
   },
   alerts: {
-    updateApp: "此版本的应用没有提醒功能。请更新应用。", deniedPhone: "手机未允许此应用发送通知。请在手机设置中允许。",
     device: "此设备上的提醒", turnOn: "开启提醒", turnOff: "关闭", httpsOnly: "推送提醒需要 HTTPS 或 localhost。在 iPhone 上请使用添加到主屏幕的应用。",
-    denied: "请在浏览器设置中允许通知，然后重试。", when: "何时提醒我", question: "需回应", permission: "需要权限",
+    denied: "请在浏览器设置中允许通知，然后重试。", deniedPhone: "请在手机的设置中允许 Ovis 的通知，然后重试。", when: "何时提醒我", question: "需回应", permission: "需要权限",
     longDone: "长时间的一轮完成", anyDone: "每一轮完成", workers: "其他 Agent 委托的任务完成", error: "因错误停止", sound: "播放提示音", fromPc: (name) => `来自 ${name} 的提醒`,
   },
   shortcuts: {
@@ -160,6 +159,9 @@ export const words: SettingsWords = {
     agentTree: { label: "在工作区下显示 Agent",
       help: "在此设备的电脑列表中，把每个工作区的 Agent 列在它下面。" },
     hideAgents: { label: "隐藏 Agent 列表" },
+    agentMoves: { label: "网页上的 Agent",
+      help: "在此设备上，在网页上方显示 Agent 在该网页中的操作。“全部”会移动指针并标记点按的位置。“安静”只显示它在哪里、在做什么。“关闭”不在网页上绘制任何内容。",
+      options: { full: "全部", quiet: "安静", off: "关闭" } },
     statusSigns: { label: "状态标记",
       help: "在此设备的列表和标签页上如何标记 Agent 的状态。“经典”不标记就绪的 Agent。“旧版 Ovis”用缓慢明暗变化的圆点标记正在工作的 Agent，其余与“经典”相同。“圆点”和“符号”像 herdr 的终端应用那样标记每种状态。“Herdr 应用”与该应用的标记方式相同：显示 Agent 列表时，工作区的行没有标记。",
       options: { classic: "经典", earlier: "旧版 Ovis", herdr: "Herdr 应用", dots: "圆点", symbols: "符号" } },

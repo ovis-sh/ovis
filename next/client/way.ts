@@ -26,7 +26,7 @@ export interface AccountDevice extends Removes { readonly id: string; readonly n
 export interface AccountPc extends Removes { readonly id: string; readonly name: string; readonly seen: number | null; /** It was signed in with a code, and nobody has added it. */ readonly waits: boolean }
 /** Whoever is signed in: what is asked and done by it is so for this sign-in alone. */
 export interface SignedIn {
-  readonly provider: string; readonly account: string;
+  readonly provider: string; readonly account: string; /** This very sign-in, as `Way.signedInAs` names it. */ readonly as: string;
   /** null: the service does not tell. */
   readonly devices: () => Promise<readonly AccountDevice[] | null>; readonly pcs: () => Promise<readonly AccountPc[]>;
   readonly signOut: () => Promise<void>;
@@ -76,10 +76,19 @@ export interface Way {
   shows?: (pcs: readonly { readonly address: string; readonly connection: string; readonly entities: ReadonlyMap<string, Entity> }[]) => void;
   /** Why the alerts somebody wants do not reach this device: it has no address for them, or the last one was refused. undefined: that is not known yet. Without it these screens look after them themselves. */
   troubled?: () => Promise<"unmade" | "refused" | null | undefined>;
-  /** The alerts of the app this page stands in, which has its own means for them. Without it the browser's are used. */
-  alerts?: AppAlerts;
+  /**
+   * Turns them on and off and tries them, where that is not this page's own to do: the PC did not hand it out. `can`: whether this device
+   * gets any. `phone`: an app asks its phone whether it may, and no browser. `on` makes an address and tells the PC, `anew` in place of the
+   * one there was; false where none came of it. `off` gives it up. `stay`: what is wished for is otherwise now. What the settings say is written before.
+   */
+  alerts?: {
+    readonly can: boolean; readonly phone?: { now: () => NotificationPermission; ask: () => Promise<NotificationPermission> };
+    on: () => Promise<boolean>; anew: () => Promise<boolean>; off: () => Promise<void>; stay: () => Promise<void>; test: () => Promise<Tried>;
+  };
   /** Leads to the PCs that the app keeps, of which this page shows only its own and those it reaches: there somebody opens another one. */
   choosePc?: () => void;
+  /** The page on which somebody connects another PC, where these screens have one of their own: then there are no earlier ones. */
+  door?: string;
   /** The PCs that wait to be added to the account somebody is signed in to here. Without it nobody asks. */
   joins?: () => Promise<readonly Joining[]>;
   /** Who is signed in on this device, or null. */
@@ -98,15 +107,9 @@ export interface Way {
   settings?: (back: string, page?: string, section?: string) => string;
 }
 
-/** `none`: this app has none. `denied`: the phone lets it have none, which is changed in the phone's own settings. */
-export type AppAlertsNow = "on" | "off" | "denied" | "none";
-export interface AppAlerts {
-  now: () => Promise<AppAlertsNow>;
-  /** Once the settings of this device say whether they are wanted. The phone may ask the person first. */
-  turn: (on: boolean) => Promise<AppAlertsNow>;
-  /** Sends one to this phone. */
-  test: () => Promise<"sent" | "missing" | "gone" | "watch" | "failed">;
-}
+/** What became of an alert to try them: `missing`: the PC or this browser has no address for this device. `gone`: its push service has given that address up. */
+export type Tried = "sent" | "missing" | "gone" | "watch" | "failed";
+
 /** An app's own way, or what makes one of the browser's, on a page that a PC has served. */
 export type Handed = Way | ((browsers: Way) => Way);
 const handed = (globalThis as { readonly ovisWay?: Handed }).ovisWay, app = typeof handed === "function" ? undefined : handed;
@@ -139,7 +142,7 @@ const browsers: Way = {
 };
 
 const way = typeof handed === "function" ? handed(browsers) : app ?? browsers;
-export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, choosePc, download, shows, openAlone, today, troubled, joins, signedInAs, ended, account, accountPage, alerts: inAppAlerts } = way;
+export const { home: HOME, app: APP, served: SERVED, page: PAGE, pcs: reached, openSocket, address, choosePc, door: DOOR, download, shows, openAlone, today, troubled, alerts, joins, signedInAs, ended, account, accountPage } = way;
 /** Where these screens stood on the page of a PC before they came first. */
 export const FORMER = "/next";
 /** Whether `href`, as a link has it, leads to one of these screens and not to a file or to today's. */

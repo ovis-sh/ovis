@@ -45,9 +45,8 @@ export const words: SettingsWords = {
     haptics: "키를 누를 때 진동", attachButton: "파일 첨부 버튼", clipboard: "패널에서 클립보드로 복사", images: "터미널에 그림 표시", codexDrag: "Codex에서 드래그로 기록 선택",
   },
   alerts: {
-    updateApp: "이 버전의 앱에는 알림이 없어요. 앱을 업데이트하세요.", deniedPhone: "휴대폰이 이 앱의 알림을 막고 있어요. 휴대폰 설정에서 허용하세요.",
     device: "이 기기의 알림", turnOn: "알림 켜기", turnOff: "끄기", httpsOnly: "푸시 알림은 HTTPS 또는 localhost가 필요하고, iPhone에서는 홈 화면 앱이어야 합니다.",
-    denied: "브라우저 설정에서 알림을 허용한 뒤 다시 시도하세요.", when: "이럴 때 알림", question: "응답 필요", permission: "권한 필요",
+    denied: "브라우저 설정에서 알림을 허용한 뒤 다시 시도하세요.", deniedPhone: "휴대폰 설정에서 Ovis 알림을 허용한 뒤 다시 시도하세요.", when: "이럴 때 알림", question: "응답 필요", permission: "권한 필요",
     longDone: "1분 이상 작업 완료", anyDone: "작업 끝날 때마다", workers: "다른 에이전트가 맡긴 작업 완료", error: "오류로 멈춤", sound: "알림 소리 재생", fromPc: (name) => `${name}의 알림 받기`,
   },
   shortcuts: {
@@ -158,6 +157,9 @@ export const words: SettingsWords = {
     agentTree: { label: "워크스페이스 아래에 에이전트",
       help: "이 기기의 PC 목록에서 각 워크스페이스 아래에 그 안의 에이전트를 함께 보여 줍니다." },
     hideAgents: { label: "에이전트 목록 숨기기" },
+    agentMoves: { label: "웹 페이지의 에이전트",
+      help: "에이전트가 웹 페이지에서 하는 일을 이 기기에서 페이지 위에 보여 줍니다. 전부는 포인터가 움직이고 누른 곳을 표시합니다. 조용히는 어디서 무엇을 하는지만 보여 줍니다. 끔은 페이지 위에 아무것도 그리지 않습니다.",
+      options: { full: "전부", quiet: "조용히", off: "끔" } },
     statusSigns: { label: "상태 표시",
       help: "이 기기에서 목록과 탭에 에이전트 상태를 나타내는 표시입니다. Herdr 앱은 그 앱과 똑같이 표시하며, 에이전트 목록이 보이는 동안 워크스페이스 줄에는 표시가 없습니다. 클래식은 준비됨 상태의 에이전트에 아무 표시도 하지 않습니다. 이전 Ovis는 작업 중인 에이전트를 천천히 흐려졌다 밝아지는 점으로 표시하고, 나머지는 클래식과 같습니다. 점과 기호는 herdr의 터미널 앱처럼 모든 상태를 표시합니다.",
       options: { classic: "클래식", earlier: "이전 Ovis", herdr: "Herdr 앱", dots: "점", symbols: "기호" } },

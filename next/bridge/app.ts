@@ -3,7 +3,6 @@ import { callNative, CLIPBOARD_PLUGIN, hasNativeMethod, tellAppWhichPc } from ".
 import { nextPc } from "./lib/nextShell.ts";
 import { nativeTransport } from "./lib/transport.ts";
 import type { Pc } from "../protocol/v1.ts";
-import type { AppAlerts } from "../client/way.ts";
 import type { Shown } from "./alerts.ts";
 
 export { chooseAnotherPc } from "./lib/nativeApp.ts";
@@ -80,8 +79,5 @@ export function lookAfterAlerts(): void {
   setTimeout(() => { settled = true; look(); tidy(); }, 5_000);
   document.addEventListener("visibilitychange", look);
 }
-const itsSwitch = async (): Promise<AppAlerts> => (await import("./alerts.ts")).appSwitch(async () => nativeTransport);
-/** The alerts of the app, for the settings. */
-export const appsAlerts: AppAlerts = { now: async () => (await itsSwitch()).now(), turn: async (on) => (await itsSwitch()).turn(on), test: async () => (await itsSwitch()).test() };
 /** What today's line tells of them; not before they were looked after at this start. */
 export const troubledHere = async () => tried ? (await import("./alerts.ts")).troubled(nativeTransport) : undefined;

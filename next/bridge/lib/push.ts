@@ -20,6 +20,8 @@ const { fetchPushKey, registerPushSubscription, sendTestPush, unregisterPushSubs
  */
 
 const WORKER_READY_TIMEOUT_MS = 10_000;
+/** So long the PC may take to hear that this device's address is given up. */
+const PC_ANSWERS_MS = 10_000;
 
 interface AppSubscription {
   endpoint: string;
@@ -51,14 +53,6 @@ export async function testDevicePush(tested?: (endpoint: string) => void): Promi
   }
   recordConfirmation(subscription.endpoint, true);
   return "sent";
-}
-
-/** The same for the new settings, with what became of it where the PC did not take it. */
-export async function tryDevicePush(): Promise<"sent" | "missing" | "gone" | "watch" | "failed"> {
-  try {
-    const came = await testDevicePush();
-    return came === "sent" || came === "missing" ? came : "failed";
-  } catch (error) { return error instanceof ApiError ? ({ subscription_not_found: "missing", subscription_gone: "gone", read_only: "watch" } as const)[error.code ?? ""] ?? "failed" : "failed"; }
 }
 
 function keyBytes(base64url: string): Uint8Array<ArrayBuffer> {
@@ -311,10 +305,12 @@ async function unsubscribeDevice(): Promise<void> {
   const registration = await navigator.serviceWorker.getRegistration();
   const subscription = await registration?.pushManager.getSubscription();
   if (!subscription) return;
+  // the browser gives it up at once, and what comes next does not wait for a PC that does not answer
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("The PC did not answer")), PC_ANSWERS_MS); });
   try {
-    await unregisterPushSubscription(subscription.endpoint);
-    pcTook(null);
-  } finally {
-    await subscription.unsubscribe();
-  }
+    // an answer that comes late may find that the PC has another one by now
+    const gone = unregisterPushSubscription(subscription.endpoint).then(() => { if (pcTaken() === subscription.endpoint) pcTook(null); });
+    await Promise.all([Promise.race([gone, late]), subscription.unsubscribe()]);
+  } finally { clearTimeout(timer); }
 }
