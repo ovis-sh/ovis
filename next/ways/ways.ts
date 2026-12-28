@@ -13741,6 +13741,36 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => !page.url().includes("collie") && await anew.count() === 0);
   } },
 
+  "a finger that comes down as a sheet comes up chooses nothing in it, however long it is held, and a new tap does": { async walk({ page, pc, open }) {
+    const chosen: string[] = [], name = "Do everything without asking", row = page.getByRole("button", { name });
+    pc.put({ ...pc.entities.get("pane:retry") as Pane, id: "collie", agent: { id: "collie", name: "Collie" }, status: "idle", title: "Collie", topic: undefined, allows: { now: "small", turn: 1 } });
+    await page.exposeFunction("chooses", (allows: string) => { chosen.push(allows); });
+    await page.addInitScript("const asks = fetch; globalThis.fetch = async (of, how) => { if (!String(of?.url ?? of).endsWith('/allows')) return asks(of, how); const { request, allows } = JSON.parse(how.body); await chooses(allows); return Response.json({ request, result: 'delivered' }); };");
+    await open("/pane/collie");
+    // it is down as soon as the row is there, and let go when that has stood for longer than half a second
+    const held = page.evaluate<boolean>(`new Promise((over) => {
+      const finds = () => {
+        const row = [...document.querySelectorAll("button")].find((one) => one.textContent.includes(${JSON.stringify(name)}));
+        if (!row) return requestAnimationFrame(finds);
+        const finger = { bubbles: true, cancelable: true, pointerType: "touch", pointerId: 7, isPrimary: true, button: 0 };
+        row.dispatchEvent(new PointerEvent("pointerdown", finger));
+        setTimeout(() => {
+          row.dispatchEvent(new PointerEvent("pointerup", finger));
+          row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+          over(row.isConnected);
+        }, 1_200);
+      };
+      finds();
+    })`);
+    await tap(page.getByRole("button", { name: /^What Collie does without asking/ }));
+    equal(await held, true);
+    await Bun.sleep(300);
+    deepEqual(chosen, []);
+    await tap(row);
+    await until(() => chosen.length === 1);
+    deepEqual(chosen, ["all"]);
+  } },
+
   "the second of two quick presses on the model at the message box changes neither it nor how hard it thinks, and a press after that does": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
