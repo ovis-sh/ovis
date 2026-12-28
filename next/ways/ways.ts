@@ -13656,6 +13656,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.reload();
     await file.tap();
     await until(async () => await note.inputValue().catch(() => "") === "from the Ovis of before");
+    // a tab that did not know the run yet went on with it there
+    await page.evaluate(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const all = target.result.transaction("kept", "readwrite"), kept = all.objectStore("kept"), asked = kept.get("note:|pay|run fourth");
+      asked.onsuccess = () => { kept.put({ ...asked.result, text: "from the Ovis of before, and more" }, "note:|pay"); };
+      all.oncomplete = () => { target.result.close(); done(); };
+    }; })`);
+    await page.reload();
+    await file.tap();
+    await until(async () => await note.inputValue().catch(() => "") === "from the Ovis of before, and more");
     await page.getByRole("button", { name: "Cancel" }).tap();
     await gone(note);
     // it is gone for good, and what had been kept of it before does not bring it back
