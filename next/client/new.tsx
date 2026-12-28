@@ -270,8 +270,8 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
     const change: Change = asked === maybe && "start" in asked && asked.start?.first ? { ...asked, start: { ...asked.start, first: { ...asked.start.first, request: uuid() } } } : asked;
     unname(() => null);
     setState({ sending: true });
-    // each start has its own: the answer to one that was left says nothing of what is typed for the next
-    const as = "start" in change && change.start !== undefined ? undefined : begunAs.current = uuid();
+    // each start has its own: the answer to one that was left says nothing of what is typed for the next. A worktree may be open already, with an agent in it
+    const as = change.do === "open_worktree" || ("start" in change && change.start !== undefined) ? undefined : begunAs.current = uuid();
     if (as) ahead?.typeAhead(as);
     // what may have been started once may be so still, whatever comes of this
     const again = asked === maybe ? { maybe } : {}, wanted = resumed(change), path = talksIn(folder);

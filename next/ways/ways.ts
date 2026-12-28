@@ -12560,9 +12560,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await goes("/new");
     await picks(page, "Shell");
     await until(() => start.isEnabled());
-    // the first is refused, but its answer comes late
-    pc.refuses = "There is no room for it";
-    pc.delayMs = 2_500;
+    // the first is refused, but its answer comes once something is typed for the second, which waits for that
+    const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
+    let begun = 0;
+    await page.route("**/v1/layout", async (route) => {
+      if (++begun > 1) { await second.promise; return route.continue(); }
+      await first.promise;
+      return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: { code: "failed", message: "There is no room for it" } }) });
+    });
+    const answered = page.waitForResponse((response) => response.status() === 409);
     await start.click();
     await until(async () => await ahead.count() === 1);
     await page.keyboard.type("old", { delay: 20 });
@@ -12571,15 +12577,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await goes("/new");
     await picks(page, "Shell");
     await until(() => start.isEnabled());
-    const answered = page.waitForResponse((response) => response.status() === 409);
-    pc.delayMs = 4_000;
     await start.click();
     await until(async () => await ahead.count() === 1);
     await page.keyboard.type("ls", { delay: 20 });
+    first.resolve();
     await answered;
-    pc.refuses = null;
     await Bun.sleep(200);
     equal(await ahead.inputValue(), "ls");
+    second.resolve();
     await until(() => shown() !== undefined && shown() !== "pay");
     const shell = decodeURIComponent(shown()!);
     await until(() => pc.terminal(shell).typed !== "");
