@@ -44,7 +44,12 @@ export function Peek({ peeks, setPeeks, width, children }: { peeks: boolean; set
     else window.addEventListener("keydown", (event) => {
       if (event.key !== "Escape" || composes(event) || begun(own.current)) return;
       const field = writesIn();
-      if (!field || (field instanceof HTMLInputElement && field.type === "search" && field.value === "")) hide();
+      if (field && !(field instanceof HTMLInputElement && field.type === "search" && field.value === "")) return;
+      hide();
+      // it stops no agent as well; in a terminal it is the program's too
+      if ((event.target as Element).closest(".terminal")) return;
+      event.preventDefault();
+      event.stopPropagation();
     }, early);
     return () => { over.abort(); stop(); };
   }, [peeks]);

@@ -1231,6 +1231,14 @@ export const MENU_WAYS: Ways = {
     const { x: left, y: top } = (await button.boundingBox())!;
     await page.mouse.move(left + 3, top + 3, { steps: 4 });
     await stays(0);
+    // with the keyboard in the terminal its program hears that Escape too
+    await page.locator(".pane-canvas").first().click();
+    await onButton();
+    await see(list);
+    const before = pc.terminal("pay").typed;
+    await page.keyboard.press("Escape");
+    await gone(list);
+    await until(() => pc.terminal("pay").typed === `${before}\x1b`);
     // whoever draws or marks something as far as the button wants no list
     await away();
     await page.mouse.down();
@@ -1252,6 +1260,21 @@ export const MENU_WAYS: Ways = {
     await page.keyboard.press("Escape");
     await page.mouse.up();
     await gone(list);
+    // in a chat the Escape that puts it away stops no agent, and the next one does
+    pc.change("pay", { status: "working" });
+    await open("/pane/pay/chat");
+    await ready();
+    await away();
+    await page.locator(".composer textarea").fill("and also");
+    await onButton();
+    await see(list);
+    const sent = pc.typed.length;
+    await page.keyboard.press("Escape");
+    await gone(list);
+    await Bun.sleep(300);
+    equal(pc.typed.length, sent);
+    await page.keyboard.press("Escape");
+    await until(() => pc.typed.length === sent + 1);
   } },
 
   "the row of the tabs stays where it was brought or drawn to though the browser moves it as its buttons are made anew": { ...PC, async walk({ page, pc, open }) {
