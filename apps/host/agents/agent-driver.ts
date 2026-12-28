@@ -147,7 +147,7 @@ const drivers = {
     prompt: dialogs("omo"), stream: streamReaders.omo, resume: sessionResume("omo", "--session"),
   },
   omp: {
-    models: cliProbe("omp"),
+    models: cliProbe("omp"), bangAsWords: "\u200b",
     approval: ompApprovals, prompt: dialogs("omp", { suggestion: parseOmpSuggestion, keyboard: { programs: ["omp"], windows: true, drafts: true } }),
     stream: streamReaders.omp, resume: sessionResume("omp", "-r"),
     rewriteCommand: text => text.trim() === "/model" ? "/switch" : text,
@@ -159,13 +159,14 @@ const drivers = {
     page: pageReaders.opencode, resume: sessionResume("opencode"),
   },
   hermes: {
+    bangAsWords: "\u200b",
     // on Windows its cards stay for the terminal, as an approval its reader leaves out
     prompt: dialogs("hermes", { approval: recordedApproval("hermes"), keyboard: { runs: isHermesForeground, windows: false, fallback: true, below: true } }),
     page: pageReaders.hermes, resume: sessionResume("hermes"),
   },
-  grok: { models: cliProbe("grok"), stream: streamReaders.grok, resume: sessionResume("grok") },
+  grok: { models: cliProbe("grok"), bangAsWords: " ", stream: streamReaders.grok, resume: sessionResume("grok") },
   agy: {
-    models: cliProbe("agy"), prompt: ownDialogs("agy", unlessIdleShell, recordedApproval("agy")), stream: streamReaders.agy, resume: sessionResume("agy"),
+    models: cliProbe("agy"), bangAsWords: " ", prompt: ownDialogs("agy", unlessIdleShell, recordedApproval("agy")), stream: streamReaders.agy, resume: sessionResume("agy"),
     model: (_pane, host) => host.agy(), typedModel: true, runningVersion: agyRunningVersion,
     terminalModelReason: (canType) => canType
       ? "Ovis could not read Antigravity's models or its status row: pick one in its terminal with /model"

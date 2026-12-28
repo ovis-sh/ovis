@@ -193,7 +193,8 @@ it("separates a final backslash from Enter once, inside the paste frame if prese
 
 it("puts before a leading ! what makes it words for that agent, inside the paste frame if present, and the same as the new screens (#7779)", () => {
   const typed = (agent: string | null, text: string): string => { try { return messageForBox(agent, text); } catch (error) { return (error as HerdrError).code; } };
-  for (const { id, shell } of AGENTS) expect([id, typed(id, "!ls")]).toEqual([id, shell === undefined ? "invalid_submit_text" : `${shell}!ls`]);
+  // GitHub Copilot has no driver on this way
+  for (const { id, shell } of AGENTS) expect([id, typed(id, "!ls")]).toEqual([id, shell === undefined || id === "copilot" ? "invalid_submit_text" : `${shell}!ls`]);
   // of one that nobody knows none is sent, and any other as before
   for (const agent of [null, "newcomer"]) for (const text of ["!ls", "\n!ls", "\x1b[200~ !ls\x1b[201~", "wow!"]) expect([agent, typed(agent, text)]).toEqual([agent, text === "wow!" ? text : "invalid_submit_text"]);
   for (const wrap of [(body: string) => body, (body: string) => `\x1b[200~${body}\x1b[201~`]) {

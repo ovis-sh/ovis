@@ -37,7 +37,7 @@ it("leaves the level unknown when an omp reply has no thinking level", async () 
   expect(page?.runs).toEqual({ model: { id: "handoff-fixture/handoff", name: "handoff" } });
 });
 
-it.each(["omo", "pi"])("shows a message to %s that went as words though it begins with the sign of its shell as it was written", async (id) => {
+it.each(["omo", "pi", "omp"])("shows a message to %s that went as words though it begins with the sign of its shell as it was written", async (id) => {
   const dir = mkdtempSync(join(tmpdir(), "words-")), path = join(dir, "session.jsonl"), { shell, records } = agentOf(id)!;
   const said = (text: string) => JSON.stringify({ type: "message", id: text, message: { role: "user", content: [{ type: "text", text }] } }) + "\n";
   try {
