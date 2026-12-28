@@ -2,7 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Drawer } from "@base-ui/react/drawer";
 import { type MouseEvent, type ReactElement, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { closeLast, useBack } from "./back.ts";
-import { fingerPresses, useMeant } from "./card.tsx";
+import { pressesHastily, useMeant } from "./card.tsx";
 import { go } from "./go.ts";
 import { useListLive } from "./list-live.ts";
 import { type Choice, partsOf, usePressed, useKeeps } from "./more.tsx";
@@ -40,12 +40,12 @@ export function useSideFree(shown: boolean): void {
   }, [shown]);
 }
 
-/** So long what comes up from below has to have stood there before a finger or a pen chooses anything in it. */
+/** So long what comes up from below has to have stood there before a finger, a pen or a double click chooses anything in it. */
 const STANDS_MS = 500;
-/** It comes up under the finger that asked for it, and the second of two quick presses would choose what is there by then: with these it chooses nothing. A mouse and the keys are as ever. */
+/** It comes up under the finger that asked for it, and the second of two quick presses would choose what is there by then: with these it chooses nothing. A single click and the keys are as ever. */
 export function useStood(shown: boolean): { onClickCapture: (event: MouseEvent) => void } {
   const { isMeant, anew } = useMeant(shown || undefined);
-  return { onClickCapture: (event) => { if (!fingerPresses() || isMeant(STANDS_MS)) return; event.preventDefault(); event.stopPropagation(); anew(); } };
+  return { onClickCapture: (event) => { if (!pressesHastily() || isMeant(STANDS_MS)) return; event.preventDefault(); event.stopPropagation(); anew(); } };
 }
 
 /** A panel that comes in over the page from below. It goes with a swipe, a tap beside it, Escape, and a phone's back. */

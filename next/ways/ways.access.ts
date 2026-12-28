@@ -83,7 +83,7 @@ export const ACCESS_WAYS: Ways = {
     await see(page.getByText("Old phone"));
   } },
 
-  "on a phone two quick presses on what asks first are no yes, wherever its button stands, and a press after that is": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+  ...Object.fromEntries((["a finger", "a mouse"] as const).map((by): [string, Ways[string]] => [`two quick presses of ${by} on what asks first are no yes, wherever its button stands, and a press after that is`, { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     paired(pc);
     const sent = asked(page, "POST", /\/revoke-all$/), sure = page.getByRole("alertdialog"), all = page.getByRole("button", { name: "Revoke all" }).first(), yes = sure.getByRole("button", { name: "Revoke all" }), no = sure.getByRole("button", { name: "Cancel" });
     await open("/settings/devices");
@@ -104,19 +104,21 @@ export const ACCESS_WAYS: Ways = {
     await Bun.sleep(200);
     const from = (await all.boundingBox())!, at = [Math.min(to.x + to.width / 2, from.x + from.width - 4), y] as const;
     ok(from.y <= y && y <= from.y + from.height);
+    const press = (): Promise<void> => by === "a finger" ? page.touchscreen.tap(...at) : page.mouse.click(...at);
     for (const gap of [40, 70, 100, 140, 200]) {
-      await page.touchscreen.tap(...at);
+      await press();
       await Bun.sleep(gap);
-      await page.touchscreen.tap(...at);
+      await press();
       await Bun.sleep(400);
       deepEqual([gap, sent], [gap, []]);
-      await tap(no);
+      // the second one may have come beside the window, which was still on its way
+      if (await sure.count() > 0) await tap(no);
       await gone(sure);
     }
     await tap(all);
     await tap(yes);
     await until(() => sent.length === 1);
-  } },
+  } }])),
 
   "a PC is removed only by a yes, once however often that is pressed, and stays with the reason where it was refused": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
