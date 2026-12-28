@@ -1706,7 +1706,7 @@ export const TERMINAL_WAYS: Ways = {
     pc.cut();
     await ends("끝");
     await tap(send);
-    await see(page.locator("section.terminal code", { hasText: "끝" }));
+    await see(page.locator("[data-notice] code", { hasText: "끝" }));
     pc.off = false;
     const now = page.getByRole("button", { name: "Type it now" });
     await see(now);
