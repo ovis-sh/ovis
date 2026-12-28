@@ -14,7 +14,8 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
   await import("./test-herdr.ts");
   const { paneRead, workspaceClose, workspaceCreate } = await import("../apps/host/herdr/client.ts");
   const { chromePath } = await import("./chrome-path.ts"), { assertCspClean, watchCsp } = await import("./csp-violations.ts"), { closeMarked } = await import("./relay-qa-teardown.ts");
-  const policies = (await import("./shell-build.ts")).shellPolicies();
+  // as scripts/shell-build.ts writes them down for whoever hands out the shell
+  const { pagePolicy, shellContentSecurityPolicy } = await import("../packages/protocol/web-policy.ts"), policies = { page: shellContentSecurityPolicy(), render: pagePolicy(null).replace("base-uri 'none'", "base-uri about:") };
   const { relayServerTree } = await import("./relay-browser-bridge.ts"), { bounded, deferred, relayShellHarness } = await import("./relay-shell-qa-harness.ts");
   const { startFakePushService } = await import("../apps/host/services/notify/push.fake.ts"), { decodeOffer } = await import("../packages/mux/relay-offer.ts");
   const h = await relayShellHarness(await relayServerTree(), { next: true });
