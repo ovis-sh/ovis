@@ -18,7 +18,7 @@ export function nextIndexHtml(html: string, env: Record<string, string | undefin
   const isFirst = html.includes(FIRST);
   for (const part of [isFirst ? FIRST : OWN, HEAD, TITLE]) if (html.split(part).length !== 2) throw new Error(`next/client/index.html must hold exactly one ${part.trim()}`);
   return html.replace(OWN, '<script type="module" src="../bridge/main.ts"></script>')
-    .replace(HEAD, () => `${HEAD}${[SHELL_META, ...env["OVIS_NEXT_DOOR"] === "1" ? [`<meta name="ovis-door" content="1" />`] : [], ...accountMetas(env)].map((meta) => `    ${meta}\n`).join("")}`)
+    .replace(HEAD, () => `${HEAD}${[SHELL_META, ...env["OVIS_NEXT_DOOR"] === "1" ? [`<meta name="ovis-door" content="1" />`] : [], ...isFirst ? [`<meta name="${NEXT_META}" content="1" />`] : [], ...accountMetas(env)].map((meta) => `    ${meta}\n`).join("")}`)
     .replace(TITLE, `<meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Ovis" />
