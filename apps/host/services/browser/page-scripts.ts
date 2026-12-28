@@ -31,8 +31,8 @@ const HELPERS = String.raw`
   };
 `;
 
-/** What is told of the element that an agent acts on. */
-const FIELDS = String.raw`
+/** What whoever is shown an act of the agent is told of the element that it is about. */
+const FACTS = String.raw`
   // as nameOf has it, but for what is written in a field
   const labelOf = (element) => {
     if (!element.isContentEditable && !element.matches("input:not([type=submit], [type=button]), textarea, select")) return nameOf(element);
@@ -49,13 +49,26 @@ const FIELDS = String.raw`
     if (field.type === "password" || (getComputedStyle(field).webkitTextSecurity ?? "none") !== "none") return true;
     return SECRET.test([...["name", "id", "autocomplete", "placeholder", "aria-label", "title"].map((name) => field.getAttribute(name) ?? ""), ...[...field.labels ?? []].map((label) => label.innerText)].join("\n"));
   };
+  // what of it is in view, in parts of that
+  const placeOf = (element) => {
+    const box = element.getBoundingClientRect(), x = Math.max(0, box.left), y = Math.max(0, box.top), width = Math.min(innerWidth, box.right) - x, height = Math.min(innerHeight, box.bottom) - y;
+    return width > 0 && height > 0 ? { x: x / innerWidth, y: y / innerHeight, width: width / innerWidth, height: height / innerHeight } : undefined;
+  };
+  const factsOf = (element) => ({ box: placeOf(element), name: labelOf(element) || undefined, secret: isSecret(element) || undefined });
 `;
+
+/** So many boxes of what is in view are told of a whole page, looked for among so many elements. */
+const MOST_SEEN = 8, MOST_WALKED = 3_000;
 
 const QUERY = "a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [contenteditable=''], [contenteditable=true]";
 
-/** The page's text and the elements that can be clicked or typed into, under `selector` or the whole body. */
+/**
+ * The page's text and the elements that can be clicked or typed into, under `selector` or the whole body. Its `facts` are for
+ * whoever is shown that, and no agent's: where that element is, or of the whole page a few boxes of what is in view.
+ */
 export const readPageScript = (selector: string | null, maxText: number, maxElements: number): string => `(() => {
   ${HELPERS}
+  ${FACTS}
   let root;
   try { root = ${JSON.stringify(selector)} === null ? document.body : document.querySelector(${JSON.stringify(selector)}); } catch { root = null; }
   if (root === null) return { error: "not_found" };
@@ -74,33 +87,42 @@ export const readPageScript = (selector: string | null, maxText: number, maxElem
     if (element.getAttribute("href") !== null) found.href = element.href;
     return found;
   });
-  return { url: location.href, title: document.title, text: text.slice(0, ${maxText}), cut: text.length > ${maxText}, elements };
+  const seen = [], walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+  if (root === document.body) for (let at = walk.nextNode(), left = ${MOST_WALKED}; at && seen.length < ${MOST_SEEN} && left > 0; at = walk.nextNode(), left -= 1) {
+    if (!at.matches("h1, h2, h3, h4, p, li, td, label, a, button, input, textarea, select") || seen.some(([one]) => one.contains(at)) || !shown(at)) continue;
+    const box = placeOf(at);
+    if (box) seen.push([at, box]);
+  }
+  const facts = root === document.body ? { seen: seen.map(([, box]) => box) } : { box: placeOf(root), name: root.matches("input, textarea, select, button, a") ? labelOf(root) || undefined : undefined, secret: isSecret(root) || undefined };
+  return { url: location.href, title: document.title, text: text.slice(0, ${maxText}), cut: text.length > ${maxText}, elements, facts };
 })()`;
 
-/** Where to click the element `selector` names: its centre, once scrolled into view, unless it is hidden or covered. With what is told of it: its name, and whether it is a `secret` one. */
+/** Where to click the element `selector` names: its centre, once scrolled into view, unless it is hidden or covered. With its `facts` for whoever is shown that. */
 export const findElementScript = (selector: string): string => `(() => {
   ${HELPERS}
-  ${FIELDS}
+  ${FACTS}
   let element;
   try { element = document.querySelector(${JSON.stringify(selector)}); } catch { return { error: "not_found" }; }
   if (element === null) return { error: "not_found" };
+  const before = element.getBoundingClientRect();
   element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const box = element.getBoundingClientRect();
   if (box.width === 0 || box.height === 0) return { error: "hidden" };
   const x = Math.min(Math.max(box.left + box.width / 2, 0), innerWidth - 1);
   const y = Math.min(Math.max(box.top + box.height / 2, 0), innerHeight - 1);
   const top = document.elementFromPoint(x, y);
-  if (top === null || (top !== element && !element.contains(top))) return { error: "covered" };
-  return { x, y, name: labelOf(element), secret: isSecret(element) };
+  const facts = { ...factsOf(element), moved: Math.abs(before.top - box.top) >= 1 || Math.abs(before.left - box.left) >= 1 || undefined };
+  if (top === null || (top !== element && !element.contains(top))) return { error: "covered", facts };
+  return { x, y, name: labelOf(element), facts };
 })()`;
 
-/** Whether what has the keyboard is a secret field. */
-export const secretScript = `(() => {
+/** The `facts` of what has the keyboard, null where nothing has it. */
+export const focusedScript = `(() => {
   ${HELPERS}
-  ${FIELDS}
+  ${FACTS}
   let element = document.activeElement;
   while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
-  return element !== null && element !== document.body && isSecret(element);
+  return element === null || element === document.body ? null : factsOf(element);
 })()`;
 
 /**
@@ -192,7 +214,7 @@ export const noteListsScript = `(() => {
 export const openFieldScript = `(() => {
   ${FINDS}
   const { at, open } = finds(":is(select, input)");
-  // one that was noted is taken for open once, and only while nothing else has got the keyboard
+  // one that was noted is taken for open only while nothing else has got the keyboard, and until somebody has told of it
   const noted = globalThis.ovis?.noted, field = open ?? (noted?.at === at ? noted.list : null), it = field ?? (at?.localName === "iframe" || at?.localName === "frame" ? at : null);
   if (!it || (it.localName === "select" && (it.multiple || getComputedStyle(it, "::picker(select)").appearance === "base-select"))) return null;
   const { x, y, width, height } = it.getBoundingClientRect();
@@ -207,7 +229,7 @@ export const openFieldScript = `(() => {
     return { ...place, kind: it.type, value: it.value, min: it.min || undefined, max: it.max || undefined, step: it.step || undefined };
   }
   const options = [...it.options].filter((one) => ![one, one.parentElement].some((shown) => getComputedStyle(shown).display === "none")), chosen = options.indexOf(it.selectedOptions[0]);
-  globalThis.ovis = { field, options };
+  globalThis.ovis = { field, options, noted, found: noted };
   return {
     ...place, kind: "list", value: chosen < 0 ? "" : String(chosen), more: Math.max(0, options.length - ${MOST_OPTIONS}) || undefined,
     options: options.slice(0, ${MOST_OPTIONS}).map((one) => {
@@ -217,8 +239,27 @@ export const openFieldScript = `(() => {
   };
 })()`;
 
-/** Closes what is open still, as no key closed it. */
-export const closeFieldScript = `ovis.field.matches(":open") && (ovis.field.blur(), ovis.field.focus())`;
+/** Forgets the one that was noted as it was found: it is told of once. One that was opened since is noted anew. */
+export const toldFieldScript = "ovis.noted === ovis.found && (ovis.noted = undefined)";
+
+/**
+ * Closes what that field has open, and nothing that was opened since: for a moment, of which nothing is drawn, it is shown in another way,
+ * and with that Chrome takes its window away. The page hears of that only where it insists on how the field is shown: then its style is
+ * another one for that moment. A key would close whatever is open by then, and just after it opened leaves some of them open.
+ */
+export const closeFieldScript = `(() => {
+  const { field } = ovis, { style } = field, { display } = getComputedStyle(field), other = (display.startsWith("inline") ? "inline-" : "") + (display.endsWith("flex") ? "block" : "flex");
+  // Chrome works out how it is shown once somebody asks
+  const isOpen = () => getComputedStyle(field).display && field.matches(":open");
+  const shown = field.animate({ display: [other, other] }, { duration: 1, fill: "both" }), insists = isOpen();
+  shown.cancel();
+  if (!insists) return;
+  const had = field.hasAttribute("style"), was = [style.getPropertyValue("display"), style.getPropertyPriority("display")];
+  style.setProperty("display", other, "important");
+  isOpen();
+  style.setProperty("display", ...was);
+  if (!had) field.removeAttribute("style");
+})()`;
 
 /** Gives the field found last that value, unless it has gone, has it already or does not take it. */
 export const chooseScript = (value: string): string => `(() => {

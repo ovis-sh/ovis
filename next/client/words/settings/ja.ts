@@ -46,7 +46,7 @@ export const words: SettingsWords = {
   },
   alerts: {
     device: "このデバイスの通知", turnOn: "通知をオンにする", turnOff: "オフにする", httpsOnly: "プッシュ通知には HTTPS または localhost が必要です。iPhone ではホーム画面に追加したアプリを使ってください。",
-    denied: "ブラウザーの設定で通知を許可してから、もう一度お試しください。", when: "通知するとき", question: "応答待ち", permission: "許可が必要",
+    denied: "ブラウザーの設定で通知を許可してから、もう一度お試しください。", deniedPhone: "スマートフォンの設定で Ovis の通知を許可してから、もう一度お試しください。", when: "通知するとき", question: "応答待ち", permission: "許可が必要",
     longDone: "長いターンの完了", anyDone: "すべてのターンの完了", workers: "ほかのエージェントのタスク完了", error: "エラーで停止", sound: "通知音を鳴らす", fromPc: (name) => `${name} からの通知`,
   },
   shortcuts: {
@@ -61,6 +61,7 @@ export const words: SettingsWords = {
     },
   },
   about: {
+    noTimings: "まだ計測していません", timed: (n) => `計測 ${n} 件`, firstScreen: (ms) => `最初の画面まで通常 ${ms} ms`,
     version: "Ovis", running: (v) => `${v} を実行中`, versionHelp: "この PC で動いている Ovis のバージョンです。「更新して再起動」は、表示されているリリースをインストールしてから Ovis を再起動します。", latest: "最新の状態です。", newer: (v) => `バージョン ${v} が公開されています。`, check: "更新を確認", updateHerdr: "herdr を更新", updatingHerdr: "herdr を更新しています…", herdrFailed: "herdr を更新できませんでした。理由は出力されませんでした。",
     herdrHelp: "このアプリが動いている PC に最新の herdr をインストールし、実行中のペインを新しいバージョンに移します。ペインとエージェントは動き続け、開いているターミナルは再接続します。",
     herdrStale: (installed, running) => `herdr ${installed} がインストールされていますが、動いているサーバーは ${running} です。更新すると、ペインがインストール済みのバージョンに移ります。`,
@@ -159,6 +160,9 @@ export const words: SettingsWords = {
     agentTree: { label: "ワークスペースの下にエージェントを表示",
       help: "このデバイスの PC 一覧で、各ワークスペースの下にそのエージェントを表示します。" },
     hideAgents: { label: "エージェント一覧を隠す" },
+    agentMoves: { label: "Web ページのエージェント",
+      help: "エージェントが Web ページで行う操作を、このデバイスでページの上に示します。「すべて」はポインターが動き、押した場所に印が付きます。「控えめ」はどこで何をしているかだけを示します。「オフ」はページの上に何も描きません。",
+      options: { full: "すべて", quiet: "控えめ", off: "オフ" } },
     statusSigns: { label: "状態の表示",
       help: "このデバイスの一覧とタブで、エージェントの状態をどう示すかです。「クラシック」は準備完了のエージェントに何も付けません。「以前の Ovis」は作業中のエージェントをゆっくり明滅する点で示し、ほかはクラシックと同じです。「ドット」と「記号」は、herdr のターミナルアプリと同じようにすべての状態を示します。「Herdr アプリ」はそのアプリと同じ示し方で、エージェント一覧が表示されている間、ワークスペースの行には何も付きません。",
       options: { classic: "クラシック", earlier: "以前の Ovis", herdr: "Herdr アプリ", dots: "ドット", symbols: "記号" } },
@@ -177,6 +181,7 @@ export const words: SettingsWords = {
     speed: { label: "このデバイスの応答速度" },
   },
   old: {
+    installApp: "Ovis をアプリとしてインストール", installHelp: "専用のウィンドウとアイコンで開けます。",
     sidebar: "サイドバー", fileFormat: "ファイル形式", import: "読み込む", record: "記録", resetShortcuts: "ショートカットをリセット", editKeyBar: "キーバーを編集", sendTest: "テスト送信", copy: "コピー", install: "インストール",
     offHere: "このデバイスではオフ", alertsOff: "通知オフ", sent: "テスト通知を送信しました。このデバイスに通知が届いたか確認してください。", sendFailed: "テスト通知を送信できませんでした。もう一度お試しください。", missing: "このデバイスのプッシュ通知の登録がありません。通知をもう一度オンにしてください。",
     gone: "このデバイスの通知の接続が切れました。通知をもう一度オンにして、接続し直してください。", onAgain: "通知をもう一度オンにする", onlyWatches: "このデバイスは閲覧専用です。", sending: "送信中…",

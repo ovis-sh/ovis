@@ -152,7 +152,7 @@ function Hunks({ path, patch, whole }: { path: string; patch: string; whole: (()
   // whoever looks for words finds them in all that is here
   const all = useMemo(() => hunksOf(patch), [patch]), isFolded = folds && !words, hunks = useMemo(() => isFolded ? folded(all) : all, [all, isFolded]);
   const texts = useMemo(() => hunks.flatMap(({ lines }) => (["-", "+"] as const).map((but) => lines.filter(({ sign }) => sign !== but).map(({ text }) => text).join("\n"))), [hunks]);
-  const colours = useColours(path, texts), isLong = useTooLong(path, texts), [two, setTwo] = useState(settings.besides), beside = two && room && !narrow;
+  const own = useRef<HTMLPreElement>(null), colours = useColours(path, texts, own), isLong = useTooLong(path, texts), [two, setTwo] = useState(settings.besides), beside = two && room && !narrow;
   const [nth, setNth] = useState(0), finds = useMemo(() => findsOf(hunks, words ?? ""), [hunks, words]), found = finds[Math.min(nth, finds.length - 1)];
   const ends = (): void => { setWords(null); box.current?.querySelector<HTMLElement>(".lines")?.focus({ preventScroll: true }); };
   const layout = beside ? t.oneColumn : t.twoColumns;
@@ -168,7 +168,7 @@ function Hunks({ path, patch, whole }: { path: string; patch: string; whole: (()
     </div>
     {isLong && <TooLong />}
     {words !== null && <FindBar words={words} at={found ? finds.indexOf(found) : -1} all={finds.length} onWords={(words) => { setWords(words); setNth(0); }} onStep={(by) => { if (found) setNth((finds.indexOf(found) + by + finds.length) % finds.length); }} onEnd={ends} />}
-    {hunks.length === 0 ? <Note>{/^new file mode/m.test(patch) && !patch.includes("Binary files") ? t.emptyFile : t.notShown}</Note> : <Lines most={Math.max(...hunks.map(({ after }) => after))} go={found ? `${found.hunk} ${found.line} ${found.from} ${beside}` : null} wrap label={nameOf(path)}>
+    {hunks.length === 0 ? <Note>{/^new file mode/m.test(patch) && !patch.includes("Binary files") ? t.emptyFile : t.notShown}</Note> : <Lines own={own} most={Math.max(...hunks.map(({ after }) => after))} go={found ? `${found.hunk} ${found.line} ${found.from} ${beside}` : null} wrap label={nameOf(path)}>
       {hunks.map((hunk, i) => <OneHunk key={`${hunks[i - 1]?.after} ${hunk.from}`} hunk={hunk} before={hunks[i - 1]?.after ?? 1} now={colours?.[2 * i]} old={colours?.[2 * i + 1]} whole={whole} beside={beside} found={found?.hunk === i ? found : undefined} />)}
     </Lines>}
   </div>;

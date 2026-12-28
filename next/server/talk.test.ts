@@ -1,4 +1,4 @@
-import { expect, it, spyOn } from "bun:test";
+import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -126,6 +126,43 @@ it("presses no second key at rest where the PC was slow to press the first, or t
     expect([takes, await stop(), typed]).toEqual([takes, "delivered", [{ key: "esc" }]]);
   }));
 }, 10_000);
+
+it("presses no key to stop an agent whose turn ends while its conversation is looked up", async () => {
+  let looked = false;
+  using _left = spyOn(Chats.prototype, "hasLeft").mockImplementation(async () => { looked = true; return false; });
+  const { stop, typed, written } = pane("opencode", () => "", () => ({ status: looked ? "idle" : "working" }));
+  expect([await stop(), looked, typed, written]).toEqual(["delivered", true, [], []]);
+});
+
+it("stops OpenCode also as it forgets the keys of a stop before, which would leave it with one of two", async () => {
+  // a clock of its own, which only a wait moves on
+  let now = 1_790_000_000_000;
+  using _slept = spyOn(Bun, "sleep").mockImplementation(async (ms) => { now += Number(ms); setSystemTime(now); });
+  try {
+    // the first of the two would go in just before it forgets those of the first stop, and the other one just after; also where another stop came between
+    for (const between of [[], [2_500]]) {
+      setSystemTime(now += 60_000);
+      const presses: number[] = [], start = now;
+      let turn = 0;
+      // it counts them, each sets that to none 5 s later, and the second one stops it
+      const works = (): boolean => {
+        let count = 0, since = 0;
+        for (const at of presses.slice(turn)) {
+          if (presses.some((before) => before + 5_000 > since && before + 5_000 <= at)) count = 0;
+          if (++count === 2) return false;
+          since = at;
+        }
+        return true;
+      };
+      const { stop, typed } = pane("opencode", () => "", () => ({ status: works() ? "working" : "idle" }), undefined, { key: 0, look: 0, waits: () => { presses.push(Date.now()); } });
+      for (const [nth, at] of [0, ...between, 4_970].entries()) {
+        turn = presses.length;
+        setSystemTime(now = Math.max(now, start + at));
+        expect([between, nth, await stop(), typed.length]).toEqual([between, nth, "delivered", 2 * nth + 2]);
+      }
+    }
+  } finally { setSystemTime(); }
+});
 
 it("presses no key to stop an agent whose turn is over while its command goes on", async () => {
   const { stop, typed, written } = pane("claude", () => "", () => ({ status: "working", background: true }));
@@ -359,6 +396,18 @@ it("sends what ends in the name of a skill or a file with the agent's list of th
   }
 }, 20_000);
 
+it("presses no Enter into a dialog that comes up while its conversation is looked up once more", async () => {
+  const [idle, draft, dialog] = await Promise.all(["input-idle", "input-draft", "approve-30"].map((name) => recorded(`codex/recordings/0.179.0-${name}.ansi`)));
+  // in the first of those looks, in the next, or in none
+  for (const [comes, result] of [[Infinity, "delivered"], [1, "unclear"], [2, "unclear"]] as const) {
+    let looks = 0;
+    using _left = spyOn(Chats.prototype, "hasLeft").mockImplementation(async (_, __, said) => { if (said) looks++; return false; });
+    const { message, typed } = pane("codex", (after) => after === 1 ? looks >= comes ? dialog! : draft!.replace("leftover 글", "Go on") : idle!, (after) => ({ mark: after > 1 ? "3" : "1" }));
+    expect([comes, await message("Go on"), ...typed]).toEqual([comes, result, { text: "Go on" }, ...result === "unclear" ? [] : [{ key: "enter" as const }]]);
+    expect(looks).toBe(Math.min(comes, 2));
+  }
+}, 10_000);
+
 it("sends a long command of the shell where the sign for it stands before what is folded, and nobody else's sign", async () => {
   const paste = await recorded("claude/recordings/2.1.354-input-paste.ansi");
   const lines = "cat > notes.txt <<'EOF'\n" + "a line\n".repeat(11) + "EOF", empty = paste.replace("[Pasted text #1 +12 lines]", ""), folded = paste.replace("❯\u00a0[P", "!\u00a0[P");
@@ -405,7 +454,7 @@ it("sends a message of so many lines that nothing but them is on the screen, and
 it("gives a new agent its first message once, when its line has stood for a moment, and to whoever sends the same one what became of it", async () => {
   const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), line = (words: string): string => draft.replace("leftover 글", words), begun = Date.now(), given = { request: crypto.randomUUID(), text: "Go on", files: [] };
   // what it draws first is gone again, as while it asks who is there
-  const { talk, typed } = pane("claude", (after) => after === 1 ? line("Go on") : Date.now() - begun < 150 || Date.now() - begun > 700 ? line("") : "Loading", (after) => ({ status: after > 1 ? "working" : "idle", mark: `${after}` }));
+  const { talk, typed } = pane("claude", (after) => after === 1 ? line("Go on") : Date.now() - begun < 150 || Date.now() - begun > 700 ? line("") : "Loading", (after) => ({ status: after > 1 ? "working" : "idle", mark: `${after}` }), () => "");
   const over = new AbortController(), first = talk.first("p", given, over.signal), again = talk.message("p", { ...given, conversation: null });
   await Bun.sleep(600);
   expect(typed).toEqual([]);
@@ -420,7 +469,7 @@ it("gives a new agent its first message once, when its line has stood for a mome
   expect([(await waits).result, ends.typed]).toEqual(["refused", []]);
   // a line that stands is there, however long the looks at it took
   let clock = 0;
-  const slow = pane("claude", (after) => line(after === 1 ? "Go on" : ""), (after) => ({ status: after > 1 ? "working" : "idle", mark: `${after}` })), now = Date.now, time = spyOn(Date, "now").mockImplementation(() => now() + clock);
+  const slow = pane("claude", (after) => line(after === 1 ? "Go on" : ""), (after) => ({ status: after > 1 ? "working" : "idle", mark: `${after}` }), () => ""), now = Date.now, time = spyOn(Date, "now").mockImplementation(() => now() + clock);
   try {
     const sent = slow.talk.first("p", { ...given, request: crypto.randomUUID() }, new AbortController().signal);
     await Bun.sleep(300);
@@ -526,6 +575,15 @@ it.skipIf(process.platform === "win32")("calls a change of the model done only b
       expect(await change({ model: "claude-sonnet-5-6" })).toMatchObject({ result: "unclear" });
       expect(typed).toEqual([{ text: "/model claude-sonnet-5-6" }]);
     }));
+    // nor into a dialog that comes up as its conversation is looked up once more
+    const dialog = await recorded("claude/recordings/2.1.356-approve-bash.txt");
+    for (const comes of [1, 2]) {
+      let looks = 0;
+      using _left = spyOn(Chats.prototype, "hasLeft").mockImplementation(async (_, __, said) => { if (said) looks++; return false; });
+      const asks = pane("claude", (after) => looks >= comes ? dialog : line(after ? "/model claude-sonnet-5-6" : ""), () => ({}), () => before);
+      await asks.look();
+      expect([comes, await asks.change({ model: "claude-sonnet-5-6" }), looks, asks.typed]).toMatchObject([comes, { result: "unclear" }, comes, [{ text: "/model claude-sonnet-5-6" }]]);
+    }
   } finally { process.env["PATH"] = path; rmSync(folder, { recursive: true }); }
 }, 20_000);
 
@@ -711,4 +769,53 @@ it("clears a line for whoever said yes to it as it stood when they were asked, a
     expect([then, drafts]).toEqual([then, [...asked]]);
     expect(typed.at(-1)).toEqual({ key: "enter" });
   }
+}, 20_000);
+
+it("types no message into a pane that has its id from another run than the one it was written in", async () => {
+  const typed: Input[] = [], runtime = { kind: "herdr", state: async () => null, type: async (_: string, input: Input) => { typed.push(input); } } as unknown as Runtime, chats = new Chats(runtime), looked: string[] = [];
+  const questions = new Questions(runtime, chats);
+  spyOn(questions, "look").mockImplementation(async (pane) => { looked.push(pane); return null; });
+  let now: string | undefined = "second";
+  const talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns(), () => {}, () => now);
+  const says = async (run?: string): Promise<unknown> => { looked.length = 0; const { result, ...more } = await talk.message("p", { request: crypto.randomUUID(), text: "Go on", files: [], conversation: null, run }); return [result, "why" in more && more.why, looked.length > 0]; };
+  expect(await says("first")).toEqual(["refused", "conversation", false]);
+  // of the same run, from a page that says none, and where nobody knows which one it is, the pane is looked at as ever
+  for (const [run, is] of [["second", "second"], [undefined, "second"], ["first", undefined]]) { now = is; expect([run, is, await says(run)]).toEqual([run, is, ["refused", "no_agent", true]]); }
+  expect(typed).toEqual([]);
+});
+
+it("types nothing more once the runtime is started anew while a message goes in", async () => {
+  const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));
+  const line = (words: string): string => words ? draft!.replace("leftover 글", words) : idle!;
+  // before which look or key it begins anew, and what was typed by then
+  const walk = async (when: (typed: readonly Input[], looks: number) => boolean, over?: string): Promise<[unknown, Input[]]> => {
+    const typed: Input[] = [];
+    let looks = 0, words = over ?? "", run = "first";
+    const turn = (): void => { if (when(typed, looks)) run = "second"; };
+    const runtime = { kind: "herdr", screen: async () => { looks += 1; turn(); return line(words); }, running: async () => { throw new Error("Nobody asks for this"); }, state: async () => ({ agent: "codex", status: "idle", mark: "1", since: null }), type: async (_: string, input: Input, _access: unknown, still?: () => void) => { still?.(); typed.push(input); words = "text" in input ? input.text : "key" in input && input.key.startsWith("ctrl") ? "" : words; turn(); } } as unknown as Runtime;
+    const chats = new Chats(runtime), talk = new Talk(runtime, new Questions(runtime, chats), chats, new Receipts(null), new Turns(), () => {}, () => run);
+    const { result, ...more } = await talk.message("p", { request: crypto.randomUUID(), text: "Go on", files: [], run: "first", over });
+    return [[result, "why" in more && more.why], typed];
+  };
+  // as it was looked at
+  expect(await walk((_, looks) => looks > 0)).toEqual([["refused", "conversation"], []]);
+  // between two keys that take somebody's words out of the line
+  expect(await walk((typed) => typed.length > 0, "their words")).toEqual([["refused", "conversation"], [{ key: "ctrl+u" }]]);
+  // between the words and Enter: nobody knows what became of them
+  expect(await walk((typed) => typed.some((one) => "text" in one))).toEqual([["unclear", false], [{ text: "Go on" }]]);
+});
+
+it("gives the first message of a new agent to none that has its pane's id after the runtime was started anew", async () => {
+  const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));
+  const walk = async (anewAt: number): Promise<[unknown, Input[]]> => {
+    const typed: Input[] = [];
+    let looks = 0, words = "", run = "first";
+    const runtime = { kind: "herdr", screen: async () => { looks += 1; if (looks === anewAt) run = "second"; return words ? draft!.replace("leftover 글", words) : idle!; }, history: async () => "", running: async () => ({ folder: "/none", processes: [{ pid: NOBODY, argv: ["codex"] }], session: null }), state: async () => ({ agent: "codex", status: typed.length > 1 ? "working" : "idle", mark: String(typed.length), since: null }), type: async (_: string, input: Input, _access: unknown, still?: () => void) => { still?.(); typed.push(input); words = "text" in input ? input.text : ""; } } as unknown as Runtime;
+    const chats = new Chats(runtime), talk = new Talk(runtime, new Questions(runtime, chats), chats, new Receipts(null), new Turns(), () => {}, () => run);
+    const { result, ...more } = await talk.first("p", { request: crypto.randomUUID(), text: "Go on", files: [] }, new AbortController().signal);
+    return [[result, "why" in more && more.why], typed];
+  };
+  // at the first look for its line, and at the last one before it is typed
+  for (const anewAt of [1, 5]) expect([anewAt, await walk(anewAt)]).toEqual([anewAt, [["refused", "conversation"], []]]);
+  expect(await walk(Infinity)).toEqual([["delivered", false], [{ text: "Go on" }, { key: "enter" }]]);
 }, 20_000);

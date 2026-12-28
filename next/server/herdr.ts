@@ -15,7 +15,7 @@ import type { Grid } from "./terminal.ts";
 
 const text = z.nullish(z.string());
 /** The conversation, where the agent has a hook that tells herdr. */
-const Session = z.nullish(z.object({ value: z.string() }));
+const Session = z.nullish(z.object({ value: z.string(), agent: text, source: text, kind: text }));
 
 /** What is read of herdr's `session.snapshot`; it says a lot more. */
 const Snapshot = z.object({
@@ -100,8 +100,8 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
   const ids = new PaneIds(moved), ends = new Ends(finished);
   let last: Promise<unknown> = Promise.resolve();
   /** One after the other, 1 ms each: of calls that come together herdr lets some wait for its next look, 100 ms later. */
-  const ask = (method: string, params?: object, access?: AbortSignal): Promise<unknown> => {
-    const answer = last.then(() => { access?.throwIfAborted(); return askOne(socket, method, params && ids.asked(params)); });
+  const ask = (method: string, params?: object, access?: AbortSignal, still?: () => void): Promise<unknown> => {
+    const answer = last.then(() => { access?.throwIfAborted(); return askOne(socket, method, params && ids.asked(params), undefined, still); });
     last = answer.catch(() => {});
     return answer;
   };
@@ -185,13 +185,15 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     },
     // asked for its colours, herdr leaves a program's wheel alone: for the bare text it turns the wheel of an idle agent, in front of whoever looks
     history: async (pane, lines) => Bun.stripANSI(await text(pane, { source: "recent_unwrapped", format: "ansi", strip_ansi: false, lines })),
-    async type(pane_id, input, access) {
-      if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] }, access);
-      else await ask("pane.send_text", { pane_id, text: "command" in input ? `${input.command}\r` : pasted(input.text) }, access);
+    async type(pane_id, input, access, still) {
+      if ("key" in input) await ask("pane.send_keys", { pane_id, keys: [input.key] }, access, still);
+      else await ask("pane.send_text", { pane_id, text: "command" in input ? `${input.command}\r` : pasted(input.text) }, access, still);
     },
     async running(pane) {
       const [{ foreground_cwd, cwd, agent_session }, { running }] = await Promise.all([info(pane), processes(pane)]);
-      return { folder: foreground_cwd || cwd || "", session: agent_session?.value ?? null, processes: running };
+      const report = agent_session?.agent && agent_session.source && agent_session.kind
+        ? { agent: agent_session.agent, source: agent_session.source, kind: agent_session.kind, value: agent_session.value } : undefined;
+      return { folder: foreground_cwd || cwd || "", session: agent_session?.value ?? null, processes: running, ...report && { report } };
     },
     async open(pane_id, wanted, take) {
       const [{ terminal_id: terminal }, shell] = await Promise.all([info(pane_id), windows ? null : processes(pane_id).then(({ shell }) => shell)]);
