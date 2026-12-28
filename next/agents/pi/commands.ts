@@ -11,7 +11,7 @@ export const skillsOf = async (roots: readonly string[], off?: Exclude<Looks["of
   called((await Promise.all(roots.map(async (root) => {
     // a folder that is a skill itself is looked into no further
     const itself = await skillAt(root, { named: true, ...off && { off } });
-    return itself.length > 0 ? itself : [...await skills(root, { deep: 4, named: true, ...off && { off } }), ...await files(root, { deep: 1, named: true, off: (file) => basename(file) === "SKILL.md" || off?.(file) === true })];
+    return itself ?? [...await skills(root, { deep: 4, named: true, ...off && { off } }), ...await files(root, { deep: 1, named: true, off: (file) => basename(file) === "SKILL.md" || off?.(file) === true })];
   }))).flat());
 const called = (all: readonly Command[]): Command[] => all.map((skill) => ({ ...skill, name: `skill:${skill.name}` }));
 
@@ -27,7 +27,7 @@ async function besides(entries: readonly string[], off?: (folder: string) => boo
     const is = await stat(at).catch(() => null);
     if (is?.isDirectory()) return skillsOf([at], off);
     if (!is?.isFile() || !at.endsWith(".md")) return [];
-    return basename(at) === "SKILL.md" ? called(await skillAt(dirname(at), { named: true, ...off && { off } })) : called(await files(dirname(at), { deep: 1, named: true, off: (file) => file !== at || off?.(file) === true }));
+    return basename(at) === "SKILL.md" ? called(await skillAt(dirname(at), { named: true, ...off && { off } }) ?? []) : called(await files(dirname(at), { deep: 1, named: true, off: (file) => file !== at || off?.(file) === true }));
   }))).flat();
 }
 
