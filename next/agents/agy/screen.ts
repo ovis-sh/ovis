@@ -134,12 +134,12 @@ function place(lines: readonly string[]): { from: number; end: number; more: boo
   if (last < 0 || under.length === 0 || under.length > 3 || areKeys(under[0]!, Bun.stringWidth(lines[last]!))) return null;
   // the rule over what somebody said is a little shorter
   const rules = lines.flatMap((line, at) => line === lines[last] ? [at] : []), parts = rules.slice(1).map((end, at) => lines.slice(rules[at]! + 1, end));
-  const isMore = (rows: readonly string[]): boolean => rows.length > 0 && rows.every((line) => /^(?: +|> )\S/.test(line));
+  const isMore = (rows: readonly string[]): boolean => rows.every((line) => /^(?: +|> )\S/.test(line));
   let away = false;
   for (let at = parts.length - 1; at >= 0; at--) {
-    const rows = parts[at]!, over = parts.slice(0, at).findLast((rows) => !isMore(rows) || SIGN.test(rows[0]!));
+    const rows = parts[at]!, over = parts.slice(0, at).findLast((rows) => !isMore(rows) || SIGN.test(rows[0] ?? ""));
     // one with the pointer at it has a line over it, and is never empty
-    if (SIGN.test(rows[0]!) && (rows[0]!.length === 1 || !SIGN.test(over?.[0] ?? ""))) return { from: rules[at]! + 1, end: rules[at + 1]!, more: at < parts.length - 1, away };
+    if (SIGN.test(rows[0] ?? "") && (rows[0]!.length === 1 || !SIGN.test(over?.[0] ?? ""))) return { from: rules[at]! + 1, end: rules[at + 1]!, more: at < parts.length - 1, away };
     if (!isMore(rows)) return null;
     away ||= rows.some((line) => line.startsWith(">"));
   }

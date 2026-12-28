@@ -74,7 +74,7 @@ it("finds its line over whatever goes on under that, and what it does, and types
   // rows of a kind that nobody has seen, in as many parts as there may be; and what is not indented lies over the line
   const rule = "─".repeat(60), screen = (...under: string[]): string => ["  ok", rule, ">", rule, ...under, "? for shortcuts            Gemini 4 Neon · high", ""].join("\n");
   expect([["  ◆ Workflow(Release) step 2 of 5", rule], ["  ⏺ one", "    goes on here", rule, "  two", rule]].map((under) => input(screen(...under)))).toEqual(["empty", "empty"]);
-  expect([["  ◆ one", "> ◆ two", rule], ["  ◆ one", rule, "> ◆ two", rule], ["Choose one", "  1. Yes", rule]].map((under) => input(screen(...under)))).toEqual([null, null, null]);
+  expect([["  ◆ one", "> ◆ two", rule], ["  ◆ one", rule, "> ◆ two", rule], [rule, "> ◆ two", rule], ["Choose one", "  1. Yes", rule]].map((under) => input(screen(...under)))).toEqual([null, null, null, null]);
   // in a pane that was made as narrow as the rule over what somebody said
   expect(input([rule, "> Build it", screen()].join("\n"))).toBe("empty");
   // nobody asks a new conversation for a swarm
