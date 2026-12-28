@@ -276,11 +276,13 @@ profile. A sign-in that its site keeps only until the browser closes lasts until
 
 With `own`, `browser.control` drives the page in the person's own Chrome instead, where they are signed in: on a Mac or a Linux
 computer that this PC reaches over SSH. They connect it once in the Browser settings of the new Ovis, with Microsoft's Playwright
-Extension from Chrome's store. Ovis then asks them whether that agent may work there, once for each conversation; no agent can
-connect a Chrome. The call waits for their answer for about 25 seconds and then fails with
+Extension from Chrome's store. Ovis then asks them whether that agent may work there, once for each conversation and once more after
+Ovis was started again; no agent can connect a Chrome. The call waits for their answer for about 25 seconds and then fails with
 `browser_own_asked`: the same call waits on. Their no is `browser_own_refused`, no Chrome connected `browser_own_none`, one that
 does not answer, as its computer sleeps, `browser_own_away`, and an Ovis on Windows, which cannot do this, `browser_own_unsupported`. The agent gets the tabs that Ovis opened for it in a window of its own, and
 none of theirs, no cookies, no files of that computer and no `cdp`. Only sites of the internet open there (`browser_own_address`).
+Of a page of plain `http` Chrome says where it has really come from: one from a PC or a network of theirs, through a proxy, or of
+which that is not known, closes at once, and `browser_control_ended` says so.
 **Take back** beside the conversation in those settings ends it at once and closes its tab, unless the person has that page: then
 it stays theirs. **Disconnect** ends it for every conversation and closes all that Ovis has open there. Tabs that are left, as that
 computer did not answer, are the person's to close. What the agent does there is done as the person: whatever a site lets them do

@@ -132,8 +132,9 @@ Open the page as in step 1, then:
 ovis sdk call browser.control --input '{"panelId":"PANEL_ID","paneId":"PANE_ID","own":true}'
 ```
 
-Ovis asks them in this chat whether you may, once for each conversation. The question stands for ten minutes. A call waits
-for their answer for some 25 seconds, and says `browser_own_asked` where there is none by then.
+Ovis asks them in this chat whether you may, once for each conversation, and once more after Ovis was started again. The
+question stands for ten minutes. A call waits for their answer for some 25 seconds, and says `browser_own_asked` where there
+is none by then.
 
 Everything else goes by the steps above, but where a file goes that the page saves (step 3): that is with the other files
 that their Chrome has saved, on its computer, and never on this PC. Do not look for it here: tell them that it is there. You

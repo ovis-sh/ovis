@@ -96,6 +96,7 @@ export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }
     </Row>)}
     {failed && !ends && <p role="alert" className="px-4 py-2.5 text-xs text-blocked">{t.notDone}</p>}
     {connects && <ConnectChrome pc={pc} begun={connects.begun} onClose={() => setConnects(null)} />}
-    {ends && <Sure title={t.endTitle(ends.name)} text={t.endText(ends.panes.filter((id) => paneOf(pc, id)?.page?.chrome).length)} said={failed ? t.notDone : null} yes={t.end} busy={busy} act={() => void act({ do: "leave", chrome: ends.id })} onClose={() => asksEnd(null)} />}
+    {/* nothing closes there while nobody reaches it */}
+    {ends && <Sure title={t.endTitle(ends.name)} text={t.endText(ends.is === "away" ? 0 : ends.panes.filter((id) => paneOf(pc, id)?.page?.chrome).length)} said={failed ? t.notDone : null} yes={t.end} busy={busy} act={() => void act({ do: "leave", chrome: ends.id })} onClose={() => asksEnd(null)} />}
   </Card>;
 }

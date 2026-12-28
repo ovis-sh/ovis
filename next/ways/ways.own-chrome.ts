@@ -113,8 +113,9 @@ export const OWN_CHROME_WAYS: Ways = {
     pc.loseNext = 1;
     await button(page, "Take back from 결제 중복 막기").click();
     await see(failed);
+    const sure = page.getByRole("alertdialog", { name: "Disconnect the Chrome on macbook?" });
     await button(page, "Disconnect").click();
-    await see(page.getByRole("alertdialog", { name: "Disconnect the Chrome on macbook?" }));
+    await see(sure.getByText(/^The tab that an agent has open there closes\. To use it again/));
     await gone(failed);
     await page.keyboard.press("Escape");
     await button(page, "Take back from 결제 중복 막기").click();
@@ -129,8 +130,8 @@ export const OWN_CHROME_WAYS: Ways = {
     await button(page, "Try again").click();
     await until(() => pc.chromed.length === 2);
     await button(page, "Disconnect").click();
-    const sure = page.getByRole("alertdialog", { name: "Disconnect the Chrome on macbook?" });
-    await see(sure.getByText(/^The tab that an agent has open there closes\./));
+    // nothing closes there while nobody reaches it
+    await see(sure.getByText(/^To use it again/));
     await button(sure, "Disconnect").click();
     await gone(sure);
     deepEqual(pc.chromed, [{ do: "forbid", chrome: "mac", pane: "pay" }, { do: "again", chrome: "mac" }, { do: "leave", chrome: "mac" }]);
@@ -227,7 +228,7 @@ export const OWN_CHROME_WAYS: Ways = {
     await see(page.locator(".opened").getByText("Using your Chrome on macbook"));
     await open(PLACE);
     await see(page.getByText("Claude Code is using it"));
-    for (const [why, says] of [["there", /^This page ended in the Chrome on macbook: .* are yours to close\.$/], ["closed", "The Chrome on macbook was closed, and this page with it."], ["away", /^macbook did not answer for a long time/]] as const) {
+    for (const [why, says] of [["there", /^This page ended in the Chrome on macbook: .* are yours to close\.$/], ["closed", "The Chrome on macbook was closed, and this page with it."], ["near", /^In your own Chrome Ovis opens sites of the internet alone/], ["away", /^macbook did not answer for a long time/]] as const) {
       browser.ends({ chrome: "macbook", why });
       await see(page.getByText(says));
     }
