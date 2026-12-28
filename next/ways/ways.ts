@@ -11289,6 +11289,32 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     }
   } },
 
+  "a folded line longer than its view stays at its beginning as the letters come after it, moved by nobody, until somebody scrolls": { size: { width: 360, height: 420 }, async walk({ page, pc, open }) {
+    const notes = "/home/me/shop/notes.txt", long = `START_HERE ${"longword ".repeat(300)}END_HERE`;
+    pc.files.set(notes, `${[...Array.from({ length: 250 }, (_, i) => `row ${i + 1}`), long, ...Array.from({ length: 60 }, (_, i) => `row ${i + 252}`)].join("\n")}\n`);
+    const box = page.locator("pre.lines"), frames = (): Promise<unknown> => page.evaluate("new Promise((done) => { let n = 0; const next = () => { if (++n > 15) done(); else requestAnimationFrame(next); }; next(); })");
+    const place = (): Promise<{ top: number; scroll: number }> => box.evaluate((box) => ({ top: box.querySelector("[data-n='251']")!.getBoundingClientRect().top - box.getBoundingClientRect().top, scroll: box.scrollTop }));
+    const letters = pc.hold(/\/JetBrainsMono-/), opened = open(`/pane/pay/file/${encodeURIComponent(`${notes}#L251`)}`);
+    await see(page.locator("[data-n='251']"));
+    await until(async () => Math.abs((await place()).top) < 1);
+    await frames();
+    const { scroll } = await place();
+    letters();
+    await opened;
+    await until(() => page.evaluate<boolean>("[...document.fonts].some(({ family, status }) => family.includes('Ovis Mono') && status === 'loaded')"));
+    await frames();
+    // WebKit moves a box by itself as what is in it gets higher: by one pixel here, and now and then by all that the line has grown
+    const after = await place();
+    deepEqual([after.scroll, Math.abs(after.top) < 1], [scroll, true], `it stands at ${after.top}`);
+    // whoever has scrolled is not brought back
+    await box.evaluate((box) => { box.scrollTop += 200; });
+    await frames();
+    await page.setViewportSize({ width: 360, height: 380 });
+    await frames();
+    equal((await place()).scroll, scroll + 200);
+    equal(await box.evaluate((box) => box.style.overflowAnchor), "");
+  } },
+
   "a folded line longer than its view opens at its beginning": { size: { width: 360, height: 420 }, async walk({ page, pc, open }) {
     const notes = "/home/me/shop/notes.txt", long = `START_HERE ${"longword ".repeat(300)}END_HERE`;
     const lines = [...Array.from({ length: 39 }, (_, i) => `row ${i + 1}`), long, ...Array.from({ length: 210 }, (_, i) => `row ${i + 41}`), long];

@@ -38,14 +38,18 @@ export function Lines({ own, most, mark = null, go: to = mark, wrap, label, chil
     const host = own.current, row = to === null ? null : host?.querySelector<HTMLElement>("[data-mark]");
     if (!host || !row) return;
     const go = (): number => { row.scrollIntoView({ block: row.offsetHeight > host.clientHeight ? "start" : "center" }); return host.scrollTop; };
+    // as the letters come a line gets higher, and a browser that moves the box by itself then looks like somebody who scrolled
+    host.style.overflowAnchor = "none";
     let at = go(), gone = false;
+    const moved = (): void => { if (host.scrollTop === at) return; host.style.overflowAnchor = ""; host.removeEventListener("scroll", moved); };
+    host.addEventListener("scroll", moved);
     const again = (): void => { if (!gone && host.scrollTop === at) at = go(); };
     void document.fonts?.ready.then(again);
     document.fonts?.addEventListener("loadingdone", again);
     // a keyboard that comes up after it leaves less room
     const room = new ResizeObserver(again);
     room.observe(host);
-    return () => { gone = true; room.disconnect(); document.fonts?.removeEventListener("loadingdone", again); };
+    return () => { gone = true; host.style.overflowAnchor = ""; host.removeEventListener("scroll", moved); room.disconnect(); document.fonts?.removeEventListener("loadingdone", again); };
   }, [to]);
   return <pre ref={own} tabIndex={0} aria-label={label} className={`lines of-file min-h-0 flex-1 overflow-auto overscroll-contain py-2 text-sm leading-[calc(1.25rem*var(--file-lead))] outline-none ${wrap ? "wraps" : ""}`} style={{ "--n": `${Math.max(3, String(most).length)}ch` } as CSSProperties}>{children}</pre>;
 }
