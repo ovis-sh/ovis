@@ -208,8 +208,11 @@ export const FILE_WAYS: Ways = {
     // from the page of another file it opens beside the pane, and Back leads to that page again
     pc.files.set(`${SHOP}/docs/b.md`, "# Second");
     await shut();
+    await page.evaluate(() => { (globalThis as { stays?: boolean }).stays = true; });
     await page.evaluate((to) => { const link = document.createElement("a"); link.href = to; document.querySelector("main")!.append(link); link.click(); link.remove(); }, `/file/${encodeURIComponent(`${SHOP}/docs/b.md`)}`);
     await see(page.getByRole("heading", { name: "Second" }));
+    // a link to it is one of these screens: the page is not loaded anew
+    equal(await page.evaluate(() => (globalThis as { stays?: boolean }).stays), true);
     await page.keyboard.press("Control+Alt+KeyR");
     await see(guide);
     await page.goBack();
