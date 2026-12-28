@@ -9,15 +9,16 @@
 set -uo pipefail
 limit=$1
 shift
+apt="${CI_APT_DIR:-/etc/apt}"
 mirrors=(http://archive.ubuntu.com/ubuntu/ https://mirrors.edge.kernel.org/ubuntu/)
 
 # A hosted runner reads its Ubuntu archive from a mirror list (mirror+file:/etc/apt/apt-mirrors.txt);
 # an image without one names the archive in its sources.
 point_apt_at() {
-  if [ -f /etc/apt/apt-mirrors.txt ]; then
-    printf '%s\n' "$1" > /etc/apt/apt-mirrors.txt
+  if [ -f "$apt/apt-mirrors.txt" ]; then
+    printf '%s\n' "$1" > "$apt/apt-mirrors.txt"
   else
-    sed -i -E "s#https?://[a-z0-9.-]*archive\.ubuntu\.com/ubuntu/?#$1#g" /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null
+    sed -i -E "s#https?://[a-z0-9.-]*archive\.ubuntu\.com/ubuntu/?#$1#g" "$apt/sources.list" "$apt"/sources.list.d/*.sources 2>/dev/null
   fi
   echo "ci-bounded-retry: apt now reads the Ubuntu archive from $1" >&2
 }
@@ -30,7 +31,7 @@ finish_packages() {
 
 for attempt in 1 2 3; do
   if [ "$attempt" -gt 1 ]; then finish_packages; fi
-  if [ "$attempt" -gt 1 ] && [ -w /etc/apt ]; then point_apt_at "${mirrors[$((attempt - 2))]}"; fi
+  if [ "$attempt" -gt 1 ] && [ -w "$apt" ]; then point_apt_at "${mirrors[$((attempt - 2))]}"; fi
   timeout --kill-after=15 "$limit" "$@" && exit 0
   echo "ci-bounded-retry: attempt $attempt of 3 failed or ran past ${limit}s: $*" >&2
 done
