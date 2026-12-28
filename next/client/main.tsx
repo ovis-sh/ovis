@@ -212,8 +212,15 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
   useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);
   useEffect(stands, []);
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
+  // another choice of what panes open in puts the one under the settings on it too
+  const opensIn = useSyncExternalStore(subscribeSettings, () => settings.opensWith), [openedIn, setOpenedIn] = useState(opensIn), turns = openedIn !== opensIn && set !== undefined && here?.Screen === PaneScreen;
+  useLayoutEffect(() => {
+    if (openedIn === opensIn) return;
+    setOpenedIn(opensIn);
+    if (turns && of) go(linkTo(of, at["pane"]!), true);
+  });
   // before the list is drawn, whose link to this pane leads to the face one sees
-  if (shown?.Screen === PaneScreen && !(of && at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
+  if (!turns && shown?.Screen === PaneScreen && !(of && at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
   const list = (hide?: () => void) => <Held as="list"><PullsHere pcs={pcs}><List {...given} chosen={chosen} hide={hide} /></PullsHere></Held>;
   const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><PullsHere pcs={pcs}><shown.Screen {...given} /></PullsHere></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
@@ -529,7 +536,7 @@ if (/Macintosh/.test(userAgent) && /Version\/[\d.]+ Safari\//.test(userAgent) &&
 void first.then(async () => {
   await withOld().catch(() => {});
   if (!navigator.serviceWorker?.controller) await wait(3_000);
-  await import("./count.tsx").catch(() => {});
+  await later(() => import("./count.tsx")).get().catch(() => {});
   for (const part of [useNote, useListMenu, useUsage, usePaneMenu, useArrange, useBroken, useBoxes, useNotice, useMarks]) await part.get().catch(part.want);
 });
 // it keeps this page for a time without a connection, but none that broke; after the fonts, lest they share a slow line
