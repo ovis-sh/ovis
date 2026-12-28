@@ -4461,8 +4461,9 @@ export const WAYS: Ways = {
     await box(page).fill("Look at these");
     await picker.setInputFiles(first);
     await picker.setInputFiles(later);
-    await gone(page.locator(".composer li .animate-spin"));
     await until(async () => await page.locator(".composer li").count() === names.length);
+    // each of them was read
+    await until(async () => await page.locator(".composer li .animate-spin").count() === 0);
     deepEqual((await page.locator(".composer li").allInnerTexts()).map((text) => /(?:first|later)-\d+\.txt/.exec(text)?.[0]), names);
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await until(() => pc.typed.length > 0);
@@ -10064,8 +10065,11 @@ export const WAYS: Ways = {
     await gone(list);
     await see(log.getByText("It ends behind the list."));
     await read();
-    // the settings do, over the chat as the client itself opens them there
-    await page.evaluate(() => { const under = location.pathname; history.pushState({ from: under, under, deep: 1 }, "", "/settings/appearance"); dispatchEvent(new PopStateEvent("popstate")); });
+    // the settings do: over a chat they are opened in a wide window alone, as a phone has them behind its list
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await see(page.locator(".agents"));
+    await see(log.getByText("It ends behind the list."));
+    await page.locator("a[href='/settings']").first().click();
     await see(page.getByRole("dialog", { name: "Settings" }));
     equal(await list.count(), 0);
     equal(await log.count(), 1);
@@ -15270,7 +15274,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const over = recovery(page), told = page.locator("p").getByRole("button", { name: "Recover unsent text" }), texts = (): Promise<string[]> => over.getByRole("region", { name: "Of this pane" }).locator("pre").allInnerTexts();
     await open("/pane/export/chat");
     await see(told);
-    for (const status of ["working", "blocked", "done", "idle"] as const) pc.change("export", { status, since: Date.now() });
+    // each is seen by the page before the next one comes
+    for (const status of ["working", "blocked", "done", "idle"] as const) {
+      pc.change("export", { status, title: `now ${status}`, since: Date.now() });
+      await see(page.locator("main > header").getByText(`now ${status}`));
+      await page.waitForTimeout(150);
+      equal(pc.typed.length, 0);
+    }
     await page.reload();
     await tap(told);
     await see(over);
