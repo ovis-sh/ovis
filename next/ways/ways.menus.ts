@@ -1074,6 +1074,63 @@ export const MENU_WAYS: Ways = {
     deepEqual([still, pc.layouts, mini.layouts], [0, [], []]);
   } },
 
+  "the menu of a tab and of a pane goes with whoever goes to another PC that counts its tabs alike, and so does the question whether to close several": { ...PC, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    const mini = pcs.get("mini")!;
+    mini.put(...["pane:pay", "pane:export", "pane:retry", "tab:pay-tab", "tab:export-tab", "tab:retry-tab", "workspace:checkout"].map((key) => pc.entities.get(key)!), { ...mini.entities.get("pc") as Pc, workspaces: ["cli", "checkout"] });
+    const goes = async (path: string): Promise<void> => { await page.evaluate((path) => { history.pushState(null, "", path); dispatchEvent(new PopStateEvent("popstate")); }, path); await until(() => page.url().endsWith(path)); await Bun.sleep(500); };
+    await open("/pane/pay/chat");
+    for (const [kind, id] of [["tab", "export-tab"], ["pane", "pay"]] as const) {
+      await menuOf(page, row(page, kind, id));
+      await goes("/pc/mini/pane/pay/chat");
+      equal(await menu(page).count(), 0, kind);
+      await goes("/pane/pay/chat");
+      equal(await menu(page).count(), 0, kind);
+    }
+    await menuOf(page, row(page, "tab", "pay-tab"));
+    await entry(page, "Close other tabs").click();
+    await see(asks(page));
+    await goes("/pc/mini/pane/pay/chat");
+    equal(await asks(page).count(), 0);
+    deepEqual([pc.layouts, mini.layouts], [[], []]);
+  } },
+
+  "what is asked about a tab or a workspace, or picked in its menu, is over once the terminals of its PC have begun anew": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("export", { status: "working" });
+    const anew = async (run: string): Promise<void> => { pc.put({ ...pc.entities.get("pc") as Pc, run }); await Bun.sleep(500); }, left: string[] = [];
+    await open("/pane/pay/chat");
+    await row(page, "tab", "export-tab").getByRole("link").click({ button: "middle" });
+    await see(asks(page));
+    await anew("second");
+    if (await asks(page).count() > 0) { left.push("the question"); await asks(page).getByRole("button", { name: "Cancel" }).click(); await gone(asks(page)); }
+    await menuOf(page, row(page, "tab", "export-tab"));
+    await anew("third");
+    if (await menu(page).count() > 0) { left.push("the menu"); await page.keyboard.press("Escape"); await gone(menu(page)); }
+    await menuOf(page, row(page, "tab", "pay-tab"));
+    await entry(page, "Close other tabs").click();
+    await see(asks(page));
+    await anew("fourth");
+    if (await asks(page).count() > 0) { left.push("the question about several"); await asks(page).getByRole("button", { name: "Cancel" }).click(); await gone(asks(page)); }
+    await menuOf(page, row(page, "workspace", "|refund"));
+    await anew("fifth");
+    if (await menu(page).count() > 0) { left.push("the menu of the list"); await page.keyboard.press("Escape"); await gone(menu(page)); }
+    await menuOf(page, row(page, "workspace", "|refund"));
+    await entry(page, "Close workspace").click();
+    await see(asks(page));
+    await anew("sixth");
+    if (await asks(page).count() > 0) left.push("the question about a workspace");
+    // in the same run a menu does what it says
+    await gone(asks(page));
+    await menuOf(page, row(page, "tab", "export-tab"));
+    await entry(page, "Close tab").click();
+    await see(asks(page));
+    deepEqual([left, pc.layouts], [[], []]);
+    await asks(page).getByRole("button", { name: "Close tab" }).click();
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "close_tab", tab: "export-tab" }]);
+  } },
+
   "a new name that is being written for a tab or a pane goes to none of another PC that has the same number": { ...PC, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     const mini = pcs.get("mini")!;

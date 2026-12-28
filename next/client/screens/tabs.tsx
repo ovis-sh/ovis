@@ -19,6 +19,7 @@ import type { PcView } from "../pc.ts";
 import { linkTo, orderOf, paneOf, tabsOf, workspacesOf } from "../pcs.ts";
 import { place, placings } from "../placing.ts";
 import { standOf } from "../read.ts";
+import { runOf } from "../run.ts";
 import { settingsVersion, subscribeSettings } from "../settings.ts";
 import { isPinned, pinsOf, rowOf } from "../tab-pins.ts";
 import { used } from "../used.ts";
@@ -87,11 +88,11 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
     const timer = setTimeout(() => { setMade(null); ahead?.letGo(made.from); setFailed(t.startedAndGone); }, 10_000);
     return () => clearTimeout(timer);
   }, [made, live, ahead]);
-  /** What is looked at: two PCs may count their panes alike. */
-  const at = shown && `${pc?.address}|${shown.id}`, now = useRef(at), stands = `${pc?.address}|${workspace?.id}`, there = useRef(stands), open = useRef(false);
+  /** What is looked at: two PCs may count their panes alike, and one that begins anew counts them from the first again. */
+  const run = pc && runOf(pc), at = shown && `${pc?.address}|${run}|${shown.id}`, now = useRef(at), stands = `${pc?.address}|${run}|${workspace?.id}`, there = useRef(stands), open = useRef(false);
   there.current = stands;
   open.current = asked !== null;
-  useEffect(() => { now.current = at; setAsked((asked) => asked?.on === at ? asked : null); }, [pc?.address, shown?.id]);
+  useEffect(() => { now.current = at; setAsked((asked) => asked?.on === at ? asked : null); }, [pc?.address, run, shown?.id]);
 
   const send = async (what: Change): Promise<Outcome> => {
     setFailed(null);
