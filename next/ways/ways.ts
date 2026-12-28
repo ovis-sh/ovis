@@ -13741,6 +13741,30 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => !page.url().includes("collie") && await anew.count() === 0);
   } },
 
+  ...Object.fromEntries(([["a phone", { width: 390, height: 844 }], ["a PC", { width: 1280, height: 700 }]] as const).map(([where, size]): [string, Ways[string]] => [`two quick presses on what Collie does without a question choose nothing on ${where}`, { size, async walk({ page, pc, open }) {
+    const chosen: string[] = [], pill = page.getByRole("button", { name: /^What Collie does without asking/ });
+    pc.put({ ...pc.entities.get("pane:retry") as Pane, id: "collie", agent: { id: "collie", name: "Collie" }, status: "idle", title: "Collie", topic: undefined, allows: { now: "small", turn: 1 } });
+    await page.exposeFunction("chooses", (body: string) => { chosen.push(body); });
+    await page.addInitScript("const asks = fetch; globalThis.fetch = async (of, how) => { if (!String(of?.url ?? of).endsWith('/allows')) return asks(of, how); await chooses(how.body); return Response.json({ request: JSON.parse(how.body).request, result: 'delivered' }); };");
+    await open("/pane/collie");
+    await see(pill);
+    for (const gap of [60, 150, 300]) {
+      let box: Awaited<ReturnType<typeof pill.boundingBox>> = null;
+      // its button is drawn anew once its menu is here
+      await until(async () => (box = await pill.boundingBox()) !== null);
+      const { x, y, width, height } = box!, at = [x + width / 2, y + height / 2] as const;
+      if (where === "a phone") { await page.touchscreen.tap(...at); await Bun.sleep(gap); await page.touchscreen.tap(...at); } else { await page.mouse.click(...at); await Bun.sleep(gap); await page.mouse.click(...at); }
+      await Bun.sleep(600);
+      deepEqual([gap, chosen], [gap, []]);
+      await open("/pane/collie");
+      await see(pill);
+    }
+    await pill.click();
+    await Bun.sleep(600);
+    await page.getByRole(where === "a phone" ? "button" : "menuitem", { name: "Do everything without asking" }).click();
+    await until(() => chosen.length === 1);
+  } }])),
+
   "a screen reader says each question, the end of the answer and what other agents ask or finish once, and no step on the way": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });

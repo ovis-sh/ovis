@@ -139,12 +139,19 @@ function useLate(choices: readonly Choice[]): { all: ReadonlyMap<string, Choice>
   return { all, late: came.current, keyOf: new Map([...all].map(([key, choice]) => [choice, key])) };
 }
 
+/** The last two presses on the page, the later one first. */
+let presses: readonly PointerEvent[] = [];
+window.addEventListener("pointerdown", (event) => { presses = [event, ...presses.slice(0, 1)]; }, { capture: true, passive: true });
+/** So soon after the first, and so near to it, the second of two presses is meant for what stood there before. */
+const TWICE_MS = 400, TWICE_PX = 32;
+const isSecond = (): boolean => { const [last, before] = presses; return before !== undefined && last!.timeStamp - before.timeStamp < TWICE_MS && Math.hypot(last!.clientX - before.clientX, last!.clientY - before.clientY) < TWICE_PX; };
+
 /** All that stands in it, which goes with it: what is held here is not there when it is opened again. */
 function Rows({ head, choices, row, inside, onClickCapture }: MenuProps & { onClickCapture?: (event: MouseEvent) => void }) {
   // a row that comes or goes in the middle of a press would put another one under the finger, which then gets the click. A finger may rest there for long
   const [pressed, press] = usePressed(60_000), still = useRef({ head, choices });
   if (!pressed) still.current = { head, choices };
-  const { all, late, keyOf } = useLate(still.current.choices), first = still.current.choices.filter((one) => !late.includes(keyOf.get(one)!)), box = useRef<HTMLDivElement>(null), was = useRef({ late: 0, hidden: 0 });
+  const { all, late, keyOf } = useLate(still.current.choices), first = still.current.choices.filter((one) => !late.includes(keyOf.get(one)!)), box = useRef<HTMLDivElement>(null), was = useRef({ late: 0, hidden: 0 }), /** Nothing was pressed here yet. */ fresh = useRef(true);
   // where the sheet has no more room to grow into, it is scrolled by as much
   useLayoutEffect(() => {
     const hidden = box.current!.scrollHeight - box.current!.clientHeight;
@@ -163,7 +170,12 @@ function Rows({ head, choices, row, inside, onClickCapture }: MenuProps & { onCl
     return choice.into ? <button key={key} type="button" {...look} /> : <Drawer.Close key={key} {...look} {...choice.uses} {...choice.href && { nativeButton: false, render: <a href={choice.href} data-replace={choice.replace} /> }} />;
   };
   return (
-    <div ref={box} onClickCapture={onClickCapture} onPointerDownCapture={press} className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-5 [overflow-anchor:none]">
+    <div ref={box} onPointerDownCapture={press} onClickCapture={(event) => {
+      // it came up under a finger that pressed twice: the button that opened it stood there. A key presses nothing by accident
+      if (fresh.current && event.detail > 0 && isSecond()) { event.preventDefault(); event.stopPropagation(); return; }
+      fresh.current = false;
+      onClickCapture?.(event);
+    }} className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-5 [overflow-anchor:none]">
       {still.current.head && <p className="truncate px-2 pt-2 pb-2.5 font-mono text-xs">{still.current.head}</p>}
       {late.length > 0 && <div className="mb-1 border-b border-hair">{late.map((key) => line(all.get(key)!, key))}</div>}
       {partsOf(first).map((those, at) => <div key={at} {...those[0].part && { role: "group", "aria-label": those[0].part }} className={at > 0 ? "mt-1 border-t border-hair" : ""}>
