@@ -14768,15 +14768,17 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   "what changed says to a device that may only watch that it cannot see it, keeps what was read while its PC is off, says of a PC that is off that there is no connection, and is there once it is back": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const fetch = pc.fetch.bind(pc), says = (text: string): Locator => page.getByText(text, { exact: true }).first(), file = page.getByRole("button", { name: "src/made.ts", exact: true });
-    let away = true, watches = true;
+    let away: 503 | 504 | null = 503, watches = true, asked = 0;
+    // it asks again after 15 s
+    await page.addInitScript(() => { const had = setTimeout; globalThis.setTimeout = ((act: () => void, ms?: number, ...given: unknown[]) => had(act, ms === 15_000 ? 300 : ms, ...given)) as typeof setTimeout; });
     pc.changes = { ...pc.changes!, files: [{ path: "src/made.ts", was: null, what: "changed", added: 1, removed: 0, now: "made" }] };
     pc.patches.set("src/made.ts", "@@ -1,0 +1,1 @@\n+const made = 1;\n");
-    pc.fetch = async (request, path, query, behind) => away && path.endsWith("/changes") ? Response.json({ error: { code: "machine_offline", message: "machine_offline" } }, { status: 503 }) : watches && path.endsWith("/changes") ? Response.json({ error: { code: "read_only", message: "This device can only watch" } }, { status: 403 }) : fetch(request, path, query, behind);
+    pc.fetch = async (request, path, query, behind) => path.endsWith("/changes") && (asked += 1) && away ? away === 504 ? new Response("Gateway Timeout", { status: 504 }) : Response.json({ error: { code: "machine_offline", message: "machine_offline" } }, { status: 503 }) : watches && path.endsWith("/changes") ? Response.json({ error: { code: "read_only", message: "This device can only watch" } }, { status: 403 }) : fetch(request, path, query, behind);
     await open("/pane/pay/changes");
     // the list has not heard yet that this PC went
     await see(says("No connection."));
-    away = false;
-    await page.getByRole("button", { name: "Read the list again" }).click();
+    // and never does, as it is back so soon: the box looks again by itself, though its agent rests
+    away = null;
     await see(says("This device may only watch."));
     equal(await page.getByText("Nothing has changed").count(), 0);
     equal(await file.count(), 0);
@@ -14784,7 +14786,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     watches = false;
     await page.getByRole("button", { name: "Read the list again" }).click();
     await see(page.getByText("const made = 1;"));
-    // what was read stands there while the PC is off
+    // a tunnel with nothing behind it gives no reason: what was read stands
+    away = 504;
+    const before = asked;
+    await page.getByRole("button", { name: "Read the list again" }).click();
+    await until(() => asked > before + 1);
+    await see(page.getByText("const made = 1;"));
+    away = null;
+    // and so it does while the PC is off
     pc.off = true;
     pc.cut();
     await see(page.locator(".connection").getByText(/^No answer/));

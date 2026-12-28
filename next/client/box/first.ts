@@ -67,9 +67,12 @@ export const lostNow = (pc: PcView, why: string): string => (why === "" || why =
 /** `of`: what is compared, as the address says it; empty for the files with the last commit. */
 export async function changesOf(pc: string, pane: string, of: string, signal: AbortSignal): Promise<Changes | { why: string }> {
   const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/changes${of && `?${of}`}`, { signal });
-  // that is no word of the PC, which is not there: what was read stands until it is back
-  if (answer.status === 502 || answer.status === 503) throw new Error("connection");
-  if (!answer.ok) return { why: await whyOf(answer) };
+  if (!answer.ok) {
+    const { code } = await refusalOf(answer);
+    // that is no word of the PC, which is not there: what was read stands until it is back. A 504 with a reason is its own
+    if (answer.status === 502 || answer.status === 503 || (answer.status === 504 && !code)) throw new Error("connection");
+    return { why: code ?? "failed" };
+  }
   const changes = await answer.json() as Changes;
   // an older PC knows nothing of these, and answers with the files as they are
   return /^of=(?:staged|commits)/.test(of) && changes.to === undefined ? { why: "older" } : changes;

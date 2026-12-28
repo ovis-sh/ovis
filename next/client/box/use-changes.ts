@@ -17,9 +17,10 @@ export function useChanges(pc: PcView | undefined, pane: Pane | undefined, how: 
       const changes = await changesOf(pc.address, pane.id, how, asked.signal).catch((error: unknown) => { lost = error; return null; });
       if (closed) return;
       setFound((before) => changes ? { of, changes } : before?.of === of && "files" in before.changes ? before : { of, changes: { why: lostBy(pc, lost) } });
-      later();
+      later(!changes);
     };
-    const later = (): void => { clearTimeout(timer); if (pane.status === "working") timer = setTimeout(() => { if (document.hidden) later(); else void look(); }, 15_000); };
+    // one that was lost while the PC is there is asked for again: nothing else tells that it could be read by now
+    const later = (again = false): void => { clearTimeout(timer); if (pane.status === "working" || (again && pc.connection === "live")) timer = setTimeout(() => { if (document.hidden) later(again); else void look(); }, 15_000); };
     void look();
     return () => { closed = true; asked.abort(); clearTimeout(timer); };
   }, [of, reads, pane?.id, pane?.status, pc?.connection === "live"]);
