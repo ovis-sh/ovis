@@ -9937,6 +9937,47 @@ export const WAYS: Ways = {
     equal(await page.getByRole("img", { name: "Done" }).count(), 0);
   } },
 
+  "an answer that ends behind the list of a phone, or behind something that lies over the chat, is not read by that, and is once somebody is at it again": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const status = (): string => (pc.entities.get("pane:export") as { status: string }).status, log = page.getByRole("log");
+    const ends = async (text: string): Promise<void> => {
+      pc.change("export", { status: "working", since: Date.now() });
+      pc.say("export", { type: "text", id: text, at: Date.now(), text });
+      pc.change("export", { status: "done", since: Date.now() });
+    };
+    /** Somebody does something there, and it stays as it is. */
+    const unread = async (why: string): Promise<void> => {
+      await page.keyboard.press("Shift");
+      await Bun.sleep(700);
+      deepEqual([why, status(), pc.looked], [why, "done", 0]);
+    };
+    const read = async (): Promise<void> => { await until(async () => { await page.keyboard.press("Shift"); return status() === "idle"; }); pc.looked = 0; };
+    pc.chats.set("export", talk({ type: "text", text: "All of it." }));
+    await open("/pane/export/chat");
+    await see(log.getByText("All of it."));
+    await ends("It ends in sight.");
+    await read();
+    // the list lies over it
+    const list = page.getByRole("dialog", { name: "Workspaces" });
+    await tap(page.locator("main > header").getByRole("link", { name: /^Back/ }));
+    await see(list);
+    await ends("It ends behind the list.");
+    await unread("behind the list");
+    await list.getByRole("link", { name: /^내보내기 버튼/ }).first().tap();
+    await gone(list);
+    await see(log.getByText("It ends behind the list."));
+    await read();
+    // the settings do
+    await page.evaluate(() => { history.pushState(null, "", "/settings/appearance"); dispatchEvent(new PopStateEvent("popstate")); });
+    await see(page.getByRole("dialog", { name: "Settings" }));
+    await ends("It ends behind the settings.");
+    await unread("behind the settings");
+    await page.goBack();
+    await gone(page.getByRole("dialog", { name: "Settings" }));
+    await see(log.getByText("It ends behind the settings."));
+    await read();
+  } },
+
   "what has finished counts as read once its chat could be read and the end of the answer was in sight, over the chat and the terminal": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     const status = (): string => (pc.entities.get("pane:export") as { status: string }).status, log = page.getByRole("log"), fetch = pc.fetch.bind(pc), row = rowOf(page.locator(".agents"), "내보내기 버튼");
     /** Somebody is there and does something, and it stays as it is. */
