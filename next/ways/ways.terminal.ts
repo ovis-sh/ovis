@@ -293,6 +293,36 @@ export const TERMINAL_WAYS: Ways = {
     await gone(face(page));
   } },
 
+  "the old lines of a terminal are there once after the line was cut and came back twice, with what came meanwhile, and one goes on reading where one was": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pcs, open }) {
+    const terminal = pcs.get("mini")!.terminal("flag"), lines = (from: number, to: number): string => Array.from({ length: to - from }, (_, i) => `row ${from + i} end\r\n`).join("");
+    terminal.print(`${lines(100, 400)}$ `);
+    await open("/pc/mini/pane/flag/terminal");
+    await shows(page, "row 399 end");
+    const first = async (): Promise<string> => { let last = ""; await until(async () => { const now = (await page.locator("section.terminal .ghostty-row").allTextContents()).find((row) => row.includes("row "))?.trim() ?? "", same = now !== "" && now === last; last = now; await Bun.sleep(120); return same; }); return last; };
+    const newest = await first();
+    await canvas(page).hover();
+    await page.mouse.wheel(0, -2_000);
+    await until(async () => await first() !== newest);
+    const reads = await first();
+    for (const [from, to] of [[400, 410], [410, 420]] as const) {
+      const before = terminal.opened;
+      terminal.cut();
+      terminal.print(`\r${lines(from, to)}$ `);
+      await until(() => terminal.opened > before);
+      await page.waitForTimeout(300);
+      equal(await first(), reads);
+    }
+    // of the oldest, of one in the midst, of one that came while it was cut and of the newest there is one
+    for (const n of [100, 250, 399, 405, 419]) {
+      const count = await findIn(page, `row ${n} end`);
+      await until(async () => /^\d+\/\d+$/.test(await count() ?? ""));
+      deepEqual([n, await count()], [n, "1/1"]);
+      await page.keyboard.press("Escape");
+      await gone(page.getByRole("search"));
+    }
+    await shows(page, "row 419 end");
+  } },
+
   "a terminal one comes back to shows what it showed, until the PC says what it shows now": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), goes = (name: string): Promise<void> => page.getByRole("link", { name }).first().click();
     pc.gone("question:q1");
