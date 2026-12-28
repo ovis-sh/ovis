@@ -80,10 +80,7 @@ async function comesBack(signal: AbortSignal): Promise<void> {
     warn("the sign-in did not finish", error);
     // the service may have added it all the same: the account says which there are
     if (pending?.link) {
-      const now = await who().catch(() => null);
-      // whoever signed in here meanwhile did not ask for it
-      if (now && (now.account !== pending.link.account || now.sign_in_id !== pending.link.sign_in_id)) return;
-      notAdded = refusal(error);
+      notAdded = { why: refusal(error), as: asOf(pending.link) };
       manages = true;
       return;
     }

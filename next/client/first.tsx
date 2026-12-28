@@ -8,10 +8,10 @@ import { FRESH_MS, useMeant } from "./card.tsx";
 import { useOn } from "./first-on.ts";
 import { w } from "./first-words.ts";
 import { followTheme } from "./settings.ts";
-import { AccountCard, SignInWays } from "./settings-account.tsx";
+import { AccountCard, SignInWays, type Told } from "./settings-account.tsx";
 import { Sure } from "./sure.tsx";
 import { PROVIDERS, w as accountWords } from "./settings-account-words.ts";
-import type { Account, AccountRefusal, SignedIn, SignInEnd } from "./way.ts";
+import type { Account, SignedIn, SignInEnd } from "./way.ts";
 import { language, learn, t } from "./words.ts";
 import "./style.css";
 
@@ -33,7 +33,7 @@ export interface Entrance {
   /** null where nobody can sign in. It may take long to come: all else is there without it. */ readonly account: Promise<Account | null>;
   /** Whom a link wants one to sign in with. */ readonly begins: string | null;
   /** Why the sign-in that somebody comes back from did not finish. */ readonly ended: Exclude<SignInEnd, "done" | "leaves"> | undefined;
-  /** They come back from adding a way to sign in: to the account, or with why it was not added. */ readonly manages: boolean; readonly notAdded: AccountRefusal | null;
+  /** They come back from adding a way to sign in: to the account, or with why it was not added. */ readonly manages: boolean; readonly notAdded: Told | null;
   /** The link that led here cannot be read. */ readonly damaged: boolean;
   /** Whether the browser had pairings or a sign-in here, and has cleared them by itself. Nothing waits for it. */ readonly cleared: Promise<boolean>;
   /** A tab of Safari on an iPhone or iPad, which clears them after a week without a visit; the app on the Home Screen keeps them. */ readonly mayClear: boolean;

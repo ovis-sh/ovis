@@ -49,10 +49,13 @@ export function SignInWays({ of, done, again = false }: { of: Account; done: () 
   </div>;
 }
 
+/** Why something was not done before this page came, and which sign-in (`SignedIn.as`) had asked for it. */
+export interface Told { readonly why: AccountRefusal; readonly as: string }
+
 /** The account somebody is signed in to on this device: in and out, its devices and PCs, and the PC of this page. `inAccount`: which account that PC is in, null for none, undefined where nobody knows or may change it. `load`: the account as this page has it. */
-export function AccountCard({ inAccount, changed: onChange, load = accountPage, told: toTell = null, children }: { inAccount: string | null | undefined; changed: () => void; load?: (() => Promise<Account | null>) | undefined; /** Why something was not done before this page came. */ told?: AccountRefusal | null; children?: ReactNode }) {
-  const [of, setOf] = useState<Account | null>(), [who, setWho] = useState<SignedIn | null>(), [lists, setLists] = useState<Lists | "failed" | null>(null), [isOlder, setOlder] = useState(false), [ends, setEnds] = useState<Ends | null>(null), [ways, setWays] = useState<SignInWaysNow | null>(null), [said, setSaid] = useState<Pick<Asks, "done" | "other"> & { /** The sign-in it was done for. */ was: string | undefined } | null>(null), by = useRef<string | null>(undefined);
-  const [why, setWhy] = useState<Why | null>(toTell), [asks, setAsks] = useState<Asks | null>(null), [busy, setBusy] = useState(false), [adds, setAdds] = useState<"busy" | Waits | null>(null), wanted = useAsks().again, told = useRef(onChange), looks = useRef(0), shown = useRef<string>(undefined);
+export function AccountCard({ inAccount, changed: onChange, load = accountPage, told: toTell = null, children }: { inAccount: string | null | undefined; changed: () => void; load?: (() => Promise<Account | null>) | undefined; told?: Told | null; children?: ReactNode }) {
+  const [of, setOf] = useState<Account | null>(), [who, setWho] = useState<SignedIn | null>(), [lists, setLists] = useState<Lists | "failed" | null>(null), [isOlder, setOlder] = useState(false), [ends, setEnds] = useState<Ends | null>(null), [ways, setWays] = useState<SignInWaysNow | null>(null), [said, setSaid] = useState<Pick<Asks, "done" | "other"> & { /** The sign-in it was done for. */ was: string | undefined } | null>(null), by = useRef<string | null | undefined>(toTell?.as);
+  const [why, setWhy] = useState<Why | null>(toTell?.why ?? null), [asks, setAsks] = useState<Asks | null>(null), [busy, setBusy] = useState(false), [adds, setAdds] = useState<"busy" | Waits | null>(null), wanted = useAsks().again, told = useRef(onChange), looks = useRef(0), shown = useRef<string>(undefined);
 
   useStands(of !== undefined);
   // the same one through every news of the PC, which may come more often than somebody is asked about
@@ -85,6 +88,12 @@ export function AccountCard({ inAccount, changed: onChange, load = accountPage, 
   }, [load]);
   useEffect(() => { void look(); const stop = looks; return () => { stop.current += 1; }; }, [look]);
   useEffect(() => of?.follow(() => void look()), [of, look]);
+  // what may not be changed yet can be from then on
+  useEffect(() => {
+    if (ways?.settles == null) return;
+    const timer = setTimeout(() => void look(), Math.max(5_000, ways.settles - Date.now()));
+    return () => clearTimeout(timer);
+  }, [ways, look]);
   // whoever leaves without signing in anew did not want it after all
   useEffect(() => { if (wanted) return () => wantSignIn(false); }, [wanted]);
 

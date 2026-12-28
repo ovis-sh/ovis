@@ -104,7 +104,7 @@ async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: b
     },
     ways: async () => {
       const [list, isOwn] = await Promise.all([soon(service.identities(), OFFERED_MS), own]), now = accountNow();
-      const until = list.identities.find((one) => one.provider === session.provider)?.deniable_until, settles = until !== undefined && Date.parse(until) > now ? Date.parse(until) : null;
+      const until = list.identities.find((one) => one.provider === session.provider)?.deniable_until, left = until === undefined ? 0 : Date.parse(until) - now, settles = left > 0 ? Date.now() + left : null;
       if (list.identities.length === 0) return null;
       const mayChange = isOwn && settles === null, has = (provider: AccountProvider): boolean => list.identities.some((one) => one.provider === provider);
       const add = (provider: AccountProvider) => async () => {

@@ -635,7 +635,7 @@ try {
   await button(beside, "Sign out").waitFor();
   back.resolve();
   await last.page.waitForURL(`${APP}/`);
-  await button(last.page, "Manage account").waitFor();
+  await last.page.getByText("Account ID: acct_beside").waitFor();
   assert.equal(await last.page.getByText("linked to another Ovis account").count() + await last.page.getByRole("alert").count(), 0, "it is told to somebody else");
   await button(beside, "Sign out").tap();
   fake.signInAs("github", "acct_mine");
