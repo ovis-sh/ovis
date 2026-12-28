@@ -49,11 +49,14 @@ export async function turnOn(): Promise<boolean> {
   // before any wait: Safari and Firefox ask only on a press
   if (!canAlert() || await (alerts?.phone ? alerts.phone.ask() : Notification.requestPermission()) !== "granted") return false;
   setAlerts(true);
-  if (alerts) return refused ? turnOnAnew() : inTurn(alerts.on);
+  if (alerts) return byOther(refused ? alerts.anew : alerts.on);
   remember(FAILED, "failed");
   // the address that was refused would be refused again
   return refused ? turnOnAnew() : inTurn(subscribe);
 }
+
+/** They are off until it is done, and stay so where nothing came of it. */
+const byOther = (turn: () => Promise<boolean>): Promise<boolean> => inTurn(async () => { refused = true; const is = await turn(); refused = !is; return is; });
 
 async function subscribe(): Promise<boolean> {
   // one that is not allowed or never gets ready would leave the button without a word
@@ -129,7 +132,7 @@ const quiet = async (heard?: boolean): Promise<void> => {
   await kept().then((all) => all.delete(where())).catch((error: unknown) => { console.warn(error); });
   await leave(heard);
 };
-export const turnOff = (): Promise<void> => inTurn(async () => { setAlerts(false); refused = false; await (alerts ? alerts.off() : quiet()); });
+export const turnOff = (): Promise<void> => { if (alerts) setAlerts(false); return inTurn(async () => { setAlerts(false); refused = false; await (alerts ? alerts.off() : quiet()); }); };
 /** Another window may hold the turn so long before this one goes on without it, and the PC may take so long to give the address back. */
 const TURN_MS = 3_000;
 /**
@@ -150,6 +153,6 @@ export async function without<T>(out: () => Promise<T>): Promise<T> {
   return done;
 }
 /** For another address, where the push service does not take the one there was. They stay on: with the page closed before it is done, the next start goes on with it. */
-export const turnOnAnew = (): Promise<boolean> => { if (alerts) return inTurn(async () => { const { anew } = alerts!, is = await anew(); refused = !is; return is; }); remember(FAILED, "failed"); return inTurn(async () => { await leave(); return subscribe(); }); };
+export const turnOnAnew = (): Promise<boolean> => { if (alerts) return byOther(alerts.anew); remember(FAILED, "failed"); return inTurn(async () => { await leave(); return subscribe(); }); };
 
 const text = (key: ArrayBuffer | null): string => btoa(String.fromCharCode(...new Uint8Array(key ?? new ArrayBuffer(0)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");

@@ -14453,8 +14453,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       let may = sessionStorage.getItem("may") ?? "default";
       globalThis.Notification = class { static get permission() { return may; } static requestPermission() { may = sessionStorage.getItem("says") ?? "granted"; sessionStorage.setItem("may", may); return Promise.resolve(may); } };
       const did = (what, is) => { sessionStorage.setItem("did", [sessionStorage.getItem("did"), what].filter(Boolean).join(" ")); return Promise.resolve(is); };
-      globalThis.ovisWay = (near) => ({ ...near, served: false, troubled: () => Promise.resolve(null),
-        alerts: { can: true, on: () => did("on", true), anew: () => did("anew", true), off: () => did("off"), stay: () => did("stay"), test: () => did("test", sessionStorage.getItem("test") ?? "sent") } });
+      globalThis.ovisWay = (near) => ({ ...near, served: false, troubled: () => Promise.resolve(sessionStorage.getItem("fails") ? undefined : null),
+        alerts: { can: true, on: () => { const how = sessionStorage.getItem("fails"); return did("on", true).then(() => { if (how === "throws") throw new Error("The line broke"); return how === null; }); }, anew: () => did("anew", true), off: () => did("off"), stay: () => did("stay"), test: () => did("test", sessionStorage.getItem("test") ?? "sent") } });
     }`);
     const did = (): Promise<string | null> => page.evaluate<string | null>("sessionStorage.getItem('did')"), alerts = page.getByRole("dialog"), button = (name: string): Locator => alerts.getByRole("button", { name, exact: true });
     await open("/settings/alerts");
@@ -14481,6 +14481,19 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await bell.click();
     await until(async () => await bell.getAttribute("aria-pressed") === "true");
     equal(await did(), "on test test anew off on");
+    // where nothing comes of it they are not said to be on
+    for (const how of ["says no", "throws"]) {
+      await bell.click();
+      await until(async () => await bell.getAttribute("aria-pressed") === "false");
+      await page.evaluate((how) => { sessionStorage.setItem("fails", how); sessionStorage.removeItem("did"); }, how);
+      await bell.click();
+      await until(async () => await did() === "on");
+      await Bun.sleep(300);
+      ok(await bell.getAttribute("aria-pressed") !== "true", `it ${how}, and they are said to be on`);
+      await page.evaluate("sessionStorage.removeItem('fails')");
+      await open("/pane/pay");
+      await until(async () => await bell.getAttribute("aria-pressed") === "true");
+    }
     // who said no is told where that is changed
     await page.evaluate("sessionStorage.setItem('may', 'denied')");
     await open("/settings/alerts");

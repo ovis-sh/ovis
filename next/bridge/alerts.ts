@@ -9,7 +9,7 @@ import { LANGUAGE_SETTINGS, resolveLanguage } from "./lib/i18n/language.ts";
 import { alertIsOver, closeAlerts, refreshNotificationState } from "./lib/notifications.ts";
 import { ensurePushSubscription, heldPushSubscription, pushSupported, registerPendingPush, removeOtherPushSubscriptions, removePushSubscription, testDevicePush } from "./lib/push.ts";
 import { indexedDeviceStore, indexedPendingPush } from "./lib/relay/device.ts";
-import { readPushHealth, refreshPushHealth } from "./lib/pushHealth.ts";
+import { readPushHealth, refreshPushHealth, resetPushHealth } from "./lib/pushHealth.ts";
 import { SETTINGS_STORAGE_KEY } from "./lib/settingsKey.ts";
 import { nativeTransport, setTransport, type Transport } from "./lib/transport.ts";
 import { fields, kept } from "./shown.ts";
@@ -31,10 +31,13 @@ export async function stayRegistered(serverId: string | null, pc: Transport): Pr
   // an app asks its phone first whether it may
   await refreshNotificationState();
   if (serverId !== null) await registerPendingPush(serverId, indexedPendingPush, wishes(), areOn());
-  // read anew: somebody may have turned them on or off meanwhile, and that stands
-  if (areOn()) { await ensurePushSubscription(wishes()); return; }
-  // turned off on the page of another PC, which could not tell this one
-  await end();
+  // read anew after each wait: somebody may have turned them on or off meanwhile, in another tab too, and that stands
+  for (let on = areOn(); ; on = !on) {
+    if (on) await ensurePushSubscription(wishes());
+    // turned off on the page of another PC, which could not tell this one
+    else await end();
+    if (areOn() === on) return;
+  }
 }
 async function end(): Promise<void> {
   try { await removePushSubscription(); } finally { await removeOtherPushSubscriptions(() => !areOn()); }
@@ -43,11 +46,14 @@ async function end(): Promise<void> {
 /** For the switch of the new screens (next/client/alerts.ts), as today's page does them. */
 export async function turnOn(pc: Transport, anew = false): Promise<boolean> {
   setTransport(pc);
+  // what was found before says nothing of it any more, and stays unknown until the PC is asked again
+  resetPushHealth();
   if (anew) await removePushSubscription();
   return await ensurePushSubscription(wishes()) !== null;
 }
 /** Without its PC a browser gives the address up all the same; an app keeps it until the PC knows, and the next look tells that. */
 export async function turnOff(pc: Transport | null): Promise<void> {
+  resetPushHealth();
   setTransport(pc ?? { ...nativeTransport, fetch: () => Promise.reject(new TypeError("This PC is not reached")) });
   await end().catch((error: unknown) => { console.warn("Ovis: the PC was not told that this device's alerts are off", error); });
 }

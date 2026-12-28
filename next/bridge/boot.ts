@@ -1,10 +1,11 @@
 import type { Way } from "../client/way.ts";
-import { APP_BACK_EVENT, chooseAnotherPc, hasNativePlugin, inNativeApp, PUSH_PLUGIN } from "./lib/nativeApp.ts";
+import { APP_BACK_EVENT, chooseAnotherPc, inNativeApp } from "./lib/nativeApp.ts";
 import { countBack, nextHome, nextPane, nextPc, nextShows, setReady, stillReady } from "./lib/nextShell.ts";
 import { notificationTargets } from "./lib/notificationTarget.ts";
 import { nobodyChanged } from "./lib/otherClient.ts";
 import { serverIdOfPath } from "./lib/shellMode.ts";
 import { Shown } from "./shown.ts";
+import { alertSwitch } from "./switch.ts";
 import { nextWay, todays } from "./way.ts";
 import { accountHere } from "./reaches.ts";
 
@@ -44,22 +45,7 @@ const settings: NonNullable<Way["settings"]> = (back, at, section) => {
 // before they were looked after at this start, the PC may not know this device yet
 const troubled = async () => { const pc = tried ? await (await (await pcs).find(page))?.connected() : undefined; return pc && (await import("./alerts.ts")).troubled(pc); };
 const pcHere = async () => { const pc = await (await (await pcs).find(page))?.connected(); if (!pc) throw new Error("This PC is not reached"); return pc; };
-/** What the phone said last of the app's alerts. It is asked at once, and by then what shows whether they are on looks again. */
-let allowed: NotificationPermission = "default";
-const asks = async (how: "refreshNotificationState" | "requestNotificationPermission"): Promise<NotificationPermission> => {
-  const is = await (await import("./lib/notifications.ts"))[how](), was = allowed;
-  allowed = is === "unsupported" ? "denied" : is;
-  if (allowed !== was) window.dispatchEvent(new Event("ovis-alerts"));
-  return allowed;
-};
-const inApp = inNativeApp(), alerts: NonNullable<Way["alerts"]> = {
-  can: inApp ? hasNativePlugin(PUSH_PLUGIN) : "Notification" in window && "PushManager" in window && "serviceWorker" in navigator,
-  ...inApp && { phone: { now: () => allowed, ask: () => asks("requestNotificationPermission") } },
-  on: async () => (await import("./alerts.ts")).turnOn(await pcHere()), anew: async () => (await import("./alerts.ts")).turnOn(await pcHere(), true),
-  off: async () => (await import("./alerts.ts")).turnOff(await pcHere().catch(() => null)), stay: () => stay(), test: async () => (await import("./alerts.ts")).test(await pcHere()),
-};
-if (inApp && alerts.can) asks("refreshNotificationState").catch((error: unknown) => { console.warn(error); });
-Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, alerts, account: accountHere(), ...inNativeApp() && { choosePc: () => { chooseAnotherPc().catch(warn); } }, joins: async () => (await import("./joins.ts")).joins(), signedInAs: async () => (await import("./joins.ts")).signedInAs(), ended: async () => (await import("./reaches.ts")).ended(), shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
+Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, alerts: alertSwitch(inNativeApp(), pcHere, () => stay()), account: accountHere(), ...inNativeApp() && { choosePc: () => { chooseAnotherPc().catch(warn); } }, joins: async () => (await import("./joins.ts")).joins(), signedInAs: async () => (await import("./joins.ts")).signedInAs(), ended: async () => (await import("./reaches.ts")).ended(), shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
 stillReady(page);
 
 // an alert was tapped: the worker, and in the Android app the app itself, tells the page that is open

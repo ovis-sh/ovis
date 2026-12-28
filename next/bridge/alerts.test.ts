@@ -4,7 +4,7 @@ import type { Transport } from "./lib/transport.ts";
 import { nextPc } from "./lib/nextShell.ts";
 import { fakeIndexedDB } from "../../apps/web/src/lib/indexedDB.fake.ts";
 import { memoryStorage, withLanguages } from "../../apps/web/src/lib/test-helpers.ts";
-import { type Shown, stayRegistered, test, tidyAlerts, turnOff, wishes } from "./alerts.ts";
+import { type Shown, stayRegistered, test, tidyAlerts, troubled, turnOff, turnOn, wishes } from "./alerts.ts";
 
 const HERE = "a".repeat(32), THERE = "b".repeat(32);
 const pane = (id: string, status: Pane["status"], failed = false): [string, Entity] => [`pane:${id}`, { kind: "pane", id, status, agent: null, title: id, folder: "/", ...failed && { failed } }];
@@ -84,9 +84,9 @@ it("wishes for the alerts that today's settings have, and for those of before wh
 /** A browser that has this address for its alerts, until it is given up. */
 async function inBrowser(walk: (held: () => boolean) => Promise<void>): Promise<void> {
   let held = true;
-  const subscription = { endpoint: "https://push.example/one", options: {}, toJSON: () => ({ endpoint: "https://push.example/one", keys: {} }), unsubscribe: async () => { held = false; return true; } };
-  const registration = { scope: `https://app.ovis.sh/s/${HERE}/`, pushManager: { getSubscription: async () => held ? subscription : null } };
-  const fakes = { navigator: { languages: ["en"], language: "en", serviceWorker: { getRegistration: async () => registration, getRegistrations: async () => [registration] } }, PushManager: class {}, Notification: { permission: "granted" }, window: { location: { pathname: `/s/${HERE}/next/` }, localStorage: memoryStorage() }, localStorage: memoryStorage() };
+  const subscription = { endpoint: "https://push.example/one", options: { applicationServerKey: new TextEncoder().encode("key").buffer }, toJSON: () => ({ endpoint: "https://push.example/one", keys: {} }), unsubscribe: async () => { held = false; return true; } };
+  const registration = { scope: `https://app.ovis.sh/s/${HERE}/`, pushManager: { getSubscription: async () => held ? subscription : null, subscribe: async () => { held = true; return subscription; } } };
+  const fakes = { navigator: { languages: ["en"], language: "en", serviceWorker: { ready: Promise.resolve(registration), getRegistration: async () => registration, getRegistrations: async () => [registration] } }, PushManager: class {}, Notification: { permission: "granted" }, window: { location: { pathname: `/s/${HERE}/next/` }, localStorage: memoryStorage() }, localStorage: memoryStorage() };
   const before = Object.entries(fakes).map(([name, fake]) => { const was = Object.getOwnPropertyDescriptor(globalThis, name); Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: fake }); return [name, was] as const; });
   try { await walk(() => held); } finally { for (const [name, was] of before) if (was) Object.defineProperty(globalThis, name, was); else Reflect.deleteProperty(globalThis, name); }
 }
@@ -114,11 +114,39 @@ it("lets what somebody chose stand who turns alerts off or on while the page loo
       let pressed: Promise<void> | undefined;
       // it asks the store of this device for a new address, and that takes a moment
       Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: { open: (name: string, version: number) => { if (!pressed) { wish(on); pressed = on ? Promise.resolve() : turnOff(pc); } return factory.open(name, version); } } });
-      // this browser gives out no address of its own
-      await stayRegistered(HERE, pc).catch(() => {});
+      await stayRegistered(HERE, pc);
       expect(pressed).toBeDefined();
       await pressed;
       expect([on, held()]).toEqual([on, on]);
     }
   } finally { if (had) Object.defineProperty(globalThis, "indexedDB", had); else Reflect.deleteProperty(globalThis, "indexedDB"); }
 }), 30_000);
+
+it("goes by what another tab chose while this one tells the PC", () => inBrowser(async (held) => {
+  const { factory } = fakeIndexedDB(), had = Object.getOwnPropertyDescriptor(globalThis, "indexedDB"), wish = (alertsOn: boolean): void => { localStorage.setItem("ovis:settings", JSON.stringify({ alertsOn })); };
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: factory });
+  try {
+    // from the address that this browser has
+    for (const on of [true, false]) {
+      wish(!on);
+      let turned = false;
+      const pc = { fetch: async (_: string, init?: RequestInit) => {
+        // the other tab has its own queue: it writes the switch down, and is done before the PC has answered this one
+        if (init?.method && init.method !== "GET" && !turned) { turned = true; wish(on); }
+        return Response.json({ public_key: "a2V5", ok: true });
+      } } as unknown as Transport;
+      await stayRegistered(HERE, pc);
+      expect([on, turned, held()]).toEqual([on, true, on]);
+    }
+  } finally { if (had) Object.defineProperty(globalThis, "indexedDB", had); else Reflect.deleteProperty(globalThis, "indexedDB"); }
+}), 30_000);
+
+it("does not go by what it found before, where alerts could not be turned on and the PC is away", () => inBrowser(async () => {
+  let away = false;
+  const pc = { fetch: async (url: string) => { if (away) throw new TypeError("The line broke"); return Response.json(url.includes("subscription") || url.includes("status") ? { registered: true, last_success_at: null, last_failure_at: null, last_failure_status: null } : { public_key: "a2V5", ok: true }); } } as unknown as Transport;
+  expect(await turnOn(pc)).toBe(true);
+  expect(await troubled(pc)).toBeNull();
+  away = true;
+  await turnOn(pc).catch(() => {});
+  expect(await troubled(pc)).toBeUndefined();
+}));
