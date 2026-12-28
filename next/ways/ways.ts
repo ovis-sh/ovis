@@ -12426,7 +12426,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const kept = (): Promise<string[]> => page.evaluate("JSON.parse(localStorage.getItem('ovis:recent-directories:local'))"), recent = page.getByRole("list", { name: "Recent folders" }).getByRole("button"), titles = async (): Promise<(string | null)[]> => Promise.all((await recent.all()).map((one) => one.getAttribute("title")));
     await open("/");
     await page.evaluate("localStorage.setItem('ovis:recent-directories:local', JSON.stringify(['/srv/one', '/home/me/.herdr/worktrees/app/feat', '/tmp/scratch', '/srv/older']))");
-    await page.getByRole("link", { name: "New work · 쓰래드리퍼" }).tap();
+    await open("/new");
     await see(recent.first());
     const offered = await titles();
     deepEqual(offered.filter((folder) => /srv|worktrees|scratch/.test(folder ?? "")), ["/srv/one", "/srv/older"]);

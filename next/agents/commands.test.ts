@@ -41,26 +41,25 @@ it("reads what lies in a folder of skills, and is held up by nothing there", asy
 }, 10_000);
 
 const about = "About it", own = (name: string): Command => ({ name, about }), inside = (name: string): Command => ({ ...own(name), inside: true });
+// omp looks in the person's own folders as well: these are names that nobody has there
 it.each([
-  ["Pi", "PI_CODING_AGENT_DIR", "prompts", pi, [own("skill:probe"), own("write-up")]],
-  ["OmO", "PI_CODING_AGENT_DIR", null, omo, [own("skill:probe")]],
-  ["omp", "PI_CODING_AGENT_DIR", "commands", omp, [inside("skill:probe"), own("write-up")]],
-  ["Grok", "GROK_HOME", "commands", grok, [own("probe"), own("write-up")]],
+  ["Pi", "PI_CODING_AGENT_DIR", "prompts", pi, [own("skill:ovis-probe"), own("write-up-of-ovis")]],
+  ["OmO", "PI_CODING_AGENT_DIR", null, omo, [own("skill:ovis-probe")]],
+  ["omp", "PI_CODING_AGENT_DIR", "commands", omp, [inside("skill:ovis-probe"), own("write-up-of-ovis")]],
+  ["Grok", "GROK_HOME", "commands", grok, [own("ovis-probe"), own("write-up-of-ovis")]],
 ] as const)("calls a skill of %s and a file of commands as that program does, and none with a dollar sign", async (_, key, written, commands, expected) => {
-  const root = mkdtempSync(join(tmpdir(), "commands-")), before = [key, "HOME", "USERPROFILE"].map((name) => [name, process.env[name]] as const), top = (name: string): string => `---\nname: ${name}\ndescription: ${about}\n---\nDo it.\n`;
+  const root = mkdtempSync(join(tmpdir(), "commands-")), before = process.env[key], top = (name: string): string => `---\nname: ${name}\ndescription: ${about}\n---\nDo it.\n`;
   const write = (file: string, text: string): void => { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), text); };
-  write("home/skills/probe/SKILL.md", top("probe"));
-  if (written) write(`home/${written}/write-up.md`, top("write-up"));
+  write("home/skills/ovis-probe/SKILL.md", top("ovis-probe"));
+  if (written) write(`home/${written}/write-up-of-ovis.md`, top("write-up-of-ovis"));
   write("shop/.git/HEAD", "");
-  // omp looks in the person's own folder too
-  process.env["HOME"] = process.env["USERPROFILE"] = join(root, "person");
   process.env[key] = join(root, "home");
   try {
     const all: Command[] = await commands(join(root, "shop"));
     expect(all.filter(({ about: said }) => said === about)).toEqual([...expected]);
     expect(all.filter(({ sign }) => sign !== undefined)).toEqual([]);
   } finally {
-    for (const [name, value] of before) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    if (before === undefined) delete process.env[key]; else process.env[key] = before;
     rmSync(root, { recursive: true });
   }
 });
