@@ -3,10 +3,11 @@ import { basename } from "node:path";
 import * as z from "zod/mini";
 import type { Agent, Records } from "../agents/agent.ts";
 import { agentOf } from "../agents/index.ts";
-import { type AllowsChange, type Answer, COLLIE, type Message, type Question, type Receipt, type Stop } from "../protocol/v1.ts";
-import { type Ask, Channel, NAME, type Place, type Went } from "./channel.ts";
+import { type AllowsChange, type Answer, COLLIE, type ConversationChange, type Entry, type Message, type Question, type Receipt, type Stop } from "../protocol/v1.ts";
+import { type Ask, Channel, NAME, type Place, type Reply, type Went } from "./channel.ts";
 import { Chats, type Found, nameOf } from "./chats.ts";
 import type { Begins } from "./counts.ts";
+import { HAND_ON, Hands, newsIn, type Starts } from "./hands.ts";
 import { type Look, Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
 import type { Runtime } from "./runtime.ts";
@@ -28,6 +29,7 @@ function aboutOf({ tool, input, description }: Ask): Pick<Question, "about" | "c
   const say = (...keys: string[]): string => { const key = keys.find((key) => typeof input[key] === "string" && input[key] !== ""); if (key === undefined) return ""; shown.add(key); return told(input[key]); };
   const all = (...said: string[]): string => [...said, ...Object.entries(input).filter(([key]) => !shown.has(key)).map(([key, value]) => `${key}: ${JSON.stringify(value)}`)].filter(Boolean).join("\n");
   if (tool === "Bash" && told(input["command"])) { const command = say("command"); return { about: all(description === command ? "" : told(description), command), command }; }
+  if (tool === HAND_ON) { const work = say("work"), agent = say("agent"), name = say("name"), folder = say("folder"); return { about: all([`${name}: ${agent}`, folder].filter(Boolean).join("\n"), work) }; }
   if (tool === "WebFetch") { const prompt = say("prompt"), url = say("url"); return { about: all(prompt, url), command: url }; }
   if (tool === "WebSearch") return { about: all(say("query")) };
   if (told(input["file_path"]) || told(input["notebook_path"])) {
@@ -46,7 +48,10 @@ const withHalves = (records: Records, channel: Channel): Records => ({
     const stretch = await records.read(record, from);
     if (!stretch) return null;
     // where it was cut stands in one page alone, and whoever has read on from there has it
-    const entries = [...stretch.entries], since = "after" in from ? Number(from.after) - 1 : Number(stretch.before ?? -1), until = "before" in from && from.before !== undefined ? Number(from.before) : Infinity;
+    const entries = stretch.entries.map((entry): Entry => {
+      const news = entry.type === "user" ? newsIn(entry.text) : null;
+      return news && channel.isNews(news.id) ? { type: "note", id: entry.id, at: entry.at, of: "task", title: news.name, text: news.text, ...!news.isDone && { ended: "failed" } } : entry;
+    }), since = "after" in from ? Number(from.after) - 1 : Number(stretch.before ?? -1), until = "before" in from && from.before !== undefined ? Number(from.before) : Infinity;
     for (const { run, session, at, place, text, line, stopped } of channel.halves) {
       if (session !== basename(record, ".jsonl") || place <= since || place > until) continue;
       // called as its line in the record will be, whose words take its place once that has an end
@@ -68,6 +73,7 @@ export class Collie {
   readonly chats: Chats;
   readonly questions: CollieQuestions;
   readonly #channel: Channel;
+  readonly #hands: Hands;
   /** What is known of Claude where it has no screen: its record, and how it takes a file in. */
   readonly #agent: Agent;
 
@@ -85,7 +91,7 @@ export class Collie {
         const all = await own.read(), out = all.workspaces.filter(({ name, panes }) => channel.owns(name, panes)), panes = new Set(out.flatMap(({ panes }) => panes)), tabs = new Set(out.flatMap(({ tabs }) => tabs));
         return {
           ...all, workspaces: all.workspaces.filter((workspace) => !out.includes(workspace)), tabs: all.tabs.filter(({ id }) => !tabs.has(id)),
-          panes: [...all.panes.filter(({ id }) => !panes.has(id)), { kind: "pane", id: COLLIE, agent: { id: COLLIE, name: NAME }, status: channel.status, folder: channel.home, given: NAME, titled: null, terminal: `collie.${channel.session}`, allows: { now: channel.allows, turn: channel.turn } }],
+          panes: [...all.panes.filter(({ id }) => !panes.has(id)), { kind: "pane", id: COLLIE, agent: { id: COLLIE, name: NAME }, status: channel.status, folder: channel.home, given: NAME, titled: null, terminal: `collie.${channel.session}`, allows: { now: channel.allows, turn: channel.turn }, earlier: channel.earlier, hands: channel.handed.filter(({ works, conversation }) => works && conversation === channel.session).map(({ id, name, agent, pane }) => ({ id, name, agent, pane })) }],
           marks: new Map([...all.marks, [COLLIE, channel.mark]]),
         };
       },
@@ -96,12 +102,20 @@ export class Collie {
       watched: async (pane) => pane !== COLLIE && await own.watched(pane),
       // the list keeps that itself
       seen: async (pane, since) => pane !== COLLIE && await own.seen(pane, since),
-      type: async (pane, input, access) => pane === COLLIE ? none() : own.type(pane, input, access),
+      type: async (pane, input, access, still) => pane === COLLIE ? none() : own.type(pane, input, access, still),
       open: async (pane, wanted, take) => pane === COLLIE ? none() : own.open(pane, wanted, take),
     };
     this.chats = new CollieChats(this.runtime, () => this.#find());
     this.questions = new CollieQuestions(this.runtime, this.chats, channel);
+    this.#hands = new Hands(own, this.chats, {
+      home: place.home, closed: place.closed, session: () => channel.session, record: async () => (await this.#find()).chat?.record, isFree: () => channel.isFree, handed: () => channel.handed, keep: (handed) => channel.hands(handed), note: (handed) => channel.noteHands(handed),
+      number: () => channel.number(),
+      say: async (text, conversation) => { const went = await channel.say(text, undefined, conversation, true); return went === "all" || went === "part"; },
+    });
+    channel.calls = (input) => this.#hands.take(input);
   }
+  /** Who starts an agent for it, and from then on it is looked how those are that were started. */
+  hands(starts: Starts, run?: Hands["run"]): void { this.#hands.starts = starts; if (run) this.#hands.run = run; this.#hands.begin(); }
 
   /** The agent in this pane, called `id` there. */
   agentIn = (pane: string, id: string): Agent | undefined => pane === COLLIE ? this.#agent : agentOf(id);
@@ -115,7 +129,7 @@ export class Collie {
   /** Calls `changed` whenever its pane has another status. */
   follow(changed: () => void): () => void { return this.#channel.follow((what) => { if (what === "state") changed(); }); }
   /** Ends nothing that Collie does: it goes on without Ovis, and the next one finds it, once this one writes nothing any more. */
-  async stop(): Promise<void> { await this.#channel.close(); this.leave(); }
+  async stop(): Promise<void> { this.#hands.end(); await this.#channel.close(); this.leave(); }
 
   #processes(): { pid: number; argv: string[] }[] { const { pid } = this.#channel; return pid === null ? [] : [{ pid, argv: ["claude"] }]; }
 
@@ -184,7 +198,7 @@ export class CollieQuestions extends Questions {
     if (last) return this.#hand(ask, { behavior: "allow", updatedInput: { ...ask.input, answers } }, access);
     return this.#channel.give(ask.id, answers) ? { result: "delivered" } : { result: "refused", why: "failed" };
   }
-  async #hand(ask: Ask, response: object, access: AbortSignal | undefined): Promise<Result> {
+  async #hand(ask: Ask, response: Reply, access: AbortSignal | undefined): Promise<Result> {
     const went = await this.#channel.answer(ask, response, access);
     return went === "gone" ? { result: "gone", now: null } : became(went);
   }
@@ -228,6 +242,12 @@ class CollieTalk extends Talk {
   override allow(pane: string, { request, allows, turn }: AllowsChange, access?: AbortSignal): Promise<Receipt> {
     return pane !== COLLIE ? super.allow(pane, { request, allows, turn }) : this.#once(request, async () => { access?.throwIfAborted(); return this.channel.allow(allows, turn) ? { result: "delivered" } : { result: "refused", why: "failed" }; });
   }
+  override converse(pane: string, { request, to }: ConversationChange, access?: AbortSignal): Promise<Receipt> {
+    return pane !== COLLIE ? super.converse(pane, { request, to }) : this.#once(request, async () => {
+      access?.throwIfAborted();
+      return this.#moved(await this.channel.converse(to));
+    });
+  }
   // nothing of the sort is offered of an agent that says nothing of its models and its queue
   override model(...[pane, to, ...how]: Parameters<Talk["model"]>): Promise<Receipt> {
     return pane === COLLIE ? this.#once(to.request, async () => ({ result: "refused", why: "no_input" })) : super.model(pane, to, ...how);
@@ -237,14 +257,23 @@ class CollieTalk extends Talk {
   }
   override async staysPut(...[pane, ...how]: Parameters<Talk["staysPut"]>): Promise<Result> { return pane === COLLIE ? { result: "delivered" } : super.staysPut(pane, ...how); }
 
+  #moved(went: Awaited<ReturnType<Channel["converse"]>>): Result { return went === "all" ? { result: "delivered" } : { result: "refused", why: went }; }
   async #say({ conversation, text, files }: Message, access?: AbortSignal): Promise<Result> {
     const said = [text.trimEnd(), ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + this.agent.names!(path)))].filter(Boolean).join("\n");
     if (!said) return { result: "refused", why: "failed" };
     if (this.channel.asks.length > 0) return { result: "refused", why: "question" };
-    const chat = conversation === undefined ? null : (await this.chatsHere.find(COLLIE)).chat;
+    const isClear = text.trim() === "/clear";
+    if (isClear && files.length > 0) return { result: "refused", why: "failed" };
+    const { session } = this.channel, chat = conversation === undefined ? null : (await this.chatsHere.find(COLLIE)).chat;
     if (conversation != null && chat?.conversation !== conversation) return { result: "refused", why: "conversation" };
+    const of = conversation == null ? conversation : session ?? undefined;
+    // as the button does it, so nothing comes between it and the new conversation
+    if (isClear) {
+      access?.throwIfAborted();
+      return this.#moved(this.channel.isOther(of) ? "conversation" : await this.channel.converse(null));
+    }
     this.#writes(COLLIE);
-    const went = await this.channel.say(said, access);
+    const went = await this.channel.say(said, access, of);
     return went === "all" || went === "part" || went === "none" ? became(went) : { result: "refused", why: went };
   }
 }

@@ -7,12 +7,16 @@ import type { PcView } from "../pc.ts";
 /** What stands at the two ends of a box's title, by where it is shown: the way back on a phone, the pin and the cross on a PC. */
 export interface Ends {
   before?: ReactNode; after?: ReactNode;
+  /** Goes where the way back on a phone leads. */
+  back?: () => void;
   /** Told while somebody writes in it, so that nothing else takes its place. */
   editing?: (on: boolean) => void;
   /** Told what is to be done once somebody closes it, and null for nothing. */
   leaves?: (does: (() => void) | null) => void;
   /** Shows another thing in this very box. `meant`: what its name stands for. */
   show: (at: string, meant?: boolean) => void;
+  /** The address at which a link in it shows another file, where that is not a box of the pane. */
+  linkFor?: (at: string) => string;
 }
 
 /** On a phone the page is the box, and its tools are those of a header. */

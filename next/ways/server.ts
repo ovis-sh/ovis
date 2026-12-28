@@ -1,13 +1,14 @@
 import { join, normalize, resolve } from "node:path";
 import { FIRST } from "../protocol/first.ts";
 import { pickSharedSettings, preferencesConflict, projectNextSettings, UPDATE_HEADER } from "../protocol/preferences.ts";
+import type { MovePlanResponse } from "../protocol/runtime-move.ts";
 import { statuslineRefusal, type AgentCatalogResponse, type AgentModelsResponse, type AgentSkillsChange, type AgentSkillsResponse, type AgentTabStarted, type IntegrationsResponse, type RuntimeHealth, type RuntimeName, type StatuslineState } from "../protocol/settings-agents.ts";
 import type { Counts, Updates } from "../protocol/updates.ts";
 import type { Hub, UsageAccount, UsageReport } from "../protocol/usage.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AgentUpdate, type AgentUpdates, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, type HeldPages, isSaid, keyOf, Late, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, RunAgentUpdate, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
+import { Again, type Agents, type AgentUpdate, type AgentUpdates, type AlertKey, Answer, type AsideAnswer, type AsideQuestion, type Begun, Change, type Cuts, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Entry, type Event, type Failure, type Finds, type Folder, type HeldPages, isSaid, keyOf, Late, LockChange, Later, limitIn, type Load, Look, Message, type ModelChange, type Models, Mute, type NamedFiles, type Notices, type Pane, type Pc, type Pin, type Piece, PinChange, type Question, type Receipt, RunAgentUpdate, type Runs, type Shape, type Tab, type Task, Told, type Work, type Workspace, type Worktrees, type Writing, type Viewing as OfView } from "../protocol/v1.ts";
 import { type Browsing, ScriptedBrowser } from "./browser.ts";
 import { ScriptedTerminal, type Viewing } from "./terminal.ts";
 import { accessOf, createDevicesState, handleDevicesApi } from "./server-devices.ts";
@@ -98,7 +99,9 @@ export class ScriptedPc {
   /** Panes that it knows to be locked, though its list has not told of it. */
   readonly guards = new Set<string>();
   /** Its list tells of a new lock only once the way puts it there. */
-  pinsLate = false;
+  locksLate = false;
+  /** What it was asked to lock, and to let go of. */
+  readonly lockings: LockChange[] = [];
   preferences403 = false;
   readonly preferencesPut: Record<string, unknown>[] = [];
   readonly preferencesPuts: { settings: Record<string, unknown>; expected_revision?: number | undefined }[] = [];
@@ -162,8 +165,13 @@ export class ScriptedPc {
   statuslineFail = false;
   runtimeHealth: RuntimeHealth | null = null;
   /** Whether it can go to herdr-core with its terminals. Until it knows it answers 503, and null is a PC that knows of no such thing. */
-  runtimeMove: { available: boolean } | "fails" | null = null;
+  runtimeMove: MovePlanResponse | "fails" | null = null;
+  /** What was asked of the move to herdr-core, and what comes of it: an answer, or the reason why not. */
+  readonly moveAsked: [what: string, body: unknown][] = [];
+  onMove: (what: string, body: unknown) => object | string | undefined = () => undefined;
   moveAsks = 0;
+  /** What it says of the move comes only after this. */
+  moveWaits: Promise<void> | null = null;
   runtimeSwitchRefusal: { status: number; code: string; message: string } | null = null;
   readonly runtimeSwitches: RuntimeName[] = [];
   readonly dev = createDevicesState();
@@ -195,6 +203,8 @@ export class ScriptedPc {
   watch = false;
   /** Off: every request ends without an answer. */
   off = false;
+  /** It cannot read a chat now: how often it has said so, and null where it can. */
+  chatsLost: number | null = null;
   /** The files of its page that it has no more, as after an update. */
   lacks: RegExp | null = null;
   /** The fonts somebody put on it for its devices, each by its family, and what was asked of them. */
@@ -210,8 +220,9 @@ export class ScriptedPc {
   }
   async part(path: string): Promise<void> {
     this.parts.push(path);
-    for (const [file, until] of this.#late) if (file.test(path)) await until;
+    await this.#comes(path);
   }
+  async #comes(path: string): Promise<void> { for (const [file, until] of this.#late) if (file.test(path)) await until; }
   /** POST agent-catalog/install as the host answers it (apps/host/panes/agent-catalog-install.ts). */
   async install(request: Request): Promise<Response> {
     if (this.watch) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
@@ -447,6 +458,13 @@ export class ScriptedPc {
       this.put({ ...now, pins: on ? others.toSpliced(at, 0, pin) : others });
       return before === undefined ? new Response(null, { status: 204 }) : Response.json({ placed: true });
     }
+    if (path === "/v1/lock") {
+      const { pane, on } = LockChange.parse(await request.json());
+      this.lockings.push({ pane, on });
+      if (on) this.guards.add(pane); else this.guards.delete(pane);
+      if (!this.locksLate) this.change(pane, { locked: on || undefined });
+      return new Response(null, { status: 204 });
+    }
     if (path === "/v1/mute") {
       const { pane, pc = "", on } = Mute.parse(await request.json());
       behind.get(pc)!.change(pane, { quiet: on || undefined });
@@ -484,6 +502,7 @@ export class ScriptedPc {
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
+    if (what === "chat" && this.chatsLost !== null) { this.chatsLost += 1; return new Response(null, { status: 503 }); }
     const picture = entry && /^.+\/(\d+)$/.exec(entry) && this.pictures.get(entry);
     if (picture) return new Response(Buffer.from(picture, "base64"), { headers: { "content-type": "image/png" } });
     if (what === "chat" && entry === "search") {
@@ -553,7 +572,10 @@ export class ScriptedPc {
       this.uploads.push({ name, size: there });
       return Response.json({ there, path: `${what === "pieces" ? "/shop/.ovis" : "/lent"}/${name}` } satisfies Piece);
     }
-    const receipt = this.#act(pane, what, await request.json() as { request: string });
+    const body = await request.json() as { request: string };
+    // `hold` has these come late too, under their pane and name
+    await this.#comes(`${pane}/${what}`);
+    const receipt = this.#act(pane, what, body);
     if (what === "model") await this.changing;
     if (this.loseNext > 0) { this.loseNext -= 1; return new Response(null, { status: 504 }); }
     return Response.json(receipt);
@@ -719,7 +741,9 @@ export class ScriptedPc {
       this.onAnswer(open, answer);
     } else if (what === "message") {
       if (open) return { request, result: "refused", why: "question" };
-      const message = Message.parse(body), into = message.conversation === null && !this.unread.has(pane) ? this.chats.get(pane) : undefined;
+      const message = Message.parse(body), { run } = this.entities.get("pc") as Pc;
+      if (message.run !== undefined && run !== undefined && message.run !== run) return { request, result: "refused", why: "conversation" };
+      const into = message.conversation === null && !this.unread.has(pane) ? this.chats.get(pane) : undefined;
       if (message.conversation && message.conversation !== this.#conversationOf(pane)) return { request, result: "refused", why: "conversation" };
       const place = into && { conversation: this.#conversationOf(pane), after: into.at(-1)?.id ?? null };
       if (this.viewing.has(pane)) return { request, result: "refused", why: "no_input" };
@@ -921,7 +945,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         }
         return target.integrationsFail ? Response.json({ error: { code: "failed", message: "integrations failed" } }, { status: target.integrationsFail === 404 ? 404 : 503 }) : Response.json(target.integrations satisfies IntegrationsResponse);
       }
-      const [, apiPc, apiPath] = /^(?:\/pc\/([^/]+))?(\/api\/(?:preferences|telemetry|updates(?:\/(?:check|install))?|herdr\/update|access(?:\/tailscale\/(?:serve|open))?|agent-catalog|integrations|agent-skills|agents\/models|usage\/statusline|health|runtime\/move|runtime))$/.exec(pathname) ?? [];
+      const [, apiPc, apiPath] = /^(?:\/pc\/([^/]+))?(\/api\/(?:preferences|telemetry|updates(?:\/(?:check|install))?|herdr\/update|access(?:\/tailscale\/(?:serve|open))?|agent-catalog|integrations|agent-skills|agents\/models|usage\/statusline|health|runtime\/move(?:\/(?:stop|stop-all|end-previous|reopen|install))?|runtime))$/.exec(pathname) ?? [];
       if (apiPath) {
         const target = pcs().get(apiPc ?? "");
         if (!target || (target.off && !target.old)) return new Response(null, { status: 502 });
@@ -988,8 +1012,16 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
           target.statusline = { ...target.statusline, installed: (body as { enabled: boolean }).enabled };
           return Response.json(target.statusline satisfies StatuslineState);
         }
+        if (apiPath.startsWith("/api/runtime/move") && target.runtimeMove && request.method !== "GET") {
+          if (request.headers.get(UPDATE_HEADER) !== "1") return Response.json({ error: { code: "forbidden", message: "not from this app's own page" } }, { status: 403 });
+          const what = `${request.method} ${apiPath.slice("/api/runtime/move".length)}`.trim(), body: unknown = await request.json().catch(() => null);
+          target.moveAsked.push([what, body]);
+          const came = target.onMove(what, body);
+          return typeof came === "string" ? Response.json({ error: { code: "refused", message: came } }, { status: 409 }) : Response.json(came ?? {}, { status: 202 });
+        }
         if (apiPath === "/api/runtime/move" && target.runtimeMove) {
           target.moveAsks++;
+          await target.moveWaits;
           return target.runtimeMove === "fails" ? Response.json({ error: { code: "failed", message: "the PC did not look" } }, { status: 503 }) : Response.json(target.runtimeMove);
         }
         if (apiPath === "/api/health") {
@@ -1035,9 +1067,9 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
           const entity = target.entities.get("pc") as Pc | undefined;
           if (entity) {
             const showUsage = target.preferences["showUsage"];
-            // as apps/host/services/next-pins.ts tells them
+            // as an older PC tells them, which keeps the locks with its settings
             const { agentLocks, lockedAgents } = target.preferences, locks = agentLocks === true && Array.isArray(lockedAgents) ? lockedAgents : [];
-            const pins = target.pinsLate ? undefined : entity.pins?.map(({ pc, kind, id }) => ({ ...pc !== undefined && { pc }, kind, id, ...pc === undefined && kind === "pane" && locks.includes(`local:${id}`) && { locked: true } }));
+            const pins = entity.locks ? undefined : entity.pins?.map(({ pc, kind, id }) => ({ ...pc !== undefined && { pc }, kind, id, ...pc === undefined && kind === "pane" && locks.includes(`local:${id}`) && { locked: true } }));
             target.put({ ...entity, ...pins && { pins }, settings: projectNextSettings(target.preferences), ...typeof showUsage === "boolean" && { usage: showUsage } });
           }
           return Response.json({ revision: target.preferencesRev, settings: target.preferences });

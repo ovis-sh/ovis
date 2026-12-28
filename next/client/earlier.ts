@@ -1,10 +1,13 @@
 import { looksLikeKey } from "../../packages/terminal/index.ts";
 import type { Pc } from "../protocol/v1.ts";
 import { commentsIn, withComments } from "./chat/comments.ts";
+import { keptUnder, STORE_MS, write } from "./kept.ts";
+import { asDraft, type Pictures, withNames } from "./labels.ts";
 import { PASTED, type Sent, uuid } from "./outbox.ts";
 import type { PcView } from "./pc.ts";
 import { oldName, recall, remember, unsentIn } from "./remember.ts";
-import { keptRun, RUN, RUNTIME } from "./run.ts";
+import { keptRun, noteOf, RUN, RUNTIME } from "./run.ts";
+import { soon } from "./soon.ts";
 import { known, written } from "./whose.ts";
 
 /** Texts leave their panes for the old client's "Recover unsent text", in its words. */
@@ -28,9 +31,22 @@ const TEXTS: Record<string, (raw: string, pane: string) => Text[]> = {
 /** The rest it keeps by a pane, worth nothing without it. */
 const MARKS = [...["sending", "command", "thread"].map((mark) => `ovis:composer-${mark}:ovis:composer-draft:`), AGENT_ONLY, "ovis:pane-docs:", VIEW];
 
-/** What somebody wrote as words alone: a long paste is its text again, and any other file its name. */
-export const inWords = async ({ text = "", files }: { text?: string; files: readonly File[] }): Promise<string> =>
-  [text, ...await Promise.all(files.map(async (file) => PASTED.test(file.name) ? await file.text().catch(() => `[${file.name}]`) : `[${file.name}]`))].filter(Boolean).join("\n\n");
+/** What somebody wrote as words alone: a long paste is its text again, and any other file its name, a picture where its label stood. */
+export const inWords = async ({ text = "", files, pictures }: { text?: string; files: readonly File[]; pictures?: Pictures | undefined }): Promise<string> =>
+  [text ? withNames(text, pictures) : Array.from(pictures?.values() ?? [], ({ name }) => `[${name}]`).join(" "), ...await Promise.all(files.map(async (file) => PASTED.test(file.name) ? await file.text().catch(() => `[${file.name}]`) : `[${file.name}]`))].filter(Boolean).join("\n\n");
+
+/** The notes on changed lines (box/line-notes.tsx) that were begun for panes at `address` in another run than `run`: each with the line it is about, for an agent alone. undefined where the store does not say so in time. */
+async function notesBefore(address: string, run: string): Promise<{ pane: string; text: Text; ran: string; left: () => void }[] | undefined> {
+  const prefix = noteOf(address, ""), all = await soon(keptUnder<{ quote: string; text: string }>(prefix), STORE_MS, "store");
+  return all && [...all].flatMap(([key, { quote, text }]) => {
+    const [pane = "", ran] = key.split("|run ");
+    return ran === undefined || ran === run ? [] : [{
+      pane, ran, text: { kind: "message" as const, text: text.trim() ? withComments([{ id: "", quote, comment: text }], "") : "", agent_only: true as const },
+      // a tab that has not heard of the new run yet may have written on
+      left: () => { void write(prefix + key, undefined, (now) => (now as { text: string } | undefined)?.text === text); },
+    }];
+  });
+}
 
 /**
  * The PC at `address` has a new run: what somebody wrote for its panes before leaves them, as in the old client, whichever
@@ -45,21 +61,23 @@ export const settle = async (
   title: (pane: string) => string | undefined,
   runtime?: string,
 ): Promise<ReturnType<typeof leavePanes>> => {
-  const act = (): ReturnType<typeof leavePanes> => {
-    const now = typeof run === "function" ? run() : { run, runtime };
-    return leavePanes(address, now.run, own, title, now.runtime ?? (now.pc?.entities.get("pc") as Pc | undefined)?.runtime);
+  const act = async (): Promise<ReturnType<typeof leavePanes>> => {
+    const now = typeof run === "function" ? run() : { run, runtime }, notes = await notesBefore(address, now.run);
+    const done = leavePanes(address, now.run, [...own, ...notes ?? []], title, now.runtime ?? (now.pc?.entities.get("pc") as Pc | undefined)?.runtime);
+    return { ...done, all: done.all && notes !== undefined };
   };
   await known();
   // the tabs of this client hear of it at once, and what one has written another is to see
   return "locks" in navigator ? navigator.locks.request("ovis-earlier", act) : act();
 };
-const sameText = ({ machine_id, pane_id, kind, text, message_id, agent_only }: Record<string, unknown>): string => JSON.stringify([machine_id, pane_id, kind, text, message_id, agent_only === true]);
+/** A line that may have arrived is another one than the same words that never went out. */
+const sameText = ({ machine_id, pane_id, kind, text, message_id, agent_only, unsure }: Record<string, unknown>): string => JSON.stringify([machine_id, pane_id, kind, text, message_id, agent_only === true, kind === "line" && unsure === true]);
 
 /** Keeps an expired message for a PC no longer in the list where unsent texts are recovered. Answers notice flags, "" when empty, or false if storage failed. */
 export async function recover(sent: Sent, title?: string): Promise<string | false> {
   if (sent.what.kind !== "message") return "";
   try { await known(); } catch (error) { console.warn(error); return false; }
-  const text = await inWords({ text: sent.what.text, files: sent.what.files.map(({ file }) => file) });
+  const text = await inWords(asDraft(sent.what));
   if (!text.trim()) return "";
   const flags = (sent.unsure ? "u" : "s") + (sent.what.files.some(({ name }) => !PASTED.test(name)) ? "f" : "");
   const act = (): string | false => {

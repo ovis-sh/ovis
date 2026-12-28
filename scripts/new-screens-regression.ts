@@ -78,6 +78,11 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     await page.goto(`${origin}/?new=workspace`);
     await at(page, "/new");
     await page.getByRole("heading", { name: "New workspace" }).waitFor();
+    // one that is filled in says there what it said here
+    await page.goto(`${origin}/?new=workspace&name=Fix%20backup&cwd=%2Ftmp`);
+    await page.getByText("Filled in by a link.").waitFor();
+    assert.equal(await page.getByRole("textbox", { name: "Optional workspace label" }).inputValue(), "Fix backup");
+    await at(page, "/new");
 
     // the new screens have settings of their own; today's, for what these lack, are opened from there and lead back there, by their button and by the phone's Back
     for (const close of [() => page.getByRole("button", { name: "Close settings" }).tap(), async () => { await page.goBack(); }]) {
@@ -124,12 +129,13 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
       for (let i = 0; i < 100 && JSON.stringify(now()) !== JSON.stringify(wanted); i++) await Bun.sleep(100);
       assert.deepEqual(now(), wanted);
     };
-    /** The bell of a phone, in the menu of a pane. */
+    /** The bell of a phone, in the menu of a pane. That comes up from below, and chooses nothing under a finger until it has stood for half a second (next/client/sheet.tsx), which it counts from its second picture. */
     const alerts = async (now: "On" | "Off") => {
       await page.goto(`${origin}/pane/${name}/terminal`);
       await page.getByRole("button", { name: "More", exact: true }).tap();
       const bell = page.getByRole("button", { name: `Alerts on this device ${now}` });
       await bell.waitFor();
+      await bell.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 650))); }));
       return bell;
     };
     // today's, as it was before the update: its alerts are on
@@ -190,7 +196,7 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-", ensureClient: () => Pro
     const [tried] = await Promise.all([page.waitForResponse((answer) => answer.url().endsWith("/api/devices/pair")), page.goto(`${origin}/?pair=000000&settings=alerts`)]);
     await tried.finished();
     await at(page, "/settings/alerts");
-    await page.goto(`${origin}/?pair=000000&settings=environments&section=account`);
+    await page.goto(`${origin}/?pair=000000&settings=about&section=about`);
     await page.locator(".settings-dialog").waitFor();
     assert.equal(new URL(page.url()).pathname, "/");
   });
@@ -263,7 +269,7 @@ await withLiveBrowser({ tempPrefix: "ovis-new-screens-token-", ensureClient: () 
   });
   // what only today's screens have is there once it is let in
   await phone(session, false, async (page) => {
-    await letIn(page, "/?settings=environments&section=account");
+    await letIn(page, "/?settings=about&section=about");
     await page.locator(".settings-dialog").waitFor();
     assert.equal(new URL(page.url()).pathname, "/");
   });

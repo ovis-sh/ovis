@@ -1,5 +1,5 @@
 import { Brain, Check, ChevronRight, FileDiff, FilePenLine, FileText, Globe, Images, ListChecks, LoaderCircle, MessageCircleQuestion, Search, SquareTerminal, Wrench, X, type LucideIcon } from "lucide-react";
-import { createContext, Fragment, memo, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { asksToAllow } from "../../protocol/plain.ts";
 import type { Detail, Entry, Receipt } from "../../protocol/v1.ts";
 import { SIGNS } from "../box/files.ts";
@@ -17,7 +17,7 @@ import { answerOf } from "./card.tsx";
 import { didOf, HELPS, kindOf, LISTS, ownName, pathsOf, serverOf, workOf } from "./did.ts";
 import { FileName } from "./file-name.tsx";
 import { BoxAddress } from "./linked.tsx";
-import { Markdown, Own, PictureAddress, Words } from "./markdown.tsx";
+import { Labels, Markdown, Own, PictureAddress, Words } from "./markdown.tsx";
 import { Billowing } from "./billowing.tsx";
 import { Folded, NoteRow, Tries } from "./notes.tsx";
 import { Answer, keepLast, useOpened } from "./left-open.ts";
@@ -73,12 +73,17 @@ type Reader = Pick<ChatReader, "detail" | "picture">;
 
 /** What somebody said. The pictures they sent along stand over it as they did on their way, the other files under it. */
 function Mine({ entry, reader, unread = false }: { entry: Extract<Entry, { type: "user" }>; reader: Reader; unread?: boolean }) {
-  const address = useContext(PictureAddress), { words, own, files } = attachedIn(entry.text, (n, path) => address(path) && t.image(n)), pictures = files.filter((file) => address(file)), others = files.filter((file) => !address(file)), shots = useShots(pictures.length > 0);
-  return <>
+  const address = useContext(PictureAddress), { words, own, files, numbers } = attachedIn(entry.text, (path) => address(path) !== null), pictures = files.filter((file) => address(file)), others = files.filter((file) => !address(file)), shots = useShots(pictures.length > 0), [opens, labels] = useLabels(pictures.map((path) => numbers.get(path)));
+  return <Labels.Provider value={labels}>
     <Pictures of={entry} reader={reader} look="justify-end" />
-    {pictures.length > 0 && <div className={`${SHOTS} justify-end`}>{shots ? <shots.Shots urls={pictures.map((file) => address(file)!)} names={pictures.map(sentAs)} paths={pictures} /> : pictures.length > 1 && pictures.map((file) => <i key={file} className="size-36" />)}</div>}
+    {pictures.length > 0 && <div className={`${SHOTS} justify-end`}>{shots ? <shots.Shots urls={pictures.map((file) => address(file)!)} names={pictures.map(sentAs)} paths={pictures} numbers={pictures.map((path) => numbers.get(path))} opens={opens} /> : pictures.length > 1 && pictures.map((file) => <i key={file} className="size-36" />)}</div>}
     {((words !== "" && !(entry.pictures && NAMED.test(words))) || others.length + entry.files.length > 0 || !(entry.pictures || pictures.length > 0)) && <Bubble text={words} copied={own} files={entry.files} sent={others} at={entry.at} unread={unread} />}
-  </>;
+  </Labels.Provider>;
+}
+/** What shows a picture by its number, once that is drawn, and what the labels in the words ask for it. */
+function useLabels(numbers: readonly (number | undefined)[]) {
+  const opens = useRef<(n: number) => void>(() => {}), all = numbers.join();
+  return [opens, useCallback((n: number) => all.split(",").includes(String(n)) ? () => opens.current(n) : null, [all])] as const;
 }
 
 const useFoot = later(() => import("./foot.tsx")), useShots = later(() => import("./shots.tsx")), useStep = later(() => import("./step.tsx"));
@@ -294,10 +299,10 @@ function AnswerRow({ sent, act }: { sent: Sent; act: Acts }) {
   // the last line of what is to be written into a file says nothing: its name stands before that, or in the question
   const said = about?.trim().split("\n") ?? [], tells = /^(?:[~/]|[A-Z]:\\)/.test(said[0] ?? "") ? said[0] : said.some((line) => /^ *\d+ /.test(line)) ? null : said.at(-1);
   // a yes to something that is over allows nothing any more, and must not be taken for one to something else
-  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), late = bad && !screen && (prose || sent.what.text), asks = sends ? "" : prose ? text.split("\n")[0]! : plan ? about!.trim().split("\n")[0]!.replace(/^#+ /, "") : command ?? (tells && (text.includes("?") || asksToAllow(sent.what.question)) ? tells : text);
+  const bad = isTrouble(sent), Sign = bad ? X : Check, answer = answerOf(sent.what), isSkipped = sent.what.options.length === 0 && !sent.what.text, late = bad && !isSkipped && !screen && (prose || sent.what.text), asks = sends ? "" : prose ? text.split("\n")[0]! : plan ? about!.trim().split("\n")[0]!.replace(/^#+ /, "") : command ?? (tells && (text.includes("?") || asksToAllow(sent.what.question)) ? tells : text);
   return (
     <div className="answered px-1 text-sm text-dim">
-      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{answer}{answer && asks && " · "}{prose || plan ? <Words text={asks} /> : asks}</span></p>
+      <p className="flex min-h-8.5 items-center gap-2"><Sign size={13} className={`flex-none ${bad ? "text-blocked" : "text-done"}`} /><span className="line-clamp-2">{answer || (isSkipped && t.skipped)}{(answer || isSkipped) && asks && " · "}{prose || plan ? <Words text={asks} /> : asks}</span></p>
       {sent.state !== "delivered" && <p className={bad ? "text-blocked" : ""} role="status">{saidOf(sent)}{late && act.again && sent.state !== "unclear" && !(sent.state === "expired" && sent.unsure) && <button type="button" className={DO} onClick={() => act.again!(sent)}>{t.asMessage}</button>}{late && <button type="button" className={DO} onClick={() => void copyTold(answer, "text")}>{t.copy}</button>}{bad && <button type="button" className={DO} onClick={() => act.forget(sent)}>{t.dismiss}</button>}</p>}
     </div>
   );
@@ -344,13 +349,14 @@ function Unread({ row: { n, since, now }, agent, act }: { row: UnreadRow; agent:
 }
 function MessageRow({ sent, waits, unread, behind, silent, act }: Omit<Extract<Row, { kind: "sent" }>, "kind" | "id"> & { act: Acts }) {
   const late = useWhile(waits?.since ?? sent.made), slow = useWhile(sent.made), isSilent = useWhile(sent.settled ?? sent.made) && silent, look = sent.state === "waiting" || sent.waits || (slow && sent.state === "sending") ? "opacity-65" : "";
-  const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ name }) => !PICTURE.test(name)), pictures = useMemo(() => files.filter(({ name }) => PICTURE.test(name)), [files]), shots = useShots(pictures.length > 0);
+  const files = sent.what.kind === "message" ? sent.what.files : NO_FILES, others = files.filter(({ name }) => !PICTURE.test(name)), pictures = useMemo(() => files.filter(({ name }) => PICTURE.test(name)), [files]), shots = useShots(pictures.length > 0), [opens, labels] = useLabels(pictures.map(({ n }) => n));
   if (sent.what.kind !== "message") return null;
+  const words = pictures.length > 0 && NAMED.test(sent.what.text) ? "" : sent.what.text;
   return (
-    <div className="mine">
-      {pictures.length > 0 && <div className={`${SHOTS} justify-end ${look}`}>{shots && <shots.Leaving files={pictures} />}</div>}
-      {(sent.what.text !== "" || others.length > 0) && <Bubble text={sent.what.text} files={others.map(({ name }) => name)} at={sent.made} look={look} unread={unread && slow} />}
+    <Labels.Provider value={labels}><div className="mine">
+      {pictures.length > 0 && <div className={`${SHOTS} justify-end ${look}`}>{shots && <shots.Leaving files={pictures} opens={opens} />}</div>}
+      {(words !== "" || others.length > 0) && <Bubble text={words} copied={sent.what.text} files={others.map(({ name }) => name)} at={sent.made} look={look} unread={unread && slow} />}
       {!unread && <Went sent={sent} act={act} slow={slow} behind={behind} silent={isSilent} n={late ? waits?.n : 0} />}
-    </div>
+    </div></Labels.Provider>
   );
 }

@@ -7,7 +7,12 @@ const FORMERLY = new RegExp(`^${FORMER}(?=/|$)`);
 const kept = (key: string): string | null => { try { return sessionStorage.getItem(key); } catch { return null; } };
 const known = {
   listed: (server: string): boolean => recall("ovis:next-pcs")?.includes(`"server_id":"${server}"`) === true,
-  drafted: (machine: string): boolean => kept(`ovis:new-session-draft:\n${machine}\nworkspace`) !== null,
+  // by the workspace's id alone, behind which a link has the name too (next/protocol/old-link.ts)
+  drafted: (machine: string, tab: string | null): boolean => {
+    const drafts = `ovis:new-session-draft:\n${machine}\n`;
+    if (tab === null) return kept(`${drafts}workspace`) !== null;
+    try { return Object.keys(sessionStorage).some((key) => { const id = key.startsWith(drafts) && /^(?:tab|collie):([^]+)$/.exec(key.slice(drafts.length))?.[1]; return id && (tab === "" || tab === id || tab.startsWith(`${id}-`)); }); } catch { return false; }
+  },
   inApp: "Capacitor" in globalThis,
 };
 
@@ -27,8 +32,8 @@ export function arrivalOf(href: string): string | null {
 // a place in the history that somebody goes back to names others as they were called then
 const stateNow = (): unknown => history.state && JSON.parse(JSON.stringify(history.state), (_, value: unknown) => typeof value === "string" ? value.replace(FORMERLY, "") : value);
 
-/** This page is on its way to the earlier one: nothing is begun here, so that a code or a token in the address is used once, there. */
-export let leaving = false;
+/** This page is on its way to the earlier one: nothing is begun here, so that a code or a token in the address is used once, there. Nor in a tab that only takes a sign-in back (next/bridge/returned.ts). */
+export let leaving = SERVED && location.pathname === "/callback";
 if (SERVED) {
   // Back may lead to a place from before the update, which loads nothing. This is heard before the screens look where they are (go.ts)
   addEventListener("popstate", () => { if (FORMERLY.test(location.pathname)) history.replaceState(stateNow(), "", arrivalOf(location.href) ?? "/"); }, true);

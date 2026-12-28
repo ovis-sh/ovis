@@ -8,11 +8,11 @@ import { go } from "../go.ts";
 import { useKey } from "../keys.ts";
 import { change } from "../layout.ts";
 import { useNeedsList } from "../list-live.ts";
-import { asSettled } from "../locks.ts";
+import { isLocked } from "../locks.ts";
 import type { Choice } from "../more.tsx";
 import type { PcView } from "../pc.ts";
 import { halts, isOn, linkTo, ownOf, paneOf, panesOf, pinsIn, todays, workspacesOf } from "../pcs.ts";
-import { isAnother, runOf } from "../run.ts";
+import { countOf, isAnother, runOf } from "../run.ts";
 import { Sure } from "../sure.tsx";
 import { HOME } from "../way.ts";
 import { t } from "../words.ts";
@@ -43,9 +43,9 @@ function placeOf(pcs: readonly PcView[], key: string): Place | undefined {
  */
 export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | null>, chosen: string | undefined, drafts: Drafts) {
   const picks = usePicks(), [asked, setAsked] = useState(false), [busy, setBusy] = useState(false);
-  const pins = pinsIn(pcs).filter(({ kind }) => kind === "pane").map(asSettled), pinOf = ({ pc, pane }: Place) => pins.find(({ on, id }) => on === pc && id === todays(pane));
-  const can = (key: string): Place | undefined => { const place = placeOf(pcs, key); return place && isOn(place.pc) && !place.pc.watch && !pinOf(place)?.locked ? place : undefined; };
-  const all = [...picks].flatMap(([key, run]) => { const place = can(key); return place && !isAnother(place.pc, run) ? [place] : []; }), any = all.length > 0;
+  const pins = pinsIn(pcs).filter(({ kind }) => kind === "pane"), pinOf = ({ pc, pane }: Place) => pins.find(({ on, id }) => on === pc && id === todays(pane));
+  const can = (key: string): Place | undefined => { const place = placeOf(pcs, key); return place && isOn(place.pc) && !place.pc.watch && !isLocked(place.pc, place.pane) ? place : undefined; };
+  const all = [...picks].flatMap(([key, run]) => { const place = can(key); return place && (countOf(place.pc) === "herdr-core" || runOf(place.pc) === run) ? [place] : []; }), any = all.length > 0;
   // one that cannot be closed from here any more is not picked any more, for everybody to see
   useEffect(() => { if (all.length < picks.size) keep(all.map(keyOf)); });
   /** A PC that is away says nothing of its agents. */
@@ -54,7 +54,7 @@ export function usePicked(pcs: readonly PcView[], list: RefObject<HTMLElement | 
     return pc ? isOn(pc) && (!paneOf(pc, pane) || isAnother(pc, run)) : isOn(ownOf(pcs));
   };
   const runAt = (key: string): string | undefined => { const place = placeOf(pcs, key); return place && runOf(place.pc); };
-  const lockedAt = (key: string): Place["pane"] | undefined => { const place = placeOf(pcs, key); return place && pinOf(place)?.locked ? place.pane : undefined; };
+  const lockedAt = (key: string): Place["pane"] | undefined => { const place = placeOf(pcs, key); return place && isLocked(place.pc, place.pane) ? place.pane : undefined; };
   /** Why one is not picked. */
   const [said, setSaid] = useState<string | null>(null);
   /** Opens it beside `pane`. */

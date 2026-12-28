@@ -62,8 +62,12 @@ export const Pc = z.object({
   stopped: z.optional(Stopped),
   /** It looks itself whether closing something cuts anything off (`Change.resting`), which an older one does not. */
   looks: z.optional(z.literal(true)),
+  /** It keeps itself which of its agents are locked (`Pane.locked`), which an older one does not. */
+  locks: z.optional(z.literal(true)),
   /** What somebody chose there for all their devices, by the names today's settings have. What nobody chose is not among it. */
   settings: z.optional(z.looseObject({})),
+  /** The pane that herdr's own window has in front. */
+  front: z.optional(id),
   /** To let go of a mark in a terminal copies nothing, as somebody chose for herdr itself there (`copy_on_select`). */
   only_marks: z.optional(z.literal(true)),
   /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
@@ -74,6 +78,8 @@ export const Pc = z.object({
   lost: z.optional(time),
   /** It shows the web pages beside its panes, and lets a person use them and open one (/v1/panes/:pane/browser), which an older one does not. */
   browses: z.optional(z.literal(true)),
+  /** Who gives no room for such a page is shown it all the same (BrowserQuery), as a phone that only looks on. */
+  glances: z.optional(z.literal(true)),
   /** The web pages that a person has though their pane, which was `pane`, is gone: each is at /v1/panes/:pane/browser by its own `id`. */
   pages: z.optional(z.array(z.object({ id, pane: id }))),
 });
@@ -154,7 +160,7 @@ export const Pane = z.object({
   background: z.optional(z.boolean()),
   /** Jobs left running independently of the turn at the prompt. */
   backgroundCount: z.optional(z.number()),
-  /** A watch woke it after the last finished turn, with no further message from the person. */
+  /** A watch woke it after the last finished turn, with no further message from the person. Also of a turn that an error ended. */
   continued: z.optional(z.literal(true)),
   /** A completion that predates the first reading, even if its record arrived later. */
   previous: z.optional(z.literal(true)),
@@ -179,6 +185,8 @@ export const Pane = z.object({
   suggestion: z.optional(z.string()),
   /** The person wants no alerts of it, on any device. */
   quiet: z.optional(z.boolean()),
+  /** Somebody locked its agent: this PC ends it for no device. */
+  locked: z.optional(z.literal(true)),
   /**
    * Whose its finish is, where another agent has part in it. `held`: that one gave it the work and has its report, and is
    * to finish later. `told`: it has finished too, so nobody need hear of this one. `long`: this one finishes for those it
@@ -201,6 +209,10 @@ export const Pane = z.object({
   unrestored: z.optional(z.string()),
   /** Told of Collie alone. One that only a later version knows is as if it were not told. */
   allows: z.optional(z.object({ now: word(["ask", "small", "all"], "other"), /** So often it was chosen. */ turn: z.number() })),
+  /** The work that Collie handed on in this conversation and that is not done, the last first. `pane`: where its agent is, null while that is being opened. */
+  hands: z.optional(z.array(z.object({ id, name: z.string(), agent: id, pane: z.nullable(id) }))),
+  /** Collie's conversations before this one, the last first. `title`: the first words said there, null where nobody knows them. `at`: when it was left. */
+  earlier: z.optional(z.array(z.object({ conversation: z.string(), title: z.nullable(z.string()), at: z.number() }))),
 });
 export type Pane = z.infer<typeof Pane>;
 
@@ -235,6 +247,8 @@ export const Question = z.object({
   many: z.boolean(),
   /** An answer in one's own words is possible. */
   write: z.boolean(),
+  /** One may go on without an answer: with neither an option nor words. Where a PC does not say so, one may not. */
+  optional: z.optional(z.literal(true)),
   /** The agent asks it in words of its own, its `text` is Markdown, and no answer allows it anything. `about` is then a word on it, as which of how many it is. */
   prose: z.optional(z.literal(true)),
   /** It asks whether the agent may use this tool of its own, by its name there. The words are Ovis's, and so are the two answers, `yes` and `no`: whoever draws it has its own for them. */

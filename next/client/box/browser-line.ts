@@ -1,6 +1,7 @@
-import { type BrowserInput, type BrowserQuery, BrowserWord } from "../../protocol/v1.ts";
+import { type BrowserInput, type BrowserQuery, BrowserWord, type PageAct } from "../../protocol/v1.ts";
 import { uuid } from "../outbox.ts";
 import { openSocket } from "../way.ts";
+import { WAITS_MS } from "./browser-hand.ts";
 
 type Said<T extends BrowserWord["type"]> = Extract<BrowserWord, { type: T }>;
 export type Page = NonNullable<Said<"page">["page"]>;
@@ -22,6 +23,8 @@ export interface Shown {
   uses: boolean;
   /** What it was as the picture came that is shown of it, null where there is none. */
   drawn: Page | null;
+  /** What its agent did there last, the oldest first. */
+  acts: readonly PageAct[];
   /** There is no connection, and not only for a moment. */
   lost: boolean;
   failed: Said<"failed">["why"] | null;
@@ -33,15 +36,18 @@ const RETRY_MS = [0, 500, 1_000, 2_000, 4_000], ASK_MS = 7_000, SEE_MS = 2_000, 
 const LOST_MS = 1_000;
 /** The PC says within a second what is marked (next-pages.ts), and Safari holds the place in the clipboard for two. */
 const COPIED_MS = 1_700;
+/** The PC keeps so many of them (page-acts.ts). */
+const MOST_ACTS = 10, NO_ACTS: readonly PageAct[] = [];
 
 /** The web page beside one pane, over every connection it takes to show it. What is done while there is none is worth nothing later, and goes nowhere. */
 export class BrowserLine {
   readonly #viewer = uuid();
   readonly #changed = new Set<() => void>();
-  #shown: Shown = { page: undefined, sent: null, uses: true, drawn: null, lost: false, failed: null };
+  readonly #watching = new Set<() => void>();
+  #shown: Shown = { page: undefined, sent: null, uses: true, drawn: null, acts: NO_ACTS, lost: false, failed: null };
   #draw: (picture: ImageBitmap) => void = () => {};
-  /** The room there is, and what of it the PC was told. */
-  #room: Room = { width: 1, height: 1, sharpness: 1 };
+  /** The room there is, and what of it the PC was told; null for who only looks on, and leaves the page the size it has. */
+  #room: Room | null = null;
   #told = this.#room;
 
   #socket: WebSocket | null = null;
@@ -69,6 +75,8 @@ export class BrowserLine {
   #came = 0;
   #next: { bytes: ArrayBuffer; of: Page | null } | null = null;
   #painting = false;
+  /** Until then the picture of before stays. */
+  #held: Promise<unknown> | null = null;
   /** Another one once the page is: a picture that was still being read is of the one before. */
   #round = 0;
 
@@ -81,7 +89,7 @@ export class BrowserLine {
   };
 
   /** Shows the page with `draw` until what this returns is called. */
-  start(room: Room, draw: (picture: ImageBitmap) => void): () => void {
+  start(room: Room | null, draw: (picture: ImageBitmap) => void): () => void {
     const over = new AbortController(), { signal } = over;
     this.#room = room;
     this.#draw = draw;
@@ -106,8 +114,8 @@ export class BrowserLine {
   /** The room is another one. */
   size(room: Room): void {
     this.#room = room;
-    const { width, height, sharpness } = this.#told;
-    if ((width !== room.width || height !== room.height || sharpness !== room.sharpness) && this.say({ type: "size", ...room })) this.#told = room;
+    const told = this.#told;
+    if ((told?.width !== room.width || told?.height !== room.height || told?.sharpness !== room.sharpness) && this.say({ type: "size", ...room })) this.#told = room;
   }
 
   /** Whether it could be said now. */
@@ -117,6 +125,12 @@ export class BrowserLine {
     if ((word.type === "pointer" || word.type === "key") && word.do === "down" && this.#shown.failed !== "stuck") this.fails(null);
     this.#socket.send(JSON.stringify(word));
     return true;
+  };
+  /** Told of each picture once it is drawn, also of one that shows the same page as the last. */
+  readonly watch = (drawn: () => void): (() => void) => { this.#watching.add(drawn); return () => { this.#watching.delete(drawn); }; };
+  /** What comes from now on is drawn once `until` is over, or some time after: the hand of an agent is there first. */
+  readonly holds = (until: Promise<void>): void => {
+    const held: Promise<unknown> = this.#held = Promise.race([until, new Promise((late) => { setTimeout(late, WAITS_MS); })]).then(() => { if (this.#held === held) this.#held = null; });
   };
   readonly seen = (): Seen => { const { drawn } = this.#shown; return drawn && { front: drawn.front, document: drawn.document }; };
   /** Says so itself of what it was not asked for, or null that this is read. */
@@ -142,9 +156,9 @@ export class BrowserLine {
 
   #connect = (): void => {
     clearTimeout(this.#retry);
-    const before = this.#socket, { width, height, sharpness } = this.#told = this.#room;
+    const before = this.#socket, room = this.#told = this.#room;
     this.#over();
-    const socket = this.#socket = openSocket(`${this.url}?${new URLSearchParams({ viewer: this.#viewer, width: String(width), height: String(height), sharpness: String(sharpness) } satisfies BrowserQuery)}`);
+    const socket = this.#socket = openSocket(`${this.url}?${new URLSearchParams({ viewer: this.#viewer, ...room && { width: String(room.width), height: String(room.height), sharpness: String(room.sharpness) } } satisfies BrowserQuery)}`);
     socket.binaryType = "arraybuffer";
     // the new one takes its place there, and the page keeps its size meanwhile
     before?.close();
@@ -195,6 +209,11 @@ export class BrowserLine {
     }
     const word = BrowserWord.safeParse(JSON.parse(data)).data;
     if (word?.type === "copied") this.#copies.get(word.n)?.(word.text);
+    if (word?.type === "act" || word?.type === "acts") {
+      const { acts } = this.#shown;
+      this.#show({ acts: word.type === "acts" ? word.acts : acts.some(({ n }) => n === word.act.n) ? acts.map((act) => act.n === word.act.n ? word.act : act) : [...acts, word.act].slice(-MOST_ACTS) });
+      return;
+    }
     if (word?.type === "failed") {
       const { why, file = this.#gave } = word;
       if (why === "file") {
@@ -215,10 +234,10 @@ export class BrowserLine {
       if (this.#next) this.say({ type: "seen", frames: this.#came });
       this.#next = null;
     }
-    this.#show({ page: word.page, uses: word.uses, lost: false, ...blank && { drawn: null }, ...word.page && this.#hasLeft(word.page) && { sent: null }, ...this.#shown.failed === "file" && this.#asksElse(word.page) && { failed: null } });
+    this.#show({ page: word.page, uses: word.uses, lost: false, ...blank && { drawn: null }, /* they are told anew on each connection */ ...(this.#greeted === null || !word.page) && { acts: NO_ACTS }, ...word.page && this.#hasLeft(word.page) && { sent: null }, ...this.#shown.failed === "file" && this.#asksElse(word.page) && { failed: null } });
     if (this.#greeted !== null) return;
     this.#greeted = Date.now();
-    this.size(this.#room);
+    if (this.#room) this.size(this.#room);
     for (const what of [this.#given, this.#wants]) if (what) this.ask(what);
   }
   /** Whether a field asks there that is another one than was given files last. */
@@ -239,10 +258,13 @@ export class BrowserLine {
       const socket = this.#socket, frames = this.#came, round = this.#round;
       this.#next = null;
       const picture = await createImageBitmap(new Blob([next.bytes], { type: "image/jpeg" })).catch(() => null);
+      // a person sees at once what they do there
+      if (this.#held && !this.#shown.page?.taken) await this.#held;
       if (picture && round === this.#round) {
         this.#draw(picture);
         // it answers again
         this.#show({ drawn: next.of, ...this.#shown.failed === "stuck" && { failed: null } });
+        for (const drawn of this.#watching) drawn();
       }
       picture?.close();
       if (socket === this.#socket) this.say({ type: "seen", frames });
