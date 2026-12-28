@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
-import { STREAM_REOPEN_MAX_MS, STREAM_REOPEN_MS } from "../../../../packages/sdk/event-source.ts";
-import { keepEventStream, type EventStreamHandlers } from "./eventStream.ts";
+import { keepEventSource, STREAM_REOPEN_MAX_MS, STREAM_REOPEN_MS, type OvisEventSourceHandlers } from "./event-source.ts";
 
 class FakeSource {
   readyState = 0;
@@ -18,16 +17,16 @@ class FakeSource {
   close(): void { this.readyState = 2; this.closedByApp = true; }
 }
 
-describe("the app's event stream", () => {
+describe("an event stream that is kept", () => {
   let sources: FakeSource[];
   let seen: string[];
-  const handlers: EventStreamHandlers = {
+  const handlers: OvisEventSourceHandlers<MessageEvent<string>> = {
     opened: () => seen.push("opened"),
     lost: () => seen.push("lost"),
     closed: () => seen.push("closed"),
     message: (event) => seen.push(`message ${event.data}`),
   };
-  const open = (url: string) => { const source = new FakeSource(url); sources.push(source); return source as unknown as EventSource; };
+  const open = (url: string) => { const source = new FakeSource(url); sources.push(source); return source; };
   const last = () => sources.at(-1)!;
 
   beforeEach(() => {
@@ -38,7 +37,7 @@ describe("the app's event stream", () => {
   afterEach(() => { jest.useRealTimers(); });
 
   it("lets the browser reconnect a lost stream by itself, without a second one", () => {
-    const stop = keepEventStream("/api/machines/events", handlers, open);
+    const stop = keepEventSource("/api/machines/events", handlers, open);
     last().open();
     last().say("a");
     last().lose();
@@ -51,7 +50,7 @@ describe("the app's event stream", () => {
   });
 
   it("opens a new stream after the browser gave up on one (a proxy's 502 while the server restarts), and tells it apart from a loss", () => {
-    const stop = keepEventStream("/api/machines/events", handlers, open);
+    const stop = keepEventSource("/api/machines/events", handlers, open);
     last().open();
     // the restart: the browser's reconnect gets a 502 and the stream stays closed
     last().lose();
@@ -69,7 +68,7 @@ describe("the app's event stream", () => {
   });
 
   it("doubles the wait while new streams keep failing, up to a minute, and starts over once one opens", () => {
-    const stop = keepEventStream("/api/machines/events", handlers, open);
+    const stop = keepEventSource("/api/machines/events", handlers, open);
     const waits: number[] = [];
     for (let index = 0; index < 8; index++) {
       const before = sources.length;
@@ -87,14 +86,14 @@ describe("the app's event stream", () => {
   });
 
   it("cancels a replacement if the stream recovers or its owner stops during the closed callback", () => {
-    const stop = keepEventStream("/api/machines/events", handlers, open);
+    const stop = keepEventSource("/api/machines/events", handlers, open);
     last().refuse();
     last().open();
     jest.advanceTimersByTime(STREAM_REOPEN_MAX_MS);
     expect(sources).toHaveLength(1);
     stop();
 
-    const stopDuringClose = keepEventStream("/api/machines/events", { ...handlers, closed: () => stopDuringClose() }, open);
+    const stopDuringClose: () => void = keepEventSource("/api/machines/events", { ...handlers, closed: () => stopDuringClose() }, open);
     last().refuse();
     jest.advanceTimersByTime(STREAM_REOPEN_MAX_MS);
     expect(sources).toHaveLength(2);
@@ -102,7 +101,7 @@ describe("the app's event stream", () => {
   });
 
   it("opens nothing more once stopped, and hears nothing from a stream it replaced", () => {
-    const stop = keepEventStream("/api/machines/events", handlers, open);
+    const stop = keepEventSource("/api/machines/events", handlers, open);
     const first = last();
     first.refuse();
     jest.advanceTimersByTime(STREAM_REOPEN_MS);
