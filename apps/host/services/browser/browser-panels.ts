@@ -198,6 +198,18 @@ export class BrowserPanels {
     return last && last.agent === opened.agent && panel?.owners.some(({ tab_id }) => tab_id === last.tab) ? { url: panel.url, at: last.at } : undefined;
   }
 
+  /** The agent pane that opened this panel for `paneId`, when the named pane is only its placement shell. */
+  agentPaneFor(panelId: string, paneId: string): string | undefined {
+    const panel = this.panels.get(panelId);
+    if (panel === undefined || this.agentIn(paneId)?.agent !== undefined) return undefined;
+    for (const [terminal, opened] of this.byAgents) {
+      if (opened.id !== panelId) continue;
+      const pane = this.options.machines().find(({ id }) => id === LOCAL_MACHINE)?.snapshot?.panes.find((candidate) => (candidate.terminal_id || candidate.pane_id) === terminal);
+      if (pane?.agent !== undefined && pane.pane_id !== paneId) return pane.pane_id;
+    }
+    return undefined;
+  }
+
   /** A pane of this PC as its roster shows it now: another one may get its id later, but not its terminal. */
   private agentIn(paneId: string): { terminal: string; agent: string | undefined } | undefined {
     const pane = this.options.machines().find(({ id }) => id === LOCAL_MACHINE)?.snapshot?.panes.find(({ pane_id }) => pane_id === paneId);

@@ -323,7 +323,8 @@ export class BrowserControls {
    */
   async start(panelId: string, paneId: string, fresh = false): Promise<ControlStarted> {
     if (this.options.panels.get(panelId).machine_id !== LOCAL_MACHINE) throw new BrowserPanelRefused("browser_control_unavailable");
-    const pane = await this.pane(paneId, true);
+    const opener = this.options.panels.agentPaneFor(panelId, paneId);
+    const pane = await this.pane(opener ?? paneId, true);
     if (this.stopped) throw new BrowserPanelRefused("browser_control_unavailable");
     // read again after the wait for the roster: the panel may be gone by now
     const panel = this.options.panels.get(panelId);
