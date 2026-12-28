@@ -80,7 +80,6 @@ const styleWithin: Plugin = {
   } },
 };
 
-const isScript = (file: string): boolean => file.endsWith(".js");
 /**
  * The page begins with the style of what it can draw by then, and names the rest of it (style-parts.ts). What a part draws that is loaded
  * later waits for that by `later`; a small one that is no screen, whose file is a `.ts`, waits for nothing, so what it names is there too.
