@@ -89,6 +89,8 @@ const styleOfFirst: Plugin = {
   name: "next-style-of-first", apply: "build", enforce: "post",
   // once the page and its files have their names
   generateBundle: { order: "post", handler(_options, bundle) {
+    // the first page of the hosted shell, which is built by itself and small, keeps its style in one
+    if ("first.html" in bundle) return;
     const page = bundle["index.html"], [, at] = /<link rel="stylesheet"[^>]* href="([^"]+)"/.exec(page?.type === "asset" ? String(page.source) : "") ?? [], name = at && Object.keys(bundle).find((file) => at.endsWith(`/${file}`)), whole = name && bundle[name];
     if (page?.type !== "asset" || !whole || whole.type !== "asset") throw new Error("the page of next/client names no style of its own any more");
     const drawing = new Set(Object.values(bundle).flatMap((file) => file.type === "chunk" && (file.isEntry || (file.isDynamicEntry && /\/next\/client\/[^?]+\.ts$/.test(file.facadeModuleId ?? "") && /\bclass(?:Name|List)\b/.test(file.code))) ? file.fileName : []));
