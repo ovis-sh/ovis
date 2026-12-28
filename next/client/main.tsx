@@ -34,6 +34,8 @@ import { List, useListMenu, useNotice, useUsage } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
 import { SettingsScreen } from "./screens/settings.tsx";
+import { newerPage } from "./page.ts";
+import { taking } from "./taking.ts";
 import { LAST, OUT, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followPc, followTheme, settings, subscribeSettings } from "./settings.ts";
@@ -434,22 +436,14 @@ async function start(): Promise<void> {
   drafts.follow(all.views());
   followLocks(all.views());
 
-  // where that part does not come it is asked for again with the next word of the PC, and also without one: it may say nothing more for long
-  const takes = (told: Record<string, unknown>, ms = 1_000): void => {
-    import("./taken.ts").then(({ take }) => { if (told === taken) take(told); }, () => {
-      if (told !== taken) return;
-      taken = undefined;
-      setTimeout(() => { if (taken === undefined) takes(taken = told, Math.min(2 * ms, 30_000)); }, ms);
-    }).catch((error: unknown) => { console.warn(error); });
-  };
-  let live = "", knownPcs: string | null = null, leaving = false, wasOut = recall(OUT) !== null, onIcon: number | undefined, taken: object | undefined;
+  const takes = taking(() => import("./taken.ts"), async () => await newerPage() !== undefined);
+  let live = "", knownPcs: string | null = null, leaving = false, wasOut = recall(OUT) !== null, onIcon: number | undefined;
   all.subscribe(() => {
     const pcs = all.views(), own = ownOf(pcs);
     followPc(own);
     // until it answers there is only what it said the last time
     const told = own.connection === "live" ? pcOf(own)?.settings : undefined;
-    // of several that it says while that part is on its way the last holds: Chromium has them ready in any order
-    if (told && told !== taken) takes(taken = told);
+    if (told) takes(told);
     read.follow(pcs);
     drafts.follow(pcs);
     followLocks(pcs);

@@ -658,7 +658,7 @@ export const AGENT_WAYS: Ways = {
     pc.gone("question:q1");
     shares(pc, GROUPS);
     let refused = 0;
-    await page.context().route(/\/taken[^/]*\.js/, (route) => refused < 2 ? (refused += 1, route.abort()) : route.continue());
+    await page.context().route(/\/taken[^/]*\.js/, (route) => { if (refused >= 2) return route.continue(); refused += 1; return route.abort(); });
     await open("/");
     // the PC says nothing more
     await stand(page, "Tasks: 환불 단추 만들기", "No group: 결제 중복 막기, 내보내기 버튼, --retry 옵션, 재시도 테스트, 재고 세기, 첫 화면 문구");
