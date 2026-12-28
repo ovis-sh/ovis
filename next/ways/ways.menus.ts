@@ -2701,6 +2701,37 @@ export const MENU_WAYS: Ways = {
     deepEqual([mini.merged.length, pc.merged.length], [1, 0]);
   } },
 
+  "a yes merges what the question named, whatever the PC has by then, and a merge under way is of that one alone": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const view = { number: 482, title: "Refund button for paid orders", author: "mina", url: "https://github.com/me/shop/pull/482", state: "open", draft: false, head_ref: "refund-page", base_ref: "main", head_oid: "a".repeat(40), merge_state: "clean", merge_queue: false, mergeable: true, merge_method: "squash", threads: [], threads_truncated: false, checks: [] };
+    pc.pulls.set("pr 482", view);
+    await open("/pane/refund/chat");
+    await come(page);
+    await row(page, "workspace", "|refund").locator("small").click();
+    const one = page.getByRole("dialog", { name: "Pull request #482" }), merge = one.getByRole("button", { name: "Squash and merge" }), sure = page.getByRole("alertdialog", { name: "Merge pull request #482?" });
+    await merge.click();
+    await see(sure.getByText("To take it back on GitHub takes a new pull request."));
+    // its workspace has another one now, another method is the usual one, and gh is signed in as somebody who may not
+    const other = { number: 500, url: "https://github.com/them/other/pull/500", title: "Another one", state: "open" as const };
+    pc.put({ ...pc.entities.get("workspace:refund") as Workspace, pulls: [other], name: "changed once" });
+    pc.pulls.set("pr 482", { ...view, merge_method: "rebase" }).set("pr 500", { ...view, number: 500, url: other.url, merge_method: "rebase" });
+    pc.noMerge = { code: "merge_refused", message: "lee does not have the correct permissions to execute `MergePullRequest`" };
+    await see(page.locator(".list").getByText("changed once"));
+    await page.waitForTimeout(400);
+    const held = Promise.withResolvers<void>();
+    pc.merging = held.promise;
+    await sure.getByRole("button", { name: "Squash and merge" }).click();
+    await until(() => pc.merged.length === 1);
+    // and once more while it is under way
+    pc.put({ ...pc.entities.get("workspace:refund") as Workspace, pulls: [{ ...other, number: 501 }], name: "changed twice" });
+    await see(page.locator(".list").getByText("changed twice"));
+    held.resolve();
+    await gone(sure);
+    await see(one.getByText("lee does not have the correct permissions"));
+    const { number, repo, method, head_oid, base_ref } = (pc.merged as readonly unknown[]).at(-1) as Record<string, unknown>;
+    deepEqual([pc.merged.length, number, repo, method, head_oid, base_ref], [1, 482, "me/shop", "squash", "a".repeat(40), "main"]);
+  } },
+
   "the question whether to merge is of what the window shows, though that is read again before it comes or behind it": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const view = { number: 482, title: "Refund button for paid orders", author: "mina", url: "https://github.com/me/shop/pull/482", state: "open", draft: false, head_ref: "refund-page", base_ref: "main", head_oid: "a".repeat(40), merge_state: "clean", merge_queue: false, mergeable: true, merge_method: "squash", threads: [], threads_truncated: false, checks: [] };
