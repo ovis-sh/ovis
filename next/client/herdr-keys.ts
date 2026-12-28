@@ -35,23 +35,25 @@ const isField = (target: EventTarget | null): boolean => target instanceof Eleme
   && target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), dialog, [role=dialog], [role=alertdialog], [role=menu], [role=listbox]") !== null;
 const HELD_ALONE = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Fn", "OS"]);
 
-let map: KeyMap | null = null, waits = false, reading: Promise<void> | undefined;
+let map: KeyMap | null = null, waits = false, /** The key that did something last: for as long as it is held it is one press. */ acted: string | undefined, reading: Promise<void> | undefined;
 const rest = (): void => { if (waits) { waits = false; unsay("prefix"); } };
 /** Read again as somebody comes back to the page: they may have changed them there. */
 const read = (): Promise<void> => reading ??= herdrKeys().then((keys) => { map = keys && mapOf(keys); }).catch(() => {}).finally(() => { reading = undefined; });
 
 function hear(event: KeyboardEvent): void {
   if (!map || choosing.now || HELD_ALONE.has(event.key)) return;
+  // also into the field or the terminal that it led to
+  if (event.repeat && event.code === acted) { event.preventDefault(); event.stopPropagation(); return; }
+  acted = undefined;
   // a key of this page's own comes before (keys.ts)
   if (event.defaultPrevented || isField(event.target) || isOver()) return rest();
   const isPrefix = map.prefixes.some((prefix) => isChord(prefix, event));
-  // held: it is one press
-  if (waits && event.repeat && isPrefix) { event.preventDefault(); event.stopPropagation(); return; }
   if (composes(event)) return rest();
   const does = waits ? map.bindings.find(({ chord }) => isChord(chord, event)) : undefined;
   // pressed twice it goes to the program, and so does a key with nothing behind it
-  if (waits ? !does && event.key !== "Escape" : !isPrefix) return rest();
+  if (waits ? !does && event.key !== "Escape" : !isPrefix || event.repeat) return rest();
   event.preventDefault(); event.stopPropagation();
+  acted = event.code;
   if (!waits) { waits = true; tell("prefix", true); return; }
   rest();
   if (!does) return;

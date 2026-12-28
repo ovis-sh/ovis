@@ -1340,6 +1340,33 @@ export const TERMINAL_WAYS: Ways = {
     await press("Control+b", "3");
     await into("k3");
     deepEqual([pc.terminal("k3").typed, pc.terminal("k2").typed, pc.layouts.length], ["", "", 0]);
+    // a key that is held is one press, the prefix and the one behind it, also in the terminal or the field it leads to; and
+    // held as it is pressed twice it goes on into the program
+    const hold = async (key: string): Promise<void> => { for (let n = 0; n < 4; n++) await page.keyboard.down(key); await page.keyboard.up(key); };
+    await page.keyboard.down("Control");
+    await hold("b");
+    await page.keyboard.up("Control");
+    await see(waits);
+    await hold("2");
+    await into("k2");
+    await press("Control+b");
+    await hold("n");
+    await into("k3");
+    await press("Control+b");
+    await hold("g");
+    const found = page.locator("input:focus");
+    await see(found);
+    equal(await found.inputValue(), "");
+    await press("Escape");
+    await into("k3");
+    deepEqual([pc.terminal("k3").typed, pc.terminal("k2").typed], ["", ""]);
+    await press("Control+b");
+    await page.keyboard.down("Control");
+    await hold("b");
+    await page.keyboard.up("Control");
+    await until(() => pc.terminal("k3").typed === "\x02\x02\x02\x02");
+    equal(await waits.count(), 0);
+    pc.terminal("k3").typed = "";
     // what its config.toml put on another key is there, and no more where herdr had it
     await press("Control+b", "t");
     await until(() => pc.layouts.length === 1);
