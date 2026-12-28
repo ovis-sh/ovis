@@ -150,3 +150,22 @@ it("does not go by what it found before, where alerts could not be turned on and
   await turnOn(pc).catch(() => {});
   expect(await troubled(pc)).toBeUndefined();
 }));
+
+it("leaves them off where another tab turns them off while this one turns them on", () => inBrowser(async (held) => {
+  localStorage.setItem("ovis:settings", JSON.stringify({ alertsOn: true }));
+  const pc = { fetch: async () => { localStorage.setItem("ovis:settings", JSON.stringify({ alertsOn: false })); return Response.json({ public_key: "a2V5", ok: true }); } } as unknown as Transport;
+  for (const anew of [false, true]) {
+    localStorage.setItem("ovis:settings", JSON.stringify({ alertsOn: true }));
+    expect([await turnOn(pc, anew), held()]).toEqual([false, false]);
+  }
+}));
+
+it("gives a browser's address up before the PC has answered", () => inBrowser(async (held) => {
+  const answer = Promise.withResolvers<Response>(), asked = Promise.withResolvers<void>();
+  const off = turnOff({ fetch: () => { asked.resolve(); return answer.promise; } } as unknown as Transport);
+  await asked.promise;
+  await Bun.sleep(0);
+  expect(held()).toBe(false);
+  answer.resolve(Response.json({ ok: true }));
+  await off;
+}));

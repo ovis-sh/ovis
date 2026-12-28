@@ -31,17 +31,19 @@ export async function stayRegistered(serverId: string | null, pc: Transport): Pr
   // an app asks its phone first whether it may
   await refreshNotificationState();
   if (serverId !== null) await registerPendingPush(serverId, indexedPendingPush, wishes(), areOn());
-  // read anew after each wait: somebody may have turned them on or off meanwhile, in another tab too, and that stands
+  await settle();
+}
+/** Does what is wished for, and whether this device has an address now. Read anew after each wait: somebody may have turned them on or off meanwhile, in another tab too, and that stands. */
+async function settle(): Promise<boolean> {
   for (let on = areOn(); ; on = !on) {
-    if (on) await ensurePushSubscription(wishes());
+    const made = on && await ensurePushSubscription(wishes()) !== null;
     // turned off on the page of another PC, which could not tell this one
-    else await end();
-    if (areOn() === on) return;
+    if (!on) await end();
+    if (areOn() === on) return made;
   }
 }
-async function end(): Promise<void> {
-  try { await removePushSubscription(); } finally { await removeOtherPushSubscriptions(() => !areOn()); }
-}
+/** A PC that is long in answering keeps no address of another one. */
+const end = async (): Promise<void> => { await Promise.all([removePushSubscription(), removeOtherPushSubscriptions(() => !areOn())]); };
 
 /** For the switch of the new screens (next/client/alerts.ts), as today's page does them. */
 export async function turnOn(pc: Transport, anew = false): Promise<boolean> {
@@ -49,7 +51,7 @@ export async function turnOn(pc: Transport, anew = false): Promise<boolean> {
   // what was found before says nothing of it any more, and stays unknown until the PC is asked again
   resetPushHealth();
   if (anew) await removePushSubscription();
-  return await ensurePushSubscription(wishes()) !== null;
+  return settle();
 }
 /** Without its PC a browser gives the address up all the same; an app keeps it until the PC knows, and the next look tells that. */
 export async function turnOff(pc: Transport | null): Promise<void> {

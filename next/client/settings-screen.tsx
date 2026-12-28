@@ -246,10 +246,14 @@ function TerminalPage({ w, own, pcs, phone, found }: { w: SettingsWords; own: Pc
   </>;
 }
 
+/** Nobody tells of a permission that changed in the browser's or the phone's settings: it is read as somebody comes back. */
+const ALERTS_CHANGE = [TURNED, "storage", "focus", "visibilitychange"];
+function hearAlerts(changed: () => void): () => void { for (const ev of ALERTS_CHANGE) window.addEventListener(ev, changed); return () => { for (const ev of ALERTS_CHANGE) window.removeEventListener(ev, changed); }; }
+
 function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: readonly PcView[] }) {
   const [busy, setBusy] = useState(false), [tried, setTried] = useState<Tried | "tries" | null>(null), [msg, setMsg] = useState<string | null>(null);
-  const now = useSyncExternalStore((fn) => { for (const ev of [TURNED, "storage"]) window.addEventListener(ev, fn); return () => { for (const ev of [TURNED, "storage"]) window.removeEventListener(ev, fn); }; }, alertsNow);
-  const supported = canAlert(), denied = supported && permission() === "denied", refusal = APP ? w.alerts.deniedPhone : w.alerts.denied;
+  const now = useSyncExternalStore(hearAlerts, alertsNow), may = useSyncExternalStore(hearAlerts, () => canAlert() ? permission() : null);
+  const supported = canAlert(), denied = supported && may === "denied", refusal = APP ? w.alerts.deniedPhone : w.alerts.denied;
   const togglePush = async (): Promise<void> => {
     setBusy(true); setMsg(null); setTried(null);
     try { if (now !== "off") { await turnOff(); setMsg(t.alertsOff); } else { const ok = await turnOn(); setMsg(ok ? t.alertsOn : permission() === "denied" ? refusal : t.alertsFailed); } }
