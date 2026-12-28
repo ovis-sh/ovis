@@ -100,9 +100,9 @@ export const FILE_WAYS: Ways = {
     for (const [name, ago] of [["docs/a-plan.md", 3 * 86_400_000], ["docs/report.md", 10 * 60_000], ["docs/z.md", 0]] as const) { pc.files.set(`${SHOP}/${name}`, "# One"); pc.written.set(`${SHOP}/${name}`, Date.now() - ago); }
     await open("/pane/pay/terminal");
     await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
-    const box = page.locator("[data-box]"), rows = box.locator("li a");
+    const box = page.locator("[data-box]"), rows = box.locator("li a").filter({ hasText: /^(?:z|report|a-plan)\.md/ });
     await box.getByRole("button", { name: "Documents", exact: true }).click();
-    await until(async () => JSON.stringify((await rows.allInnerTexts()).slice(0, 3).map((row) => row.split("\n")[0])) === JSON.stringify(["z.md", "report.md", "a-plan.md"]));
+    await until(async () => JSON.stringify((await rows.allInnerTexts()).map((row) => row.split("\n")[0])) === JSON.stringify(["z.md", "report.md", "a-plan.md"]));
     // a long name leaves room for it, on a phone too
     pc.files.set(`${SHOP}/docs/${"long-".repeat(20)}.md`, "# One");
     await page.setViewportSize({ width: 360, height: 780 });
