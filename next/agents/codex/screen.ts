@@ -106,7 +106,10 @@ export const question = (screen: Screen): Asked | null | false =>
   dialogOn(screen)?.asked ?? (asides(screen) ? false : null);
 
 /** Under its name Codex 0.180 lets dots of Braille drift over a new conversation for a quarter of a minute, also through its input line, which takes words all the while. */
-const withoutDots = (screen: Screen): Screen => />_ OpenAI Codex \(v\d/.test(Bun.stripANSI(screen)) ? screen.replace(/[\u2801-\u28ff]/g, " ") : screen;
+function withoutDots(screen: Screen): Screen {
+  const plain = screen.replace(/[\u2801-\u28ff]/g, " ");
+  return /^ *>_ OpenAI Codex \(v\d[^)\n]*\)\s*$/m.test(Bun.stripANSI(plain)) ? plain : screen;
+}
 
 /** Those that wait beside its work: the same words further up are somebody's. */
 export function asides(given: Screen): number | null {
@@ -190,7 +193,7 @@ function composer(lines: readonly string[]): [from: number, to: number] | null {
 
 /** What stands between "Queued follow-up inputs" and its line for messages. */
 export function waiting(screen: Screen): string[] {
-  const lines = linesOf(screen), at = composer(lines)?.[0] ?? 0, head = lines.slice(0, at).lastIndexOf("• Queued follow-up inputs");
+  const lines = linesOf(withoutDots(screen)), at = composer(lines)?.[0] ?? 0, head = lines.slice(0, at).lastIndexOf("• Queued follow-up inputs");
   return head < 0 ? [] : lines.slice(head + 1, at).flatMap((line) => /^ {2}↳ (\S.*)/.exec(line)?.[1] ?? []);
 }
 

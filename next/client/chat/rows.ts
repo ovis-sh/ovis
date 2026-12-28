@@ -106,7 +106,8 @@ export function rowsOf(entries: readonly Entry[], sent: readonly Sent[], { resti
   const count = (all: SentRow[], since: (sent: Sent) => number): void => { const last = all.at(-1); if (last) last.waits = { n: all.length, since: since(all[0]!.sent) }; };
   const here = own.filter(({ sent }) => isOpen(sent)), first = here.find(({ sent }) => sent.turn) ?? here[0];
   for (const one of here) if (one !== first) one.behind = true;
-  if (clears) for (const one of here) if (one.sent.turn) one.held = true;
+  // while its files are on their way its words are still here
+  if (clears) for (const one of here) if (one.sent.turn && (one.sent.went || one.sent.what.kind !== "message" || one.sent.what.files.length === 0)) one.held = true;
   if (waits !== null && queue.length === 0) count(own.filter(({ sent }) => sent.state === "delivered" && !sent.opened && !isUnwritten(sent) && !back?.has(sent.request)).slice(waits), ({ settled }) => settled!);
   return [...retried(rows), ...news];
 }

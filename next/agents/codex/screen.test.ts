@@ -22,6 +22,10 @@ it("finds the line for messages of a new conversation under the dots that drift 
   expect(input(at("\x1b[2mAsk Codex to do anything\x1b[0m"))).toBe("empty");
   expect(input(at("fix it"))).toBe("draft");
   expect(written(at("fix it"))).toBe("fix it");
+  // what waits there is found as well
+  expect(waiting(at("").replace("     ⠈⠙⠛⠿\n", "• Queued follow-up inputs ⠁\n  ↳ /new\n"))).toEqual(["/new"]);
+  // its name in an answer is no new conversation: the signs in the line are somebody's
+  expect(written("• It says >_ OpenAI Codex (v0.180.0) there.\n\n› real ⠁ draft\n\n  gpt-5.6 high · ~/shop\n  ? for shortcuts\n")).toBe("real ⠁ draft");
 });
 
 it("knows by its own count that commands run on", () => {
