@@ -378,8 +378,18 @@ for (const { name, here, start } of LIVE) it.skipIf(!here)(`${name}: deletes no 
     rmSync(join(folder, "at-work"));
     await until(() => existsSync(join(folder, "at-work")));
     expect(existsSync(join(folder, "notes.md"))).toBe(true);
-    // once it has gone the folder may
+    // a shell that waits there for a program which is elsewhere
+    const waits = (await act({ do: "new_tab", workspace: tree.id }))!;
+    await runtime.type(waits, { command: `(cd / && echo > ${join(root, "elsewhere")} && exec sleep 600)` });
+    await until(() => existsSync(join(root, "elsewhere")));
+    await act({ do: "to_workspace", pane: waits, workspace: (await of(till)).id });
     await act({ do: "close", pane });
+    await until(async () => !(await runtime.read()).panes.some(({ id }) => id === pane));
+    if (runtime.kind === "herdr") await until(async () => (await runtime.read()).panes.find(({ id }) => id === waits)?.folder === "/");
+    expect(await said({ ...remove, force: true })).toMatch(/also open in Till\. Close that first$/);
+    expect(existsSync(join(folder, "notes.md"))).toBe(true);
+    // once all have gone the folder may
+    await act({ do: "close", pane: waits });
     await until(async () => await said({ ...remove, force: true }) === "done");
     expect(existsSync(folder)).toBe(false);
   } finally {

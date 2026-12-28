@@ -132,10 +132,11 @@ export async function open(workspace: Workspace, path: string, workspaces: reado
 
 /** Refuses where somebody in another workspace is in the checkout of this one, as an agent that was moved there: they would be left in a folder that is gone. */
 export async function leavesNobody(workspace: string, checkout: string, { workspaces, panes }: Pick<Reading, "workspaces" | "panes">): Promise<void> {
-  const folder = await real(checkout), inside = (await Promise.all(panes.map(async (pane) => pane.folder && isIn(folder, await real(pane.folder)) ? [pane] : []))).flat();
+  const folder = await real(checkout), holds = async (at: string | undefined): Promise<boolean> => !!at && isIn(folder, await real(at));
+  const inside = (await Promise.all(panes.map(async (pane) => await holds(pane.folder) || await holds(pane.shellIn) ? [pane] : []))).flat();
   const others = await Promise.all(workspaces.filter(({ id }) => id !== workspace).map(async (one) => {
     const there = inside.filter(({ id }) => one.panes.includes(id)), agents = there.flatMap(({ agent, given, titled }) => agent ? [given ?? titled ?? agent.name] : []);
-    return there.length > 0 || (one.folder && isIn(folder, await real(one.folder))) ? [agents.length > 0 ? `${one.name} (${agents.join(", ")})` : one.name] : [];
+    return there.length > 0 || await holds(one.folder) ? [agents.length > 0 ? `${one.name} (${agents.join(", ")})` : one.name] : [];
   }));
   if (others.flat().length > 0) throw new Error(`${folder} is also open in ${others.flat().join(", ")}. Close that first`);
 }
