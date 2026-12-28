@@ -30,6 +30,8 @@ const MORE = 2;
 const ROUND_MS = 1_000;
 /** Between the two keys of what stops an agent or queues a message. */
 const KEY_MS = 50;
+/** So long before and after an agent forgets the keys of the last stop none goes in: the keys, and what is asked before them, take time. */
+const FORGETS_MS = { before: 500, after: 150 };
 /** How long a change of the model may take, through whatever the program asks for it, and how often its terminal is read for the word that it did it. */
 const CHANGE_MS = 10_000, TOLD_MS = 150, TOLD_LINES = 200;
 /** So many looks in a row the line must be empty before that alone says a command was taken: "/clear" leaves nothing else to see. */
@@ -577,6 +579,8 @@ export class Talk {
         : !works(now) ? { result: "delivered" } : keys(now) ? null : { result: "refused", why: "failed" };
       const ended = ends(look), stood = look && line(look);
       if (ended) return ended;
+      const forgets = look?.agent?.forgets === undefined ? 0 : (this.#stopped.get(pane) ?? -Infinity) + look.agent.forgets, left = forgets - Date.now();
+      if (left < FORGETS_MS.before && left > -FORGETS_MS.after) await Bun.sleep(left + FORGETS_MS.after);
       if (await this.chats.hasLeft(pane, conversation, "", { stopping: true })) return { result: "refused", why: "conversation" };
       // that takes time, in which the turn may end: at rest the same key opens or closes something else
       look = await this.#look(pane);

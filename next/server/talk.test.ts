@@ -134,6 +134,27 @@ it("presses no key to stop an agent whose turn ends while its conversation is lo
   expect([await stop(), looked, typed, written]).toEqual(["delivered", true, [], []]);
 });
 
+it("stops OpenCode also as it forgets the keys of the stop before, which would leave it with one of two", async () => {
+  // it counts them, each sets that to none 5 s later, and the second one stops it
+  const presses: number[] = [];
+  let begins = 0;
+  const works = (): boolean => {
+    let count = 0, since = 0;
+    for (const at of presses.filter((at) => at > begins)) {
+      if (presses.some((before) => before + 5_000 > since && before + 5_000 <= at)) count = 0;
+      if (++count === 2) return false;
+      since = at;
+    }
+    return true;
+  };
+  const { stop, typed } = pane("opencode", () => "", () => ({ status: works() ? "working" : "idle" }), undefined, { key: 0, look: 0, waits: () => { presses.push(Date.now()); } });
+  expect([await stop(), typed.length]).toEqual(["delivered", 2]);
+  begins = Date.now();
+  // the first of the two would go in just before that, and the other one just after
+  await Bun.sleep(presses[0]! + 4_970 - Date.now());
+  expect([await stop(), typed.length]).toEqual(["delivered", 4]);
+}, 20_000);
+
 it("presses no key to stop an agent whose turn is over while its command goes on", async () => {
   const { stop, typed, written } = pane("claude", () => "", () => ({ status: "working", background: true }));
   expect([await stop(), typed, written]).toEqual(["delivered", [], []]);
