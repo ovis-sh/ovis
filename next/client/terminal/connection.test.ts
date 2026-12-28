@@ -729,3 +729,46 @@ it("shows what may be a password in dots where the line that somebody comes back
   window.dispatchEvent(new Event("online"));
   expect([line.line().state, line.line().held, typed]).toEqual(["lost", "••", "sudo make\r"]);
 });
+
+it("gives back once what was typed on a line that somebody comes back to and leaves again, at each moment of it", async () => {
+  for (const many of [1, 2]) {
+    slow = null;
+    opens();
+    await there();
+    const from = sockets.length;
+    sockets.at(-1)!.send = () => {};
+    silent();
+    returns(60_000);
+    press(["l", "s"]);
+    while (sockets.length < from + many - 1) await Bun.sleep(5);
+    press([" ", "-", "a"]);
+    const told: (string | null)[] = [];
+    expect([line.close((text) => { told.push(text); }), told]).toEqual(["ls -a", []]);
+    Object.assign(globalThis, { WebSocket: Socket });
+  }
+}, 10_000);
+
+it("tells nothing of what had arrived before a silent line was left, once the new one says so", async () => {
+  for (const arrived of [true, false]) {
+    slow = null;
+    opens();
+    await there();
+    const first = sockets.at(-1)!, had = typed;
+    // it went out, and no word comes back
+    first.send = () => {};
+    press(["l", "s"]);
+    if (arrived) typed += "ls";
+    // the new one says its first word only after the pane was left
+    const waiting: (() => void)[] = [];
+    Object.assign(globalThis, { WebSocket: class extends Socket { override says(word: TerminalWord): void { waiting.push(() => { super.says(word); }); } } });
+    returns(60_000);
+    const now = sockets.length;
+    while (sockets.length === now) await Bun.sleep(5);
+    const told: (string | null)[] = [];
+    expect(line.close((text) => { told.push(text); })).toBe("");
+    while (waiting.length === 0) await Bun.sleep(1);
+    waiting.shift()!();
+    Object.assign(globalThis, { WebSocket: Socket });
+    expect([typed.slice(had.length), told]).toEqual(arrived ? ["ls", []] : ["", ["ls"]]);
+  }
+}, 10_000);

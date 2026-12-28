@@ -393,6 +393,8 @@ export class TerminalConnection {
       // to one that has ended nothing can arrive, and no line was lost
       if (word?.type === "end") this.#typing = [];
       if (word?.type === "typed") this.#hasTyped(word.bytes);
+      // one that took the place of a silent line says with its greeting what came over that, and more will not
+      if (word?.type === "here") { this.#hasTyped(word.typed ?? 0); return ends(); }
       if (this.#typing.length === 0) ends();
     };
   }
