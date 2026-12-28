@@ -14441,14 +14441,14 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const asked = Promise.withResolvers<void>(), held = Promise.withResolvers<void>();
     await page.route(/\/assets\/index-[^/]*\.js$/, async (route) => { asked.resolve(); await held.promise; await route.continue(); });
     // as MainActivity.java and HerdrBridgeViewController.swift ask
-    const covered = (): Promise<boolean> => page.evaluate<boolean>("document.querySelector('#root > .boot') !== null"), opened = open("/");
+    const cover = page.locator("#root > .boot"), opened = open("/");
     await asked.promise;
-    await page.waitForFunction("document.readyState !== 'loading'");
-    ok(await covered(), "nothing is drawn yet");
+    // the script is asked for before the page is read to its end
+    await cover.waitFor({ state: "attached" });
     held.resolve();
     await opened;
     await see(page.getByRole("link", { name: /^landing/ }));
-    ok(!await covered(), "the list is there");
+    equal(await cover.count(), 0);
   } },
 
   "a PC's own page in the phone app leads to the native alert switch": { async walk({ page, open }) {
