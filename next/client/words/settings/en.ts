@@ -1,5 +1,5 @@
 export const words = {
-  close: "Close settings", back: "Back to settings", otherSettings: "Other settings",
+  close: "Close settings", back: "Back to settings", account: { title: "Account", back: "Back to PCs & devices" },
   watchOnly: "This device can only watch. Settings shared with all devices cannot be changed here.",
   saveFailed: "Not saved on the server yet; reloading or closing this page can undo the change.",
   saving: "Sending the change to the server…", retry: "Retry", discard: "Discard", reload: "Reload app",
@@ -17,9 +17,9 @@ export const words = {
   },
   chat: {
     defaultView: "Panes open in", auto: "Auto", chat: "Chat", terminal: "Terminal", thinking: "Show thinking", hidden: "Hidden", folded: "Folded", expanded: "Expanded",
-    width: "Chat width", narrow: "Narrow", wide: "Wide", full: "Full", keepScreenOn: "Keep screen on", enterSends: "Enter sends", returnNewLine: "Return inserts a new line",
+    width: "Chat width", handed: "Show delegated tasks", narrow: "Narrow", wide: "Wide", full: "Full", keepScreenOn: "Keep screen on", enterSends: "Enter sends", returnNewLine: "Return inserts a new line",
     composerButtons: "Composer buttons", artifacts: "Artifacts (Claude Code)", suggestion: "Suggestion", longPaste: "Attach long pastes", showReplies: "Show above the message box",
-    addReply: "Add reply", restoreReplies: "Restore defaults", reply: (n: number) => `Quick reply ${n}`, removeReply: (n: number) => `Remove quick reply ${n}`, wrapCode: "Wrap long lines",
+    addReply: "Add reply", restoreReplies: "Restore defaults", reply: (n: number) => `Quick reply ${n}`, removeReply: (n: number) => `Remove quick reply ${n}`, openFiles: "Open files", besidePane: "Beside the pane", wholePage: "On the whole page", wrapCode: "Wrap long lines",
   },
   terminal: {
     inputMode: "Terminal input mode", direct: "Direct typing", line: "Input line", displayMode: "Terminal display mode", fit: "Fit to screen", wrap: "Wrap to screen", original: "Original width",
@@ -31,7 +31,7 @@ export const words = {
   },
   alerts: {
     device: "Alerts on this device", turnOn: "Turn on alerts", turnOff: "Turn off", httpsOnly: "Push alerts need HTTPS or localhost, and on iPhone the home-screen app.",
-    denied: "Allow notifications in your browser settings, then try again.", deniedPhone: "Allow notifications for Ovis in the phone's Settings, then try again.", when: "Alert me when", question: "Needs input", permission: "Needs permission",
+    denied: "Allow notifications in your browser settings, then try again.", deniedPhone: "Allow notifications for Ovis in the phone's Settings, then try again.", updateApp: "Update the Ovis app to get alerts.", when: "Alert me when", question: "Needs input", permission: "Needs permission",
     longDone: "Long turn finished", anyDone: "Any turn finished", workers: "Task for another agent finished", error: "Stopped on an error", sound: "Play sounds", fromPc: (name: string) => `Alerts from ${name}`,
   },
   shortcuts: {
@@ -71,12 +71,14 @@ export const words = {
     language: "The language of the app. System follows each browser's language; a language chosen here applies on every device.",
     defaultView: "Whether a pane first shows its chat or its terminal, on this device. Auto opens an agent pane in Chat on a touch screen and in Terminal otherwise; a shell pane always opens in Terminal. A pane you switch yourself stays as you left it; changing this choice puts every pane back on it.",
     thinking: "The agent's reasoning in the chat: left out, folded to one line, or open. Hidden or shown applies on every device; folded or open is this device's own.",
+    handed: "Tasks this agent hands to agents in other panes, or gets from them, in the list at the message box.",
     chatWidth: "How wide the conversation and the message box may run on a large screen. A pane narrower than that is not affected.",
     keepScreenOn: "Keeps this device's screen from turning off while a terminal or chat pane is open and the app is in front.",
     returnNewLine: "On, Return starts a new line on this device and the Send button sends. Off, Return sends the message.",
     enterSends: "On, Enter sends the message on this device and Shift+Enter starts a new line. Off, Enter starts a new line and Ctrl+Enter (⌘+Enter on a Mac) sends.",
     longPaste: "On this device, paste 1,500 or more characters or 25 or more lines as a text file. Paste as text puts it back in the message box.",
     showReplies: "Shows the replies listed here as one-tap buttons above the message box, on every device. A tap sends the reply as if you typed it: it waits its turn while the agent works. While the agent asks a question, or something is written in the box, the buttons are not there.",
+    openFiles: "On a wide window: where a file opens when you press its name in the chat, the terminal or Files. A button in its header takes it to the other place.",
     wrapCode: "On this device, a long line in the file viewer and in diffs continues on the next line. When off, it runs past the edge and scrolls sideways.",
     inputMode: "How you type into a terminal pane on this device: Direct typing sends each key straight to the terminal, and Input line puts a text box under it, where a line is written first and then sent.",
     displayMode: "How a terminal pane fits this screen: Fit to screen resizes the terminal to this screen's width, Wrap to screen keeps the PC's width and wraps long lines to fit, and Original width keeps the PC's width to pan sideways.",
