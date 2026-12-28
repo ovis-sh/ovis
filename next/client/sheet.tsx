@@ -40,9 +40,9 @@ export function useSideFree(shown: boolean): void {
   }, [shown]);
 }
 
-/** So long what comes up from below has to have stood there before a finger, a pen or a double click chooses anything in it. */
+/** So long what comes up from below has to have stood there before a finger, a pen or a second click at one spot chooses anything in it. */
 const STANDS_MS = 500;
-/** It comes up under the finger that asked for it, and the second of two quick presses would choose what is there by then: with these it chooses nothing. A single click and the keys are as ever. */
+/** It comes up under the finger that asked for it, and the second of two quick presses would choose what is there by then: with these it chooses nothing. A click elsewhere and the keys are as ever. */
 export function useStood(shown: boolean): { onClickCapture: (event: MouseEvent) => void } {
   const { isMeant, anew } = useMeant(shown || undefined);
   return { onClickCapture: (event) => { if (!pressesHastily() || isMeant(STANDS_MS)) return; event.preventDefault(); event.stopPropagation(); anew(); } };

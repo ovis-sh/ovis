@@ -105,7 +105,9 @@ export const ACCESS_WAYS: Ways = {
     const from = (await all.boundingBox())!, at = [Math.min(to.x + to.width / 2, from.x + from.width - 4), y] as const;
     ok(from.y <= y && y <= from.y + from.height);
     const press = (): Promise<void> => by === "a finger" ? page.touchscreen.tap(...at) : page.mouse.click(...at);
-    for (const gap of [40, 70, 100, 140, 200]) {
+    // with the last one the window comes late, as on a slow computer, and somebody has pressed again by then
+    for (const [gap, late] of [[40, 0], [70, 0], [100, 0], [140, 0], [200, 0], [0, 800]] as const) {
+      if (late) await page.evaluate(`document.addEventListener("click", () => { for (const end = performance.now() + ${late}; performance.now() < end;); }, { capture: true, once: true })`);
       await press();
       await Bun.sleep(gap);
       await press();
