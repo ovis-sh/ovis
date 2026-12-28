@@ -37,9 +37,8 @@ export const DEVICES: Record<string, { on: "chromium" | "webkit"; device: Device
     "한, Shift+Enter": [[...safari(...HAN), "Shift+Enter", "a"], "한\x1b⏎a"],
     "한, Cmd+Backspace": [[...safari(...HAN), "Meta+Backspace", "a"], "한\x15a"],
     "Backspace past a syllable that is gone": [["a", "b", ...safari("ㅎ"), safariBack(""), "Backspace", "c"], "ac"],
-    "Backspace by its own number, before its edit and after it": [[...safari(...HAN), { key: "Backspace", keyCode: 8, first: "edits", edits: [["insertReplacementText", "하", 1]] }, "Space", ...safari(...GEUL), { key: "Backspace", keyCode: 8, edits: [["insertReplacementText", "그", 1]] }, "Space",
-      // and of a letter that was all there is: nothing before it goes
-      ...safari("ㅎ"), { key: "Backspace", keyCode: 8, first: "edits", edits: [["deleteContentBackward", "", 1]] }, "a"], "하 그 a"],
+    // Safari 27: the input method puts the letter in once more, unchanged, and the key itself takes it out, by its own number
+    "Backspace on a single letter, as Safari 27 does it": [["a", ...safari("ㅎ"), { edits: [["insertReplacementText", "ㅎ", 1]] }, { key: "Backspace", keyCode: 8, edits: [["deleteContentBackward", "", 1]] }, "b"], "ab"],
   } },
   "iPad Safari": { on: "webkit", device: { platform: "MacIntel", touch: 5, userAgent: mac("27.2") }, size: { width: 1000, height: 700 }, types: {
     "abc한글, space": [["a", "b", "c", ...jamo("ㅎㅏㄴ", HAN, false), ...jamo("ㄱㅡㄹ", GEUL, false), "Space"], "abc한글 "],
