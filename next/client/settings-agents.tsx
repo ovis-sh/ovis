@@ -382,12 +382,25 @@ function RuntimePage({ pcs, own, watchOnly, w }: { pcs: readonly PcView[]; own: 
   useEffect(() => {
     if (!asksMove || own.connection !== "live") return;
     const abort = new AbortController();
-    void fetch(pcApi(own, "runtime/move"), { cache: "no-store", signal: within(REQ_MS, abort.signal) }).then(async (r) => r.ok ? await r.json() as MovePlanResponse : null).catch(() => null).then((said) => {
-      // the window asks by itself, and stays as it is
-      if (!abort.signal.aborted && (said || !isShown.current)) setMove(said);
-    }).finally(() => { if (!abort.signal.aborted) setLooked(true); });
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const look = async (): Promise<void> => {
+      try {
+        const r = await fetch(pcApi(own, "runtime/move"), { cache: "no-store", signal: within(REQ_MS, abort.signal) });
+        // one from before there was a move knows nothing of it: that is an answer too
+        if (r.ok || r.status === 404) {
+          const said = r.ok ? await r.json() as MovePlanResponse : null;
+          if (abort.signal.aborted) return;
+          // the window asks by itself, and stays as it is
+          if (said || !isShown.current) setMove(said);
+          return setLooked(true);
+        }
+      } catch { /* once more, as below */ }
+      // that it could not be asked does not say that nothing can be moved
+      if (!abort.signal.aborted) again = setTimeout(() => void look(), AGAIN_MS);
+    };
+    void look();
     // what it said counts no more from when it is away, for all that is offered in this card
-    return () => { abort.abort(); setLooked(false); };
+    return () => { abort.abort(); clearTimeout(again); setLooked(false); };
   }, [own.address, own.connection, asksMove]);
   const install = async (): Promise<void> => {
     setInstalls(true); setSwitchErr(null);

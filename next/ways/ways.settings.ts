@@ -345,14 +345,17 @@ export const SETTINGS_WAYS: Ways = {
     pc.runtimeHealth = { runtime: "herdr", herdr: { version: "0.9.0", runtime: "herdr" }, herdr_core: { version: "0.1.24", session: "default", running: false }, herdr_runtime: { serving: "herdr", source: "saved", tui: { installed: true, running: true }, app_installed: true, switch_to: "herdr-core", locked: null, fallback: null, default_runtime: "herdr-core" } } as unknown as typeof pc.runtimeHealth;
     pc.runtimeMove = "fails";
     await open("/settings/runtime");
-    await until(() => pc.moveAsks === 1);
-    await see(sheet(page).getByRole("button", { name: "Use this" }));
+    await until(() => pc.moveAsks > 0);
+    const move = sheet(page).getByRole("button", { name: "Move…" });
+    // it could not look yet, and the plain switch would leave the terminals behind
+    await until(async () => await move.getAttribute("aria-busy") === "true");
+    equal(await sheet(page).getByRole("button", { name: "Use this" }).count(), 0);
     pc.off = true;
     pc.cut();
     await see(sheet(page).getByRole("status").filter({ hasText: "offline" }));
     pc.runtimeMove = moveOf();
     pc.off = false;
-    await see(sheet(page).getByRole("button", { name: "Move…" }));
+    await until(async () => await move.count() > 0 && await move.isEnabled());
   } },
 
   "everything is moved to herdr-core from the settings, once what is lost is agreed to and nothing works any more": { ...DESKTOP, async walk({ page, pc, open }) {
@@ -402,6 +405,10 @@ export const SETTINGS_WAYS: Ways = {
     pc.runtimeMove = moveOf({ state: "moving", step: "building", done: 1, total: 4 }, "two");
     await see(window.locator("[data-step='now']").getByText("1/4"));
     equal(await window.locator("[data-step='done']").count(), 1);
+    // it stays with what the PC does, also between two answers
+    await page.keyboard.press("Escape");
+    await Bun.sleep(300);
+    await see(window.locator("[data-step='now']").getByText("1/4"));
     pc.runtimeMove = moveOf({ state: "done" }, "two");
     await see(window.getByText("Now running on herdr-core. To go back to herdr, switch the runtime again."));
   } },
@@ -428,9 +435,14 @@ export const SETTINGS_WAYS: Ways = {
     await asked;
     await until(async () => await move.getAttribute("aria-busy") === "true");
     deepEqual([await move.isDisabled(), await use.count()], [true, 0]);
-    // and where it says nothing the plain switch is there
+    // that it could not look does not say that nothing can be moved: it is asked once more
     pc.runtimeMove = "fails";
+    const asks = pc.moveAsks;
     answers.resolve();
+    await until(() => pc.moveAsks > asks);
+    deepEqual([await move.isDisabled(), await use.count()], [true, 0]);
+    // where it says so the plain switch is there
+    pc.runtimeMove = { available: false, reason: "herdr_app", status: { state: "idle" } };
     await see(use);
     equal(await move.count(), 0);
   } },
@@ -488,10 +500,15 @@ export const SETTINGS_WAYS: Ways = {
     // without it on the PC it is installed first, and then shown and not begun
     pc.runtimeMove = { available: false, reason: "no_herdr_core", install: { version: "0.1.30" }, status: { state: "idle" } };
     await page.reload();
-    pc.onMove = () => { pc.runtimeMove = moveOf(); return undefined; };
-    await sheet(page).getByRole("button", { name: "Install and move…" }).click();
+    // it was installed, and the plan did not come: the next press shows that, though the PC installs it no second time
+    let installed = false;
+    pc.onMove = () => { if (installed) { pc.runtimeMove = moveOf(); return "herdr-core is installed"; } installed = true; pc.runtimeMove = "fails"; return undefined; };
+    const installs = sheet(page).getByRole("button", { name: "Install and move…" });
+    await installs.click();
+    await see(sheet(page).getByRole("alert").getByText("the PC did not look"));
+    await installs.click();
     await see(window.locator('[data-moves="p1"]'));
-    deepEqual(pc.moveAsked.slice(2), [["POST /install", null]]);
+    deepEqual(pc.moveAsked.slice(2), [["POST /install", null], ["POST /install", null]]);
   } },
 
   "a key that is chosen in the settings works at once, and stands beside what it does": { ...DESKTOP, async walk({ page, pc, open }) {
