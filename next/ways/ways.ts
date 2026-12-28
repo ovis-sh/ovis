@@ -13401,6 +13401,44 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.locator('html[data-theme="dark"][data-palette="codex"]'));
   } },
 
+  "new work whose agent could not be started leads to the terminal that is open for it, keeps its first message, and makes no second one": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.agents = pc.agents.map((one) => one.id === "codex" ? { ...one, first: true } : one);
+    const made: { do: string; start?: { agent: string } }[] = [], fetch = pc.fetch.bind(pc);
+    pc.fetch = async (request, path, query, behind) => {
+      if (path !== "/v1/layout") return fetch(request, path, query, behind);
+      const id = `made${made.length + 1}`;
+      made.push(await request.json());
+      // as a PC says it whose shell shows no prompt in time: next/server/work.ts
+      return Response.json({ error: { code: "not_done", message: "The new terminal is open, but nothing was started in it: its shell shows no prompt yet", pane: id } }, { status: 409 });
+    };
+    await open("/new");
+    const form = page.locator("form"), first = form.getByRole("textbox", { name: "First message (optional)", exact: true }), start = page.getByRole("button", { name: "Start", exact: true }), opens = page.getByRole("button", { name: "Open terminal", exact: true });
+    await see(start);
+    await picks(page, "Codex");
+    await first.fill("look at the refunds");
+    await start.click();
+    await see(opens);
+    await see(page.getByText(/nothing was started in it/));
+    equal(await start.count(), 0);
+    equal(await first.inputValue(), "look at the refunds");
+    // whoever changes something means another start
+    await first.fill("look at the refunds first");
+    await see(start);
+    await start.click();
+    await see(opens);
+    equal(made.length, 2);
+    // Enter in the form goes there as well, and the list tells of it only then
+    await form.getByRole("textbox").first().press("Enter");
+    pc.put({ kind: "workspace", id: "made2-w", name: "shop 2", panes: ["made2"], tabs: ["made2-tab"] }, { kind: "tab", id: "made2-tab", name: null, shape: { pane: "made2" }, alone: null }, { kind: "pane", id: "made2", title: "sh", folder: "/home/me/shop", agent: null, status: "idle", since: 1, failed: false } as Pane);
+    await until(() => new URL(page.url()).pathname.startsWith("/pane/made2"));
+    await Bun.sleep(500);
+    equal(made.length, 2);
+    await open("/new");
+    equal(await first.inputValue(), "look at the refunds first");
+  } },
+
+
   "new work that nobody answered for is not called a failure, and whoever left it stays where they went": { async walk({ page, pc, open }) {
     await open("/");
     await page.getByRole("button", { name: /^PCs:/ }).tap();
