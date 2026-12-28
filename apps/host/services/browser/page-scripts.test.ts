@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import { createContext, runInContext, runInNewContext } from "node:vm";
-import { findElementScript, noteListsScript, openFieldScript, readPageScript } from "./page-scripts.ts";
+import { findElementScript, noteListsScript, openFieldScript, readPageScript, toldFieldScript } from "./page-scripts.ts";
 
 /** A page with that list, which its window hears of. scripts/browser-panel-live.ts has a real Chrome open them. */
 const pageOf = (multiple = false, appearance = "none") => {
@@ -14,6 +14,7 @@ const pageOf = (multiple = false, appearance = "none") => {
     loses: (): void => { loses(); },
     found: (): unknown => runInContext(openFieldScript, context),
     notes: (): void => { runInContext(noteListsScript, context); },
+    told: (): void => { runInContext(toldFieldScript, context); },
     /** what a press or a key does there, and Chrome or the page after it; a menu of the system is closed again by the time anybody asks */
     does: (types: string[], opens = false): void => { for (const type of types) { hears.get(type)?.(); list.open = opens; for (const task of tasks.splice(0)) task(); list.open = false; } },
   };
@@ -34,8 +35,9 @@ it("tells of a list that was open as a press or a key was done with and is close
   page.notes();
   for (const types of [["mousedown"], ["click"], ["mouseup"], ["keydown"], ["keypress"], ["keyup"]]) {
     page.does(types, true);
-    expect([types, page.found()]).toMatchObject([types, ITS]);
-    // it is told of once
+    // whoever looks finds it, until one has told of it
+    expect([types, page.found(), page.found()]).toMatchObject([types, ITS, ITS]);
+    page.told();
     expect(page.found()).toBeNull();
   }
   // the button that comes up takes nothing back, and what is done there next does

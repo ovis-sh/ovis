@@ -214,7 +214,7 @@ export const noteListsScript = `(() => {
 export const openFieldScript = `(() => {
   ${FINDS}
   const { at, open } = finds(":is(select, input)");
-  // one that was noted is taken for open once, and only while nothing else has got the keyboard
+  // one that was noted is taken for open only while nothing else has got the keyboard, and until somebody has told of it
   const noted = globalThis.ovis?.noted, field = open ?? (noted?.at === at ? noted.list : null), it = field ?? (at?.localName === "iframe" || at?.localName === "frame" ? at : null);
   if (!it || (it.localName === "select" && (it.multiple || getComputedStyle(it, "::picker(select)").appearance === "base-select"))) return null;
   const { x, y, width, height } = it.getBoundingClientRect();
@@ -229,7 +229,7 @@ export const openFieldScript = `(() => {
     return { ...place, kind: it.type, value: it.value, min: it.min || undefined, max: it.max || undefined, step: it.step || undefined };
   }
   const options = [...it.options].filter((one) => ![one, one.parentElement].some((shown) => getComputedStyle(shown).display === "none")), chosen = options.indexOf(it.selectedOptions[0]);
-  globalThis.ovis = { field, options };
+  globalThis.ovis = { field, options, noted };
   return {
     ...place, kind: "list", value: chosen < 0 ? "" : String(chosen), more: Math.max(0, options.length - ${MOST_OPTIONS}) || undefined,
     options: options.slice(0, ${MOST_OPTIONS}).map((one) => {
@@ -238,6 +238,9 @@ export const openFieldScript = `(() => {
     }),
   };
 })()`;
+
+/** Forgets the one that was noted: it is told of once. */
+export const toldFieldScript = "ovis.noted = undefined";
 
 /** Closes what is open still, as no key closed it. */
 export const closeFieldScript = `ovis.field.matches(":open") && (ovis.field.blur(), ovis.field.focus())`;

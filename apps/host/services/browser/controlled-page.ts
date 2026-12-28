@@ -81,8 +81,8 @@ export interface PageWindow {
   evaluate(script: string): Promise<unknown>;
   /** the viewport as a PNG of one pixel to each of its CSS pixels, base64, and its size in it */
   screenshot(): Promise<{ readonly data: string; readonly width: number; readonly height: number }>;
-  /** the field there whose list or picker has just opened, which no picture shows and which is closed again: whoever opened it chooses elsewhere */
-  opened(): Promise<OpenField | null>;
+  /** The field there whose list or picker has just opened, which no picture shows and which is closed again: whoever opened it chooses elsewhere. None where somebody looks `anew` by the time it is found: it stays open for them. */
+  opened(anew: () => boolean): Promise<OpenField | null>;
   close(): void;
 }
 
@@ -710,7 +710,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac }: Common, first: Pa
       return (answer["result"] as { value?: unknown }).value;
     },
     screenshot: () => seen({ format: "png" }),
-    opened: () => said(() => openField(frames, view, mac)),
+    opened: (anew) => said(() => openField(frames, view, mac, anew)),
     file: () => files.asked(),
     gives: (id, paths, gone) => files.gives(id, paths, document, gone),
     close: onClose,

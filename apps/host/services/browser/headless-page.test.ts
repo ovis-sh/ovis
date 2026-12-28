@@ -10,7 +10,7 @@ import { type ControlledPage, IsFile, type PageWindow } from "./controlled-page.
 import { AgentBrowser } from "./headless-page.ts";
 import { DialogOpen } from "./page-dialogs.ts";
 import { clicked, type InputCall, wheeled } from "./page-input.ts";
-import { noteListsScript, WORLD } from "./page-scripts.ts";
+import { noteListsScript, toldFieldScript, WORLD } from "./page-scripts.ts";
 
 // of a test that fell while the clock stood still
 afterEach(() => { jest.useRealTimers(); });
@@ -980,7 +980,7 @@ it.skipIf(process.platform === "win32")("waits for no answer of a window that it
   await until(() => page.front() !== page);
   const window = page.front(), under = window.look();
   window.close();
-  for (const over of [under, window.look(), window.opened(), window.input([wheeled(1, 1, 0, 120)])].map(came)) expect(await over).toBe("the window closed");
+  for (const over of [under, window.look(), window.opened(() => false), window.input([wheeled(1, 1, 0, 120)])].map(came)) expect(await over).toBe("the window closed");
   page.close();
   await gone();
 }));
@@ -1407,7 +1407,7 @@ it.skipIf(process.platform === "win32")("takes a page and its windows to wait fo
 it.skipIf(process.platform === "win32")("tells of the field whose list is open and closes that, and gives the field what is chosen, wherever the frame runs that it stands in", () => withFakeBrowser("", async ({ browser, asked, gone }) => {
   const page = await browser.openPage(EVENTS), list = { x: 160, y: 100, width: 320, height: 50, kind: "list", value: "0", options: [{ label: "one" }, { label: "two" }] };
   /** what the scripts of the other world find then, and what is told of it; and where they chose, by the session and the frame */
-  const opened = async (...finds: object[]) => { await page.evaluate(`open ${JSON.stringify(finds)}`); return page.opened(); };
+  const opened = async (...finds: object[]) => { await page.evaluate(`open ${JSON.stringify(finds)}`); return page.opened(() => false); };
   const chose = (session: string): unknown[] => asked("Runtime.evaluate", session).filter(({ params }) => String(params["expression"]).includes(`value = "1"`)).map(({ params }) => params["contextId"]);
   expect(await opened()).toBeNull();
   const own = await opened(list);
@@ -1416,6 +1416,9 @@ it.skipIf(process.platform === "win32")("tells of the field whose list is open a
   expect(asked("Input.").map(({ params }) => [params["type"], params["key"]])).toEqual([["rawKeyDown", "Escape"]]);
   await own!.choose("1");
   expect(chose("session-1")).toEqual(["page-1"]);
+  // it stays open for whoever looks anew by the time it is found
+  await page.evaluate(`open ${JSON.stringify([list, list])}`);
+  expect([await page.opened(() => true), asked("Input.").length, (await page.opened(() => false))!.pick, asked("Input.").length]).toEqual([null, 1, own!.pick, 2]);
 
   // one of another site, and in that another one: each is asked where it runs, and one of the same site where the page is
   await page.evaluate("frame ads session-1");
@@ -1424,7 +1427,7 @@ it.skipIf(process.platform === "win32")("tells of the field whose list is open a
   const as = { wide: 1, high: 1 }, within = await opened({ frame: "ads", x: 100, y: 200, ...as }, { frame: "deep", x: 60, y: 100, ...as }, list);
   expect(within!.pick).toMatchObject({ x: 0.25, y: 0.5, width: 0.25 });
   await within!.choose("1");
-  expect([chose("session-2"), chose("session-3"), asked("Input.").length]).toEqual([[], ["deep"], 2]);
+  expect([chose("session-2"), chose("session-3"), asked("Input.").length]).toEqual([[], ["deep"], 3]);
   // they are the page's own by now
   await page.evaluate("leaves ads");
   const near = await opened({ frame: "ads", x: 0, y: 0, ...as }, { frame: "deep", x: 0, y: 0, ...as }, { ...list, x: -160, y: 775 });
@@ -1438,7 +1441,7 @@ it.skipIf(process.platform === "win32")("tells of the field whose list is open a
 
   void came(page.evaluate("dialog alert Hello"));
   await until(() => page.dialog() !== undefined);
-  expect(await came(page.opened())).toBe("a dialog is open");
+  expect(await came(page.opened(() => false))).toBe("a dialog is open");
   expect(asked("Page.addScript")).toEqual([]);
   page.close();
   await gone();
@@ -1449,8 +1452,10 @@ it.skipIf(process.platform === "win32")("has each frame note its lists on a Mac,
   await page.evaluate("frame ads session-1");
   await until(() => asked("Page.addScript", "session-2").length > 0);
   for (const session of ["session-1", "session-2"]) expect(asked("Page.addScript", session).map(({ params }) => [params["source"], params["worldName"], params["runImmediately"]])).toEqual([[noteListsScript, WORLD, true]]);
-  const opened = async (kind: string) => { await page.evaluate(`open ${JSON.stringify([{ ...of, kind }])}`); return (await page.opened())?.pick.kind; };
-  expect([await opened("list"), closing()]).toEqual(["list", []]);
+  const opened = async (kind: string, anew = false) => { await page.evaluate(`open ${JSON.stringify([{ ...of, kind }])}`); return (await page.opened(() => anew))?.pick.kind; };
+  // one that was noted is told of once, by whoever looks last
+  const told = () => asked("Runtime.evaluate").filter(({ params }) => params["expression"] === toldFieldScript).map(({ params }) => params["contextId"]);
+  expect([await opened("list", true), told(), await opened("list"), told(), closing()]).toEqual([undefined, [], "list", ["page-1"], []]);
   expect([await opened("date"), closing()]).toEqual(["date", ["Escape"]]);
   page.close();
   await gone();
