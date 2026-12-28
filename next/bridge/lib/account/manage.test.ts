@@ -241,3 +241,11 @@ it("presses nothing at once either for somebody who signed out as the PC was adm
   expect(await addPc(by, store, session, "linux", ask)).toBe("refused");
   expect(asked.some((one) => one.startsWith("/api/account/one-press"))).toBe(false);
 });
+
+it("names no account to the PC for somebody who signed out as it was listed", async () => {
+  await signIn();
+  const { ask, asked } = pc(), by = mine(), put = by.putPc.bind(by);
+  by.putPc = async (...of) => { const made = await put(...of); await store.set("session", undefined); return made; };
+  expect(await addPc(by, store, session, "linux", ask)).toBe("refused");
+  expect(asked.some((one) => one.startsWith("/api/account/relay-account"))).toBe(false);
+});
