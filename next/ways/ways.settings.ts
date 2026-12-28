@@ -393,6 +393,7 @@ export const SETTINGS_WAYS: Ways = {
     await see(line("p3").getByRole("button", { name: "Ending…" }));
     pc.runtimeMove = moveOf({ state: "waiting", revision: "two", stopping: [{ pane_id: "p3", force: true }] }, "two");
     await line("p3").getByRole("button", { name: "Force end" }).click();
+    await until(() => pc.moveAsked.length > 2);
     deepEqual(pc.moveAsked.slice(1), [["POST /stop", { pane_id: "p3", command: "npm run dev" }], ["POST /stop", { pane_id: "p3", command: "npm run dev", force: true }]]);
     // all at once: what it would end is named, by the PC's list, and only that is ended
     pc.runtimeMove = moveOf({ state: "waiting", revision: "two" }, "two");
