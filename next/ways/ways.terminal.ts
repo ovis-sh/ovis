@@ -1432,12 +1432,20 @@ export const TERMINAL_WAYS: Ways = {
     await open(TERMINAL);
     await shows(page, "$");
     await line.fill("make ");
-    await line.evaluate((field) => { field.focus(); field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })); });
+    await line.evaluate((element) => {
+      const field = element as HTMLTextAreaElement, all = { bubbles: true, data: "하" };
+      field.focus();
+      field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+      field.setRangeText("하", field.value.length, field.value.length, "end");
+      field.dispatchEvent(new CompositionEvent("compositionupdate", all));
+      field.dispatchEvent(new InputEvent("input", { ...all, inputType: "insertCompositionText", isComposing: true }));
+    });
     await tap(page.locator("section.terminal [data-key*='Escape']"));
     await until(() => terminal.typed === "\x1b");
+    equal(await line.inputValue(), "make 하");
     await tap(page.locator("section.terminal [data-key*='ctrl-c']"));
     await until(() => terminal.typed === "\x1b\x03");
-    equal(await line.inputValue(), "make ");
+    equal(await line.inputValue(), "make 하");
   } },
 
   "a syllable that is being composed is typed once, and as what it was begun": { on: "chromium", async walk({ page, pc, open }) {

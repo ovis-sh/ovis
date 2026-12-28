@@ -25,7 +25,7 @@ const composed: Step[] = [{ compose: HAN, commit: "한" }, { compose: GEUL, comm
 const open: Step[] = [{ compose: HAN, commit: "한" }, { compose: GEUL }];
 
 const mac = (version: string): string => `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${version} Safari/605.1.15`;
-export const DEVICES: Record<string, { on: "chromium" | "webkit"; device: Device; size: { width: number; height: number }; types: Record<string, [steps: Step[], line: string]> }> = {
+export const DEVICES: Record<string, { on: "chromium" | "webkit"; device: Device; size: { width: number; height: number }; types: Record<string, [steps: Step[], line: string, /** Where a letter that came and was taken back would hide in the line. */ sent?: string]> }> = {
   "Mac Safari": { on: "webkit", device: { platform: "MacIntel", touch: 0, userAgent: mac("26.6.2") }, size: { width: 1000, height: 640 }, types: {
     "한글, space": [[...safari(...HAN), ...safari(...GEUL), "Space"], "한글 "],
     "값 becomes 갑사": [[...safari("ㄱ", "가", "갑", "값"), safariBack("갑"), ...safari("사"), "Space"], "갑사 "],
@@ -38,7 +38,7 @@ export const DEVICES: Record<string, { on: "chromium" | "webkit"; device: Device
     "한, Cmd+Backspace": [[...safari(...HAN), "Meta+Backspace", "a"], "한\x15a"],
     "Backspace past a syllable that is gone": [["a", "b", ...safari("ㅎ"), safariBack(""), "Backspace", "c"], "ac"],
     // Safari 27: the input method puts the letter in once more, unchanged, and the key itself takes it out, by its own number
-    "Backspace on a single letter, as Safari 27 does it": [["a", ...safari("ㅎ"), { edits: [["insertReplacementText", "ㅎ", 1]] }, { key: "Backspace", keyCode: 8, edits: [["deleteContentBackward", "", 1]] }, "b"], "ab"],
+    "Backspace on a single letter, as Safari 27 does it": [["a", ...safari("ㅎ"), { edits: [["insertReplacementText", "ㅎ", 1]] }, { key: "Backspace", keyCode: 8, edits: [["deleteContentBackward", "", 1]] }, "b"], "ab", "ab"],
   } },
   "iPad Safari": { on: "webkit", device: { platform: "MacIntel", touch: 5, userAgent: mac("27.2") }, size: { width: 1000, height: 700 }, types: {
     "abc한글, space": [["a", "b", "c", ...jamo("ㅎㅏㄴ", HAN, false), ...jamo("ㄱㅡㄹ", GEUL, false), "Space"], "abc한글 "],
@@ -139,7 +139,7 @@ export async function type(page: Page, steps: readonly Step[], into = field(page
  * What is composed on Android and on a PC goes through the browser's own input.
  */
 export const TYPING_WAYS: Ways = {
-  ...Object.fromEntries(Object.entries(DEVICES).flatMap(([name, { types, ...on }]) => Object.entries(types).map(([what, [steps, line]]) => [`typed on ${name}: ${what}`, {
+  ...Object.fromEntries(Object.entries(DEVICES).flatMap(([name, { types, ...on }]) => Object.entries(types).map(([what, [steps, line, sent]]) => [`typed on ${name}: ${what}`, {
     ...on,
     walk: async ({ page, pc, open }) => {
       const terminal = pc.terminal("pay");
@@ -156,6 +156,7 @@ export const TYPING_WAYS: Ways = {
       // nothing more comes after it
       await page.waitForTimeout(200);
       equal(lineOf(terminal.typed), line);
+      if (sent !== undefined) equal(terminal.typed, sent);
     },
   } satisfies Ways[string]]))),
 
