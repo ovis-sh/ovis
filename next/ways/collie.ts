@@ -668,6 +668,35 @@ const WAYS: Way[] = [
     same("The page is the one of before", [await page.evaluate("globalThis.same"), new URL(page.url()).pathname], [true, `/pane/${encodeURIComponent(pane)}/terminal`]);
   } },
 
+  { name: "20 many lines of any script that are pasted into a terminal arrive in its program byte for byte, with and without a mark around them", env: { OVIS_COLLIE: "" }, async walk({ page, ovis, step }) {
+    step("a terminal is opened");
+    const { pane } = await (await fetch(`${ovis.url}/v1/layout`, { method: "POST", headers: { origin: ovis.url }, body: JSON.stringify({ do: "new_workspace", folder: join(ovis.home, "shop"), name: "가게" }) })).json() as { pane: string };
+    await page.goto(`${ovis.url}/pane/${encodeURIComponent(pane)}/terminal`);
+    await until(async () => /[$#]/.test(await page.locator("section.terminal").innerText()), "its prompt");
+    const text = Array.from({ length: 1_500 }, (_, n) => `${n} 한글과 日本語 \u{1f469}\u200d\u{1f4bb}\u{1f1f0}\u{1f1f7} e\u0301 العربية \t|${"가나다라".repeat(n % 9)}\n`).join("");
+    for (const marks of [false, true]) {
+      step(marks ? "it is pasted where the program asks for marks" : "it is pasted");
+      const file = join(ovis.home, marks ? "with" : "without"), read = (): string => existsSync(file) ? readFileSync(file, "utf8") : "", wanted = marks ? `\x1b[200~${text}\x1b[201~\n` : text;
+      await page.locator(".pane-terminal").click();
+      // the program says by its own words that it reads, and by others than the one before, which may stand there yet
+      await page.keyboard.type(`clear; stty -echo; ${marks ? "printf '\\033[?2004h'; " : ""}echo reads-$((${marks ? 50 : 40}+2)); cat > ${file}; stty echo; ${marks ? "printf '\\033[?2004l'; " : ""}echo ended-$((40+3))`);
+      await page.keyboard.press("Enter");
+      await see(page.locator("section.terminal").getByText(marks ? "reads-52" : "reads-42"), "that the program reads");
+      await page.evaluate((text) => { const data = new DataTransfer(); data.setData("text/plain", text); document.activeElement!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); }, text);
+      if (marks) await page.keyboard.press("Enter");
+      await until(() => read().length >= wanted.length, "all of it", 40_000).catch(() => {});
+      const got = read();
+      if (got === wanted) {
+        await page.keyboard.press("Control+d");
+        await see(page.locator("section.terminal").getByText("ended-43"), "that the program has ended");
+        continue;
+      }
+      let at = 0;
+      while (at < got.length && got[at] === wanted[at]) at++;
+      throw new Error(`${got.length} for ${wanted.length} signs, another one from ${at} on: ${JSON.stringify(got.slice(Math.max(0, at - 20), at + 20))}`);
+    }
+  } },
+
   { name: "12 without OVIS_COLLIE there is nothing of it", env: { OVIS_COLLIE: "" }, async walk({ page, ovis, heard, step }) {
     step("a terminal of Work is there"); await ovis.terminal("가게");
     const loaded: string[] = [];
