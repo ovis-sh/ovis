@@ -1,13 +1,13 @@
-import { HERDR_PREFIX_ACTIONS, type HerdrKeys, type HerdrPrefixAction } from "../../packages/protocol/herdr-keys.ts";
 import { tell, unsay } from "./copied.ts";
 import { isOver } from "./go.ts";
+import { HERDR_PREFIX_ACTIONS, type HerdrKeys, type HerdrPrefixAction } from "./herdr-binding.ts";
 import { isChord, type KeyMap, mapOf } from "./herdr-chords.ts";
 import { choosing, composes, type Key, press, toTab } from "./keys.ts";
 import { within } from "./outbox.ts";
 import { used } from "./used.ts";
 import { fetch } from "./way.ts";
 
-// herdr's own prefix, then a key that its config.toml binds, does here what it does there: for whoever turned that on, and only what this page has (packages/protocol/herdr-keys.ts). Any other binding stays herdr's
+// herdr's own prefix, then a key that its config.toml binds, does here what it does there: for whoever turned that on, and only what this page has (herdr-binding.ts). Any other binding stays herdr's
 
 /** What each of them does here. Of herdr's three that look for something there is one here. */
 const DOES: Readonly<Record<Exclude<HerdrPrefixAction, "switch_tab">, Key>> = {

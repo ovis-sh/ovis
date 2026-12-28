@@ -1,11 +1,11 @@
-import { bindingChords, HERDR_PREFIX_ACTIONS, type HerdrChord, type HerdrKeys, type HerdrPrefixAction, parseHerdrBinding } from "../../packages/protocol/herdr-keys.ts";
+import { chordsOf, HERDR_PREFIX_ACTIONS, type HerdrChord, type HerdrKeys, type HerdrPrefixAction } from "./herdr-binding.ts";
 import { nameOf } from "./key-name.ts";
 
 export interface KeyMap { readonly prefixes: readonly HerdrChord[]; readonly bindings: readonly { readonly action: HerdrPrefixAction; readonly chord: HerdrChord; readonly index: number | null }[] }
 /** null where nothing can be pressed: no prefix that a browser hears of, or no key behind it. */
 export function mapOf({ prefixes, bindings }: HerdrKeys): KeyMap | null {
-  const before = prefixes.flatMap((text) => { const prefix = parseHerdrBinding(text); return prefix && !prefix.prefixed && !prefix.range ? [prefix.chord] : []; });
-  const after = HERDR_PREFIX_ACTIONS.flatMap((action) => bindings[action].flatMap((text) => { const binding = parseHerdrBinding(text); return binding?.prefixed ? bindingChords(binding, action).map((one) => ({ action, ...one })) : []; }));
+  const before = prefixes.flatMap((text) => { const prefix = chordsOf(text); return prefix && !prefix.prefixed && !prefix.range ? prefix.chords : []; });
+  const after = HERDR_PREFIX_ACTIONS.flatMap((action) => bindings[action].flatMap((text) => { const binding = chordsOf(text); return binding?.prefixed ? binding.chords.map((chord) => ({ action, chord, index: action === "switch_tab" ? Number(chord.key) : null })) : []; }));
   return before.length > 0 && after.length > 0 ? { prefixes: before, bindings: after } : null;
 }
 

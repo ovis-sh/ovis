@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { HERDR_PREFIX_ACTIONS } from "../../packages/protocol/herdr-keys.ts";
+import { HERDR_PREFIX_ACTIONS } from "./herdr-binding.ts";
 import { nameOf } from "./key-name.ts";
 import { choosing, composes, type Key, KEYS, MAC, ownKey, usualOf, whole, withChord, written } from "./keys.ts";
 import { BTN, Card, Choice, Fold, Row, SwitchRow } from "./settings-parts.tsx";
