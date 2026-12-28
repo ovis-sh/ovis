@@ -34,7 +34,7 @@ export interface Line {
   confirming: boolean;
 }
 
-/** The `n`th thing that was typed. `went`: it was sent on this connection, and may have arrived. `blind`: the terminal asked for a password by the time the line was back, and this may be it. `unsafe`: it went out behind an Enter, or as the screen asked for what it hides, and may be one too. */
+/** The `n`th thing that was typed. `went`: it was sent on this connection, and may have arrived. `blind`: the terminal asked for a password by the time the line was back, and this may be it. `unsafe`: it was typed or went out behind an Enter of a shell before a loss was said, or as the screen asked for what it hides, and may be one too. */
 interface Typed { n: number; bytes: Uint8Array<ArrayBuffer>; at: number; secret: boolean; went: boolean; blind?: boolean; unsafe?: boolean; /** No agent ran there as it was typed. */ shell?: boolean }
 
 /** After a gap this short, what was typed in it still means what it did, and goes out by itself, but for an Enter: that sets to work what nobody has looked at since. */
@@ -182,7 +182,7 @@ export class TerminalConnection {
     const { state, types } = this.#line, goes = this.#goes(), mouse = isMouse(bytes), stops = this.#stops(bytes), ends = stops && this.#isThere();
     // there is nobody to type it to, and the screen says so; and where the mouse was is worth nothing later
     if (this.#closed || !bytes.length || !types || state === "exited" || state === "gone" || state === "taken" || state === "ended" || (mouse && !goes)) return false;
-    const typed: Typed = { n: ++this.#count, bytes, at: Date.now(), secret, went: false, shell: !this.pane.hasAgent() };
+    const typed: Typed = { n: ++this.#count, bytes, at: Date.now(), secret, went: false, shell: !this.pane.hasAgent(), unsafe: state === "live" && this.#mayBeSecret() };
     // whoever stops what runs there decides again on what was still to go in, as to an agent one line goes after the other
     if (ends) {
       this.#held = inOrder(this.#typing.filter(({ went }) => !went), this.#held);
@@ -610,10 +610,12 @@ export class TerminalConnection {
     }, 400);
   }
 
+  /** Whether what is typed now may answer something that asks for a password, though nobody can say so. */
+  #mayBeSecret(): boolean { return (this.#entered && !this.pane.hasAgent()) || this.pane.hides(); }
   #send(typed: Typed): void {
     typed.went = true;
     // as it is now: an agent that comes later makes no password a message
-    typed.unsafe ||= (this.#entered && !this.pane.hasAgent()) || this.pane.hides();
+    typed.unsafe ||= this.#mayBeSecret();
     if (atEnter([typed])[1].length > 0) this.#entered = true;
     if (!isMouse(typed.bytes)) this.#waitForInput();
     this.#socket?.send(typed.bytes);
@@ -661,7 +663,7 @@ export class TerminalConnection {
   #words(all: readonly Typed[]): string | null {
     if (!all.length) return null;
     const [first, after] = this.pane.hasAgent() ? [all, []] : atEnter(all), words = ({ bytes, secret }: Typed): string => secret ? "•".repeat(bytes.length) : inWords(bytes), dots = (one: Typed): string => words(one).replace(/[^⏎]/gu, "•");
-    return [...first.map((one) => one.blind ? dots(one) : words(one)), ...after.map(dots)].join("");
+    return [...first.map((one) => one.blind || one.unsafe ? dots(one) : words(one)), ...after.map(dots)].join("");
   }
 
   #show(line: Partial<Line>): void {

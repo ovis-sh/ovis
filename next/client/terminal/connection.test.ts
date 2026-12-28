@@ -502,6 +502,39 @@ it("tells of what went into a dead line of a shell that something did, and keeps
   expect(told.splice(0)).toEqual([null]);
   agent = false;
 
+  // nor where the PC was quiet for so long that nothing goes out, and nobody has said that the line is gone
+  [slow, up] = [null, true];
+  opens();
+  await there();
+  press(["sudo make", "\r"]);
+  await Bun.sleep(1);
+  slow = [];
+  ahead += 11_000;
+  press(["hunter2"]);
+  expect([line.line().state, line.close((text) => { told.push(text); }), told.splice(0)]).toEqual(["live", "", [null]]);
+  // where nothing was entered before nothing can ask for one
+  [slow, up] = [null, true];
+  opens();
+  await there();
+  slow = [];
+  ahead += 11_000;
+  press(["git st"]);
+  expect([line.line().state, line.close((text) => { told.push(text); }), told.splice(0)]).toEqual(["live", "git st", []]);
+
+  // and what is shown of it over the terminal, where a line that came back leaves it to the person, are dots
+  [slow, up] = [null, true];
+  opens();
+  await there();
+  press(["sudo make", "\r"]);
+  await Bun.sleep(1);
+  slow = [];
+  press(["hunter2"]);
+  slow = null;
+  await gap(30_000);
+  await there();
+  expect(JSON.stringify(line.line())).not.toContain("hunter2");
+  line.close();
+
   // an agent that comes there meanwhile makes no message of it
   [slow, up] = [null, true];
   opens();
