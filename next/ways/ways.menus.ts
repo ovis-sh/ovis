@@ -31,6 +31,14 @@ async function sendsKorean(page: Page, field: Locator): Promise<void> {
   await page.keyboard.press("Enter");
 }
 
+/** Holds back the part of the page that draws a chat, until what it gives is called, which is over once the page has asked for it. */
+async function chatHeld(page: Page): Promise<() => Promise<void>> {
+  const asked = Promise.withResolvers<void>(), given = Promise.withResolvers<void>();
+  // the worker of the page would give the part past this
+  await page.addInitScript(() => { Reflect.deleteProperty(Navigator.prototype, "serviceWorker"); });
+  await page.context().route(/\/assets\/face-[^/]+\.js$/, async (route) => { asked.resolve(); await given.promise; await route.continue(); });
+  return async () => { await asked.promise; given.resolve(); };
+}
 /** The menus come after the first picture. */
 export const come = async (page: Page): Promise<void> => {
   await until(() => page.evaluate<boolean>("['list-menu', 'pane-menu', 'menu'].every((part) => performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes(`/${part}-`) && responseEnd > 0))"));
@@ -1053,6 +1061,37 @@ export const MENU_WAYS: Ways = {
     await gone(tab);
     await Bun.sleep(100);
     equal(await page.locator("[data-tab] a").evaluateAll((links) => links.includes(document.activeElement as HTMLAnchorElement)), false);
+  } },
+
+  "a menu that is open as the chat comes keeps the keyboard, and its rows stand where they stood": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const letGo = await chatHeld(page), more = page.getByRole("button", { name: "More", exact: true }), rows = (): Promise<[string | null, number][]> => menu(page).getByRole("menuitem").evaluateAll((all) => all.map((one) => [one.textContent, Math.round(one.getBoundingClientRect().top)]));
+    await open("/pane/pay/chat");
+    await more.click();
+    await see(entry(page, "Web page"));
+    await until(() => menu(page).evaluate((menu) => menu.getAnimations({ subtree: true }).length === 0 && menu.contains(document.activeElement)));
+    const before = await rows();
+    await letGo();
+    await see(page.locator(".composer textarea"));
+    await page.waitForTimeout(500);
+    deepEqual(await rows(), before);
+    ok(await menu(page).evaluate((menu) => menu.contains(document.activeElement)), "the message box has taken the keyboard");
+  } },
+
+  "the message box takes no keyboard as a button was pressed before it came, and has it at once in the next chat": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const letGo = await chatHeld(page), box = page.locator(".composer textarea"), has = (): Promise<boolean> => box.evaluate((box) => box === document.activeElement);
+    await open("/pane/pay/chat");
+    // Safari gives a button no keyboard, so nothing else tells of it
+    await page.getByRole("button", { name: "More", exact: true }).dispatchEvent("pointerdown", { button: 0, isPrimary: true, pointerId: 1 });
+    await letGo();
+    await see(box);
+    await page.waitForTimeout(300);
+    equal(await has(), false);
+    await row(page, "tab", "export-tab").getByRole("link").click();
+    // a tab is opened with its terminal
+    await page.locator("a[href='/pane/export/chat']").first().click();
+    await until(async () => new URL(page.url()).pathname === "/pane/export/chat" && await has());
   } },
 
   "a tab that somebody chose not to close takes the keyboard nowhere when it goes later, and is asked about by the name it has": { ...PC, async walk({ page, pc, open }) {
