@@ -12,8 +12,11 @@ export interface Ovis {
   readonly home: string;
   /** Ends Ovis without a word, as a crash does, and starts it again: the same address, state and terminals. */
   restart(): Promise<void>;
-  /** Ends the runtime with all of its terminals, as a crash does, and starts another one in its place. */
-  runtimeAnew(): Promise<void>;
+  /**
+   * Ends the runtime with all of its terminals, as a crash does, and starts another one in its place. With `meanwhile` it is asked to
+   * end, as by a person, and keeps what it had open; that is done before it is there again. Ovis itself may start herdr-core before that.
+   */
+  runtimeAnew(meanwhile?: () => Promise<void>): Promise<void>;
   /** Opens a terminal in a workspace called `name` that is no agent, and answers what makes it an agent that waits for a person. */
   terminal(name: string): Promise<() => Promise<void>>;
   /** Whom it wanted to reach outside of this PC, and when. Nobody is reached. */
@@ -104,8 +107,13 @@ export async function startOvis(kind: RuntimeName, programs: string | null, more
   return {
     url, home, reached, end,
     async restart() { host!.kill("SIGKILL"); await host!.exited; await start(); },
-    async runtimeAnew() {
-      if (kind === "herdr") { server!.kill("SIGKILL"); await server!.exited; await herdr(); } else { await run("server", "stop"); await run("server", "start"); }
+    async runtimeAnew(meanwhile) {
+      if (meanwhile) {
+        await run("server", "stop");
+        if (kind === "herdr") await server!.exited;
+        await meanwhile();
+        if (kind === "herdr") await herdr(); else await run("server", "start");
+      } else if (kind === "herdr") { server!.kill("SIGKILL"); await server!.exited; await herdr(); } else { await run("server", "stop"); await run("server", "start"); }
     },
     async terminal(name) {
       const cwd = join(home, "shop");
@@ -120,9 +128,9 @@ export async function startOvis(kind: RuntimeName, programs: string | null, more
   };
 }
 
-/** A program of its own called `name`, made of a script: whoever looks at what runs in a terminal sees that name. */
-export function programOf(name: string, script: string): string {
-  const folder = mkdtempSync(join(tmpdir(), "way-programs-")), { exitCode, stderr } = Bun.spawnSync([process.execPath, "build", "--compile", script, "--outfile", join(folder, name)]);
+/** A program of its own called `name` in a folder, made of a script: whoever looks at what runs in a terminal sees that name. */
+export function programOf(name: string, script: string, folder = mkdtempSync(join(tmpdir(), "way-programs-"))): string {
+  const { exitCode, stderr } = Bun.spawnSync([process.execPath, "build", "--compile", script, "--outfile", join(folder, name)]);
   if (exitCode !== 0) throw new Error(`${name} was not built: ${stderr.toString()}`);
   chmodSync(join(folder, name), 0o755);
   return folder;

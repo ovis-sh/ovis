@@ -9,10 +9,12 @@ import { go } from "../go.ts";
 import { useNeedsList } from "../list-live.ts";
 import { composes, written } from "../keys.ts";
 import { later } from "../later.ts";
+import { bringKeys, isPassed, leadTo, letGo, typeAhead } from "../keys-ahead.ts";
 import { change as ask, type Outcome } from "../layout.ts";
 import type { ScreenProps } from "../main.tsx";
 import { type Choice, More, useKept } from "../more.tsx";
 import { joins } from "../moves.ts";
+import { uuid } from "../outbox.ts";
 import { Mark, SMALL, StatusSign, TOOL, useNarrow } from "../parts.tsx";
 import { isLocked, lock, lockedBy, useLocks } from "../locks.ts";
 import type { PcView } from "../pc.ts";
@@ -20,7 +22,7 @@ import { linkTo, orderOf, paneOf, tabsOf, workspacesOf } from "../pcs.ts";
 import { place, placings } from "../placing.ts";
 import { standOf } from "../read.ts";
 import { countOf } from "../run.ts";
-import { settingsVersion, subscribeSettings } from "../settings.ts";
+import { settingsVersion, subscribeSettings, touch } from "../settings.ts";
 import { isPinned, pinsOf, rowOf } from "../tab-pins.ts";
 import { used } from "../used.ts";
 import { isOwn, screenAt } from "../way.ts";
@@ -29,7 +31,6 @@ import { lastOf, viewed } from "../workspaces.ts";
 import type { Onto } from "./draw.ts";
 
 const useSure = later(() => import("../sure.tsx"));
-const useAhead = later(() => import("../typed-ahead.ts"));
 export function Ask(asked: ComponentProps<NonNullable<ReturnType<typeof useSure>>["Sure"]>) {
   const part = useSure();
   useBackMeanwhile(asked.onClose, !part);
@@ -67,29 +68,31 @@ export interface Layout {
 
 /** `own`: the PC the page belongs to, which keeps the pins of the tabs. */
 export function useLayout(own: PcView, pc: PcView | undefined, workspace: Workspace | undefined, shown: Pane | undefined, drafts: Drafts): Layout {
-  const [made, setMade] = useState<{ pane: string; from: string } | null>(null), [named, setNamed] = useState<{ key: string; count: string } | null>(null);
+  const [made, setMade] = useState<{ pane: string; from: string; as: string } | null>(null), [named, setNamed] = useState<{ key: string; count: string } | null>(null);
   /** This PC as it counts now: in its next run its tabs and panes are others. */
   const count = `${pc?.address}|${pc && countOf(pc)}`, naming = named?.count === count ? named.key : null, name = (key: string | null): void => setNamed(key === null ? null : { key, count });
   const [failed, setFailed] = useState<string | null>(null), [asked, setAsked] = useState<{ tab: Tab; pane: string | undefined; ending: string; text: string; /** It says what an agent does there: the PC need not look once more. */ told: boolean; /** What was looked at then. */ on: string | undefined } | null>(null);
   /** What is being closed, tabs and panes, by its PC: it does not count for what is left. */
-  const [going, setGoing] = useState<readonly string[]>([]), ahead = useAhead();
+  const [going, setGoing] = useState<readonly string[]>([]);
+  useEffect(bringKeys, []);
   useSyncExternalStore(placings.subscribe, placings.now);
   useSyncExternalStore(subscribeSettings, settingsVersion);
   // the pane it made is opened as soon as the PC tells of it, for somebody who still is where it was asked for
   useEffect(() => {
     if (!made || !pc || (made.from === screenAt(location.href) && !paneOf(pc, made.pane))) return;
     setMade(null);
-    if (made.from !== screenAt(location.href)) return ahead?.letGo(made.from);
+    if (made.from !== screenAt(location.href)) return letGo(made.as);
+    if (isPassed(made.as)) return;
     const link = linkTo(pc, made.pane, "terminal");
-    go(link, true, ahead?.leadTo(`${pc.address}/v1/panes/${encodeURIComponent(made.pane)}`, made.from, screenAt(link)) === false);
+    go(link, true, leadTo(`${pc.address}/v1/panes/${encodeURIComponent(made.pane)}`, made.as, screenAt(link)) === false);
   });
   // one that ended at once is never told of
   const live = pc?.connection === "live";
   useEffect(() => {
     if (!made || !live) return;
-    const timer = setTimeout(() => { setMade(null); ahead?.letGo(made.from); setFailed(t.startedAndGone); }, 10_000);
+    const timer = setTimeout(() => { setMade(null); letGo(made.as); setFailed(t.startedAndGone); }, 10_000);
     return () => clearTimeout(timer);
-  }, [made, live, ahead]);
+  }, [made, live]);
   /** What is looked at: two PCs may count their panes alike, and one that begins anew counts them from the first again. */
   const at = shown && `${count}|${shown.id}`, now = useRef(at), stands = `${count}|${workspace?.id}`, there = useRef(stands), open = useRef(false);
   there.current = stands;
@@ -98,11 +101,13 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
 
   const send = async (what: Change): Promise<Outcome> => {
     setFailed(null);
-    const from = screenAt(location.href), makes = what.do === "new_tab" || what.do === "split";
-    if (makes) ahead?.typeAhead(from);
+    const from = screenAt(location.href), as = uuid(), makes = what.do === "new_tab" || what.do === "split";
+    if (makes) typeAhead(as);
     const outcome = await ask(pc!.address, what);
-    if (makes && !("pane" in outcome && outcome.pane)) ahead?.letGo(from);
-    if ("pane" in outcome && outcome.pane !== null) setMade({ pane: outcome.pane, from });
+    if (makes && !("pane" in outcome && outcome.pane)) letGo(as);
+    // the answer to an earlier one may come last
+    const passed = isPassed(as);
+    if ("pane" in outcome && outcome.pane !== null) { const { pane } = outcome; setMade((later) => passed && later ? later : { pane, from, as }); }
     return outcome;
   };
   const change = async (what: Change): Promise<boolean | null> => {
@@ -315,6 +320,8 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
     }, { signal, passive: false });
     return () => { stop.abort(); sizes.disconnect(); beside.disconnect(); };
   }, []);
+  /** The row was used by a finger last, which has no right button: that opens the menu for a mouse, and the menu key or Shift+F10 for the keys. */
+  const [finger, setFinger] = useState(touch), byFinger = useRef(touch);
   const put = useRef<(tab: string, before: string | null, keys: boolean) => void>(undefined);
   put.current = (tab, before, keys) => { byKeys.current = keys; layout.place(tab, before); };
   /** A tab with one pane goes to the workspace whose row in the list it is let go of on. herdr moves no other. */
@@ -328,7 +335,10 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
   useEffect(() => part?.orders(row.current!, layout.may && ((...given) => put.current!(...given)), (id) => onto.current!(id) && { at: (x, y) => onto.current!(id)?.at(x, y), /* somebody may have divided it meanwhile */ put: (on) => onto.current!(id)?.put(on) }), /* a tab that is held is another one in the next run */ [part, layout.may, countOf(pc)]);
   return (
     <nav className="flex bg-chrome max-wide:flex-none max-wide:border-b max-wide:border-line wide:items-center" aria-label={workspace.name}>
-      <div ref={row} onPointerEnter={useOrder.want} onFocus={useOrder.want} className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none] max-wide:px-safe-3">
+      <div ref={row} onPointerEnter={useOrder.want} onFocus={useOrder.want}
+        // the menu of a tab is drawn elsewhere. A finger is told only once it has pressed: what comes for it would move the tabs from under it
+        onPointerOver={({ pointerType, currentTarget, target }) => { if (!currentTarget.contains(target as Node)) return; byFinger.current = pointerType !== "mouse"; if (!byFinger.current) setFinger(false); }}
+        onClickCapture={() => setFinger(byFinger.current)} className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none] max-wide:px-safe-3">
         {tabs.map(({ tab, ids, on, panes, front, agent, pinned, label, sign }, index) => {
           const key = `tab:${tab.id}`, named = layout.naming === key, /** Its sign and how it stands, and no more. */ small = pinned && !named, locked = panes.find((one) => isLocked(pc, one));
           const choices: Choice[] = [
@@ -339,22 +349,22 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
               ...narrow && panes.length > 1 ? [{ icon: X, label: t.closePane, ends: true as const, act: () => layout.close(tab, front.id) }] : [],
               { icon: X, label: t.closeTab, ends: true as const, act: () => layout.close(tab) },
             ] : [],
-          ];
+          ], dots = narrow || finger;
           return (
             <div key={`${pc.address} ${tab.id}`} ref={joins} data-on={on || undefined} data-tab={tab.id} data-fixed={tab.fixed} data-pinned={pinned || undefined}
-              data-menu={layout.may ? key : undefined}
+              data-menu={choices.length > 0 ? key : undefined}
               onMouseDown={layout.may && !named ? (event) => { if (event.button !== 1 || !event.currentTarget.contains(event.target as Node)) return; event.preventDefault(); pastesNot(); event.currentTarget.querySelector("a")!.focus({ preventScroll: true }); } : undefined}
               // the second press of a double one could close the next tab
               onAuxClick={layout.may && !named ? (event) => { if (event.button !== 1 || /* its menu is drawn elsewhere */ !event.currentTarget.contains(event.target as Node)) return; event.preventDefault(); if (event.detail < 2) { leaves.current = { tab: tab.id, to: [...tabs.slice(index + 1), ...tabs.slice(0, index).reverse()].map(({ tab }) => tab.id) }; layout.close(tab); } } : undefined}
               className={`group relative flex h-11 max-w-56 flex-none items-center text-sm text-dim data-drawn:opacity-55 data-on:bg-tab data-on:font-semibold data-on:text-strong data-line:before:absolute data-line:before:inset-y-1 data-line:before:w-0.5 data-line:before:bg-accent data-[line=after]:before:right-0 data-[line=before]:before:left-0 wide:h-7.25 wide:rounded-sm wide:border wide:border-transparent wide:tracking-tight wide:hover:bg-row-hover wide:data-on:border-hair-strong wide:data-on:shadow-edge ${small ? "min-w-11" : `wide:min-w-30 ${named ? "" : "wide:shrink"}`}`}>
               {named ? <span className="flex w-40 px-1.5"><Naming label={t.renameTab} name={label} onName={(name) => { layout.name(null); if (name) void layout.change({ do: "name_tab", tab: tab.id, name }); }} /></span> : <>
-                <a href={linkTo(pc, front.id)} data-replace title={narrow ? undefined : label} aria-description={pinned ? t.pinned : undefined} aria-current={on ? "page" : undefined} onMouseDown={(event) => { if (event.button !== 1) event.preventDefault(); }} onDoubleClick={layout.may ? () => layout.name(key) : undefined} className={`flex h-full min-w-0 flex-1 items-center gap-1 wide:gap-1.5 ${small ? "justify-center px-2" : "pl-2"}`}>
+                <a href={linkTo(pc, front.id)} data-replace title={narrow ? undefined : label} aria-description={pinned ? t.pinned : undefined} aria-current={on ? "page" : undefined} aria-keyshortcuts={!dots && choices.length > 0 ? "Shift+F10" : undefined} onMouseDown={(event) => { if (event.button !== 1) event.preventDefault(); }} onDoubleClick={layout.may ? () => layout.name(key) : undefined} className={`flex h-full min-w-0 flex-1 items-center gap-1 wide:gap-1.5 ${small ? "justify-center px-2" : "pl-2"}`}>
                   {agent ? <Mark agent={agent.agent} size={14} /> : (!narrow || small) && <Terminal size={14} className="flex-none" aria-hidden />}<span className={small ? "sr-only" : "truncate"}>{label}</span>
                   {panes.length > 1 && !small && <small className="flex-none text-xs font-normal text-dim tabular-nums">{ids.indexOf(front.id) + 1}/{ids.length}</small>}
                   <span className={`grid flex-none place-items-center empty:hidden ${small ? "" : "wide:ml-auto"}`}>{sign}</span>
                 </a>
-                {choices.length > 0 && (!(narrow || small) || on) && <span className={`flex-none ${small ? "" : /* over the end of the name: a tab that got wider under the mouse would push the next one from under it */ `wide:absolute wide:inset-y-0 wide:flex wide:w-0 wide:items-center wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto ${on ? "wide:right-6.5 wide:bg-tab" : "wide:right-0 wide:rounded-sm wide:bg-chrome wide:bg-linear-to-r wide:from-row-hover wide:to-row-hover"}`}`}>{whole && layout.may ? <button type="button" data-asks className={SMALL} aria-label={t.tabActions(label)} aria-haspopup="menu" onMouseDown={(event) => event.preventDefault()}><Ellipsis size={14} /></button> : <More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} />}
-                  {/* the second press of a double one could close the next tab */ locked ? !on && <Locked name={locked.title} /> : layout.may && !narrow && !on && /* for a mouse alone: for the keys and who hears the page it is in the menu beside it */ <button type="button" aria-hidden tabIndex={-1} className={SMALL} title={t.closeTab} onMouseDown={(event) => event.preventDefault()} onClick={(event) => { if (event.detail < 2) layout.close(tab); }}><X size={14} /></button>}</span>}
+                {choices.length > 0 && (!(narrow || small) || on) && (dots || !on) && <span className={`flex-none ${small ? "" : /* over the end of the name: a tab that got wider under the mouse would push the next one from under it */ `wide:absolute wide:inset-y-0 wide:flex wide:w-0 wide:items-center wide:overflow-hidden wide:group-hover:w-auto wide:focus-within:w-auto wide:has-aria-expanded:w-auto ${on ? "wide:right-6.5 wide:bg-tab" : "wide:right-0 wide:rounded-sm wide:bg-chrome wide:bg-linear-to-r wide:from-row-hover wide:to-row-hover"}`}`}>{dots && (whole && layout.may ? <button type="button" data-asks className={SMALL} aria-label={t.tabActions(label)} aria-haspopup="menu" onMouseDown={(event) => event.preventDefault()}><Ellipsis size={14} /></button> : <More label={t.tabActions(label)} head={narrow ? label : undefined} choices={choices} trigger={<Ellipsis size={14} />} look={SMALL} />)}
+                  {/* the second press of a double one could close the next tab */ locked ? !on && <Locked name={locked.title} /> : layout.may && !narrow && !on && /* for a mouse alone: for the keys and who hears the page it is in the menu */ <button type="button" aria-hidden tabIndex={-1} className={SMALL} title={t.closeTab} onMouseDown={(event) => event.preventDefault()} onClick={(event) => { if (event.detail < 2) layout.close(tab); }}><X size={14} /></button>}</span>}
                 {locked && !narrow && on && !small && <Locked name={locked.title} />}
                 {layout.may && !narrow && on && !small && !locked && <button type="button" className={SMALL} aria-label={t.closeTab} title={t.closeTab} onClick={(event) => { if (event.detail < 2) layout.close(tab); }}><X size={14} /></button>}
                 {!(on && layout.may) && !small && <span className="w-2 flex-none" />}

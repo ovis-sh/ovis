@@ -15,7 +15,7 @@ const ONLY_HERE = ["Agents on a web page", "Within a state", "Open next waiting 
 const OF_HERDR_CORE = ["Scrollback", "Show pictures in the terminal"];
 /** What the new screens do not do, or always do in one way: it has no row here, and stays as today's settings left it. */
 const NOT_HERE: ReadonlySet<string> = new Set(["Chat Markdown", "Sidebar rows", "Name tabs from the first message", "Sidebar filter", "Show the sidebar on hover", "Background workspaces apart", "List switch atop the sidebar", "Fold helpers under their agent", "Agent logos", "Working indicator",
-  "Collapse work", "Web links", "Send queued messages automatically", "Edit text files", "Reopen files on return", "Reuse tab for external links", "Ghostty config", "Reopen closed panel", "Hold message in chat", "Use herdr's prefix keys", "Collie", "OMP: side conversations chip"]);
+  "Collapse work", "Web links", "Send queued messages automatically", "Edit text files", "Reopen files on return", "Reuse tab for external links", "Ghostty config", "Hold message in chat", "Use herdr's prefix keys", "Collie", "OMP: side conversations chip"]);
 const sheet = (page: Page) => page.getByRole("dialog", { name: "Settings", exact: true });
 const results = (page: Page) => sheet(page).getByRole("region", { name: "Search results" });
 /** The keys somebody chose, as both clients keep them. */
@@ -44,6 +44,9 @@ const moveOf = (status: Partial<MoveStatus> = {}, revision = "one"): MovePlanRes
   { pane_id: "p1", cwd: "/home/me/shop", name: "Pay", verdict: { kind: "resume", agent: "claude", session_id: "s1", argv: [], ended: false } }, { pane_id: "p2", cwd: "/home/me/shop", name: null, verdict: { kind: "fresh", agent: "codex" } },
   { pane_id: "p3", cwd: "/home/me/shop", name: "Server", verdict: { kind: "busy", reason: "command_running", agent: null, command: "npm run dev" } }, { pane_id: "p4", cwd: null, name: null, verdict: { kind: "needs_you", agent: "pi" } },
 ] } });
+
+/** The time after which nobody waits for the settings any more (firstThat in next/client/later.ts) never comes: what comes then came for a reason. `neverLate` counts it. */
+const NEVER_LATE = `{ const had = setTimeout; globalThis.neverLate = 0; globalThis.setTimeout = (act, ms, ...given) => ms === 8000 ? (globalThis.neverLate += 1, 0) : had(act, ms, ...given); }`;
 
 export const SETTINGS_WAYS: Ways = {
   "the settings have the rows of today's that do something here, in their order and their fold": { ...DESKTOP, async walk({ page, pc, open }) {
@@ -920,11 +923,52 @@ export const SETTINGS_WAYS: Ways = {
     await has("tokyo-night", "charcoal");
   } },
 
+  "who opens the settings by their address has them first, and then what lies under them": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const asked = (name: RegExp): boolean => pc.parts.some((path) => name.test(path)), devices = pc.hold(/\/settings-devices-/);
+    await page.addInitScript(NEVER_LATE);
+    await open("/settings/devices");
+    // the list of the pages is there, and the open one is asked for before anything of the terminal under it
+    await see(sheet(page).getByRole("link", { name: "PCs & devices" }));
+    await until(() => asked(/\/settings-devices-/));
+    equal(asked(/\/face-/), false);
+    devices();
+    await see(sheet(page).getByText("More settings"));
+    await until(() => asked(/\/face-/));
+    equal(await page.evaluate("globalThis.neverLate"), 1);
+    await sheet(page).getByRole("button", { name: "Close settings" }).click();
+    await see(page.locator("section.terminal .pane-canvas"));
+  } },
+
+  "a page of the settings that needs a part more has it before what lies under them": { ...DESKTOP, async walk({ pc, open }) {
+    pc.gone("question:q1");
+    const asked = (name: RegExp): number => pc.parts.findIndex((path) => name.test(path));
+    await open("/settings/usage");
+    await until(() => asked(/\/settings-accounts-/) >= 0 && asked(/\/face-/) >= 0);
+    ok(asked(/\/settings-accounts-/) < asked(/\/face-/));
+  } },
+
+  "who leaves the settings before they are here has what lies under them at once": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const devices = pc.hold(/\/settings-devices-/);
+    await page.addInitScript(NEVER_LATE);
+    await open("/settings/devices");
+    await see(sheet(page).getByRole("link", { name: "PCs & devices" }));
+    await until(() => pc.parts.some((path) => path.includes("/settings-devices-")));
+    await page.keyboard.press("Escape");
+    await gone(sheet(page));
+    await see(page.locator("section.terminal .pane-canvas"));
+    equal(await page.evaluate("globalThis.neverLate"), 1);
+    devices();
+  } },
+
   "Ovis is installed as an app from the settings, only where the browser offers it": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/settings/devices");
-    const install = sheet(page).getByRole("button", { name: "Install Ovis as an app" });
-    await sheet(page).getByText("More settings").click();
+    const install = sheet(page).getByRole("button", { name: "Install Ovis as an app" }), more = sheet(page).getByText("More settings");
+    // on a busy runner the page of the settings comes late, and then little is left of one press for the press itself
+    await see(more);
+    await more.click();
     await see(sheet(page).getByText("This device", { exact: true }));
     equal(await install.count(), 0);
     const kept = await page.evaluate(() => {

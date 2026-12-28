@@ -218,7 +218,7 @@ export const Pane = z.object({
   /** Told of Collie alone. One that only a later version knows is as if it were not told. */
   allows: z.optional(z.object({ now: word(["ask", "small", "all"], "other"), /** So often it was chosen. */ turn: z.number() })),
   /** Told of a Collie by an Ovis that has several: what somebody called it, what it is for and which face they gave it, each where they have. `unread`: there are others, which cannot be read now, so none can be made, changed or put away. */
-  collie: z.optional(z.object({ name: z.optional(z.string()), about: z.optional(z.string()), face: z.optional(z.string()), unread: z.optional(z.literal(true)), /** One of the others could not be begun. */ lost: z.optional(z.literal(true)) })),
+  collie: z.optional(z.object({ name: z.optional(z.string()), about: z.optional(z.string()), face: z.optional(z.string()), /** Which agent it is. */ agent: z.optional(z.string()), unread: z.optional(z.literal(true)), /** One of the others could not be begun. */ lost: z.optional(z.literal(true)) })),
   /** The work that Collie handed on in this conversation and that is not done, the last first. `pane`: where its agent is, null while that is being opened. */
   hands: z.optional(z.array(z.object({ id, name: z.string(), agent: id, pane: z.nullable(id) }))),
   /** Collie's conversations before this one, the last first. `title`: the first words said there, null where nobody knows them. `at`: when it was left. */
@@ -396,7 +396,7 @@ const Place = z.object({ conversation: id, after: z.nullable(id) });
 export const Receipt = z.discriminatedUnion("result", [
   z.object({ request, result: z.literal("delivered"), back: z.optional(z.array(z.object({ request, text: z.string() }))), opened: z.optional(z.literal(true)), place: z.optional(Place) }),
   z.object({ request, result: z.literal("gone"), now: z.catch(z.nullable(Question), null) }),
-  z.object({ request, result: z.literal("refused"), why: word(["question", "draft", "no_input", "no_agent", "conversation", "working", "not_installed", "signed_out", "linked", "command", "failed"], "failed"), draft: z.optional(z.string()) }),
+  z.object({ request, result: z.literal("refused"), why: word(["question", "draft", "no_input", "no_agent", "conversation", "working", "not_installed", "signed_out", "linked", "too_old", "other_rules", "other_tools", "command", "failed"], "failed"), draft: z.optional(z.string()) }),
   z.object({ request, result: z.literal("unclear"), place: z.optional(Place), noEnter: z.optional(z.literal(true)) }),
 ]);
 export type Receipt = z.infer<typeof Receipt>;
@@ -405,6 +405,6 @@ export type Receipt = z.infer<typeof Receipt>;
 export const Changed = z.object({ pane: z.nullable(id) });
 export type Changed = z.infer<typeof Changed>;
 
-/** Every refusal of a request, with an HTTP status that fits. `message` is for a person, in English. */
-export const Failure = z.object({ error: z.object({ code: z.string(), message: z.string(), files: z.optional(z.array(z.string())), more: z.optional(z.boolean()) }) });
+/** Every refusal of a request, with an HTTP status that fits. `message` is for a person, in English. `pane`: a change made that one all the same, but could start nothing in it. */
+export const Failure = z.object({ error: z.object({ code: z.string(), message: z.string(), files: z.optional(z.array(z.string())), more: z.optional(z.boolean()), pane: z.optional(id) }) });
 export type Failure = z.infer<typeof Failure>;
