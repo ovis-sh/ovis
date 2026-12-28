@@ -1366,10 +1366,13 @@ export const TERMINAL_WAYS: Ways = {
     await Bun.sleep(300);
     equal(terminal.typed, "");
     // a press takes the mark away first, and the next one, let go where it was pressed, is the program's
+    const marks = face(page).locator(".xterm-selection div");
+    await until(async () => await marks.count() > 0);
     await page.mouse.click(x2 + 200, y + 200);
-    await Bun.sleep(700);
+    await until(async () => await marks.count() === 0);
     equal(terminal.typed, "");
-    await page.mouse.click(x2 + 200, y + 200);
+    // somewhere else: two at one place are a press of their own
+    await page.mouse.click(x2 + 320, y + 120);
     await until(() => terminal.typed.endsWith("m"));
     equal(terminal.typed.match(REPORTS)?.length, 2);
   } },
