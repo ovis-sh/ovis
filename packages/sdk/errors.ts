@@ -1,4 +1,4 @@
-import { BROWSER_REFUSALS } from "../protocol/browser-panel.ts";
+import { BROWSER_CONTROL_END_REASONS, BROWSER_REFUSALS } from "../protocol/browser-panel.ts";
 import { DELEGATION_REFUSALS } from "../protocol/delegation.ts";
 import { TASK_REPORT_REFUSALS } from "../protocol/native-task.ts";
 import { CODEX_BUSY_MESSAGE, CODEX_TARGET_REFUSALS } from "../protocol/submit.ts";
@@ -84,9 +84,10 @@ function ownProperty(obj: Readonly<Record<string, unknown>>, key: string): unkno
 
 /** The protocol's own sentence where `upstream` is exactly that: any other text of a host stays out. */
 const taskRefusal = (upstream: unknown): string | undefined => Object.values(TASK_REPORT_REFUSALS).find(text => text === upstream);
+const browserControlEndReason = (upstream: unknown): string | undefined => Object.values(BROWSER_CONTROL_END_REASONS).find(text => text === upstream);
 
 function safeHttpErrorMessage(status: number, kind: OvisErrorKind, upstream?: unknown): string {
-  const known = taskRefusal(upstream);
+  const known = taskRefusal(upstream) ?? browserControlEndReason(upstream);
   if (known) return known;
   switch (kind) {
     case "unauthorized":

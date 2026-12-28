@@ -8,6 +8,7 @@ import {
   toSafeErrorPayload,
 } from "./errors.ts";
 import { TASK_REPORT_REFUSALS } from "../protocol/native-task.ts";
+import { BROWSER_CONTROL_END_REASONS } from "../protocol/browser-panel.ts";
 
 describe("OvisError", () => {
   it("sets structured fields, default retryability, and JSON serialization", () => {
@@ -65,6 +66,13 @@ describe("OvisError", () => {
       const more = fromHttpError(409, { error: { code: "task_target_changed", message: `${text} SENTINEL` } });
       expect(JSON.stringify([more.message, toSafeErrorPayload(more)])).not.toContain("SENTINEL");
     }
+  });
+
+  it("passes a protocol-owned browser control end reason", () => {
+    const ended = fromHttpError(404, { error: { code: "browser_control_ended", message: BROWSER_CONTROL_END_REASONS.paneClosed } });
+    expect(ended.message).toBe(BROWSER_CONTROL_END_REASONS.paneClosed);
+    const hostile = fromHttpError(404, { error: { code: "browser_control_ended", message: `${BROWSER_CONTROL_END_REASONS.paneClosed} extra` } });
+    expect(hostile.message).not.toContain("extra");
   });
 
   it("fromHttpError maps HTTP status codes without leaking upstream messages, bodies, or nested diagnostic fields", () => {

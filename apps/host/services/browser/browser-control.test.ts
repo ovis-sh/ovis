@@ -288,7 +288,7 @@ describe("a stale address", () => {
     roster(sameNumbers);
     const ended = await controls.act(panelId, first.key, { kind: "read" }).then(() => null, (error: unknown) => error as Error);
     if (ended === null) throw new Error("expected the old run to end");
-    expect(ended.message).toBe("The person closed the pane of this page.");
+    expect(ended).toMatchObject({ code: "browser_control_ended" });
     const second = await controls.start(panelId, "w1:p1");
     expect(second.control.agent).toEqual({ tab_id: "w1:t1", pane_id: "w1:p1" });
     expect(fake.opened).toHaveLength(2);

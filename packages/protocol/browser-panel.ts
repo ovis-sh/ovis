@@ -114,6 +114,17 @@ export const BROWSER_REFUSALS = {
 } as const satisfies Record<string, { status: number; message: string }>;
 export type BrowserRefusal = keyof typeof BROWSER_REFUSALS;
 
+/** Fixed explanations an ended browser control may give its caller. The SDK allowlists these sentences. */
+export const BROWSER_CONTROL_END_REASONS = {
+  paneClosed: "The person closed the pane of this page.",
+  pageClosed: "The person closed this browser page.",
+  newControl: "A new control took this page.",
+  unused: "This page was closed after three hours without use.",
+  browserClosed: "The browser closed this page.",
+  notKept: "This page could not be kept.",
+  restarted: "Ovis was started again.",
+} as const;
+
 export const isBrowserRefusal = (code: unknown): code is BrowserRefusal => typeof code === "string" && Object.hasOwn(BROWSER_REFUSALS, code);
 
 const LOOPBACK_HOST = /^(?:localhost|[^.]+(?:\.[^.]+)*\.localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\])$/i;
