@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import { FakeAccountService, WEB_REDIRECT } from "../../../../../packages/mux/account-service-fake.ts";
 import { beginSignIn, finishOwnSignIn } from "../../../../../packages/account/signin.ts";
 import { memoryAccountStore } from "../../../../../packages/account/store.ts";
-import { holdingSessionStore } from "./deleteAccount.ts";
+import { holdingSessionStore } from "../../../../../next/bridge/lib/account/heldSignIn.ts";
 
 it("leaves the word that a sign-in is over where a new one is called off", async () => {
   const fake = new FakeAccountService(), store = memoryAccountStore(), over = { account: "acct_1", sign_in_id: "one" };

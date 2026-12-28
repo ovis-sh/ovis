@@ -3,7 +3,7 @@ import { FakeAccountService, WEB_REDIRECT } from "../../../../../packages/mux/ac
 import { setup } from "../relay/accountController.methods.test-helpers.ts";
 import { openPage } from "../page.fixture.ts";
 import { currentLanguage, setCurrentLanguage } from "../i18n.ts";
-import { nativeSignIn } from "./native.ts";
+import { nativeSignIn } from "../../../../../next/bridge/lib/account/native.ts";
 import { AccountService } from "../../../../../packages/account/service.ts";
 import { beginSignIn, finishSignIn, signInReturn } from "../../../../../packages/account/signin.ts";
 import { memoryAccountStore, memoryLock, type AccountProvider, type AccountStore } from "../../../../../packages/account/store.ts";
