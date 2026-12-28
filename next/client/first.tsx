@@ -32,7 +32,7 @@ export interface Entrance {
   /** Whom a link wants one to sign in with. */ readonly begins: string | null;
   /** Why the sign-in that somebody comes back from did not finish. */ readonly ended: Exclude<SignInEnd, "done" | "leaves"> | undefined;
   /** The link that led here cannot be read. */ readonly damaged: boolean;
-  /** The browser had pairings or a sign-in here, and has cleared them by itself. */ readonly cleared: boolean;
+  /** Whether the browser had pairings or a sign-in here, and has cleared them by itself. Nothing waits for it. */ readonly cleared: Promise<boolean>;
   /** A tab of Safari on an iPhone or iPad, which clears them after a week without a visit; the app on the Home Screen keeps them. */ readonly mayClear: boolean;
   /** What kept this device from the PC of the address a moment ago: nobody but a person tries that again. */ readonly blocked: Blocked | null;
   /** The PC of the address, which is opened at once. */ readonly here: string | null;
@@ -49,7 +49,8 @@ const FIELD = "h-11 w-full min-w-0 rounded-md border border-edge bg-input px-3 t
 function First({ to }: { to: Entrance }) {
   const [account, setAccount] = useState<Account | null>(), { again: renews } = useAsks(), [who, setWho] = useState<SignedIn | null>(), [pcs, setPcs] = useState(to.pcs), [asked, setAsked] = useState(to.asked);
   const [busy, setBusy] = useState<string | null>(null), [why, setWhy] = useState<Refused | null>(to.damaged ? "damaged" : null), [blocked, setBlocked] = useState<Blocked & { readonly again: () => void } | null>(() => to.blocked && { ...to.blocked, again: () => comes() }), under = useRef<AbortController>(null), field = useRef<HTMLInputElement>(null);
-  const [cleared, setCleared] = useState(to.cleared);
+  const [cleared, setCleared] = useState(false);
+  useEffect(() => { void to.cleared.then(setCleared); }, [to]);
   // what somebody takes away here themselves was not cleared
   useEffect(() => { if (who || pcs.length > 0) setCleared(false); }, [who, pcs]);
   const look = useCallback(() => { if (account !== undefined) void (account?.who() ?? Promise.resolve(null)).then(setWho, () => setWho(null)); }, [account]);

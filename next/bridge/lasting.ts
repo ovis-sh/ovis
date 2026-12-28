@@ -14,16 +14,17 @@ export async function lasts(): Promise<boolean> {
   if (inNativeApp()) return false;
   const mark = browserKeptMark();
   let held = false, looks = 0;
-  const look = async (): Promise<void> => {
+  const look = async (): Promise<boolean> => {
     const mine = looks += 1, now = await holds();
-    if (mine !== looks) return;
-    if (now) void mark.keep(); else if (held) mark.drop();
-    held = now;
+    if (mine === looks) {
+      if (now) void mark.keep(); else if (held) mark.drop();
+      held = now;
+    }
+    return now;
   };
-  await look();
-  const cleared = !held && mark.before() && !("standalone" in navigator && navigator.standalone === true);
+  // heard from the first on, also where the store cannot be read now
   watchAccountWrites();
   watchSavedDeviceWrites();
   for (const event of [ACCOUNT_SESSION_EVENT, SAVED_PCS_CHANGED_EVENT]) addEventListener(event, () => { look().catch((error: unknown) => { console.warn("Ovis: what this browser saved could not be read", error); }); });
-  return cleared;
+  return !await look() && mark.before() && !("standalone" in navigator && navigator.standalone === true);
 }

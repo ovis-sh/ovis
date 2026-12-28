@@ -335,6 +335,10 @@ try {
   note("the browser is asked to keep what this device saved, as soon as there is something");
   // as a browser does that is short of room, or Safari after a week
   await keeps.page.goto("about:blank");
+  const stuck = await device();
+  await stuck.context.addInitScript(() => { const { open } = IDBFactory.prototype; IDBFactory.prototype.open = function (...of) { return of[0].includes("relay") ? {} as IDBOpenDBRequest : open.apply(this, of); }; });
+  await stuck.page.goto(links(await attic.offer()));
+  await button(stuck.page, "Connect").waitFor();
   const clears = await keeps.context.newCDPSession(keeps.page);
   await clears.send("Storage.clearDataForOrigin", { origin: APP, storageTypes: "indexeddb,local_storage" });
   await keeps.page.goto(`${APP}/`);

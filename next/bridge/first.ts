@@ -175,7 +175,7 @@ async function start(): Promise<void> {
     blocked,
     account: account((act) => pcs.each(act), () => asked instanceof URL ? undefined : asked ?? undefined).catch(() => null),
     begins: provider, ended, damaged,
-    cleared: await lasts().catch((error: unknown) => { warn("what this browser saved could not be read", error); return false; }),
+    cleared: lasts().catch((error: unknown) => { warn("what this browser saved could not be read", error); return false; }),
     mayClear: iosBrowserTab({ userAgent: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints, standalone: "standalone" in navigator && navigator.standalone === true }),
     here: serverId === null ? last !== undefined && await pcs.find(last) ? last : null : !asked && !damaged && (blocked || mayVisit(serverId)) ? serverId : null,
     asked: () => asked instanceof URL ? { name: addressLabel(asked), id: null, wantsAccount: false } : asked && { name: nameOf(asked.offer), id: asked.offer.server_id, wantsAccount: asked.offer.admission === 1 },
