@@ -42,11 +42,12 @@ async function rootOf(folder: string, files: Files): Promise<string> {
 export type Compared = "files" | "branch" | "staged" | { branch: string } | { base: string; head: string };
 
 const MOST_BRANCHES = 200;
-/** The names of the branches here and of the remotes, the one with the last commit first. */
+/** The names of the branches here and of the remotes, the one with the last commit first; one of a remote that is called as one here is told by its whole name. */
 export async function branches(folder: string, files: Files): Promise<string[]> {
   const found = await git(await rootOf(folder, files), ["for-each-ref", "--sort=-committerdate", `--count=${2 * MOST_BRANCHES}`, "--format=%(refname) %(symref)", "refs/heads", "refs/remotes"], MOST_LIST);
   // `origin/HEAD` only leads to another one
-  return (found?.text.split("\n") ?? []).flatMap((ref) => { const [name, leads] = ref.split(" "); return name && !leads ? [name.replace(/^refs\/(?:heads|remotes)\//, "")] : []; }).slice(0, MOST_BRANCHES);
+  const all = (found?.text.split("\n") ?? []).flatMap((ref) => { const [name, leads] = ref.split(" "); return name && !leads ? [name] : []; }), here = new Set(all);
+  return all.map((name) => name.startsWith("refs/heads/") ? name.slice("refs/heads/".length) : here.has(name.replace("refs/remotes/", "refs/heads/")) ? name : name.slice("refs/remotes/".length)).slice(0, MOST_BRANCHES);
 }
 
 /** The files that differ from the last commit, or from where the branch began: what is committed since, staged, unstaged and new. `into`: which branch the pull request of a branch is to go into. */

@@ -235,6 +235,12 @@ export const FILE_WAYS: Ways = {
     // the last one cannot come up to the edge, and is the one all the same
     await row(10).click();
     await until(async () => await now() === "Part 10");
+    // read anew with other headings, nobody is at the one of that number any more
+    pc.files.set(`${SHOP}/docs/plan.md`, `# Begun\n\n${"Words before it. ".repeat(20)}\n\n${pc.files.get(`${SHOP}/docs/plan.md`)}`);
+    await page.getByRole("button", { name: "More" }).last().click();
+    await page.getByText("Load again", { exact: true }).click();
+    await see(list.getByRole("button", { name: "Begun", exact: true }));
+    await until(async () => await now() !== "Part 9");
     await page.getByRole("button", { name: "Contents", exact: true }).click();
     await gone(list);
     // in a narrow window it is the menu, as it was
@@ -274,8 +280,16 @@ export const FILE_WAYS: Ways = {
     ok(last !== first);
     await press("ArrowDown");
     equal(await at(), last);
+    // Enter opens it, and so does the space bar the next one
     await press("Enter");
-    await see(page.locator("[data-box]:not([hidden])").getByText(last, { exact: true }).first());
+    await see(page.locator(`[data-box]:not([hidden]) section[aria-label="${last}"]`));
+    await page.getByRole("button", { name: "shop", exact: true }).click();
+    await src.focus();
+    await press("ArrowRight");
+    await see(page.getByRole("link", { name: /^zz\.ts/ }));
+    await page.getByRole("link", { name: /^zz\.ts/ }).focus();
+    await press("Space");
+    await see(page.locator('[data-box]:not([hidden]) section[aria-label="zz.ts"]'));
   } },
   "a branch is compared with the one somebody names, and long lines of nothing new fold to one": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     const file = pc.changes!.files[1]!, all = pc.changes = { ...pc.changes!, files: [file] }, lines = ["one", "two", "three", "-four", "+FOUR", "five", "six", "seven"];
