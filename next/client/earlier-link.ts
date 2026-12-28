@@ -4,12 +4,12 @@ const NAMES = ["machine", "ws", "pane", "view", "file", "sidebar", "settings", "
 const PAGES = ["appearance", "chat", "terminal", "alerts", "shortcuts", "agents", "permissions", "models", "usage", "runtime", "devices", "github", "experimental", "about", "account"];
 /** The groups of the new settings that a link can lead to, by the page they stand on. */
 const GROUPS: Readonly<Record<string, readonly string[]>> = {
-  appearance: ["typography", "interface", "sidebar", "sidebar-more", "typography-more"], chat: ["conversation", "composer", "quick-replies", "file-viewer"], terminal: ["terminal-more"], alerts: ["alert-pcs"],
+  appearance: ["typography", "interface", "sidebar", "sidebar-more", "typography-more"], chat: ["conversation", "composer", "quick-replies", "file-viewer", "file-viewer-more"], terminal: ["terminal-more"], alerts: ["alert-pcs"],
   agents: ["agent-skills", "integrations", "install"], usage: ["accounts"], experimental: ["experimental-agents"], devices: ["devices", "remote-more", "sidebar-pcs", "devices-more", "phone-more", "relay", "relay-usage"], github: ["github-accounts"],
 };
 /** Those the earlier ones call otherwise or keep apart; after a slash the page that begins with it. */
 const CALLED: Readonly<Record<string, string>> = {
-  "chat-more": "conversation", "composer-more": "composer", "file-viewer-more": "file-viewer", links: "file-viewer", phone: "devices", remote: "devices", connect: "devices", "connect-others": "devices", pcs: "devices",
+  "chat-more": "conversation", "composer-more": "composer", links: "file-viewer", phone: "devices", remote: "devices", connect: "devices", "connect-others": "devices", pcs: "devices",
   "other-accounts": "accounts", "usage-accounts": "accounts", "usage-connection": "accounts", "plan-limits": "/usage", theme: "/appearance", terminal: "/terminal", alerts: "/alerts", shortcuts: "/shortcuts",
   "agents-installed": "/agents", "agent-models": "/models", "agent-claude": "/models", "agent-codex": "/models", "agent-permissions": "/permissions", runtime: "/runtime", github: "/github", experimental: "/experimental",
   account: "/account", updates: "/about", "herdr-update": "/about", telemetry: "/about",
@@ -23,12 +23,6 @@ function placeOf(section: string): { page: string; group?: string } | null {
 }
 const OWN = "shell-pc-";
 
-/** What this device knows of what a link names. */
-export interface Known {
-  /** Whether the list has this PC, which the browser reaches by itself. */
-  listed: (server: string) => boolean;
-}
-
 /** Whether `search` is that of a link of the earlier client. */
 export const isEarlier = (search: string): boolean => { const want = new URLSearchParams(search); return NAMES.some((name) => want.has(name)); };
 
@@ -41,10 +35,9 @@ function newWork(want: URLSearchParams): string | null {
 }
 
 /** The screen that shows what a link of the earlier client did, or the nearest one. With the workspace that it names beside the pane, by which the screens see whether it is still the same one (next/client/linked.ts). */
-export function arrival(search: string, { listed }: Known): string {
+export function arrival(search: string): string {
   const want = new URLSearchParams(search);
   const named = want.get("machine") || "local", machine = named.startsWith(OWN) ? named.slice(OWN.length) : named, pane = want.get("pane"), file = want.get("file");
-  if (machine !== named && !listed(machine)) return "/";
   const pc = machine === "local" ? "" : `/pc/${encodeURIComponent(machine)}`, ws = want.get("ws"), settings = want.get("settings"), create = want.get("new");
   const read = want.get("read");
   if (read?.trim()) return `${pc}/file/${encodeURIComponent(read)}`;
@@ -59,7 +52,7 @@ export function arrival(search: string, { listed }: Known): string {
   }
   // by its whole path a file needs no pane
   if (!pane && file && /^(?:\/|[A-Za-z]:[\\/])/.test(file)) return `${pc}/file/${encodeURIComponent(file)}`;
-  if (!pane && !ws) return "/";
+  if (!pane && !ws) return `${pc}/`;
   // Resolve the workspace before laying settings over it. Even without a workspace name, a remote pane may need
   // the earlier screens if its PC is still on an older Ovis.
   const at = pane ? `pane/${encodeURIComponent(pane)}${file ? `/file/${encodeURIComponent(file)}` : want.get("view") === "terminal" ? "/terminal" : ""}` : "";
