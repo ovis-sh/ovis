@@ -3614,6 +3614,8 @@ export const WAYS: Ways = {
     // a command stands at the beginning alone
     await box(page).fill("/compa");
     await until(async () => await rows.count() === 1 && (await rows.first().innerText()).startsWith("/compact"));
+    await page.keyboard.press("Enter");
+    await until(async () => (await box(page).inputValue()).startsWith("/compact"));
     await box(page).fill("see /compa");
     await Bun.sleep(200);
     equal(await rows.count(), 0);
@@ -12547,6 +12549,79 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => pc.terminal("late").opened === 1);
     await page.keyboard.type("exit\n");
     equal(pc.terminal("late").typed, "");
+  } },
+
+  "what changed says of a picture, of a conflict and of a repository without a branch what they are, and shows the tests again that somebody hid": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const file = (name: string): Locator => page.getByRole("button", { name, exact: true }), of = (path: string, what: "changed" | "conflict") => ({ path, was: null, what, added: null, removed: null, now: path });
+    pc.changes = { ...pc.changes!, branch: null, files: [of("logo.png", "changed"), of("src/both.ts", "conflict"), of("tests/pay.test.ts", "changed")] };
+    pc.patches.set("logo.png", "diff --git a/logo.png b/logo.png\nindex 1..2 100644\nBinary files a/logo.png and b/logo.png differ\n");
+    pc.patches.set("src/both.ts", "@@ -1,1 +1,5 @@\n+<<<<<<< HEAD\n const one = 1;\n+=======\n+const one = 2;\n+>>>>>>> theirs\n");
+    pc.patches.set("tests/pay.test.ts", "@@ -1,1 +1,1 @@\n-it(1);\n+it(2);\n");
+    await open("/pane/pay/changes");
+    await see(page.getByText("No branch", { exact: true }));
+    await see(page.getByText("Ovis cannot show this file."));
+    await see(file("src/both.ts").getByTitle("In conflict"));
+    await file("src/both.ts").tap();
+    await see(page.getByText(">>>>>>> theirs"));
+    await page.getByRole("button", { name: "Hide test files" }).tap();
+    await gone(file("tests/pay.test.ts"));
+    await page.getByRole("button", { name: "Show test files" }).tap();
+    await see(file("tests/pay.test.ts"));
+    equal(await page.getByText("1 test file hidden").count(), 0);
+  } },
+
+  "a change of very many lines draws those one sees, and its last line is there at the end": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const all = 30_000;
+    pc.changes = { ...pc.changes!, files: [{ path: "src/made.ts", was: null, what: "changed", added: all, removed: 0, now: "m1" }] };
+    pc.patches.set("src/made.ts", `@@ -1,0 +1,${all} @@\n${Array.from({ length: all }, (_, n) => `+line ${n + 1} of it\n`).join("")}`);
+    await open("/pane/pay/changes");
+    const lines = page.locator(".lines"), drawn = (): Promise<number> => lines.locator("[data-n]").count();
+    await see(lines.getByText("line 1 of it", { exact: true }));
+    ok(await drawn() < 3_000, `${await drawn()} lines are drawn at once`);
+    await lines.evaluate((lines) => { lines.scrollTop = lines.scrollHeight; });
+    const last = lines.locator(`[data-n="${all}"]`);
+    await until(async () => await last.count() === 1);
+    await lines.evaluate((lines) => { lines.scrollTop = lines.scrollHeight; });
+    await until(() => last.evaluate((row) => { const { top } = row.getBoundingClientRect(), box = row.closest(".lines")!.getBoundingClientRect(); return top >= box.top && top < box.bottom; }));
+    ok(await drawn() < 6_000, `${await drawn()} lines are drawn at the end`);
+  } },
+
+  "a line of what changed is picked and written about by the keys alone, and not where no agent would read it": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const picked = async (): Promise<string> => (await page.locator("[data-picked]").allTextContents()).join(), note = page.getByRole("textbox", { name: "Note" }), lines = page.locator(".lines");
+    await open("/pane/pay/changes");
+    await page.getByRole("button", { name: "src/routes/payments.ts", exact: true }).click();
+    await see(page.getByText("Pick a line to add a note."));
+    const texts = await lines.locator("[data-n]").allTextContents();
+    await lines.focus();
+    await until(() => lines.evaluate((lines) => lines === document.activeElement));
+    await page.keyboard.press("ArrowDown");
+    await until(async () => await picked() !== "");
+    equal(await picked(), texts[0]);
+    await page.keyboard.press("ArrowDown");
+    await until(async () => await picked() === texts[1]);
+    await page.keyboard.press("ArrowUp");
+    await until(async () => await picked() === texts[0]);
+    await page.keyboard.press("Enter");
+    await until(() => note.evaluate((field) => field === document.activeElement));
+    await page.keyboard.type("why");
+    // the arrows are the field's now
+    await page.keyboard.press("ArrowDown");
+    equal(await picked(), texts[0]);
+    await page.keyboard.press("Control+Enter");
+    await gone(note);
+    await see(page.getByText(/^Note added/));
+    // the keys go on from that line
+    await until(() => lines.evaluate((lines) => lines === document.activeElement));
+    await page.keyboard.press("ArrowDown");
+    await until(async () => await picked() === texts[1]);
+    pc.change("pay", { agent: null });
+    await gone(page.getByRole("button", { name: "Add a note" }));
+    await see(lines);
+    pc.change("pay", { agent: { id: "claude", name: "Claude Code" } });
+    await see(page.getByRole("button", { name: "Add a note" }));
   } },
 
   "a note on a changed line is there again after a reload, until it goes with the message": { async walk({ page, pc, open }) {
