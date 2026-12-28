@@ -137,16 +137,17 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
   // into the box, with their files where they were sent from here, before what was begun since; and out of the chat, whose record does not have them
   const returned = (messages: Back): void => {
     const all = messages.map(({ request, text }): Draft => {
-      const { what, why } = outbox.items().find((item) => item.request === request) ?? {};
+      const { what, why, noEnter } = outbox.items().find((item) => item.request === request) ?? {};
       outbox.forget(request);
       if (why) setLacks(t.why[why]);
+      if (noEnter) setLacks(t.messageUnclear);
       return what?.kind === "message" ? asDraft(what) : { text, files: [] };
     });
     all.push(drafts.of(draftKey));
     drafts.put(draftKey, all.reduce((before, next) => joined(before, next)));
   };
   // Keep a refused first message in the box, ahead of anything written since.
-  const [lacks, setLacks] = useState<string | null>(null), lost = sent.some((one) => one.what.kind === "message" && isOpen(one)) ? [] : sent.flatMap(({ request, what, state, why }) => what.kind === "message" && state === "refused" && (why === "not_installed" || why === "signed_out" || why === "linked" || (what.begun && (why === "conversation" || why === "no_agent"))) ? [{ request, text: what.text }] : []);
+  const [lacks, setLacks] = useState<string | null>(null), lost = sent.some((one) => one.what.kind === "message" && isOpen(one)) ? [] : sent.flatMap(({ request, what, state, why, noEnter }) => what.kind === "message" && (state === "unclear" && noEnter || state === "refused" && (why === "not_installed" || why === "signed_out" || why === "linked" || (what.begun && (why === "conversation" || why === "no_agent")))) ? [{ request, text: what.text }] : []);
   const opened = useOpened((pane.handed ?? pane.page) !== undefined);
   const last = question && answerTo(sent, address, question), taken = last?.state === "delivered" ? last.request : undefined;
   // one that was taken before the question came up: somebody has come back to it since
