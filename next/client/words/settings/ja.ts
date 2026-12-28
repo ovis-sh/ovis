@@ -175,6 +175,7 @@ export const words: SettingsWords = {
     speed: { label: "このデバイスの応答速度" },
   },
   old: {
+    installApp: "Ovis をアプリとしてインストール", installHelp: "専用のウィンドウとアイコンで開けます。",
     sidebar: "サイドバー", fileFormat: "ファイル形式", import: "読み込む", record: "記録", resetShortcuts: "ショートカットをリセット", editKeyBar: "キーバーを編集", sendTest: "テスト送信", copy: "コピー", install: "インストール",
     offHere: "このデバイスではオフ", alertsOff: "通知オフ", sent: "テスト通知を送信しました。このデバイスに通知が届いたか確認してください。", sendFailed: "テスト通知を送信できませんでした。もう一度お試しください。", missing: "このデバイスのプッシュ通知の登録がありません。通知をもう一度オンにしてください。",
     gone: "このデバイスの通知の接続が切れました。通知をもう一度オンにして、接続し直してください。", onAgain: "通知をもう一度オンにする", onlyWatches: "このデバイスは閲覧専用です。", sending: "送信中…",

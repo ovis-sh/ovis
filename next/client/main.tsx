@@ -11,6 +11,7 @@ import { BTN_PRIMARY } from "./buttons.ts";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
 import { cameAlone, drawn, go, isLeaving, led, onNavigate, removed } from "./go.ts";
+import "./app-offer.ts";
 import { ON_HOME } from "./home.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, isHere, tellHere } from "./here.ts";

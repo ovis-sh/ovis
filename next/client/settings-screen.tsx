@@ -1,4 +1,4 @@
-import { AppWindow, ArrowDownUp, ArrowLeft, Bell, BellRing, Bot, Brain, CheckCheck, ChevronLeft, ChevronRight, CircleDot, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileText, FlaskConical, FoldVertical, Gauge, GitPullRequest, Globe, Hand, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, ListTree, LockKeyhole, type LucideIcon, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Monitor, Mouse, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, Paperclip, Plus, Rows3, Search, Server, ShieldAlert, ShieldCheck, Sparkles, SquareTerminal, SunMoon, TextCursorInput, Timer, Type, Vibrate, Volume2, WrapText, X, ALargeSmall } from "lucide-react";
+import { AppWindow, ArrowDownUp, ArrowLeft, Bell, BellRing, Bot, Brain, CheckCheck, ChevronLeft, ChevronRight, CircleDot, ClipboardCopy, ClipboardPaste, Code, CornerDownLeft, Cpu, ExternalLink, FileText, FlaskConical, FoldVertical, Gauge, GitPullRequest, Globe, Hand, History, Image as ImageIcon, Info, Keyboard, Languages, Layers, ListChecks, ListTree, LockKeyhole, type LucideIcon, MessageCircleQuestionMark, MessageSquare, MessageSquareReply, MessagesSquare, Monitor, MonitorDown, Mouse, MoveHorizontal, MoveVertical, OctagonX, Palette, PanelBottom, Paperclip, Plus, Rows3, Search, Server, ShieldAlert, ShieldCheck, Sparkles, SquareTerminal, SunMoon, TextCursorInput, Timer, Type, Vibrate, Volume2, WrapText, X, ALargeSmall } from "lucide-react";
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { DEFAULT_KEY_BAR_LAYOUT, editKeyBar, type KeyBarEdit, keyBarEditRefusal, keyBarItemId, keyBarItemLabel, type KeyBarLayout, keyBarLayoutOf } from "../../packages/terminal/index.ts";
 import { isOrdered, keepOrder, type Order, orderNow } from "./agent-order.ts";
@@ -7,6 +7,7 @@ import { Awaited } from "./awaited.tsx";
 import { chatSettings, DEFAULT_REPLIES } from "./chat/settings.ts";
 import { copyTold } from "./copy.ts";
 import { go } from "./go.ts";
+import { install, offerNow, onOffer } from "./install-app.ts";
 import { later } from "./later.ts";
 import type { ScreenProps } from "./main.tsx";
 import { ONE_SIDED } from "./one-sided.ts";
@@ -25,6 +26,7 @@ import { type AppAlertsNow, HOME, inAppAlerts, NARROW } from "./way.ts";
 import { isOutdated, t } from "./words.ts";
 import type { SettingsWords } from "./words/settings/en.ts";
 import { report } from "./timings.ts";
+import { alongWith } from "./twin-themes.ts";
 type Group = keyof SettingsWords["groups"];
 type ThemeKey = keyof SettingsWords["themes"];
 /** The pages in the order and under the headings of today's settings. */
@@ -73,7 +75,11 @@ function ThemeStrip({ w, own, watchOnly, side, onSide }: { w: SettingsWords; own
     look();
   }, [side, active, here, brought.length]);
   useEffect(() => { if (!strip.current) return; const sizes = new ResizeObserver(look); sizes.observe(strip.current); return () => sizes.disconnect(); }, []);
-  const card = (id: ThemeKey) => cardOf(id, w.themes[id], PALETTES[`${id.replace(/-(?:latte|day)$/, "")} ${modeOf(id)}`]!.split(" "), !imported && active === id, () => set(key, id, own));
+  const card = (id: ThemeKey) => cardOf(id, w.themes[id], PALETTES[`${id.replace(/-(?:latte|day)$/, "")} ${modeOf(id)}`]!.split(" "), !imported && active === id, () => {
+    const also = typeof fields(saved("ovis:custom-themes"))[other] === "string" ? undefined : alongWith(id, side, active, chosen(other));
+    set(key, id, own);
+    if (also) set(`${other}Theme`, also, own);
+  });
   const rule = <span className="mt-1.5 mb-5 w-px flex-none bg-line-strong" aria-hidden="true" />;
   const cardOf = (id: string, name: string, [bg, panel, raised, line, accent, text, dim, primary]: readonly string[], on: boolean, choose: () => void) => {
     const bar = (background: string | undefined, width = "") => <i className={`block h-0.75 rounded-full ${width}`} style={{ background }} />;
@@ -312,6 +318,11 @@ function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: reado
   </>;
 }
 
+function InstallRow({ w }: { w: SettingsWords }) {
+  const offer = useSyncExternalStore(onOffer, offerNow);
+  return offer && <Row icon={MonitorDown} label={w.old.installApp} help={w.old.installHelp}><button type="button" className={BTN} aria-label={w.old.installApp} onClick={() => void install()}>{w.old.install}</button></Row>;
+}
+
 function SpeedRow({ w }: { w: SettingsWords }) {
   const [{ count, first, text }] = useState(report);
   return <Row icon={Gauge} label={w.rows.speed.label} state={count === 0 ? w.about.noTimings : first === null ? w.about.timed(count) : w.about.firstScreen(first)}>
@@ -370,7 +381,7 @@ export function SettingsView({ pcs, at, w, close }: ScreenProps & { w: SettingsW
     : id === "alerts" ? <AlertsPage w={w} own={own} pcs={pcs} />
     : id === "shortcuts" ? <Shortcuts w={w} />
     : id === "devices" ? <LazyDevices pcs={pcs} watchOnly={watchOnly} on={on} load={<Card group="remote-more"><SwitchRow label={w.appearance.pcLoad} note={w.help.pcLoad} usual checked={settings.pcLoad} onChange={(v) => set("pcLoad", v, own)} /></Card>}>
-      <Card group="phone-more" title={w.sections.thisDevice}><SwitchRow label={w.chat.keepScreenOn} note={w.help.keepScreenOn} usual={false} checked={settings.staysLit} onChange={(v) => set("keepScreenOn", v, own)} /></Card>
+      <Card group="phone-more" title={w.sections.thisDevice}><InstallRow w={w} /><SwitchRow label={w.chat.keepScreenOn} note={w.help.keepScreenOn} usual={false} checked={settings.staysLit} onChange={(v) => set("keepScreenOn", v, own)} /></Card>
     </LazyDevices>
     : id === "github" ? <LazyGitHub pcs={pcs} watchOnly={watchOnly} />
     : id === "about" ? <AboutPage w={w} own={own} watchOnly={watchOnly} />

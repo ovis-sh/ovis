@@ -60,6 +60,10 @@ function deviceLine(d: PairedDevice, watching: boolean, now: number): string {
   return dw.devices.lastSeen(when);
 }
 
+interface Renaming { id: string; label: string; busy: boolean; error: string | null }
+/** The name that was being typed for a device as the settings were closed. */
+let typed: Renaming | null = null;
+
 /** Settings → PCs & devices (with Account card at top, matching today's SettingsDevicesPage order). */
 export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: readonly PcView[]; watchOnly: boolean; on: boolean; /** the rows of this device, which the settings keep */ load?: ReactNode; children?: ReactNode }) {
   const own = ownOf(pcs), ownLive = own.connection === "live";
@@ -68,7 +72,9 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
   const [account, setAccount] = useState<{ kind: "loading" | "ok" | "error"; data?: AccountStatus; error?: string }>({ kind: "loading" });
   const [devices, setDevices] = useState<PairedDevice[] | null>(null), [revokeAllLocal, setRevokeAllLocal] = useState(false);
   const [devError, setDevError] = useState<string | null>(null), [checking, setChecking] = useState(false), [pairedNote, setPairedNote] = useState<string | null>(null), [pairingSelf, setPairingSelf] = useState(false);
-  const [renamingDev, setRenamingDev] = useState<{ id: string; label: string; busy: boolean; error: string | null } | null>(null);
+  const [renamingDev, setRenamingDev] = useState<Renaming | null>(() => typed);
+  // an alert that is tapped closes the settings: whoever comes back finds the name as they left it
+  useEffect(() => { typed = renamingDev && { ...renamingDev, busy: false }; }, [renamingDev]);
   const [renamingPc, setRenamingPc] = useState<PcView | null>(null), [pcBusy, setPcBusy] = useState<string | null>(null), [pcError, setPcError] = useState<Retryable | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null), [connectOpen, setConnectOpen] = useState<"any" | "phone" | null>(null);
   const [revokedAllNote, setRevokedAllNote] = useState(false), [signedOutNote, setSignedOutNote] = useState(false);

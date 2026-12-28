@@ -175,6 +175,7 @@ export const words: SettingsWords = {
     speed: { label: "此设备的响应速度" },
   },
   old: {
+    installApp: "将 Ovis 安装为应用", installHelp: "拥有独立的窗口和图标。",
     sidebar: "侧边栏", fileFormat: "文件格式", import: "导入", record: "录制", resetShortcuts: "重置快捷键", editKeyBar: "编辑按键栏", sendTest: "发送测试", copy: "复制", install: "安装",
     offHere: "在此设备上已关闭", alertsOff: "提醒已关闭", sent: "测试提醒已发送。请检查此设备是否收到。", sendFailed: "无法发送测试提醒。请重试。", missing: "此设备没有推送订阅。请重新开启提醒。",
     gone: "此设备的提醒连接已失效。请重新开启提醒以重新连接。", onAgain: "重新开启提醒", onlyWatches: "此设备只能查看。", sending: "正在发送…",
