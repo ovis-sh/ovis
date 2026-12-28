@@ -259,12 +259,11 @@ export class Drafts {
     // with files alone the words stay what they were begun as
     this.put(pane, { ...all, ...!draft.text && { to: now.to } }, keeps(all.text));
   }
-  /** Whether pictures of this box are still to come from the store: until it has said what it has, their names stand there alone. */
+  /** Whether the words in this box name pictures that are not here: the store has not given them yet, or never had them. Once somebody writes on there the names are words of theirs. */
   lacks(pane: string): boolean {
-    if (!this.#early || this.of(pane).to !== undefined) return false;
-    const place = this.#place(pane), there = place === null ? null : recall(place), labels = there === null ? null : recall(LABELS + place);
-    // what was written since is noted anew, and names no picture that is not here
-    return (labels !== null && (JSON.parse(labels) as Labelled).named === there) || (noted(this.#id(pane))[0]?.is?.set !== undefined && !this.of(pane).pictures?.size);
+    if (this.of(pane).to !== undefined) return false;
+    const id = this.#id(pane), own = this.#own.get(id), place = this.#place(pane), there = place === null ? null : recall(place), labels = there === null ? null : recall(LABELS + place), { named, set } = labels === null ? {} as Partial<Labelled> : JSON.parse(labels) as Labelled, is = noted(id)[0]?.is;
+    return (set !== undefined && named === there && set !== own?.set) || (is?.set !== undefined && own?.text !== undefined && is.named === own.text && is.set !== own.set);
   }
   /** Whether this device's disk has the words that were just put into this box; undefined where it takes long to say so. */
   stands(pane: string): Promise<boolean | undefined> {

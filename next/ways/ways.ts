@@ -2691,7 +2691,8 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     const rows = page.locator("form li"), picks = (name: string): Promise<void> => page.locator("input[type=file]").setInputFiles({ name, mimeType: "image/png", buffer: Buffer.from("12345") });
     const has = (text: string, files: string): Promise<void> => until(async () => await box(page).inputValue() === text && (await rows.allTextContents()).join() === files).catch(async () => { throw new Error(JSON.stringify([text, files, await box(page).inputValue(), await rows.allTextContents()])); });
-    let other: Page | undefined;
+    const lacks = page.getByText("Not sent: this device does not have the images of this message yet.");
+    let other: Page | undefined, sent = 0;
     // where the words stand for the earlier client too, and where they stand in no place of its
     for (const isKnown of [true, false]) {
       if (!isKnown) await unknownRun(page);
@@ -2710,7 +2711,7 @@ export const WAYS: Ways = {
       // the store alone has the picture: until it says so its name stands there
       await has("[a.png] Like this", "");
       await box(page).press("ControlOrMeta+Enter");
-      await see(page.getByText("Not sent: the images of this message are still loading on this device."));
+      await see(lacks);
       await letsGo(other);
       await has("[Image #1] Like this", "[Image #1]a.png");
       // a picture that never came there is gone with the page, and its name says which one it was
@@ -2724,10 +2725,28 @@ export const WAYS: Ways = {
       await storeSaid(page);
       ok(!/\[Image #2\]/.test(await box(page).inputValue()) && /\[b\.png\]/.test(await box(page).inputValue()), await box(page).inputValue());
       ok((await rows.allTextContents()).join().includes("a.png"));
-      equal(pc.typed.length, 0);
-      await box(page).fill("");
-      for (const remove of await page.getByRole("button", { name: /^Remove / }).all()) await remove.click();
+      await box(page).press("ControlOrMeta+Enter");
+      await see(lacks);
+      equal(pc.typed.length, sent);
+      // whoever writes on there sends it as it stands
+      await box(page).press("End");
+      await page.keyboard.type("!");
+      await box(page).press("ControlOrMeta+Enter");
+      sent += 1;
+      await until(() => pc.typed.length === sent);
+      match(pc.typed.at(-1)!, /\[b\.png\] ?!.*a\.png$/);
       await has("", "");
+      // a store that says nothing keeps nobody from sending a picture that is here
+      await blocks(other);
+      await page.reload();
+      await see(box(page));
+      await picks("c.png");
+      await has("[Image #1] ", "[Image #1]c.png");
+      await box(page).press("ControlOrMeta+Enter");
+      sent += 1;
+      await until(() => pc.typed.length === sent);
+      match(pc.typed.at(-1)!, /\[Image #1\]  Image 1: .*c\.png$/);
+      await letsGo(other);
       await written(page);
     }
   } },
