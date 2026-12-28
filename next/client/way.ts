@@ -1,7 +1,6 @@
 import { TODAY } from "../protocol/first.ts";
 import type { Entity } from "../protocol/v1.ts";
 import { inItsPlace, overSocket, withRoom } from "./over-socket.ts";
-import { OUT, remember } from "./remember.ts";
 
 /**
  * A PC this device reaches by itself. `id` is what today's Ovis keeps of it on this device under; null for the one the page belongs to. `name` is what somebody called it on this device or for their account; empty: as it calls itself.
@@ -18,7 +17,7 @@ export type Answered = "done" | "changed" | "expired" | "old_sign_in" | "other_s
 export interface Joining { readonly id: string; /** Whose account it waits for: the sign-in as `Way.signedInAs` names it. */ readonly as: string; readonly name: string; readonly os: string | null; readonly country: string | null; readonly city: string | null; readonly at: number; readonly until: number; readonly add: () => Promise<Answered>; readonly refuse: () => Promise<Answered> }
 
 /** Why something of the account was not done. `new_way_in`: the way somebody signed in by was only just added to it. */
-export type AccountRefusal = "signed_out" | "unreachable" | "old_sign_in" | "other_sign_in" | "new_way_in" | "too_many" | "came_back" | "renews" | WayRefusal | "failed";
+export type AccountRefusal = "signed_out" | "unreachable" | "old_sign_in" | "other_sign_in" | "new_way_in" | "too_many" | "came_back" | "renews" | "newer_device" | WayRefusal | "failed";
 /** Of a way to sign in. `in_use`: another account has it. */
 export type WayRefusal = "in_use" | "has_it" | "last_way" | "two_step" | "two_step_unknown" | "denied";
 export type SignInEnd = "done" | "leaves" | "cancelled" | "denied" | "expired" | "unreachable" | "other" | "failed";
@@ -177,13 +176,6 @@ export const whyAt = (address: string): string => way.why?.(address) ?? devicesA
 /** Today's Ovis for one thing that only it asks, by a card of its own, and not from then on: another window opens as before. */
 export const visitAt = (): string => FIRST_HERE ? way.settings?.(backHere()) ?? `/?${new URLSearchParams({ [TODAY]: backHere() })}` : today();
 const backHere = (): string => (screenAt(location.href).slice(HOME.length) || "/") + location.search;
-/** What let this device in is over, as somebody pressed for: nothing of before is shown, and the door of the PC stands there (main.tsx). */
-export function letOut(): void {
-  if (!SERVED) return location.replace(visitAt());
-  remember(OUT, "1");
-  // other windows hear it from the store, and this one does not
-  dispatchEvent(new Event(OUT));
-}
 export const { drawsIn } = way;
 /** Every request of the client, whichever way it goes: what all of them say belongs here. */
 export const fetch: Way["fetch"] = (url, init) => way.fetch(url, init?.method ? { ...init, headers: { "x-ovis-screen": width(), ...init.headers as Record<string, string> } } : init);

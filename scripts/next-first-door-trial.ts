@@ -592,11 +592,108 @@ try {
   await inNew(forgets.page, ids[1]!);
   note("a PC is forgotten by a second answer, also one that is off, and the others stay");
 
+  // the other one that is called so is told from it by the beginning of its id, and each leads to itself
+  const long = "The cloud machine that builds the shop at night", alike = [await startPc(long), await startPc(long)], both: string[] = [];
+  running.push(...alike);
+  for (const pc of alike) {
+    const offer = await pc.offer();
+    await forgets.page.goto(links(offer));
+    await read(forgets.page);
+    await button(forgets.page, "Connect").tap();
+    await inNew(forgets.page, offer.server_id);
+    both.push(offer.server_id);
+  }
+  // four signs of it, or as many as it takes
+  const signs = [4, 5, 6, 7, 8, 9, 10, 11, 12].find((many) => new Set(both.map((id) => id.slice(0, many))).size === 2)!, told = both.map((id) => `${long} · ${id.slice(0, signs)}`);
+  await forgets.page.goto(`${APP}/#pcs`);
+  for (const name of told) await button(forgets.page, `Forget ${name}`).waitFor();
+  assert.equal(await button(forgets.page, long).count(), 0, "one of them stands there as if it were the only one");
+  // a phone has no room for such a name, and what tells the two apart is seen all the same: within its button, and not under what it says at its end
+  for (const id of both) {
+    const tail = forgets.page.getByText(`· ${id.slice(0, signs)}`), seen = await tail.evaluate((tail) => { const { left, right } = tail.getBoundingClientRect(), row = tail.closest("li")!, says = row.querySelector("[role=status]")!.getBoundingClientRect(), button = tail.closest("button")!.getBoundingClientRect(); return { left, right, from: button.left, to: Math.min(button.right, says.width > 0 ? says.left : button.right), cut: tail.scrollWidth > tail.clientWidth }; });
+    assert.ok(seen.left > seen.from && seen.right <= seen.to && !seen.cut, `what tells it apart is not in sight: ${JSON.stringify(seen)}`);
+  }
+  await shot(forgets.page, "twins");
+  await button(forgets.page, `Forget ${told[0]!}`).tap();
+  const which = forgets.page.getByRole("alertdialog", { name: `Forget ${told[0]!}?` });
+  await which.waitFor();
+  await which.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 650))); }));
+  await which.getByRole("button", { name: "Cancel" }).tap();
+  await which.waitFor({ state: "hidden" });
+  await button(forgets.page, told[1]!).tap();
+  await inNew(forgets.page, both[1]!);
+  note("two PCs of one name are told apart on the first page");
+
   // no PC is on, and none is needed for it
   const last = await device();
   await last.page.goto(`${APP}/`);
   await button(last.page, "Sign in with GitHub").tap();
+  // small, or on its side: a tap of Playwright scrolls even what no finger can, so it is a finger that brings each into sight
+  const size = last.page.viewportSize()!, finger = await last.context.newCDPSession(last.page);
+  const reaches = async (what: string, width: number, height: number): Promise<void> => {
+    await last.page.setViewportSize({ width, height });
+    const isSeen = (): Promise<boolean> => button(last.page, what).evaluate((one) => { const { top, bottom } = one.getBoundingClientRect(); return top >= 0 && bottom <= innerHeight; });
+    await button(last.page, what).waitFor();
+    assert.equal(await isSeen(), false, `${what} is in sight without a swipe at ${width} x ${height}, which shows nothing`);
+    // down near the lower edge, up along the window, off again: until it is in sight, or for longer than either page is
+    for (let swipes = 0; swipes < 12 && !await isSeen(); swipes += 1) {
+      const x = width - 12, touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) => finger.send("Input.dispatchTouchEvent", { type, touchPoints: y === undefined ? [] : [{ x, y }] });
+      await touch("touchStart", height - 40);
+      for (let y = height - 60; y > 60; y -= 20) await touch("touchMove", y);
+      await touch("touchEnd");
+      await last.page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
+    }
+    assert.equal(await isSeen(), true, `no finger brings ${what} into sight at ${width} x ${height}`);
+    // it runs on for a while after the finger, and a tap would only stop it
+    await last.page.evaluate(() => new Promise<void>((done) => {
+      const page = document.querySelector("main")!;
+      let at = page.scrollTop, still = 0;
+      const looks = (): void => { still = page.scrollTop === at ? still + 1 : 0; at = page.scrollTop; if (still > 12) done(); else requestAnimationFrame(looks); };
+      looks();
+    }));
+  };
+  await button(last.page, "Manage account").waitFor();
+  await reaches("Open", 667, 375);
+  // a keyboard lies over the page and tells of it by the visual viewport alone (Safari), or makes the page itself lower (the apps)
+  await last.page.setViewportSize({ width: 375, height: 667 });
+  const field = last.page.getByRole("textbox"), keys = (up: boolean): Promise<void> => last.page.evaluate((up) => {
+    Object.defineProperty(visualViewport, "height", { configurable: true, get: () => innerHeight - (up ? 234 : 0) });
+    visualViewport!.dispatchEvent(new Event("resize"));
+  }, up);
+  const ends = async (): Promise<number[]> => Promise.all([field, button(last.page, "Open")].map((one) => one.evaluate((of) => of.getBoundingClientRect().bottom)));
+  await field.focus();
+  assert.ok((await ends()).every((end) => end > 433), "the keyboard would hide nothing, which shows nothing");
+  await keys(true);
+  assert.ok((await ends()).every((end) => end <= 433 && end > 60), "the field for an address is behind the keyboard");
+  // somebody looks closer, and the keyboard goes meanwhile
+  await last.page.evaluate(() => {
+    for (const [key, is] of [["scale", 2], ["height", 333.5]] as const) Object.defineProperty(visualViewport, key, { configurable: true, get: () => is });
+    visualViewport!.dispatchEvent(new Event("resize"));
+  });
+  assert.equal(await last.page.locator("#root").evaluate((root) => root.clientHeight), 667, "to look closer is taken for a keyboard");
+  await last.page.evaluate(() => { Reflect.deleteProperty(visualViewport!, "scale"); });
+  await keys(true);
+  await keys(false);
+  assert.equal(await last.page.locator("#root").evaluate((root) => root.clientHeight), 667, "the page stays low once the keyboard is gone");
+  // Chromium brings a field into sight by itself as its window gets lower, and an iPhone does not: so the page is told what the app was seen to tell
+  await last.page.evaluate(() => {
+    document.querySelector("main")!.scrollTop = 0;
+    for (const [of, key] of [[visualViewport!, "height"], [document.documentElement, "clientHeight"]] as const) Object.defineProperty(of, key, { configurable: true, get: () => 300 });
+    document.getElementById("root")!.style.height = "300px";
+  });
+  assert.ok((await ends()).every((end) => end > 300), "the lower page would hide nothing, which shows nothing");
+  await last.page.evaluate(() => { visualViewport!.dispatchEvent(new Event("resize")); });
+  assert.ok((await ends()).every((end) => end <= 300 && end > 60), "the field for an address is behind the keyboard that makes the page lower");
+  await last.page.evaluate(() => {
+    for (const [of, key] of [[visualViewport!, "height"], [document.documentElement, "clientHeight"]] as const) Reflect.deleteProperty(of, key);
+    document.getElementById("root")!.style.removeProperty("height");
+    visualViewport!.dispatchEvent(new Event("resize"));
+  });
+  await field.blur();
   await button(last.page, "Manage account").tap();
+  await reaches("Delete account", 667, 375);
+  await last.page.setViewportSize(size);
+  note("a small screen is swiped to the end of the first page and of the account");
   await button(last.page, "Delete account").tap();
   const sure = last.page.getByRole("alertdialog", { name: "Delete account for good?" });
   await sure.getByText("It cannot be undone.").waitFor();
