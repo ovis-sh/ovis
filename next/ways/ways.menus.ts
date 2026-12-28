@@ -3763,11 +3763,21 @@ export const MENU_WAYS: Ways = {
     ok(await proposes() !== words, "it is there again");
     pc.change("pay", { status: "working", since: Date.now(), suggestion: undefined });
     await settles(page);
-    // proposed once more after that turn it is another one, though in the same words
-    pc.change("pay", { status: "done", since: Date.now() + 1_000, suggestion: words });
+    // proposed once more after that turn it is another one, though in the same words and where nobody knows since when it rests
+    pc.change("pay", { status: "done", since: undefined, suggestion: words });
+    await until(async () => await proposes() === words);
+    // one's own words answer it as well, and those that were held until now
+    await box.fill("something else");
+    await box.press("Alt+Enter");
+    await until(async () => await box.inputValue() === "" && await proposes() === words);
+    await page.locator(".mine", { hasText: "something else" }).getByRole("button", { name: "Send", exact: true }).click();
+    await until(async () => await proposes() !== words);
+    pc.change("pay", { status: "working" });
+    await settles(page);
+    pc.change("pay", { status: "done", suggestion: words });
     await until(async () => await proposes() === words);
     equal(await box.inputValue(), "");
-    deepEqual(pc.typed, [`pay gets ${words}`]);
+    deepEqual(pc.typed, [`pay gets ${words}`, "pay gets something else"]);
   } },
 
   "a held message that the browser's store does not give out holds up none behind it, and goes once it does": { ...PC, on: "chromium", async walk({ page, pc, open }) {
