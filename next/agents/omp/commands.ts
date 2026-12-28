@@ -47,34 +47,35 @@ async function skillsIn(folder: string): Promise<Skill[]> {
   return found;
 }
 
-/** Whether Git leaves a file alone, by the `.gitignore` of each folder above it in its repository. */
-async function ignoring(folder: string): Promise<(file: string) => boolean> {
-  const above: string[] = [];
-  for (let at = folder; ; at = dirname(at)) { above.unshift(at); if (at === dirname(at) || await isThere(join(at, ".git"))) break; }
-  const rules = (await Promise.all(above.map(async (base) => (await text(join(base, ".gitignore"), true) ?? "").split(/\r?\n/).flatMap((line) => {
-    const [, not, rooted, name, folder] = /^(!?)(\/?)(.*?)(\/?)[ \t]*$/.exec(line) ?? [];
-    return !name || line.startsWith("#") ? [] : [{ base, not: not === "!", folder: folder === "/", glob: new Bun.Glob((rooted || name.includes("/") ? "" : "**/") + name.replace(/[{}]/g, "\\$&")) }];
-  })))).flat();
-  return (file) => {
-    // what lies in a folder that is left alone is left alone with it
-    for (let at = above[0]!, rest = relative(at, file).split(sep); rest.length > 0; rest = rest.slice(1)) {
-      at = join(at, rest[0]!);
-      const last = rules.findLast(({ base, folder, glob }) => (!folder || rest.length > 1) && at.startsWith(base) && glob.match(relative(base, at).split(sep).join("/")));
-      if (last && !last.not) return true;
-    }
-    return false;
-  };
+interface Rule { base: string; not: boolean; folder: boolean; glob: Bun.Glob }
+/** What the `.gitignore` of a folder says of all that is in it. */
+const rulesOf = async (base: string): Promise<Rule[]> => (await text(join(base, ".gitignore"), true) ?? "").split(/\r?\n/).flatMap((line) => {
+  const [, not, rooted, name, folder] = /^(!?)(\/?)(.*?)(\/?)[ \t]*$/.exec(line) ?? [];
+  return !name || line.startsWith("#") ? [] : [{ base, not: not === "!", folder: folder === "/", glob: new Bun.Glob((rooted || name.includes("/") ? "" : "**/") + name.replace(/[{}]/g, "\\$&")) }];
+});
+/** Whether Git leaves a file alone by these rules, those of a folder after those of the ones above it. `top`: the highest that has any. */
+function isLeft(file: string, top: string, rules: readonly Rule[]): boolean {
+  // what lies in a folder that is left alone is left alone with it
+  for (let at = top, rest = relative(top, file).split(sep); rest.length > 0; rest = rest.slice(1)) {
+    at = join(at, rest[0]!);
+    const last = rules.findLast(({ base, folder, glob }) => { const path = relative(base, at).split(sep); return (!folder || rest.length > 1) && path[0] !== ".." && glob.match(path.join("/")); });
+    if (last && !last.not) return true;
+  }
+  return false;
 }
 /** The Markdown files of a folder; `deep`: and of those in it. */
 async function filesIn(folder: string, deep: boolean): Promise<string[]> {
   if (!await isThere(folder)) return [];
-  const left = await ignoring(folder), all: string[] = [], room = { left: 5_000 }, seen = new Set<string>();
+  const above: string[] = [], all: string[] = [], room = { left: 5_000 }, seen = new Set<string>();
+  for (let at = folder; ; at = dirname(at)) { above.unshift(at); if (at === dirname(at) || await isThere(join(at, ".git"))) break; }
+  const rules = (await Promise.all(above.map(rulesOf))).flat();
   for (let next = [folder]; next.length > 0;) {
     const at = next.shift()!, place = await real(at);
     if (seen.has(place)) continue;
     seen.add(place);
+    if (at !== folder) rules.push(...await rulesOf(at));
     const { folders, files } = await inside(at, room);
-    all.push(...files.sort().filter((file) => file.endsWith(".md") && !left(file)));
+    all.push(...files.sort().filter((file) => file.endsWith(".md") && !isLeft(file, above[0]!, rules)));
     // a link would lead out of it
     if (deep) next.push(...(await Promise.all(folders.sort().map(async (one) => await lstat(one).then((is) => is.isDirectory(), () => false) ? [one] : []))).flat());
   }

@@ -81,6 +81,11 @@ it("offers command files and prompts, but none that Git leaves alone or that is 
   put(".codex/prompts/file.md", "---\nname: renamed\ndescription: Written: with a colon [in] it\n---\n");
   put("shop/.gitignore", "# mine\nmine.md\n/kept.md\n");
   expect(await offered()).toEqual(["ask", "check", "deploy", "from-github", "kept", "renamed", "team:check"]);
+  // a folder below has rules of its own, for what is in it and not for one whose name begins alike
+  for (const file of ["team/skip.md", "team-two/skip.md"]) put(`.claude/commands/${file}`, "---\ndescription: Written here\n---\n");
+  put(".claude/commands/team/.gitignore", "skip.md\n");
+  expect(await offered()).toEqual(["ask", "check", "deploy", "from-github", "kept", "renamed", "skip", "team-two:skip", "team:check"]);
+  rmSync(join(home, ".claude/commands/team-two"), { recursive: true });
   put("shop/.gitignore", "apps/web/.omp/\n");
   expect(await offered()).toEqual(["ask", "check", "from-github", "renamed", "team:check"]);
 }));
