@@ -14114,6 +14114,31 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.getByText("1 test file hidden").count(), 0);
   } },
 
+  "what changed says of a folder in no repository and of a change that is too long why nothing stands there, and goes on once that is another": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const fetch = pc.fetch.bind(pc), refused = (status: number, code: string, message: string): Response => Response.json({ error: { code, message } }, { status }), file = (name: string): Locator => page.getByRole("button", { name, exact: true });
+    let isRepository = false;
+    pc.changes = { ...pc.changes!, files: ["src/made.ts", "src/small.ts"].map((path) => ({ path, was: null, what: "changed" as const, added: 1, removed: 0, now: path })) };
+    pc.patches.set("src/small.ts", "@@ -1,0 +1,1 @@\n+const small = 1;\n");
+    // as next/server/changes.ts refuses them
+    pc.fetch = async (request, path, query, behind) => {
+      if (!path.endsWith("/changes")) return fetch(request, path, query, behind);
+      if (!isRepository) return refused(404, "no_repository", "This folder is in no Git repository");
+      return query.get("path") === "src/made.ts" ? refused(413, "too_large", "This change is too long to show") : fetch(request, path, query, behind);
+    };
+    await open("/pane/pay/changes");
+    await see(page.getByText("This folder is in no Git repository."));
+    equal(await page.getByText("Nothing has changed").count(), 0);
+    isRepository = true;
+    await tap(page.getByRole("button", { name: "Read the list again" }));
+    await until(async () => await file("src/made.ts").getAttribute("aria-current") === "true");
+    await see(page.getByText("This text is too long to show here."));
+    await gone(page.getByText("This folder is in no Git repository."));
+    await tap(file("src/small.ts"));
+    await see(page.getByText("const small = 1;"));
+    equal(await page.getByText(/too long/).count(), 0);
+  } },
+
   "a change of very many lines draws those one sees, and its last line is there at the end": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const all = 30_000;
