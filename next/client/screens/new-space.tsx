@@ -1,17 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { go } from "../go.ts";
-import { later } from "../later.ts";
 import { change as ask } from "../layout.ts";
 import type { PcView } from "../pc.ts";
 import { linkTo, paneOf } from "../pcs.ts";
 import { runOf } from "../run.ts";
+// with this part, not behind it: who presses the plus types on at once
+import { leadTo, letGo, typeAhead } from "../typed-ahead.ts";
 import { screenAt } from "../way.ts";
 import { t } from "../words.ts";
 import { folderFor } from "./new-space-parts.ts";
 import type { NewSpace } from "./plus.tsx";
 import { Failed } from "./tabs.tsx";
-
-const useAhead = later(() => import("../typed-ahead.ts"));
 
 interface Pending {
   /** Once the PC has answered. */
@@ -44,7 +43,6 @@ export function NewSpaces({ pcs, chosen, tell }: { pcs: readonly PcView[]; chose
   /** Global type-ahead ownership token only; never suppresses another PC's pending navigation. */
   const latestOpRef = useRef(0);
   const timersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-  const ahead = useAhead();
 
   // Open a newly created terminal once its PC reports it (including exact-pane late arrivals), and clean up removed PCs.
   useEffect(() => {
@@ -63,12 +61,12 @@ export function NewSpaces({ pcs, chosen, tell }: { pcs: readonly PcView[]; chose
           map.delete(address);
           if (!isLate) madeChanged = true;
           else { uncertainRef.current.delete(address); setNotice((current) => current && current.pc === address ? null : current); }
-          if (!isLate && entry.op === latestOpRef.current) ahead?.letGo(entry.from);
+          if (!isLate && entry.op === latestOpRef.current) letGo(entry.from);
           continue;
         }
         if (!entry.left && entry.from !== now) {
           entry.left = true;
-          if (!isLate && entry.op === latestOpRef.current) ahead?.letGo(entry.from);
+          if (!isLate && entry.op === latestOpRef.current) letGo(entry.from);
         }
         if (entry.pane === undefined || !paneOf(target, entry.pane)) continue;
         map.delete(address);
@@ -81,7 +79,7 @@ export function NewSpaces({ pcs, chosen, tell }: { pcs: readonly PcView[]; chose
           opened = true;
           const link = linkTo(target, entry.pane, "terminal");
           const quiet = !isLate && entry.op === latestOpRef.current
-            ? ahead?.leadTo(`${target.address}/v1/panes/${encodeURIComponent(entry.pane)}`, entry.from, screenAt(link)) === false
+            ? leadTo(`${target.address}/v1/panes/${encodeURIComponent(entry.pane)}`, entry.from, screenAt(link)) === false
             : false;
           go(link, false, quiet);
         }
@@ -113,7 +111,7 @@ export function NewSpaces({ pcs, chosen, tell }: { pcs: readonly PcView[]; chose
         if (!current || current.op !== op) return;
         madeRef.current.delete(address);
         setMade(new Map(madeRef.current));
-        if (current.op === latestOpRef.current) ahead?.letGo(current.from);
+        if (current.op === latestOpRef.current) letGo(current.from);
         if (!current.left) {
           lateRef.current.set(address, current);
           uncertainRef.current.add(address);
@@ -149,7 +147,7 @@ export function NewSpaces({ pcs, chosen, tell }: { pcs: readonly PcView[]; chose
     const from = screenAt(location.href), entry: Pending = { run: runOf(pc), from, op, left: false }, told = (): void => setMade(new Map(madeRef.current));
     madeRef.current.set(address, entry);
     told();
-    ahead?.typeAhead(from);
+    typeAhead(from);
     const outcome = await ask(address, { do: "new_workspace", folder: folderFor(pc, chosen) });
     // the PC has left the list, or runs something else
     if (madeRef.current.get(address) !== entry) return;
@@ -159,7 +157,7 @@ export function NewSpaces({ pcs, chosen, tell }: { pcs: readonly PcView[]; chose
     }
     madeRef.current.delete(address);
     told();
-    if (op === latestOpRef.current) ahead?.letGo(from);
+    if (op === latestOpRef.current) letGo(from);
     if ("unsure" in outcome) {
       uncertainRef.current.add(address);
       setNotice({ pc: address, why: t.maybeDone, uncertain: true });

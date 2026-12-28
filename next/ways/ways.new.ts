@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Pc, Workspace } from "../protocol/v1.ts";
+import type { Pane, Pc, Workspace } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
 import { box, gone, leftBelow, openList, picks, see, tap, until, type Ways } from "./ways.ts";
 import { entry, menuOf, row, withTrees } from "./ways.menus.ts";
@@ -1144,6 +1144,29 @@ export const NEW_WAYS: Ways = {
     await until(async () => !await plus.isDisabled());
     equal(pc.layouts.length, 0);
     ok(path(page).startsWith("/pane/export"));
+  } },
+
+  "what is typed after the plus goes into the new shell also where the part that takes it was still on its way as somebody pressed": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.terminal("fresh").print("$ ");
+    pc.onChange = () => {
+      const now = pc.entities.get("pc") as Pc;
+      pc.put({ ...now, workspaces: [...now.workspaces, "w-fresh"] }, { kind: "workspace", id: "w-fresh", name: "fresh", folder: "/home/me/shop", panes: ["fresh"], tabs: ["fresh"] }, { kind: "pane", id: "fresh", title: "zsh", agent: null, folder: "/home/me/shop", status: "idle" } as Pane, { kind: "tab", id: "fresh", name: null, shape: { pane: "fresh" }, alone: null });
+      return "fresh";
+    };
+    await page.addInitScript("delete Navigator.prototype.serviceWorker");
+    const asked = Promise.withResolvers<void>(), comes = Promise.withResolvers<void>();
+    await page.route(/\/typed-ahead-[^/]*\.js/, async (route) => { asked.resolve(); await comes.promise; await route.continue(); });
+    await openList(page, open);
+    const plus = page.locator(".list").getByRole("button", { name: "New workspace", exact: true });
+    await see(plus);
+    await asked.promise;
+    await tap(plus);
+    comes.resolve();
+    await until(() => pc.layouts.length === 1);
+    await page.keyboard.type("ls -l");
+    await until(() => pc.terminal("fresh").typed === "ls -l");
+    equal(path(page), "/pane/fresh/terminal");
   } },
 
   "a finger has the plus too, and a device that only watches has none": { async walk({ page, pc, pcs, open }) {
