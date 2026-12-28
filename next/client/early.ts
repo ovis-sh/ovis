@@ -1,0 +1,32 @@
+import { useEffect, useRef } from "react";
+
+/**
+ * What asks for a menu (asked.tsx) before the part that has it is here: at a first visit that comes seconds after the first picture. The press is
+ * kept, the part is asked for at once, and hears of it as if it came only now. Any other press meanwhile takes its place.
+ */
+export function useEarlyMenu(isHere: boolean, get: () => Promise<unknown>, ...kinds: readonly string[]): void {
+  const kept = useRef<{ target: Element; of: string; clientX: number; clientY: number; button: number } | null>(null);
+  useEffect(() => {
+    if (isHere) {
+      // the part listens by now: what is within it has run first
+      const press = kept.current;
+      kept.current = null;
+      // its row may have been drawn anew meanwhile
+      const on = press && (press.target.isConnected ? press.target : document.querySelector(`[data-menu="${CSS.escape(press.of)}"]`));
+      if (press) on?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: press.clientX, clientY: press.clientY, button: press.button }));
+      return;
+    }
+    const over = new AbortController(), early = { capture: true, signal: over.signal };
+    let byFinger = false;
+    document.addEventListener("pointerdown", ({ pointerType }) => { kept.current = null; byFinger = pointerType !== "mouse"; }, early);
+    document.addEventListener("contextmenu", (event) => {
+      const at = event.target instanceof Element ? event.target : null, on = at?.closest<HTMLElement>("[data-menu]");
+      // a finger that rests marks text, and where one types the browser has its own
+      if (!on || byFinger || !kinds.some((kind) => on.dataset["menu"]!.startsWith(`${kind}:`)) || at!.closest("input, textarea:not(.xterm-helper-textarea), [contenteditable]") || getSelection()?.isCollapsed === false) return;
+      event.preventDefault();
+      kept.current = { target: at!, of: on.dataset["menu"]!, clientX: event.clientX, clientY: event.clientY, button: event.button };
+      get().catch(() => {});
+    }, early);
+    return () => over.abort();
+  }, [isHere]);
+}
