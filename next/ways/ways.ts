@@ -10064,9 +10064,11 @@ export const WAYS: Ways = {
     await gone(list);
     await see(log.getByText("It ends behind the list."));
     await read();
-    // the settings do
-    await page.evaluate(() => { history.pushState(null, "", "/settings/appearance"); dispatchEvent(new PopStateEvent("popstate")); });
+    // the settings do, over the chat as the client itself opens them there
+    await page.evaluate(() => { const under = location.pathname; history.pushState({ from: under, under, deep: 1 }, "", "/settings/appearance"); dispatchEvent(new PopStateEvent("popstate")); });
     await see(page.getByRole("dialog", { name: "Settings" }));
+    equal(await list.count(), 0);
+    equal(await log.count(), 1);
     await ends("It ends behind the settings.");
     await unread("behind the settings");
     await page.goBack();
