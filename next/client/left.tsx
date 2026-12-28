@@ -44,8 +44,8 @@ const WORDS = {
 }[language];
 
 const goneText = (kind: string): string => {
-  if (kind === "restarted") return WORDS.gone;
-  if (kind === "cut" || kind === "unkept") return WORDS[kind];
+  const whys = kind.split(" ").flatMap((why) => why === "restarted" ? [WORDS.gone] : why === "cut" || why === "unkept" ? [WORDS[why]] : []);
+  if (whys.length > 0) return whys.join(" ");
   const base = kind.includes("u") ? (kind.includes("s") ? WORDS.gonePcMixed : WORDS.gonePcUnsure) : WORDS.gonePc;
   return kind.includes("f") ? base + WORDS.gonePcFiles : base;
 };

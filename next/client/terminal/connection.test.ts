@@ -442,8 +442,10 @@ it("tells of what went into a dead line of a shell that something did, and keeps
     sockets.at(-1)!.cut();
   };
   await ends([], [], ["make"]);
+  // that some of it is not kept is told as well, but of an Enter alone nothing is
   await ends([], [], ["sudo make\rhunter2"]);
-  expect(told.splice(0)).toEqual(["make", "sudo make"]);
+  await ends([], [], ["make\r"]);
+  expect(told.splice(0)).toEqual(["make", "sudo make", null, "make"]);
   // what was begun may ask for one by then, whatever shows
   for (const shows of [[], ["\r\n"], ["make\r\n"], ["\r\n$ "]]) await ends(["sudo make", "\r"], shows, ["hunter2"]);
   await ends([], [], ["hunter2"], true);
@@ -462,6 +464,31 @@ it("tells of what went into a dead line of a shell that something did, and keeps
   up = false;
   sockets.at(-1)!.cut();
   expect([line.close((text) => { told.push(text); }), told.splice(0)]).toEqual(["", [null]]);
+
+  // an agent that comes there meanwhile makes no message of it
+  [slow, up] = [null, true];
+  opens();
+  await there();
+  press(["claude", "\r"]);
+  await Bun.sleep(1);
+  slow = [];
+  press(["hunter2"]);
+  agent = true;
+  line.close((text) => { told.push(text); });
+  sockets.at(-1)!.cut();
+  expect(told.splice(0)).toEqual([null]);
+  agent = false;
+
+  // what went out before the loss was noticed may have arrived, with what was written on since
+  slow = null;
+  opens();
+  await there();
+  slow = [];
+  press(["ls"]);
+  up = false;
+  sockets.at(-1)!.cut();
+  press([" -a"]);
+  expect([line.close((text) => { told.push(text); }), told.splice(0)]).toEqual(["", ["ls -a"]]);
 
   // a shell that somebody ended lost no line, whether that is known before it is left or after
   for (const isKnown of [true, false]) {

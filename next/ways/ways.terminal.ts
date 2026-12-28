@@ -1798,8 +1798,18 @@ export const TERMINAL_WAYS: Ways = {
     await see(note);
     equal(await note.getByRole("button", { name: "Recover unsent text" }).count(), 0);
     equal(await page.evaluate("JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes('hunter2')"), false);
-    await note.getByRole("button", { name: "Dismiss" }).click();
-    await gone(note);
+    // what may be kept of another terminal is told beside that, and led to
+    theirs.dead = true;
+    await canvas(page).click();
+    await until(() => typing(page));
+    await page.keyboard.type("rm old");
+    mine.dead = false;
+    await page.evaluate(() => { history.pushState(null, "", "/pane/log/terminal"); dispatchEvent(new PopStateEvent("popstate")); });
+    const both = page.getByRole("status").filter({ hasText: "It was not kept, as it may have been a password." }).filter({ hasText: "What you typed there last may not have arrived. It is kept." });
+    await see(both);
+    await see(both.getByRole("button", { name: "Recover unsent text" }));
+    await both.getByRole("button", { name: "Dismiss" }).click();
+    await gone(both);
     deepEqual([mine.typed, theirs.typed], ["sudo make\r", ""]);
   } },
 
