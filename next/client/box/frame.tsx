@@ -13,6 +13,8 @@ export interface Ends {
   leaves?: (does: (() => void) | null) => void;
   /** Shows another thing in this very box. `meant`: what its name stands for. */
   show: (at: string, meant?: boolean) => void;
+  /** Takes a file from its box to the whole page: a row of its menu, as a narrow box has no room for one more button. */
+  large?: (() => void) | undefined;
   /** Opens the box again that was closed last, where there is one. */
   reopen?: (() => void) | undefined;
   /** The address at which a link in it shows another file, where that is not a box of the pane. */

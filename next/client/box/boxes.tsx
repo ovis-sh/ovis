@@ -1,4 +1,4 @@
-import { Bot, ChevronLeft, Maximize2, PanelRight, Pin, X } from "lucide-react";
+import { Bot, ChevronLeft, PanelRight, Pin, X } from "lucide-react";
 import { type RefObject, useCallback, useRef } from "react";
 import type { Pane } from "../../protocol/v1.ts";
 import { Broken } from "../broken.tsx";
@@ -73,7 +73,6 @@ function OneBox({ pc, pane, workspace, box, beside, stays, busy, tabs, on, order
   const editing = useCallback((on: boolean): void => { if (on) busy.current.add(id); else busy.current.delete(id); }, [id]);
   const pin = pinned ? t.unpin : t.pin, leaves = useRef<(() => void) | null>(null);
   const after = <>
-    {at.startsWith("file/") && <button type="button" className={TOOL} aria-label={t.large} title={t.large} onClick={() => go(`${HOME}${pc.address}/${fixed(pane, at)}`)}><Maximize2 size={15} /></button>}
     <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={pin} title={pin} aria-pressed={!!pinned} onClick={() => change(workspace, (all) => all.map((box) => box.id === id ? { ...box, pinned: !pinned } : box))}><Pin size={16} className={pinned ? "fill-current" : ""} /></button>
     <button type="button" className={TOOL} aria-label={t.close} title={t.close} onClick={() => { leaves.current?.(); close(workspace, id); }}><X size={18} /></button>
   </>;
@@ -81,7 +80,7 @@ function OneBox({ pc, pane, workspace, box, beside, stays, busy, tabs, on, order
   const ends: Ends = {
     editing, leaves: (does) => { leaves.current = does; }, show: (to, meant) => change(workspace, (all) => withNext(all, box, to, meant)),
     before: was.length > 0 && <button type="button" className={`${TOOL} -ml-1.5`} aria-label={t.back} title={t.back} onClick={() => change(workspace, (all) => withBack(all, id, stays))}><ChevronLeft size={18} /></button>,
-    after, reopen: canReopen(workspace) ? () => reopen(workspace, (id) => paneOf(pc, id) !== undefined) : undefined,
+    after, large: at.startsWith("file/") ? () => go(`${HOME}${pc.address}/${fixed(pane, at)}`) : undefined, reopen: canReopen(workspace) ? () => reopen(workspace, (id) => paneOf(pc, id) !== undefined) : undefined,
   };
   return <div ref={stands} data-box={id} hidden={!on} style={{ order }} className="flex min-h-48 flex-1 basis-0 flex-col rounded-md p-0.75 [&[hidden]]:hidden">
     {tabs && tabs.length > 1 && <Tabs workspace={workspace} tabs={tabs} box={box} />}

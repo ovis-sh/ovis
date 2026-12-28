@@ -103,6 +103,17 @@ export const FILE_WAYS: Ways = {
     const box = page.locator("[data-box]"), rows = box.locator("li a");
     await box.getByRole("button", { name: "Documents", exact: true }).click();
     await until(async () => JSON.stringify((await rows.allInnerTexts()).slice(0, 3).map((row) => row.split("\n")[0])) === JSON.stringify(["z.md", "report.md", "a-plan.md"]));
+    // a long name leaves room for it, on a phone too
+    pc.files.set(`${SHOP}/docs/${"long-".repeat(20)}.md`, "# One");
+    await page.setViewportSize({ width: 360, height: 780 });
+    await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
+    await page.getByRole("button", { name: "Documents", exact: true }).click();
+    await see(page.locator("li a", { hasText: "long-" }));
+    for (const time of await page.locator("li time").all()) { const at = (await time.boundingBox())!; ok(at.x + at.width <= 360, `a time ends at ${at.x + at.width}`); }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
+    await box.getByRole("button", { name: "Documents", exact: true }).click();
+    await see(box.locator("time").first());
     ok(/10m/.test(await rows.nth(1).innerText()) && /3d/.test(await rows.nth(2).innerText()), (await rows.allInnerTexts()).join(" | "));
   } },
   "a document opens to be read in a tab of its own, and as it was written by its other row": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
@@ -123,10 +134,20 @@ export const FILE_WAYS: Ways = {
     pc.files.set(`${SHOP}/docs/b.md`, "# Second");
     const box = page.locator("[data-box]"), path = (): string => decodeURIComponent(new URL(page.url()).pathname);
     await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/a.md`)}`);
-    await box.getByRole("button", { name: "Show on the whole page" }).click();
+    await box.getByRole("button", { name: "More" }).click();
+    await page.getByText("Show on the whole page", { exact: true }).click();
     await until(() => path() === `/file/${SHOP}/docs/a.md`);
     await see(page.getByRole("heading", { name: "Guide" }));
     equal(await box.count(), 0);
+    await page.goBack();
+    // where a box is as narrow as may be its cross is in reach still
+    await page.setViewportSize({ width: 900, height: 700 });
+    await see(box.getByRole("heading", { name: "Guide" }));
+    const cross = (await box.getByRole("button", { name: "Close", exact: true }).boundingBox())!;
+    ok(cross.x + cross.width <= 900, `the cross ends at ${cross.x + cross.width}`);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goForward();
+    await see(page.getByRole("heading", { name: "Guide" }));
     await page.getByRole("button", { name: "Show beside the pane" }).click();
     await see(box.getByRole("heading", { name: "Guide" }));
     // what the old client wrote for everybody is no choice, its own key is
