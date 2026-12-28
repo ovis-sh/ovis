@@ -141,11 +141,15 @@ function candidate(path: string, roots: readonly string[], cwd: string): OmoCand
 /** A folder of one project may have a thousand of them, all looked through for each pane there, and most of them never change again. */
 const headers = whileItStands<{ cwd: unknown; file: OmoCandidate } | null>(20_000);
 /** A session's file as its header tells it, whichever folder it is of. */
-const headerIn = (path: string, roots: readonly string[]): { cwd: unknown; file: OmoCandidate } | null => headers(path, () => readHeader(path, roots), roots.join("\0"));
-function readHeader(path: string, roots: readonly string[]): { cwd: unknown; file: OmoCandidate } | null {
+function headerIn(path: string, roots: readonly string[]): { cwd: unknown; file: OmoCandidate } | null {
+  // where it lies is looked up each time: a folder on the way there may lead elsewhere by now, and the file is the same
+  let canonical: string;
+  try { canonical = realpathSync(path); } catch { return null; }
+  return headers(canonical, () => readHeader(canonical, roots), roots.join("\0"));
+}
+function readHeader(canonical: string, roots: readonly string[]): { cwd: unknown; file: OmoCandidate } | null {
   let fd: number | undefined;
   try {
-    const canonical = realpathSync(path);
     const root = roots.find((root) => inStore(canonical, root));
     if (!canonical.endsWith(".jsonl") || root === undefined) return null;
     fd = openSync(canonical, constants.O_RDONLY | constants.O_NONBLOCK);

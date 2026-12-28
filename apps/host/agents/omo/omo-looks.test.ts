@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { processStartedAt } from "../../platform/process-start.ts";
-import { heldSessionIds, omoHeldRecord, omoSessionFolder } from "./omo.ts";
+import { heldSessionIds, omoCandidates, omoHeldRecord, omoSessionFolder } from "./omo.ts";
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "omo-looks-"))), running: Bun.Subprocess[] = [];
 afterAll(() => { for (const one of running) one.kill(); rmSync(home, { recursive: true, force: true }); });
@@ -104,4 +104,20 @@ it("asks a folder of many sessions once for all the processes there, and each pr
   }
   expect(lists.mock.calls.filter(([path]) => String(path).startsWith(dir)).length).toBeLessThan(2 * 304);
   expect(reads.mock.calls.filter(([path]) => String(path).startsWith(dir)).length).toBe(15);
+});
+
+it("finds a record where it lies now, though a folder on the way there was moved", () => {
+  const real = join(home, `store-${n}`), pid = program();
+  rmSync(dir, { recursive: true });
+  mkdirSync(join(real, "session-holders"), { recursive: true });
+  fs.symlinkSync(real, dir);
+  // the store is the place it leads to
+  const file = record("a"), name = file.slice(dir.length);
+  note(pid, "a");
+  const root = join(home, ".omo", "agent", "sessions");
+  expect(omoCandidates(folder, home).files.map(({ path }) => path)).toEqual([]);
+  rmSync(dir);
+  fs.renameSync(real, dir);
+  expect(shown(pid)).toBe(join(root, omoSessionFolder(folder), name));
+  expect(omoCandidates(folder, home).files.map(({ path }) => path)).toEqual([join(dir, name)]);
 });
