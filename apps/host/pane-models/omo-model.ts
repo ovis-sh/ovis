@@ -4,6 +4,7 @@
  * `set_model` (this session only, on a terminal endpoint) and `set_thinking_level` with `scope: "turn"` (this session
  * only, as `/efforts` sends it in command-data-send.ts) to change. A model is named `<provider>/<id>`.
  */
+import { fastServiceTier } from "../agents/common/fast-mode.ts";
 import { providerModelState } from "./provider-models.ts";
 import type { ModelChange, PaneModelState } from "../../../packages/protocol/pane-model.ts";
 import { omoControlCall } from "../agents/omo/omo-control.ts";
@@ -42,6 +43,9 @@ async function omoModelState(socket: string, bind?: SessionBinding): Promise<Pan
   });
   const current = isObject(state) ? state : {};
   const result = providerModelState("omo", models, { model: modelId(current["model"]), effort: text(current["thinkingLevel"]) });
+  const tier = fastServiceTier(current["serviceTier"]);
+  const fast = current["fastMode"];
+  if (tier !== undefined || typeof fast === "boolean") result.fast_mode = tier === true || fast === true;
   if (bind && isObject(state)) result.binding = bind(text(state["sessionId"]), text(state["sessionFile"]));
   return result;
 }

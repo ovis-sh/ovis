@@ -104,7 +104,7 @@ export function pruneContextFiles(directory: string, profile: string, now: numbe
 }
 
 /** Exclusive temp creation and hard-link publication never overwrite a target. */
-export function publishContext(directory: string, profile: string, capture: { session_id: string; model: string; window: number }): void {
+export function publishContext(directory: string, profile: string, capture: { session_id: string; model: string; window?: number | undefined; fast_mode?: boolean | undefined }): void {
   if (!contextDirectorySafe(directory)) return;
   const pending = contextJoin(directory, `.${capture.session_id}.${contextUUID()}.tmp`);
   let created = false;

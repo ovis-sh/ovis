@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, readSync } from "node:fs";
 import { join } from "node:path";
 import type { ConversationTurn } from "../../../../packages/protocol/protocol.ts";
+import { CODEX_SHORTCUTS } from "../common/codex-shortcuts.ts";
 import { openBound } from "../common/conversation-shared.ts";
 import type { Columns } from "./codex-display-screen.ts";
 import { CODEX_TURN_FOOTER, completedRowsMatch } from "./codex-screen-match.ts";
@@ -12,22 +13,6 @@ import { SOLID_RULE_RE } from "../../dialogs/shared.ts";
 /** `main` is null for a side chat that has the whole screen: the thread it was opened from is its rollout's to say. */
 export type CodexStatus = { focus: "single"; main: string } | { focus: "main" | "side"; main: string; side: string } | { focus: "side"; main: null; side: string };
 
-/** Codex right-aligns the /goal state and any warnings beside the shortcuts. */
-const GOAL_TIME = /(?:\d+[sm]|\d+h(?: \d+m)?|\d+d \d+h \d+m)/.source;
-const TOKEN_COUNT = /\d+(?:\.\d{1,2})?[KMBT]?/.source;
-const GOAL_STATE = [
-  `Pursuing goal(?: \\((?:${GOAL_TIME}|${TOKEN_COUNT} / ${TOKEN_COUNT})\\))?`,
-  `Goal achieved(?: \\((?:${GOAL_TIME}|${TOKEN_COUNT} tokens)\\))?`,
-  `Goal unmet \\(${TOKEN_COUNT} / ${TOKEN_COUNT} tokens\\)`,
-  /Goal (?:paused|stalled|hit usage limits) \(\/goal resume\)/.source,
-  "Goal abandoned",
-  /∞ Persistent(?: \((?:\d+h )?(?:\d+m )?\d+s\))?|∞ Sleeping/.source,
-].join("|");
-const GOAL_WARNING = /⚠ (?:1 warning|(?:[2-9]|[1-9]\d+) warnings) · f2 to view/.source;
-export const SHORTCUTS = new RegExp(
-  /^← for agents(?: · (?:\? for shortcuts|esc to interrupt))?(?: · (?:\^|ctrl\+)\/ for side)?/.source +
-  `(?:\\s+⚠ .*|\\s{2,}(?:${GOAL_STATE})(?: · ${GOAL_WARNING})?)?$`,
-);
 const TOKEN = /^ov#[0-9a-f]{20}$/;
 const POSSIBLE = /ov#|[0-9a-f]{8}-[0-9a-f]{4}-/i;
 const WARNING = /^ {3,}⚠ (?:1 warning|(?:[2-9]|[1-9]\d+) warnings) · f2 to view$/;
@@ -77,7 +62,7 @@ function statusItem(screen: string, shortcuts: boolean, split: boolean, cols?: n
     if (split || !/^[›»] +\S/.test(editor) || rows[composer - 1] !== separator || !draftWraps(tail, cols)) return null;
   } else if (shortcuts) {
     const hint = tail.pop();
-    if (!SHORTCUTS.test(hint?.trim() ?? "") && (split || hint !== "  ? / esc close")) return null;
+    if (!CODEX_SHORTCUTS.test(hint?.trim() ?? "") && (split || hint !== "  ? / esc close")) return null;
   }
   if (!tail.length || tail.length > 4 || tail.some(row => !/^  \S/.test(row))) return null;
   const items = tail.map(row => row.trim()).join("").split("·").map(item => item.trim());

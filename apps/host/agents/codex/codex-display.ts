@@ -18,6 +18,7 @@ import { codexDisplayStatus, statusConfigured } from "./codex-display-status.ts"
 import { loadedCodexView, type LoadedView } from "./codex-display-store.ts";
 import { record, string } from "./codex-transcript-parser.ts";
 import { tipStripped } from "./tip/codex-tip.ts";
+import { codexLiveFooter } from "../common/start-screen.ts";
 
 /** Windows tells a process's start through its own handle (process-start.ts answers null there). */
 const processStartIdentity = (pid: number) => process.platform === "win32" ? windowsProcessStarted(pid) ?? null : unixProcessStartIdentity(pid);
@@ -28,7 +29,7 @@ const LOCK_GAP_MS = 30;
 
 type CodexDisplayProcess = { home: string; birth: number; pid: number };
 type DisplayLaunch = { owner: CodexDisplayProcess; args: string[]; writers: SharedDisplayWriters | null };
-type DisplayRollout = CodexDisplayProcess & { path: string; side?: string; view?: LoadedView; editor?: string };
+type DisplayRollout = CodexDisplayProcess & { path: string; side?: string; view?: LoadedView; editor?: string; fast?: boolean | undefined };
 
 export async function codexDisplayProcess(
   pane: HerdrPane, configuredHome?: string, target?: { threadId: string; hint: CodexResumeHint | null },
@@ -125,7 +126,8 @@ async function displayRollout(pane: HerdrPane, hint: CodexResumeHint | null, lau
         if (!current || current.requireName && !writers.requireName) return null;
         if (current.births.get(view.writer) !== writers.births.get(view.writer)) return null;
       }
-      return { ...owner, path: view.path, view, editor: columns ? columns.focus === "side" ? columns.side : columns.main : live };
+      const editor = columns ? columns.focus === "side" ? columns.side : columns.main : live;
+      return { ...owner, path: view.path, view, editor, fast: editor === null ? undefined : codexLiveFooter(editor).fast_mode };
     }
     if (writers) return null;
     if (!columns && /│|Side from main thread|Ask a follow-up question/.test(live)) return null;
@@ -147,7 +149,7 @@ async function displayRollout(pane: HerdrPane, hint: CodexResumeHint | null, lau
     };
     if (columns?.main === null) {
       const shown = sideShown(columns.side);
-      return shown && processStartIdentity(pid) === birth ? { ...owner, ...shown } : null;
+      return shown && processStartIdentity(pid) === birth ? { ...owner, ...shown, fast: codexLiveFooter(columns.side).fast_mode } : null;
     }
     const main = columns?.main ?? live;
     const candidate = working && columns?.focus !== "side" ? activeExchange(main, candidates) : completedExchange(main, candidates);
@@ -163,8 +165,8 @@ async function displayRollout(pane: HerdrPane, hint: CodexResumeHint | null, lau
     if (!thread.offered || thread.child || !id || hint && hint.threadId !== id || rolloutHeader(path)?.id !== id) return null;
     if (columns?.focus === "side") {
       const shown = sideShown(columns.side, path);
-      return shown && processStartIdentity(pid) === birth ? { ...owner, ...shown } : null;
+      return shown && processStartIdentity(pid) === birth ? { ...owner, ...shown, fast: codexLiveFooter(columns.side).fast_mode } : null;
     }
-    return processStartIdentity(pid) === birth ? { path, ...owner } : null;
+    return processStartIdentity(pid) === birth ? { path, ...owner, fast: codexLiveFooter(main).fast_mode } : null;
   } catch { return null; }
 }

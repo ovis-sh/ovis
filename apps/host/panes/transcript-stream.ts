@@ -501,8 +501,8 @@ function hideOffBranch(stream: TranscriptStream, bytes: Buffer, from: number, to
   return bytes;
 }
 
-const SETTING_TYPES = ['"model_change"', '"thinking_level_change"'];
-export type SettingType = "model_change" | "thinking_level_change";
+const SETTING_TYPES = ['"model_change"', '"thinking_level_change"', '"service_tier_change"'];
+export type SettingType = "model_change" | "thinking_level_change" | "service_tier_change" | "assistant_tier";
 /**
  * Claude names its model and effort on every answer, and a /rewind can leave any of them off the
  * branch, so each field keeps every record that set it since the last clear (where it lies, as
@@ -703,7 +703,10 @@ function keepClaudeSetting(settings: ClaudeSettings, entry: unknown, start: numb
     const last = settings[field].at(-1);
     settings[field].push({ line: last?.line === line ? last.line : line, start, end });
   };
-  if (set.model !== undefined) keep("model", JSON.stringify({ type: "assistant", message: { model: set.model } }));
+  if (set.model !== undefined) keep("model", JSON.stringify({
+    type: "assistant",
+    message: { model: set.model, usage: { speed: set.fast === undefined ? undefined : set.fast ? "fast" : "standard" } },
+  }));
   if (set.effort !== undefined) keep("effort", JSON.stringify({ type: "assistant", effort: set.effort }));
 }
 
@@ -816,8 +819,19 @@ export function* applyHistoryBoundarySteps(path: string, stream: TranscriptStrea
         try {
           const entry: unknown = JSON.parse(line.toString("utf8"));
           const type = entry !== null && typeof entry === "object" && "type" in entry ? entry.type : null;
-          if (type === "model_change" || type === "thinking_level_change") {
+          if (type === "model_change" || type === "thinking_level_change" || type === "service_tier_change") {
             scan.settings[type] = { offset: base + offset, end: base + newline, line: line.toString("utf8") };
+          }
+        } catch {}
+      }
+      if (!skipping && (source === "omp-transcript" || source === "omo-transcript" || source === "pi-transcript") && line.includes('"assistant"')) {
+        try {
+          const entry = JSON.parse(line.toString("utf8"));
+          const message = entry?.message;
+          if (entry?.type === "message" && entry.display !== false && message?.role === "assistant" && message.display !== false) {
+            const serviceTier = "serviceTier" in message ? message.serviceTier : message.usage?.serviceTier;
+            scan.settings.assistant_tier = { offset: base + offset, end: base + newline,
+              line: JSON.stringify({ type: "message", message: { role: "assistant", serviceTier } }) };
           }
         } catch {}
       }

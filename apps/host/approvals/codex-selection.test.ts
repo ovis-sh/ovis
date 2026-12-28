@@ -9,11 +9,11 @@ const unix = it.skipIf(process.platform === "win32");
 unix("the TUI selects a new generation on resume without storing message text or taking a title thread", () => {
   withTempDir("view-", dir => {
     const client = createViewerSelection(dir);
-    const result = (id: number, thread: string) => client.response(JSON.stringify({ id, result: { thread: { id: thread, turns: ["private text"] } } }));
+    const result = (id: number, thread: string, serviceTier?: string | null) => client.response(JSON.stringify({ id, result: { thread: { id: thread, turns: ["private text"] }, serviceTier } }));
     client.request(JSON.stringify({ id: 1, method: "thread/start", params: { threadSource: "user" } }));
-    result(1, "a");
+    result(1, "a", "priority");
     const first = viewerSelection(dir);
-    expect(first).toMatchObject({ threadId: "a", fresh: true });
+    expect(first).toMatchObject({ threadId: "a", fresh: true, fast: true });
     client.request(JSON.stringify({ id: 2, method: "thread/start", params: { ephemeral: true, threadSource: "thread_title" } }));
     result(2, "child");
     expect(viewerSelection(dir)).toEqual(first);
@@ -22,8 +22,8 @@ unix("the TUI selects a new generation on resume without storing message text or
     result(3, "b");
     client.request(JSON.stringify({ id: 4, method: "thread/resume", params: { threadId: "a" } }));
     expect(viewerSelection(dir)).toBeNull();
-    result(4, "a");
-    expect(viewerSelection(dir)).toMatchObject({ threadId: "a", fresh: false });
+    result(4, "a", null);
+    expect(viewerSelection(dir)).toMatchObject({ threadId: "a", fresh: false, fast: false });
     expect(viewerSelection(dir)?.selection).not.toBe(first!.selection);
     client.request(JSON.stringify({ id: 5, method: "thread/unsubscribe", params: { threadId: "b" } }));
     expect(viewerSelection(dir)?.threadId).toBe("a");

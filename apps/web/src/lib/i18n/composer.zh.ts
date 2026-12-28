@@ -60,6 +60,8 @@ export const COMPOSER_ZH: Record<string, string> = {
   "Reasoning effort: {effort}": "推理强度：{effort}",
   "Reasoning effort not available": "推理强度信息不可用",
   "Reasoning {effort}": "推理 {effort}",
+  "Fast": "快速",
+  "Fast mode": "快速模式",
   "Plan mode": "计划模式",
   "Uploading file…": "正在上传文件…",
   "Sends when the upload finishes.": "上传完成后发送。",

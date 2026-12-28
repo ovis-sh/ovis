@@ -191,8 +191,12 @@ export function ComposerStatusRow({
         <span className={shownModel ? COMPOSER_PILL_CLS : COMPOSER_PILL_BARE_CLS}>
           {mark && <span className="contents" aria-hidden="true"><AgentMark agent={mark} size={14} /></span>}
           {modelShown && <ModelSwitch control={paneModel}>{modelInner}</ModelSwitch>}
-          {/* plan mode (Claude Code's, or a Codex Ovis started) is the one mode the pill marks: in words on a desktop, as an
-              icon on a phone, where the row has no room for them; every other mode draws nothing */}
+          {(paneModel.state?.fast_mode ?? metadata?.fast_mode) === true &&
+            <span className="composer-fast flex-none font-medium whitespace-nowrap" title={t("Fast mode")}>
+              <span aria-hidden="true">{t("Fast")}</span>
+              <span className="visually-hidden">{t("Fast mode")}</span>
+            </span>}
+          {/* Show Plan mode as an icon on phones where the row has less room. */}
           {metadata?.permission_mode === "plan" && (mobile
             ? <span className="composer-mode inline-flex flex-none [&_svg]:w-[var(--icon-size-xs)] [&_svg]:h-[var(--icon-size-xs)]" role="img" aria-label={t("Plan mode")} title={t("Plan mode")}>
               <ClipboardList aria-hidden="true" />

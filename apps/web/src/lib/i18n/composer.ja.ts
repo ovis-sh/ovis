@@ -60,6 +60,8 @@ export const COMPOSER_JA: Record<string, string> = {
   "Reasoning effort: {effort}": "推論レベル: {effort}",
   "Reasoning effort not available": "推論レベル情報なし",
   "Reasoning {effort}": "推論 {effort}",
+  "Fast": "高速",
+  "Fast mode": "高速モード",
   "Plan mode": "プランモード",
   "Uploading file…": "ファイルをアップロードしています…",
   "Sends when the upload finishes.": "アップロードが終わると送信します。",

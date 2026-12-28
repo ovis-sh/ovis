@@ -2854,7 +2854,7 @@ heldIt("uses a Codex resume hint only for display when one of two identical save
   expect(await codexDisplayRollout(pane, hint, home)).toBeNull();
   await loaded(thread);
   expect(await resolve()).toBeNull();
-  expect(await codexDisplayRollout(pane, hint, home)).toEqual({ path, home, birth: processStart.processStartIdentity(hint.pid)!, pid: hint.pid });
+  expect(await codexDisplayRollout(pane, hint, home)).toEqual({ path, home, birth: processStart.processStartIdentity(hint.pid)!, pid: hint.pid, fast: false });
   expect(await resolve()).toBeNull();
   expect(await codexOpenRollout(root, root, home)).toBeNull();
   expect(await codexDisplayRollout(pane, { ...hint, threadId: otherId }, home)).toBeNull();
@@ -2978,7 +2978,7 @@ heldIt("matches an active Codex prompt to its open turn, withholding drafts and 
   screen = working.replace(tip, "");
   expect(await codexDisplayRollout(busy, null, home)).toMatchObject({ path });
   screen = working;
-  expect(await codexDisplayRollout(busy, null, home)).toMatchObject({ path });
+  expect(await codexDisplayRollout(busy, null, home)).toMatchObject({ path, fast: true });
   const end = statSync(path).size;
   appendFileSync(path, JSON.stringify({ type: "event_msg", payload: { type: "task_complete", turn_id: "b", last_agent_message: "done" } })
     + "\n" + JSON.stringify(said("user_message", "new question")) + "\n");

@@ -257,7 +257,7 @@ function metadataHead(path: string, stream: TranscriptStream, source: Recognized
   const end = Math.min(start, stream.floor + METADATA_HEAD_BYTES);
   const scan = clearScans.get(path);
   const later = Object.values(scan?.settings ?? {})
-    .filter((setting) => setting.end > end && setting.offset < start)
+    .filter((setting) => setting.end >= end && setting.offset < start && setting.offset >= stream.floor)
     .sort((a, b) => a.offset - b.offset)
     .filter((setting, index, settings) => index === 0 || setting.offset !== settings[index - 1]!.offset)
     .map((setting) => setting.line);

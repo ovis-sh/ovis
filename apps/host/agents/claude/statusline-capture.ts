@@ -44,15 +44,17 @@ function captureContext(body: Record<string, unknown>, on: () => boolean): void 
   const session = body["session_id"];
   const model = record(body["model"])["id"];
   const capacity = record(body["context_window"])["context_window_size"];
+  const fast = body["fast_mode"];
+  const window = typeof capacity === "number" && Number.isSafeInteger(capacity) && capacity > 0 ? capacity : undefined;
   if (typeof session !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(session)
     || typeof model !== "string" || model.trim() === "" || model.length > 256
-    || typeof capacity !== "number" || !Number.isSafeInteger(capacity) || capacity <= 0) return;
+    || (window === undefined && typeof fast !== "boolean")) return;
   const contexts = join(dir, "statusline-context");
   try {
     mkdirSync(contexts, { recursive: true, mode: 0o700 });
     if (!on()) return;
     const profile = contextProfile(process.env["CLAUDE_CONFIG_DIR"] || join(home, ".claude"));
-    publishContext(contexts, profile, { session_id: session, model, window: capacity });
+    publishContext(contexts, profile, { session_id: session, model, window, fast_mode: typeof fast === "boolean" ? fast : undefined });
   } catch { /* A missing context must not prevent quota capture or the original status line. */ }
 }
 /** Claude's payload is a few kilobytes; one past this is not read whole, and the last reading stays. */

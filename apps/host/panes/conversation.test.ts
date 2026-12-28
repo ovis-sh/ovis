@@ -1632,12 +1632,15 @@ describe("transcript pages", () => {
     writeFileSync(path, [
       { type: "model_change", modelId: "before" }, { type: "thinking_level_change", thinkingLevel: "high" },
       { type: "padding", text: "x".repeat(95_000) },
-      { type: "model_change", modelId: "after" }, { type: "thinking_level_change", thinkingLevel: "xhigh" },
+      { type: "model_change", model: "openai-codex/after" }, { type: "thinking_level_change", thinkingLevel: "xhigh" },
+      { type: "service_tier_change", serviceTier: { openai: "priority" } },
       ...Array.from({ length: 155 }, (_, i) => ({ type: "message", message: { role: "user", content: [{ type: "text", text: `turn ${i}` }] } })),
     ].map(record => JSON.stringify(record)).join("\n") + "\n");
     const page = transcriptPage("omp-transcript", path);
     expect(typeof page.cursor).toBe("string");
-    expect(page.metadata).toEqual({ model: "after", reasoning_effort: "xhigh" });
+    expect(page.metadata).toEqual({ model: "after", provider: "openai-codex", reasoning_effort: "xhigh", fast_mode: true });
+    appendFileSync(path, JSON.stringify({ type: "service_tier_change", serviceTier: null }) + "\n");
+    expect(transcriptPage("omp-transcript", path).metadata.fast_mode).toBe(false);
   });
 
   it("shows another session's message as its own notice turn, so the work it starts is not appended to the answer before it", () => {
@@ -4208,6 +4211,12 @@ describe("a Codex pane that reported no session yet", () => {
       const greeting = await ask() as Awaited<ReturnType<typeof paneConversation>>;
       expect(greeting).toMatchObject({ source: "codex-transcript", turns: [], cursor: null, screen: true, metadata: { model: "gpt-6.1-sol", reasoning_effort: "low" } });
       expect(greeting.history_id).toStartWith("unwritten:codex:");
+      expect(greeting.metadata.fast_mode).toBe(false);
+      screen = FRESH.replace("GPT-6.1-Sol low", "GPT-6.1-Sol low fast");
+      const fast = await ask();
+      expect(fast).toMatchObject({ history_id: greeting.history_id, metadata: { fast_mode: true } });
+      expect((fast as typeof greeting).version).not.toBe(greeting.version);
+      screen = FRESH;
       // a fresh Codex on a short screen: herdr's detection read reaches up into the history above it,
       // where an earlier program said something (herdr 0.9.5, after a clear); only the live screen counts
       above = "\u2022 old output from a previous program\n";

@@ -1,3 +1,4 @@
+import { CODEX_SHORTCUTS } from "../common/codex-shortcuts.ts";
 import { FOOTER, WORKING, lastLine } from "./codex-steering.ts";
 import { askedOf, type Candidate, CODEX_TURN_FOOTER, completedRowsMatch, completedTurnOf, footedAnswer, footedView, lastTurnOf, promptKey, turnOf } from "./codex-screen-match.ts";
 import { record, string } from "./codex-transcript-parser.ts";
@@ -5,7 +6,6 @@ import { tipStripped } from "./tip/codex-tip.ts";
 import { CODEX_QUEUE_HEADER_RE } from "../../dialogs/codex.ts";
 import { SIDE_EDITOR, SIDE_FOOTER, SIDE_TABS } from "../../dialogs/codex-side-chat.ts";
 import { SOLID_RULE_RE } from "../../dialogs/shared.ts";
-import { SHORTCUTS } from "./codex-display-status.ts";
 import { streamingExchange } from "./codex-preview-screen.ts";
 
 /** `main` is null where the side chat has the whole screen: a pane under 100 columns, or Codex without its alternate screen. */
@@ -43,7 +43,7 @@ function sideAlone(rows: string[]): Columns | null {
   const editor = lastLine(rows, row => /^[›»]/.test(row));
   if (editor < 0 || editor < rows.length - 7 || !SIDE_EDITOR.test(rows[editor]!) || rows.slice(editor).some(row => row.includes("│"))) return null;
   const hint = rows.at(-1)!.trim(), tabs = SIDE_TABS.test(rows[0]!);
-  if (!SIDE_FOOTER.test(hint) && !(tabs && SHORTCUTS.test(hint))) return null;
+  if (!SIDE_FOOTER.test(hint) && !(tabs && CODEX_SHORTCUTS.test(hint))) return null;
   const side = rows.slice(0, -1);
   if (tabs) side[0] = "";
   side[editor] = "›";
@@ -56,8 +56,8 @@ function tabbedColumns(left: string[], right: string[]): Columns | null {
   const editor = (cells: string[]) => lastLine(cells, row => /^[›»]/.test(row));
   const main = editor(left), side = editor(right);
   if (main < 0 || side < 0 || Math.min(main, side) < left.length - 7) return null;
-  const mainFocused = left[main]!.slice(1) === " Ask Codex to do anything" && SHORTCUTS.test(left.at(-1)!.trim());
-  const sideFocused = SIDE_EDITOR.test(right[side]!) && [SHORTCUTS, SIDE_FOOTER].some(hint => hint.test(right.at(-1)!.trim()));
+  const mainFocused = left[main]!.slice(1) === " Ask Codex to do anything" && CODEX_SHORTCUTS.test(left.at(-1)!.trim());
+  const sideFocused = SIDE_EDITOR.test(right[side]!) && [CODEX_SHORTCUTS, SIDE_FOOTER].some(hint => hint.test(right.at(-1)!.trim()));
   const idle = (cells: string[], at: number) => cells[at]!.length === 1 && cells.at(-1) === "";
   const onSide = sideFocused && idle(left, main);
   if (!onSide && !(mainFocused && idle(right, side))) return null;

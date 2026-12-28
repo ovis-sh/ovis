@@ -582,15 +582,18 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     spy(omoSocket, "omoPaneSocket", (async () => socket) as typeof omoSocket.omoPaneSocket);
     const sent: Record<string, unknown>[] = [];
     let sessionFile = "/private/sessions/a.jsonl";
+    let serviceTier = "ultrafast";
     spy(omoControl, "omoControlCall", (async (_socket: string, request: Record<string, unknown>, mayWrite?: () => boolean) => {
       if (request["type"] === "get_available_models") return { success: true, data: { models: [{ provider: "p", id: "a", supportedThinkingLevels: ["off", "low", "high"] }, { provider: "p", id: "b" }] } };
-      if (request["type"] === "get_state") return { success: true, data: { sessionFile, model: { provider: "p", id: "a" }, thinkingLevel: "low" } };
+      if (request["type"] === "get_state") return { success: true, data: { sessionFile, model: { provider: "p", id: "a" }, thinkingLevel: "low", fastMode: false, serviceTier } };
       if (mayWrite?.() === false) return "unsent";
       sent.push(request);
       return { success: true };
     }) as typeof omoControl.omoControlCall);
     const { body } = await json(await route(paneId));
-    expect(body).toMatchObject({ via: "omo", current: { model: "p/a", effort: "low" } });
+    expect(body).toMatchObject({ via: "omo", current: { model: "p/a", effort: "low" }, fast_mode: true });
+    serviceTier = "default";
+    expect((await json(await route(paneId))).body["fast_mode"]).toBe(false);
     expect(body["binding"]).toBeString();
     expect(JSON.stringify(body)).not.toContain(sessionFile);
     expect(JSON.stringify(body)).not.toContain(socket);

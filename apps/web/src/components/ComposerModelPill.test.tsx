@@ -89,6 +89,24 @@ async function sendAlone(command: string): Promise<void> {
 }
 const panel = () => document.querySelector<HTMLElement>(".composer-model-menu");
 
+it("refreshes the live Fast badge when only OmO's reported speed changes", async () => {
+  const model = "gpt-6";
+  const current = { model: "openai/gpt-6", effort: "high" };
+  const show = async (reported?: boolean, live = reported) => {
+    listed = { ...LISTED, via: "omo", current, ...(live === undefined ? {} : { fast_mode: live }) };
+    await page.render(<Composer paneId="pill-pane" agent="omo" agentStatus="idle" connected autoFocus={false}
+      metadata={{ model, reasoning_effort: "high", ...(reported === undefined ? {} : { fast_mode: reported }) }}
+      onSend={() => true} onAbort={() => {}} onUploadImage={async () => ""} />);
+    return page.container.querySelector(".composer-fast") !== null;
+  };
+  expect(await show(true)).toBe(true);
+  expect(page.container.querySelectorAll(".composer-model-switch")).toHaveLength(1);
+  expect(await show(false)).toBe(false);
+  expect(await show(true)).toBe(true);
+  expect(await show()).toBe(false);
+  expect(await show(true, false)).toBe(false);
+});
+
 it("shows the Antigravity icon for Gemini in an OmO chat without changing the Google filter or the running agent", async () => {
   listed = {
     via: "omo",

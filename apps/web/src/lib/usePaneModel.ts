@@ -58,6 +58,7 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
   const { state, phase, trouble, confirmed } = view;
   const model = metadata?.model ?? null;
   const effort = metadata?.reasoning_effort ?? null;
+  const omoFast = agent === "omo" ? metadata?.fast_mode : undefined;
   const [refresh, setRefresh] = useState(0);
   const readAgain = useCallback(() => setRefresh((n) => n + 1), []);
   const settle = useCallback(() => setView((v) => v.phase.kind === "failed" ? { ...v, phase: { kind: "idle" } } : v), []);
@@ -111,7 +112,7 @@ export function usePaneModel(paneId: string, agent: string | null, metadata: Con
       },
     );
     return () => controller.abort();
-  }, [fetchPaneModel, machine, paneId, scope, enabled, model, effort, status, refresh, forgetWrite]);
+  }, [fetchPaneModel, machine, paneId, scope, enabled, model, effort, omoFast, status, refresh, forgetWrite]);
 
   const change = async (wanted: ModelChange): Promise<void> => {
     if (!enabled || !state || active.current !== scope) return;
