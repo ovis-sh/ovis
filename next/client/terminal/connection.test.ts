@@ -405,6 +405,55 @@ it("gives what is not typed as a text to write on, in a shell only up to an Ente
 });
 
 
+it("tells after it was closed what had gone out and never arrived, as the line was dead already, and nothing of what did", async () => {
+  const told: string[] = [], closes = (): string => line.close((text) => { told.push(text); });
+  slow = [];
+  press(["r", "m", " ", "o", "l", "d"]);
+  // nobody knows yet: it is no text to write on, and nothing is said of it
+  expect([closes(), told]).toEqual(["", []]);
+  // the PC says of a part that it is there, and then the line ends
+  for (const comes of slow.splice(0, 3)) comes();
+  sockets.at(-1)!.cut();
+  expect(told.splice(0)).toEqual(["old"]);
+
+  slow = null;
+  opens();
+  await there();
+  slow = [];
+  press(["l", "s"]);
+  closes();
+  for (const comes of slow.splice(0)) comes();
+  sockets.at(-1)!.cut();
+  expect(told).toEqual([]);
+
+  // what stands behind an Enter in a shell may be a password, and what a screen does not show is one
+  agent = false;
+  for (const [keys, secret, left] of [["sudo make\rhunter2", false, ["sudo make"]], ["hunter2", true, []]] as const) {
+    slow = null;
+    opens();
+    await there();
+    slow = [];
+    press([keys], { secret });
+    closes();
+    sockets.at(-1)!.cut();
+    expect(told.splice(0)).toEqual([...left]);
+  }
+  // so may what is typed before the answer to an Enter shows, though the PC has that Enter
+  for (const [answer, left] of [[null, []], ["$ ", ["hunter2"]]] as const) {
+    slow = null;
+    opens();
+    await there();
+    press(["sudo make", "\r"]);
+    await Bun.sleep(1);
+    if (answer !== null) sockets.at(-1)!.prints(answer);
+    slow = [];
+    press(["hunter2"]);
+    closes();
+    sockets.at(-1)!.cut();
+    expect(told.splice(0)).toEqual([...left]);
+  }
+});
+
 it("dropping the whole line held for an unknown question leaves no confirmation wait", async () => {
   question = undefined;
   await gap(2_000, "ls", "\r");

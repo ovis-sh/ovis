@@ -4,6 +4,7 @@ const WORDS = {
   en: {
     left: (n: number) => n === 1 ? "A message from the earlier screens may not have arrived. " : `${n} messages from the earlier screens may not have arrived. `,
     gone: "What you had not sent before the terminals were restarted is kept.",
+    cut: "The connection was lost as you left a terminal. What you typed there last may not have arrived. It is kept.",
     gonePc: "A message to a PC that is no longer in the list was not sent. It is kept.",
     gonePcUnsure: "A message to a PC that is no longer in the list may already have arrived. A copy of its text is kept.",
     gonePcMixed: "Messages to a PC that is no longer in the list stopped trying; one may already have arrived. Their text is kept.",
@@ -12,6 +13,7 @@ const WORDS = {
   ja: {
     left: (n: number) => `以前の画面から送ったメッセージ ${n} 件が、届いていない可能性があります。 `,
     gone: "ターミナルが再起動する前に送っていなかったテキストは残っています。",
+    cut: "ターミナルを離れたときに接続が切れました。最後に入力したテキストは届いていない可能性があります。テキストは残っています。",
     gonePc: "一覧にない PC へのメッセージは送信されませんでした。テキストは残っています。",
     gonePcUnsure: "一覧にない PC へのメッセージは、すでに届いている可能性があります。テキストの控えは残っています。",
     gonePcMixed: "一覧にない PC へのメッセージの送信を中止しました。一部はすでに届いている可能性があります。テキストは残っています。",
@@ -20,6 +22,7 @@ const WORDS = {
   zh: {
     left: (n: number) => `从旧版界面发送的 ${n} 条消息可能没有送达。 `,
     gone: "终端重启前你尚未发送的文本已保留。",
+    cut: "你离开终端时连接已断开。最后输入的文本可能没有送达，已为你保留。",
     gonePc: "发往一台已不在列表中的电脑的消息没有发送。文本已保留。",
     gonePcUnsure: "发往一台已不在列表中的电脑的消息可能已经送达。文本副本已保留。",
     gonePcMixed: "发往一台已不在列表中的电脑的消息已停止发送，其中可能有些已经送达。文本已保留。",
@@ -28,6 +31,7 @@ const WORDS = {
   ko: {
     left: (n: number) => `이전 화면에서 보낸 메시지 ${n}개가 도착했는지 알 수 없어요. `,
     gone: "터미널이 다시 시작되기 전에 보내지 않은 글은 남아 있어요.",
+    cut: "터미널을 떠날 때 연결이 끊겨 있었어요. 거기서 마지막에 친 글이 도착하지 않았을 수 있어요. 글은 남아 있어요.",
     gonePc: "목록에 없는 PC로 보내려던 메시지를 보내지 않았어요. 글은 남아 있어요.",
     gonePcUnsure: "목록에 없는 PC로 보낸 메시지가 이미 도착했을 수도 있어요. 글 사본은 남아 있어요.",
     gonePcMixed: "목록에 없는 PC로 보낸 메시지의 전송을 멈췄어요. 일부는 이미 도착했을 수도 있어요. 글은 남아 있어요.",
@@ -37,6 +41,7 @@ const WORDS = {
 
 const goneText = (kind: string): string => {
   if (kind === "restarted") return WORDS.gone;
+  if (kind === "cut") return WORDS.cut;
   const base = kind.includes("u") ? (kind.includes("s") ? WORDS.gonePcMixed : WORDS.gonePcUnsure) : WORDS.gonePc;
   return kind.includes("f") ? base + WORDS.gonePcFiles : base;
 };

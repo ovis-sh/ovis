@@ -1727,6 +1727,8 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => typing(page));
     pc.off = true;
     pc.cut();
+    // what is typed before the page has noticed is told of elsewhere
+    await see(page.getByText("Connection lost. Coming back…"));
     await page.keyboard.type("rm old");
     await goes("count");
     // the terminal that was typed in is put away before there is a line again
@@ -1744,6 +1746,35 @@ export const TERMINAL_WAYS: Ways = {
     await until(async () => await page.getByRole("textbox", { name: "Input line" }).inputValue() === "rm old");
     await Bun.sleep(500);
     deepEqual([mine.typed, theirs.typed], ["", "ls"]);
+  } },
+
+  "what is typed into a line that is dead before anybody has noticed is kept to be looked at once somebody has gone to another pane": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const mine = pc.terminal("pay"), theirs = pc.terminal("count"), goes = (pane: string): Promise<unknown> => page.evaluate((pane) => { history.pushState(null, "", `/pane/${pane}/terminal`); dispatchEvent(new PopStateEvent("popstate")); }, pane);
+    mine.print("$ mine");
+    theirs.print("$ theirs");
+    await open(TERMINAL);
+    await shows(page, "mine");
+    await canvas(page).click();
+    await until(() => typing(page));
+    mine.dead = true;
+    await page.keyboard.type("rm old");
+    await goes("count");
+    await shows(page, "theirs");
+    const note = page.getByRole("status").filter({ hasText: "The connection was lost as you left a terminal." });
+    await see(note);
+    await note.getByRole("button", { name: "Recover unsent text" }).click();
+    const window = page.getByRole("dialog", { name: "Recover unsent text" });
+    await see(window.getByText("rm old", { exact: true }));
+    await see(window.getByText("May have arrived already"));
+    await page.keyboard.press("Escape");
+    await gone(window);
+    // nothing types it, there or here, and it stands in no line that an Enter sends
+    mine.dead = false;
+    await goes("pay");
+    await shows(page, "mine");
+    await Bun.sleep(300);
+    deepEqual([mine.typed, theirs.typed, await page.getByRole("textbox", { name: "Input line" }).count()], ["", "", 0]);
   } },
 
   "Esc and Ctrl+C of the keys go to the program while a word is composed in the line, whose words stay": { async walk({ page, pc, open }) {
