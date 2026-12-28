@@ -45,6 +45,7 @@ export CHROME_PATH
 FFMPEG="${FFMPEG:-$(bash scripts/ci-ffmpeg.sh)}"
 export FFMPEG
 run_script scripts/relay-next-shell-qa.ts
+run_script scripts/relay-two-relays-regression.ts
 run_script scripts/relay-client-skew-regression.ts
 run_script scripts/new-screens-regression.ts
 run_script scripts/next-first-door-trial.ts
