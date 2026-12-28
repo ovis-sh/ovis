@@ -3268,11 +3268,15 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x - 120, y, { steps: 6 });
+    // the last of the moves may not be drawn yet as the mouse has made it
+    const line = async (): Promise<number> => { const { x, width } = (await page.getByRole("separator", { name: "Resize split" }).boundingBox())!; return x + width / 2; }, isThere = async (): Promise<boolean> => Math.abs(await line() - (x - 120)) < 3;
+    await until(isThere);
     const { width } = (await left.boundingBox())!;
     await page.mouse.up();
     await until(() => pc.layouts.length > 0);
     await Bun.sleep(300);
     equal(pc.layouts.length, 1);
+    ok(await isThere());
     ok(Math.abs((await left.boundingBox())!.width - width) < 3);
     // who may only watch has nothing to press there
     pc.watch = true;
