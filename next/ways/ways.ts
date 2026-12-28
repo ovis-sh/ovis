@@ -2929,16 +2929,50 @@ export const WAYS: Ways = {
       IDBObjectStore.prototype.getAll = function (range, ...rest) {
         if (String(range?.lower).startsWith("draft:") && !globalThis.hasRead) Object.defineProperty(this.transaction, "oncomplete", { configurable: true, set(does) { this.addEventListener("complete", (event) => { globalThis.hasRead = true; void until.then(() => does.call(this, event)); }); } });
         return getAll.call(this, range, ...rest);
-      }; }`);
+      };
+      // what it reads once more takes a moment, and all that its box ever holds is written down
+      const { get } = IDBObjectStore.prototype;
+      IDBObjectStore.prototype.get = function (key) {
+        if (String(key).startsWith("draft:")) Object.defineProperty(this.transaction, "oncomplete", { configurable: true, set(does) { this.addEventListener("complete", (event) => { setTimeout(() => does.call(this, event), 700); }); } });
+        return get.call(this, key);
+      };
+      globalThis.held = [];
+      new BroadcastChannel("ovis-next").onmessage = ({ data }) => { if (globalThis.hasRead && String(data).startsWith("draft:|pay")) globalThis.told = true; };
+      const look = () => { const field = document.querySelector(".composer textarea"); if (field && field.value !== held.at(-1)) held.push(field.value); requestAnimationFrame(look); };
+      requestAnimationFrame(look); }`);
     await opens.goto(page.url(), { waitUntil: "commit" });
     await until(() => opens.evaluate<boolean>("globalThis.hasRead === true"));
     await box(page).fill("Kept meanwhile");
     await holds(page, "draft:|pay", "Kept meanwhile");
     await until(async () => !await noted());
+    // it was told of that, which takes its way between two windows
+    await until(() => opens.evaluate<boolean>("globalThis.told === true"));
     await opens.evaluate("goesOn()");
     await until(async () => await box(opens).inputValue() === "Kept meanwhile");
     await storeSaid(opens);
     equal(await box(opens).inputValue(), "Kept meanwhile");
+    // nobody could write on in what was no longer so
+    equal(await opens.evaluate<boolean>("held.includes('Before it opened')"), false);
+  } },
+
+  "a key that is typed on the line of a terminal before the store said so stays there, though another window kept something for it": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.terminal("pay").print("$ ");
+    const other = await page.context().newPage(), line = page.getByRole("textbox", { name: "Input line" }), at = "/pane/pay/terminal", key = `export KEY=sk-ant-${"aB3".repeat(12)}`;
+    await page.addInitScript("localStorage['ovis:settings'] ??= JSON.stringify({ terminalInputMode: 'line' })");
+    // the store is there once the page was
+    await open(at);
+    await see(line);
+    await blocks(other);
+    await open(at);
+    await see(line);
+    await page.evaluate("{ const tabs = new BroadcastChannel('ovis-next'); tabs.onmessage = ({ data }) => { if (data === 'draft:|pay|line|run first') globalThis.told = true; }; }");
+    await other.evaluate("{ const tabs = new BroadcastChannel('ovis-next'); tabs.postMessage('draft:|pay|line|run first'); }");
+    await until(() => page.evaluate<boolean>("globalThis.told === true"));
+    await line.fill(key);
+    await letsGo(other);
+    await storeSaid(page);
+    equal(await line.inputValue(), key);
   } },
 
   "where the browser has no more room the words before stay until the store has the new ones, and words that were sent do not come back": { async walk({ page, pc, open }) {

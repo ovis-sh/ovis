@@ -89,7 +89,7 @@ export class Drafts {
     this.#gone = recall(GONE) ?? "";
     onKept((key) => {
       if (!key.startsWith("draft:")) return;
-      this.#fetch(key.slice("draft:".length));
+      void this.#fetch(key.slice("draft:".length));
     });
     // the words, and those that the old client has under way, from another tab of either client, or since this page was put aside
     window.addEventListener("storage", ({ key, newValue }) => {
@@ -115,15 +115,22 @@ export class Drafts {
     await clean;
     // what another window wrote meanwhile. The rest stay noted until somebody writes there: that window may be about to keep a file with them
     const last = (all: readonly Note[]): Map<string, string> => new Map(all.map(({ id, raw }) => [id, raw])), then = last(notes);
-    const settle = (): void => {
-      const now = last(noted());
+    const settle = (): Promise<void>[] => {
+      const now = last(noted()), reads: Promise<void>[] = [];
       drafts.#early = null;
       quiet();
-      for (const id of new Set([...then.keys(), ...now.keys(), ...heard])) if (!now.has(id) || heard.has(id)) drafts.#fetch(id); else if (now.get(id) !== then.get(id)) drafts.#hear(id);
+      for (const id of new Set([...then.keys(), ...now.keys(), ...heard])) {
+        // the store has nothing of words that may stand on no disk
+        if (drafts.#own.get(id)?.secret) continue;
+        // the note is the later one, and needs no reading
+        if (now.has(id) && now.get(id) !== then.get(id)) drafts.#hear(id); else if (!now.has(id) || heard.has(id)) reads.push(drafts.#fetch(id));
+      }
+      return reads;
     };
     // as they stand by now: nobody told this page of what another window noted while it waited for the store
     if (!here) { drafts.#early = new Map(); for (const { id } of noted()) drafts.#hear(id); }
-    if (here) settle(); else void all.then((all) => {
+    // nobody is to write on in what is no longer so
+    if (here) await soon(Promise.all(settle()), STORE_MS, "store"); else void all.then((all) => {
       for (const [id, was] of all) {
         // it is shown already, and what was written since goes on from there: the store adds the files alone
         if (drafts.#early?.has(id)) {
@@ -135,7 +142,7 @@ export class Drafts {
         // what was put into the box meanwhile comes after it, and is no answer as that was. And what went from there took this off the disk
         if (drafts.#turn.has(id) || (writes && was.to !== undefined)) drafts.#keep(id, { ...was, ...own, to: writes ? own?.to : was.to, files: [...was.files, ...own?.files ?? NOTHING], text: [was.text, own?.text].filter(Boolean).join("\n\n") }); else drafts.#own.set(id, was);
       }
-      settle();
+      void settle();
       // of another run, or from before that was known: they come to their place as at a start
       const others = new Set([...all.keys()].filter((id) => id !== drafts.#id(id.split(RAN)[0]!)).map(addressOf)), pcs = [...others].flatMap((address) => drafts.#runs.get(address)?.pc ?? []);
       for (const address of others) drafts.#runs.delete(address);
@@ -319,9 +326,9 @@ export class Drafts {
     void inTime(saving);
   }
   /** Another window has kept something of it. */
-  #fetch(id: string): void {
+  #fetch(id: string): Promise<void> {
     const turn = this.#next(id);
-    void kept<Own>(`draft:${id}`).then((now) => {
+    return kept<Own>(`draft:${id}`).then((now) => {
       if (this.#turn.get(id) !== turn) return;
       if (now) this.#own.set(id, now); else this.#own.delete(id);
       lay(this.#own, noted(id));
@@ -334,12 +341,12 @@ export class Drafts {
     if (!notes[0] || notes[0].raw === this.#noted.get(id)) return;
     lay(this.#own, notes);
     this.#again();
-    if (this.#early) this.#early.set(id, this.#own.get(id)); else this.#fetch(id);
+    if (this.#early) this.#early.set(id, this.#own.get(id)); else void this.#fetch(id);
   }
   /** This page was put aside, and heard nothing of the others meanwhile. What the store did not take from it is nowhere else. */
   #return(): void {
     const all = new Set(noted().map(({ id }) => id));
-    for (const id of new Set([...all, ...[...this.#shown.keys()].map((pane) => this.#id(pane))])) if (all.has(id)) this.#hear(id); else if (!this.#early && !this.#noted.has(id) && !this.#own.get(id)?.secret) this.#fetch(id);
+    for (const id of new Set([...all, ...[...this.#shown.keys()].map((pane) => this.#id(pane))])) if (all.has(id)) this.#hear(id); else if (!this.#early && !this.#noted.has(id) && !this.#own.get(id)?.secret) void this.#fetch(id);
   }
   #next(id: string): number {
     const turn = (this.#turn.get(id) ?? 0) + 1;
