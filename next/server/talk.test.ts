@@ -712,3 +712,16 @@ it("clears a line for whoever said yes to it as it stood when they were asked, a
     expect(typed.at(-1)).toEqual({ key: "enter" });
   }
 }, 20_000);
+
+it("types no message into a pane that has its id from another run than the one it was written in", async () => {
+  const typed: Input[] = [], runtime = { kind: "herdr", state: async () => null, type: async (_: string, input: Input) => { typed.push(input); } } as unknown as Runtime, chats = new Chats(runtime), looked: string[] = [];
+  const questions = new Questions(runtime, chats);
+  spyOn(questions, "look").mockImplementation(async (pane) => { looked.push(pane); return null; });
+  let now: string | undefined = "second";
+  const talk = new Talk(runtime, questions, chats, new Receipts(null), new Turns(), () => {}, () => now);
+  const says = async (run?: string): Promise<unknown> => { looked.length = 0; const { result, ...more } = await talk.message("p", { request: crypto.randomUUID(), text: "Go on", files: [], conversation: null, run }); return [result, "why" in more && more.why, looked.length > 0]; };
+  expect(await says("first")).toEqual(["refused", "conversation", false]);
+  // of the same run, from a page that says none, and where nobody knows which one it is, the pane is looked at as ever
+  for (const [run, is] of [["second", "second"], [undefined, "second"], ["first", undefined]]) { now = is; expect([run, is, await says(run)]).toEqual([run, is, ["refused", "no_agent", true]]); }
+  expect(typed).toEqual([]);
+});

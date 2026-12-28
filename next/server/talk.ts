@@ -125,7 +125,7 @@ export class Talk {
   #asked = new Map<string, { draft: string; line: Held }>();
 
   /** `writes` is told of each pane that somebody writes into or stops, in the moment they do. An answer is none: with it the agent goes on with the work it has. */
-  constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts, private readonly turns: Turns, private readonly writes: (pane: string) => void = () => {}) {}
+  constructor(private readonly runtime: Runtime, private readonly questions: Questions, private readonly chats: Chats, private readonly receipts: Receipts, private readonly turns: Turns, private readonly writes: (pane: string) => void = () => {}, /** What tells one run of the runtime from the next, where that is known. */ private readonly run: () => string | undefined = () => undefined) {}
 
   /**
    * Whether something else stands where the agent has its line for messages, as a view does or a question of one; and whether
@@ -312,6 +312,8 @@ export class Talk {
     const { request, conversation, text, files } = given;
     let typed = false, place: Place;
     try {
+      // the pane it was written to is gone, and another one has its id
+      if (given.run !== undefined && (this.run() ?? given.run) !== given.run) return { result: "refused", why: "conversation" };
       let before = await this.#look(pane);
       // each file on a line of its own: its path, which every agent reads, as this one takes it in by itself
       const said = [text.trimEnd(), ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + (before?.agent?.names?.(path) ?? path)))].filter(Boolean).join("\n");
