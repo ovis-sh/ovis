@@ -312,8 +312,7 @@ export class Talk {
     const { request, conversation, text, files } = given;
     let typed = false, place: Place;
     try {
-      // the pane it was written to is gone, and another one has its id
-      if (given.run !== undefined && (this.run() ?? given.run) !== given.run) return { result: "refused", why: "conversation" };
+      if (this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
       let before = await this.#look(pane);
       // each file on a line of its own: its path, which every agent reads, as this one takes it in by itself
       const said = [text.trimEnd(), ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + (before?.agent?.names?.(path) ?? path)))].filter(Boolean).join("\n");
@@ -346,7 +345,7 @@ export class Talk {
       }
       if (held === null || !said) return { result: "refused", why: held === null ? "no_input" : "failed" };
 
-      if (await hasLeft()) return { result: "refused", why: "conversation" };
+      if (await hasLeft() || this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
       access?.throwIfAborted();
       typed = true;
       this.writes(pane);
@@ -356,7 +355,7 @@ export class Talk {
       this.#said.set(pane, note);
       this.#put.delete(pane);
       this.chats.sent.set(pane, { text: words, at: Date.now() });
-      if (!await this.#begin(pane, { text: words }, access)) {
+      if (!await this.#begin(pane, { text: words }, access, given.run)) {
         // a stop looks for all that was said in what the agent gives back
         if (this.#said.get(pane) === note) { if (prev) this.#said.set(pane, prev); else this.#said.delete(pane); }
         return { result: "refused", why: "failed" };
@@ -382,7 +381,7 @@ export class Talk {
       if (conversation && !(await this.#isIn(pane, conversation, words) && ready(await this.questions.look(pane)))) return { result: "unclear" };
       // each of these looks takes time too: which one it has open is asked last
       if (await hasLeft()) return { result: "unclear" };
-      await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access);
+      await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access, given.run);
 
       let empty = 0;
       const { seen, look: after } = await this.#see(pane, (now) => {
@@ -413,12 +412,12 @@ export class Talk {
       }, 1, VIEW_MS).catch(() => null);
       return { result: "delivered", place, ...gone === STAYS_GONE ? { opened: true } : {} };
     } catch {
-      return typed ? { result: "unclear", place } : { result: "refused", why: "failed" };
+      return typed ? { result: "unclear", place } : { result: "refused", why: this.#isAnother(given.run) ? "conversation" : "failed" };
     }
   }
 
   /** Takes out of its line what `stop` put back there, or `over`, and gives the look after that. Any other words stay, or the same with other blanks: nobody may have them. */
-  async #free(pane: string, look: Look, { stop, over }: Pick<Message, "stop" | "over">, access?: AbortSignal): Promise<Look | null> {
+  async #free(pane: string, look: Look, { stop, over, run }: Pick<Message, "stop" | "over" | "run">, access?: AbortSignal): Promise<Look | null> {
     const draft = look.question ? undefined : draftIn(look), put = this.#put.get(pane), asked = this.#asked.get(pane);
     if (draft === undefined) return look;
     // a server that has begun anew since it asked knows only the words that they were shown
@@ -428,12 +427,12 @@ export class Talk {
     this.#put.delete(pane);
     const rows = look.agent!.written!(look.screen)!.split("\n").length;
     // to an empty line both do nothing, and to a dialog neither
-    for (const key of ["ctrl+u", "ctrl+k"]) for (let at = 0; at < 2 * rows; at++) await this.#press(pane, key, access);
+    for (const key of ["ctrl+u", "ctrl+k"]) for (let at = 0; at < 2 * rows; at++) await this.#press(pane, key, access, run);
     const settled = async (sign = ""): Promise<Look | null> => (await this.#see(pane, (now) => !now || now.question !== null || line(now) === "empty" || draftIn(now) === sign, 2, DRAWN_MS)).look;
     const left = await settled("!");
     if (!left || draftIn(left) !== "!") return left;
     // the sign of Codex' shell, which only this takes out
-    await this.#press(pane, "backspace", access);
+    await this.#press(pane, "backspace", access, run);
     return settled();
   }
 
@@ -616,8 +615,14 @@ export class Talk {
     }
   }
 
+  /** Whether the runtime was started anew since `run`: the pane that was meant is gone, and another one may have its id. */
+  #isAnother(run: string | undefined): boolean { return run !== undefined && (this.run() ?? run) !== run; }
+  /** Right before a key goes in, as each look before that takes time. */
+  #staysIn(run: string | undefined): void { if (this.#isAnother(run)) throw new Error("The runtime was started anew"); }
+
   /** Types at once; false where the access ended while this waited for the runtime, and nothing was typed. */
-  async #begin(pane: string, input: Input, access?: AbortSignal): Promise<boolean> {
+  async #begin(pane: string, input: Input, access?: AbortSignal, run?: string): Promise<boolean> {
+    this.#staysIn(run);
     try { await this.runtime.type(pane, input, access); return true; } catch (error) {
       if (access?.aborted && error === access.reason) return false;
       throw error;
@@ -625,11 +630,12 @@ export class Talk {
   }
 
   /** One key, or two parted by a space. */
-  async #press(pane: string, keys: string, access?: AbortSignal): Promise<void> {
+  async #press(pane: string, keys: string, access?: AbortSignal, run?: string): Promise<void> {
     for (const [at, key] of keys.split(" ").entries()) {
       // two Esc that come together are one key to a program that waits for the rest of one, as OpenCode does for 20 ms
       if (at > 0) await Bun.sleep(KEY_MS);
       access?.throwIfAborted();
+      this.#staysIn(run);
       await this.runtime.type(pane, { key }, access);
     }
   }

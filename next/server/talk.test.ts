@@ -725,3 +725,24 @@ it("types no message into a pane that has its id from another run than the one i
   for (const [run, is] of [["second", "second"], [undefined, "second"], ["first", undefined]]) { now = is; expect([run, is, await says(run)]).toEqual([run, is, ["refused", "no_agent", true]]); }
   expect(typed).toEqual([]);
 });
+
+it("types nothing more once the runtime is started anew while a message goes in", async () => {
+  const [idle, draft] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));
+  const line = (words: string): string => words ? draft!.replace("leftover 글", words) : idle!;
+  // before which look or key it begins anew, and what was typed by then
+  const walk = async (when: (typed: readonly Input[], looks: number) => boolean, over?: string): Promise<[unknown, Input[]]> => {
+    const typed: Input[] = [];
+    let looks = 0, words = over ?? "", run = "first";
+    const turn = (): void => { if (when(typed, looks)) run = "second"; };
+    const runtime = { kind: "herdr", screen: async () => { looks += 1; turn(); return line(words); }, running: async () => { throw new Error("Nobody asks for this"); }, state: async () => ({ agent: "codex", status: "idle", mark: "1", since: null }), type: async (_: string, input: Input) => { typed.push(input); words = "text" in input ? input.text : "key" in input && input.key.startsWith("ctrl") ? "" : words; turn(); } } as unknown as Runtime;
+    const chats = new Chats(runtime), talk = new Talk(runtime, new Questions(runtime, chats), chats, new Receipts(null), new Turns(), () => {}, () => run);
+    const { result, ...more } = await talk.message("p", { request: crypto.randomUUID(), text: "Go on", files: [], run: "first", over });
+    return [[result, "why" in more && more.why], typed];
+  };
+  // as it was looked at
+  expect(await walk((_, looks) => looks > 0)).toEqual([["refused", "conversation"], []]);
+  // between two keys that take somebody's words out of the line
+  expect(await walk((typed) => typed.length > 0, "their words")).toEqual([["refused", "conversation"], [{ key: "ctrl+u" }]]);
+  // between the words and Enter: nobody knows what became of them
+  expect(await walk((typed) => typed.some((one) => "text" in one))).toEqual([["unclear", false], [{ text: "Go on" }]]);
+});
