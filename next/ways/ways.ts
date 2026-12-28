@@ -4407,6 +4407,28 @@ export const WAYS: Ways = {
     equal(await page.getByRole("button", { name: "Send answer" }).count(), 0);
   } },
 
+  "many files that are chosen at once, and more while those are read, go with the message in the order they were chosen, each of them once": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // the first one of each choice takes the longest to be read
+    await page.addInitScript(() => {
+      File.prototype.arrayBuffer = async function (this: File) { if (/-0\.txt$/.test(this.name)) await new Promise((done) => setTimeout(done, 400)); return new Response(this).arrayBuffer(); };
+    });
+    await open();
+    const picker = page.locator(".composer input[type=file], input[type=file]").first(), some = (what: string, n: number) => Array.from({ length: n }, (_, i) => ({ name: `${what}-${i}.txt`, mimeType: "text/plain", buffer: Buffer.from(`${what} ${i}`) }));
+    const first = some("first", 24), later = some("later", 6), names = [...first, ...later].map(({ name }) => name);
+    await box(page).fill("Look at these");
+    await picker.setInputFiles(first);
+    await picker.setInputFiles(later);
+    await gone(page.locator(".composer li .animate-spin"));
+    await until(async () => await page.locator(".composer li").count() === names.length);
+    deepEqual((await page.locator(".composer li").allInnerTexts()).map((text) => /(?:first|later)-\d+\.txt/.exec(text)?.[0]), names);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await until(() => pc.typed.length > 0);
+    await until(async () => await page.locator(".composer li").count() === 0);
+    equal(pc.typed.length, 1);
+    deepEqual([...pc.typed[0]!.matchAll(/(?:first|later)-\d+\.txt/g)].map(([name]) => name), names);
+  } },
+
   "many files stand in one row on a phone, the last one in sight, and the way to send stays where it is": { size: { width: 360, height: 480 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
