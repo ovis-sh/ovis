@@ -205,7 +205,8 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
   const [ready, setReady] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
   const address = at["pc"] ?? "", chosen = at["pane"] === undefined ? undefined : `${address}|${at["pane"]}`;
-  useEffect(() => { if (here && chosen !== undefined) view(chosen); });
+  // of a PC that is not in the list nothing was looked at
+  useEffect(() => { if (here && pc && chosen !== undefined) view(chosen); });
   // today's Ovis and its alerts have herdr's own id of a pane that went to another workspace: the address is made that of the pane. Once it has shown a pane it is that one's, also when that is closed
   const [had] = useState(() => new Set<string>()), of = pcs.find((pc) => pc.address === address), asked = here && of && at["pane"];
   useLayoutEffect(() => {
@@ -231,7 +232,7 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
     if (turns && of) go(linkTo(of, at["pane"]!), true);
   });
   // before the list is drawn, whose link to this pane leads to the face one sees
-  if (!turns && shown?.Screen === PaneScreen && !(of && at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
+  if (!turns && of && shown?.Screen === PaneScreen && !(at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
   const newSpace = usePlus(pcs, chosen);
   const list = (hide?: () => void) => <Held as="list"><PullsHere pcs={pcs}><List {...given} chosen={chosen} hide={hide} newSpace={newSpace} /></PullsHere></Held>;
   const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><PullsHere pcs={pcs}><shown.Screen {...given} /></PullsHere></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;

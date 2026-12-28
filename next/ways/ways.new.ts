@@ -234,6 +234,8 @@ export const NEW_WAYS: Ways = {
     }
     await page.locator("a.back").click();
     await until(() => new URL(page.url()).pathname === "/");
+    // nothing of it is kept as looked at
+    equal(await page.evaluate("Object.entries(localStorage).filter((one) => /nobody|0{32}/.test(one.join(' '))).map(([key]) => key).join()"), "");
     await page.setViewportSize({ width: 1280, height: 800 });
     // the first page, which names no PC, says nothing of the kind
     await open("/");
