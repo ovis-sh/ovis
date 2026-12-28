@@ -1302,8 +1302,9 @@ export const TERMINAL_WAYS: Ways = {
       await until(() => terminal.typed.length >= words.length);
       // each key once and in its order, also with those that come after it: the one before takes nothing any more
       await page.keyboard.type(" -a");
-      await until(() => terminal.typed.endsWith("a"));
-      equal(terminal.typed, `${words} -a`);
+      const all = `${words} -a`;
+      await until(() => terminal.typed.length >= all.length);
+      equal(terminal.typed, all);
     };
     await breaks(true);
     await until(() => terminal.opened === 2);
