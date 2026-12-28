@@ -22,8 +22,8 @@ export interface Agent {
   reportedAs?: readonly string[];
   /** The agent it is built on, where a runtime takes it for that one, and how its own command is told from that one's. */
   builtOn?: { id: string; runs(argv: readonly string[]): boolean };
-  /** herdr calls a pane by this one as well, while that works for it there. */
-  alsoCalled?: string;
+  /** herdr calls a pane by this other one as well, while that works for it there. `owns`: whether such a program has the terminal itself. */
+  alsoCalled?: { id: string; owns(argv: readonly string[]): boolean };
 
   /** The command that starts it, or goes on with the conversation `resume` names. */
   start?(how: { model?: string; resume?: string }): string[];

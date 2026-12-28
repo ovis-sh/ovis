@@ -151,9 +151,14 @@ it("sends what begins with ! into a Claude-labelled omo pane as words for OmO, a
   expect(await runsBang("w:p1", "claude", "!ls")).toBe("omo");
   panes["w:p2"] = { agent: "claude", process: [{ pid: 2147483646, argv: ["/usr/bin/claude"], cwd: root }] };
   expect(await runsBang("w:p2", "claude", "!ls")).toBe("claude");
-  // an OmO beside it, of which no record says that it holds the pane: nobody knows, so nothing is sent
-  expect(await runsBang("w:p2", "claude", "!ls", { omo: { held: false }, pid: 1 } as never)).toBeNull();
-  // nor where no process can be seen, as on another machine; any other message, and any other agent, goes as before
+  // as npm installs it, and as its version runs
+  for (const argv of [["node", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"], ["/home/sam/.local/share/claude/versions/2.1.358"], ["Claude", "42"]]) {
+    panes["w:p2"] = { agent: "claude", process: [{ pid: 2147483646, argv, cwd: root }] };
+    expect([argv, await runsBang("w:p2", "claude", "!ls")]).toEqual([argv, "claude"]);
+  }
+  // where a program feeds it, or none can be seen, as on another machine, nobody knows, so nothing is sent; any other message, and any other agent, goes as before
+  panes["w:p2"] = { agent: "claude", process: [{ pid: 2147483646, argv: ["claude", "-p", "--input-format", "stream-json"], cwd: root }] };
+  expect(await runsBang("w:p2", "claude", "!ls")).toBeNull();
   panes["w:p2"] = { agent: "claude", process: [] };
   expect([await runsBang("w:p2", "claude", "!ls"), await runsBang("w:p2", "claude", "ls"), await runsBang("w:p2", "codex", "!ls")]).toEqual([null, "claude", "codex"]);
   expect(() => messageForBox("claude", "!ls", null)).toThrow("may be run as a command");

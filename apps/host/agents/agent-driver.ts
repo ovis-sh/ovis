@@ -29,6 +29,7 @@ import { sessionResume } from "./common/resume.ts";
 import { isDshProcess } from "./dsh/dsh.ts";
 import { isHermesForeground } from "./hermes/hermes-process.ts";
 import { isOmoProcess, omoProcessIdentity } from "./omo/omo.ts";
+import { ownsTerminal } from "../../../next/agents/claude/program.ts";
 import { startDshTui } from "./dsh/dsh-launch.ts";
 import { omoCommand, sendOmoCommand } from "./omo/omo-send.ts";
 import { parseOmpSuggestion } from "./omp/omp-input.ts";
@@ -80,8 +81,8 @@ export interface AgentDriver {
   readonly backslashContinuesLine?: true;
   /** What makes words of a message that starts with "!", which an agent may run in its shell, as `Agent.shell` in next/agents/ has it for the new screens. Without this nobody knows, and none is sent. */
   readonly bangAsWords?: "" | " " | "\u200b";
-  /** herdr gives this label to an OmO as well, while that asks this agent: only a process tells which of the two is there. */
-  readonly labelsOmoToo?: true;
+  /** herdr gives this label to an OmO as well, while that asks this agent. Whether such a program is this agent, and has the terminal itself. */
+  readonly ownsTerminal?: (argv: readonly string[]) => boolean;
   /** Choices for launching a new process, independent of controls on a running pane. */
   readonly models?: ModelProbe;
   /** Model and reasoning controls bound to the process occupying this pane. */
@@ -120,7 +121,7 @@ const drivers = {
     approval: { ...claudeApprovals, selection: claudeHookSelection, generation: claudeGeneration },
     prompt: dialogs("claude", { suggestion: parseClaudeSuggestion }),
     stream: streamReaders.claude, resume: sessionResume("claude", "-r"),
-    model: (_pane, host) => host.claude(), typedModel: true, backslashContinuesLine: true, bangAsWords: " ", labelsOmoToo: true, launch: { projectSettings: true, args: agentStartArgs, file: { installed: () => nativeClaude(), toStart: claudeProgram } },
+    model: (_pane, host) => host.claude(), typedModel: true, backslashContinuesLine: true, bangAsWords: " ", ownsTerminal, launch: { projectSettings: true, args: agentStartArgs, file: { installed: () => nativeClaude(), toStart: claudeProgram } },
     terminalModelReason: (canType) => canType
       ? "Ovis could not read Claude Code's models: pick one in its terminal with /model"
       : "Ovis types /model for Claude Code only on herdr-core: pick one in its terminal",

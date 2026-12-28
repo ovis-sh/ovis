@@ -27,15 +27,15 @@ export const agentOf = (name: string): Agent | undefined => byName.get(name);
  * terminal first: another one may be called so, as OmO is "claude" while it asks that. null where that may be, and no program tells.
  */
 export function whoRuns(agent: Agent, programs: readonly (readonly string[])[]): Agent | null {
-  const other = AGENTS.find(({ alsoCalled }) => alsoCalled === agent.id);
+  const other = AGENTS.find(({ alsoCalled }) => alsoCalled?.id === agent.id);
   if (!other) return agent;
   for (const argv of programs) {
     if (other.builtOn!.runs(argv)) return other;
-    // by its own name, or by the folder of its package behind the program that runs it
-    if (argv.slice(0, 3).some((word) => word.split(/[\\/]/).some((part) => part.replace(/\.(?:exe|cmd|js)$|-code$/i, "") === agent.id))) return agent;
+    if (other.alsoCalled!.owns(argv)) return agent;
   }
   return null;
 }
+
 /** Whether that agent might run it in its shell, whatever is put before it. */
 export const mayRun = (agent: Agent | null | undefined, text: string): boolean => agent?.shell === undefined && /^\s*!/.test(text);
 /** A message for that agent as it is typed: one that begins with "!" is words as well, and no command for the shell. */

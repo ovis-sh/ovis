@@ -25,7 +25,7 @@ import type { CommandSend } from "../panes/outcome.ts";
 import { commandDataRoute, sendCommandAsData } from "../panes/command-data-send.ts";
 import { processStartedAt } from "../platform/process-start.ts";
 import { isOmpProcess, ompLoadsIntegration } from "../agents/omp/omp.ts";
-import { omoHoldsNow } from "../agents/omo/omo.ts";
+import { isOmoProcess, omoHoldsNow } from "../agents/omo/omo.ts";
 import { OMO_PANE_LABELS, otherAgentProgram, otherReaderBeside } from "./omo-target.ts";
 import { processEnviron } from "../platform/process-env.ts";
 import { CLAUDE_CLEAR_INPUT_KEYS, claudeClearableDraft, claudeInputDraft, claudeInputEmpty, claudeSendAnywayBox } from "../agents/claude/claude-input.ts";
@@ -94,9 +94,15 @@ export function messageForBox(agent: string | null, text: string, runs = agent):
 
 /** The agent that would run a message which begins with "!": herdr labels an OmO `claude` while that asks Claude. null where one may be there and nothing tells. */
 export async function runsBang(paneId: string, agent: string | null, text: string, roots?: Awaited<ReturnType<typeof paneProcessRoots>> | null): Promise<string | null> {
-  if (!agentDriver(agent).labelsOmoToo || !text.trimStart().startsWith("!")) return agent;
-  const { omo, pid } = roots ?? await paneProcessRoots(paneId, agent);
-  return omo?.held ? "omo" : omo || pid === null ? null : agent;
+  const { ownsTerminal } = agentDriver(agent);
+  if (!ownsTerminal || !text.trimStart().startsWith("!")) return agent;
+  const { omo, processes } = roots ?? await paneProcessRoots(paneId, agent), own = processes?.foreground_process_group_id;
+  // its own record tells of an OmO that goes by another name
+  if (omo?.held) return "omo";
+  // the one that has the terminal first
+  const programs = [...processes?.foreground_processes ?? []].sort((a, b) => Number(b.pid === own) - Number(a.pid === own)).map(({ argv, argv0, name }) => argv?.length ? argv : [argv0 ?? name ?? ""]);
+  const front = programs.find((argv) => isOmoProcess(argv) || ownsTerminal(argv));
+  return !front ? null : isOmoProcess(front) ? "omo" : agent;
 }
 
 /** How long after its process starts an omp that has not reported is waited for: from cold it takes up to about 20 s. */
