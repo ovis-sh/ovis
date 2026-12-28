@@ -21,10 +21,10 @@ const typesThere = async (page: Page): Promise<void> => { await until(async () =
 /** This PC shows its web pages, as each does whose Ovis is not older. */
 const browses = (pc: ScriptedPc): void => pc.put({ ...pc.entities.get("pc") as Pc, browses: true });
 /** A picture of a page, as large as that, as the PC sends one. */
-async function shot(page: Page, { width, height, colour = "#2f6f4e" }: { width: number; height: number; colour?: string }): Promise<Buffer> {
+async function shot(page: Page, { width, height, colour = "#2f6f4e", written = false }: { width: number; height: number; colour?: string; /** All of it is full of words. */ written?: boolean }): Promise<Buffer> {
   const other = await page.context().newPage();
   await other.setViewportSize({ width, height });
-  await other.setContent(`<body style="margin:0;height:100vh;background:${colour};color:#fff;font:600 32px sans-serif"><p style="margin:0;padding:24px">Apply here</p></body>`);
+  await other.setContent(`<body style="margin:0;height:100vh;background:${colour};color:#fff;font:600 32px sans-serif"><p style="margin:0;padding:24px;word-break:break-all">${written ? "Apply".repeat(400) : "Apply here"}</p></body>`);
   const jpeg = await other.screenshot({ type: "jpeg", quality: 90 });
   await other.close();
   return jpeg;
@@ -306,7 +306,7 @@ export const BROWSER_WAYS: Ways = {
     await did("open");
     deepEqual(browser.did[0], { type: "open", url: "https://example.com/apply" });
     // it is theirs from its beginning, and what they type goes there
-    await see(page.getByText("You opened this page"));
+    await see(page.getByText("You have this page"));
     await typesThere(page);
     equal(await field.inputValue(), "example.com/apply");
     browser.put({ title: "Apply", back: true });
@@ -344,11 +344,73 @@ export const BROWSER_WAYS: Ways = {
     browser.stands = false;
     await button(page, "Hand it to Claude Code").click();
     await see(page.getByText("Nobody uses it now"));
+    await see(page.getByText("Ask in the chat, and Claude Code goes on with it"));
+    // another agent left it there: the one in the pane would begin in a page of its own
+    browser.put({ other: true });
+    await gone(page.getByText("Ask in the chat"));
+    await see(page.getByText("Nobody uses it now"));
     await button(page, "Close page").click();
     await see(page.getByText("No page is open here yet"));
     await field.fill(`localhost:${served.port}`);
     await page.keyboard.press("Enter");
     await see(page.frameLocator("iframe").getByRole("heading", { name: "Payments" }));
+  } },
+
+  "a web page beside a chat: what its agent does there is shown over it, of a secret field only that, and nothing of it stays as a person takes the page": { ...PC, async walk({ page, pc, open }) {
+    const browser = await atWork(page, pc), at = { front: "page", document: "d1" }, step = (n: number, more: object): void => { browser.act({ n, at: Date.now(), kind: "click", ...at, ...more } as Parameters<typeof browser.act>[0]); };
+    browser.put({ document: "d1" });
+    await open(PLACE);
+    await see(picture(page));
+    const says = page.locator(".group\\/says"), opacity = (of: Locator): Promise<number> => of.evaluate((one) => Number(getComputedStyle(one).opacity));
+    const room = await picture(page).boundingBox();
+    /** What was said before that has come. */
+    const hears = async (title: string): Promise<void> => { browser.put({ title }); await see(page.getByRole("img", { name: title, exact: true })); };
+    step(1, { name: "Next", box: { x: .1, y: .5, width: .2, height: .05 } });
+    await until(async () => await opacity(says) === 1);
+    equal(await says.innerText(), "Press “Next”");
+    // beside the button, once they have come there from the pointer, and in the row over the page for whoever does not see that
+    await until(() => says.evaluate((one) => one.getAnimations().length === 0));
+    const words = (await says.boundingBox())!, pressed = { x: room!.x + room!.width * .1, y: room!.y + room!.height * .5, width: room!.width * .2, height: room!.height * .05 };
+    ok(words.x > pressed.x + pressed.width || words.x + words.width < pressed.x || words.y > pressed.y + pressed.height || words.y + words.height < pressed.y);
+    await see(page.getByRole("status").getByText("Press “Next”"));
+    // it takes no room of the page
+    deepEqual(await picture(page).boundingBox(), room);
+    step(1, { name: "Next", box: { x: .1, y: .5, width: .2, height: .05 }, ends: "failed", why: "covered" });
+    await until(async () => await says.innerText() === "Press “Next”: something covers it");
+    step(2, { kind: "type", name: "Password", secret: true, box: { x: .1, y: .7, width: .4, height: .05 }, ends: "done" });
+    await until(async () => await says.innerText() === "Fill in a protected field");
+    const full = await shot(page, { width: 600, height: 800, written: true }), empty = await shot(page, { width: 600, height: 800 }), hand = says.locator("xpath=following-sibling::div[1]");
+    step(3, { name: "Go", box: { x: .1, y: .3, width: .2, height: .05 } });
+    await until(async () => await opacity(says) === 1);
+    // nor over what has come there since on the same page: they go, and the hand stays
+    browser.draw(full);
+    await until(async () => await opacity(says) === 0 && await opacity(hand) === 1);
+    const { seen } = browser;
+    browser.draw(empty);
+    await until(() => browser.seen > seen);
+    step(4, { name: "Back", box: { x: .1, y: .3, width: .2, height: .05 } });
+    await until(async () => await opacity(says) === 1);
+    // words that stood where nothing was do not lie over another page
+    browser.put({ document: "d2" });
+    browser.draw(await shot(page, { width: 600, height: 800, colour: "#123456" }));
+    await until(async () => await opacity(says) === 0);
+    step(5, { name: "On", document: "d2", box: { x: .1, y: .3, width: .2, height: .05 } });
+    await until(async () => await opacity(says) === 1);
+    // its agent leaves the page to nobody: nothing stands over it, also of what comes late
+    browser.put({ driven: false });
+    await until(async () => await opacity(says) === 0 && await opacity(hand) === 0);
+    step(6, { name: "Late", document: "d2", box: { x: .1, y: .5, width: .2, height: .05 } });
+    await hears("Left");
+    await see(page.getByText("Nobody uses it now"));
+    deepEqual([await opacity(says), await opacity(hand)], [0, 0]);
+    browser.put({ driven: true });
+    step(7, { name: "Again", document: "d2", box: { x: .1, y: .3, width: .2, height: .05 } });
+    await until(async () => await opacity(says) === 1 && await says.innerText() === "Press “Again”");
+    await button(page, "Take over").click();
+    await until(async () => await opacity(says) === 0);
+    step(8, { name: "Never", document: "d2", box: { x: .1, y: .3, width: .2, height: .05 } });
+    await hears("Taken");
+    equal(await opacity(says), 0);
   } },
 
   "a web page beside a chat: an agent that hands its page over waits for an answer wherever somebody is, until they are done there": { ...PC, async walk({ page, pc, open }) {
@@ -616,8 +678,14 @@ export const BROWSER_WAYS: Ways = {
     await typesThere(page);
     await did();
 
-    // a date has the field of this browser, which shows its calendar where it has one
-    const date = page.locator("input[aria-label='Your choice']"), shown = await page.evaluateHandle(() => { const shown: string[] = [], kinds = (globalThis as unknown as { HTMLInputElement: { prototype: { type: string; showPicker?: () => void } } }).HTMLInputElement.prototype; kinds.showPicker = function (this: { type: string }) { shown.push(this.type); }; return shown; });
+    // a date has the field of this browser, which shows its calendar where it has one. As Safari it shows none over a field that has no place yet
+    const date = page.locator("input[aria-label='Your choice']"), shown = await page.evaluateHandle(() => {
+      interface Field { type: string; getBoundingClientRect: (this: Field) => unknown; showPicker?: (this: Field) => void }
+      const shown: string[] = [], placed = new Set<Field>(), { prototype } = (globalThis as unknown as { HTMLInputElement: { prototype: Field } }).HTMLInputElement, { getBoundingClientRect } = prototype;
+      prototype.getBoundingClientRect = function () { placed.add(this); return getBoundingClientRect.call(this); };
+      prototype.showPicker = function () { if (placed.has(this)) shown.push(this.type); };
+      return shown;
+    });
     browser.put({ pick: { id: "7", ...place, kind: "date", value: "2026-12-27", min: "2026-12-01" } });
     await has(date);
     deepEqual([await date.getAttribute("type"), await date.inputValue(), await date.getAttribute("min"), await shown.jsonValue()], ["date", "2026-12-27", "2026-12-01", ["date"]]);
@@ -1011,6 +1079,20 @@ export const BROWSER_WAYS: Ways = {
     await opens.click();
     await until(async () => await address(page).inputValue() === "jobs.example.com/apply");
     equal(browser.did.length, 1);
+    // one that nobody has any more holds nobody up
+    browser.put({ taken: false });
+    await open(at);
+    await opens.click();
+    await until(() => browser.did.length > 1);
+    deepEqual(browser.did.slice(1), [{ type: "open", url }]);
+    await until(async () => await address(page).inputValue() === "localhost:5173");
+    // but where it is that very page it is shown as it was left
+    browser.put({ taken: false });
+    await open(at);
+    await opens.click();
+    await button(page, "Use it").click();
+    await until(() => browser.did.length > 2);
+    deepEqual(browser.did.slice(2), [{ type: "take" }]);
     // nor does it say so where the agent has a page
     mini.change("flag", { page: { url: SITE, at: 1, driven: "flag" } });
     await open(at);
@@ -1060,7 +1142,7 @@ export const BROWSER_WAYS: Ways = {
     own.draw(await shot(page, { width: 600, height: 800 }));
     await open("/pane/log/web/-");
     await see(picture(page));
-    equal(await page.getByText("You opened this page").count(), 0);
+    equal(await page.getByText("You have this page").count(), 0);
     await button(page, "Close").last().click();
     await done("close");
   } },

@@ -195,6 +195,8 @@ export class ScriptedPc {
   watch = false;
   /** Off: every request ends without an answer. */
   off = false;
+  /** It cannot read a chat now: how often it has said so, and null where it can. */
+  chatsLost: number | null = null;
   /** The files of its page that it has no more, as after an update. */
   lacks: RegExp | null = null;
   /** The fonts somebody put on it for its devices, each by its family, and what was asked of them. */
@@ -210,8 +212,9 @@ export class ScriptedPc {
   }
   async part(path: string): Promise<void> {
     this.parts.push(path);
-    for (const [file, until] of this.#late) if (file.test(path)) await until;
+    await this.#comes(path);
   }
+  async #comes(path: string): Promise<void> { for (const [file, until] of this.#late) if (file.test(path)) await until; }
   /** POST agent-catalog/install as the host answers it (apps/host/panes/agent-catalog-install.ts). */
   async install(request: Request): Promise<Response> {
     if (this.watch) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
@@ -484,6 +487,7 @@ export class ScriptedPc {
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
+    if (what === "chat" && this.chatsLost !== null) { this.chatsLost += 1; return new Response(null, { status: 503 }); }
     const picture = entry && /^.+\/(\d+)$/.exec(entry) && this.pictures.get(entry);
     if (picture) return new Response(Buffer.from(picture, "base64"), { headers: { "content-type": "image/png" } });
     if (what === "chat" && entry === "search") {
@@ -553,7 +557,10 @@ export class ScriptedPc {
       this.uploads.push({ name, size: there });
       return Response.json({ there, path: `${what === "pieces" ? "/shop/.ovis" : "/lent"}/${name}` } satisfies Piece);
     }
-    const receipt = this.#act(pane, what, await request.json() as { request: string });
+    const body = await request.json() as { request: string };
+    // `hold` has these come late too, under their pane and name
+    await this.#comes(`${pane}/${what}`);
+    const receipt = this.#act(pane, what, body);
     if (what === "model") await this.changing;
     if (this.loseNext > 0) { this.loseNext -= 1; return new Response(null, { status: 504 }); }
     return Response.json(receipt);

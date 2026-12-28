@@ -238,7 +238,16 @@ it("lets the OmO lifecycle end a retry and still reports a terminal failure", as
   reply("error");
   life("waiting_human");
   await read();
-  expect(await read()).toMatchObject({ status: "done", failed: true, said: "Limit" });
+  const failed = await read();
+  expect(failed).toMatchObject({ status: "done", failed: true, said: "Limit" });
+  // an error on what was asked for just now, and one on the way of a watch after that
+  expect(failed.continued).toBeUndefined();
+  life("running");
+  expect((await read()).status).toBe("working");
+  reply("error");
+  life("waiting_human");
+  await read();
+  expect(await read()).toMatchObject({ status: "done", failed: true, continued: true });
 });
 
 it("takes the turn from the record that OmO's process holds, whatever its file is called, and asks no terminal for it", async () => {
@@ -252,6 +261,15 @@ it("takes the turn from the record that OmO's process holds, whatever its file i
   expect((await read()).status).toBe("working");
   life("paused", "", 0);
   expect(await read()).toMatchObject({ status: "done", continued: true });
+});
+
+it("asks the screen of an OmO that holds two records at once, and does not fail over them", async () => {
+  const agent = agentOf("omo")!;
+  for (const held of [null, { among: ["/a.jsonl", "/b.jsonl"] }]) {
+    const chats = new Chats({ kind: "herdr-core", running: async () => ({ folder: "/shop", processes: [], session: null, held: () => held }) } as unknown as Runtime);
+    chats.find = async () => ({ terminal: "its screen", folder: "/shop", processes: [], agent, program: undefined, chat: null });
+    expect(await chats.activity("p", agent)).toEqual({ conversation: undefined, terminal: "its screen" });
+  }
 });
 
 it("keeps a proven finish and its read mark through a moment without proof", async () => {
