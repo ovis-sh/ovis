@@ -1,5 +1,11 @@
 import { useEffect, useRef } from "react";
 
+/** Text that is marked on the page, and not in a terminal, lies under the pointer. */
+export function onMarked({ clientX: x, clientY: y }: MouseEvent): boolean {
+  const selection = getSelection();
+  return selection !== null && !selection.isCollapsed && [...selection.getRangeAt(0).getClientRects()].some(({ left, right, top, bottom }) => left <= x && x <= right && top <= y && y <= bottom);
+}
+
 /**
  * What asks for a menu (asked.tsx) before the part that has it is here: at a first visit that comes seconds after the first picture. The press is
  * kept, the part is asked for at once, and hears of it as if it came only now. Any other press meanwhile takes its place.
@@ -17,12 +23,14 @@ export function useEarlyMenu(isHere: boolean, get: () => Promise<unknown>, ...ki
       return;
     }
     const over = new AbortController(), early = { capture: true, signal: over.signal };
-    let byFinger = false;
-    document.addEventListener("pointerdown", ({ pointerType }) => { kept.current = null; byFinger = pointerType !== "mouse"; }, early);
+    let byMouse = false;
+    document.addEventListener("pointerdown", ({ pointerType }) => { kept.current = null; byMouse = pointerType === "mouse"; }, early);
+    // what a key asks for begins at its first row, which a press would not
+    document.addEventListener("keydown", () => { kept.current = null; byMouse = false; }, early);
     document.addEventListener("contextmenu", (event) => {
       const at = event.target instanceof Element ? event.target : null, on = at?.closest<HTMLElement>("[data-menu]");
-      // a finger that rests marks text, and where one types the browser has its own
-      if (!on || byFinger || !kinds.some((kind) => on.dataset["menu"]!.startsWith(`${kind}:`)) || at!.closest("input, textarea:not(.xterm-helper-textarea), [contenteditable]") || getSelection()?.isCollapsed === false) return;
+      // where one types, and over marked text, the browser has its own
+      if (!on || !byMouse || !kinds.some((kind) => on.dataset["menu"]!.startsWith(`${kind}:`)) || at!.closest("input, textarea:not(.xterm-helper-textarea), [contenteditable]") || onMarked(event)) return;
       event.preventDefault();
       kept.current = { target: at!, of: on.dataset["menu"]!, clientX: event.clientX, clientY: event.clientY, button: event.button };
       get().catch(() => {});

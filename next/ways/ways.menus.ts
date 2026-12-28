@@ -1295,8 +1295,19 @@ export const MENU_WAYS: Ways = {
     const letGo = await held(page, /\/assets\/list-menu-[^/]+\.js$/);
     await open("/pane/pay/terminal");
     await see(page.locator("section.terminal .pane-canvas"));
-    await page.locator('.agents [data-menu="agent:|refund"]').first().click({ button: "right" });
+    // text that is marked somewhere else keeps nobody from a menu
+    await page.evaluate(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector(".pane header, main header")!); getSelection()!.addRange(range); });
+    const agent = page.locator('.agents [data-menu="agent:|refund"]').first(), isOurs = (): Promise<boolean> => agent.evaluate((on) => new Promise((done) => { on.addEventListener("contextmenu", (event) => { setTimeout(() => { done(event.defaultPrevented); }); }, { once: true }); }));
+    const ours = isOurs();
+    await agent.click({ button: "right" });
+    equal(await ours, true);
     await page.locator("section.terminal .pane-canvas").first().click();
+    // and what a key asks for is not taken for a press
+    const keys = isOurs();
+    await agent.focus();
+    await page.keyboard.press("ContextMenu");
+    await agent.dispatchEvent("contextmenu", { bubbles: true, cancelable: true, button: 0 });
+    equal(await keys, false);
     await letGo();
     await page.waitForTimeout(700);
     equal(await menu(page).count(), 0);
