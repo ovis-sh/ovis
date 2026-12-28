@@ -4717,6 +4717,31 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay gets 첫째", "pay gets 둘째", "pay stops"]);
   } },
 
+  "a file that is chosen behind @ stays the chosen one as the PC answers with more of them": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const rows = page.getByRole("option"), marked = page.locator('[role=option][aria-selected=true]'), fetch = pc.fetch.bind(pc);
+    const lets = Promise.withResolvers<void>();
+    // a PC answers with a few of many, the best of them first: with one letter more others are the best
+    pc.fetch = async (request, path, query, behind) => {
+      if (!path.endsWith("/files") || !query.has("named")) return fetch(request, path, query, behind);
+      if (query.get("named") !== "pay") return Response.json({ files: ["docs/pay-old.md", "lib/pay-table.ts", "web/pay-page.tsx"] });
+      await lets.promise;
+      return Response.json({ files: ["pay.ts", "pay/index.ts", "docs/pay-old.md", "lib/pay-table.ts", "web/pay-page.tsx"] });
+    };
+    await open();
+    await box(page).click();
+    await page.keyboard.type("see @pa");
+    await until(async () => await rows.count() === 3);
+    await page.keyboard.type("y");
+    await page.keyboard.press("ArrowDown");
+    await until(async () => (await marked.textContent())?.includes("pay-table.ts") === true);
+    lets.resolve();
+    await until(async () => await rows.count() === 5);
+    ok((await marked.textContent())!.includes("pay-table.ts"), `it is ${await marked.textContent()}`);
+    await page.keyboard.press("Enter");
+    equal(await box(page).inputValue(), "see @lib/pay-table.ts ");
+    deepEqual(pc.typed, []);
+  } },
   "a file is found behind @ by a few letters, anywhere in a message": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
@@ -13918,6 +13943,97 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     ok(pc.typed[0]!.endsWith("\n> ```\n>   const cached = await lookup(client.id, key, body);\n> ```\ndrop expired answers here\n\nand test it"), pc.typed[0]);
   } },
 
+  "a note that is being written on a changed line leaves its pane as herdr begins anew, also while no page is open, and is kept under Recover unsent text": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const note = page.getByRole("textbox", { name: "Note" }), line = page.locator('[data-s="+"]').first(), file = page.getByRole("button", { name: /payments\.ts/ }), window = page.getByRole("dialog", { name: "Recover unsent text" });
+    const runs = (run: string): void => { pc.put({ ...pc.entities.get("pc") as Pc, run }); };
+    const begins = async (words: string): Promise<void> => {
+      await open("/pane/pay/changes");
+      await file.tap();
+      await line.tap();
+      await page.getByRole("button", { name: "Add a note" }).tap();
+      await note.fill(words);
+      await holds(page, "note:", words);
+    };
+    /** Another agent has that number now, and nothing of it: it is told, and can be read. */
+    const isLeft = async (words: string): Promise<void> => {
+      await until(async () => await note.count() === 0);
+      await until(() => page.evaluate((words) => Object.entries(localStorage).some(([key, kept]) => key.startsWith("ovis:unsent:") && (kept as string).includes(words)), words));
+      // the changes lie over it on a phone
+      if (page.url().endsWith("/changes")) await page.getByRole("link", { name: "Back", exact: true }).tap();
+      await see(page.getByText(/before the terminals were restarted is kept/));
+      await page.getByRole("button", { name: "Recover unsent text" }).first().tap();
+      await see(window.getByText(words));
+      await see(window.getByText(/Diff note on "src\/routes\/payments\.ts"/).first());
+      await page.keyboard.press("Escape");
+      await gone(window);
+      await open("/pane/pay/changes");
+      await file.tap();
+      await see(line);
+      await Bun.sleep(500);
+      equal(await note.count(), 0);
+    };
+    await begins("for the agent of before");
+    runs("second");
+    await isLeft("for the agent of before");
+    // and where nobody had a page open as that happened
+    await begins("for the second one");
+    await page.goto("about:blank");
+    runs("third");
+    await open("/pane/pay");
+    await isLeft("for the second one");
+    // two tabs write for two runs: neither takes the place of the other
+    await begins("for the third run, long");
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await until(async () => await other.getByRole("textbox", { name: "Note" }).inputValue().catch(() => "") === "for the third run, long");
+    runs("fourth");
+    await until(async () => await note.count() === 0 && await other.getByRole("textbox", { name: "Note" }).count() === 0);
+    await begins("for the fourth one");
+    const left = (): Promise<string[]> => page.evaluate(() => Object.entries(localStorage).flatMap(([key, kept]) => key.startsWith("ovis:unsent:") ? [(JSON.parse(kept as string) as { text: string }).text.split("\n").at(-1)!] : []).sort());
+    await until(async () => (await left()).length === 3);
+    await Bun.sleep(500);
+    deepEqual(await left(), ["for the agent of before", "for the second one", "for the third run, long"]);
+    await other.close();
+    // one that an Ovis of before had kept, which says no run, is still there after the update
+    await page.evaluate(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const all = target.result.transaction("kept", "readwrite"), kept = all.objectStore("kept");
+      const asked = kept.get("note:|pay|run fourth");
+      asked.onsuccess = () => { kept.put({ ...asked.result, text: "from the Ovis of before" }, "note:|pay"); kept.delete("note:|pay|run fourth"); };
+      all.oncomplete = () => { target.result.close(); done(); };
+    }; })`);
+    await page.reload();
+    await file.tap();
+    await until(async () => await note.inputValue().catch(() => "") === "from the Ovis of before");
+    // a tab that did not know the run yet went on with it there
+    await page.evaluate(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const all = target.result.transaction("kept", "readwrite"), kept = all.objectStore("kept"), asked = kept.get("note:|pay|run fourth");
+      asked.onsuccess = () => { kept.put({ ...asked.result, text: "from the Ovis of before, and more" }, "note:|pay"); };
+      all.oncomplete = () => { target.result.close(); done(); };
+    }; })`);
+    await page.reload();
+    await file.tap();
+    await until(async () => await note.inputValue().catch(() => "") === "from the Ovis of before, and more");
+    await page.getByRole("button", { name: "Cancel" }).tap();
+    await gone(note);
+    // it is gone for good, and what had been kept of it before does not bring it back
+    const notes = (): Promise<number> => page.evaluate<number>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => { const asked = target.result.transaction("kept").objectStore("kept").count(IDBKeyRange.bound("note:", "note:~")); asked.onsuccess = () => { target.result.close(); done(asked.result); }; }; })`);
+    await until(async () => await notes() === 0);
+    await Bun.sleep(500);
+    equal(await notes(), 0);
+    await page.reload();
+    await file.tap();
+    await see(line);
+    await Bun.sleep(500);
+    equal(await note.count(), 0);
+    // one of now stays as it is
+    await begins("for the third one");
+    await page.reload();
+    await file.tap();
+    await until(async () => await note.inputValue() === "for the third one");
+    deepEqual(pc.typed, []);
+  } },
+
   "what is written about a line stands against what another tab wrote before, and nothing of that one is written over unseen": { async walk({ page, open }) {
     const other = await page.context().newPage(), at = "/pane/pay/changes", field = (tab: Page): Locator => tab.getByRole("textbox", { name: "Note" }), press = (tab: Page, name: string): Promise<void> => tab.getByRole("button", { name }).tap();
     await other.addInitScript(`const { transaction } = IDBDatabase.prototype;
@@ -14795,6 +14911,33 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await box(page).inputValue(), "half a sentence");
   } },
 
+  "what work asks that Collie handed on is answered in Collie's chat alone, one after the other, and on top elsewhere": { async walk({ page, pc, open }) {
+    const card = page.getByRole("region", { name: "Question", exact: true }), hands = page.getByRole("region", { name: "Handed-on work" }), retry = pc.entities.get("pane:retry") as Pane;
+    pc.put({ ...retry, id: "collie", agent: { id: "collie", name: "Collie" }, status: "idle", title: "Collie", topic: undefined, hands: [{ id: "one", name: "Refunds", agent: "pi", pane: "refund" }, { id: "two", name: "Retries", agent: "claude", pane: "retry" }, { id: "three", name: "Prices", agent: "codex", pane: null }] });
+    await open("/pane/collie");
+    await see(hands.getByRole("link", { name: /Refunds.*Working/ }));
+    await see(hands.getByText("Starting"));
+    asks(pc, "refund");
+    await see(card.getByText("git push origin feat/idempotency"));
+    asks(pc, "retry");
+    await until(async () => await hands.getByText("Waits for your answer").count() === 2);
+    // a note would have come by now
+    await Bun.sleep(1_000);
+    deepEqual([await note(page).count(), await card.count()], [0, 1]);
+    await see(page.getByText("Refunds asks"));
+    await tap(card.getByRole("button", { name: /Yes This time only/ }));
+    await until(() => pc.typed.length === 1);
+    deepEqual(pc.typed, ["refund answers refund?: 1"]);
+    pc.gone("question:refund?");
+    pc.change("refund", { status: "working" });
+    await see(page.getByText("Retries asks"));
+    await elsewhere(page, open);
+    pc.gone("question:retry?");
+    pc.change("retry", { status: "working" });
+    asks(pc, "refund", { id: "another" });
+    await see(note(page).getByText("환불 단추 만들기"));
+  } },
+
   "the buttons for Collie's conversations stand with Collie alone, one PC knows nothing of another's, and no answer is no failure": { size: { width: 1280, height: 700 }, async walk({ page, pc, pcs, open }) {
     const anew = page.getByRole("button", { name: "New conversation", exact: true }), mini = pcs.get("mini")!;
     for (const one of [pc, mini]) one.put({ ...[...one.entities.values()].find((entity): entity is Pane => entity.kind === "pane")!, id: "collie", agent: { id: "collie", name: "Collie" }, status: "idle", title: "Collie", topic: undefined, earlier: [] });
@@ -15626,6 +15769,24 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await line.count(), 0);
   } },
 
+  "a phone whose browser offers to install Ovis has a button for it beside the note": { device: { userAgent: "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 Chrome/143.0 Mobile Safari/537.36", platform: "Linux armv81", touch: 5 }, async walk({ page, pc, open }) {
+    pc.notices = { devices: [] };
+    await open("/");
+    const line = page.getByRole("status").filter({ hasText: "Install Ovis as an app" }), install = line.getByRole("button", { name: "Install", exact: true });
+    await see(line);
+    equal(await install.count(), 0);
+    await page.evaluate(() => { dispatchEvent(Object.assign(new Event("beforeinstallprompt", { cancelable: true }), { prompt: async () => { document.documentElement.dataset["asked"] = "1"; }, userChoice: Promise.resolve({ outcome: "dismissed" }) })); });
+    await tap(install);
+    // each offer is taken once
+    await gone(install);
+    equal(await page.evaluate("document.documentElement.dataset.asked"), "1");
+    // once it is installed nobody is told how, there or after the page was loaded again
+    await see(line);
+    await page.evaluate("dispatchEvent(new Event('appinstalled'))");
+    await gone(line);
+    equal(await page.evaluate("localStorage.getItem('ovis:install-hint-dismissed')"), "1");
+  } },
+
   "a relay that stopped is told, and leads to where one signs in": { async walk({ page, pc, open }) {
     pc.notices = { devices: [], relay: { why: "sign_in" } };
     await open("/");
@@ -16213,6 +16374,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(button("Turn on alerts"));
     equal(await button("Send test").isDisabled(), true);
     equal(await page.evaluate("JSON.parse(localStorage.getItem('ovis:settings')).alertsOn"), false);
+    // the button says so at once, and the PC is told a moment later
+    await until(async () => await did() === "on test test anew off");
     // and by the bell over a pane
     await open("/pane/pay");
     const bell = page.getByRole("button", { name: "Alerts on this device" });
@@ -17783,6 +17946,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const settings = page.getByRole("dialog", { name: "Settings" }), writes = (): Promise<boolean> => box(page).evaluate((field) => field === field.ownerDocument.activeElement), opens = async (): Promise<void> => { await page.keyboard.press("Control+Shift+Comma"); await see(settings); };
     await box(page).focus();
     await opens();
+    // they are on their way, and held
+    await until(() => asked > 0);
     await page.keyboard.press("Escape");
     await gone(settings);
     await until(writes);
@@ -17791,7 +17956,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // who waits for them has the keyboard in them
     await opens();
     await box(page).evaluate((field) => { field.addEventListener("focus", () => { Object.assign(field, { taken: true }); }); });
-    ok(asked > 0, "the settings have another name now, so nothing is shown");
     come();
     await see(settings.getByRole("heading", { name: "Appearance", level: 1 }));
     await until(() => settings.evaluate((el) => el.contains(el.ownerDocument.activeElement)));
