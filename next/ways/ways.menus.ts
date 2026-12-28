@@ -1179,6 +1179,8 @@ export const MENU_WAYS: Ways = {
     const mini = pcs.get("mini")!;
     mini.put(...["pane:pay", "pane:export", "pane:retry", "tab:pay-tab", "tab:export-tab", "tab:retry-tab", "workspace:checkout"].map((key) => pc.entities.get(key)!), { ...mini.entities.get("pc") as Pc, workspaces: ["cli", "checkout"] });
     const field = page.getByRole("textbox", { name: "Rename tab" });
+    // a message box that comes there may take the keyboard, which closes the field too, and may not
+    await page.addInitScript(() => { HTMLTextAreaElement.prototype.focus = () => {}; });
     await open("/pane/pay/chat");
     await menuOf(page, row(page, "tab", "export-tab"));
     await entry(page, "Rename tab").click();
