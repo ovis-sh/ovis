@@ -8,7 +8,7 @@ import { Chat, entriesIn } from "../../protocol/v1.ts";
 import { Helps, troubleAt } from "../away.tsx";
 import { addressOf } from "../box/files.ts";
 import { isLocalPage } from "../box/pages.ts";
-import { behind, isCommand, MOST } from "../chat/comments.ts";
+import { draftBehind, isCommand, MOST } from "../chat/comments.ts";
 import { GONE_MS } from "../chat/rows.ts";
 import { useShown } from "../chat/task.tsx";
 import { copyTold } from "../copy.ts";
@@ -56,7 +56,7 @@ const SILENT_MS = 4_000;
 export const engine = fetchEngine().catch(() => {});
 
 /** The face of a pane that is its terminal. */
-export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, behind: covered, offer, terminalStatus, noticeAt }: FaceProps) {
+export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, behind: covered, offer, ends, terminalStatus, noticeAt }: FaceProps) {
   const room = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null);
   // the old client keeps what was sent by the PC's id
   const { address } = pc, { id } = pane, keeps = pcOf(pc)?.runtime === "herdr-core", machine = oldName(address), draftKey = `${address}|${id}|line`;
@@ -85,6 +85,12 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, behind: cov
   const [box, setBox] = useState<TerminalBox | null>(null), [finding, find] = useState(0), [round, anew] = useState(0);
   // herdr 1 finds it for all who look, and does nothing for who may only look
   const [shown, line] = useBox(box), { broken, ready } = shown, { types } = line, finds = keeps || types;
+  const atNewest = ready && !shown.above && ((line.state === "live" && line.caught) || line.state === "exited" || line.state === "ended");
+  useEffect(() => {
+    if (!ends || !atNewest) return;
+    ends(() => true);
+    return () => ends(null);
+  }, [ends, atNewest]);
   const input = line.unsure !== null ? t.checkInput : line.held !== null ? t.inputHeld : line.confirming ? t.confirmInput : "";
   const opening = line.state === "opening" || line.state === "live" && (!ready || !line.caught);
   const status = broken ? t.notDrawn : input || (line.state === "lost" ? t.comesBack
@@ -136,14 +142,14 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, behind: cov
   const live = pc.connection === "live", cut = useRef(false);
   useEffect(() => { if (!live) cut.current = true; else if (broken && cut.current) { cut.current = false; anew((before) => before + 1); } }, [broken, live]);
   const quote = pane.agent && types ? (text: string): void => {
-    const to = `${address}|${id}`, draft = drafts.of(to), words = quoted(pane.title, text), all = behind(draft.text, words);
+    const to = `${address}|${id}`, draft = drafts.of(to), words = quoted(pane.title, text), all = draftBehind(draft, words);
     if (!words) return box!.unmark();
     // after a `!` what stands in a terminal would be run
-    const why = isCommand(draft.text) ? t.noQuote : all.length > MOST ? t.tooLong : null;
+    const why = isCommand(draft.text) ? t.noQuote : all.text.length > MOST ? t.tooLong : null;
     box!.note(why ?? t.isQuoted);
     if (why) return;
     box!.unmark();
-    drafts.put(to, { ...draft, text: all });
+    drafts.put(to, all);
   } : null;
   const notices = <>{opened?.what.kind === "message" && <Said><span className="min-w-0 flex-1 truncate">{t.viewOf(opened.what.text.trim().split(/\s/)[0]!)}</span>
     <a className={`${SMALL} ${STRONG} grid place-items-center`} href={linkTo(pc, id, "")} data-replace>{t.backToChat}</a>

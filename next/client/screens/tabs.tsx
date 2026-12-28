@@ -19,6 +19,7 @@ import type { PcView } from "../pc.ts";
 import { linkTo, orderOf, paneOf, tabsOf, workspacesOf } from "../pcs.ts";
 import { place, placings } from "../placing.ts";
 import { standOf } from "../read.ts";
+import { countOf } from "../run.ts";
 import { settingsVersion, subscribeSettings } from "../settings.ts";
 import { isPinned, pinsOf, rowOf } from "../tab-pins.ts";
 import { used } from "../used.ts";
@@ -66,7 +67,9 @@ export interface Layout {
 
 /** `own`: the PC the page belongs to, which keeps the pins of the tabs. */
 export function useLayout(own: PcView, pc: PcView | undefined, workspace: Workspace | undefined, shown: Pane | undefined, drafts: Drafts): Layout {
-  const [made, setMade] = useState<{ pane: string; from: string } | null>(null), [naming, name] = useState<string | null>(null);
+  const [made, setMade] = useState<{ pane: string; from: string } | null>(null), [named, setNamed] = useState<{ key: string; count: string } | null>(null);
+  /** This PC as it counts now: in its next run its tabs and panes are others. */
+  const count = `${pc?.address}|${pc && countOf(pc)}`, naming = named?.count === count ? named.key : null, name = (key: string | null): void => setNamed(key === null ? null : { key, count });
   const [failed, setFailed] = useState<string | null>(null), [asked, setAsked] = useState<{ tab: Tab; pane: string | undefined; ending: string; text: string; /** It says what an agent does there: the PC need not look once more. */ told: boolean; /** What was looked at then. */ on: string | undefined } | null>(null);
   /** What is being closed, tabs and panes, by its PC: it does not count for what is left. */
   const [going, setGoing] = useState<readonly string[]>([]), ahead = useAhead();
@@ -87,10 +90,11 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
     const timer = setTimeout(() => { setMade(null); ahead?.letGo(made.from); setFailed(t.startedAndGone); }, 10_000);
     return () => clearTimeout(timer);
   }, [made, live, ahead]);
-  const now = useRef(shown?.id), stands = `${pc?.address}|${workspace?.id}`, there = useRef(stands), open = useRef(false);
+  /** What is looked at: two PCs may count their panes alike, and one that begins anew counts them from the first again. */
+  const at = shown && `${count}|${shown.id}`, now = useRef(at), stands = `${count}|${workspace?.id}`, there = useRef(stands), open = useRef(false);
   there.current = stands;
   open.current = asked !== null;
-  useEffect(() => { now.current = shown?.id; setAsked((asked) => asked?.on === shown?.id ? asked : null); }, [pc?.address, shown?.id]);
+  useEffect(() => { now.current = at; setAsked((asked) => asked?.on === at ? asked : null); }, [at]);
 
   const send = async (what: Change): Promise<Outcome> => {
     setFailed(null);
@@ -149,14 +153,14 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
     if (!cuts) return say(outcome);
     // whoever has gone elsewhere, or reads another question, is not asked this one in its place
     if (there.current !== stands || open.current) setFailed(`${t.notDone} ${cuts}`);
-    else setAsked({ tab, pane, ending: ending.join(), text: [last && t.closesWorkspace(workspace!.name), cuts].filter(Boolean).join(" "), told: true, on: here && stays ? shown.id : now.current });
+    else setAsked({ tab, pane, ending: ending.join(), text: [last && t.closesWorkspace(workspace!.name), cuts].filter(Boolean).join(" "), told: true, on: here && stays ? at : now.current });
   };
   const close = (tab: Tab, pane?: string): void => {
     // what is shown of a PC that is away may be long gone, and an agent run where a shell was
     if (pc?.connection !== "live") return setFailed(`${t.notDone} ${t.connection.lost}`);
     const it = closing(tab.id, pane), locked = it && lockedBy(pc.address, it.what);
     if (locked) return setFailed(t.isLocked(locked.title));
-    if (it?.text) setAsked({ tab, pane, ending: it.ending.join(), text: it.text, told: it.told, on: shown?.id }); else if (it) void end(tab.id, pane, true);
+    if (it?.text) setAsked({ tab, pane, ending: it.ending.join(), text: it.text, told: it.told, on: at }); else if (it) void end(tab.id, pane, true);
   };
   const sureOf = asked && closing(asked.tab.id, asked.pane);
   // another pane or agent came to it while it was asked: that is another question
@@ -175,7 +179,7 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
   };
   return { may: pc?.watch === false, change, place: move, close, ends: (tab) => asked?.tab.id === tab || going.includes(`${pc?.address}|${tab}`), pin: pc && !own.watch ? (tab, on) => void pin(tab, on) : undefined, lock: (pane, on) => { setFailed(null); void lock(pc!, pane, on).then(setFailed); }, unsent, naming, name, said: <>
     {failed !== null && <Failed why={failed} onClose={() => setFailed(null)} />}
-    {asked && sureOf && !stale && <Ask title={sureOf.title} text={/* one that came to rest meanwhile leaves the question to whoever reads it */ sureOf.told ? sureOf.text! : asked.text} yes={asked.pane === undefined ? t.closeTab : t.closePane} act={() => void end(asked.tab.id, asked.pane, !asked.told && !sureOf.told)} onClose={() => setAsked(null)} />}
+    {/* before it is taken away the other PC is drawn, whose tab may have the same number */ asked?.on === at && asked && sureOf && !stale && <Ask title={sureOf.title} text={/* one that came to rest meanwhile leaves the question to whoever reads it */ sureOf.told ? sureOf.text! : asked.text} yes={asked.pane === undefined ? t.closeTab : t.closePane} act={() => void end(asked.tab.id, asked.pane, !asked.told && !sureOf.told)} onClose={() => setAsked(null)} />}
   </> };
 }
 
@@ -311,7 +315,7 @@ export function Strip({ pc, away, workspace, pane, read, layout, asks }: { pc: P
     const others = new Map(workspacesOf(pc).filter((one) => one !== workspace && one.id !== workspace.id && !one.loose).map((one) => [`workspace:${pc.address}|${one.id}`, one.id])), of = (on: HTMLElement | null | undefined) => others.get(on?.dataset["menu"] ?? "");
     return { at: (x, y) => { const on = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-menu]"); return of(on) === undefined ? undefined : on!; }, put: (on) => { const to = of(on); if (to !== undefined) void layout.change({ do: "to_workspace", pane: shape.pane, workspace: to }); } };
   };
-  useEffect(() => part?.orders(row.current!, layout.may && ((...given) => put.current!(...given)), (id) => onto.current!(id) && { at: (x, y) => onto.current!(id)?.at(x, y), /* somebody may have divided it meanwhile */ put: (on) => onto.current!(id)?.put(on) }), [part, layout.may]);
+  useEffect(() => part?.orders(row.current!, layout.may && ((...given) => put.current!(...given)), (id) => onto.current!(id) && { at: (x, y) => onto.current!(id)?.at(x, y), /* somebody may have divided it meanwhile */ put: (on) => onto.current!(id)?.put(on) }), /* a tab that is held is another one in the next run */ [part, layout.may, countOf(pc)]);
   return (
     <nav className="flex bg-chrome max-wide:flex-none max-wide:border-b max-wide:border-line wide:items-center" aria-label={workspace.name}>
       <div ref={row} onPointerEnter={useOrder.want} onFocus={useOrder.want} className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none] max-wide:px-safe-3">
