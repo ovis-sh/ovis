@@ -14,14 +14,18 @@ export function close(home: string, id: number): void {
 /** `of`: a workspace, or `address|` for all of a PC. */
 const isOf = (of: string) => ({ home }: { home: string }): boolean => of.endsWith("|") ? home.startsWith(of) : home === of;
 export const canReopen = (of: string): boolean => closed.some(isOf(of));
-/** Opens the one again that was closed last, and says beside which pane; `there`: whether its pane is. */
-export function reopen(of: string, there: (pane: string) => boolean): string | undefined {
+/** Opens the one again that was closed last, and says beside which pane; `there`: whether its pane is. One that somebody has opened since is passed over, and one that is being edited (`busy`) stays. */
+export function reopen(of: string, there: (pane: string) => boolean, busy: readonly number[] = []): string | undefined {
+  let passed: string | undefined;
   for (let last = closed.findLast(isOf(of)); last; last = closed.findLast(isOf(of))) {
     const { home, ...place } = last;
     closed = closed.filter((one) => one !== last);
-    if (!there(place.pane)) continue;
-    change(home, (all) => withOpen(all, place));
-    return place.pane;
+    let isOpened = false;
+    if (there(place.pane)) change(home, (all) => { const then = withOpen(all, place, { busy }); isOpened = then !== all; return then; });
+    if (isOpened) return place.pane;
+    passed = home;
   }
+  // nothing is left to be opened: whoever still offers it hears of that
+  if (passed !== undefined) change(passed, (all) => [...all]);
   return undefined;
 }

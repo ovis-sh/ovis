@@ -1,4 +1,4 @@
-import { type Dirent, promises } from "node:fs";
+import { type Dirent, promises, type Stats } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { git } from "./changes.ts";
 
@@ -10,6 +10,9 @@ const WALK = { files: 20_000, deep: 8, ms: 1_500 }, SKIPPED = new Set([".git", "
 export class Named {
   /** `until`: nothing while it is still being made, which others who ask then wait for. */
   readonly #lists = new Map<string, { until: number | null; files: Promise<{ path: string; lower: string }[]> }>();
+
+  /** The files whose time was asked for and is not told yet. A disk that hangs is asked for each of them once, however often somebody looks. */
+  readonly #asked = new Map<string, Promise<Stats | "gone" | "unknown">>();
 
   /** `closed`: folders whose files are not told. */
   constructor(private readonly closed: readonly string[] = []) {}
@@ -32,6 +35,14 @@ export class Named {
     return best.map(({ path }) => path);
   }
 
+  #stat(path: string): Promise<Stats | "gone" | "unknown"> {
+    const before = this.#asked.get(path);
+    if (before) return before;
+    const asked = promises.stat(path).catch(({ code }: NodeJS.ErrnoException) => code === "ENOENT" || code === "ENOTDIR" ? "gone" as const : "unknown" as const).finally(() => { this.#asked.delete(path); });
+    this.#asked.set(path, asked);
+    return asked;
+  }
+
   /** Those that are Markdown, the one that was written last first, each with its time, and whether there are more. Those that a slow disk told no time of come behind them, by their paths. */
   async documents(folder: string, plain: boolean): Promise<{ files: string[]; more: boolean; changed: number[] }> {
     const all = (await this.#of(folder, false)).filter(({ path, lower }) => /\.(?:md|markdown|mdx)$/.test(lower) && !(plain && /(?:^|\/)\./.test(path))).map(({ path }) => path);
@@ -40,11 +51,12 @@ export class Named {
     const over = new Promise<undefined>((end) => { timer = setTimeout(() => { isOver = true; end(undefined); }, TIMES_MS); });
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
       while (next < all.length && !isOver) {
-        const path = all[next++]!, info = await Promise.race([promises.stat(join(folder, path)).catch(() => null), over]);
+        const path = all[next++]!, info = await Promise.race([this.#stat(join(folder, path)), over]);
         if (info === undefined) return;
+        if (info === "unknown") continue;
         left.delete(path);
         // one that is gone since the list was made is none
-        if (info?.isFile()) timed.push({ path, at: Math.round(info.mtimeMs) });
+        if (info !== "gone" && info.isFile()) timed.push({ path, at: Math.round(info.mtimeMs) });
       }
     }));
     clearTimeout(timer);
