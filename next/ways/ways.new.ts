@@ -3,7 +3,7 @@ import type { Locator, Page } from "playwright-core";
 import type { Pc, Workspace } from "../protocol/v1.ts";
 import { talk } from "./shop.ts";
 import { box, gone, leftBelow, openList, picks, see, tap, until, type Ways } from "./ways.ts";
-import { entry, menuOf, row, withTrees } from "./ways.menus.ts";
+import { entry, menuOf, row, settles, withTrees } from "./ways.menus.ts";
 import { fingers } from "./ways.terminal.ts";
 
 /** New work lies over the screen it was asked for from, as today's does. */
@@ -301,8 +301,9 @@ export const NEW_WAYS: Ways = {
     await see(popup);
     deepEqual([pc.layouts.length, mini.layouts.length], [0, 0]);
     await popup.getByRole("button", { name: "Start", exact: true }).click();
-    await until(() => pc.layouts.length + mini.layouts.length > 0);
-    await Bun.sleep(500);
+    // the form goes once that PC has answered
+    await gone(popup);
+    await settles(page);
     deepEqual([pc.layouts.length, mini.layouts.length], [0, 1]);
     const { do: change, folder, name, start } = mini.layouts[0] as { do: string; folder: string; name?: string; start?: { agent: string; first?: { text: string } } };
     deepEqual([change, folder, name, start?.agent, start?.first?.text], ["new_workspace", "/home/me/shop", "Backup", "codex", "Look"]);

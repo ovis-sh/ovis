@@ -755,7 +755,9 @@ const WAYS: Way[] = [
     await line.fill("echo line $$ >> ~/ran");
     step("herdr takes it to the other workspace");
     const moved = await asks("pane.move", { pane_id: pane, destination: { type: "new_tab", workspace_id: other.split(":")[0], label: null }, focus: false });
-    if (!moved.includes('"changed":true')) throw new Error(`herdr did not: ${moved.slice(0, 200)}`);
+    const { pane_id: now, workspace_id: where } = (JSON.parse(moved) as { result?: { move_result: { pane: { pane_id: string; workspace_id: string } } } }).result?.move_result.pane ?? { pane_id: moved, workspace_id: "" };
+    same("The workspace it is in", where, other.split(":")[0]);
+    if (now === pane) throw new Error(`herdr gave it no other number than ${now}`);
     // the workspace that it leaves empty is closed, and the page has heard of it
     await until(async () => await page.getByText("가게", { exact: true }).count() === 0, "that the page knows");
     same("Where the page stands", new URL(page.url()).pathname, `/pane/${encodeURIComponent(pane)}/terminal`);
@@ -775,8 +777,8 @@ const WAYS: Way[] = [
     if (!split.ok) throw new Error(`It was not split: ${split.status} ${await split.text()}`);
     await until(async () => await page.locator(".pane-canvas").count() === 2, "that it stands beside another one");
     const { panes } = (JSON.parse(await asks("session.snapshot", {})) as { result: { snapshot: { panes: { pane_id: string; tab_id: string }[] } } }).result.snapshot;
-    same("The terminals in the tab of the one it was not", panes.filter(({ tab_id }) => tab_id === panes.find(({ pane_id }) => pane_id === other)?.tab_id).length, 1);
-    same("All of them", panes.length, 3);
+    const tab = panes.find(({ pane_id }) => pane_id === now)?.tab_id;
+    same("The terminals in its tab, and all of them", [panes.filter(({ tab_id }) => tab_id === tab).length, panes.length], [2, 3]);
   } },
 
   { name: "12 without OVIS_COLLIE there is nothing of it", env: { OVIS_COLLIE: "" }, async walk({ page, ovis, heard, step }) {
