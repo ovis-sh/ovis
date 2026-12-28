@@ -14635,6 +14635,36 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.getByText("1 test file hidden").count(), 0);
   } },
 
+  "what changed says to a device that may only watch that it cannot see it, keeps what was read while its PC is off, says of a PC that is off that there is no connection, and is there once it is back": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const fetch = pc.fetch.bind(pc), says = (text: string): Locator => page.getByText(text, { exact: true }).first(), file = page.getByRole("button", { name: "src/made.ts", exact: true });
+    let watches = true;
+    pc.changes = { ...pc.changes!, files: [{ path: "src/made.ts", was: null, what: "changed", added: 1, removed: 0, now: "made" }] };
+    pc.patches.set("src/made.ts", "@@ -1,0 +1,1 @@\n+const made = 1;\n");
+    pc.fetch = async (request, path, query, behind) => watches && path.endsWith("/changes") ? Response.json({ error: { code: "read_only", message: "This device can only watch" } }, { status: 403 }) : fetch(request, path, query, behind);
+    await open("/pane/pay/changes");
+    await see(says("This device may only watch."));
+    equal(await page.getByText("Nothing has changed").count(), 0);
+    equal(await file.count(), 0);
+    // it may do more by now
+    watches = false;
+    await page.getByRole("button", { name: "Read the list again" }).click();
+    await see(page.getByText("const made = 1;"));
+    // what was read stands there while the PC is off
+    pc.off = true;
+    pc.cut();
+    await see(page.locator(".connection").getByText(/^No answer/));
+    await page.waitForTimeout(500);
+    await see(page.getByText("const made = 1;"));
+    // somebody who comes only then reads why there is nothing, and has it once the PC is back
+    await page.reload();
+    await see(says("No connection."));
+    equal(await page.getByText("Nothing has changed").count(), 0);
+    pc.off = false;
+    await see(page.getByText("const made = 1;"));
+    equal(await says("No connection.").count(), 0);
+  } },
+
   "what changed says of a folder in no repository and of a change that is too long why nothing stands there, and goes on once that is another": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const fetch = pc.fetch.bind(pc), refused = (status: number, code: string, message: string): Response => Response.json({ error: { code, message } }, { status }), file = (name: string): Locator => page.getByRole("button", { name, exact: true });
