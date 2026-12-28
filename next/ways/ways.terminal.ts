@@ -1183,6 +1183,8 @@ export const TERMINAL_WAYS: Ways = {
     await tap(canvas(page));
     pc.off = true;
     pc.cut();
+    // what goes out before that is seen may have arrived, and waits in no line
+    await see(page.getByText("Connection lost. Coming back…"));
     await page.keyboard.type("lss");
     await page.keyboard.press("Backspace");
     await page.keyboard.type(" -a");
