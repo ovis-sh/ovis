@@ -12797,7 +12797,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), 0);
   } },
 
-  "words that wait for their turn at the store are written down as the page is closed": { async walk({ page, pc, open }) {
+  "words that wait for their turn at the store, and how the PCs stand, are written down as the page is closed": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await page.addInitScript(`{
       globalThis.wrote = [];
@@ -12822,9 +12822,17 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const files = (): Promise<boolean> => page.evaluate<boolean>("wrote.some((key) => key.startsWith('draft:'))");
     await page.waitForTimeout(300);
     equal(await files(), false, "it waited for nothing here, and so shows nothing");
+    pc.change("export", { title: "Told right before" });
+    await see(page.getByText("Told right before").first());
     // no task runs any more after that, as in a page that is closed
-    equal(await page.evaluate<boolean>(`(async () => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false })); for (let i = 0; i < 50; i += 1) await null; return wrote.some((key) => key.startsWith("draft:")); })()`), true);
-    await page.evaluate("globalThis.slow = false");
+    const begun = await page.evaluate<string[]>(`(async () => { wrote.length = 0; dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false })); for (let i = 0; i < 50; i += 1) await null; return wrote; })()`);
+    ok(begun.some((key) => key.startsWith("draft:")) && begun.includes("pc:"), begun.join());
+    // and the store does it, once it has done what was before. A private window of WebKit, as this one, keeps no file
+    await page.evaluate(`globalThis.slow = false; globalThis.takesNone = ${page.context().browser()!.browserType().name() === "webkit"}`);
+    await until(() => page.evaluate<boolean>(`new Promise((done) => { indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+      const db = target.result, all = db.transaction("kept").objectStore("kept"), files = all.getAllKeys(), pcs = all.getAll("pc:");
+      pcs.onsuccess = () => { db.close(); done((takesNone || files.result.some((key) => key.startsWith("draft:"))) && JSON.stringify(pcs.result).includes("Told right before")); };
+    }; })`));
   } },
 
   "a page of several PCs that is left and stands still from then on holds up no other page at the store": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {

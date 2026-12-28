@@ -26,13 +26,16 @@ let store = opened();
 const going = new Set<IDBTransaction>();
 interface Turn { mode: IDBTransactionMode; isWhole: boolean; begins: () => void }
 const waits: Turn[] = [], begun = new Set<Turn>();
-/** `hurries`: the page may end without another word, so what somebody wrote waits for nothing: it is worth more than that another page need not wait. */
-let isLeft = false, hurries = false;
+/**
+ * `hurries`: the page may end without another word, so what somebody wrote waits for nothing: it is worth more than that another page need not wait.
+ * `closes`: it does end, and stands in nobody's way: the store does by itself what was begun.
+ */
+let isLeft = false, hurries = false, closes = false;
 function next(): void {
   const ahead = [...begun];
   for (const turn of [...waits]) {
     if (isLeft && !turn.isWhole) continue;
-    const isFree = (hurries && turn.isWhole) || !ahead.some(({ mode }) => mode === "readwrite" || turn.mode === "readwrite");
+    const isFree = closes || (hurries && turn.isWhole) || !ahead.some(({ mode }) => mode === "readwrite" || turn.mode === "readwrite");
     ahead.push(turn);
     if (!isFree) continue;
     waits.splice(waits.indexOf(turn), 1);
@@ -51,13 +54,14 @@ const inTurn = (mode: IDBTransactionMode, isWhole: boolean): Promise<() => void>
 });
 globalThis.addEventListener?.("pagehide", (event) => {
   hurries = true;
+  closes = !(event as PageTransitionEvent).persisted;
   next();
-  if (!(event as PageTransitionEvent).persisted) return;
+  if (closes) return;
   isLeft = true;
   for (const all of going) try { all.abort(); going.delete(all); } catch { /* it has its commit, and is done without the page */ }
 });
-globalThis.addEventListener?.("pageshow", () => { isLeft = hurries = false; next(); });
-globalThis.document?.addEventListener("visibilitychange", () => { hurries = isLeft || document.hidden; next(); });
+globalThis.addEventListener?.("pageshow", () => { isLeft = hurries = closes = false; next(); });
+globalThis.document?.addEventListener("visibilitychange", () => { hurries = isLeft || closes || document.hidden; next(); });
 
 /** One thing after the other, also where several windows ask. undefined where the browser keeps nothing. `isWhole`: it asks for nothing and commits, so a page that is left can still do it, and it is never given up: done later, it would go over what another tab wrote since. */
 export async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStore) => Pick<IDBRequest<T>, "result">, isWhole = false): Promise<T | undefined> {
