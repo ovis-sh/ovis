@@ -8,7 +8,6 @@ const kept = (key: string): string | null => { try { return sessionStorage.getIt
 const known = {
   listed: (server: string): boolean => recall("ovis:next-pcs")?.includes(`"server_id":"${server}"`) === true,
   drafted: (machine: string): boolean => kept(`ovis:new-session-draft:\n${machine}\nworkspace`) !== null,
-  inApp: "Capacitor" in globalThis,
 };
 
 /**

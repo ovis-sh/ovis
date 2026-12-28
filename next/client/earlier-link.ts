@@ -29,15 +29,13 @@ export interface Known {
   listed: (server: string) => boolean;
   /** Whether the earlier client keeps a form for new work on this PC, half filled in. */
   drafted: (machine: string) => boolean;
-  /** A phone app turns alerts on by its own means. */
-  inApp: boolean;
 }
 
 /** Whether `search` is that of a link of the earlier client. */
 export const isEarlier = (search: string): boolean => { const want = new URLSearchParams(search); return NAMES.some((name) => want.has(name)); };
 
 /** The screen that shows what a link of the earlier client does; null where only that can. With the workspace that it names beside the pane, by which the screens see whether it is still the same one (next/client/linked.ts). */
-export function arrival(search: string, { listed, drafted, inApp }: Known): string | null {
+export function arrival(search: string, { listed, drafted }: Known): string | null {
   const want = new URLSearchParams(search);
   if (want.get("read")) return null;
   const named = want.get("machine") || "local", machine = named.startsWith(OWN) ? named.slice(OWN.length) : named, pane = want.get("pane"), file = want.get("file");
@@ -53,7 +51,6 @@ export function arrival(search: string, { listed, drafted, inApp }: Known): stri
   // a group may have moved to another page since the link was made
   const page = place?.page ?? (settings === "environments" ? "devices" : settings === "integrations" ? "agents" : settings), group = place?.group;
   if (page) {
-    if (page === "alerts" && inApp) return null;
     if (page !== "menu" && !PAGES.includes(page)) return null;
     if (!pane && !ws && !file) return page === "menu" ? "/settings" : `/settings/${page}${group ? `?at=${group}` : ""}`;
   }
