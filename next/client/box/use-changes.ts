@@ -19,8 +19,8 @@ export function useChanges(pc: PcView | undefined, pane: Pane | undefined, how: 
       setFound((before) => changes ? { of, changes } : before?.of === of && "files" in before.changes ? before : { of, changes: { why: lostBy(pc, lost) } });
       later(!changes);
     };
-    // one that was lost while the PC is there is asked for again: nothing else tells that it could be read by now
-    const later = (again = false): void => { clearTimeout(timer); if (pane.status === "working" || (again && pc.connection === "live")) timer = setTimeout(() => { if (document.hidden) later(again); else void look(); }, 15_000); };
+    // one that was lost while the PC is there is asked for again: nothing else tells that it could be read by now. Where it is known to be away the next look comes as it is back
+    const later = (again = false): void => { clearTimeout(timer); if (pc.connection === "live" && (pane.status === "working" || again)) timer = setTimeout(() => { if (document.hidden) later(again); else void look(); }, 15_000); };
     void look();
     return () => { closed = true; asked.abort(); clearTimeout(timer); };
   }, [of, reads, pane?.id, pane?.status, pc?.connection === "live"]);

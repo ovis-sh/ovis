@@ -14793,11 +14793,30 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => asked > before + 1);
     await see(page.getByText("const made = 1;"));
     away = null;
-    // and so it does while the PC is off
+    // the list comes, and the lines of the file are lost right after it: these stand as well, and are asked for again
+    const lines = { lost: true, asked: 0 }, all = pc.fetch.bind(pc);
+    pc.fetch = async (request, path, query, behind) => path.endsWith("/changes") && query.has("path") && (lines.asked += 1) && lines.lost ? new Response(null, { status: 502 }) : all(request, path, query, behind);
+    await page.getByRole("button", { name: "Read the list again" }).click();
+    await until(() => lines.asked > 1);
+    await see(page.getByText("const made = 1;"));
+    pc.patches.set("src/made.ts", "@@ -1,0 +1,1 @@\n+const made = 2;\n");
+    lines.lost = false;
+    await see(page.getByText("const made = 2;"));
+    pc.patches.set("src/made.ts", "@@ -1,0 +1,1 @@\n+const made = 1;\n");
+    await page.getByRole("button", { name: "Read the list again" }).click();
+    await see(page.getByText("const made = 1;"));
+    // and so it does while the PC is off, which is not asked meanwhile, though its agent was at work
+    pc.change("pay", { status: "working" });
+    let sent = 0;
+    page.on("request", (request) => { if (new URL(request.url()).pathname.endsWith("/changes")) sent += 1; });
+    await until(() => sent > 1);
     pc.off = true;
     pc.cut();
     await see(page.locator(".connection").getByText(/^No answer/));
     await page.waitForTimeout(500);
+    sent = 0;
+    await page.waitForTimeout(1_000);
+    equal(sent, 0);
     await see(page.getByText("const made = 1;"));
     // somebody who comes only then reads why there is nothing, and has it once the PC is back
     await page.reload();
