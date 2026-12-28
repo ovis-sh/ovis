@@ -1742,8 +1742,14 @@ export const WAYS: Ways = {
     await button("src/routes/payments.ts").tap();
     await see(button("Find in these lines"));
     await see(page.locator('.lines [data-s="+"]').first());
-    equal(await page.locator(".beside").count(), 0);
-    for (const name of ["Side by side", "One below the other"]) equal(await button(name).count(), 0);
+    // also as wide as a narrow page can be, where two would have their room
+    for (const width of [390, 640]) {
+      await page.setViewportSize({ width, height: 844 });
+      await until(async () => (await page.locator(".lines").first().boundingBox())!.width > width - 60);
+      await page.waitForTimeout(200);
+      equal(await page.locator(".beside").count(), 0);
+      for (const name of ["Side by side", "One below the other"]) equal(await button(name).count(), 0);
+    }
     // the choice of the PC is not lost by it
     equal(await page.evaluate(() => JSON.parse(localStorage.getItem("ovis:settings")!).diffStyle), "split");
   } },
