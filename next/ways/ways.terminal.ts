@@ -3897,10 +3897,14 @@ export const TERMINAL_WAYS: Ways = {
     await open("/pane/export/terminal");
     await shows(page, "$ export");
     equal(await typing(page), false);
+    // also one that has it for a moment calls the keyboard
+    await page.evaluate("globalThis.called = []; addEventListener('focusin', ({ target }) => { if (target.matches('textarea, input')) called.push(target.className || target.tagName); }, true)");
     pc.ends("export");
     await until(() => !page.url().includes("/pane/export") && page.url().includes("/pane/"));
-    await until(async () => await page.locator("section.terminal").count() > 0);
-    await page.waitForTimeout(700);
+    // the next one stands, and has shown what it says
+    await until(async () => /\$ (?:pay|retry)/.test(await face(page).textContent() ?? ""));
+    await page.waitForTimeout(300);
+    deepEqual(await page.evaluate("called"), []);
     equal(await page.evaluate("document.activeElement?.matches('textarea, input') ?? false"), false);
   } },
 
