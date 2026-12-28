@@ -18,6 +18,8 @@ const STEPS = 100, ENDED = 10;
 type Call = Extract<Told, { type: "call" }>;
 type Kind = Pick<Call, "apart" | "until"> & Pick<Task, "kind" | "model">;
 
+/** What somebody says that may be a command, or one for the shell, and no word to the model. */
+const COMMAND = /^(?:\/|! )/;
 /** With these an agent waits for a person. */
 const ASKS = /^(?:ask(?:_?user)?(?:_?question)?|question(?:naire)?|clarify|request_(?:user_input|permissions)|exit_?plan_?mode)$/i;
 /** What a tool starts, by the names the agents give theirs. */
@@ -58,7 +60,7 @@ export class Work {
   goal: Goal | undefined;
   /** For how long it was at the turns that are over, and from when to when at the last one. */
   #worked = 0;
-  #at: { from: number; to: number; asks?: boolean } | null = null;
+  #at: { from: number; to: number; asks?: boolean; /** Only a command stands there yet, and nothing was done for it. */ idle?: boolean } | null = null;
   /** The calls that ask a person, and have no answer yet: others called beside one are told after it. */
   readonly #questions = new Set<string>();
   /** All that was ever said is told. */
@@ -121,7 +123,7 @@ export class Work {
       // what waited in a program that has ended is lost, or it would have come first
       if (item.type === "user" && !this.#read(item.text)) { this.#queue = []; this.#waiting = 0; }
     // a command that waited for the end of a turn begins none
-    } else if (item.type === "user" && /^(?:\/|! )/.test(item.text)) this.#read(item.text);
+    } else if (item.type === "user" && COMMAND.test(item.text)) this.#read(item.text);
   }
 
   /** A turn lasts from what began it to the last that was said or done in it: nobody works between two of them, nor while a person is asked. */
@@ -134,8 +136,10 @@ export class Work {
     if (item.type === "answer" && this.#questions.delete(item.call) && item.at && this.#at) { rests(); this.#at = { from: item.at, to: item.at, asks: this.#questions.size > 0 }; }
     // what a person says on the way is no work, and neither is a command such as `/effort` that comes while nobody works: only what the agent does next is
     if ((item.type !== "user" && item.type !== "text" && item.type !== "thinking" && item.type !== "call") || (item.type === "user" && item.during) || item.at === null) return;
-    if (this.#at?.asks && item.at > this.#at.to) rests();
-    this.#at = { from: this.#at?.from ?? item.at, to: Math.max(this.#at?.to ?? 0, item.at), asks: asks || (item.type === "text" && item.asks === true) || (this.#at?.asks === true && this.#at.to === item.at) };
+    // no line tells the end of a command such as `/compact`: nothing was done for it by when the next word of a person comes
+    if ((this.#at?.asks && item.at > this.#at.to) || (item.type === "user" && this.#at?.idle)) rests();
+    const idle = item.type === "user" && !this.#at && COMMAND.test(item.text);
+    this.#at = { from: this.#at?.from ?? item.at, to: Math.max(this.#at?.to ?? 0, item.at), asks: asks || (item.type === "text" && item.asks === true) || (this.#at?.asks === true && this.#at.to === item.at), idle };
   }
   get worked(): number { return this.#worked + (this.#at ? this.#at.to - this.#at.from : 0); }
 
