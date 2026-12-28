@@ -1352,6 +1352,20 @@ export const TERMINAL_WAYS: Ways = {
     await press("Control+b");
     await hold("n");
     await into("k3");
+    // still held while another one is pressed, which is the program's
+    await press("Control+b");
+    await page.keyboard.down("p");
+    await into("k2");
+    await page.keyboard.down("x");
+    for (let n = 0; n < 3; n++) await page.keyboard.down("p");
+    await page.keyboard.up("x");
+    await page.keyboard.up("p");
+    await until(() => pc.terminal("k2").typed === "x");
+    await press("p");
+    await until(() => pc.terminal("k2").typed === "xp");
+    pc.terminal("k2").typed = "";
+    await press("Control+b", "n");
+    await into("k3");
     await press("Control+b");
     await hold("g");
     const found = page.locator("input:focus");
@@ -1412,6 +1426,8 @@ export const TERMINAL_WAYS: Ways = {
     pc.herdrKeys = boundTo(["ctrl+a"], { split_vertical: ["prefix+|"] });
     const use = page.getByRole("switch", { name: "Use herdr's prefix keys" }), own = page.getByRole("dialog", { name: "Settings" });
     await open("/settings/shortcuts");
+    // on a busy PC this page comes late
+    await see(own.getByText("Next tab", { exact: true }));
     await own.getByText("More settings").click();
     await see(use);
     equal(await use.getAttribute("aria-checked"), "false");
@@ -1424,6 +1440,8 @@ export const TERMINAL_WAYS: Ways = {
     // an Ovis from before
     pc.herdrKeys = null;
     await open("/settings/shortcuts");
+    // on a busy PC this page comes late
+    await see(own.getByText("Next tab", { exact: true }));
     await own.getByText("More settings").click();
     await see(own.getByText("This PC does not report herdr's keys."));
     await use.click();

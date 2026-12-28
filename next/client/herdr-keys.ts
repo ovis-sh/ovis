@@ -43,8 +43,10 @@ const read = (): Promise<void> => reading ??= herdrKeys().then((keys) => { map =
 function hear(event: KeyboardEvent): void {
   if (!map || choosing.now || HELD_ALONE.has(event.key)) return;
   // also into the field or the terminal that it led to
-  if (event.repeat && event.code === acted) { event.preventDefault(); event.stopPropagation(); return; }
-  acted = undefined;
+  if (event.code === acted) {
+    if (event.repeat) { event.preventDefault(); event.stopPropagation(); return; }
+    acted = undefined;
+  }
   // a key of this page's own comes before (keys.ts)
   if (event.defaultPrevented || isField(event.target) || isOver()) return rest();
   const isPrefix = map.prefixes.some((prefix) => isChord(prefix, event));
