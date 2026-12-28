@@ -1293,7 +1293,7 @@ export const TERMINAL_WAYS: Ways = {
 
   "the prefix of herdr itself and the keys of its config.toml do here what they do there for whoever turned that on: the tabs, a split, the search and new work, and all else goes to the program": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.herdrKeys = boundTo(["ctrl+b", "ctrl+a"], { new_tab: ["prefix+t"] });
+    pc.herdrKeys = boundTo(["ctrl+b", "ctrl+a", "ctrl+alt+j"], { new_tab: ["prefix+t"] });
     const has = pc.entities.get("pc") as Pc;
     pc.put({ ...has, workspaces: [...has.workspaces, "keys"] }, { kind: "workspace", id: "keys", name: "keys", panes: ["k1", "k2", "k3"], tabs: ["k1-tab", "k2-tab", "k3-tab"] }, ...["k1", "k2", "k3"].flatMap((id) => [
       { kind: "tab", id: `${id}-tab`, name: null, shape: { pane: id }, alone: null } as Tab, { kind: "pane", id, title: id, folder: "/work", agent: null, status: "idle", since: 1, failed: false } as Pane]));
@@ -1307,7 +1307,7 @@ export const TERMINAL_WAYS: Ways = {
     await press("Control+b", "2");
     await until(() => pc.terminal("k1").typed === "\x022");
     equal(await waits.count(), 0);
-    await page.evaluate(() => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}") as object, herdrPrefixKeys: true })); });
+    await page.evaluate(() => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}") as object, herdrPrefixKeys: true, shortcutOverrides: { "split-down": "ctrl+alt+j" } })); });
     const asked = page.waitForResponse((answer) => new URL(answer.url()).pathname === "/api/herdr-ui");
     await open("/pane/k1/terminal");
     await asked;
@@ -1323,6 +1323,23 @@ export const TERMINAL_WAYS: Ways = {
     await into("k2");
     await press("Control+b", "n");
     await into("k3");
+    // a key that somebody gave to Ovis itself comes first, though it is a prefix there: it does its own once, and nothing waits
+    await press("Control+Alt+j");
+    await until(() => pc.layouts.length === 1);
+    // no press on the page, which would let go of a prefix that waits
+    await until(() => typing(page));
+    await press("2");
+    await until(() => pc.terminal("k3").typed === "2");
+    equal(await waits.count(), 0);
+    deepEqual(pc.layouts, [{ do: "split", pane: "k3", to: "down" }]);
+    pc.layouts.length = 0;
+    pc.terminal("k3").typed = "";
+    // what can do nothing here just now is not typed into the program either, as in herdr: a tab that is not there, a pane that is alone
+    await press("Control+b", "9", "Control+b", "z", "Control+b", "2");
+    await into("k2");
+    await press("Control+b", "3");
+    await into("k3");
+    deepEqual([pc.terminal("k3").typed, pc.terminal("k2").typed, pc.layouts.length], ["", "", 0]);
     // what its config.toml put on another key is there, and no more where herdr had it
     await press("Control+b", "t");
     await until(() => pc.layouts.length === 1);
