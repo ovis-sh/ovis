@@ -67,8 +67,9 @@ export const settle = async (
     const of = oldName(address), first = typeof run === "function" ? run() : { run, runtime }, seen = recall(RUN + of);
     const [notes, moved] = await Promise.all([notesOf(address), seen === first.run ? undefined : soon(stored<{ run: string; from?: string | null; at: number }>(MOVED + of), STORE_MS, "store")]);
     // the PC may have gone on to another run meanwhile
-    const now = typeof run === "function" ? run() : first, was = recall(RUN + of), before = notes?.filter(({ ran }) => ran !== now.run) ?? [];
-    const done = leavePanes(address, now.run, [...own, ...before], title, now.runtime ?? (now.pc?.entities.get("pc") as Pc | undefined)?.runtime, moved?.run === now.run && moved.from === seen && Date.now() - moved.at < MOVED_MS);
+    const now = typeof run === "function" ? run() : first, was = recall(RUN + of), at = now.runtime ?? (now.pc?.entities.get("pc") as Pc | undefined)?.runtime;
+    const before = isBehind(of, now.run, at) ? [] : notes?.filter(({ ran }) => ran !== now.run) ?? [];
+    const done = leavePanes(address, now.run, [...own, ...before], title, at, moved?.run === now.run && moved.from === seen && Date.now() - moved.at < MOVED_MS);
     if (was !== now.run && recall(RUN + of) === now.run) await soon(write(MOVED + of, { run: now.run, from: was, at: Date.now() }), STORE_MS, "store");
     return { ...done, all: done.all && notes !== undefined };
   };
@@ -109,6 +110,11 @@ export async function recover(sent: Sent, title?: string): Promise<string | fals
   return "locks" in navigator ? navigator.locks.request("ovis-earlier", act) : act();
 }
 
+/** The runtime was changed since: that may lead back to a run that is still alive. */
+const isSwitched = (pc: string, runtime: string | undefined): boolean => { const before = runtime ? recall(RUNTIME + pc) : null; return before !== null && before !== runtime; };
+/** Whether another page knows a newer run already than this `run`. What stands at the panes is of that one, and this page leaves it alone. */
+const isBehind = (pc: string, run: string, runtime: string | undefined): boolean => recall(RUN + pc) !== run && !isSwitched(pc, runtime) && list(json(recall(EARLIER + pc) ?? "[]")).includes(run);
+
 function leavePanes(address: string, run: string, own: readonly { pane: string; text: Text; ran?: string | undefined; left: () => void }[], title: (pane: string) => string | undefined, runtime?: string, moved = false): { left: number; were: number; all: boolean } {
   const pc = oldName(address), record = recall(RUN + pc), earlier = list(json(recall(EARLIER + pc) ?? "[]"));
   const there = foundAgain();
@@ -128,9 +134,8 @@ function leavePanes(address: string, run: string, own: readonly { pane: string; 
   for (const { pane, text, ran, left } of own) if (leave(pane, [text], ran)) left();
   if (moved) return now();
   if (record === run) { if (runtime) remember(RUNTIME + pc, runtime); return now(); }
-  // a page that is behind another one, which knows a newer run already, leaves that alone; a runtime switch may return to a run that is still alive
-  const before = runtime ? recall(RUNTIME + pc) : null, switched = before !== null && before !== runtime;
-  if (!switched && earlier.includes(run)) return now();
+  if (isBehind(pc, run, runtime)) return now();
+  const switched = isSwitched(pc, runtime);
   const far = `remote:${encodeURIComponent(pc)}:`, keys = Object.keys(localStorage);
   const of = (prefix: string): { key: string; pane: string }[] => keys.flatMap((key) => {
     const pane = key.startsWith(prefix) ? key.slice(prefix.length) : "";
