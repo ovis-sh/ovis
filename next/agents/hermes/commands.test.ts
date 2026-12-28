@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-it("discovers Hermes commands, bundles, trusted project skills and external skills", async () => {
+if (!process.env["HERMES_FIXTURE_CHILD"]) it("discovers Hermes commands, bundles, trusted project skills and external skills", async () => {
   const root = mkdtempSync("/tmp/hermes-commands-"), home = join(root, "hermes"), project = join(root, "project"), external = join(root, "external");
   mkdirSync(join(home, "skills", "mine"), { recursive: true }); mkdirSync(join(home, "skill-bundles"), { recursive: true }); mkdirSync(join(project, ".git"), { recursive: true }); mkdirSync(join(project, ".hermes", "skills", "trusted"), { recursive: true }); mkdirSync(join(external, "outside"), { recursive: true });
   writeFileSync(join(home, "config.yaml"), `skills:\n  trusted_project_dirs: [${project}]\n  external_dirs: [${external}]\nquick_commands:\n  doctor:\n    description: Run doctor\n`);
