@@ -57,17 +57,19 @@ export class Pcs {
     clearTimeout(this.#keeping);
     this.#keeping = undefined;
     // also what is held from the others for a moment
-    const views = this.#known(), all = new Map<string, PcKept | undefined>();
+    const views = this.#known(), all = new Map<string, PcKept | undefined>(), /** As of when each is told here. */ seenAt = new Map<string, number>();
     for (const { address, entities, seen, watch } of views) {
       if (seen === null || seen === this.#written.get(address)) continue;
       this.#written.set(address, seen);
+      seenAt.set(`pc:${address}`, seen);
       all.set(`pc:${address}`, { entities: [...entities.values()].map((entity) => entity.kind === "question" ? { ...entity, screen: undefined } : entity), seen, watch });
     }
-    for (const address of this.#written.keys()) if (!views.some((view) => view.address === address)) {
+    for (const [address, seen] of this.#written) if (!views.some((view) => view.address === address)) {
       this.#written.delete(address);
-      if (!isElsewhere(address)) all.set(`pc:${address}`, undefined);
+      if (!isElsewhere(address)) { seenAt.set(`pc:${address}`, seen); all.set(`pc:${address}`, undefined); }
     }
-    void inTime(writeAll(all));
+    // another window may have heard from it later
+    void inTime(writeAll(all, (key, now) => ((now as PcKept | undefined)?.seen ?? 0) <= seenAt.get(key)!));
   };
 
   #open = (): void => {
