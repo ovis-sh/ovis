@@ -66,9 +66,8 @@ export function styleParts(css: string, code: string): { first: string; rest: st
   };
   /** Whether something in it is of the first part, as what is told once always is. */
   const isWanted = (text: string): boolean => statements(text).some((one) => {
-    const at = one.indexOf("{"), head = one.slice(0, at);
-    if (/^\s*@(?:media|supports|container|layer)\b/.test(one) && at >= 0) return isWanted(one.slice(at + 1, -1));
-    return isFirst(one);
+    const at = one.indexOf("{");
+    return /^\s*@(?:media|supports|container|layer)\b/.test(one) && at >= 0 ? isWanted(one.slice(at + 1, -1)) : isFirst(one);
   });
   sort(css);
   return { first: once + first, rest: `/*${JSON.stringify([once.length, ...later.flatMap(([at, piece]) => [at, piece.length])])}*/${later.map(([, piece]) => piece).join("")}` };
