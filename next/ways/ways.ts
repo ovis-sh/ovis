@@ -2106,7 +2106,8 @@ export const WAYS: Ways = {
     pc.takes = async (at) => { from.push(at); return from.length < 3 || new Promise(() => {}); };
     await page.locator("input[type=file]").setInputFiles({ name: "report.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(bytes) });
     await write(page, "read this");
-    await until(() => from.length === 3);
+    // the browser may tell of a request only after the PC has it
+    await until(() => from.length === 3 && sends.length === 3);
     const [first] = sends, second = first === page ? other : page;
     deepEqual([new Set(sends).size, new Set(from).size], [1, 3]);
     // the one that waits says how far it is, too
