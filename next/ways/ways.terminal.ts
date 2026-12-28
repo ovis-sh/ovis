@@ -50,7 +50,12 @@ const marked = (page: Page, word: string): Promise<string | null> => face(page).
 export const typing = async (page: Page): Promise<boolean> => await page.locator("textarea.xterm-helper-textarea:focus").count() > 0;
 /** Until a menu that comes up from below stands, with its foot at that of the screen. */
 const up = (menu: Locator): Promise<void> => until(() => menu.evaluate((menu) => menu.getAnimations().length === 0 && Math.round(menu.getBoundingClientRect().bottom) === innerHeight));
-const shows = (page: Page, text: string): Promise<void> => until(async () => (await face(page).textContent())!.includes(text));
+/** Until `text` is in sight there. What a screen reader is told stays as it was for a moment after the lines have moved. */
+const shows = (page: Page, text: string): Promise<void> => until(() => face(page).evaluate((face, text) => {
+  const drawn = face.cloneNode(true) as Element;
+  for (const told of drawn.querySelectorAll(".pane-canvas .visually-hidden")) told.remove();
+  return drawn.textContent!.includes(text);
+}, text));
 
 type At = [x: number, y: number];
 /** Fingers, by their numbers: where each is at each step, until it is lifted. WebKit lets no script make a touch, so it gets an event that has all of one that is read. */
@@ -2346,6 +2351,65 @@ export const TERMINAL_WAYS: Ways = {
     ok(terminal.opened > 1);
   } },
 
+  "a finger on the button to the newest line of a terminal presses that alone: it calls no keyboard, and the program under it hears of no press": { async walk({ page, pc, pcs, open }) {
+    const newest = page.getByRole("button", { name: "To the newest" }), kept = pcs.get("mini")!.terminal("flag"), asked = pc.terminal("pay");
+    // the page has the old lines, and then the program is asked for them, which reads the mouse
+    kept.print(`${Array.from({ length: 300 }, (_, i) => `row ${i}`).join("\r\n")}\r\n$ `);
+    asked.print(`${MOUSE}$ `);
+    for (const [path, text] of [[TERMINAL, "$"], ["/pc/mini/pane/flag/terminal", "row 299"]] as const) {
+      await open(path);
+      await shows(page, text);
+      await swipe(page, 200);
+      await tap(newest);
+      await gone(newest);
+      // the click of a finger comes behind it
+      await page.waitForTimeout(500);
+      // the wheel is all that the program has heard of the mouse
+      deepEqual([path, asked.typed.match(/\p{Cc}\[<[0-3];[^Mm]*[Mm]/gu), await typing(page)], [path, null, false]);
+    }
+    equal(kept.typed.replace(REPORTS, ""), "");
+  } },
+
+  "on a phone a finger put down on lines that still glide stops them and calls no keyboard, a second swipe goes on up, and from the chat one comes back to where one read": { async walk({ page, pcs, open }) {
+    // its PC keeps no old lines: they are here
+    const terminal = pcs.get("mini")!.terminal("flag"), newest = page.getByRole("button", { name: "To the newest" });
+    terminal.print(`${Array.from({ length: 3_000 }, (_, i) => `row ${i}`).join("\r\n")}\r\n$ `);
+    await open("/pc/mini/pane/flag/terminal");
+    await shows(page, "row 2999");
+    /** The first row that is in sight. */
+    const first = (): Promise<number> => canvas(page).evaluate((canvas) => {
+      const { top } = canvas.getBoundingClientRect();
+      return Math.min(...[...canvas.querySelectorAll(".ghostty-row")].filter((row) => row.getBoundingClientRect().bottom > top + 4).flatMap((row) => { const n = /^row (\d+)$/.exec(row.textContent!.trim())?.[1]; return n ? [Number(n)] : []; }));
+    });
+    const rests = async (): Promise<number> => { let last = -1; await until(async () => { const now = await first(), same = now === last; last = now; await Bun.sleep(120); return same; }); return last; };
+    const [x, y] = await middle(canvas(page)), up = (finger: number): Record<number, At>[] => Array.from({ length: 11 }, (_, step) => ({ [finger]: [x, y - 100 + 25 * step] as At }));
+    const began = await rests();
+    /** How far up they have led once all has come to rest, from the newest line. */
+    const leads = async (steps: Record<number, At>[]): Promise<number> => {
+      if (await newest.count() > 0) { await tap(newest); await gone(newest); }
+      equal(await rests(), began);
+      await fingers(page, steps, 8);
+      return began - await rests();
+    };
+    /** A machine that is slow for a moment draws the finger on so slowly that nothing glides: once more then. */
+    const glides = async (steps: Record<number, At>[]): Promise<number> => { let rows = 0; for (let time = 0; time < 5 && rows < 60; time++) rows = await leads(steps); ok(rows >= 60, `${rows} rows`); return rows; };
+    await glides(up(1));
+    // all of it in one go: a glide lasts half a second, and a slow machine would come too late for it
+    await glides([...up(1), {}, ...up(2)]);
+    // it glides, and a finger is put down
+    const stopped = await leads([...up(1), {}, {}, { 2: [x, y] }]);
+    ok(stopped > 0 && stopped < 35, `${stopped} rows with a finger put down`);
+    ok(!await typing(page), "the keyboard comes");
+    await see(newest);
+    await tap(page.getByRole("link", { name: "Chat" }).first());
+    await until(() => !page.url().endsWith("/terminal"));
+    await tap(page.getByRole("link", { name: "Terminal" }).first());
+    await see(canvas(page));
+    await see(newest);
+    equal(began - await rests(), stopped);
+    equal(terminal.typed.replace(REPORTS, ""), "");
+  } },
+
   "a swipe reads back, and neither types nor brings the keyboard": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     terminal.print(`${MOUSE}$ `);
@@ -3890,7 +3954,7 @@ export const TERMINAL_WAYS: Ways = {
     equal(pc.terminal("lined").typed, "");
   } },
 
-  "what is no keyboard is not taken for one while somebody types: two fingers that draw the page larger, its zoom, and a window that is shorter for a moment": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+  "two fingers that draw the page larger and its zoom are taken for no keyboard while somebody types, and a window that is shorter for a moment leaves the terminal as large as it is": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), isUp = (): Promise<boolean> => page.evaluate(() => document.documentElement.hasAttribute("data-keyboard"));
     const shows = (height: number, scale: number): Promise<void> => page.evaluate(([height, scale]) => {
       for (const [name, value] of [["height", height], ["scale", scale]] as const) Object.defineProperty(visualViewport, name, { configurable: true, get: () => value });
@@ -3913,7 +3977,7 @@ export const TERMINAL_WAYS: Ways = {
     // an iPad does so for a moment as a key of a keyboard of its own is pressed
     await shows(500, 1);
     await shows(844, 1);
-    ok(!await isUp(), "a moment is taken for it");
+    ok(!await isUp(), "a moment is still taken for it");
     await page.waitForTimeout(300);
     deepEqual(terminal.sizes, sizes);
     ok(await typing(page), "the keyboard went elsewhere");
@@ -4138,6 +4202,68 @@ export const TERMINAL_WAYS: Ways = {
     terminal.redraw();
     await shows(page, "line 150 of 150");
   } } satisfies Ways[string]])),
+
+  "what was turned before one looks for a text moves the old lines no more once it is found": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const { now, draw } = await oldLines(page, pc), omo = { ...(pc.entities.get("pane:pay") as Pane).agent!, id: "omo", name: "OmO" }, asked: string[] = [];
+    pc.change("pay", { agent: omo, status: "blocked" });
+    pc.onFind = ({ text }) => { if (text === null) return { total: 0, at: null, behind: 0 }; now.behind = 90; draw(); return { total: 1, at: null, behind: 90 }; };
+    await open(TERMINAL);
+    await shows(page, "row 199");
+    await page.keyboard.press("Control+Shift+F");
+    const field = page.getByRole("search").getByRole("searchbox");
+    await field.fill("row 100");
+    const fetch = pc.fetch.bind(pc), step = Promise.withResolvers<void>(), away = Promise.withResolvers<void>();
+    pc.fetch = async (request, path, query, behind) => {
+      if (path.endsWith("/lines")) { step.resolve(); await away.promise; asked.push("lines"); }
+      if (path.endsWith("/find")) asked.push("find");
+      return fetch(request, path, query, behind);
+    };
+    // one turn is on its way, and one waits for its answer
+    await canvas(page).hover();
+    await page.mouse.wheel(0, -100);
+    await step.promise;
+    await page.mouse.wheel(0, -100);
+    await field.press("Enter");
+    await page.waitForTimeout(200);
+    away.resolve();
+    await until(() => asked.includes("find") && asked.includes("lines"));
+    await page.waitForTimeout(400);
+    deepEqual(asked, ["lines", "find"]);
+    equal(now.behind, 90);
+    // whoever turns on from there does so
+    await canvas(page).hover();
+    await page.mouse.wheel(0, 100);
+    await until(() => now.behind < 90);
+  } },
+
+  "who turns the wheel up again before the PC has answered the button to the newest line keeps the button": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), newest = page.getByRole("button", { name: "To the newest" }), fetch = pc.fetch.bind(pc), asked = Promise.withResolvers<void>(), away = Promise.withResolvers<void>();
+    const ups = (): number => (terminal.typed.match(/\p{Cc}\[<64;/gu) ?? []).length;
+    terminal.print(`${MOUSE}$ `);
+    // the PC has done it at once, and its answer takes long
+    pc.fetch = async (request, path, query, behind) => { const answer = await fetch(request, path, query, behind); if (path.endsWith("/find")) { asked.resolve(); await away.promise; } return answer; };
+    await open(TERMINAL);
+    await shows(page, "$");
+    await canvas(page).hover();
+    await page.mouse.wheel(0, -100);
+    await see(newest);
+    await newest.click();
+    await asked.promise;
+    await gone(newest);
+    const before = ups();
+    await canvas(page).hover();
+    await page.mouse.wheel(0, -100);
+    await until(() => ups() > before);
+    await see(newest);
+    away.resolve();
+    await page.waitForTimeout(500);
+    equal(await newest.count(), 1);
+    // and it leads back
+    await newest.click();
+    await gone(newest);
+  } },
 
   "while OmO waits with a question that took the mouse, the wheel moves the old lines": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
     const wheels = (terminal: ScriptedTerminal): number => (terminal.typed.match(/\p{Cc}\[<6[45];/gu) ?? []).length, newest = page.getByRole("button", { name: "To the newest" });
