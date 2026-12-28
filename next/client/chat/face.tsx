@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { t as notices } from "../card-words.ts";
 import { Broken } from "../broken.tsx";
 import { type Back, Composer } from "../composer.tsx";
 import { COLLIE, type Pane } from "../../protocol/v1-first.ts";
@@ -140,14 +141,20 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
       const { what, why, noEnter } = outbox.items().find((item) => item.request === request) ?? {};
       outbox.forget(request);
       if (why) setLacks(t.why[why]);
-      if (noEnter) setLacks(t.messageUnclear);
+      if (noEnter) setLacks(notices.messageUnclear);
       return what?.kind === "message" ? asDraft(what) : { text, files: [] };
     });
     all.push(drafts.of(draftKey));
     drafts.put(draftKey, all.reduce((before, next) => joined(before, next)));
   };
-  // Keep a refused first message in the box, ahead of anything written since.
-  const [lacks, setLacks] = useState<string | null>(null), lost = sent.some((one) => one.what.kind === "message" && isOpen(one)) ? [] : sent.flatMap(({ request, what, state, why, noEnter }) => what.kind === "message" && (state === "unclear" && noEnter || state === "refused" && (why === "not_installed" || why === "signed_out" || why === "linked" || (what.begun && (why === "conversation" || why === "no_agent")))) ? [{ request, text: what.text }] : []);
+  // A late receipt can belong to a different conversation or even a previous run with the same pane id.
+  const [lacks, setLacks] = useState<string | null>(null), lost = sent.flatMap(({ request, what, state, why, noEnter }) => {
+    if (what.kind !== "message") return [];
+    const refused = state === "refused" && (why === "not_installed" || why === "signed_out" || why === "linked" || (what.begun && (why === "conversation" || why === "no_agent")));
+    // The server emits noEnter only while the intended process and conversation still stand.
+    const stopped = state === "unclear" && noEnter && !isAnother(pc, what.run);
+    return stopped || (!sent.some((one) => one.what.kind === "message" && isOpen(one)) && refused) ? [{ request, text: what.text }] : [];
+  });
   const opened = useOpened((pane.handed ?? pane.page) !== undefined);
   const last = question && answerTo(sent, address, question), taken = last?.state === "delivered" ? last.request : undefined;
   // one that was taken before the question came up: somebody has come back to it since

@@ -348,7 +348,9 @@ export class Talk {
       if (this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
       let before = await this.#look(pane);
       // each file on a line of its own: its path, which every agent reads, as this one takes it in by itself
-      const said = (): string => [text.trimEnd(), ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + (before?.agent?.names?.(path) ?? path)))].filter(Boolean).join("\n");
+      const said = [text.trimEnd(), ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + (before?.agent?.names?.(path) ?? path)))].filter(Boolean).join("\n");
+      // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
+      const words = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(said) ? `${said} ` : said;
       // an agent that draws itself anew has no line for a moment
       if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
       if (before && !before.question && conversation !== undefined) {
@@ -361,7 +363,7 @@ export class Talk {
       const hasLeft = async (said = ""): Promise<boolean> => conversation !== undefined && await this.chats.hasLeft(pane, into, said, { program: firstProgram });
       // nor is anything of theirs taken out of another one's line
       if ((given.over !== undefined || given.stop) && await hasLeft()) return { result: "refused", why: "conversation" };
-      if (before && said()) before = await this.#free(pane, before, given, access);
+      if (before && said) before = await this.#free(pane, before, given, access);
       if (!before) return { result: "refused", why: "no_agent" };
       if (atRest && !before.question) {
         before = await this.#still(pane, before);
@@ -374,11 +376,7 @@ export class Talk {
         if (draft !== undefined) this.#asked.set(pane, { draft, line: heldIn(before) });
         return { result: "refused", why: "draft", draft };
       }
-      // As the agent takes it that is there now: the first look may not have known which one that is.
-      const told = said();
-      // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\\" it is a new line
-      const words = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(told) ? `${told} ` : told;
-      if (held === null || !told) return { result: "refused", why: held === null ? "no_input" : "failed" };
+      if (held === null || !said) return { result: "refused", why: held === null ? "no_input" : "failed" };
 
       if (await hasLeft() || this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
       access?.throwIfAborted();
@@ -386,7 +384,8 @@ export class Talk {
       this.writes(pane);
       const command = words.startsWith("/"), prev = this.#said.get(pane);
       const sameTurn = prev !== undefined && (!rests(state) || (prev.before !== null && prev.before === state.mark));
-      const note = { before: sameTurn ? prev.before : null, at: sameTurn ? prev.at : 0, items: [...sameTurn ? prev.items : [], { request, text: words }] };
+      const prior = sameTurn ? prev.items : [];
+      const note = { before: sameTurn ? prev.before : null, at: sameTurn ? prev.at : 0, items: [...prior, { request, text: words }] };
       this.#said.set(pane, note);
       this.#put.delete(pane);
       this.chats.sent.set(pane, { text: words, at: Date.now() });
@@ -411,19 +410,23 @@ export class Talk {
       };
       if (held === undefined) await Bun.sleep(PASTE_MS);
       const ready = (now: Look | null): boolean => now !== null && now.agent === agent && !now.question && !now.early && stands(now);
-      if (!(await this.#see(pane, ready, 1)).seen) return { result: "unclear", place, ...held !== undefined && { noEnter: true } };
-      // What was already on screen can be pushed out by an identical paste. A quick reply can also leave the mark unchanged.
-      // The last item is the message currently being sent. Only messages that
-      // were sent earlier in this turn may already be in the record before
-      // Enter. Including the current item makes confirmation wait for one
-      // extra record entry and reports a proven send as unclear.
-      const prior = this.#said.get(pane)?.items.slice(0, -1).map(({ text }) => text) ?? [];
-      const confirm = into && !command && old.some((count) => count > 1) ? await this.chats.confirmation(pane, into, words, prior).catch(() => undefined) : undefined;
-      // with words in the line nobody goes to another conversation, so one that came up while they went in shows by now. A dialog may
-      // too, and would take the Enter for an answer. Each of the two looks takes time in which the other may change: so both twice, the screen last
-      const isStill = async (): Promise<boolean> => !await hasLeft(words) && (conversation === undefined || ready(await this.questions.look(pane)));
-      if (into && !ready(await this.questions.look(pane))) return { result: "unclear", ...held !== undefined && { noEnter: true } };
-      if (await hasLeft(words) || !await isStill() || !await isStill()) return { result: "unclear" };
+      // A retry would paste twice where the program cannot tell us that its line still holds the first paste.
+      const stopped = async (now: Look | null): Promise<Result> => {
+        const restore = held !== undefined && now?.agent === agent && (!into || !await hasLeft(words)) && !this.#isAnother(given.run);
+        return { result: "unclear", place, ...restore && { noEnter: true } };
+      };
+      const pasted = await this.#see(pane, ready, 1);
+      if (!pasted.seen) return await stopped(pasted.look);
+      // An identical paste may push the first one off screen and a quick turn may leave the mark unchanged.
+      const confirm = into && !command && old.some((count) => count > 1)
+        ? await this.chats.confirmation(pane, into, words, prior.map(({ text }) => text.trim())).catch(() => undefined) : undefined;
+      // A conversation can change while the screen is read, or a dialog can appear during the lookup. Check both twice, the screen last.
+      for (let at = 0; at < 2; at++) {
+        if (await hasLeft(words)) return { result: "unclear", place };
+        if (conversation === undefined) break;
+        const now = await this.questions.look(pane);
+        if (!ready(now)) return await stopped(now);
+      }
       await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access, given.run);
 
       let empty = 0;
@@ -439,7 +442,7 @@ export class Talk {
         // a command may leave nothing, or open something in place of the line; what the agent asks there is not its doing, unless it was called blocked before
         return command && (left === null ? status !== "blocked" || mark === state.mark : empty >= STAYS_EMPTY);
       });
-      if (!seen && !(confirm && empty >= 2 && after?.agent === agent && await confirm())) return { result: "unclear", place };
+      if (!seen && !(confirm && empty >= 2 && after?.agent === agent && !this.#isAnother(given.run) && await confirm())) return { result: "unclear", place };
       if (!command) {
         const current = this.#said.get(pane);
         if (current) { current.before = rests(state) && after?.state.mark === state.mark ? state.mark : null; current.at = Date.now(); }

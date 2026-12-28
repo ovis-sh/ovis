@@ -257,7 +257,7 @@ export class Chats {
 
   /** Two short turns can leave the same terminal and the same status. In a record proven by the
    * program, remember where it ends before Enter. Only a new user entry there can confirm the send. */
-  async confirmation(pane: string, conversation: string, words: string, prior: readonly string[] = []): Promise<(() => Promise<boolean>) | undefined> {
+  async confirmation(pane: string, conversation: string, words: string, prior: readonly string[]): Promise<(() => Promise<boolean>) | undefined> {
     const before = this.#known.get(pane);
     if (!before?.record || before.pid === undefined || !before.sure || before.proven === undefined || this.selection(pane) !== conversation) return;
     const { agent, pid, record } = before, records = agentOf(agent)?.records;
@@ -266,9 +266,9 @@ export class Chats {
       const now = this.#known.get(pane);
       return now?.sure === true && now.proven !== undefined && now.pid === pid && now.agent === agent && now.record === record && this.selection(pane) === conversation;
     };
-    if (!still()) return;
     const known = (await records.read(record))?.entries ?? [], last = known.at(-1);
     if (!last || !still()) return;
+    // A late entry from the previous send must not count for this one.
     const earlier = prior.length ? known.flatMap((entry) => entry.type === "user" ? [entry.text] : []).slice(-prior.length) : [];
     if (earlier.length !== prior.length || earlier.some((text, i) => text !== prior[i])) return;
     return async () => {
