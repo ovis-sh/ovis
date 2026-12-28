@@ -76,11 +76,13 @@ export class Drafts {
   #given = 0;
   /** By `idOf`, counts its changes: what was read is worth something only while nothing newer came. */
   #turn = new Map<string, number>();
+  /** What is read last of each, by `idOf`. */
+  #reads = new Map<string, Promise<void>>();
   /** Until the old client's sending is over, which ends by itself where that client was closed over it. */
   #until = 0;
   #saved: Promise<boolean> = Promise.resolve(true);
   /** While the store has not said yet what it has: what was noted, as it is shown until then, by `idOf`. */
-  #early: Map<string, Own | undefined> | null = null;
+  #early: Map<string, { own: Own | undefined; /** Of its note. */ n: number }> | null = null;
   /** What this window noted last of each, by `idOf`, until the store has that. */
   #noted = new Map<string, string>();
 
@@ -96,7 +98,7 @@ export class Drafts {
       if (key === null || key === GONE) { const now = recall(GONE) ?? ""; if (now !== this.#gone) { this.#gone = now; this.#tell(); } }
       const looked = key === null || MAY_HOLD.test(key) ? forgetOld(key ?? undefined) : null;
       const id = notedIn(key);
-      if (id !== undefined) this.#hear(id);
+      if (id !== undefined) void this.#hear(id);
       if (key === null || /^ovis:(?:next-draft-mark|composer|terminal-line|pane-lifetime|pending|queue)/.test(key)) this.#again();
       // words left their panes there; a copy did not
       if (!key?.startsWith("ovis:unsent:") || !newValue) return;
@@ -122,20 +124,22 @@ export class Drafts {
       for (const id of new Set([...then.keys(), ...now.keys(), ...heard])) {
         // the store has nothing of words that may stand on no disk
         if (drafts.#own.get(id)?.secret) continue;
-        // the note is the later one, and needs no reading
-        if (now.has(id) && now.get(id) !== then.get(id)) drafts.#hear(id); else if (!now.has(id) || heard.has(id)) reads.push(drafts.#fetch(id));
+        // the words are there with the note at once, their files with the reading
+        if (now.has(id) && now.get(id) !== then.get(id)) reads.push(drafts.#hear(id)); else if (!now.has(id) || heard.has(id)) reads.push(drafts.#fetch(id));
       }
       return reads;
     };
     // as they stand by now: nobody told this page of what another window noted while it waited for the store
-    if (!here) { drafts.#early = new Map(); for (const { id } of noted()) drafts.#hear(id); }
+    if (!here) { drafts.#early = new Map(); for (const { id } of noted()) void drafts.#hear(id); }
     // nobody is to write on in what is no longer so
     if (here) await soon(Promise.all(settle()), STORE_MS, "store"); else void all.then((all) => {
       for (const [id, was] of all) {
         // it is shown already, and what was written since goes on from there: the store adds the files alone
-        if (drafts.#early?.has(id)) {
+        const early = drafts.#early?.get(id);
+        if (early) {
           const own = drafts.#own.get(id);
-          if (own === drafts.#early.get(id)) drafts.#own.set(id, was); else drafts.#keep(id, { files: [...was.files, ...own?.files ?? NOTHING], to: own?.to, ...own?.text && { text: own.text }, ...own?.secret && { secret: true } });
+          // the note may be later than what was read, and gone by now
+          if (own === early.own) { if ((was.n ?? 0) >= early.n) drafts.#own.set(id, was); else if (own) drafts.#own.set(id, { ...own, files: was.files }); } else drafts.#keep(id, { files: [...was.files, ...own?.files ?? NOTHING], to: own?.to, ...own?.text && { text: own.text }, ...own?.secret && { secret: true } });
           continue;
         }
         const own = drafts.#own.get(id), writes = own !== undefined || !!drafts.#shown.get(id.split(RAN)[0]!)?.text;
@@ -327,26 +331,28 @@ export class Drafts {
   }
   /** Another window has kept something of it. */
   #fetch(id: string): Promise<void> {
-    const turn = this.#next(id);
-    return kept<Own>(`draft:${id}`).then((now) => {
-      if (this.#turn.get(id) !== turn) return;
+    const turn = this.#next(id), read: Promise<void> = kept<Own>(`draft:${id}`).then((now) => {
+      // told of more meanwhile, it is read once more: whoever waits for this waits for that
+      if (this.#turn.get(id) !== turn) { const later = this.#reads.get(id); return later === read ? undefined : later; }
       if (now) this.#own.set(id, now); else this.#own.delete(id);
       lay(this.#own, noted(id));
       this.#again();
     });
+    this.#reads.set(id, read);
+    return read;
   }
   /** Another window has noted something of it, which the store may never have. As it stands now: this one may have written since. The files the store alone has. */
-  #hear(id: string): void {
+  async #hear(id: string): Promise<void> {
     const notes = noted(id);
     if (!notes[0] || notes[0].raw === this.#noted.get(id)) return;
     lay(this.#own, notes);
     this.#again();
-    if (this.#early) this.#early.set(id, this.#own.get(id)); else void this.#fetch(id);
+    if (this.#early) this.#early.set(id, { own: this.#own.get(id), n: notes[0].n }); else await this.#fetch(id);
   }
   /** This page was put aside, and heard nothing of the others meanwhile. What the store did not take from it is nowhere else. */
   #return(): void {
     const all = new Set(noted().map(({ id }) => id));
-    for (const id of new Set([...all, ...[...this.#shown.keys()].map((pane) => this.#id(pane))])) if (all.has(id)) this.#hear(id); else if (!this.#early && !this.#noted.has(id) && !this.#own.get(id)?.secret) void this.#fetch(id);
+    for (const id of new Set([...all, ...[...this.#shown.keys()].map((pane) => this.#id(pane))])) if (all.has(id)) void this.#hear(id); else if (!this.#early && !this.#noted.has(id) && !this.#own.get(id)?.secret) void this.#fetch(id);
   }
   #next(id: string): number {
     const turn = (this.#turn.get(id) ?? 0) + 1;
