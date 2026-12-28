@@ -935,8 +935,9 @@ export const NEW_WAYS: Ways = {
   "a plus that is pressed before what makes the workspace has come makes it then, once": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const { promise, resolve } = Promise.withResolvers<void>();
-    // for the worker of the page too, which fetches it ahead in Chromium
-    await page.context().route(/\/new-space-[^/]*\.js/, async (route) => { await promise; await route.continue(); });
+    // the worker of the page fetches it ahead, and gives it from there past this
+    await page.addInitScript("delete Navigator.prototype.serviceWorker");
+    await page.route(/\/new-space-[^/]*\.js/, async (route) => { await promise; await route.continue(); });
     const plus = page.getByRole("button", { name: "New workspace", exact: true });
     await open("/pane/pay");
     await plus.click();
@@ -950,8 +951,9 @@ export const NEW_WAYS: Ways = {
   "a plus that is pressed before what makes the workspace has come leads nobody away who has left, and makes none for them": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const { promise, resolve } = Promise.withResolvers<void>();
-    // for the worker of the page too, which fetches it ahead in Chromium
-    await page.context().route(/\/new-space-[^/]*\.js/, async (route) => { await promise; await route.continue(); });
+    // the worker of the page fetches it ahead, and gives it from there past this
+    await page.addInitScript("delete Navigator.prototype.serviceWorker");
+    await page.route(/\/new-space-[^/]*\.js/, async (route) => { await promise; await route.continue(); });
     const plus = page.getByRole("button", { name: "New workspace", exact: true });
     await open("/pane/pay");
     await plus.click();
