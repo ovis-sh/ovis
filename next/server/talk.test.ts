@@ -428,7 +428,7 @@ it("gives each agent a message that begins with the sign of its shell as words, 
   await called.message("!ls -la /shop");
   expect(called.typed[0]).toEqual({ text: "\u200b!ls -la /shop" });
   const claude = AGENTS.find(({ id }) => id === "claude")!, who = (...programs: string[][]): string | undefined => whoRuns(claude, programs)?.id;
-  expect([who(["omo"], ["claude"]), who(["sh", "x.sh"], ["/opt/bin/omo"]), who(["claude", "--resume"], ["omo"]), who(["node", "/usr/lib/claude/cli.js"]), who(["C:\\bin\\claude.exe"])]).toEqual(["omo", "omo", "claude", "claude", "claude"]);
+  expect([who(["omo"], ["claude"]), who(["sh", "x.sh"], ["/opt/bin/omo"]), who(["claude", "--resume"], ["omo"]), who(["node", "--no-warnings", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"]), who(["C:\\bin\\claude.exe"]), who(["/home/sam/.local/share/claude/versions/2.1.358"])]).toEqual(["omo", "omo", "claude", "claude", "claude", "claude"]);
   // where no program can be seen nobody knows, and nothing is typed
   expect([who(), who(["sh"])]).toEqual([undefined, undefined]);
   const unseen = pane("claude", () => draft.replace("leftover 글", ""), undefined, undefined, { key: 0, look: 0, runs: "sh" });

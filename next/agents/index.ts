@@ -31,7 +31,8 @@ export function whoRuns(agent: Agent, programs: readonly (readonly string[])[]):
   if (!other) return agent;
   for (const argv of programs) {
     if (other.builtOn!.runs(argv)) return other;
-    if (argv.slice(0, 2).some((word) => word.split(/[\\/]/).some((part) => part.replace(/\.(?:exe|cmd|js)$/i, "") === agent.id))) return agent;
+    // by its own name, or by the folder of its package behind the program that runs it
+    if (argv.slice(0, 3).some((word) => word.split(/[\\/]/).some((part) => part.replace(/\.(?:exe|cmd|js)$|-code$/i, "") === agent.id))) return agent;
   }
   return null;
 }
