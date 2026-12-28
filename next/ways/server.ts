@@ -55,6 +55,8 @@ export class ScriptedPc {
   changing: Promise<void> = Promise.resolve();
   /** By whole path, the texts on its disk. A path that begins nowhere is from the folder of its pane. */
   readonly files = new Map<string, string>();
+  /** When a document was written, by its path; without any this PC tells no times, as an older one. */
+  readonly written = new Map<string, number>();
   /** By whole path, a page with what stands beside it put into it. */
   readonly drawn = new Map<string, string>();
   /** The addresses it was asked for, whoever did. */
@@ -510,7 +512,8 @@ export class ScriptedPc {
       await this.answering;
       return new Response(`  ${JSON.stringify(this.aside)}`, { headers: { "content-type": "application/x-ndjson" } });
     }
-    if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(), below = `${query.get("below") ?? "/home/me/shop"}/`; return Response.json({ files: [...this.files.keys()].filter((path) => path.startsWith(below)).map((path) => path.slice(below.length)).filter((path) => path.toLowerCase().includes(named) && !(query.has("plain") && /(?:^|\/)\./.test(path))) } satisfies NamedFiles); }
+    if (what === "files" && request.method === "GET") { const named = (query.get("named") ?? "").toLowerCase(), below = `${query.get("below") ?? "/home/me/shop"}/`; const at = (path: string): number => this.written.get(below + path) ?? 0, files = [...this.files.keys()].filter((path) => path.startsWith(below)).map((path) => path.slice(below.length)).filter((path) => path.toLowerCase().includes(named) && !(query.has("plain") && /(?:^|\/)\./.test(path)));
+      return Response.json((query.has("documents") && this.written.size > 0 ? { files: files.sort((one, other) => at(other) - at(one)), changed: files.map(at) } : { files }) satisfies NamedFiles); }
     if (what === "work") {
       const { pages, plan, tasks } = this.work.get(pane) ?? { tasks: [], plan: [] };
       this.worked += 1;

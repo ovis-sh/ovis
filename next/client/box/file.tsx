@@ -1,4 +1,4 @@
-import { Copy, Download, Ellipsis, ExternalLink, FileText, Folder, Link, Pencil, RotateCw, TableOfContents, WrapText } from "lucide-react";
+import { Code, Copy, Download, Ellipsis, ExternalLink, FileText, Folder, Link, Pencil, RotateCw, TableOfContents, WrapText } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { copyTold } from "../copy.ts";
 import { BoxAddress } from "../chat/linked.tsx";
@@ -12,7 +12,8 @@ import { type Choice, More, usePressed } from "../more.tsx";
 import { useNarrow } from "../parts.tsx";
 import { settings } from "../settings.ts";
 import { soon } from "../soon.ts";
-import { address, download, openAlone } from "../way.ts";
+import { inOwnWindow } from "../home.ts";
+import { address, download, HOME, openAlone } from "../way.ts";
 import { t } from "./words.ts";
 import { about, addressOf, atFile, editOf, folderOf, madeNow, lostBy, lostNow, nameOf, pictureOf, placed, save, shortOf, urlOf, wholePath } from "./files.ts";
 import { FolderBox } from "./folder.tsx";
@@ -150,11 +151,13 @@ function TextFile({ opened, line, onEdit, ...given }: Given & { opened: Text; li
   // a link in it is from where the file stands
   const from = useCallback((named: string): string => addressOf(pc, pane.id, named, folderOf(path), ends.linkFor), [pc.address, pane.id, path, ends.linkFor]);
   const picture = useCallback((named: string): string | null => pictureOf(pc.address, pane.id, named, folderOf(path)), [pc.address, pane.id, path]);
+  const raw = urlOf(pc.address, pane.id, path, { v: opened.tag }), own = `${HOME}${pc.address}/${atFile(wholePath(pane, path), line)}`;
   return <Frame icon={FileText} name={nameOf(path)} {...about(pane, path, opened.size)} said={said} {...ends} tools={<>
     {reads && <Switch label={nameOf(path)}>{[true, false].map((as) => <button key={String(as)} type="button" className={PART_OF_SWITCH} aria-pressed={read === as} onClick={() => setRead(as)}>{!as ? t.source : isPage ? t.page : t.reading}</button>)}</Switch>}
     {headings.length > 1 && <More label={t.contents} trigger={<TableOfContents size={16} />} choices={headings.map(({ at, depth, text }) => ({ id: String(at), icon: DEPTHS[depth]!, label: text, act: () => goTo(at) }))} />}
     {opened.editable && <button type="button" className={TOOL} aria-label={t.edit} title={t.edit} onClick={onEdit}><Pencil size={16} /></button>}
-    <Tools pane={pane} path={path} whole={whole} again={() => { again(); setTries(tries + 1); }} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], ...opened.of ? [] : [{ icon: Copy, label: t.copyAll, act: () => void copyTold(opened.text, "text") }], ...openAlone ? [{ icon: ExternalLink, label: t.openAlone, act: () => openAlone?.(urlOf(pc.address, pane.id, path, { v: opened.tag })) }] : []]} />
+    <Tools pane={pane} path={path} whole={whole} again={() => { again(); setTries(tries + 1); }} choices={[...read ? [] : [{ icon: WrapText, label: wrap ? t.noWrap : t.wrap, act: () => setWrap(!wrap) }], ...opened.of ? [] : [{ icon: Copy, label: t.copyAll, act: () => void copyTold(opened.text, "text") }], ...!openAlone ? [] : inOwnWindow() ? [{ icon: Link, label: t.copyLink, act: () => void copyTold(new URL(own, location.href).href, "link") }]
+      : [{ icon: ExternalLink, label: t.openAlone, act: () => { if (reads) window.open(own, "_blank", "noopener"); else openAlone?.(raw); } }, ...reads ? [{ icon: Code, label: t.openRaw, act: () => openAlone?.(raw) }] : []]]} />
   </>}>
     {opened.of && !(read && isPage) && <p className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.onlyBeginning(...opened.of)}</p>}
     {givenUp && !read && <p role="status" className="flex-none border-b border-hair px-4 py-2 text-sm text-dim">{t.longToRead}</p>}

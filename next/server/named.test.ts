@@ -1,5 +1,5 @@
 import { afterAll, expect, it, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, promises, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, promises, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Named } from "./named.ts";
@@ -41,7 +41,10 @@ it("finds the files somebody means, in a repository without what it ignores, and
   expect([await plain.find(home, "id_rsa"), await named.find(folder, "next.md")]).toEqual([[], []]);
   named.forget();
   expect(await named.find(folder, "next.md")).toEqual(["next.md"]);
-  expect(await named.documents(folder, true)).toEqual({ files: ["docs/how to order.md", "next.md"], more: false });
+  // the one that was written last is the first
+  utimesSync(join(folder, "docs/how to order.md"), 1_000, 1_000);
+  utimesSync(join(folder, "next.md"), 2_000, 2_000);
+  expect(await named.documents(folder, true)).toEqual({ files: ["next.md", "docs/how to order.md"], more: false, changed: [2_000_000, 1_000_000] });
   // whoever looks for a document is told that not all of them were looked at
   write(...Array.from({ length: 1_000 }, (_, i) => `shop/many/${i}.md`));
   named.forget();

@@ -1,14 +1,16 @@
-import { Bot, ChevronLeft, Pin, X } from "lucide-react";
+import { Bot, ChevronLeft, Maximize2, Pin, X } from "lucide-react";
 import { type RefObject, useCallback, useRef } from "react";
 import type { Pane } from "../../protocol/v1.ts";
 import { Broken } from "../broken.tsx";
 import { Edge } from "../edge.tsx";
+import { go } from "../go.ts";
 import { Held } from "../held.tsx";
 import { later } from "../later.ts";
 import { stands } from "../moves.ts";
 import { CARD } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { goneOf, isHeld, paneOf } from "../pcs.ts";
+import { HOME } from "../way.ts";
 import { t } from "./words.ts";
 import { FileBox } from "./file.tsx";
 import { fixed, nameOf as fileName, placed } from "./files.ts";
@@ -16,7 +18,7 @@ import { ChangesBox } from "./changes.tsx";
 import { Awaited } from "../awaited.tsx";
 import { type BoxProps, type Ends, Frame, Note, TOOL } from "./frame.tsx";
 import { withBack, withNext } from "./back.ts";
-import { boxWidth, BROWSER, change, frontOf, type Open, type Place, tabsIn, thingAt, withFront } from "./open.ts";
+import { boxWidth, BROWSER, canReopen, change, close, frontOf, type Open, type Place, reopen, tabsIn, thingAt, withFront } from "./open.ts";
 import { WebBox } from "./web.tsx";
 import { AgentBox, type Beside } from "./agent.tsx";
 
@@ -55,7 +57,7 @@ const Tabs = ({ workspace, tabs, box }: { workspace: string; tabs: readonly Open
   const name = at === "changes" ? t.changesTab : fileName(placed(decodeURIComponent(thingAt(at).slice("file/".length))).path), on = id === box.id;
   return <div key={id} className={`group flex h-7 max-w-48 min-w-20 items-center rounded-md text-xs touch:h-11 ${on ? "bg-tab text-strong shadow-[inset_0_0_0_1px_var(--hair-strong)]" : "text-dim hover:bg-hover"}`}>
     <button type="button" className="h-full min-w-0 flex-1 truncate pl-2.5 text-left font-medium" aria-current={on || undefined} title={name} onClick={() => change(workspace, (all) => withFront(all, id))}>{name}</button>
-    <button type="button" className="grid h-full w-6 flex-none place-items-center touch:w-9" aria-label={t.closeFile(name)} title={t.closeFile(name)} onClick={() => change(workspace, (all) => all.filter((box) => box.id !== id))}><X size={13} /></button>
+    <button type="button" className="grid h-full w-6 flex-none place-items-center touch:w-9" aria-label={t.closeFile(name)} title={t.closeFile(name)} onClick={() => close(workspace, id)}><X size={13} /></button>
   </div>;
 })}</nav>;
 
@@ -68,14 +70,15 @@ function OneBox({ pc, pane, workspace, box, beside, stays, busy, tabs, on, order
   const editing = useCallback((on: boolean): void => { if (on) busy.current.add(id); else busy.current.delete(id); }, [id]);
   const pin = pinned ? t.unpin : t.pin, leaves = useRef<(() => void) | null>(null);
   const after = <>
+    {at.startsWith("file/") && <button type="button" className={TOOL} aria-label={t.large} title={t.large} onClick={() => go(`${HOME}${pc.address}/${fixed(pane, at)}`)}><Maximize2 size={15} /></button>}
     <button type="button" className={`${TOOL} aria-pressed:text-accent`} aria-label={pin} title={pin} aria-pressed={!!pinned} onClick={() => change(workspace, (all) => all.map((box) => box.id === id ? { ...box, pinned: !pinned } : box))}><Pin size={16} className={pinned ? "fill-current" : ""} /></button>
-    <button type="button" className={TOOL} aria-label={t.close} title={t.close} onClick={() => { leaves.current?.(); change(workspace, (all) => all.filter((box) => box.id !== id)); }}><X size={18} /></button>
+    <button type="button" className={TOOL} aria-label={t.close} title={t.close} onClick={() => { leaves.current?.(); close(workspace, id); }}><X size={18} /></button>
   </>;
   if (!met.current) return null;
   const ends: Ends = {
     editing, leaves: (does) => { leaves.current = does; }, show: (to, meant) => change(workspace, (all) => withNext(all, box, to, meant)),
     before: was.length > 0 && <button type="button" className={`${TOOL} -ml-1.5`} aria-label={t.back} title={t.back} onClick={() => change(workspace, (all) => withBack(all, id, stays))}><ChevronLeft size={18} /></button>,
-    after,
+    after, reopen: canReopen(workspace) ? () => reopen(workspace, (id) => paneOf(pc, id) !== undefined) : undefined,
   };
   return <div ref={stands} data-box={id} hidden={!on} style={{ order }} className="flex min-h-48 flex-1 basis-0 flex-col rounded-md p-0.75 [&[hidden]]:hidden">
     {tabs && tabs.length > 1 && <Tabs workspace={workspace} tabs={tabs} box={box} />}

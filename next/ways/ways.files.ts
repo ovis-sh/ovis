@@ -96,6 +96,68 @@ export const FILE_WAYS: Ways = {
   } },
   "a file with many headings has a list of them, and a press goes there": { size: { width: 360, height: 780 }, walk: contents },
   "a file with many headings has a list of them, and a press goes there, also on a PC": { ...PC, walk: contents },
+  "the documents come with the one that was written last first, and say when": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    for (const [name, ago] of [["docs/a-plan.md", 3 * 86_400_000], ["docs/report.md", 10 * 60_000], ["docs/z.md", 0]] as const) { pc.files.set(`${SHOP}/${name}`, "# One"); pc.written.set(`${SHOP}/${name}`, Date.now() - ago); }
+    await open("/pane/pay/terminal");
+    await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
+    const box = page.locator("[data-box]"), rows = box.locator("li a");
+    await box.getByRole("button", { name: "Documents", exact: true }).click();
+    await until(async () => JSON.stringify((await rows.allInnerTexts()).slice(0, 3).map((row) => row.split("\n")[0])) === JSON.stringify(["z.md", "report.md", "a-plan.md"]));
+    ok(/10m/.test(await rows.nth(1).innerText()) && /3d/.test(await rows.nth(2).innerText()), (await rows.allInnerTexts()).join(" | "));
+  } },
+  "a document opens to be read in a tab of its own, and as it was written by its other row": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/docs/a.md`, "# Guide\n\nWords");
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/a.md`)}`);
+    const box = page.locator("[data-box]"), press = async (name: string): Promise<Page> => { await box.getByRole("button", { name: "More" }).click(); const [tab] = await Promise.all([page.context().waitForEvent("page"), page.getByText(name, { exact: true }).click()]); return tab; };
+    await see(box.getByRole("heading", { name: "Guide" }));
+    const own = await press("Open in a tab of its own");
+    await see(own.getByRole("heading", { name: "Guide" }));
+    equal(decodeURIComponent(new URL(own.url()).pathname), `/file/${SHOP}/docs/a.md`);
+    await own.close();
+    const raw = await press("Open raw file");
+    await until(async () => (await raw.locator("body").innerText()).startsWith("# Guide"));
+    await raw.close();
+  } },
+  "a file goes on the whole page and back beside its pane, and opens there where somebody chose that": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/docs/a.md`, "# Guide\n\nSee [the next one](b.md).");
+    pc.files.set(`${SHOP}/docs/b.md`, "# Second");
+    const box = page.locator("[data-box]"), path = (): string => decodeURIComponent(new URL(page.url()).pathname);
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/a.md`)}`);
+    await box.getByRole("button", { name: "Show on the whole page" }).click();
+    await until(() => path() === `/file/${SHOP}/docs/a.md`);
+    await see(page.getByRole("heading", { name: "Guide" }));
+    equal(await box.count(), 0);
+    await page.getByRole("button", { name: "Show beside the pane" }).click();
+    await see(box.getByRole("heading", { name: "Guide" }));
+    // what the old client wrote for everybody is no choice, its own key is
+    await page.evaluate(() => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), fileOpen: "popup" })); });
+    await page.reload();
+    await box.getByRole("link", { name: "the next one" }).click();
+    await see(box.getByRole("heading", { name: "Second" }));
+    await open("/settings/chat");
+    await page.getByRole("button", { name: "More settings" }).or(page.getByRole("group", { name: "Open files" })).first().click().catch(() => {});
+    await page.evaluate(() => { localStorage.setItem("ovis:file-open", '"popup"'); });
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/a.md`)}`);
+    await until(() => path() === `/file/${SHOP}/docs/a.md`);
+    await page.getByRole("link", { name: "the next one" }).click();
+    await until(() => path().startsWith(`/file/${SHOP}/docs/b.md`));
+  } },
+  "what was closed last opens again by its key, and from the menu of the files": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/docs/a.md`, "# Guide");
+    await page.addInitScript(`localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { "reopen-panel": "ctrl+alt+r" } }))`);
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/a.md`)}`);
+    const box = page.locator("[data-box]"), guide = box.getByRole("heading", { name: "Guide" }), shut = async (): Promise<void> => { await box.filter({ has: page.getByRole("heading", { name: "Guide" }) }).getByRole("button", { name: "Close", exact: true }).click(); await gone(guide); };
+    await see(guide);
+    await shut();
+    await page.keyboard.press("Control+Alt+KeyR");
+    await see(guide);
+    await shut();
+    await page.getByRole("link", { name: "Files", exact: true }).first().click();
+    await box.getByRole("button", { name: "More" }).click();
+    await page.getByText("Reopen what was closed last", { exact: true }).click();
+    await see(guide);
+  } },
+
   "a link to a file in a tab of its own leads to the old client where the PC has an Ovis from before these screens": { async walk({ page, pcs, open }) {
     pcs.get("hatch")!.old = true;
     await open("/?read=%2Fsrv%2Fa%20b.md%23L3&machine=hatch");
