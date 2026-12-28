@@ -11,7 +11,7 @@ import { fail, files, isTestCode, read, stripComments } from "./source-scan.ts";
  * tests hold it against the PC and the relay it talks to.
  */
 const TERMINAL = "packages/terminal/index.ts", BRIDGE = "next/bridge/", BRIDGE_PACKAGES = ["account", "protocol"], LIB = `${BRIDGE}lib/`, LIB_PACKAGES = [...BRIDGE_PACKAGES, "crypto", "mux", "sdk"];
-const MAY_IMPORT: Record<string, readonly string[]> = { protocol: [], agents: ["protocol"], server: ["protocol", "agents"], client: ["protocol"], ways: ["protocol"], bridge: ["client", "protocol"] };
+const MAY_IMPORT: Record<string, readonly string[]> = { protocol: [], agents: ["protocol"], server: ["protocol", "agents"], client: ["protocol"], ways: ["protocol"], demo: ["client", "protocol", "ways"], bridge: ["client", "protocol"] };
 
 const { dependencies, devDependencies } = JSON.parse(read("package.json")) as Record<"dependencies" | "devDependencies", Record<string, string>>;
 const PACKAGES = Object.keys({ ...dependencies, ...devDependencies });
@@ -72,6 +72,10 @@ it("tells an import that stays from one that reaches over", () => {
   expect(allowed("next/protocol/v1.ts", "../server/list.ts")).toBe(false);
   expect(["next/client/terminal/box.tsx", "next/server/list.ts"].map((file) => allowed(file, posix.relative(posix.dirname(file), TERMINAL)))).toEqual([true, false]);
   expect(allowed("next/client/terminal/box.tsx", "../../../packages/terminal/touchFling.ts")).toBe(false);
+  // The demo hands the client the ways' scripted PCs. Neither the server nor the real bridge belongs there.
+  const demo = (specifier: string) => allowed("next/demo/visit.ts", specifier);
+  expect(["../client/way.ts", "../protocol/v1.ts", "../ways/server.ts"].map(demo)).toEqual([true, true, true]);
+  expect(["../server/index.ts", "../bridge/served.ts", "../../apps/web/src/App.tsx"].map(demo)).toEqual([false, false, false]);
   // the bridge alone reaches over, and nothing of next/ reaches it
   const bridge = (specifier: string) => allowed(`${BRIDGE}pcs.ts`, specifier);
   expect(["../client/way.ts", "../protocol/v1.ts", "../../packages/account/store.ts"].map(bridge)).toEqual([true, true, true]);
