@@ -1276,8 +1276,9 @@ export const TERMINAL_WAYS: Ways = {
     await open(TERMINAL);
     await shows(page, "harbour");
     await tap(page.getByRole("button", { name: "More", exact: true }));
+    const opened = terminal.sizes.length;
     await tap(page.getByRole("button", { name: /^Make the terminal/ }));
-    await until(() => terminal.sizes.length > 0);
+    await until(() => terminal.sizes.length > opened);
     await Bun.sleep(700);
     const [x, y] = await wordAt(page, "harbour"), before = terminal.sizes.length, first = await size();
     /** Two fingers so far apart, one step after the other; `ends`: as they are lifted, or as the phone takes them away for a call. */
@@ -1296,10 +1297,13 @@ export const TERMINAL_WAYS: Ways = {
     await Bun.sleep(700);
     deepEqual([terminal.sizes.length - before, await size()], [0, first]);
     await pinch([80, 90, 100, 110], "touchend");
+    await until(() => terminal.sizes.length > before);
+    // a second one would come by now
     await Bun.sleep(700);
     equal(terminal.sizes.length - before, 1);
     ok(await size() !== first, "the letters are as they were");
     await pinch([40, 120, 240, 400, 500], "touchend");
+    await until(() => terminal.sizes.length > before + 1);
     await Bun.sleep(700);
     deepEqual([terminal.sizes.length - before, await size(), terminal.typed], [2, 22, ""]);
   } },
