@@ -65,6 +65,11 @@ it("tells what changed since the last commit and since the branch began, and sho
   for (const [name, code] of [["nowhere", "no_commit"], ["--all", "no_commit"], ["origin/lone", "no_shared"]] as const) await expect(changes(shop, { branch: name }, files)).rejects.toMatchObject({ code });
   expect((await branches(shop, files)).sort()).toEqual(["main", "origin/lone", "origin/trunk", "sale", "spring"]);
   git("tag", "-d", "spring");
+  // one here may be called as one of a remote
+  git("branch", "origin/trunk", "HEAD");
+  expect((await branches(shop, files)).filter((name) => name.endsWith("trunk")).sort()).toEqual(["origin/trunk", "refs/remotes/origin/trunk"]);
+  expect([(await changes(shop, { branch: "origin/trunk" }, files)).from, (await changes(shop, { branch: "refs/remotes/origin/trunk" }, files)).from]).toEqual([git("rev-parse", "HEAD"), began]);
+  git("branch", "-D", "origin/trunk");
   git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD"); git("update-ref", "-d", "refs/remotes/origin/trunk"); git("update-ref", "-d", "refs/remotes/origin/lone");
 
   expect(await patch(shop, began, "prices.txt", null, files)).toContain("\n-pear 2\n+pear 1\n");
