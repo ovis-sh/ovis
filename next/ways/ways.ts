@@ -13769,6 +13769,17 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await tap(row);
     await until(() => chosen.length === 1);
     deepEqual(chosen, ["all"]);
+    // what clicks without a press, as a voice does, waits for nothing, also after a finger that was let go without a click
+    await open("/pane/collie");
+    await page.getByRole("button", { name: /^What Collie does without asking/ }).evaluate((pill) => { for (const kind of ["pointerdown", "pointerup"]) pill.dispatchEvent(new PointerEvent(kind, { bubbles: true, pointerType: "touch", pointerId: 8, isPrimary: true })); });
+    await Bun.sleep(1_300);
+    await page.evaluate(`(() => {
+      const click = (one) => one.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })), all = () => [...document.querySelectorAll("button")];
+      const finds = () => { const row = all().find((one) => one.textContent.includes(${JSON.stringify(name)})); if (row) click(row); else requestAnimationFrame(finds); };
+      click(all().find((one) => one.getAttribute("aria-label")?.startsWith("What Collie does without asking")));
+      finds();
+    })()`);
+    await until(() => chosen.length === 2);
   } },
 
   "the second of two quick presses on the model at the message box changes neither it nor how hard it thinks, and a press after that does": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {

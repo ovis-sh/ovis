@@ -21,14 +21,16 @@ let isHasty = false;
 /** Where the last one began: so soon after it and so near to it, the next one of a mouse is the second of a double click. */
 let last = { at: -Infinity, x: 0, y: 0 };
 const DOUBLE_MS = 500, DOUBLE_PX = 8;
-/** A lost press had no `pointerdown`: give it the time it began (`lost-press.ts`). */
-export const beganAt = (time: number): void => { pressed = time; isHasty = false; };
+/** A lost press had no `pointerdown`: give it the time it began, and where (`lost-press.ts`). */
+export const beganAt = (time: number, { x, y }: { x: number; y: number }): void => { pressed = time; isHasty = false; last = { at: time, x, y }; };
 const presses = ({ key }: KeyboardEvent): boolean => key === "Enter" || key === " ";
-document.addEventListener("pointerdown", ({ timeStamp, pointerType, clientX: x, clientY: y }) => {
+document.addEventListener("pointerdown", ({ timeStamp, pointerType, button, clientX: x, clientY: y }) => {
   pressed = timeStamp;
   isHasty = pointerType !== "mouse" || (timeStamp - last.at < DOUBLE_MS && Math.hypot(x - last.x, y - last.y) < DOUBLE_PX);
-  last = { at: timeStamp, x, y };
+  if (button === 0) last = { at: timeStamp, x, y };
 }, true);
+// one that ends without a click, as after a long touch, is over too, once its click would have come
+document.addEventListener("pointerup", () => { const over = pressed; setTimeout(() => { if (pressed === over) pressed = undefined; }, 1_000); }, true);
 document.addEventListener("keydown", (event) => { if (!presses(event)) return; isHasty = false; pressed = !event.repeat ? event.timeStamp : event.key === "Enter" ? -Infinity : pressed; }, true);
 // it is over once everybody has heard of its end, by when the next one may have begun
 for (const end of ["click", "keyup", "pointercancel"] as const) document.addEventListener(end, (event) => { if (event instanceof KeyboardEvent && !presses(event)) return; const over = pressed; setTimeout(() => { if (pressed === over) pressed = undefined; }); }, true);
