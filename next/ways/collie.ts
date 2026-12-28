@@ -502,7 +502,7 @@ const WAYS: Way[] = [
     const yes = await asked(walk, "rm -r build"); same("The folder before the yes", existsSync(build), true); await yes(YES);
     await see(words(page, "명령의 답: It said nothing."), "what came of the command"); same("The folder after the yes", existsSync(build), false);
     step("a command says something as it goes on"); await write(page, "천천히 [slow]"); await (await asked(walk, "echo 첫 줄"))(YES);
-    const row = main(page).getByRole("button", { name: /echo 첫 줄/ }).last(); await see(row, "the row of the command");
+    const row = main(page).getByRole("button", { name: /한 줄씩 말해 보기/ }).last(); await see(row, "the row of the command, by what it is for");
     if (await row.getAttribute("aria-expanded") !== "true") await row.click();
     await see(main(page).getByText("첫 줄", { exact: true }), "what it has said so far"); same("Whether it is over", existsSync(count), false);
     step("two looks at it are lost on the way"); let lost = 0, after = 0; const looks = /\/chat\/[^/?]+(?:\?.*)?$/;
