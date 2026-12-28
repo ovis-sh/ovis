@@ -382,6 +382,11 @@ export class TerminalConnection {
     socket.onclose = () => this.#lost(socket);
   }
 
+  /** What was typed while the line was asked has gone nowhere, and is seen once that is lost. What went before it may be there. */
+  #tellLeft(): void {
+    const left = inOrder(this.#typing.filter(({ went }) => !went), this.#held);
+    this.#show({ held: this.#words(left), secret: left.some(({ secret, blind }) => secret || blind === true) });
+  }
   /** What waits from here on was typed on what showed last. */
   #blind(): void { this.#meant = false; this.#stood = -1; }
   #cut(since = Date.now()): void {
@@ -399,7 +404,9 @@ export class TerminalConnection {
     this.#heard();
     const { state } = this.#line;
     if (this.#closed || state === "exited" || state === "gone" || state === "taken" || state === "ended") return;
+    const asked = state === "live" && !this.#line.caught;
     this.#cut();
+    if (asked) this.#tellLeft();
     this.#retry = setTimeout(() => this.#connect(), RETRY_MS[Math.min(this.#tries++, RETRY_MS.length - 1)]);
   }
 
@@ -423,7 +430,11 @@ export class TerminalConnection {
     this.#returning = setTimeout(() => {
       if (!waits()) return;
       this.#connect(true);
-      this.#returning = setTimeout(() => { if (waits() && !this.#greeted) this.#cut(since); }, SAY_MS - BACK_MS);
+      this.#returning = setTimeout(() => {
+        if (!waits() || this.#greeted) return;
+        this.#cut(since);
+        this.#tellLeft();
+      }, SAY_MS - BACK_MS);
     }, BACK_MS);
   };
 

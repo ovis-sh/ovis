@@ -517,8 +517,19 @@ it("says that the line is lost where the new one is silent too, and types nothin
   silent();
   returns(60_000);
   const from = performance.now();
-  press(["\x03"]);
+  press(["\x03", "l", "s"]);
+  expect(line.line().held).toBe(null);
   while (line.line().state === "live") await Bun.sleep(5);
-  expect([line.line().state, Math.round((performance.now() - from) / 1_000), sockets.length]).toEqual(["lost", 3, 2]);
+  // and what was typed is seen then
+  expect([line.line().state, line.line().held, Math.round((performance.now() - from) / 1_000), sockets.length]).toEqual(["lost", "^Cls", 3, 2]);
   expect([...dead, ...(sockets[1] as Silent).sent].filter((said) => typeof said !== "string")).toEqual([]);
+}, 10_000);
+
+it("shows what was typed on a line that somebody comes back to where no new one can be opened", async () => {
+  sockets[0]!.send = () => {};
+  returns(60_000);
+  press(["l", "s"]);
+  up = false;
+  while (line.line().state === "live") await Bun.sleep(5);
+  expect([line.line().state, line.line().held, typed]).toEqual(["lost", "ls", ""]);
 }, 10_000);
