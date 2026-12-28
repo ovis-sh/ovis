@@ -391,6 +391,18 @@ it("sends no picture of what a window has come in front of since", async () => {
   expect(one.pictures.map(({ length }) => length)).toEqual([1, 3]);
 });
 
+it("sends no picture of a page that has gone on to whoever comes only then, and those who are there whatever is drawn", async () => {
+  const before = { ...PAGE, document: "a" }, next = { ...before, url: "https://example.com/next", pictured: PAGE.url }, { browsers, is } = host({ picture: picture(1), page: before }), one = open(browsers, "a");
+  await is({ page: next, past: true });
+  const two = open(browsers, "b"), sent = () => [one, two].map(({ pictures }) => pictures.map(({ length }) => length));
+  // of the page before, as far as anybody knows
+  await is({ picture: picture(2) });
+  expect([sent(), two.words]).toEqual([[[1, 2], []], [{ type: "page", uses: true, page: next }]]);
+  one.says({ type: "seen", frames: 2 });
+  await is({ picture: picture(3), past: undefined, page: { ...PAGE, url: next.url, document: "b" } });
+  expect(sent()).toEqual([[1, 2, 3], [3]]);
+});
+
 it("says that what is in front has drawn nothing yet, and sends the picture of before once more when that is there again", async () => {
   const before = picture(3), { browsers, is } = host({ picture: before }), one = open(browsers, "a"), watches = open(browsers, "b", { may: false }), window = { ...PAGE, window: true as const };
   await is({ picture: null, page: { ...window, blank: true } });

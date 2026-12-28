@@ -180,6 +180,8 @@ export interface PageBeside {
   readonly drawnAt?: string | undefined;
   readonly drawnIn?: string | undefined;
   readonly drawnOf?: string | undefined;
+  /** the page has gone on since that was drawn */
+  readonly past: boolean;
   /** by a person, until they give it back; `held`: by one at all, today's short hold included */
   readonly taken: boolean;
   readonly held: boolean;
@@ -197,6 +199,8 @@ export interface PageBeside {
 interface Watched extends Pick<PageBeside, "drawnAt" | "drawnIn" | "drawnOf"> { seq: number; frame: ControlFrame | null; waiters: Set<() => void> }
 
 const hash = (key: string): Buffer => createHash("sha256").update(key).digest();
+/** Whether a picture is `drawnOf` a document that is not the one in `front` any more. */
+const isPast = (drawnOf: string | undefined, front: PageWindow | undefined): boolean => drawnOf !== undefined && front !== undefined && drawnOf !== front.document();
 const isNamed = (key: string): boolean => (NAMED_KEYS as readonly string[]).includes(key);
 /** The wheel over the middle of the page. */
 const scrolled = (page: PageWindow, dx: number, dy: number): InputCall => wheeled(page.size().width / 2, page.size().height / 2, dx, dy);
@@ -535,7 +539,7 @@ export class BrowserControls implements PanelPages {
     const control = this.at(paneId), pane = this.paneNamed(paneId), { frame = null, drawnAt, drawnIn, drawnOf } = control && this.watched.get(control.panelId) || {};
     return control && {
       // its first one may come before the page is known here
-      id: control.panelId, page: control.page, frame, drawnAt, drawnIn: drawnIn ?? (frame ? control.page?.targetId : undefined), drawnOf,
+      id: control.panelId, page: control.page, frame, drawnAt, drawnIn: drawnIn ?? (frame ? control.page?.targetId : undefined), drawnOf, past: isPast(drawnOf, control.page?.front()),
       taken: taken(control), held: this.heldByPerson(control.panelId), driven: control.keyHash !== null, other: control.keyHash === null && !(pane && goesOn(control, inPane(pane))), reason: asked(control)?.reason, acts: control.acts.all, own: this.ownOf(control),
     };
   }
@@ -1052,9 +1056,10 @@ export class BrowserControls implements PanelPages {
     if (control === undefined && watched.waiters.size === 0 && watched.frame === null) this.watched.delete(panelId);
     // shown first: a hold it finds lapsed is a change of its own, counted in the seq answered
     const shown = control === undefined ? null : this.shown(control, agent);
-    const { frame, drawnIn = control?.page?.targetId ?? "" } = watched;
-    // what a window has come in front of since is not shown under the address of that
-    return { seq: seq(), control: shown, frame: shown === null || (agent && shown.holder === "person") || drawnIn !== shown.target_id ? null : frame };
+    const { frame, drawnIn = control?.page?.targetId ?? "", drawnOf } = watched;
+    // what a window has come in front of since is not shown under the address of that. Nor is a page that has gone on: not to whoever comes only now, nor to an agent, as a person may have had it then
+    const hides = shown === null || (agent && shown.holder === "person") || drawnIn !== shown.target_id || ((agent || after === undefined) && isPast(drawnOf, control?.page?.front()));
+    return { seq: seq(), control: shown, frame: hides ? null : frame };
   }
 
   /** Ends each control whose panel or agent pane is gone, but for a page a person has. For one that was handed over before the roster showed its agent they are called now. */

@@ -21,7 +21,7 @@ import { conversation, pane, pc, roster, talks } from "./roster.test-helpers.ts"
 /** A page that records, in one list for every page, each input it was `sent`, and in another the kind of all that it was `asked`; `hold` keeps its next call of a kind pending. A window it `opens` is one more, named as `1.1`. While what it `asks` is open it does nothing. */
 function pages() {
   const sent: string[] = [], asked: string[] = [];
-  const opened: (ControlledPage & { closed: boolean; fresh: boolean; views: (PageView | null)[]; inputs: string[][]; frame(frame: ControlFrame | null, at?: string): void; leads(to: string): void; opens(url: string): PageWindow & { readonly ready: Promise<unknown> | undefined }; asks(...dialogs: PageDialog[]): void; crash(): void })[] = [];
+  const opened: (ControlledPage & { closed: boolean; fresh: boolean; views: (PageView | null)[]; inputs: string[][]; frame(frame: ControlFrame | null, at?: string, document?: string): void; leads(to: string): void; opens(url: string): PageWindow & { readonly ready: Promise<unknown> | undefined }; asks(...dialogs: PageDialog[]): void; crash(): void })[] = [];
   /** each page's DevTools Protocol, as an agent's own connection meets it */
   const wires: ReturnType<typeof fakeWire>[] = [];
   const held = new Map<string, { gate: PromiseWithResolvers<void>; began: PromiseWithResolvers<void> }>();
@@ -1820,6 +1820,21 @@ describe("a window that the page opens", () => {
     expect(known()).toEqual(["the page", "http://localhost:5173/", "target-1"]);
   }));
 });
+
+it("gives no picture of a page that has gone on to whoever comes then, nor to its agent, from whom a person had it", () => withTempDir("ovis-control-", async (dir) => {
+  const fake = pages(), { controls, panelId } = await setup(dir, fake.open), { key } = await controls.start(panelId, "w1:p1"), page = fake.opened[0]!;
+  const draws = (data: string, document: string): void => page.frame({ data, width: 1280, height: 800 }, undefined, document);
+  await controls.handOver(panelId, key, "Sign in, please");
+  draws("their code", "document-1");
+  const { seq } = await controls.state(panelId), shown = async (after?: number, agent?: boolean) => (await controls.state(panelId, after, undefined, agent)).frame?.data;
+  // whoever comes, whoever has seen it, and the agent, however it asks
+  const all = async () => [await shown(), await shown(seq), await shown(undefined, true), await shown(seq, true)];
+  page.document = () => "document-2";
+  controls.handBack(panelId);
+  expect(await all()).toEqual([undefined, "their code", undefined, undefined]);
+  draws("signed in", "document-2");
+  expect(await all()).toEqual(["signed in", "signed in", "signed in", "signed in"]);
+}));
 
 it("tells the agent that a field asks for a file now, and nobody but the person of one in a page that they have", () => withTempDir("ovis-control-", async (dir) => {
   const fake = pages(), { controls, panelId } = await setup(dir, fake.open), { key } = await controls.start(panelId, "w1:p1"), page = fake.opened[0]!;

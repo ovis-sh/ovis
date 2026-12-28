@@ -13,3 +13,5 @@
 ### Fixed
 - The web page beside a pane is no longer left without a picture where its window opens, or changes its size, just as Chrome does
   not answer.
+- Whoever opens a web page's window just as that page goes on no longer sees the page before under the next one's address, and an
+  agent is given no picture of a page that you had taken over and that has gone on since.

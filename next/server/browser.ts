@@ -18,6 +18,8 @@ export interface Beside {
   picture: Uint8Array | null;
   /** What it was drawn in: what stands in front, by the name that `page` has for that, or what did before. */
   drawnIn?: string | undefined;
+  /** The page has gone on since that was drawn. */
+  past?: true | undefined;
   /** What its agent has done there, the oldest first: each another object once more is known of it, and then so is the list. */
   acts?: readonly PageAct[] | undefined;
 }
@@ -347,8 +349,8 @@ export class Browsers {
     if (uses) this.#acts(viewer, beside);
     // the one before may come again
     if (!picture) viewer.shown = null;
-    // nor is one shown under the name of a window that has come in front of it since
-    if (!uses || !picture || picture === viewer.shown || beside.drawnIn !== beside.page.front || waits.length === MOST || (waits.length && waits.reduce((sum, size) => sum + size, picture.length) > MOST_BYTES)) return;
+    // nor is one shown under the name of a window that has come in front of it since, nor one of a page that has gone on to whoever comes only now. Those who are there get that one too: it may be the first of the next page, taken for the last of this
+    if (!uses || !picture || picture === viewer.shown || beside.drawnIn !== beside.page.front || (beside.past && !viewer.shown) || waits.length === MOST || (waits.length && waits.reduce((sum, size) => sum + size, picture.length) > MOST_BYTES)) return;
     viewer.shown = picture;
     waits.push(picture.length);
     wire.send(picture);
