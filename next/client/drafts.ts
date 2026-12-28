@@ -107,6 +107,8 @@ export class Drafts {
   }
 
   static async open(): Promise<Drafts> {
+    // what other windows keep from here on: what is read may be from before that, and their notes of it are gone by then
+    const heard = new Set<string>(), quiet = onKept((key) => { if (key.startsWith("draft:")) heard.add(key.slice("draft:".length)); });
     // read before this page notes any of its own
     const notes = noted(), all = keptUnder<Own>("draft:").then((all) => { lay(all, notes); return all; }), clean = forgetOld(), here = await soon(all, STORE_MS, "store"), drafts = new Drafts(here ?? new Map());
     // nobody has the drafts before
@@ -116,7 +118,8 @@ export class Drafts {
     const settle = (): void => {
       const now = last(noted());
       drafts.#early = null;
-      for (const id of new Set([...then.keys(), ...now.keys()])) if (!now.has(id)) drafts.#fetch(id); else if (now.get(id) !== then.get(id)) drafts.#hear(id);
+      quiet();
+      for (const id of new Set([...then.keys(), ...now.keys(), ...heard])) if (!now.has(id) || heard.has(id)) drafts.#fetch(id); else if (now.get(id) !== then.get(id)) drafts.#hear(id);
     };
     // as they stand by now: nobody told this page of what another window noted while it waited for the store
     if (!here) { drafts.#early = new Map(); for (const { id } of noted()) drafts.#hear(id); }

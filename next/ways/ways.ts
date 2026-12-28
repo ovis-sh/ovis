@@ -2880,6 +2880,31 @@ export const WAYS: Ways = {
     equal(await box(page).inputValue(), "");
   } },
 
+  "a window that opens has what another one wrote and kept meanwhile, though what it read is from before that": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await unknownRun(page);
+    await open("/pane/pay");
+    await see(box(page));
+    await box(page).fill("Before it opened");
+    await holds(page, "draft:|pay", "Before it opened");
+    const opens = await page.context().newPage(), noted = (): Promise<boolean> => page.evaluate<boolean>("Object.keys(localStorage).some((key) => key.startsWith('ovis:next-draft-words:'))");
+    // it has the answer of the store, and comes to it only later, as where much is to be done at a start
+    await opens.addInitScript(`{ const { getAll } = IDBObjectStore.prototype, until = new Promise((done) => { globalThis.goesOn = done; });
+      IDBObjectStore.prototype.getAll = function (range, ...rest) {
+        if (String(range?.lower).startsWith("draft:") && !globalThis.hasRead) Object.defineProperty(this.transaction, "oncomplete", { configurable: true, set(does) { this.addEventListener("complete", (event) => { globalThis.hasRead = true; void until.then(() => does.call(this, event)); }); } });
+        return getAll.call(this, range, ...rest);
+      }; }`);
+    await opens.goto(page.url(), { waitUntil: "commit" });
+    await until(() => opens.evaluate<boolean>("globalThis.hasRead === true"));
+    await box(page).fill("Kept meanwhile");
+    await holds(page, "draft:|pay", "Kept meanwhile");
+    await until(async () => !await noted());
+    await opens.evaluate("goesOn()");
+    await until(async () => await box(opens).inputValue() === "Kept meanwhile");
+    await storeSaid(opens);
+    equal(await box(opens).inputValue(), "Kept meanwhile");
+  } },
+
   "where the browser has no more room the words before stay until the store has the new ones, and words that were sent do not come back": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await unknownRun(page);
