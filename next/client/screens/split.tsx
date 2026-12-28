@@ -51,7 +51,7 @@ export function Panes({ pc, tab, shown, layout, head, face, beside, around }: { 
       {/* it stays where another tab is opened, and with it the page and the place in a file */}
       {beside && room && <div style={css(room)} className="pointer-events-none absolute flex"><div className="min-w-0 flex-1" />{beside.draw(size, resize)}</div>}
       {out.panes.map(({ id, area }) => id !== TAB && <div key={`shown ${id}`} style={css(area)} className="absolute flex">{around.draw(id)}</div>)}
-      {handle && lines.map(({ line, own }) => <handle.Handle key={`${line.path.map(Number).join("")} ${line.between.join()}`} {...line} canvas={canvas} onDraw={(to) => setDrawn(to === null ? null : { of: own ? tab!.shape : around.shape, path: line.path, share: to })} onDone={(to) => { if (own) void share(line.path, to); else around.share(line.between, to); }} />)}
+      {handle && lines.map(({ line, own }) => <handle.Handle key={/* one around the tab is known by what it parts, also where something else there leaves while somebody has it */ own ? `${line.path.map(Number).join("")} ${line.between.join()}` : `shown ${line.between.join()}`} {...line} canvas={canvas} onDraw={(to) => setDrawn(to === null ? null : { of: own ? tab!.shape : around.shape, path: line.path, share: to })} onDone={(to) => { if (own) void share(line.path, to); else around.share(line.between, to); }} />)}
     </div>
   );
 }

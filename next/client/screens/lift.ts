@@ -1,5 +1,5 @@
 import { follow, likeness } from "../tiles/likeness.ts";
-import { goes, type Onto, type There } from "./draw.ts";
+import { goes, NOWHERE, type Onto, type There } from "./draw.ts";
 
 /** So far beside where it can go it still goes there, and so near to an end of the list that goes along, by so many pixels for each ms at most. */
 const SLACK = 28, EDGE = 44, FASTEST = 0.7;
@@ -11,8 +11,6 @@ let settles: (() => void) | undefined;
 
 /** Where a row goes that leaves the list. `stays`: that of which it is the row is there, also as its row goes to another part of the list. */
 export interface Out extends Onto { stays: () => boolean }
-/** Nothing is there, and nothing is lit for it. */
-export const NOWHERE = [-1, -1] as const;
 /** What stands in it: `scrolls` the rows, among `peers`, asked for anew at each look, and `put` gives it another place, and says when that is over. */
 interface Among { /** A finger has it, which would cover it. */ finger: boolean; scrolls: HTMLElement; peers: () => { peers: readonly HTMLElement[]; last: HTMLElement | undefined }; put: (there: There) => Promise<unknown>; onto: Out | undefined; /** The row is not in the list any more, and with it nothing is drawn. */ gone: () => void }
 export interface Lifted { move: (x: number, y: number) => void; /** It is let go of where it is. */ drop: () => void; /** It goes back to where it was; `at once` without being seen. */ back: (atOnce?: boolean) => void }

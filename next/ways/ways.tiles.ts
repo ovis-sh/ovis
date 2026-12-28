@@ -1,7 +1,7 @@
 import { deepEqual, equal } from "node:assert/strict";
 import type { FrameLocator, Locator, Page } from "playwright-core";
-import type { Workspace } from "../protocol/v1.ts";
-import { come, entry, menuOf, movable, peeking, settles } from "./ways.menus.ts";
+import type { Pane, Workspace } from "../protocol/v1.ts";
+import { come, entry, held, menuOf, movable, peeking, settles } from "./ways.menus.ts";
 import type { ScriptedPc } from "./server.ts";
 import { fingers, middle } from "./ways.terminal.ts";
 import { gone, see, until, type Ways } from "./ways.ts";
@@ -139,6 +139,20 @@ export const TILES_WAYS: Ways = {
     await stand(page, [pay, 0, 0, 70, 100], [count, 70, 0, 30, 60], [refund, 70, 60, 30, 40]);
     await away(count).click();
     await stand(page, [pay, 0, 0, 70, 100], [refund, 70, 0, 30, 100]);
+    // one stays in the hand of who has it while something beside it leaves
+    await drops(page, agent(page, "|count"), .3, .95);
+    await stand(page, [pay, 0, 0, 70, 50], [count, 0, 50, 70, 50], [refund, 70, 0, 30, 100]);
+    await page.mouse.move(all.x + all.width * .3, all.y + all.height * .5);
+    await page.mouse.down();
+    await page.mouse.move(all.x + all.width * .3, all.y + all.height * .6, { steps: 3 });
+    await stand(page, [count, 0, 60, 70, 40]);
+    pc.gone("pane:refund", "tab:refund-tab", "workspace:refund");
+    await gone(refund);
+    await page.mouse.move(all.x + all.width * .3, all.y + all.height * .7, { steps: 3 });
+    await stand(page, [pay, 0, 0, 100, 70], [count, 0, 70, 100, 30]);
+    await page.mouse.up();
+    await settles(page);
+    await stand(page, [pay, 0, 0, 100, 70], [count, 0, 70, 100, 30]);
     deepEqual(pc.layouts, []);
   } },
 
@@ -179,6 +193,17 @@ export const TILES_WAYS: Ways = {
     await search.focus();
     await draws(page, tab(page, "export"), .5, 1.2);
     await link.focus();
+    await page.mouse.up();
+    await settles(page);
+    equal(await has(link), true);
+    // and so where they have got it before the mouse goes anywhere
+    await search.focus();
+    await tab(page, "export").hover();
+    await page.mouse.down();
+    await settles(page);
+    await link.focus();
+    await page.mouse.move(all.x + all.width / 2, all.y + all.height * 1.2, { steps: 4 });
+    await see(page.locator("[data-drawn]"));
     await page.mouse.up();
     await settles(page);
     equal(await has(link), true);
@@ -361,6 +386,17 @@ export const TILES_WAYS: Ways = {
     await see(light(page));
     await lost("tab:export-tab", "pane:export");
     await none();
+    // and the pane that a tab would be shown by, while that goes on with the other one in it
+    const both = (...panes: string[]): void => pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", ...panes], tabs: ["pay-tab", "retry-tab"] }, { kind: "tab", id: "retry-tab", name: null, shape: panes[1] ? { split: "right", share: .5, first: { pane: panes[0]! }, second: { pane: panes[1] } } : { pane: panes[0]! }, alone: null });
+    pc.put({ ...pc.entities.get("pane:retry") as Pane, id: "help", title: "도움말" });
+    both("help", "retry");
+    await see(tab(page, "retry").getByText("1/2"));
+    await draws(page, tab(page, "retry"), .9, .5);
+    await see(light(page));
+    both("retry");
+    await lost("pane:help");
+    await see(tab(page, "retry"));
+    await none();
     await draws(page, spaces.filter({ hasText: "brave-valley" }).first(), .9, .5);
     await see(light(page));
     pc.put({ ...pc.entities.get("workspace:stock") as Workspace, panes: ["log"], tabs: ["log-tab"], front: "log" });
@@ -401,13 +437,26 @@ export const TILES_WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("count", { status: "working" });
     await page.addInitScript(() => { if (!localStorage.getItem("ovis:next-boxes-agents")) localStorage.setItem("ovis:next-boxes-agents", JSON.stringify([["|checkout", [{ pane: "pay", at: "agent/%7Ccount", run: "first", id: 2, was: [], nth: 0 }]]])); });
+    const boxes = await held(page, /\/assets\/boxes-[^/]+\.js$/);
     await open("/pane/pay/chat");
+    const count = shown(page, "|count"), refund = shown(page, "|refund"), pay = pane(page, "pay"), line = page.getByRole("separator", { name: "Resize split" });
+    await line.waitFor();
+    await stand(page, [pay, 0, 0, 50, 100]);
+    // the line may be here before what is shown: where it is drawn aside then it stands as well
+    const all = (await page.locator("[data-around]").boundingBox())!;
+    await page.mouse.move(all.x + all.width * .5, all.y + all.height * .3);
+    await page.mouse.down();
+    await page.mouse.move(all.x + all.width * .6, all.y + all.height * .3, { steps: 5 });
+    await page.mouse.up();
+    equal(await count.count(), 0);
+    await boxes();
+    await see(count);
+    await page.reload();
     await come(page);
-    const count = shown(page, "|count"), refund = shown(page, "|refund"), pay = pane(page, "pay");
-    await stand(page, [pay, 0, 0, 50, 100], [count, 50, 0, 50, 100]);
+    await stand(page, [pay, 0, 0, 60, 100], [count, 60, 0, 40, 100]);
     await menuOf(page, agent(page, "|refund"));
     await entry(page, "Open beside").click();
-    await stand(page, [pay, 0, 0, 50, 100], [count, 50, 0, 50, 50], [refund, 50, 50, 50, 50]);
+    await stand(page, [pay, 0, 0, 60, 100], [count, 60, 0, 40, 50], [refund, 60, 50, 40, 50]);
     // one that is there already is not offered again
     equal((await menuOf(page, agent(page, "|refund"))).includes("Open beside"), false);
   } },

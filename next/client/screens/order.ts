@@ -1,9 +1,9 @@
 import type { Change, Pane, Tab, Workspace } from "../../protocol/v1.ts";
 import type { PcView } from "../pc.ts";
-import { workspacesOf } from "../pcs.ts";
+import { paneOf, workspacesOf } from "../pcs.ts";
 import { runOf } from "../run.ts";
 import { onScreen } from "../tiles/show.ts";
-import { draw, goes, type Onto, type There } from "./draw.ts";
+import { draw, goes, NOWHERE, type Onto, type There } from "./draw.ts";
 import type { Layout } from "./tabs.tsx";
 
 /** A tab of a workspace, and the pane of it that a press on it opens. */
@@ -13,13 +13,15 @@ export interface Drawn { pc: PcView; workspace: Workspace; tab: Tab; front: Pane
 function ontoOf(row: HTMLElement, tab: HTMLElement, now: () => Drawn | undefined): Onto | undefined {
   const one = now();
   if (!one) return undefined;
-  const screen = onScreen({ key: `${one.pc.address}|${one.front.id}`, run: runOf(one.pc), name: one.label, sign: tab.querySelector("a > :first-child"), among: row });
+  const run = runOf(one.pc), screen = onScreen({ key: `${one.pc.address}|${one.front.id}`, run, name: one.label, sign: tab.querySelector("a > :first-child"), among: row });
+  /** That pane is still there: it may end while the tab goes on with the others in it. */
+  const stays = (): boolean => { const it = now(); return it !== undefined && runOf(it.pc) === run && paneOf(it.pc, one.front.id) !== undefined; };
   const moves = (on: HTMLElement | null | undefined): Change | undefined => {
     const it = now(), menu = on?.dataset["menu"], shape = it?.tab.shape, to = it?.layout.may ? workspacesOf(it.pc).find(({ id, loose }) => id !== it.workspace.id && !loose && menu === `workspace:${it.pc.address}|${id}`) : undefined;
     return shape && "pane" in shape && to ? { do: "to_workspace", pane: shape.pane, workspace: to.id } : undefined;
   };
   return {
-    at: (x, y) => { const lit = screen.at(x, y), on = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-menu]"); return moves(on) ? on! : lit; },
+    at: (x, y) => { const lit = screen.at(...stays() ? [x, y] as const : NOWHERE), on = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-menu]"); return moves(on) ? on! : lit; },
     put: (on) => { const does = moves(on); if (does) void now()!.layout.change(does); else screen.put(on); },
     off: () => screen.off!(),
   };

@@ -69,7 +69,7 @@ const early = (part: string, of: (page: Page) => Locator, says: string, anew = f
   await see(entry(page, says));
 };
 /** Holds back a part of the page, that which draws a chat without `part`, until what it gives is called, which is over once the page has asked for it. */
-async function held(page: Page, part = /\/assets\/face-[^/]+\.js$/): Promise<() => Promise<void>> {
+export async function held(page: Page, part = /\/assets\/face-[^/]+\.js$/): Promise<() => Promise<void>> {
   const asked = Promise.withResolvers<void>(), given = Promise.withResolvers<void>();
   // the worker of the page would give the part past this
   await page.addInitScript(() => { Reflect.deleteProperty(Navigator.prototype, "serviceWorker"); });

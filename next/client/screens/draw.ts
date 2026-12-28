@@ -13,6 +13,8 @@ export function goes(one: HTMLElement, peers: readonly HTMLElement[], last: HTML
 interface Drawing { way: "x" | "y"; scrolls: HTMLElement; room: Element; peers: () => { peers: readonly HTMLElement[]; last: HTMLElement | undefined }; put: (there: There) => void; /** What else it can be let go of on, which is lit (`data-onto`) meanwhile. */ onto?: Onto | undefined }
 /** `at` finds it under the mouse, and `off` hears once that nobody has it any more, whatever came of it. */
 export interface Onto { at: (x: number, y: number) => HTMLElement | undefined; put: (on: HTMLElement) => void; off?: () => void }
+/** Nothing is there, and nothing is lit for it. */
+export const NOWHERE = [-1, -1] as const;
 
 /**
  * `one`, on which the button of a mouse was pressed, is drawn to another place among its peers once the mouse goes. It

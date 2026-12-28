@@ -46,6 +46,8 @@ const line = (look: string, text: string, whole = ""): HTMLElement => {
 export function onScreen(one: Named): Onto {
   const typed = document.activeElement as HTMLElement | null;
   let took: Element | null | undefined, light: HTMLElement | undefined, like: HTMLElement | undefined, there: There | null = null;
+  // that is who has it right after the press, and not whoever is given it before the mouse goes
+  setTimeout(() => { took ??= document.activeElement; });
   const dark = (): void => { light?.remove(); light = undefined; there = null; };
   const goes = (x: number, y: number, on: Element | undefined): void => {
     if (one.name === undefined) return;
