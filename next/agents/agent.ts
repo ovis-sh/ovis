@@ -297,8 +297,10 @@ export interface Running {
 export interface Stretch {
   /** Oldest first. One with an id that was told before replaces it: a tool call that has ended meanwhile. */
   entries: Entry[];
-  /** Lines of these entries that the agent's screen shows too, oldest first: by them a record is known as the pane's. Before them, where the newest page begins within a turn, what that turn began with, for an agent whose records are read so (`heads` in jsonl.ts). */
+  /** Lines of these entries that the agent's screen shows too, oldest first: by them a record is known as the pane's. Before them, in the newest page of a record that tells what stands before it (`heads` in jsonl.ts), the last such lines of what does: as many as these lack to those a record is known by. */
   shown: string[];
+  /** When a person wrote last before these entries: only in such a newest page that has no word of theirs itself, and only where one did. */
+  wrote?: number | null;
   /** Where older entries end; null at the record's beginning. */
   before: string | null;
   /** Where to go on: at the oldest call that has no answer yet, else at the end. */

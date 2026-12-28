@@ -620,6 +620,27 @@ it("shows each of two agents its own conversation where the last message is long
   }
 });
 
+it("tells with the end of a record in a long turn when a person wrote last, which stands before that end", async () => {
+  const home = mkdtempSync(join(tmpdir(), "chats-")), before = process.env["CODEX_HOME"], list = new Database(join(home, "state_5.sqlite"));
+  process.env["CODEX_HOME"] = home;
+  try {
+    list.run("CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, source TEXT, archived INTEGER, updated_at INTEGER)");
+    const id = "01a2a9bf-0000-7000-8000-00000000000a", path = join(home, `rollout-${id}.jsonl`), line = (payload: object, at = 0): string => `${JSON.stringify({ timestamp: new Date(at).toISOString(), type: "response_item", payload })}\n`;
+    const commands = Array.from({ length: 200 }, (_, n) => `ls part${n}`);
+    writeFileSync(path, line({ type: "message", role: "user", content: [{ type: "input_text", text: "Build the till" }] }, 5_000)
+      + commands.map((cmd, n) => line({ type: "function_call", call_id: `c${n}`, name: "exec_command", arguments: JSON.stringify({ cmd }) }) + line({ type: "function_call_output", call_id: `c${n}`, output: "x".repeat(9_000) })).join(""));
+    list.run("INSERT INTO threads VALUES (?, ?, '/shop', 'cli', 0, 1)", [id, path]);
+    const runtime = { kind: "herdr", state: async () => ({ agent: "codex", status: "working", background: false, mark: "1", since: 1 }), history: async () => [...commands.slice(-30), "› Ask Codex to do anything", "  gpt-6 · /shop"].join("\n"), running: async () => ({ folder: "/shop", processes: [], session: id }) } as unknown as Runtime;
+    const chats = new Chats(runtime), told = async (): Promise<unknown[]> => { const { entries, wrote } = await chats.last("p", false); return [entries.length > 0 && entries.length < 200, entries.some(({ type }) => type === "user"), wrote]; };
+    // the second time from what it kept of the first
+    expect([await told(), await told()]).toEqual([[true, false, 5_000], [true, false, 5_000]]);
+  } finally {
+    list.close();
+    if (before === undefined) delete process.env["CODEX_HOME"]; else process.env["CODEX_HOME"] = before;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 it("tells the end of a pane's record and what goes on after it, both anew once it has more", async () => {
   const before = process.env["CLAUDE_CONFIG_DIR"], home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-")), file = join(home, "projects/-shop/a.jsonl");
   try {
