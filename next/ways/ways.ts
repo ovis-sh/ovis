@@ -3198,6 +3198,7 @@ export const WAYS: Ways = {
 
   "a picture has its label where the caret stands, both come and go together, and the agent is told which one is meant": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    await ownClipboard(page);
     await open();
     const picker = page.locator("input[type=file]"), box = page.locator(".composer textarea"), rows = page.locator("form li"), key = (...keys: string[]): Promise<void> => keys.reduce((before, one) => before.then(() => page.keyboard.press(one)), Promise.resolve());
     const picks = (name: string): Promise<void> => picker.setInputFiles({ name, mimeType: name.endsWith("txt") ? "text/plain" : "image/png", buffer: Buffer.from("12345") });
@@ -3306,6 +3307,7 @@ export const WAYS: Ways = {
 
   "a phone's keyboard leaves nothing of a label, a syllable that is open stays before it, and another window has both": { on: "chromium", async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    await ownClipboard(page);
     await open();
     const keys = await page.context().newCDPSession(page), picker = page.locator("input[type=file]"), rows = page.locator("form li"), picks = (name: string): Promise<void> => picker.setInputFiles({ name, mimeType: "image/png", buffer: Buffer.from("12345") });
     const has = (text: string, files: number, where = page): Promise<void> => until(async () => await box(where).inputValue() === text && await where.locator("form li").count() === files).catch(async () => { throw new Error(JSON.stringify([text, await box(where).inputValue(), await rows.allTextContents()])); });
@@ -3322,7 +3324,7 @@ export const WAYS: Ways = {
     await other.goto(new URL("/pane/export", page.url()).href);
     await box(page).press("ControlOrMeta+a");
     await box(page).press("ControlOrMeta+c");
-    await box(other).press("ControlOrMeta+v");
+    await pastesOnceKnown(other);
     await has("한 [Image #1] 글", 1, other);
     await other.goto(page.url());
     await has("한 [Image #1] 글", 1, other);
@@ -3380,8 +3382,9 @@ export const WAYS: Ways = {
     pc.another("pay", talk({ type: "text", text: "The first conversation" }));
     await page.addInitScript(sleepy);
     // what another window copied is held back until `comes()`
-    await page.addInitScript(`{ const { get } = IDBObjectStore.prototype, held = []; window.comes = () => { for (const go of held.splice(0)) go(); };
-      IDBObjectStore.prototype.get = function (key) { const all = this.transaction; if (key === "copied") all.addEventListener("complete", (event) => { event.stopImmediatePropagation(); held.push(() => all.oncomplete?.(event)); }, { capture: true, once: true }); return get.call(this, key); }; }`);
+    await page.addInitScript(`{ const { get } = IDBObjectStore.prototype, held = []; let isHere = false; window.comes = () => { isHere = true; for (const go of held.splice(0)) go(); };
+      IDBObjectStore.prototype.get = function (key) { const all = this.transaction; if (key === "copied" && !isHere) all.addEventListener("complete", (event) => { event.stopImmediatePropagation(); held.push(() => all.oncomplete?.(event)); }, { capture: true, once: true }); return get.call(this, key); }; }`);
+    await ownClipboard(page);
     await open();
     await see(page.getByText("The first conversation"));
     const other = await page.context().newPage(), rows = page.locator("form li"), elsewhere = page.getByText("Not sent: the terminal went on to another conversation.");
@@ -3398,7 +3401,8 @@ export const WAYS: Ways = {
     await box(page).press("Enter");
     await has("", 0);
     await page.evaluate("comes()");
-    for (let i = 0; i < 2; i++) await box(page).press("ControlOrMeta+v");
+    await pastesOnceKnown(page);
+    await box(page).press("ControlOrMeta+v");
     await has("Only this [Image #1] Only this [Image #1] ", 1);
     deepEqual([pc.typed, pc.uploads], [[], []]);
     await box(page).press("Enter");
@@ -17203,6 +17207,26 @@ const blocks = async (on: Page): Promise<unknown> => (on.url() === "about:blank"
 }; })`)), letsGo = (on: Page): Promise<unknown> => on.evaluate("ends = true");
 /** The messages of this tab go out by another one that is open: its own never leave it. */
 const handsNothingOver = (page: Page): Promise<unknown> => page.evaluate("{ const { fetch } = window; window.fetch = (to, ...how) => /\\/message$/.test(String(to)) ? new Promise(() => {}) : fetch(to, ...how); }");
+/** Gives the windows of a way a clipboard of their own: all pages of a browser share one, and another way may copy at any time. Before the first page is opened. */
+async function ownClipboard(page: Page): Promise<void> {
+  await page.context().addInitScript(`{ const KEY = "way:clipboard", own = (event, data) => Object.defineProperty(event, "clipboardData", { value: data });
+    for (const kind of ["copy", "cut"]) {
+      let given, plain;
+      addEventListener(kind, (event) => { const { value, selectionStart, selectionEnd } = document.activeElement; given = event.clipboardData; plain = value?.slice(selectionStart, selectionEnd) ?? String(getSelection()); own(event, new DataTransfer()); }, true);
+      addEventListener(kind, (event) => {
+        const { clipboardData: data } = event, all = event.defaultPrevented ? [...data.types].map((type) => [type, data.getData(type)]) : [["text/plain", plain]];
+        localStorage.setItem(KEY, JSON.stringify(all));
+        if (event.defaultPrevented) given.setData("text/plain", data.getData("text/plain"));
+      });
+    }
+    addEventListener("paste", (event) => { if (!event.isTrusted) return; const data = new DataTransfer(); for (const [type, text] of JSON.parse(localStorage.getItem(KEY) ?? "[]")) data.setData(type, text); own(event, data); }, true);
+    addEventListener("paste", (event) => { if (!event.isTrusted || event.defaultPrevented) return; event.preventDefault(); document.execCommand("insertText", false, event.clipboardData.getData("text/plain")); }); }`);
+}
+
+/** Pastes labels into an empty box: a window that has not heard of their pictures yet refuses them, so once more until it has. */
+async function pastesOnceKnown(page: Page): Promise<void> {
+  await until(async () => { await box(page).press("ControlOrMeta+v"); return await box(page).inputValue() !== ""; });
+}
 /** Writes on behind the label of a picture that was chosen just now, and sends it. */
 async function writeOn(page: Page, text: string): Promise<void> {
   await until(async () => /\[Image #\d+\] $/.test(await box(page).inputValue()));

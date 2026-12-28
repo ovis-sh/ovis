@@ -1,5 +1,6 @@
 import { expect, it } from "bun:test";
-import { asDraft, between, brokenBy, changeOf, follow, joined, labelled, freeIn, labelsIn, numberedBeside, outgoing, standing, Steps, untouched, withNames } from "./labels.ts";
+import { asDraft, joined, labelled, freeIn, labelsIn, numberedBeside, outgoing, standing, withNames } from "./labels.ts";
+import { between, brokenBy, changeOf, follow, Steps, untouched } from "./labels-edit.ts";
 
 const [a, b, c] = ["a.png", "b.png", "c.png"].map((name) => new File([name], name)) as [File, File, File], notes = new File(["n"], "notes.txt");
 const two = { text: "Make [Image #1] like [Image #2]", files: [notes], pictures: new Map([[1, a], [2, b]]) };
