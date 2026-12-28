@@ -1062,18 +1062,18 @@ export const MENU_WAYS: Ways = {
     const mini = pcs.get("mini")!, field = page.getByRole("textbox", { name: "Rename pane" });
     mini.put(...["pane:pay", "pane:export", "pane:retry", "tab:pay-tab", "tab:export-tab", "workspace:checkout"].map((key) => pc.entities.get(key)!), { ...mini.entities.get("pc") as Pc, workspaces: ["cli", "checkout"] });
     await open("/pane/pay/chat");
-    await menuOf(page, row(page, "pane", "pay"));
+    // where the menu is asked for in the head, the name is written there
+    await menuOf(page, page.locator("header").filter({ has: page.getByRole("button", { name: "Pane actions for 결제 중복 막기" }) }).last().locator("b").first());
     await entry(page, "Rename pane").click();
     await see(field);
     await field.fill("for this one");
     await page.evaluate(() => { history.pushState(null, "", "/pc/mini/pane/pay/chat"); dispatchEvent(new PopStateEvent("popstate")); });
     await until(() => page.url().endsWith("/pc/mini/pane/pay/chat"));
-    await Bun.sleep(500);
-    const still = await field.count();
-    // who goes on typing would name the other one
-    if (still > 0) { await field.fill("for this one"); await field.press("Enter"); }
-    await Bun.sleep(500);
-    deepEqual([still, mini.layouts], [0, []]);
+    // the page of the other PC is drawn
+    await see(page.locator("main[data-away]"));
+    await gone(field);
+    await Bun.sleep(300);
+    deepEqual([pc.layouts, mini.layouts], [[], []]);
   } },
 
   "a tab that somebody chose not to close takes the keyboard nowhere when it goes later, and is asked about by the name it has": { ...PC, async walk({ page, pc, open }) {
