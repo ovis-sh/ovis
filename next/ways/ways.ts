@@ -12485,6 +12485,38 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await name.inputValue(), "");
   } },
 
+  "an alert that is tapped over the settings, or over a file that a link opened, leads to its pane and stays there, and Back leads to what was before": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const at = (): string => new URL(page.url()).pathname, frames = (): Promise<unknown> => page.evaluate("new Promise((done) => { let n = 0; const next = () => { if (++n > 20) done(); else requestAnimationFrame(next); }; next(); })");
+    // as the worker tells the page that is there
+    const taps = (to: string): Promise<unknown> => page.evaluate((open) => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { open } })), to);
+    const settings = page.getByRole("dialog", { name: "Settings", exact: true }), file = page.getByRole("heading", { name: "README.md" }), told = page.getByRole("heading", { name: "내보내기" });
+    await open("/pane/count");
+    await see(page.getByRole("heading", { name: "재고 세기" }));
+    await page.evaluate("history.pushState(null, '', '/settings/appearance'); dispatchEvent(new PopStateEvent('popstate'))");
+    await see(settings);
+    await taps("/pane/export");
+    await see(told);
+    await gone(settings);
+    // the step that closes the settings may land a moment later
+    await frames();
+    equal(at(), "/pane/export");
+    equal(await settings.count(), 0);
+    const link = `/pane/pay/file/${encodeURIComponent("/home/me/shop/README.md")}`;
+    await open(link);
+    await see(file);
+    await taps("/pane/export");
+    await see(told);
+    await gone(file);
+    await page.goBack();
+    await see(file);
+    equal(at(), link);
+    await page.goForward();
+    await see(told);
+    await frames();
+    deepEqual([at(), await file.count()], ["/pane/export", 0]);
+  } },
+
   "an app that was ended comes to the pane of the alert that opened it, once and only just after that": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/pane/count");
