@@ -5,7 +5,7 @@
  * read and written through the object, so that every part sees the one in use.
  */
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright-core";
@@ -78,6 +78,20 @@ export async function relayShellHarness(tree: RelayServerTree, { next = false }:
   const keep = (name: string, text: string): void => { if (evidence) writeFileSync(join(evidence, name), text); };
   const shot = async (page: Page, name: string): Promise<void> => { if (evidence) await page.screenshot({ path: join(evidence, `task-16-${name}.png`) }); };
 
+  const shellDir = mkdtempSync(join(tmpdir(), "ovis-relay-shell-qa-site-"));
+  // the hosted shell a lane built for this run and names (SHELL_DIR) is this same build: a copy of it, which the script
+  // removes with its folder. Run by itself the script builds its own: a dist-shell/ left in the checkout may be old
+  const laneShell = process.env["SHELL_DIR"];
+  if (!next && laneShell && existsSync(join(laneShell, "index.html"))) cpSync(laneShell, shellDir, { recursive: true });
+  else {
+    const built = Bun.spawnSync([process.execPath, "--bun", join(repo, "node_modules/.bin/vite"), "build", "apps/web", "--mode", "shell", "--outDir", shellDir, "--emptyOutDir", "--bypass-lock", "--logLevel", "warn"], { cwd: repo, stdout: "inherit", stderr: "inherit", env: { ...process.env, ...next && { OVIS_NEXT_SHELL: "1" } } });
+    // nothing else runs yet that would have to be ended
+    if (built.exitCode !== 0) {
+      rmSync(shellDir, { recursive: true, force: true });
+      throw new Error(`the shell build failed with exit code ${built.exitCode}`);
+    }
+  }
+
   const RELAY = "wss://relay.test";
   const OTHER_KEY = generateKeyPair().publicKey;
   const OTHER_ID = deriveServerId(OTHER_KEY);
@@ -139,15 +153,6 @@ export async function relayShellHarness(tree: RelayServerTree, { next = false }:
     await bounded(synced.promise, "the PC reconnected to the restarted relay", 45_000);
   };
 
-  const shellDir = mkdtempSync(join(tmpdir(), "ovis-relay-shell-qa-site-"));
-  // the hosted shell a lane built for this run and names (SHELL_DIR) is this same build: a copy of it, which the script
-  // removes with its folder. Run by itself the script builds its own: a dist-shell/ left in the checkout may be old
-  const laneShell = process.env["SHELL_DIR"];
-  if (!next && laneShell && existsSync(join(laneShell, "index.html"))) cpSync(laneShell, shellDir, { recursive: true });
-  else {
-    const built = Bun.spawnSync([process.execPath, "--bun", join(repo, "node_modules/.bin/vite"), "build", "apps/web", "--mode", "shell", "--outDir", shellDir, "--emptyOutDir", "--bypass-lock", "--logLevel", "warn"], { cwd: repo, stdout: "inherit", stderr: "inherit", env: { ...process.env, ...next && { OVIS_NEXT_SHELL: "1" } } });
-    if (built.exitCode !== 0) throw new Error(`the shell build failed with exit code ${built.exitCode}`);
-  }
   const hostRequests: string[] = [];
   /** The same with all of their headers. */
   const hostHeard: string[] = [];

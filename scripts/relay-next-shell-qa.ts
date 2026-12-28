@@ -14,18 +14,37 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
   await import("./test-herdr.ts");
   const { paneRead, workspaceClose, workspaceCreate } = await import("../apps/host/herdr/client.ts");
   const { chromePath } = await import("./chrome-path.ts"), { assertCspClean, watchCsp } = await import("./csp-violations.ts"), { closeMarked } = await import("./relay-qa-teardown.ts");
+  const policies = (await import("./shell-build.ts")).shellPolicies();
   const { relayServerTree } = await import("./relay-browser-bridge.ts"), { bounded, deferred, relayShellHarness } = await import("./relay-shell-qa-harness.ts");
   const { startFakePushService } = await import("../apps/host/services/notify/push.fake.ts"), { decodeOffer } = await import("../packages/mux/relay-offer.ts");
   const h = await relayShellHarness(await relayServerTree(), { next: true });
   const folder = mkdtempSync(join(tmpdir(), "ovis-relay-private-folder-"));
-  /** What `context` opens past the relay, and each document that it is given without the shell's policy. A socket to the relay is the harness's own, and no page tells of it. */
+  /** What `context` opens past the relay, and each document that comes without the very policy it has to have. A socket to the relay is the harness's own, and no page tells of it. */
   const watch = (context: BrowserContext): { beside: string[]; bare: string[] } => {
     const beside: string[] = [], bare: string[] = [], hear = (page: Page): void => { page.on("websocket", (socket) => { beside.push(socket.url()); }); };
     context.pages().forEach(hear);
     context.on("page", hear);
     context.on("request", (request) => { if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== h.origin) beside.push(request.url()); });
-    context.on("response", (response) => { if (response.request().resourceType() === "document" && response.url().startsWith(h.origin) && !response.headers()["content-security-policy"]) bare.push(response.url()); });
+    context.on("response", (response) => { if (response.request().resourceType() !== "document" || !response.url().startsWith(h.origin)) return;
+      const { pathname } = new URL(response.url()), is = response.headers()["content-security-policy"] ?? "";
+      // a file of a PC has the worker's own
+      if (/^\/s\/[^/]+\/~\//.test(pathname) ? !is.includes("default-src 'none'; script-src 'none'; ") : is !== (/(?:~render|\/render)$/.test(pathname) ? policies.render : policies.page)) bare.push(`${response.url()}: ${is || "none"}`);
+    });
     return { beside, bare };
+  };
+  /** What the host of the shell was asked for tells it nothing of these. */
+  const tellsNothing = (heard: readonly string[], named: readonly string[]): void => {
+    const leaked = heard.filter((said) => {
+      const [, address = "/"] = said.split(/[ \n]/), referer = /^referer: (\S+)/m.exec(said)?.[1];
+      let plain = said.replace(/\+/g, " ");
+      try { plain = decodeURIComponent(plain); } catch { /* as it came */ }
+      // a pane and its workspace have short names, which also stand in those of files: they count as a whole word
+      const words = new Set(plain.split(/[^\w:.-]+/));
+      return named.some((name) => name.length > 5 ? plain.includes(name) : words.has(name))
+        || [...new URL(address, h.origin).searchParams.keys()].some((key) => key !== "v") || (referer !== undefined && new URL(referer).search !== "");
+    });
+    assert.deepEqual(heard.filter((said) => !/^(?:GET|HEAD) /.test(said)), [], "something was sent to the host of the shell, which only gives files");
+    assert.deepEqual(leaked, [], "the host of the shell was told of a PC");
   };
   /** What a file of the PC tries that is written to do harm; the window that shows it hears what came of that. */
   const attack = (id: string): string => `(async () => {
@@ -130,19 +149,9 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
       await page.goto(`${home}/settings/devices`);
       await page.getByRole("heading", { name: "PCs & devices", level: 1 }).waitFor();
 
-      const seen = h.hostHeard.slice(from), named = [folder, basename(folder), "private-notes", "Private Plans", pane, made.workspace.workspace_id];
+      const seen = h.hostHeard.slice(from), named = [folder, basename(folder), "private-notes", "Private Plans", pane, made.workspace.workspace_id, offer.name!];
       assert.ok(seen.length > 0, "the host was asked for nothing, so nothing is shown");
-      const leaked = seen.filter((said) => {
-        const [, address = "/"] = said.split(/[ \n]/), referer = /^referer: (\S+)/m.exec(said)?.[1];
-        let plain = said.replace(/\+/g, " ");
-        try { plain = decodeURIComponent(plain); } catch { /* as it came */ }
-        // a pane and its workspace have short names, which also stand in those of files: they count as a whole word
-        const words = new Set(plain.split(/[^\w:.-]+/));
-        return named.some((name) => name.length > 5 ? plain.includes(name) : words.has(name))
-          || [...new URL(address, h.origin).searchParams.keys()].some((key) => key !== "v") || (referer !== undefined && new URL(referer).search !== "");
-      });
-      assert.deepEqual(seen.filter((said) => !/^(?:GET|HEAD) /.test(said)), [], "something was sent to the host of the shell, which only gives files");
-      assert.deepEqual(leaked, [], "the host of the shell was told of the PC's files, folder, workspace or pane");
+      tellsNothing(seen, named);
       assert.deepEqual(beside, [], "something went past the relay");
       assert.ok(bridge.sockets.length > 0 && bridge.sockets.every(({ url }) => url.startsWith(`${h.RELAY}/`)), "the PC was not reached over the relay");
       assert.deepEqual(bare, [], "a page came without the policy");
@@ -209,8 +218,8 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
     await bounded(h.synced2.promise, "the second PC at the relay");
     const second = decodeOffer((await (await ask("offer")).json() as { url: string }).url);
     assert.ok(second, "the second PC gave no link");
-    const desk = { offer: await h.serverOffer(), app: h.app, fake: await startFakePushService() }, laptop = { offer: { ...second, name: "Laptop" }, app: h.app2, fake: await startFakePushService() };
-    h.fakes.push(desk.fake, laptop.fake);
+    const push = async (): Promise<Awaited<ReturnType<typeof startFakePushService>>> => { const one = await startFakePushService(); h.fakes.push(one); return one; };
+    const desk = { offer: await h.serverOffer(), app: h.app, fake: await push() }, laptop = { offer: { ...second, name: "Laptop" }, app: h.app2, fake: await push() }, since = h.hostHeard.length;
     const both = await h.open({ width: 1440, height: 900 }), watched = watch(both.context), ended: (() => void)[] = [];
     try {
       await both.context.grantPermissions(["notifications"], { origin: h.origin });
@@ -229,6 +238,9 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
         while (!holds(pc, pc, device)) { assert.ok(Date.now() < end, `${pc.offer.name} was not told where this device's alerts go`); await Bun.sleep(100); }
         pages.push([pc, other, device]);
       }
+      // what stands for the browser's push here goes by the address of the page: that each PC has a worker of its own, by which a browser does, is looked at apart
+      const scopes = await both.page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map(({ scope }) => new URL(scope).pathname).sort());
+      assert.deepEqual(scopes, [desk, laptop].map(({ offer }) => `/s/${offer.server_id}/`).sort(), "not each PC has a worker of its own");
       for (const [pc, other, device] of pages) {
         assert.equal(holds(pc, other, device), false, `${pc.offer.name} knows where the alerts of the other PC go`);
         const before = other.fake.received.length;
@@ -242,6 +254,7 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
         assert.equal(other.fake.received.length, before, `the alert of ${pc.offer.name} went to the other PC's address too`);
       }
       assert.notEqual(desk.app.context.services.core.push.publicKey(), laptop.app.context.services.core.push.publicKey(), "both PCs sign with one key");
+      tellsNothing(h.hostHeard.slice(since), [desk, laptop].flatMap(({ offer, fake }) => [offer.name!, fake.subscription.endpoint, fake.subscription.keys.auth, fake.subscription.keys.p256dh]));
       assert.deepEqual(watched, { beside: [], bare: [] }, "something went past the relay, or a page came without the policy");
       assertCspClean(h.csp, "the new screens of two PCs under the shell's enforced policy");
       console.log("The alerts of two PCs in one browser: each goes to its own subscription alone, signed by its own key.");
