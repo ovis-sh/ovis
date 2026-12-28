@@ -4859,6 +4859,7 @@ export const TERMINAL_WAYS: Ways = {
     await nowhereIn(page, "it stands somewhere once it went in");
     terminal.print("\r\ndone\r\n$ ");
     await left();
+    equal(terminal.typed, "tulip-in-may\r");
     terminal.print("sudo ls\r\n[sudo] password for two: ");
     await shows(page, "password for two:");
     // the line is dead as they come back, and nobody can know
@@ -4873,6 +4874,15 @@ export const TERMINAL_WAYS: Ways = {
     await Bun.sleep(700);
     await nowhereIn(page, "it is kept once somebody has gone on");
     deepEqual([terminal.typed, pc.terminal("count").typed, pc.typed], ["", "", []]);
+    // the line is well again as they come back in the same page, and still nothing of it goes in
+    terminal.dead = false;
+    const { opened } = terminal;
+    await page.evaluate(() => { history.pushState(null, "", "/pane/log/terminal"); dispatchEvent(new PopStateEvent("popstate")); });
+    await until(() => page.url().includes("/pane/log") && terminal.opened > opened);
+    await shows(page, "password for two:");
+    await Bun.sleep(1_000);
+    equal(terminal.typed, "");
+    await nowhereIn(page, "it is there again on the line that is well");
   } },
 
   "a file that arrives once somebody is at another terminal goes into none there": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

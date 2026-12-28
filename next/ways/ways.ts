@@ -9586,7 +9586,8 @@ export const WAYS: Ways = {
       // the page is there with all that this PC tells of, and so has what it would need to take the one for the other
       await see(page.locator(".agents").getByRole("link", { name: "결제 중복 막기" }));
       await Bun.sleep(1_000);
-      deepEqual([rest, asked, await page.getByText("only of this PC").count(), await page.getByText("테스트 통과하면 올려 줘").count()], [rest, [], 0, 0]);
+      // a terminal is opened past what is counted above
+      deepEqual([rest, asked, pc.terminal("pay").opened, await page.getByText("only of this PC").count(), await page.getByText("테스트 통과하면 올려 줘").count()], [rest, [], 0, 0, 0]);
     }
   } },
 
