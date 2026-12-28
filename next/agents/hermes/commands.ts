@@ -32,7 +32,21 @@ export async function commands(folder = process.cwd()): Promise<Command[]> {
   if (settings.project_discovery !== false) { let project = resolve(folder); while (!existsSync(join(project, ".git")) && dirname(project) !== project) project = dirname(project); const canonicalProject = await realpath(project).catch(() => project); for (const root of values(settings.trusted_project_dirs)) if (await realpath(expand(root)).catch(() => resolve(expand(root))) === canonicalProject) roots.unshift(join(project, ".hermes", "skills"), join(project, ".agents", "skills")); }
   if (typeof settings.create_dir === "string") roots.push(expand(settings.create_dir));
   roots.push(...values(settings.external_dirs).map(expand));
-  const found = (await Promise.all([...new Set(roots)].map((root) => skills(root, { deep: 5, named: true, told: false })))).flat().flatMap((skill) => disabled.has(skill.name) || !plain(skill.name) ? [] : [{ ...skill, name: plain(skill.name) }]);
+  const walk = async (root: string): Promise<Command[]> => {
+    const seen = new Set<string>(), visit = async (folder: string): Promise<Command[]> => {
+      const place = await realpath(folder).catch(() => null); if (!place || seen.has(place)) return []; seen.add(place);
+      const own = await skills(folder, { deep: 1, named: true, told: false }), children = await readdir(folder, { withFileTypes: true }).catch(() => []);
+      return [...own, ...(await Promise.all(children.filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")).map((entry) => visit(join(folder, entry.name))))).flat()];
+    }; return visit(root);
+  };
+  const chosen = new Map<string, { tier: number; command: Command } | null>();
+  for (const [tier, root] of [...new Set(roots)].entries()) for (const skill of await walk(root)) {
+    const name = plain(skill.name); if (disabled.has(skill.name) || !name) continue;
+    const before = chosen.get(name);
+    if (!before || tier < before.tier) chosen.set(name, { tier, command: { ...skill, name } });
+    else if (tier === before.tier && before.command.about !== skill.about) chosen.set(name, null);
+  }
+  const found = [...chosen.values()].flatMap((entry) => entry?.command ? [entry.command] : []);
   const bundlesDir = join(home, "skill-bundles"), bundleFiles = (await readdir(bundlesDir).catch(() => [])).filter((name) => /\.ya?ml$/.test(name)).sort((a, b) => Number(a.endsWith(".yml")) - Number(b.endsWith(".yml")) || a.localeCompare(b)), bundles = (await Promise.all(bundleFiles.map(async (name) => { const bundle = await yaml(join(bundlesDir, name)), members = Array.isArray(bundle.skills) ? bundle.skills.filter((one: unknown): one is string => typeof one === "string" && one.trim()) : [], title = typeof bundle.name === "string" ? bundle.name : name.replace(/\.ya?ml$/, ""); return members.length && plain(title) ? [{ name: plain(title), about: typeof bundle.description === "string" ? bundle.description : `Load ${members.length} skills as a bundle` }] : []; }))).flat();
   const quickValue = config.quick_commands, quick = quickValue && typeof quickValue === "object" && !Array.isArray(quickValue) ? own(Object.fromEntries(Object.entries(quickValue).map(([name, value]) => [name, typeof value === "object" && value && "description" in value ? String(value.description) : `Run /${name}`]))) : [];
   return listed(own(OWN), quick, bundles, found);
