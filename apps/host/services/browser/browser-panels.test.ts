@@ -211,6 +211,17 @@ describe("closing a panel", () => {
 });
 
 describe("a panel and its tab", () => {
+  it("inherits an agent-opened panel when the split tab that showed it goes", () => withTempDir("ovis-panels-", async (dir) => {
+    const machines = here();
+    machines[0] = pc("local", "local", roster([{ ...pane("w1:p1", "w1:t1", "term-a"), agent: "claude" }, pane("w1:p2", "w1:t2", "term-b")]));
+    const panels = registry(dir, machines);
+    const panel = await panels.open({ machineId: "local", paneId: "w1:p2", url: "https://example.com/", placement: "pane", agentPane: "w1:p1" });
+    expect(panel.owners).toEqual([{ tab_id: "w1:t2", pane_id: "w1:p2", terminal_id: "term-b", placement: "pane" }]);
+    machines[0] = pc("local", "local", roster([{ ...pane("w1:p1", "w1:t1", "term-a"), agent: "claude" }]));
+    panels.observe(machines);
+    expect(panels.get(panel.id).owners).toEqual([{ tab_id: "w1:t1", pane_id: "w1:p1", terminal_id: "term-a", placement: "pane" }]);
+  }));
+
   it("goes with the tab, follows a pane herdr moved, and stays while its PC proves nothing", () => withTempDir("ovis-panels-", async (dir) => {
     const machines = here();
     const panels = registry(dir, machines);

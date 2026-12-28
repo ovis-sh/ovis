@@ -381,6 +381,22 @@ export class BrowserPanels {
         const now = this.ownerNow(panel, owner, snapshot!);
         if (now !== undefined && !owners.some((kept) => kept.tab_id === now.tab_id)) owners.push(now);
       }
+      if (snapshot !== null && owners.length === 0) {
+        for (const [terminal, opened] of this.byAgents) {
+          if (opened.id !== panel.id) continue;
+          const pane = snapshot.panes.find((candidate) => (candidate.terminal_id || candidate.pane_id) === terminal);
+          if (pane === undefined) continue;
+          const inherited: KeptOwner = {
+            tab_id: pane.tab_id,
+            pane_id: pane.pane_id,
+            ...(pane.terminal_id ? { terminal_id: pane.terminal_id } : {}),
+            ...(snapshot.herdr_lifetime === undefined ? {} : { herdr_lifetime: snapshot.herdr_lifetime }),
+            placement: "pane",
+          };
+          if (!owners.some((owner) => owner.tab_id === inherited.tab_id)) owners.push(inherited);
+          break;
+        }
+      }
       if (owners.length === panel.owners.length && owners.every((owner, at) => sameOwner(owner, panel.owners[at]!))) continue;
       changed = true;
       this.keep(panel, owners);
