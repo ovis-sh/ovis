@@ -1712,6 +1712,8 @@ export const WAYS: Ways = {
     await see(settings.getByText("Opening…"));
     await Bun.sleep(600);
     equal(await settings.locator("nav").count(), 0);
+    // though it is on its way beside its style
+    ok(pc.parts.some((path) => path.includes("/settings-dialog-")));
     comes();
     await see(settings.locator("nav").getByText("Appearance"));
     await until(() => page.evaluate("styled > 0"));
@@ -7590,8 +7592,8 @@ export const WAYS: Ways = {
     await field.press("Enter");
     await see(bar.getByText("1/2", { exact: true }));
     await until(() => bar.evaluate((bar) => bar.contains(document.activeElement)));
-    // up and down by the page, to the end and to the beginning
-    const found = page.getByText("Line 280."), before = await rest(found), high = await log.evaluate((log) => log.clientHeight);
+    // up and down by the page, to the end and to the beginning; the list of what was found, which has the same words, may still be closing
+    const found = log.getByText("Line 280."), before = await rest(found), high = await log.evaluate((log) => log.clientHeight);
     await page.keyboard.press("PageUp");
     ok(Math.abs(await rest(found) - before - high + 48) < 40, `${await rest(found) - before} of ${high}`);
     await page.keyboard.press("End");
@@ -13109,6 +13111,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     for (const link of ["/pane/pay", "/pane/pay/chat"]) {
       await open(link);
       await see(page.getByRole("log"));
+      // the screen is written down a moment after it is drawn
+      await until(async () => (await page.evaluate<string | null>("localStorage.getItem('ovis:next-last')"))?.startsWith("/pane/pay") === true);
       await page.goto("about:blank");
       await open("/");
       await until(() => new URL(page.url()).pathname === "/pane/pay");
@@ -16827,11 +16831,13 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => (pc.preferences["quickReplies"] as string[] | undefined)?.[0] === "hello");
     // window B hears of that late, and keeps what stood there before
     await until(() => page.evaluate(() => "saved" in document.documentElement.dataset));
-    // what it was told, and not what stands there by then: the PC may have given window B the newer one again
-    await page.evaluate(() => { addEventListener("storage", (event) => { const { key, newValue } = event as StorageEvent; if (key === "ovis:settings" && JSON.parse(newValue!).quickReplies?.[0] === "alpha") document.documentElement.dataset["older"] = "alpha"; }); });
-    // spelled otherwise than what may stand there still, as nobody is told of the same
-    await other.evaluate(() => localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), quickReplies: ["alpha"] }, null, 1)));
-    await until(() => page.evaluate(() => document.documentElement.dataset["older"] === "alpha"));
+    // told of it, and with nothing newer there yet, or it would not take the older one at all
+    await page.evaluate(() => { addEventListener("storage", (event) => { const { key, newValue } = event as StorageEvent; if (key === "ovis:settings" && newValue === localStorage.getItem(key) && JSON.parse(newValue!).quickReplies?.[0] === "alpha") document.documentElement.dataset["older"] = "alpha"; }); });
+    // the PC may give window B the newer one again right behind it: then it is written once more. Spelled otherwise than what may stand there still, as nobody is told of the same
+    await until(async () => {
+      await other.evaluate(() => localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), quickReplies: ["alpha"] }, null, 1)));
+      return page.evaluate(() => document.documentElement.dataset["older"] === "alpha");
+    });
     equal(await firstBox.inputValue(), "hello");
     const holdSecond = pc.hold(/\/api\/preferences/);
     await firstBox.fill("hello world");
