@@ -2469,6 +2469,48 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, ["pay gets one thought", "pay gets and another"]);
   } },
 
+  "who writes or dictates a message as the connection is lost keeps the keyboard, the words as they were corrected last and the files, and all of it goes once with Send": { size: { width: 1280, height: 800 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open();
+    const field = box(page), has = (): Promise<boolean> => field.evaluate((one) => one === one.ownerDocument.activeElement), chosen = page.locator(".composer").getByText("notes.txt");
+    /** As Safari gives what it hears: each time in the place of what it gave before. */
+    const hears = (words: readonly string[], had: number): Promise<void> => field.evaluate(async (one, { words, had }) => {
+      const field = one as unknown as { value: string; setSelectionRange(from: number, to: number): void; setRangeText(text: string, from: number, to: number, mode: string): void; dispatchEvent(event: Event): boolean }, from = field.value.length - had;
+      for (const data of words) {
+        field.setSelectionRange(from, field.value.length);
+        field.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertReplacementText", data }));
+        field.setRangeText(data, from, field.value.length, "end");
+        field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data }));
+        await new Promise((done) => { requestAnimationFrame(done); });
+      }
+    }, { words, had });
+    await field.click();
+    await page.keyboard.type("First: ");
+    await hears(["thi", "this"], 0);
+    await page.locator(".composer input[type=file], input[type=file]").first().setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("notes") });
+    await see(chosen);
+    await field.focus();
+    pc.off = true;
+    pc.cut();
+    await hears(["this is", "This is a test."], 4);
+    await page.locator(".connection").getByText(/No answer/).waitFor({ timeout: 15_000 });
+    ok(await has(), "the box has lost the keyboard");
+    await page.keyboard.type(" And more");
+    equal(await field.inputValue(), "First: This is a test. And more");
+    await see(chosen);
+    pc.off = false;
+    await until(async () => { pc.change("pay", { title: "It is back" }); return await page.getByText("It is back").count() > 0; });
+    ok(await has(), "the box has lost the keyboard as the connection came back");
+    await page.keyboard.type("!");
+    equal(await field.inputValue(), "First: This is a test. And more!");
+    deepEqual(pc.typed, []);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await until(() => pc.typed.length > 0);
+    await until(async () => await field.inputValue() === "" && await chosen.count() === 0);
+    equal(pc.typed.length, 1);
+    match(pc.typed[0]!, /^pay gets First: This is a test\. And more! \S*notes\.txt$/);
+  } },
+
   "what is written while the connection is cut stays in the box, and nothing sends it as that comes back": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();
