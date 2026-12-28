@@ -62,7 +62,7 @@ function First({ to }: { to: Entrance }) {
   useEffect(() => { if (who || pcs.length > 0) setCleared(false); }, [who, pcs]);
   const look = useCallback(() => { if (account !== undefined) void (account?.who() ?? Promise.resolve(null)).then(setWho, () => setWho(null)); }, [account]);
   const manage = useCallback(() => to.account, [to]);
-  useEffect(() => { void to.account.then(setAccount); to.follow(() => setPcs(to.pcs())); }, [to]);
+  useEffect(() => { void to.account.then(setAccount); const now = (): void => setPcs(to.pcs()); to.follow(now); now(); }, [to]);
   useEffect(() => { look(); return account?.follow(look); }, [account, look]);
 
   /** Of an account that has none here: that it has none at all, or that this device cannot open them, as where its key was not registered. */
