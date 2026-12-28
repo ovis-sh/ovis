@@ -2599,6 +2599,13 @@ export const MENU_WAYS: Ways = {
     await see(one.getByText(/ is not there any more, so it went nowhere\.$/));
     equal(await sends.count(), 0);
     ok(!(await page.evaluate<string>("JSON.stringify(localStorage)")).includes("expected 3"));
+    // nor does a window that is opened while nobody knows which run is there
+    await page.keyboard.press("Escape");
+    await gone(one);
+    await beginsAnew(page, pc, undefined);
+    await row(page, "workspace", "|refund").locator("small").click();
+    await see(one.getByText("1 more on GitHub"));
+    equal(await sends.count(), 0);
     deepEqual(pc.typed, []);
   } },
 

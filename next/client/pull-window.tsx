@@ -231,11 +231,11 @@ export function PullWindow({ pcs, drafts, asked: { of, url }, onClose }: { pcs: 
   const at = of.lastIndexOf("|"), pc = pcs.find(({ address }) => address === of.slice(0, at)), now = pc && workspacesOf(pc).find(({ id }) => id === of.slice(at + 1));
   const [was] = useState(now), workspace = now ?? was, pulls = was?.pulls ?? [], repo = reposOf(pulls), opens = now?.front ?? now?.panes[0], ones = pulls.map((pull): One => ({ ...pull, pane: opens, more: repo(pull.url) }));
   const direct = ones.find((one) => one.url === url), [chosen, choose] = useState<One | null>(null), one = chosen ?? direct, [times, setTimes] = useState(0), [stands, setStands] = useState<View["state"]>("open");
-  const anyPane = pc && workspacesOf(pc).flatMap((each) => panesOf(pc, each))[0], /** Where they can still be read once the last pane there has closed. */ [before] = useState(anyPane?.folder), /** Whose panes the window tells of: in the next run the same ids are other ones. */ [run] = useState(pc && countOf(pc));
+  const anyPane = pc && workspacesOf(pc).flatMap((each) => panesOf(pc, each))[0], /** Where they can still be read once the last pane there has closed. */ [before] = useState(anyPane?.folder), /** Whose panes the window tells of: in the next run the same ids are other ones. Not known right after herdr has ended, and then nothing is sent. */ [run] = useState(pc && countOf(pc));
   if (!pc) return null;
   const all = workspace ? ones : null, from = (one?.pane !== undefined && paneOf(pc, one.pane)) || anyPane, folder = from?.folder ?? before;
   // the agent of its workspace that somebody looked at last; without one there nothing can be sent
-  const its = one?.pane === undefined ? undefined : workspacesOf(pc).find(({ panes }) => panes.includes(one.pane!)), agents = its && !pc.watch && countOf(pc) === run ? panesOf(pc, its).filter(({ agent }) => agent !== null) : [], agent = agents.find(({ id }) => id === lastOf(pc.address, agents.map(({ id }) => id)));
+  const its = one?.pane === undefined ? undefined : workspacesOf(pc).find(({ panes }) => panes.includes(one.pane!)), agents = its && !pc.watch && run !== undefined && countOf(pc) === run ? panesOf(pc, its).filter(({ agent }) => agent !== null) : [], agent = agents.find(({ id }) => id === lastOf(pc.address, agents.map(({ id }) => id)));
   const to: To | null = agent ? { who: `${pc.address}|${run}|${agent.id}`, name: agent.title || agent.agent!.name, link: linkTo(pc, agent.id, ""), put: (words) => {
     const chat = `${pc.address}|${agent.id}`, draft = drafts.of(chat), next = draftBehind(draft, words);
     // never cut, nor put behind a command, which would run it: then the box stays as it was
