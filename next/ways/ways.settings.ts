@@ -940,7 +940,7 @@ export const SETTINGS_WAYS: Ways = {
     await see(page.locator("section.terminal .pane-canvas"));
   } },
 
-  "a page of the settings that needs a part more has it before what lies under them": { ...DESKTOP, async walk({ page, pc, open }) {
+  "a page of the settings that needs a part more has it before what lies under them": { ...DESKTOP, async walk({ pc, open }) {
     pc.gone("question:q1");
     const asked = (name: RegExp): number => pc.parts.findIndex((path) => name.test(path));
     await open("/settings/usage");
