@@ -406,9 +406,10 @@ export const SETTINGS_WAYS: Ways = {
     pc.runtimeMove = moveOf({ state: "moving", step: "building", done: 1, total: 4 }, "two");
     await see(window.locator("[data-step='now']").getByText("1/4"));
     equal(await window.locator("[data-step='done']").count(), 1);
-    // it stays with what the PC does, also between two answers
+    // the PC goes on by itself: whoever leaves is led back to it
     await page.keyboard.press("Escape");
-    await Bun.sleep(300);
+    await gone(window);
+    await sheet(page).getByRole("button", { name: "Moving…" }).click();
     await see(window.locator("[data-step='now']").getByText("1/4"));
     pc.runtimeMove = moveOf({ state: "done" }, "two");
     await see(window.getByText("Now running on herdr-core. To go back to herdr, switch the runtime again."));
@@ -503,14 +504,18 @@ export const SETTINGS_WAYS: Ways = {
     pc.runtimeMove = { available: false, reason: "no_herdr_core", install: { version: "0.1.30" }, status: { state: "idle" } };
     await page.reload();
     // it was installed, and the plan did not come: the next press shows that, though the PC installs it no second time
-    let installed = false;
-    pc.onMove = () => { if (installed) { pc.runtimeMove = moveOf(); return "herdr-core is installed"; } installed = true; pc.runtimeMove = "fails"; return undefined; };
+    pc.onMove = () => { pc.runtimeMove = "fails"; return undefined; };
     const installs = sheet(page).getByRole("button", { name: "Install and move…" });
     await installs.click();
     await see(sheet(page).getByRole("alert").getByText("the PC did not look"));
+    // why it was refused is told also where the plan does not come either
+    pc.onMove = () => "no room on the disk";
+    await installs.click();
+    await see(sheet(page).getByRole("alert").getByText("no room on the disk"));
+    pc.onMove = () => { pc.runtimeMove = moveOf(); return "herdr-core is installed"; };
     await installs.click();
     await see(window.locator('[data-moves="p1"]'));
-    deepEqual(pc.moveAsked.slice(2), [["POST /install", null], ["POST /install", null]]);
+    deepEqual(pc.moveAsked.slice(2), [["POST /install", null], ["POST /install", null], ["POST /install", null]]);
   } },
 
   "a key that is chosen in the settings works at once, and stands beside what it does": { ...DESKTOP, async walk({ page, pc, open }) {

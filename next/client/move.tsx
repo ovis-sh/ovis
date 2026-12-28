@@ -27,11 +27,12 @@ async function ask(own: PcView, path: string, { method = "POST", body, ms = ASKS
 export const planOf = (own: PcView, signal?: AbortSignal): Promise<Answer> => ask(own, "", { method: "GET", ...signal && { signal } }) as Promise<Answer>;
 /** Also where it was refused, or its answer did not come, the PC says what stands there now: it may be installed, and is not to be installed twice. */
 export async function install(own: PcView): Promise<Answer> {
-  let refused: unknown;
-  try { await ask(own, "/install", { ms: INSTALL_MS }); } catch (reason) { refused = reason; }
-  const now = await planOf(own);
-  if (refused !== undefined && !now.available) throw refused;
-  return now;
+  try { await ask(own, "/install", { ms: INSTALL_MS }); } catch (refused) {
+    const now = await planOf(own).catch(() => null);
+    if (now?.available) return now;
+    throw refused;
+  }
+  return planOf(own);
 }
 export const whyNot = (reason: unknown): string => say("Could not install: {detail}", { detail: wordsOf(reason) });
 
@@ -134,7 +135,7 @@ function Result({ plan, status }: { plan: MovePlan; status: Extract<MoveStatus, 
 const NONE: MovePlan = { workspaces: [], panes: [], ready: false, revision: "" };
 /** Shows what becomes of every pane, begins the move, and stays with it until it is over. `hears` keeps the PC's last answer for the row that opened this. */
 export function Move({ own, answer, hears, moved, onSwitch, onClose }: { own: PcView; answer: Answer; hears: (answer: Answer) => void; /** It is done: the PC begins anew on herdr-core. */ moved: () => void; onSwitch: () => void; onClose: () => void }): ReactNode {
-  const [busy, setBusy] = useState(false), [looks, setLooks] = useState(false), /** Something is being done, which the window stays with; a plan that is only asked for anew holds nobody. */ stays = (busy && !looks) || answer.status.state === "moving", [failed, setFailed] = useState<string | null>(null), [seen, setSeen] = useState(false), [all, setAll] = useState<MoveStopAllOffer | null>(null), [agreed, setAgreed] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false), [looks, setLooks] = useState(false), /** Something is asked of the PC, which the window stays with; a plan that is only asked for anew holds nobody, nor does what the PC goes on with by itself: the row leads back to that. */ stays = busy && !looks, [failed, setFailed] = useState<string | null>(null), [seen, setSeen] = useState(false), [all, setAll] = useState<MoveStopAllOffer | null>(null), [agreed, setAgreed] = useState<string | null>(null);
   const { status } = answer, { state } = status, ended = state === "rolled_back" || state === "interrupted";
   const view = state === "waiting" || state === "moving" || state === "done" ? state : ended && !seen ? "result" : "plan", plan = answer.available ? answer.plan : NONE;
   // what a press has just read is not put back by an answer from before it
