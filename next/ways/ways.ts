@@ -2119,6 +2119,25 @@ export const WAYS: Ways = {
     equal(new Set(from).size, from.length - 1);
   } },
 
+  "a message that its PC did not take comes back into the box once, though two windows are open on that chat": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    await open();
+    await see(page.getByText("원인은 재시도였습니다."));
+    const { other } = await besideIt(page, pc), at = [page, other];
+    // which of the two is first is up to them: so more than once, and from both
+    for (let n = 0; n < 6; n++) {
+      const text = `Only once, ${n}`;
+      pc.next = (request) => ({ request, result: "refused", why: "signed_out" });
+      await write(at[n % 2]!, text);
+      for (const one of at) await until(async () => await one.locator(".mine").count() === 0 && await box(one).inputValue() !== "");
+      await page.waitForTimeout(300);
+      deepEqual(await Promise.all(at.map((one) => box(one).inputValue())), [text, text]);
+      await box(page).fill("");
+      await until(async () => await box(other).inputValue() === "");
+    }
+  } },
+
   "a message written for a conversation that is over goes nowhere, until it is sent again": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open();

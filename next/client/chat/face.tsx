@@ -138,16 +138,25 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
   // into the box, with their files where they were sent from here, before what was begun since; and out of the chat, whose record does not have them
   const returned = (messages: Back): void => {
     const all = messages.map(({ request, text }): Draft => {
-      const { what, why } = outbox.items().find((item) => item.request === request) ?? {};
+      const what = outbox.items().find((item) => item.request === request)?.what;
       outbox.forget(request);
-      if (why) setLacks(t.why[why]);
       return what?.kind === "message" ? asDraft(what) : { text, files: [] };
     });
     all.push(drafts.of(draftKey));
     drafts.put(draftKey, all.reduce((before, next) => joined(before, next)));
   };
+  // every window on this chat sees that its PC refused one, and they have one box: the first takes it. `puts` does it at once, without harm to what is being composed there
+  const recovers = async (requests: readonly string[], puts: (then: () => void) => void): Promise<void> => {
+    // the last first, as each goes before what is there
+    for (const request of requests.toReversed()) await outbox.take(request, () => {
+      const { what, why } = outbox.items().find((item) => item.request === request) ?? {};
+      if (what?.kind !== "message") return false;
+      puts(() => { if (why) setLacks(t.why[why]); drafts.put(draftKey, joined(asDraft(what), drafts.of(draftKey))); });
+      return true;
+    }, true);
+  };
   // Keep a refused first message in the box, ahead of anything written since.
-  const [lacks, setLacks] = useState<string | null>(null), lost = sent.some((one) => one.what.kind === "message" && isOpen(one)) ? [] : sent.flatMap(({ request, what, state, why }) => what.kind === "message" && state === "refused" && (why === "not_installed" || why === "signed_out" || why === "linked" || (what.begun && (why === "conversation" || why === "no_agent"))) ? [{ request, text: what.text }] : []);
+  const [lacks, setLacks] = useState<string | null>(null), lost = sent.some((one) => one.what.kind === "message" && isOpen(one)) ? [] : sent.flatMap(({ request, what, state, why }) => what.kind === "message" && state === "refused" && (why === "not_installed" || why === "signed_out" || why === "linked" || (what.begun && (why === "conversation" || why === "no_agent"))) ? [request] : []);
   const opened = useOpened((pane.handed ?? pane.page) !== undefined), hands = useHands((pane.hands ?? []).length > 0);
   const last = question && answerTo(sent, address, question), taken = last?.state === "delivered" ? last.request : undefined;
   // one that was taken before the question came up: somebody has come back to it since
@@ -171,7 +180,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
       {pc.watch && <p className="flex-none px-safe-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] text-center text-sm text-dim">{t.onlyWatches}</p>}
       {/* a dialog that only the terminal can answer leaves nothing to write */}
       {!pc.watch && pane.agent && (!question || question.write || question.options.length > 0) && <Composer address={address} pane={now} front={front} seen={seen} live={connected} earlier={place && (() => import("../new.tsx").then(({ earlierOf }) => earlierOf(pc, place, pane)).catch(() => null))} unsaid={unsaid} drafts={drafts} draftKey={draftKey} model={model} asked={question && { question, answered, answer }} conversation={() => reader.end().conversation}
-        lacks={lacks} lost={lost} returned={returned}
+        lacks={lacks} lost={lost} recovers={recovers} returned={returned}
         holds={() => { const end = reader.end(); return (text, files, pictures) => { chat.current?.toEnd(); return hold({ request: uuid(), address, pane: pane.id, made: Date.now(), run, what: { kind: "message", text, files: outgoing({ files, pictures }), ...end } }); }; }}
         send={(text, files, pictures, mark) => {
           const all = outgoing({ files, pictures });
