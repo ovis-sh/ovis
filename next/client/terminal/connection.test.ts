@@ -7,6 +7,8 @@ import { TerminalConnection } from "./connection.ts";
 let typed: string, agent: boolean, question: string | null | undefined, hides: boolean;
 /** The line to the PC: whether one gets through, and what waits on a slow one. */
 let up: boolean, slow: (() => void)[] | null, sockets: Socket[], line: TerminalConnection;
+/** It is a console of Windows. */
+let windows: boolean;
 /** How much was typed before this viewer came. */
 let from: number;
 /** What the PC tells whoever comes back, where it goes on from what was shown there; null: a whole new screen. */
@@ -24,7 +26,7 @@ class Socket {
       if (!up) return this.cut();
       const known = new URL(url).searchParams.has("mark");
       if (!known) from = typed.length;
-      this.says({ type: "here", mark: "one", typed: known ? typed.length - from : null, goes_on: known && goesOn !== null, types: true });
+      this.says({ type: "here", mark: "one", typed: known ? typed.length - from : null, goes_on: known && goesOn !== null, types: true, ...windows && { console: true } });
       if (known && goesOn) return goesOn(this);
       this.shows("$ ");
     });
@@ -51,7 +53,7 @@ const real = Date.now.bind(Date), clock = spyOn(Date, "now"), before = { window:
 /** Time that has gone by, though nobody waits for it here. */
 let ahead = 0;
 beforeEach(async () => {
-  [typed, agent, question, hides, up, slow, sockets, goesOn] = ["", true, null, false, true, null, [], null];
+  [typed, agent, question, hides, up, slow, sockets, goesOn, windows] = ["", true, null, false, true, null, [], null, false];
   clock.mockImplementation(() => real() + ahead);
   Object.assign(globalThis, { window: new EventTarget(), document: Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true }), location: { origin: "http://desk.test" }, WebSocket: Socket });
   opens();
@@ -79,6 +81,18 @@ const is = async (there: string, here: string | null = null): Promise<void> => {
   for (const until = performance.now() + 500; performance.now() < until && (typed !== there || line.line().held !== here);) await Bun.sleep(5);
   expect([typed, line.line().held]).toEqual([there, here]);
 };
+
+it("knows of a console of Windows only as long as the PC that said so is there: another one may run behind the same address by then", async () => {
+  expect(line.isConsole()).toBe(false);
+  windows = true;
+  await gap(1);
+  expect(line.isConsole()).toBe(true);
+  sockets.at(-1)!.cut();
+  expect(line.isConsole()).toBe(false);
+  windows = false;
+  await gap(1);
+  expect(line.isConsole()).toBe(false);
+});
 
 it("types what was pressed before the first screen as it is, and leaves an Enter of a gap to the person, with all that came after it", async () => {
   line.close();

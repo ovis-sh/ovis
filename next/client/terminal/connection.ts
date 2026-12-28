@@ -171,8 +171,8 @@ export class TerminalConnection {
   /** How long a word to the PC and back takes, in milliseconds; undefined until one has. */
   readonly roundTrip = (): number | undefined => this.#takes;
   /** Whether what is typed goes to the program at once, and nobody else types there as far as the PC knows. */
-  /** It is a console of Windows, which has a word of its own for Ctrl+Enter (packages/terminal/keys.ts). */
-  readonly isConsole = (): boolean => this.#console;
+  /** It is a console of Windows, which has a word of its own for Ctrl+Enter (packages/terminal/keys.ts). Until the PC has said so on this connection nobody knows: it may run something else by now. */
+  readonly isConsole = (): boolean => this.#greeted && this.#console;
   readonly byItself = (): boolean => this.#goes() && !this.#held.length && this.#line.types && this.#company === false;
   readonly subscribe = (changed: () => void): (() => void) => {
     this.#changed.add(changed);
@@ -682,7 +682,7 @@ export class TerminalConnection {
 }
 
 /** An Enter, also with other keys held, and as a console of Windows has it (herdr-input.ts, WINDOWS_CTRL_ENTER); within a paste that the program takes as one there is none. */
-const ENTER = new RegExp(`${"\x1b"}\\[200~.*?${"\x1b"}\\[201~|(${"\x1b"}?[\r\n]|${"\x1b"}(?:OM|\\[13(?:;[\\d:]+)?u|\\[27;\\d+;13~|\\[13(?:;\\d+)+_(?:${"\x1b"}\\[13(?:;\\d+)+_)?))`, "gs");
+const ENTER = new RegExp(`${"\x1b"}\\[200~.*?${"\x1b"}\\[201~|(${"\x1b"}?[\r\n]|${"\x1b"}(?:OM|\\[13(?:;[\\d:]+)?u|\\[27;\\d+;13~|\\[13(?:;\\d+){5}_(?:${"\x1b"}\\[13(?:;\\d+){5}_)?))`, "gs");
 const PLAIN = new RegExp(`^(?:[\r\n]|${"\x1b"}(?:OM|\\[13u))+$`);
 /** A letter for each byte. */
 const LATIN1 = new TextDecoder("latin1");
