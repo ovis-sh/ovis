@@ -4441,6 +4441,22 @@ export const TERMINAL_WAYS: Ways = {
     await goes("\r");
   } },
 
+  "a line for an agent that ends in a line break is one paste without it, and one Enter behind that": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await chosen(page, { settings: { terminalInputMode: "line" } });
+    const agent = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" }), sent = "\x1b[200~look at it\rand mend it\x1b[201~\r";
+    agent.print("\x1b[?2004h> ");
+    await open(TERMINAL);
+    await shows(page, ">");
+    agent.typed = "";
+    await line.fill("look at it\nand mend it\n");
+    await tap(page.getByRole("button", { name: "Send", exact: true }));
+    // its Enter goes a moment after the words, and a second one would come within the next
+    await until(() => agent.typed.length >= sent.length);
+    await Bun.sleep(1_000);
+    equal(agent.typed, sent);
+  } },
+
   "a quick reply that ends in a line break presses Enter once, and so does a line pasted while the input line is shut": { async walk({ page, pc, open }) {
     await chosen(page, { settings: { quickReplies: ["apt install jq\n"], keyBarItems: [{ type: "panel", panel: "replies" }, { type: "control", control: "paste" }] } });
     const shell = pc.terminal("log"), bar = page.locator(".terminal").getByRole("group", { name: "Terminal keys", exact: true });
