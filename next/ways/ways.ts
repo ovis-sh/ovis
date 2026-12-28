@@ -9485,7 +9485,6 @@ export const WAYS: Ways = {
     await page.evaluate("{ const Whole = URL; globalThis.URL = function (of, by) { if (of === location.href) throw new Error('no address'); return new Whole(of, by); }; }");
     pc.change("pay", { status: "working" });
     await see(page.getByText("Ovis stopped on a mistake of its own."));
-    await see(page.getByRole("link", { name: "Open in the old Ovis" }));
     // whoever reports it has something to send along, and nobody fears for the agents
     await see(page.getByText("Your agents and terminals keep running."));
     await page.evaluate("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { globalThis.taken = text; } } })");
@@ -9911,25 +9910,11 @@ export const WAYS: Ways = {
     await page.goBack();
     await until(() => new URL(page.url()).pathname === "/pane/count");
     await see(page.locator(".pane"));
-    // what only the earlier page has is asked of the PC as that
-    const asked = page.waitForRequest((request) => request.isNavigationRequest() && request.url().includes("today=1"));
-    await open("/?settings=about&section=about").catch(() => {});
-    const { searchParams } = new URL((await asked).url());
-    deepEqual(["settings", "section"].map((name) => searchParams.get(name)), ["about", "about"]);
-    // and a code in such an address is left for that one, which takes it: nothing begins here meanwhile
-    const asks: string[] = [], earlier = /[?&]today=1/;
-    await page.goto("about:blank");
-    page.on("request", (request) => { if (request.url().includes("/api/")) asks.push(request.url()); });
-    // an answer without a page leaves the one that was to go
-    await page.route(earlier, (route) => route.fulfill({ status: 204 }));
-    const leaves = page.waitForRequest((request) => earlier.test(request.url()));
-    // which the driver would wait for
-    open("/?settings=about&section=about&pair=123456").catch(() => {});
-    equal(new URL((await leaves).url()).searchParams.get("pair"), "123456");
-    // the first that these screens do is to take the code off the address
-    await until(() => page.evaluate<boolean>("document.readyState === 'complete'"));
-    equal(await page.evaluate("new URLSearchParams(location.search).get('pair')"), "123456");
-    deepEqual(asks, []);
+    // a link that asked for the earlier page, one to a group that is gone, and one to a file of no pane
+    for (const [from, to] of [["/?today=1", "/"], ["/?settings=menu&today=%2Fpane%2Fcount", "/settings"], ["/?settings=about&section=plugins", "/settings/about"], ["/?file=%2Fa.md", "/"]] as const) {
+      await open(from);
+      await until(() => { const { pathname, search } = new URL(page.url()); return pathname + search === to; }).catch(() => equal(page.url(), to, from));
+    }
   } },
 
   "a rollback to the earlier client leaves no request to stay there on the next update": { async walk({ page, pc, open }) {
@@ -9942,6 +9927,23 @@ export const WAYS: Ways = {
     equal(link.searchParams.get("pane"), "export");
     equal(link.searchParams.has("today"), false);
     equal(await page.evaluate(() => localStorage.getItem("ovis:screens")), null);
+  } },
+
+  "a PC that hands out these screens but takes nothing they ask, as behind a proxy, says so once and is not loaded again and again": { async walk({ page, pc, open }) {
+    await open("/pane/export");
+    await written(page);
+    // the page itself still comes, and all else is answered by a page of somebody else's
+    await page.route((url) => url.pathname.startsWith("/v1/"), (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+    await page.routeWebSocket((url) => url.pathname.startsWith("/v1/"), (ws) => { void ws.close(); });
+    // by which a PC says that its page is of these screens
+    await page.route((url) => url.pathname === "/", (route) => route.request().isNavigationRequest() ? route.continue() : route.fulfill({ contentType: "text/html", body: '<!doctype html><meta name="ovis-new-first" content="1">' }));
+    let loads = 0;
+    page.on("request", (request) => { if (request.isNavigationRequest()) loads += 1; });
+    pc.cut();
+    await see(page.locator("[data-broke]"));
+    await Bun.sleep(3_000);
+    equal(loads, 0);
+    equal(new URL(page.url()).pathname, "/pane/export");
   } },
 
   "a closed workspace in an old link never guesses a pane on a wide window or a phone": { async walk({ page, open }) {
@@ -10079,27 +10081,23 @@ export const WAYS: Ways = {
     equal(new URL(page.url()).pathname, "/pane/count");
   } },
 
-  "a link of the old client for new work on an older PC keeps that PC in reach": { async walk({ page, pcs, open }) {
+  "a link of the old client for new work on an older PC keeps that PC in reach": { async walk({ page, pc, pcs, open }) {
     pcs.get("hatch")!.old = true;
+    pc.dev.addresses = { hatch: "https://hatch.example" };
     await open("/pc/hatch/new");
-    const link = page.getByRole("dialog", { name: /^New workspace/ }).getByRole("link", { name: "Open in the old Ovis" });
+    const dialog = page.getByRole("dialog", { name: /^New workspace/ }), link = dialog.getByRole("link", { name: "Open its own page" });
     await see(link);
-    const at = new URL((await link.getAttribute("href"))!, page.url());
-    deepEqual(["machine", "today", "new"].map((key) => at.searchParams.get(key)), ["hatch", "1", "workspace"]);
-    // with all that a link says of it
-    await open("/pc/hatch/new?cwd=%2Fsrv&name=Fix&agent=shell&first=Go");
-    await see(link);
-    const { searchParams } = new URL((await link.getAttribute("href"))!, page.url());
-    deepEqual(["machine", "new", "cwd", "name", "agent", "first"].map((key) => searchParams.get(key)), ["hatch", "workspace", "/srv", "Fix", "shell", "Go"]);
+    equal(await link.getAttribute("href"), "https://hatch.example");
+    await see(dialog.getByText("Update Ovis there to see it here"));
   } },
 
-  "a link of the old client to a PC with an Ovis from before these screens opens it there": { async walk({ page, pcs, open }) {
+  "a link to a pane of a PC whose Ovis is too old for these screens says so, and where that one opens": { async walk({ page, pc, pcs, open }) {
     pcs.get("hatch")!.old = true;
-    await page.context().route(/\/\?machine=/, (route) => route.fulfill({ contentType: "text/html", body: "The earlier screens" }));
+    pc.dev.addresses = { hatch: "https://hatch.example" };
     await open("/pc/hatch/pane/flag/terminal?ws=landing");
-    await see(page.getByText("The earlier screens"));
-    const { searchParams } = new URL(page.url());
-    deepEqual(["machine", "pane", "view", "ws"].map((name) => searchParams.get(name)), ["hatch", "flag", "terminal", "landing"]);
+    await see(page.getByText("Update Ovis there to see it here"));
+    equal(await page.getByRole("link", { name: "Open its own page" }).first().getAttribute("href"), "https://hatch.example");
+    equal(new URL(page.url()).pathname, "/pc/hatch/pane/flag/terminal");
   } },
 
   "what somebody left in the old client goes on here, and what they leave here goes on there": { async walk({ page, open }) {
@@ -14088,7 +14086,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.addInitScript(`{
       let changed = () => {}, own = { address: "", id: null, name: "", again: () => { globalThis.tries = (globalThis.tries ?? 0) + 1; } };
       globalThis.because = (cause) => { own = { ...own, cause }; changed(); };
-      globalThis.ovisWay = (near) => ({ ...near, served: false, pcs: { list: () => [own], follow: (call) => { changed = call; } } });
+      globalThis.ovisWay = (near) => ({ ...near, served: false, why: (pc) => "/first" + pc, pcs: { list: () => [own], follow: (call) => { changed = call; } } });
     }`);
     await open("/pane/pay");
     await see(page.getByRole("log", { name: "Chat" }));
@@ -14110,6 +14108,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.evaluate("because('other')");
     await see(says.filter({ hasText: /^It cannot be opened from here just now\./ }));
     equal(await page.getByRole("link", { name: "See why" }).count(), 1);
+    // the app says where that PC is tried again and says what is wrong
+    equal(await page.getByRole("link", { name: "See why" }).getAttribute("href"), "/first");
     await page.evaluate("because('relay')");
     await see(says.filter({ hasText: /^Relay not reached\. Check your network\./ }));
     await page.evaluate("because('places')");
@@ -14148,20 +14148,26 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     const asked: string[] = [], hatch = pcs.get("hatch")!, desk = pc.entities.get("pc") as Pc;
     page.on("websocket", (socket) => { if (socket.url().includes("/v1/events")) asked.push(socket.url()); });
     hatch.old = true;
+    pc.dev.addresses = { hatch: "https://hatch.example" };
     const others = (update: "offered" | "runs"): void => pc.put({ ...desk, others: desk.others!.map((other) => other.id === "hatch" ? { ...other, update } : other) });
     others("offered");
     await open("/");
     await see(page.getByText("cli-tools"));
     const row = page.getByRole("region", { name: "호스트해치" });
     await see(row.getByText("Update Ovis there to see it here"));
-    // the old Ovis shows that PC still: with its list, or with the pane somebody had open there last. It must not lead back here at once
-    const stays = "&today=1";
-    const old = row.getByRole("link", { name: "Open in the old Ovis" });
-    equal(await old.getAttribute("href"), `/?machine=hatch&sidebar=shown${stays}`);
-    await page.evaluate(() => localStorage.setItem("ovis:last-viewed-pane", JSON.stringify([["pc:hatch:hatch", "w1:p2"]])));
+    // its own page shows that PC still, beside this one
+    const old = row.getByRole("link", { name: "Open its own page" });
+    deepEqual([await old.getAttribute("href"), await old.getAttribute("target")], ["https://hatch.example", "_blank"]);
+    // no other PC and no window that only watches is told where it is, and it is kept nowhere
+    ok(!JSON.stringify(await page.evaluate("new Promise((done) => { indexedDB.open('ovis-next').onsuccess = ({ target }) => { target.result.transaction('kept').objectStore('kept').getAll().onsuccess = (all) => done(all.target.result); }; })")).includes("hatch.example"));
+    // by an address that is this PC itself for whoever is on it; and one that is reached through the relay has none here
+    pc.dev.addresses = { hatch: "http://127.0.0.1:9" };
     await page.reload();
-    await see(old);
-    equal(await old.getAttribute("href"), `/?machine=hatch&ws=w1&pane=w1%3Ap2&view=${stays}`);
+    await until(async () => await old.getAttribute("href") === "http://127.0.0.1:9");
+    pc.dev.addresses = {};
+    await page.reload();
+    await see(row.getByText("Until then it opens on that PC itself, or at app.ovis.sh and in the app where you added it."));
+    equal(await old.count(), 0);
     await row.getByRole("button", { name: "Update Ovis", exact: true }).tap();
     await until(() => hatch.updates === 1);
     others("runs");
@@ -14171,9 +14177,9 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.getByRole("region", { name: "맥미니" }).getByText(/^No answer\..* · Last seen/));
     hatch.old = false;
     await see(page.getByText("landing"));
-    equal(await row.getByText(/Update|Updating|answer|old Ovis/).count(), 0);
+    equal(await row.getByText(/Update|Updating|answer|its own page/).count(), 0);
     // one for each time that it was opened
-    equal(asked.length, 2);
+    equal(asked.length, 3);
   } },
 
   "the PCs stand as somebody put them in the old client, and one that is off asks for nobody": { async walk({ page, pc, pcs, open }) {
@@ -17268,8 +17274,6 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.getByRole("link", { name: "About" }).click();
     await see(page.getByText("Running v0.5.19"));
     equal(await page.getByText("new client").count(), 0);
-    const otherHref = await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Other settings" }).getAttribute("href");
-    match(otherHref ?? "", /\/\?settings=menu|\/$/);
     await page.getByRole("button", { name: "Close settings" }).click();
     await page.waitForURL("**/pane/pay");
     await see(log);
@@ -17600,7 +17604,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   "settings list their pages in the order and under the headings of today's, on a phone too": { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const list = (within: string): Promise<string[]> => page.evaluate((within) => [...document.querySelectorAll(`${within} :is(a, p, h2)`)].map((one) => one.textContent.trim()), within);
-    const pages = ["Appearance", "Chat", "Terminal", "Alerts", "Shortcuts", "Agents", "Agents", "Permissions", "Models", "Usage", "Connections", "Runtime", "PCs & devices", "GitHub", "Experimental", "About", "Other settings"];
+    const pages = ["Appearance", "Chat", "Terminal", "Alerts", "Shortcuts", "Agents", "Agents", "Permissions", "Models", "Usage", "Connections", "Runtime", "PCs & devices", "GitHub", "Experimental", "About"];
     await open("/settings/chat");
     await see(page.getByRole("heading", { name: "Chat", level: 1 }));
     deepEqual(await list("nav[aria-label=Settings]"), pages);
@@ -18787,7 +18791,7 @@ const sizeOf = (jpeg: Buffer): string => `createImageBitmap(new Blob([Uint8Array
 export const sleepy = `{ const { arrayBuffer } = Blob.prototype, woken = new Set(), asleep = []; window.wake = () => { for (const { name, go } of asleep.splice(0)) { woken.add(name); go(); } };
   Blob.prototype.arrayBuffer = function () { const { name = "" } = this, read = () => arrayBuffer.call(this); return name.startsWith("gone") ? Promise.reject(new Error("gone")) : name.startsWith("asleep") ? new Promise(() => {}) : name.startsWith("slow") && !woken.has(name) ? new Promise((done) => asleep.push({ name, go: () => done(read()) })) : read(); }; }`;
 /** One transaction that goes on and on: whatever the store is asked after it waits, as after the copy of a file whose app sleeps. Until `letsGo`. An empty page does so without anything of Ovis in it. */
-const blocks = async (on: Page): Promise<unknown> => (on.url() === "about:blank" && await on.goto(new URL("/v1/load", on.context().pages()[0]!.url()).href), on.evaluate(`new Promise((begun) => { ends = false; indexedDB.open("ovis-next").onsuccess = ({ target }) => {
+export const blocks = async (on: Page): Promise<unknown> => (on.url() === "about:blank" && await on.goto(new URL("/v1/load", on.context().pages()[0]!.url()).href), on.evaluate(`new Promise((begun) => { ends = false; indexedDB.open("ovis-next").onsuccess = ({ target }) => {
   const all = target.result.transaction("kept", "readwrite").objectStore("kept"), more = () => { begun(); if (!ends) all.get("none").onsuccess = more; };
   more();
 }; })`)), letsGo = (on: Page): Promise<unknown> => on.evaluate("ends = true");
