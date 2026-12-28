@@ -1,3 +1,4 @@
+import { composes } from "./keys.ts";
 import { later } from "./later.ts";
 import { screenAt } from "./way.ts";
 
@@ -24,7 +25,7 @@ export function takeKeys(): Taken {
   for (const type of ["keydown", "pointerdown"]) document.addEventListener(type, () => { used = true; }, { capture: true, signal });
   for (const type of ["compositionstart", "compositionend"]) field.addEventListener(type, () => { taken.composes = type === "compositionstart"; });
   // it would lead out of the field
-  field.addEventListener("keydown", (event) => { if (event.key !== "Tab" || waits?.taken !== taken) return; event.preventDefault(); field.setRangeText("\t", field.selectionStart, field.selectionEnd, "end"); });
+  field.addEventListener("keydown", (event) => { if (event.key !== "Tab" || composes(event) || waits?.taken !== taken) return; event.preventDefault(); field.setRangeText("\t", field.selectionStart, field.selectionEnd, "end"); });
   // each line of it would be a command at once, that nobody has seen there
   field.addEventListener("paste", (event) => { if (/[\r\n]/.test(event.clipboardData?.getData("text/plain") ?? "")) event.preventDefault(); });
   // a window that comes to the front again gives it back here

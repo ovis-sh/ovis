@@ -19,11 +19,12 @@ export function usePlus(pcs: readonly PcView[], chosen: string | undefined): New
   /** Pressed before it was here. Whoever went elsewhere since is not led away. */
   const [asked, ask] = useState<{ address: string; from: string; as: string } | null>(null);
   useEffect(() => {
-    if (!now || !asked) return;
+    const isHere = asked?.from === screenAt(location.href);
+    if (!asked || (isHere && !now)) return;
     ask(null);
     const pc = pcs.find(({ address }) => address === asked.address);
-    if (pc && asked.from === screenAt(location.href)) now.start(pc, asked.as); else letGo(asked.as);
-  }, [now, asked, pcs]);
+    if (now && pc && isHere) now.start(pc, asked.as); else letGo(asked.as);
+  });
   const early: NewSpace = {
     start: ({ address }) => {
       setLost(false);

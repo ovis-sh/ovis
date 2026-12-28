@@ -1281,6 +1281,61 @@ export const NEW_WAYS: Ways = {
     deepEqual([pc.terminal("fresh").typed, pc.terminal("pay").typed, pc.typed], ["", "", []]);
   } },
 
+  "what is typed for a new tab goes into that, though the answer to one that was asked for before it comes later": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const first = Promise.withResolvers<void>(), second = Promise.withResolvers<void>();
+    let asked = 0;
+    pc.onChange = async () => {
+      if ((asked += 1) === 1) { await first.promise; return "early"; }
+      await second.promise;
+      return "fresh";
+    };
+    let answered = 0;
+    page.on("requestfinished", (request) => { if (request.method() === "POST" && request.url().includes("/layout")) answered += 1; });
+    await open("/pane/pay");
+    const plus = page.getByRole("button", { name: "New tab", exact: true });
+    await plus.click();
+    await until(() => pc.layouts.length === 1);
+    await plus.click();
+    await until(() => pc.layouts.length === 2);
+    await typesAll(page);
+    second.resolve();
+    await until(() => answered === 1);
+    first.resolve();
+    await until(() => answered === 2);
+    // the PC tells of it after both answers
+    await page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
+    shellIn(pc);
+    await goesInto(page, pc);
+  } },
+
+  "a plus that is pressed before what makes the workspace has come holds the keyboard no more once somebody goes back by the keyboard": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const comes = await holdsBack(page, /\/new-space-[^/]*\.js/), field = page.locator("body > textarea");
+    await open("/pane/count/terminal");
+    await row(page, "agent", "|pay").click();
+    await until(() => path(page).startsWith("/pane/pay"));
+    await page.getByRole("button", { name: "New workspace", exact: true }).click();
+    await until(async () => await field.count() === 1);
+    await page.goBack();
+    await until(() => path(page).startsWith("/pane/count"));
+    await until(async () => await field.count() === 0);
+    comes();
+    await until(async () => !await page.getByRole("button", { name: "New workspace", exact: true }).isDisabled());
+    deepEqual(pc.layouts, []);
+  } },
+
+  "a Tab in the middle of a word that is composed is left to what composes it, also before what takes the keys has come": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.onChange = () => new Promise(() => {});
+    await holdsBack(page, /\/typed-ahead-[^/]*\.js/);
+    await open("/pane/pay");
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    const field = page.locator("body > textarea");
+    await until(async () => await field.count() === 1);
+    deepEqual(await field.evaluate((field: HTMLTextAreaElement) => [field.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", isComposing: true, bubbles: true, cancelable: true })), field.value]), [true, ""]);
+  } },
+
   "what takes the keys and comes just as somebody has left the new tab holds the keyboard no more either": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.onChange = () => shellIn(pc);

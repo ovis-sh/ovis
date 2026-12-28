@@ -105,7 +105,9 @@ export function useLayout(own: PcView, pc: PcView | undefined, workspace: Worksp
     if (makes) typeAhead(as);
     const outcome = await ask(pc!.address, what);
     if (makes && !("pane" in outcome && outcome.pane)) letGo(as);
-    if ("pane" in outcome && outcome.pane !== null) setMade({ pane: outcome.pane, from, as });
+    // the answer to an earlier one may come last
+    const passed = isPassed(as);
+    if ("pane" in outcome && outcome.pane !== null) { const { pane } = outcome; setMade((later) => passed && later ? later : { pane, from, as }); }
     return outcome;
   };
   const change = async (what: Change): Promise<boolean | null> => {
