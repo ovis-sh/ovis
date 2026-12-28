@@ -19,6 +19,7 @@ import { keptUnder, STORE_MS } from "./kept.ts";
 import { keysNow, onKey, useKey } from "./keys.ts";
 import { type Later, later } from "./later.ts";
 import { letters } from "./letters.ts";
+import { useFollow } from "./follow-focus.ts";
 import { follow } from "./linked.ts";
 import type { News } from "./news.ts";
 import { followLocks } from "./locks.ts";
@@ -204,14 +205,22 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
     else if (told && of.connection === "live" && !had.has(chosen)) go(HOME + path.replace(/\/pane\/[^/]+/, `/pane/${encodeURIComponent(told)}`), true);
   });
   const looked = here && set === undefined ? chosen : undefined, waiting = waitingAfter(pcs, looked)[0];
+  useFollow(looked === undefined ? undefined : of, at["pane"], drafts);
   const news = useNews();
   useEffect(() => { looks = looked; news?.look(looked); });
   const needs = inNeed(views), title = here && of && (at["path"] !== undefined && at["pane"] === undefined ? nameOf(placed(fileIn(path.slice(of.address.length + 1))).path) : at["pane"] !== undefined && paneOf(of, at["pane"])?.title);
   useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);
   useEffect(stands, []);
   useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
+  // another choice of what panes open in puts the one under the settings on it too
+  const opensIn = useSyncExternalStore(subscribeSettings, () => settings.opensWith), [openedIn, setOpenedIn] = useState(opensIn), turns = openedIn !== opensIn && set !== undefined && here?.Screen === PaneScreen;
+  useLayoutEffect(() => {
+    if (openedIn === opensIn) return;
+    setOpenedIn(opensIn);
+    if (turns && of) go(linkTo(of, at["pane"]!), true);
+  });
   // before the list is drawn, whose link to this pane leads to the face one sees
-  if (shown?.Screen === PaneScreen && !(of && at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
+  if (!turns && shown?.Screen === PaneScreen && !(of && at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
   const list = (hide?: () => void) => <Held as="list"><PullsHere pcs={pcs}><List {...given} chosen={chosen} hide={hide} /></PullsHere></Held>;
   const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><PullsHere pcs={pcs}><shown.Screen {...given} /></PullsHere></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
