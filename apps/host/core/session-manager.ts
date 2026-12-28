@@ -52,7 +52,8 @@ export class SessionManager {
       const ends = panes.filter((pane) => "paneId" in target ? pane.pane_id === paneId : "tabId" in target ? pane.tab_id === target.tabId : pane.workspace_id === target.workspaceId);
       const home = "workspaceId" in target ? target.workspaceId : ends[0]?.workspace_id, own = workspaces.find(({ workspace_id }) => workspace_id === home)?.worktree;
       // with all that a repository's own workspace has, a herdr that was set to ask nothing (confirm_close) ends the workspaces of its worktrees too; herdr-core does not
-      const cascades = own?.is_linked_worktree === false && capabilities().attach !== "hc";
+      // and none while the repository has another workspace of its own
+      const cascades = own?.is_linked_worktree === false && capabilities().attach !== "hc" && workspaces.every(({ workspace_id, worktree }) => workspace_id === home || worktree?.repo_key !== own.repo_key || worktree.is_linked_worktree);
       const isAll = "workspaceId" in target ? target.group || cascades : cascades && panes.every((pane) => pane.workspace_id !== home || ends.includes(pane));
       const group = own && isAll ? workspaces.filter(({ worktree }) => worktree?.repo_key === own.repo_key).map(({ workspace_id }) => workspace_id) : [];
       return {

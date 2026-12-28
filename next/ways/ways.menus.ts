@@ -2917,6 +2917,32 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.typed[1], "pay gets Held first");
   } },
 
+  "a held message that is thrown away while the browser's store hangs is not sent once that answers": { ...PC, on: "chromium", async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/pane/pay/chat");
+    const box = page.getByRole("combobox"), held = page.locator(".mine", { hasText: "Held first" });
+    await box.fill("Held first");
+    await box.press("Alt+Enter");
+    const send = held.getByRole("button", { name: "Send", exact: true });
+    await see(send);
+    // one transaction that never ends keeps all others waiting
+    await page.evaluate("new Promise((begun) => { indexedDB.open('ovis-next').onsuccess = ({ target }) => { const all = target.result.transaction('kept', 'readwrite').objectStore('kept'); const on = () => { begun(); if (!globalThis.answers) all.get('none').onsuccess = on; }; on(); }; })");
+    await send.click();
+    // it stands there twice while it is sent, and alone again once the store has not answered for a while
+    await until(async () => await held.count() === 2);
+    await until(async () => await held.count() === 1);
+    await held.getByRole("button", { name: "Discard", exact: true }).click();
+    await page.evaluate("globalThis.answers = true");
+    // whichever of the two the store did first, nothing of it is held any more
+    await gone(held.getByRole("button", { name: "Discard", exact: true }));
+    await box.fill("Said after it");
+    await box.press("Enter");
+    await until(() => pc.typed.some((typed) => typed.endsWith("Said after it")));
+    await settles(page);
+    deepEqual(pc.typed, ["pay gets Said after it"]);
+    equal(await held.count(), 0);
+  } },
+
   "a group of which one was locked while it was asked about loses none of its worktrees, and an agent locked meanwhile is left of several": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const locks = (id: string): Promise<void> => { pc.change(id, { locked: true }); /* the question lies over the page */ return see(page.locator(`[data-tab="${id}-tab"] [role=img][aria-label*="is locked"]`)); };

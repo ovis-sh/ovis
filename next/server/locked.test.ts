@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Pane } from "../protocol/v1.ts";
@@ -232,6 +232,52 @@ it("keeps the others where a new lock makes the folder again that somebody delet
   await here.lock("p1");
   rmSync(join(here.folder, "next-locks"), { recursive: true });
   expect([await here.lock("p2"), await here.told(), await here.change({ do: "close", pane: "p1" })]).toEqual([204, ["p1", "p2"], LOCKED]);
+});
+
+/** What a server that starts now would know of where a locked terminal stood that is missing. */
+const placesIn = (folder: string, name: string): unknown => JSON.parse(readFileSync(join(folder, name), "utf8"));
+const later = (act: () => void): void => { const { now } = Date; Date.now = () => now() + 61_000; try { act(); } finally { Date.now = now; } };
+
+it("writes down where a locked agent stands now, also where that is shorter than before, and nowhere once it is over", async () => {
+  await using here = pc();
+  const folder = join(here.folder, "next-locks"), locks = new Locks(folder), a = [{ id: "p1", term: "a" }], b = { id: "p2", term: "b" };
+  locks.reads([...a, b], () => ["t-with-a-long-name", "w-with-a-long-name"]);
+  locks.set({ id: "p1" }, true);
+  locks.reads([...a, b], () => ["t", "w"]);
+  expect(placesIn(folder, "a")).toEqual(["t", "w"]);
+  // its tab and workspace may be another's by the next start
+  locks.reads([b], () => ["t", "w"]);
+  expect(locks.misses("w")).toBe(true);
+  later(() => locks.reads([b], () => ["t", "w"]));
+  expect([placesIn(folder, "a"), locks.misses("w")]).toEqual([[], false]);
+  // it holds, should that come back after all
+  locks.reads([...a, b], () => ["t2", "w"]);
+  expect([locks.has({ id: "p1" }), placesIn(folder, "a")]).toEqual([true, ["t2", "w"]]);
+});
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("says so where a lock of today's Ovis cannot be dropped, and closes tabs all the same after a minute", async () => {
+  await using here = pc();
+  const folder = join(here.folder, "locks of its own"), locks = new Locks(folder, () => ["p1", "p9"]), all = [{ id: "p1", term: "a" }, { id: "p2", term: "b" }];
+  chmodSync(folder, 0o500);
+  try {
+    locks.reads(all, () => ["t", "w"]);
+    expect([locks.has({ id: "p1" }), locks.misses("w")]).toEqual([true, true]);
+    expect(() => locks.set({ id: "p1" }, false)).toThrow();
+    expect(locks.has({ id: "p1" })).toBe(true);
+    later(() => locks.reads(all, () => ["t", "w"]));
+    expect(locks.misses("w")).toBe(false);
+  } finally { chmodSync(folder, 0o700); }
+});
+
+it("lets go of an agent of today's Ovis that is not written down anew yet", async () => {
+  await using here = pc();
+  const folder = join(here.folder, "next-locks"), locks = new Locks(folder, () => []);
+  locks.reads([{ id: "p1", term: "a" }]);
+  // it goes by its earlier name still
+  writeFileSync(join(folder, "before p1"), "");
+  expect(locks.none).toBe(false);
+  locks.set({ id: "p1" }, false);
+  expect([locks.has({ id: "p1" }), locks.none]).toEqual([false, true]);
 });
 
 it("lets go of an agent whose lock somebody deleted with all others", async () => {
