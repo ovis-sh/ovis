@@ -529,6 +529,38 @@ export const PAGE_WAYS: Ways = {
     equal(await copied(3, 3, 7), "  third");
   } },
 
+  "what is marked in a file before its colours come stays marked, and they come once it is not": { ...DESKTOP, async walk({ page, pc, open }) {
+    const path = "/home/me/shop/first.ts", held: (() => void)[] = [];
+    pc.gone("question:q1");
+    pc.files.set(path, "const first = 1;\n\n  let third = 'set';\n\n\nlast(first, third);\n");
+    // the worker of the page would give the part that finds the colours past this
+    await page.addInitScript(() => { Reflect.deleteProperty(Navigator.prototype, "serviceWorker"); });
+    let isHeld = true;
+    // what the highlighter knows of TypeScript is a part by itself
+    await page.route(/\/assets\/ts-[^/]+\.js$/, async (route) => {
+      if (isHeld) await new Promise<void>((go) => { held.push(go); });
+      await route.continue();
+    });
+    await open(fileAt(path));
+    await see(page.locator('[data-n="6"]'));
+    await until(() => held.length > 0);
+    const box = linesOf(page), marked = (): Promise<string> => page.evaluate(() => getSelection()!.toString());
+    await box.evaluate((box) => {
+      const first = (n: number): Text => document.createTreeWalker(box.querySelector(`[data-n="${n}"]`)!, 4).nextNode() as Text;
+      getSelection()!.setBaseAndExtent(first(1), 6, first(6), 4);
+    });
+    const was = await marked();
+    ok(was.startsWith("first = 1;") && was.endsWith("last"), was);
+    isHeld = false;
+    for (const go of held) go();
+    // long enough for them to come
+    await page.waitForTimeout(1_500);
+    equal(await marked(), was);
+    equal(await box.locator("span").count(), 0);
+    await page.evaluate(() => { getSelection()!.removeAllRanges(); });
+    await until(async () => await box.locator("span").count() > 0);
+  } },
+
   "an empty file is empty and no fault": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.files.set("/home/me/shop/empty.ts", "");

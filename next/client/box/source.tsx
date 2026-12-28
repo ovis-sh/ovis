@@ -6,16 +6,30 @@ import { t } from "./words.ts";
 
 export const languageOf = (path: string): string => { const name = nameOf(path).toLowerCase(); return name.includes(".") ? name.split(".").at(-1)! : name; };
 
+/** Whether somebody marks something in lines, or has. */
+const isMarked = (): boolean => { const chosen = getSelection(), at = chosen?.anchorNode; return document.querySelector(".lines:active") !== null || (!!chosen && !chosen.isCollapsed && !!(at instanceof Element ? at : at?.parentElement)?.closest(".lines")); };
+/** Once nothing is marked: in lines that are drawn anew a mark goes to the beginning of each, and that would be copied. */
+const unmarked = (signal: AbortSignal): Promise<void> => new Promise((done) => {
+  const look = (): void => { if (!isMarked()) done(); };
+  look();
+  document.addEventListener("selectionchange", look, { signal });
+  // the lines are pressed until this is over
+  for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => { setTimeout(look); }, { signal });
+});
+
 /** The lines of each text in the colours of what `path` is; null until they are here, and for a language nobody knows or a long text. */
 export function useColours(path: string, texts: readonly string[]): Token[][][] | null {
   const [done, setDone] = useState<{ of: readonly string[]; lines: Token[][][] } | null>(null);
   useEffect(() => {
-    let here = true;
-    Promise.all(texts.map((text) => coloured(text, languageOf(path)))).then((all) => {
+    const over = new AbortController(), { signal } = over;
+    Promise.all(texts.map((text) => coloured(text, languageOf(path)))).then(async (all) => {
       const lines = all.flatMap((tokens) => tokens ? [byLine(tokens)] : []);
-      if (here && lines.length === texts.length) setDone({ of: texts, lines });
-    }, () => {});
-    return () => { here = false; };
+      if (signal.aborted || lines.length !== texts.length) return;
+      await unmarked(signal);
+      if (!signal.aborted) setDone({ of: texts, lines });
+      over.abort();
+    }).catch(() => {});
+    return () => { over.abort(); };
   }, [path, texts]);
   return done?.of === texts ? done.lines : null;
 }
