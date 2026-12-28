@@ -14664,7 +14664,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   "on app.ovis.sh the alerts of this device are turned on and off and tried in the settings and by the bell, and what was refused is said": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, open }) {
     // the shell hands the switch in, as it knows the way to the PC; the browser is asked by the press itself
     await page.addInitScript(`{
-      globalThis.Notification = class { static get permission() { return sessionStorage.getItem("may") ?? "default"; } static requestPermission() { sessionStorage.setItem("may", sessionStorage.getItem("says") ?? "granted"); return Promise.resolve(this.permission); } };
+      globalThis.Notification = class { static get permission() { return sessionStorage.getItem("may") ?? "default"; } static requestPermission() { if (sessionStorage.getItem("waits")) return new Promise((answers) => { globalThis.answers = () => { sessionStorage.setItem("may", "granted"); answers("granted"); }; }); sessionStorage.setItem("may", sessionStorage.getItem("says") ?? "granted"); return Promise.resolve(this.permission); } };
       const did = (what, is) => { sessionStorage.setItem("did", [sessionStorage.getItem("did"), what].filter(Boolean).join(" ")); return Promise.resolve(is); };
       globalThis.ovisWay = (near) => ({ ...near, served: false, troubled: () => Promise.resolve(sessionStorage.getItem("fails") ? undefined : null),
         alerts: { can: true, on: () => { const how = sessionStorage.getItem("fails"); return did("on", true).then(async () => {
@@ -14705,6 +14705,27 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(async () => await bell.getAttribute("aria-pressed") === "true");
     equal(await did(), "on test test anew off on");
     equal(await page.evaluate("sessionStorage.getItem('early')"), null, "they are said to be on before they are");
+    // turned off elsewhere while the question stands open: that holds
+    const elsewhere = (on: boolean): Promise<void> => page.evaluate((on) => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), alertsOn: on })); dispatchEvent(new StorageEvent("storage", { key: "ovis:settings" })); }, on);
+    await elsewhere(false);
+    await page.evaluate("sessionStorage.setItem('may', 'default'); sessionStorage.setItem('waits', '1'); sessionStorage.removeItem('did')");
+    await bell.click();
+    await until(() => page.evaluate("globalThis.answers !== undefined"));
+    equal(await bell.getAttribute("aria-pressed") === "true", false);
+    await elsewhere(false);
+    await page.evaluate("globalThis.answers()");
+    await page.waitForTimeout(500);
+    equal(await did(), null);
+    equal(await page.evaluate("JSON.parse(localStorage.getItem('ovis:settings')).alertsOn"), false);
+    // and one that nobody answers holds up no later press
+    await page.evaluate("sessionStorage.setItem('may', 'default')");
+    await page.reload();
+    await bell.click();
+    await until(() => page.evaluate("globalThis.answers !== undefined"));
+    await page.evaluate("sessionStorage.removeItem('waits')");
+    await bell.click();
+    await until(async () => await bell.getAttribute("aria-pressed") === "true");
+    equal(await did(), "on");
     // where nothing comes of it they are not said to be on
     for (const how of ["says no", "throws"]) {
       await bell.click();

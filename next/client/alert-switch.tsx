@@ -24,7 +24,7 @@ async function turn(): Promise<void> {
     else {
       const words = canAlert() ? t.alertsBlocked : await why();
       // the open page needs nobody's leave
-      setAlerts(true);
+      if (!canAlert()) setAlerts(true);
       set({ said: `${words} ${t.alertsAgain}` });
     }
   } catch (error) { console.warn(error); const words = stands() === "page" ? await why().catch(() => t.alertsFailed) : t.alertsFailed; set({ said: stands() === "here" ? `${words} ${t.alertsAgain}` : words }); }
