@@ -183,7 +183,7 @@ interface Watched extends Pick<PageBeside, "drawnAt" | "drawnIn" | "drawnOf"> { 
 
 const hash = (key: string): Buffer => createHash("sha256").update(key).digest();
 const sameAgent = (a: ControlAgent, b: ControlAgent): boolean =>
-  a.terminal_id !== undefined || b.terminal_id !== undefined ? a.terminal_id === b.terminal_id : a.pane_id === b.pane_id && a.tab_id === b.tab_id;
+  a.terminal_id !== undefined && b.terminal_id !== undefined && a.terminal_id === b.terminal_id;
 const isNamed = (key: string): boolean => (NAMED_KEYS as readonly string[]).includes(key);
 /** The wheel over the middle of the page. */
 const scrolled = (page: PageWindow, dx: number, dy: number): InputCall => wheeled(page.size().width / 2, page.size().height / 2, dx, dy);

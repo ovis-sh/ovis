@@ -279,6 +279,22 @@ describe("two agents", () => {
 });
 
 describe("a stale address", () => {
+  it("does not resume a control when another run reuses pane and tab numbers without terminal IDs", () => withTempDir("ovis-control-", async (dir) => {
+    const fake = pages();
+    const { controls, panelId, roster } = await setup(dir, fake.open);
+    const sameNumbers = [pane("w1:p1", "w1:t1", ""), ...TWO_TABS.slice(1)];
+    roster(sameNumbers);
+    const first = await controls.start(panelId, "w1:p1");
+    roster(sameNumbers);
+    const ended = await controls.act(panelId, first.key, { kind: "read" }).then(() => null, (error: unknown) => error as Error);
+    if (ended === null) throw new Error("expected the old run to end");
+    expect(ended.message).toBe("The person closed the pane of this page.");
+    const second = await controls.start(panelId, "w1:p1");
+    expect(second.control.agent).toEqual({ tab_id: "w1:t1", pane_id: "w1:p1" });
+    expect(fake.opened).toHaveLength(2);
+    expect(fake.opened[0]!.closed).toBe(true);
+  }));
+
   it("a closed panel, or a pane ID given out again to another terminal, ends the control", () => withTempDir("ovis-control-", async (dir) => {
     const fake = pages();
     const { controls, panels, panelId, roster } = await setup(dir, fake.open);
