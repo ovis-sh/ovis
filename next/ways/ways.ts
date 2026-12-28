@@ -5754,6 +5754,11 @@ export const WAYS: Ways = {
     await gone(all.getByText("Where does it round?"));
     await page.keyboard.press("Escape");
     await gone(all);
+    // another agent begins in that pane, and nothing more is told of it
+    pc.work.delete("pay");
+    await page.route(/\/work\?/, (route) => route.abort());
+    pc.put({ ...pane, agent: { id: "codex", name: "Codex" } });
+    await gone(chip);
   } },
 
   "many models are found by a word, and those with a star are the old client's": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {

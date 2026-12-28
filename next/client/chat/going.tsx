@@ -69,7 +69,7 @@ export function Going({ address, pane, seen, live }: { address: string; pane: Pa
   const its = encodeURIComponent(pane.id), [open, setOpen] = useState(false), [reads, setReads] = useState(false);
   const at = `${address}/v1/panes/${its}`, [work, again] = useWork(at, pane, useShown() && seen && live, open, reads);
   const { tasks, plan, pages = [], goal, spent: long } = work ?? { tasks: [], plan: [] }, handed = settings.handed && work?.handed || [], some = tasks.length + plan.length + handed.length > 0 || goal !== undefined;
-  const listed = settings.artifacts && pages.length > 0, sides = settings.sides ? work?.sides : undefined, total = long && long.worked > 0 && totalOf(long);
+  const listed = settings.artifacts && pages.length > 0, sides = settings.sides && pane.agent?.id === "omp" ? work?.sides : undefined, total = long && long.worked > 0 && totalOf(long);
   return <>
     {some && <Beside {...{ tasks, plan, goal, handed, at, again }} spent={long} paneAt={(id) => `${HOME}${address}/pane/${encodeURIComponent(id)}`} pane={pane} seen={seen} tight={listed || sides !== undefined} talkOf={(task) => `${HOME}${address}/pane/${its}/helper/${encodeURIComponent(task)}`} onOpen={setOpen} />}
     {listed && <Chip label={more.pages} says={more.pagesOf(pages.length)} look={`text-dim hover:bg-hover ${some ? "@max-[17.5rem]:hidden" : ""}`} seen={seen} inside={(ref) => <Pages ref={ref} pages={pages} total={!some && total} />}>
