@@ -11395,6 +11395,36 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await frames();
     equal((await place()).scroll, scroll + 200);
     equal(await box.evaluate((box) => box.style.overflowAnchor), "");
+    // also at the very place where the line stood: it is theirs from then on
+    await box.evaluate((box, scroll) => { box.scrollTop = scroll; }, scroll);
+    await frames();
+    await box.evaluate((box) => { (box.querySelector("[data-n='1']") as HTMLElement).style.paddingTop = "120px"; box.style.overflowAnchor = "none"; });
+    await frames();
+    await page.setViewportSize({ width: 360, height: 420 });
+    await frames();
+    equal((await place()).scroll, scroll);
+  } },
+
+  "a line that a large file is opened at stays in sight as what stands above it is drawn, however high that is": { size: { width: 360, height: 420 }, async walk({ page, pc, open }) {
+    const notes = "/home/me/shop/large.txt", many = 6_000, /** The first of its part: the one above it is on the screen too, or WebKit leaves it as high as it was guessed. */ line = 4_001;
+    pc.files.set(notes, `${Array.from({ length: many }, (_, i) => i % 7 === 3 ? `row ${i + 1} ${"longword ".repeat(40)}` : `row ${i + 1}`).join("\n")}\n`);
+    const box = page.locator("pre.lines"), parts = (): Promise<number> => box.locator(".part").count();
+    await page.addInitScript(`{
+      // the parts above are drawn once this says so
+      const Real = IntersectionObserver; globalThis.near = [];
+      globalThis.IntersectionObserver = class extends Real { constructor(then, how) { super((...told) => { if (!globalThis.held) then(...told); else near.push(() => then(...told)); }, how); } };
+      globalThis.held = true;
+    }`);
+    await open(`/pane/pay/file/${encodeURIComponent(`${notes}#L${line}`)}`);
+    const place = (): Promise<number> => box.evaluate((box, line) => box.querySelector(`[data-n="${line}"]`)!.getBoundingClientRect().top - box.getBoundingClientRect().top, line);
+    await see(page.locator(`[data-n="${line}"]`));
+    await until(async () => { const top = await place(); return top > 0 && top < 368; });
+    const before = await parts(), high = await box.evaluate((box) => box.scrollHeight);
+    await page.evaluate("held = false; for (const one of near.splice(0)) one()");
+    await until(async () => await parts() > before && await box.evaluate((box) => box.scrollHeight) > high + 100);
+    await page.evaluate("new Promise((done) => { let n = 0; const next = () => { if (++n > 15) done(); else requestAnimationFrame(next); }; next(); })");
+    const top = await place();
+    ok(top > 0 && top < 368, `it stands at ${top}`);
   } },
 
   "a folded line longer than its view opens at its beginning": { size: { width: 360, height: 420 }, async walk({ page, pc, open }) {
