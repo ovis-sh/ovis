@@ -9,6 +9,8 @@ it("has the very sheet again from its two parts, with each rule where it stood, 
   expect(first).toBe(`${FONT}${SPIN}:root{--a:";}"}.p-2{padding:2px}.touch\\:p-3{padding:3px}@media (width>=40rem){.wide\\:p-1{padding:1px}.wide\\:grid{display:grid}}.last{color:red}`);
   expect(joinedStyle(first, rest)).toBe(sheet);
   expect(rest).not.toContain("font-face");
+  // what is told once keeps the condition that it stands under
+  expect(styleParts(`@media print{${SPIN}.a{x:y}}`, "a").first).toBe(`@media print{${SPIN}}@media print{.a{x:y}}`);
 });
 
 it("leaves out only what nothing of the first picture can have", () => {

@@ -48,18 +48,18 @@ export function styleParts(css: string, code: string): { first: string; rest: st
     const last = later.at(-1);
     if (last?.[0] === first.length) last[1] += piece; else later.push([first.length, piece]);
   };
-  const sort = (text: string): void => {
+  const sort = (text: string, within = (one: string): string => one): void => {
     for (const one of statements(text)) {
       const at = one.indexOf("{"), head = one.slice(0, at);
-      if (/^\s*@(?:font-face|keyframes|-webkit-keyframes|property)\b/.test(one)) once += one;
+      if (/^\s*@(?:font-face|keyframes|-webkit-keyframes|property)\b/.test(one)) once += within(one);
       else if (/^\s*@(?:media|supports|container|layer)\b/.test(one) && at >= 0) {
-        const inner = one.slice(at + 1, -1);
+        const inner = one.slice(at + 1, -1), wrapped = (piece: string): string => within(`${head}{${piece}}`);
         if (!isWanted(inner)) { add(one, false); continue; }
-        add(`${head}{`, true); sort(inner); add("}", true);
+        add(`${head}{`, true); sort(inner, wrapped); add("}", true);
       } else add(one, at < 0 || head.trimStart().startsWith("@") || selectorsOf(head).some((selector) => classesOf(selector).every(has)));
     }
   };
-  /** Whether something in it is of the first part; one of its own that is told once goes there too. */
+  /** Whether something in it is of the first part, as what is told once always is. */
   const isWanted = (text: string): boolean => statements(text).some((one) => {
     const at = one.indexOf("{"), head = one.slice(0, at);
     if (/^\s*@(?:media|supports|container|layer)\b/.test(one) && at >= 0) return isWanted(one.slice(at + 1, -1));
