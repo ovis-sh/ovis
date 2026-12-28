@@ -4963,6 +4963,8 @@ export const TERMINAL_WAYS: Ways = {
       pc.takes = () => { sent.resolve(); return arrives.promise; };
       await page.locator("section.terminal input[type=file]").first().setInputFiles({ name: "late.txt", mimeType: "text/plain", buffer: Buffer.from("late") });
       await sent.promise;
+      const carries = page.getByText(/^Uploading…/);
+      await see(carries);
       // the line is cut, and says nothing when it is taken up again: what goes into it arrives nowhere
       const { opened } = terminal;
       terminal.dead = true;
@@ -4972,8 +4974,9 @@ export const TERMINAL_WAYS: Ways = {
       equal(terminal.typed, "");
       equal(await goes.count(), 0);
       arrives.resolve(true);
-      await until(() => pc.uploads.length === n + 1);
-      await Bun.sleep(900);
+      // the page has heard that it is there, while its line is still lost
+      await gone(carries);
+      equal(pc.uploads.length, n + 1);
       equal(terminal.typed, "");
       terminal.dead = false;
       terminal.cut();
