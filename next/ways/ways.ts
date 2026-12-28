@@ -2139,6 +2139,30 @@ export const WAYS: Ways = {
     }
   } },
 
+  "a message that comes back into the box stays there though a syllable is put together in a window that hears of it late": { async walk({ page, pc, open }) {
+    // only Chromium lets a test do so
+    if (page.context().browser()!.browserType().name() !== "chromium") return;
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    await open();
+    await see(page.getByText("원인은 재시도였습니다."));
+    const { other } = await besideIt(page, pc), keys = await other.context().newCDPSession(other), release = pc.hold(/^pay\/message$/), asked = page.waitForRequest(/\/panes\/pay\/message$/);
+    pc.next = (request) => ({ request, result: "refused", why: "signed_out" });
+    await write(page, "Only once");
+    await asked;
+    await box(other).focus();
+    await keys.send("Input.imeSetComposition", { text: "하", selectionStart: 1, selectionEnd: 1 });
+    await until(async () => await box(page).inputValue() === "하");
+    // it is busy while the first window takes the words back; where that is slower still, it hears in time, which is right as well
+    await other.evaluate("void setTimeout(() => { const from = performance.now(); while (performance.now() - from < 800); })");
+    release();
+    await until(async () => await box(page).inputValue() === "Only once\n하");
+    await until(async () => await box(other).inputValue() === "Only once\n하");
+    await keys.send("Input.imeSetComposition", { text: "한", selectionStart: 1, selectionEnd: 1 });
+    await keys.send("Input.insertText", { text: "한" });
+    for (const one of [page, other]) await until(async () => await box(one).inputValue() === "Only once\n하한");
+  } },
+
   "a long paste stopped before Enter comes back whole, and an uncertain submit stays out of the box": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });

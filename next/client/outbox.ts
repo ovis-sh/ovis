@@ -220,6 +220,8 @@ export class Outbox {
     // it stands there before it is gone from here: the page may end between the two
     const taken = (): boolean => {
       if (!goes()) return false;
+      // whatever still waits to be written of it finds nothing
+      this.#forgotten.add(request);
       this.#items = this.#items.filter((sent) => sent.request !== request);
       this.#tell();
       return true;

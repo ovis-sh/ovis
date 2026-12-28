@@ -170,12 +170,13 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   /** What the box held, for the labels in it; where files that are still read were chosen; and the pictures of what a change is about to bring. */
   const steps = useRef(new Steps()), places = useRef(new Set<{ at: number }>()), brings = useRef(NO_PICTURES), making = useRef(false), last = useRef(0), held = useRef<{ from: number; to: number } | null>(null);
   // what came from elsewhere is put into the box; what was typed there already stands in it, and what is being composed wins
-  useLayoutEffect(() => {
+  const follows = (): void => {
     const { text, pictures = NO_PICTURES } = drafts.of(draftKey), field = box.current!;
     if (composing.current && field.value !== text) return;
     if (field.value !== text) field.value = text;
     if (steps.current.now?.text !== text || !samePictures(steps.current.now.pictures, pictures)) steps.current.begin(text, pictures);
-  }, [given, drafts, draftKey]);
+  };
+  useLayoutEffect(follows, [given, drafts, draftKey]);
   // grows with its words where the browser does not do so by itself
   useLayoutEffect(() => {
     if (CSS.supports("field-sizing", "content")) return;
@@ -315,7 +316,12 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     then();
     field.focus();
   };
-  useEffect(() => { void recovers(lost, composed); }, [lost.join()]);
+  useEffect(() => {
+    if (lost.length === 0) return;
+    // in each window, also one that is not the first and may hear of it late: a syllable that goes on would write what stood here before over what came back
+    composed(follows);
+    void recovers(lost, composed);
+  }, [lost.join()]);
   // words on the card of a question that is gone go into the box, as in today's Ovis
   const card = cardOf(draftKey), begunFor = useSyncExternalStore(drafts.subscribe, () => drafts.of(card).to);
   useEffect(() => {
