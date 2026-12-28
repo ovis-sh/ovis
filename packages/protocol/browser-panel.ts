@@ -115,6 +115,7 @@ export const BROWSER_REFUSALS = {
   browser_leads_to_file: { status: 409, message: "That address leads to a file and no page. This PC saves it into its folder for downloads unless it is over 2 GB or breaks off, and the page stays where it is." },
   browser_action_failed: { status: 422, message: "The page did not do it." },
   browser_own_none: { status: 409, message: `The person has no Chrome of their own connected to Ovis. They do that in Ovis's settings: ${MY_CHROME}. Tell them so, by the names in their language. Ovis's own browser is not signed in where they are: go on there only if they say so.` },
+  browser_own_unsupported: { status: 501, message: "This Ovis runs on Windows, where it cannot work in the person's own Chrome. Tell them so. Ovis's own browser is not signed in where they are: go on there only if they say so." },
   browser_own_asked: { status: 409, message: "Ovis asks the person whether you may work in their own Chrome, and they have not answered yet. Call browser.control again to go on waiting." },
   browser_own_refused: { status: 403, message: "The person has said no to you working in their own Chrome. Ask again only if they tell you to." },
   browser_own_away: { status: 409, message: `The person's own Chrome is not reached just now: its computer may be off or asleep, or Chrome is closed there. Ovis's settings say why: ${MY_CHROME}. Tell the person, by the names in their language. Ovis's own browser is not signed in where they are: go on there only if they say so.` },

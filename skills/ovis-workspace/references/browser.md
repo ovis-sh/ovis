@@ -146,6 +146,7 @@ stop, say so and why, and go on in the other one only if they tell you to.
 | `browser_own_asked` | They have not answered yet. Tell them once that Ovis asks them in this chat, and make the same call again, which waits on. Stop after ten minutes without an answer. |
 | `browser_own_refused` | They said no. Say what is left undone, and ask how to go on. Ask for their Chrome again only when they tell you to. |
 | `browser_own_none` | No Chrome of theirs is connected. They do that in Ovis's settings, under **Browser → My Chrome**. The message has those names as their screen shows them: give them the ones in their language, not the English ones. |
+| `browser_own_unsupported` | This Ovis runs on Windows, where it cannot do that. Say so, and ask how to go on. |
 | `browser_own_away` | Their Chrome does not answer: it is closed, or its computer is off or asleep. The same place in the settings says why. Try again when they say that it is on. |
 | `browser_own_address` | Only sites of the internet open there: nothing on `localhost`, on a PC or a network of theirs, or of Ovis. |
 

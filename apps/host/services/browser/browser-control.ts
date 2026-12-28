@@ -374,7 +374,7 @@ export class BrowserControls implements PanelPages {
     const pane = await this.pane(opener ?? paneId, true), before = this.free(panelId, pane);
     const asks = own || (!fresh && before?.own !== undefined && goesOn(before, pane)), chromes = this.options.own;
     this.options.panels.asksOwn(panelId, pane.agent, asks);
-    if (asks && !chromes) throw new BrowserPanelRefused("browser_own_none");
+    if (asks && !chromes) throw new BrowserPanelRefused("browser_own_unsupported");
     const chrome = asks ? await chromes!.lets(pane, this.options.panels.get(panelId).url) : undefined;
     if (this.stopped) throw new BrowserPanelRefused("browser_control_unavailable");
     // read again after the wait for the roster and for the person: the panel may be gone by now

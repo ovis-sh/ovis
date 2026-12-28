@@ -278,8 +278,8 @@ With `own`, `browser.control` drives the page in the person's own Chrome instead
 computer that this PC reaches over SSH. They connect it once in the Browser settings of the new Ovis, with Microsoft's Playwright
 Extension from Chrome's store. Ovis then asks them whether that agent may work there, once for each conversation; no agent can
 connect a Chrome. The call waits for their answer for about 25 seconds and then fails with
-`browser_own_asked`: the same call waits on. Their no is `browser_own_refused`, no Chrome connected `browser_own_none`, and one that
-does not answer, as its computer sleeps, `browser_own_away`. The agent gets the tabs that Ovis opened for it in a window of its own, and
+`browser_own_asked`: the same call waits on. Their no is `browser_own_refused`, no Chrome connected `browser_own_none`, one that
+does not answer, as its computer sleeps, `browser_own_away`, and an Ovis on Windows, which cannot do this, `browser_own_unsupported`. The agent gets the tabs that Ovis opened for it in a window of its own, and
 none of theirs, no cookies, no files of that computer and no `cdp`. Only sites of the internet open there (`browser_own_address`).
 **Take back** beside the conversation in those settings, and **Disconnect**, end it at once and close its tabs. What the agent does there
 is done as the person: whatever a site lets them do without asking again, it lets the agent do.

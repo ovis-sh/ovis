@@ -174,6 +174,7 @@
     { "file": "packages/protocol/browser-panel.ts", "contains": "browser_own_asked:" },
     { "file": "packages/protocol/browser-panel.ts", "contains": "browser_own_refused:" },
     { "file": "packages/protocol/browser-panel.ts", "contains": "browser_own_none:" },
+    { "file": "packages/protocol/browser-panel.ts", "contains": "browser_own_unsupported:" },
     { "file": "packages/protocol/browser-panel.ts", "contains": "browser_own_away:" },
     { "file": "packages/protocol/browser-panel.ts", "contains": "browser_own_address:" },
     { "file": "packages/protocol/browser-panel.ts", "contains": "Browser → My Chrome (브라우저 → 내 Chrome, ブラウザー → 自分の Chrome, 浏览器 → 我的 Chrome)" },

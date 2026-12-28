@@ -10,6 +10,7 @@ import type { WAITS } from "./own-chrome.ts";
 import { OWN_CHROMES_FILE, OwnChromes } from "./own-chromes.ts";
 import { Computer, until } from "./own-computer.test-helpers.ts";
 import { door } from "./own-extension.ts";
+import { ownChromes } from "./own-reached.ts";
 import { sites } from "./own-sites.ts";
 import { conversation, pane, pc, talks } from "./roster.test-helpers.ts";
 
@@ -61,6 +62,14 @@ const run = (does: (given: Awaited<ReturnType<typeof ovis>> & { id: string; dir:
 });
 
 describe("an agent asks for the person's own Chrome", () => {
+  test("a PC with Windows cannot do that: nobody is offered it, and an agent is told so", () => withTempDir("ovis-own-", async (dir) => {
+    const own = ownChromes(dir, { list: () => [], listSshCandidates: async () => [] }, () => undefined, {}, "win32"), machines = [pc(PANES)], panels = new BrowserPanels({ stateDir: dir, machines: () => machines });
+    const controls = new BrowserControls({ own, panels, machines: () => machines, openPage: async () => { throw new Error("nothing opens"); }, localSnapshot: async () => machines[0]!.snapshot! });
+    const { id } = await panels.open({ machineId: "local", paneId: ONE, url: SHOP });
+    expect([own, await refusal(controls.start(id, ONE, { own: true }))]).toEqual([undefined, "browser_own_unsupported"]);
+    panels.stop();
+    controls.stop();
+  }));
   test("there is none: it is told so, and nobody is asked", () => withTempDir("ovis-own-", async (dir) => {
     const { starts, chromes, stops } = await ovis(dir);
     expect([await refusal(starts(ONE)), chromes.asked(ONE)]).toEqual(["browser_own_none", undefined]);
@@ -369,5 +378,5 @@ test("a computer that this PC does not know is none to connect", () => withTempD
 }));
 
 test("each refusal says to the agent what it can do", () => {
-  for (const code of ["browser_own_none", "browser_own_asked", "browser_own_refused", "browser_own_away", "browser_own_address"] as const) expect(BROWSER_REFUSALS[code].message.length).toBeGreaterThan(80);
+  for (const code of ["browser_own_unsupported", "browser_own_none", "browser_own_asked", "browser_own_refused", "browser_own_away", "browser_own_address"] as const) expect(BROWSER_REFUSALS[code].message.length).toBeGreaterThan(80);
 });
