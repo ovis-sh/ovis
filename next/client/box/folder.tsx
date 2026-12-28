@@ -8,6 +8,7 @@ import { Clear, SEARCH, TOOL, useNarrow } from "../parts.tsx";
 import { language, since } from "../words.ts";
 import { t } from "./words.ts";
 import { along, firstRow } from "./along.ts";
+import { oneWay } from "./first.ts";
 import { type Face, Faces, next } from "./faces.tsx";
 import { alike, editOf, folderOf, linkToFile, lostBy, lostNow, madeNow, MOST_NAMED, make, nameOf, sizeOf } from "./files.ts";
 import { type BoxProps, Frame, OpenFiles, ROW } from "./frame.tsx";
@@ -182,7 +183,7 @@ function NewOne({ pc, pane, ends: { editing }, folder, what, into, onEnd }: BoxP
 const OPEN = "data-open:text-strong aria-[current]:bg-row aria-[current]:font-medium";
 function useStands(): (path: string) => { "data-open"?: ""; "aria-current"?: true } {
   const all = useContext(OpenFiles);
-  return (path) => { const inSight = all.get(path); return inSight === undefined ? {} : { "data-open": "", ...inSight && { "aria-current": true } }; };
+  return (path) => { const inSight = all.size > 0 ? all.get(oneWay(path)) : undefined; return inSight === undefined ? {} : { "data-open": "", ...inSight && { "aria-current": true } }; };
 }
 
 type Tree = Pick<BoxProps, "pc" | "pane"> & { open: readonly string[]; hidden: boolean; reads: number; turn: (path: string) => void; depth: number; markOf: ReturnType<typeof useMarks>; tell: () => void };

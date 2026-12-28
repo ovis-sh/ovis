@@ -42,6 +42,8 @@ const straight = (path: string): string => {
 };
 /** A way to write a path that all of them have in common, and of one in the person's own folder from there on, as far as its place tells that. */
 const common = (path: string, windows: boolean): string => straight(windows ? path.replace(/\\/g, "/").toLowerCase() : path).replace(/^(?:\/(?:home|Users)\/[^/]+|\/root|[a-z]:\/users\/[^/]+)(?=\/|$)/, "~");
+/** The same for every way to write one path. */
+export const oneWay = (path: string): string => common(path, isWindows(path));
 /** Whether `path` is in this `folder`, or is that itself. */
 export function isIn(folder: string, path: string): boolean {
   const windows = isWindows(folder) || isWindows(path);

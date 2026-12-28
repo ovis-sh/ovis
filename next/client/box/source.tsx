@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { coloured, MOST, type Token } from "../chat/colours.ts";
+import { coloured, hasColours, MOST, type Token } from "../chat/colours.ts";
 import { nameOf } from "./files.ts";
 import { byLine, type Line, Lines, Parts } from "./lines.tsx";
 import { t } from "./words.ts";
@@ -20,15 +20,13 @@ export function useColours(path: string, texts: readonly string[]): Token[][][] 
   return done?.of === texts ? done.lines : null;
 }
 
-/** So much of a text tells whether it has any colours: the highlighter takes a language it does not know as well, and gives it none. */
-const PROBE = 2_000;
 /** Whether one of these texts would have its colours and is only too long for them. */
 export function useTooLong(path: string, texts: readonly string[]): boolean {
   const long = texts.find((text) => text.length > MOST), [found, setFound] = useState<string>();
   useEffect(() => {
     if (long === undefined) return;
     let here = true;
-    coloured(long.slice(0, PROBE), languageOf(path)).then((tokens) => { if (here && tokens?.some(({ type }) => type)) setFound(long); }, () => {});
+    hasColours(long, languageOf(path)).then((has) => { if (here && has) setFound(long); }, () => {});
     return () => { here = false; };
   }, [path, long]);
   return long !== undefined && found === long;

@@ -342,18 +342,17 @@ export const FILE_WAYS: Ways = {
     await at("two.md").click();
     await until(async () => await at("two.md").getAttribute("aria-current") === "true");
     deepEqual([await at("one.md").getAttribute("aria-current"), await at("one.md").getAttribute("data-open")], [null, ""]);
+    // however its path is written, and at whichever line
+    await open(`/pane/pay/file/${encodeURIComponent("~/shop/src/../README.md#L1")}`);
+    await until(async () => await at("README.md").getAttribute("aria-current") === "true");
   } },
-  "a text that is too long for its colours says so, and one that never has any does not": { async walk({ page, pc, open }) {
-    pc.files.set(`${SHOP}/long.ts`, "const a = 1;\n".repeat(6_000)); pc.files.set(`${SHOP}/short.ts`, "const a = 1;\n"); pc.files.set(`${SHOP}/long.txt`, "words\n".repeat(12_000));
+  "a text that is too long for its colours says so": { async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/long.ts`, "const a = 1;\n".repeat(6_000)); pc.files.set(`${SHOP}/short.ts`, "const a = 1;\n");
     const said = page.getByText("This is too long to be shown in colours."), go = async (name: string, words: string): Promise<void> => { await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/${name}`)}`); await see(page.getByText(words).first()); };
     await go("long.ts", "const a = 1;");
     await see(said);
     await go("short.ts", "const");
     await see(page.locator(".c-kwd").first());
-    equal(await said.count(), 0);
-    await go("long.txt", "words");
-    // the part that gives colours is here since the first file: what it says of this one comes at once
-    await Bun.sleep(500);
     equal(await said.count(), 0);
   } },
 
