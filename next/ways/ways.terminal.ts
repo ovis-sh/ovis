@@ -1,4 +1,4 @@
-import { deepEqual, equal, notEqual, ok } from "node:assert/strict";
+import { deepEqual, equal, match, notEqual, ok } from "node:assert/strict";
 import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import { panesIn } from "../protocol/shape.ts";
@@ -284,7 +284,7 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => terminal.typed === "\x1b[200~one\rtwo\x1b[201~\x1bOA\x1b[27;5;13~");
   } },
 
-  "the notice of a terminal that is still opening stays under the open list on a phone": { async walk({ page, pc, open }) {
+  "the notice of a terminal that is still opening gives way to the open list on a phone, and is there again behind it": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), hold = pc.hold(/\/sheet-/);
     terminal.misses = true;
     try {
@@ -293,12 +293,83 @@ export const TERMINAL_WAYS: Ways = {
       await see(notice);
       await tap(page.locator("main > header").getByRole("link", { name: /^Back/ }));
       await see(page.getByRole("dialog", { name: "Workspaces" }));
-      ok(await notice.evaluate((words) => {
-        const { left, top, width, height } = words.getBoundingClientRect();
-        return Boolean(document.elementFromPoint(left + width / 2, top + height / 2)?.closest("[role=dialog]"));
-      }));
+      // it stood in the head of the pane, which is that of the list by now
+      equal(await notice.count(), 0);
+      await page.goBack();
+      await see(notice);
     } finally { hold(); }
   } },
+
+  ...Object.fromEntries((["a PC", "a phone"] as const).map((device) => [`on ${device} who read further up in a terminal reads on there after a look at another one`, { ...device === "a PC" && { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } }, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    // the title counts those that ask something: none does at first
+    pc.change("pay", { status: "working" });
+    const mini = pcs.get("mini")!, terminal = mini.terminal("flag"), newest = page.getByRole("button", { name: "To the newest" });
+    terminal.grid = { columns: 40, rows: 20 };
+    terminal.print(`${Array.from({ length: 200 }, (_, i) => `line ${i + 1} of 200\r\n`).join("")}$ `);
+    pc.terminal("pay").print("another one");
+    await open("/pc/mini/pane/flag/terminal");
+    await shows(page, "line 200 of 200");
+    /** The first line that shows, once nothing glides any more. */
+    const first = async (): Promise<number> => {
+      const look = (): Promise<number> => face(page).evaluate((face) => {
+        const top = face.querySelector(".pane-terminal")!.getBoundingClientRect().top;
+        face.querySelector(".ghostty-text")!.dispatchEvent(new Event("focusin"));
+        for (const row of face.querySelectorAll(".ghostty-row")) { const at = /line (\d+) of/.exec(row.textContent!); if (at && row.getBoundingClientRect().top >= top - 4) return Number(at[1]); }
+        return 0;
+      });
+      let at = -1, since = 0;
+      await until(async () => { const now = await look(); if (now !== at) [at, since] = [now, Date.now()]; await Bun.sleep(50); return Date.now() - since > 400; });
+      return at;
+    };
+    const up = async (): Promise<void> => {
+      if (device === "a PC") { await canvas(page).hover(); for (let i = 0; i < 5; i++) await page.mouse.wheel(0, -100); }
+      // one who has just come back may be there before the old lines are
+      else await until(async () => { await face(page).locator(".ghostty-text").evaluate((box) => { box.scrollTop -= 40 * box.querySelector(".ghostty-row")!.getBoundingClientRect().height; }); await Bun.sleep(100); return await newest.isVisible(); });
+      await see(newest);
+    };
+    const away = async (meanwhile = async (): Promise<void> => {}): Promise<void> => {
+      // as by a press on another one: the page is not loaded anew
+      const goes = (path: string): Promise<void> => page.evaluate((path) => { const link = document.createElement("a"); link.href = path; document.querySelector("main")!.append(link); link.click(); link.remove(); }, path);
+      const { opened } = terminal;
+      await goes(TERMINAL);
+      await shows(page, "another one");
+      await meanwhile();
+      await goes("/pc/mini/pane/flag/terminal");
+      await until(() => terminal.opened > opened);
+      await until(async () => (await face(page).textContent())!.includes("of 200"));
+    };
+    await up();
+    const read = await first();
+    ok(read > 5 && read < 175, `it reads line ${read}`);
+    await away(async () => terminal.print("and more\r\n".repeat(20)));
+    equal(await first(), read);
+    ok(await newest.isVisible());
+    // who has gone back to the newest line comes back to that
+    await newest.click();
+    await gone(newest);
+    await away();
+    await shows(page, "and more");
+    await gone(newest);
+    // another run gives the same id to another pane
+    await up();
+    const desk = mini.entities.get("pc") as Pc;
+    /** The page has heard that the agent of the terminal asks something, and of all before that. */
+    const asks = async (): Promise<void> => { mini.change("flag", { status: "blocked" }); await until(async () => /^\(1\)/.test(await page.title())); };
+    await away(async () => {
+      mini.put({ ...desk, run: "second" });
+      await asks();
+      mini.change("flag", { status: "working" });
+      await until(async () => !/^\(1\)/.test(await page.title()));
+    });
+    await shows(page, "and more");
+    await gone(newest);
+    // and so does who is asked something
+    await up();
+    await away(async () => { mini.put({ ...push("q9"), pane: "flag" }); await asks(); });
+    await shows(page, "and more");
+    await gone(newest);
+  } } satisfies Ways[string]])),
 
   "who comes back to a terminal is shown no question, which may be answered by now, and nothing of another run": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), goes = (name: string): Promise<void> => tap(page.getByRole("link", { name })), field = page.getByLabel("Password or PIN");
@@ -558,6 +629,250 @@ export const TERMINAL_WAYS: Ways = {
     equal(await page.evaluate(() => (window as unknown as { went?: string }).went), address);
   } },
 
+  ...Object.fromEntries(([["a phone", 390, 844], ["a narrow phone", 320, 568], ["a phone on its side", 844, 390], ["a tablet", 1024, 768]] as const).map(([device, width, height]) => [`on ${device} what a terminal has to say of its line stands in the head of its pane, and covers nothing`, { size: { width, height }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), now = page.getByRole("button", { name: "Type it now" }), drop = page.getByRole("button", { name: "Drop" }), place = page.locator("[data-notice]:not(:empty)");
+    const head = page.locator("header").filter({ has: page.locator("[data-notice]") }).first(), rest = head.getByRole("button").last();
+    terminal.print("\x1b[?25l$ ");
+    // what has just come, or is uncovered, takes no press for a moment
+    await page.addInitScript(() => {
+      const come: string[] = (window as unknown as { come: string[] }).come = [];
+      addEventListener("animationstart", ({ target }) => { if ((target as Element).closest("[data-notice]") && getComputedStyle(target as Element).pointerEvents === "none") come.push((target as Element).textContent!); }, true);
+    });
+    const come = (): Promise<string[]> => page.evaluate(() => (window as unknown as { come: string[] }).come.splice(0));
+    await open(TERMINAL);
+    await shows(page, "$");
+    await tap(canvas(page));
+    /** All of it is within the head and can be pressed there, and the terminal is as large as it was. */
+    const fits = async (...buttons: Locator[]): Promise<void> => {
+      const { x, y, width: wide, height: high } = (await head.boundingBox())!;
+      for (const part of [place, ...buttons]) {
+        const at = (await part.boundingBox())!;
+        // a finger's button is 44 px high, and the head of a wide window 41
+        ok(at.x >= x && at.x + at.width <= x + wide && at.y >= y - 2 && at.y + at.height <= y + high + 2, `${JSON.stringify(at)} in ${JSON.stringify({ x, y, wide, high })}`);
+      }
+      for (const button of buttons) {
+        const at = (await button.boundingBox())!;
+        ok(at.height >= 44 && at.width >= 44);
+        // one that has just come takes no press for a moment
+        await until(() => button.evaluate((button, [x, y]) => button.contains(button.ownerDocument.elementFromPoint(x!, y!)), [at.x + at.width / 2, at.y + at.height / 2]));
+      }
+      deepEqual(await canvas(page).boundingBox(), room);
+    };
+    const calm = async (): Promise<void> => {
+      await until(async () => await place.count() === 0);
+      ok(await rest.evaluate((button) => { const { left, top, width, height } = button.getBoundingClientRect(); return button.contains(button.ownerDocument.elementFromPoint(left + width / 2, top + height / 2)); }));
+    };
+    await calm();
+    let room = await canvas(page).boundingBox();
+    // the PC has not said yet that it has the keys
+    terminal.quiet = true;
+    await page.keyboard.type("once");
+    await see(place.getByText("Waiting for the PC to confirm input…", { exact: true }));
+    await fits();
+    const { opened, grid } = terminal;
+    // what was typed without a line waits for a word of the person
+    pc.off = true;
+    pc.cut();
+    await page.keyboard.type("ls -la");
+    await page.keyboard.press("Enter");
+    terminal.quiet = false;
+    pc.off = false;
+    await until(() => terminal.opened > opened);
+    await see(now);
+    await fits(now, drop);
+    deepEqual(await come(), ["Type it now", "Drop"]);
+    await see(place.getByText("Input held", { exact: true }));
+    if (device !== "a tablet") {
+      const whole = room!;
+      room = null;
+      await keyboard(page, true);
+      await until(async () => (await canvas(page).boundingBox())!.height < height - 300);
+      room = await canvas(page).boundingBox();
+      await fits(now, drop);
+      await keyboard(page, false);
+      await until(async () => (await canvas(page).boundingBox())!.height === whole.height);
+      room = whole;
+    }
+    ok(!terminal.typed.includes("\r"));
+    // another note waits under this one
+    pc.change("pay", { status: "blocked", handed: { at: 1, reason: "Sign in" } });
+    await until(async () => await place.locator("button").count() === 3);
+    await come();
+    await tap(now);
+    await until(() => terminal.typed.includes("\r"));
+    const dismiss = place.getByRole("button", { name: "Dismiss" });
+    await fits(dismiss);
+    deepEqual(await come(), ["Dismiss"]);
+    await tap(dismiss);
+    pc.change("pay", { status: "working", handed: undefined });
+    await calm();
+    // and nothing of the kind stands over the chat, nor in its head
+    terminal.quiet = true;
+    await page.keyboard.type("x");
+    await see(place);
+    if (width < 700) {
+      await page.getByRole("link", { name: "Chat" }).first().click();
+      await see(page.locator(".composer"));
+      equal(await place.count(), 0);
+    }
+    deepEqual(terminal.grid, grid);
+  } } satisfies Ways[string]])),
+
+  ...Object.fromEntries([390, 320].map((width) => [`beside a note with one button a phone of ${width} px still leads to the chat`, { size: { width, height: 700 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), here = page.getByRole("button", { name: "Open here" }), chat = page.locator("main > header").getByRole("link", { name: "Chat" });
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    terminal.lose();
+    await see(here);
+    await see(page.locator("[data-notice]").getByText("Another app has this terminal open."));
+    const [button, link] = [(await here.boundingBox())!, (await chat.boundingBox())!];
+    ok(button.x + button.width <= link.x && link.x + link.width <= width && button.height >= 44);
+    await tap(chat);
+    await see(page.locator(".composer"));
+    await gone(here);
+  } } satisfies Ways[string]])),
+
+  "on a phone the chat of a PC that is away is a tap from its terminal, beside the button that looks for it": { size: { width: 320, height: 700 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // as in the apps, whose way to a PC goes by a relay
+    await page.addInitScript(`{
+      let changed = () => {}, own = { address: "", id: null, name: "", again: () => { globalThis.tries = (globalThis.tries ?? 0) + 1; } };
+      globalThis.because = (cause) => { own = { ...own, cause }; changed(); };
+      globalThis.ovisWay = (near) => ({ ...near, served: false, pcs: { list: () => [own], follow: (call) => { changed = call; } } });
+    }`);
+    pc.terminal("pay").print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    pc.off = true;
+    pc.cut();
+    const again = page.locator("[data-notice]").getByRole("button", { name: "Check again" }), chat = page.locator("main > header").getByRole("link", { name: "Chat" });
+    await page.evaluate("because('places')");
+    await see(again);
+    const [button, link] = [(await again.boundingBox())!, (await chat.boundingBox())!];
+    ok(button.x + button.width <= link.x && link.x + link.width <= 320);
+    await tap(chat);
+    await see(page.getByRole("log", { name: "Chat" }));
+  } },
+
+  "what is held is not dropped by a press that was meant for the button before it": { async walk({ page, pc, open }) {
+    await page.clock.install();
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), drop = page.getByRole("button", { name: "Drop" });
+    terminal.print("$ ");
+    // the moment in which it takes no press lasts until this says that it is over
+    await page.addInitScript(() => addEventListener("animationstart", ({ target }) => { if ((target as Element).closest("[data-notice]")) for (const one of (target as Element).getAnimations()) one.pause(); }, true));
+    await open(TERMINAL);
+    await until(async () => { await page.clock.runFor(100); return (await face(page).textContent())!.includes("$"); });
+    await tap(canvas(page));
+    pc.off = true;
+    pc.cut();
+    await page.keyboard.type("ls");
+    await page.keyboard.press("Enter");
+    pc.off = false;
+    await until(async () => { await page.clock.runFor(50); return await drop.count() > 0; });
+    const { x, y, width, height } = (await drop.boundingBox())!, press = (): Promise<void> => page.touchscreen.tap(x + width / 2, y + height / 2);
+    await until(() => drop.evaluate((drop) => getComputedStyle(drop).pointerEvents === "none" && drop.getAnimations().every(({ playState }) => playState === "paused")));
+    await press();
+    await page.clock.runFor(600);
+    ok(await drop.isVisible());
+    await drop.evaluate((drop) => { for (const one of drop.getAnimations()) one.finish(); });
+    await press();
+    await until(async () => { await page.clock.runFor(50); return await drop.count() === 0; });
+    equal(terminal.typed, "");
+  } },
+
+  "a terminal waits for the PC to confirm input even with a live list": { size: { width: 1200, height: 800 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay");
+    const start = new Date("2026-12-28T00:00:00Z");
+    await page.clock.install({ time: start });
+    await page.clock.pauseAt(new Date(start.getTime() + 60_000));
+    terminal.print("$ ");
+    terminal.late = true;
+    await open(TERMINAL);
+    await until(async () => { await page.clock.runFor(20); return terminal.opened > 0; });
+    const footStatus = page.locator("footer");
+    await see(footStatus.getByText("Connected", { exact: true }));
+    await page.clock.runFor(1_600);
+    await see(footStatus.getByText("Opening the terminal…", { exact: true }));
+    terminal.redraw();
+    await page.clock.resume();
+    await shows(page, "$");
+    await canvas(page).click();
+    terminal.quiet = true;
+    await page.keyboard.type("once");
+    await until(() => terminal.typed === "once");
+    const foot = page.locator("footer").getByText("Waiting for the PC to confirm input…");
+    await see(foot);
+    terminal.quiet = false;
+    await page.keyboard.type("!");
+    await gone(foot);
+    await see(page.locator("footer").getByText("Connected", { exact: true }));
+    equal(terminal.typed, "once!");
+    terminal.quiet = true;
+    await page.keyboard.type("x");
+    await see(foot);
+    terminal.end();
+    await see(footStatus.getByText("The program in this terminal has ended.", { exact: true }));
+    await gone(page.getByText("Waiting for the PC to confirm input…", { exact: true }).first());
+    equal(terminal.typed, "once!x");
+  } },
+
+  "that input is held is said on as the line is lost again, without a moment in which nothing is": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), drop = page.locator("[data-notice]").getByRole("button", { name: "Drop" });
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await tap(canvas(page));
+    pc.off = true;
+    pc.cut();
+    await page.keyboard.type("ls");
+    await page.keyboard.press("Enter");
+    pc.off = false;
+    await see(drop);
+    const all = page.evaluate(() => new Promise<string[]>((over) => {
+      const said: string[] = [], look = (): void => {
+        const now = document.querySelector("[data-notice]")?.textContent ?? "", next = now === "" ? "nothing" : now.startsWith("Input held") ? "held" : "lost";
+        if (said.at(-1) !== next) said.push(next);
+        if (next === "lost") over(said); else requestAnimationFrame(look);
+      };
+      look();
+    }));
+    pc.off = true;
+    pc.cut();
+    deepEqual(await all, ["held", "lost"]);
+  } },
+
+  ...Object.fromEntries([false, true].map((goesOn) => [`that keys are not confirmed yet is said until the lost connection is, without a moment in which nothing is${goesOn ? ", also to who goes on typing" : ""}`, { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay"), place = page.locator("[data-notice]");
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await tap(canvas(page));
+    terminal.quiet = true;
+    terminal.dead = true;
+    pc.off = true;
+    await page.keyboard.type("x");
+    await see(place.getByText("Waiting for the PC to confirm input…", { exact: true }));
+    // each that stood there, one after the other
+    const all = page.evaluate(() => new Promise<string[]>((over) => {
+      const said: string[] = [], look = (): void => {
+        const now = document.querySelector("[data-notice]")?.textContent ?? "", next = now.startsWith("Waiting") ? "waits" : now === "" ? "nothing" : now.startsWith("Input held") ? "held" : "lost";
+        if (said.at(-1) !== next) said.push(next);
+        if (next === "lost") over(said); else requestAnimationFrame(look);
+      };
+      look();
+    }));
+    let isOver = false;
+    void all.finally(() => { isOver = true; });
+    while (goesOn && !isOver) { await page.keyboard.type("y"); await Bun.sleep(150); }
+    deepEqual(await all, goesOn ? ["waits", "held", "lost"] : ["waits", "lost"]);
+  } } satisfies Ways[string]])),
+
   "what is typed while the connection is cut arrives once": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     terminal.print("$ ");
@@ -609,6 +924,7 @@ export const TERMINAL_WAYS: Ways = {
     // a line of what is written is one with it, and its Enter is pressed once more
     await gap(async () => { await page.keyboard.type("one"); await page.keyboard.press("Shift+Enter"); });
     await waits("⇧⏎");
+    await see(page.locator("footer").getByText("Input held", { exact: true }));
     equal(terminal.typed, "one");
     await now.click();
     await until(() => terminal.typed === "one\x1b\r");
@@ -835,11 +1151,13 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => terminal.opened > opened);
     Object.assign(terminal, { misses: false, quiet: false });
     terminal.cut();
-    await see(page.getByText("This may or may not have been typed"));
+    const note = page.locator("[data-notice]");
+    await see(note.getByText("Check the terminal", { exact: true }));
+    await see(note.getByText("ls", { exact: true }));
     await page.keyboard.type("!");
     await until(() => terminal.typed === "ls!");
     await tap(page.getByRole("button", { name: "Dismiss" }));
-    await gone(page.getByText("This may or may not have been typed"));
+    await gone(note.getByText("Check the terminal"));
   } },
 
   "a device that may only watch types nothing, and says so": { async walk({ page, pc, open }) {
@@ -1085,6 +1403,78 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual([pc.uploads.length - sent, terminal.typed], [1, ""]);
   } },
 
+  "a file on its way into the input line goes to its place there though somebody types on, and into no other line": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await chosen(page, { settings: { terminalInputMode: "line" } });
+    const terminal = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" }), path = "'/shop/.ovis/image.png' ";
+    /** What the browser does when somebody pastes there: `event` is the file's alone, or has a text too. Whether the page took it. */
+    const pastes = (on: Locator, text = ""): Promise<boolean> => on.evaluate((field, text) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["a picture"], "image.png", { type: "image/png" }));
+      if (text) data.setData("text/plain", text);
+      const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+      field.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, text);
+    const marks = (from: number, to: number): Promise<void> => line.evaluate((field: HTMLTextAreaElement, [from, to]) => { field.focus(); field.setSelectionRange(from!, to!); }, [from, to]);
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await line.fill("look at this now");
+    await marks(8, 12);
+    pc.delayMs = 700;
+    ok(await pastes(line));
+    await marks(16, 16);
+    await see(page.getByText("Uploading"));
+    await page.keyboard.type("!");
+    await until(async () => await line.inputValue() === `look at ${path} now!`);
+    await page.keyboard.type("?");
+    equal(await line.inputValue(), `look at ${path} now!?`);
+    // the line was sent meanwhile: into an empty one it goes, and into no other
+    ok(await pastes(line));
+    await page.keyboard.press("Enter");
+    await until(async () => await line.inputValue() === path);
+    ok(await pastes(line));
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("ls");
+    await see(page.getByText("Not put in: another line stands there by now"));
+    equal(await line.inputValue(), "ls");
+    // nor into a word that the keyboard still composes
+    await line.evaluate((field) => { field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+    ok(await pastes(line));
+    ok(await pastes(line));
+    await until(() => pc.uploads.length === 5);
+    await Bun.sleep(1_000);
+    equal(await line.inputValue(), "ls");
+    await line.evaluate((field) => { field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
+    await until(async () => await line.inputValue() === `ls${path}${path}`);
+    // and of two over one word, one after the other, none is lost
+    await line.fill("look at this now");
+    await marks(8, 12);
+    ok(await pastes(line));
+    ok(await pastes(line));
+    await until(async () => (await line.inputValue()).split(path).length === 3);
+    ok(!(await line.inputValue()).includes("this") && (await line.inputValue()).endsWith(" now"), await line.inputValue());
+    pc.delayMs = 0;
+    // one that is dropped there goes where it was marked too
+    await line.fill("look at this now");
+    await marks(8, 12);
+    await line.evaluate((field) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["a picture"], "image.png", { type: "image/png" }));
+      field.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+    });
+    await until(async () => await line.inputValue() === `look at ${path} now`);
+    // a text is the browser's to put there, as with a picture of a page that has its address beside it
+    ok(!await pastes(line, "https://example.com/a.png"));
+    equal(pc.uploads.length, 8);
+    // and the answer to a question for a password is none
+    terminal.print("\r\nPassword: ");
+    ok(await pastes(page.getByLabel("Password or PIN")));
+    await see(page.getByText("Not typed: the terminal asks for a password"));
+    equal(pc.uploads.length, 8);
+  } },
+
   "text that is dropped on a terminal is typed there as one piece, and the keyboard goes on behind it": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     pc.gone("question:q1");
@@ -1198,6 +1588,39 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => terminal.typed === "한😀!");
   } },
 
+  "a picture that is pasted into the line is stored beside the pane, and its path stands where the cursor was or in place of what was marked": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { terminalInputMode: "line" } });
+    const terminal = pc.terminal("pay"), line = page.getByRole("textbox", { name: "Input line" });
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    const pastes = (from: number, to: number): Promise<boolean> => line.evaluate((field, [from, to]) => {
+      const box = field as HTMLTextAreaElement, data = new DataTransfer();
+      box.focus();
+      box.setSelectionRange(from!, to!);
+      data.items.add(new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" }));
+      const taken = !box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      // Chrome on Android lets go of the mark right after a paste
+      box.setSelectionRange(to!, to!);
+      return taken;
+    }, [from, to]);
+    const path = /'?\/shop\/\.ovis\/[^' ]+\.png'?/;
+    await line.fill("look at ");
+    ok(await pastes(8, 8), "the picture is left to the browser, which drops it");
+    await until(async () => path.test(await line.inputValue()));
+    ok(/^look at '?\/shop\/\.ovis\/[^' ]+\.png'? ?$/.test(await line.inputValue()), await line.inputValue());
+    equal(pc.uploads.length, 1);
+    await line.fill("look at this now");
+    ok(await pastes(8, 12));
+    await until(async () => path.test(await line.inputValue()));
+    ok(/^look at '?\/shop\/\.ovis\/[^' ]+\.png'? +now$/.test(await line.inputValue()), await line.inputValue());
+    equal(pc.uploads.length, 2);
+    // it is there to be looked at, and has gone nowhere
+    equal(terminal.typed, "");
+    // words are still the browser's own to paste
+    equal(await line.evaluate((field) => { const data = new DataTransfer(); data.setData("text/plain", "words"); return field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); }), true);
+  } },
+
   "a syllable that is being composed is typed once, and as what it was begun": { on: "chromium", async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), keys = await page.context().newCDPSession(page), ctrl = page.getByRole("button", { name: /^Ctrl(, locked)?$/ });
     const compose = (text: string): Promise<unknown> => keys.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
@@ -1225,6 +1648,81 @@ export const TERMINAL_WAYS: Ways = {
     await tap(page.getByRole("button", { name: "Send" }));
     await until(() => terminal.typed === "한ㅊ\x03글\r");
     equal(await page.getByRole("textbox", { name: "Input line" }).inputValue(), "");
+  } },
+
+  "on a Mac Cmd and an arrow go to the ends of the line, right behind Hangul too, and with one key more they are the browser's": { on: "chromium", size: { width: 1200, height: 800 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay");
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await canvas(page).click();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "\ud55c", selectionStart: 1, selectionEnd: 1 });
+    await cdp.send("Input.insertText", { text: "\ud55c" });
+    await page.evaluate("globalThis.kept = []; addEventListener('keydown', ({ key, defaultPrevented }) => { if (key.startsWith('Arrow')) kept.push(defaultPrevented); })");
+    for (const key of ["Meta+ArrowLeft", "Meta+ArrowRight", "Meta+Shift+ArrowLeft", "Meta+Alt+ArrowRight", "Control+ArrowLeft"]) await page.keyboard.press(key);
+    // the last one goes to the program everywhere: once it is there, all before it has gone where it goes
+    await until(() => terminal.typed.endsWith("\x1b[1;5D"));
+    equal(terminal.typed, "\ud55c\x01\x05\x1b[1;5D");
+    deepEqual(await page.evaluate("kept.slice(0, 4)"), [true, true, false, false]);
+  } },
+
+  "an arrow of the keys that is held goes on until it is let go of, with the Ctrl that was held for it, and a tap is one": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), bar = page.locator(".terminal"), pad = bar.getByRole("button", { name: "Arrow pad", exact: true }), arrow = (name: string): Locator => bar.locator(`[data-key="pad:${name}"]`);
+    const held = async (many: number, sequence: string): Promise<void> => {
+      terminal.typed = "";
+      await page.mouse.move(...await middle(arrow("ArrowLeft")));
+      await page.mouse.down();
+      await until(() => terminal.typed.length >= many * sequence.length);
+      await page.mouse.up();
+      // what comes after it says that nothing of it was still to come
+      await tap(arrow("ArrowRight"));
+      await until(() => terminal.typed.endsWith("\x1b[C"));
+      equal(terminal.typed.slice(0, -"\x1b[C".length).replaceAll(sequence, ""), "");
+    };
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await tap(pad);
+    await tap(arrow("ArrowLeft"));
+    await tap(arrow("ArrowRight"));
+    await until(() => terminal.typed.endsWith("\x1b[C"));
+    equal(terminal.typed, "\x1b[D\x1b[C");
+    await held(3, "\x1b[D");
+    // with the pad open a tap beside it closes that, and does nothing else
+    await page.touchscreen.tap(...await middle(pad));
+    await gone(arrow("ArrowLeft"));
+    await tap(bar.getByRole("button", { name: "Ctrl", exact: true }));
+    await tap(pad);
+    await held(3, "\x1b[1;5D");
+  } },
+
+  "a key of the bar leaves a phone's keyboard as it is, down or up, and no field of a terminal asks it to offer words": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { terminalInputMode: "line" } });
+    const terminal = pc.terminal("pay"), field = face(page).locator("textarea.xterm-helper-textarea"), line = page.getByRole("textbox", { name: "Input line" }), escape = page.locator(".terminal").getByRole("button", { name: "Esc", exact: true });
+    const has = (): Promise<boolean> => line.evaluate((line) => line === line.ownerDocument.activeElement);
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    for (const [one, capitals] of [[field, "off"], [line, "none"]] as const) deepEqual(await one.evaluate((one) => ["autocomplete", "autocorrect", "autocapitalize", "spellcheck"].map((name) => one.getAttribute(name))), ["off", "off", capitals, "false"]);
+    await tap(escape);
+    await until(() => terminal.typed === "\x1b");
+    equal(await page.evaluate("document.activeElement.tagName"), "BODY");
+    // Android's Back puts the keyboard away and leaves the field the focus: any tap would bring it again, but for a field that wants none as the click comes
+    await line.focus();
+    await page.evaluate("globalThis.wants = []; document.addEventListener('click', () => wants.push(document.activeElement.inputMode), true)");
+    await tap(escape);
+    await until(() => terminal.typed === "\x1b\x1b");
+    deepEqual(await page.evaluate("wants"), ["none"]);
+    ok(await has(), "the line lost the focus");
+    await until(async () => await line.evaluate((line) => (line as HTMLTextAreaElement).inputMode) === "");
+    // and while it is up nothing is changed at the field, which would put it away
+    await keyboard(page, true);
+    await page.evaluate("globalThis.changed = 0; new MutationObserver(() => { changed += 1; }).observe(document.activeElement, { attributes: true, attributeFilter: ['inputmode'] })");
+    await tap(escape);
+    await until(() => terminal.typed === "\x1b\x1b\x1b");
+    ok(await has(), "the line lost the focus");
+    deepEqual(await page.evaluate("[wants.at(-1), changed]"), ["", 0]);
   } },
 
   "a PC's window has the terminal at its own size, unless somebody chose another way": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
@@ -1784,6 +2282,56 @@ export const TERMINAL_WAYS: Ways = {
     await fingers(page, [{}, {}, {}, {}, {}, {}, {}, { 1: at }, {}, { 1: at }], 60);
     await Bun.sleep(300);
     equal(terminal.typed, "pasted");
+  } },
+
+  "a tap beside the cursor reaches a program on the cell that was tapped, and the keyboard comes": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const terminal = pc.terminal("pay");
+    terminal.grid = { columns: 40, rows: 20 };
+    terminal.print(`${MOUSE}\x1b[?25h${Array.from({ length: 20 }, (_, row) => `\x1b[${row + 1};1H${String.fromCharCode(65 + row).repeat(12)}`).join("")}\x1b[10;5H`);
+    await open(TERMINAL);
+    await shows(page, "J".repeat(12));
+    const [, top] = await drawnAt(page, "I".repeat(12)), [, below] = await drawnAt(page, "J".repeat(12)), high = below - top;
+    // over it, under it and beside it, also close to the edge of a row
+    for (const [row, by] of [[9, 0], [9, high * .4], [11, high * 2 - high * .4], [11, high * 2], [10, high]] as const) for (const column of [5, 7]) {
+      const { x, width } = (await page.locator(".pane-canvas .xterm-screen").boundingBox())!;
+      terminal.typed = "";
+      await page.touchscreen.tap(x + (column - .5) * width / 40, top + by);
+      await until(() => /\p{Cc}\[<0;\d+;\d+m/u.test(terminal.typed));
+      equal(/\p{Cc}\[<0;(\d+;\d+)M/u.exec(terminal.typed)![1], `${column};${row}`);
+      ok(await typing(page));
+      // the second of two within half a second marks a word
+      await Bun.sleep(600);
+    }
+    // which holds for the very first one
+    await page.reload();
+    await shows(page, "J".repeat(12));
+    await until(async () => (await page.locator("textarea.xterm-helper-textarea").boundingBox())!.width > 1);
+    const { x: left, width: wide } = (await page.locator(".pane-canvas .xterm-screen").boundingBox())!;
+    terminal.typed = "";
+    await page.touchscreen.tap(left + 4.5 * wide / 40, top);
+    await until(() => /\p{Cc}\[<0;\d+;\d+m/u.test(terminal.typed));
+    equal(/\p{Cc}\[<0;(\d+;\d+)M/u.exec(terminal.typed)![1], "5;9");
+    // the menu of a mouse has the field to paste into
+    const [atX, atY] = await drawnAt(page, "A".repeat(12)), field = page.locator("textarea.xterm-helper-textarea"), hits = (): Promise<string> => field.evaluate((field) => getComputedStyle(field).pointerEvents);
+    await page.mouse.click(atX, atY);
+    equal(await hits(), "none");
+    // where Ctrl and a press ask for no menu, nothing tells of its end
+    if (!await page.evaluate(() => /Mac|iP/.test(navigator.platform))) {
+      await page.keyboard.down("Control");
+      await page.mouse.click(atX, atY);
+      await page.keyboard.up("Control");
+      equal(await hits(), "none");
+    }
+    equal(await field.evaluate((field) => {
+      const canvas = field.closest(".pane-canvas")!, [x, y] = [canvas.getBoundingClientRect().left + 5, canvas.getBoundingClientRect().top + 5];
+      canvas.querySelector(".xterm-screen")!.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "mouse", button: 2, bubbles: true, clientX: x, clientY: y }));
+      const then = getComputedStyle(field).pointerEvents;
+      canvas.querySelector(".xterm-screen")!.dispatchEvent(new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true, clientX: x, clientY: y }));
+      return then;
+    }), "auto");
+    // and a finger after it does not
+    await until(async () => await hits() === "none");
   } },
 
   "two taps paste where somebody chose that, and what the keys and the field were used for is counted": { async walk({ page, pc, open }) {
@@ -3152,6 +3700,147 @@ export const TERMINAL_WAYS: Ways = {
     equal(terminal.typed, "ac");
   } },
 
+  "a key right behind a composed word goes in behind it, and as the key it is": { on: "chromium", size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), keys = await page.context().newCDPSession(page);
+    const word = async (text: string): Promise<void> => { await keys.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length }); await keys.send("Input.insertText", { text }); };
+    terminal.print("\x1b[?2004h$ ");
+    // Codex takes letters that come at once, and an Enter right behind them, for a paste: they go in brackets of their own, and so does its new line
+    for (const [agent, name, said, line] of [["claude", "Claude Code", "해줘", "\x1b\r"], ["codex", "Codex", "\x1b[200~해줘\x1b[201~", "\x1b[200~\r\x1b[201~"]] as const) {
+      pc.change("pay", { agent: { id: agent, name } });
+      await open(TERMINAL);
+      await shows(page, "$");
+      await page.mouse.click(...await middle(canvas(page)));
+      terminal.typed = "";
+      for (const [text, key] of [["한", "Enter"], ["글", "Backspace"], ["말", "ArrowLeft"], ["끝", "Escape"]] as const) { await word(text); await page.keyboard.press(key); }
+      await until(() => terminal.typed.endsWith("\x1b"));
+      await page.keyboard.type("x");
+      await until(() => terminal.typed.endsWith("x"));
+      // syllables that follow each other within some milliseconds are a paste to Codex as well: that hangs on how fast this goes
+      equal(terminal.typed.replaceAll("\x1b[200~", "").replaceAll("\x1b[201~", ""), "한\r글\x7f말\x1b[D끝\x1bx");
+      terminal.typed = "";
+      await word("해줘");
+      await page.keyboard.press("Enter");
+      await page.keyboard.type("x");
+      await until(() => terminal.typed.endsWith("x"));
+      await word("해줘");
+      await page.keyboard.press("Shift+Enter");
+      await page.keyboard.type("y");
+      await until(() => terminal.typed.endsWith("y"));
+      equal(terminal.typed, `${said}\rx${said}${line}y`);
+    }
+  } },
+
+  "a tap on a phone is a press on the letter under it for a program that reads the mouse, and nothing for any other": { async walk({ page: first, pc, open }) {
+    const terminal = pc.terminal("pay");
+    terminal.grid = { columns: 40, rows: 20 };
+    terminal.print("first line\r\nand hQre\r\n");
+    await open(TERMINAL);
+    // a phone has three points of its own for each of the page
+    const context = await first.context().browser()!.newContext({ viewport: first.viewportSize()!, hasTouch: true, isMobile: true, deviceScaleFactor: 3, locale: "en-US" });
+    try {
+      const page = await context.newPage();
+      await page.goto(first.url());
+      await shows(page, "hQre");
+      await page.touchscreen.tap(...await wordAt(page, "f"));
+      // far from the letter: Chromium moves a tap close to the cursor to the field that stands there
+      terminal.print(`${MOUSE}\x1b[15;30Hready`);
+      await shows(page, "ready");
+      equal(terminal.typed, "");
+      await page.touchscreen.tap(...await wordAt(page, "Q"));
+      await until(() => terminal.typed.endsWith("m"));
+      equal(terminal.typed, "\x1b[<0;6;2M\x1b[<0;6;2m");
+    } finally { await context.close(); }
+  } },
+
+  "a file goes into a terminal as one word whatever it is called, and one with a line break in its name not at all": { async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), picker = page.locator("section.terminal input[type=file]"), file = (name: string): { name: string; mimeType: string; buffer: Buffer } => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) });
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    // the line break would be an Enter behind a command that nobody typed
+    await picker.setInputFiles(file("a\nrm -r b.txt"));
+    await see(page.getByText("The file did not arrive"));
+    const bytes = Buffer.from(Array.from({ length: 256 }, (_, at) => at));
+    await picker.setInputFiles({ ...file("it's $(here) & there.txt"), buffer: bytes });
+    await until(() => terminal.typed !== "");
+    ok(pc.uploaded.equals(bytes), "another file arrived");
+    equal(terminal.typed, "'/shop/.ovis/it'\\''s $(here) & there.txt' ");
+  } },
+
+  "several lines that are pasted while a tab is made go nowhere, as each would run there unseen, and one line goes in": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.onChange = () => {
+      const home = pc.entities.get("workspace:checkout") as Workspace;
+      pc.terminal("new1").print("$ ");
+      pc.put({ kind: "pane", id: "new1", title: "sh", folder: "/work", agent: null, status: "idle", since: 1, failed: false }, { ...home, panes: [...home.panes, "new1"], tabs: [...home.tabs, "new1-tab"] }, { kind: "tab", id: "new1-tab", name: null, shape: { pane: "new1" }, alone: null });
+      return "new1";
+    };
+    pc.terminal("pay").print("$ ");
+    await open(TERMINAL);
+    await until(() => page.evaluate("document.activeElement?.matches('.terminal textarea') === true"));
+    pc.delayMs = 1_500;
+    await page.getByRole("button", { name: "New tab" }).click();
+    // all pages share one clipboard: the browser's part is done here, which puts in what nobody has refused
+    const pastes = (text: string): Promise<boolean> => page.evaluate((text) => {
+      const field = document.activeElement!, clipboardData = new DataTransfer();
+      if (!(field instanceof HTMLTextAreaElement) || field.closest(".terminal")) throw new Error("Nothing takes the keyboard for the new tab");
+      clipboardData.setData("text/plain", text);
+      return field.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true })) && document.execCommand("insertText", false, text);
+    }, text);
+    equal(await pastes("rm -r build\nmake\n"), false);
+    equal(await pastes("ls -l"), true);
+    await until(() => page.url().endsWith("/pane/new1/terminal"));
+    await until(() => pc.terminal("new1").typed !== "");
+    await page.keyboard.type("a");
+    await until(() => pc.terminal("new1").typed.endsWith("a"));
+    deepEqual([pc.terminal("pay").typed, pc.terminal("new1").typed], ["", "ls -la"]);
+  } },
+
+  "a line that was typed and shown is kept under Sent before, one that the terminal hid is in no store, and Clear leaves none": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { keyBarItems: [{ type: "panel", panel: "history" }] } });
+    const terminal = pc.terminal("pay"), sent = page.getByRole("button", { name: "Sent before" }), stored = (): Promise<string> => page.evaluate(() => [localStorage, sessionStorage].map((store) => JSON.stringify(Object.entries(store))).join());
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await tap(canvas(page));
+    const line = async (words: string, echo: boolean): Promise<void> => {
+      await page.keyboard.type(words);
+      await until(() => terminal.typed.endsWith(words));
+      if (echo) { terminal.print(words); await shows(page, words); }
+      await page.keyboard.press("Enter");
+      await until(() => terminal.typed.endsWith(`${words}\r`));
+    };
+    // it asks in words that nobody takes for a question for a password
+    terminal.print("\r\nThe word of the day? ");
+    await shows(page, "of the day?");
+    await line("harbour-7", false);
+    // and in words that everybody does
+    terminal.print("\r\n[sudo] password for me: ");
+    const hidden = page.getByLabel("Password or PIN");
+    await hidden.fill("lantern-9");
+    await hidden.press("Enter");
+    await until(() => terminal.typed.endsWith("lantern-9\r"));
+    terminal.print("\r\n$ ");
+    await gone(hidden);
+    await tap(canvas(page));
+    await line("git status", true);
+    await until(async () => (await stored()).includes("git status"));
+    ok(!/harbour-7|lantern-9/.test(await stored()), "what the terminal hid is kept");
+    terminal.print("\r\n$ ");
+    await tap(sent);
+    await see(page.getByRole("button", { name: "git status", exact: true }));
+    equal(await page.getByText(/harbour-7|lantern-9/).count(), 0);
+    terminal.typed = "";
+    await tap(page.getByRole("button", { name: "git status", exact: true }));
+    // it is there to be looked at first, and has run nothing
+    const written = page.getByRole("textbox", { name: "Input line" });
+    await until(async () => await written.inputValue() === "git status");
+    equal(terminal.typed, "");
+    await written.fill("");
+    await tap(sent);
+    await tap(page.getByRole("button", { name: "Clear", exact: true }));
+    await until(async () => !(await stored()).includes("git status"));
+  } },
   "with Ctrl held a Korean letter is its key, and a whole syllable is none": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), ctrl = page.getByRole("button", { name: "Ctrl", exact: true });
     terminal.print("$ ");
@@ -3179,6 +3868,49 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => terminal.typed !== "");
     // all pages share the clipboard, and another one may have copied since
     notEqual(terminal.typed, "\x03");
+  } },
+
+  "where herdr itself copies no mark, to let go of one copies nothing, and it stays until Ctrl+C has": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { taken.push(text); } } })");
+    pc.gone("question:q1");
+    const desk = pc.entities.get("pc") as Pc, terminal = pc.terminal("pay"), quote = page.getByRole("button", { name: "Quote in message" }), marks = face(page).locator(".xterm-selection div"), taken = (): Promise<string[]> => page.evaluate<string[]>("taken");
+    pc.put({ ...desk, only_marks: true });
+    // herdr 1 is told of each move of the mouse, which takes a mark away elsewhere
+    terminal.print(`${MOUSE}\x1b[?1003hdeploy the harbour\r\n$ `);
+    await open(TERMINAL);
+    await shows(page, "harbour");
+    const [x, y] = await drawnAt(page, "deploy"), [end] = await drawnAt(page, "harbour");
+    await page.mouse.move(x - 20, y);
+    await page.mouse.down();
+    await page.mouse.move(end, y, { steps: 5 });
+    await page.mouse.up();
+    await see(quote);
+    await page.mouse.move(x, y + 100, { steps: 6 });
+    await Bun.sleep(300);
+    deepEqual(await taken(), []);
+    equal(await page.getByText("Copied", { exact: true }).count(), 0);
+    ok(await marks.count() > 0);
+    await page.evaluate("addEventListener('copy', ({ clipboardData }) => { globalThis.byKey = clipboardData.getData('text/plain'); })");
+    await page.keyboard.press("ControlOrMeta+C");
+    await until(async () => await page.evaluate("globalThis.byKey !== undefined"));
+    match(await page.evaluate<string>("byKey"), /^deploy the har/);
+    ok(!terminal.typed.includes("\x03"));
+    // and until the menu of the browser has, which presses no key: the next Ctrl+C is the program's
+    await until(async () => await marks.count() === 0);
+    await page.mouse.dblclick(end, y);
+    await until(async () => await marks.count() > 0);
+    await page.locator("textarea.xterm-helper-textarea").evaluate((field) => { field.dispatchEvent(new ClipboardEvent("copy", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true })); });
+    await until(async () => await marks.count() === 0);
+    await page.keyboard.press("Control+C");
+    await until(() => terminal.typed.includes("\x03"));
+    deepEqual(await taken(), []);
+    // chosen anew in herdr it counts at once
+    pc.put({ ...desk, only_marks: undefined });
+    // the page has heard of it once it has of what came after
+    pc.change("refund", { title: "Heard" });
+    await see(listed(page, "Heard"));
+    await page.mouse.dblclick(end, y);
+    await until(async () => (await taken()).at(-1) === "harbour");
   } },
 
   "two presses copy a word, and on an empty place leave what was copied before": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {

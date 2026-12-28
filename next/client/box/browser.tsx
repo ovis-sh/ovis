@@ -129,13 +129,13 @@ export function Browser({ pc, pane, ends }: BoxProps) {
     if (has === document.body || box.current!.contains(has)) one.focus({ preventScroll: true });
     return document.activeElement === one;
   };
-  // whoever opens an empty one is about to write where to go, or has said so in the box before. A page that is there stays
+  // whoever opens an empty one is about to write where to go, or has said so in the box before. A page that somebody has stays, and one that nobody has where it is that very one
   const place = `${pc.address}|${pane.id}`, [goes] = useState(() => wanted.get(place)), first = useRef(true);
   useEffect(() => { wanted.delete(place); }, []);
   useEffect(() => {
     if (page === undefined || !first.current) return;
     first.current = false;
-    if (page === null && goes) open(goes);
+    if (goes && !(page?.taken || page?.driven || page?.url === goes)) open(goes);
     else if (page === null && !isLeft && !document.activeElement?.matches("input, textarea, [contenteditable]")) address.current!.focus();
   }, [page]);
 
@@ -169,9 +169,9 @@ export function Browser({ pc, pane, ends }: BoxProps) {
     </div>}
     {uses && page && (isLeft ? <Whose says={t.terminalClosed}>{steps}{act(t.closePage, "close")}</Whose>
       : mine && page.driven ? <Whose asks sign={<Hand size={15} className="flex-none text-blocked" aria-hidden />} says={page.reason ? `“${page.reason}”` : t.youHave} more={t.cannotSee(agent ?? t.anAgent)}>{steps}{act(page.reason ? t.handDone : t.giveBack, "give", FIRST)}</Whose>
-      : mine ? agent && <Whose says={t.youOpened}>{steps}{act(t.handTo(agent), "give")}</Whose>
+      : mine ? agent && <Whose says={t.youHave}>{steps}{act(t.handTo(agent), "give")}</Whose>
       : page.driven ? <Whose sign={!rests && <StatusSign status={pane.status} background={pane.background} />} says={t[rests ? "used" : "uses"](agent ?? t.anAgent)} more={!rests && last ? t.act(last) : undefined} isBad={last?.ends === "failed"}>{steps}{act(t.takeOver, "take")}</Whose>
-      : <Whose says={t.nobodyUses} more={agent && t.goesOn(agent)}>{steps}{act(t.closePage, "close")}{act(t.useIt, "take")}</Whose>)}
+      : <Whose says={t.nobodyUses} more={agent && !page.other ? t.goesOn(agent) : undefined}>{steps}{act(t.closePage, "close")}{act(t.useIt, "take")}</Whose>)}
     {/* where it was pressed, nothing happens before they have it: the button that gives it to them says so */}
     <div className={`relative flex min-h-0 flex-1 flex-col ${hasSteps && unfolds ? "mb-16" : ""}`}>
     <div ref={box} className="relative flex min-h-0 flex-1 flex-col overflow-hidden" onMouseDown={() => { if (!mine) take.current?.focus(); }}>
