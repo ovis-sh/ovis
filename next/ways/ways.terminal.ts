@@ -4426,6 +4426,32 @@ export const TERMINAL_WAYS: Ways = {
     equal(terminal.typed.replace(REPORTS, ""), "\x1b[Z");
   } },
 
+  "a finger that stays on either half of a Korean letter in a terminal marks its whole word, and that is what is copied": { async walk({ page, pc, open }) {
+    await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { taken.push(text); } } })");
+    const terminal = pc.terminal("pay"), copy = page.getByRole("group", { name: "Select text" }).getByRole("button", { name: "Copy" });
+    terminal.grid = { columns: 30, rows: 12 };
+    // among words of narrow letters, and at the end of its row
+    terminal.print("see 결제중복을 now\r\n이제 고친다\r\n$ ");
+    await open(TERMINAL);
+    await shows(page, "고친다");
+    const screen = (await face(page).locator(".xterm-screen").boundingBox())!, cell = screen.width / 30, line = screen.height / 12;
+    // the cells of a letter in the midst of each word, and of its first and last one
+    for (const [row, first, word] of [[0, 4, "결제중복을"], [1, 5, "고친다"]] as const) for (const at of [0, 1, 2, 3, word.length * 2 - 2, word.length * 2 - 1]) {
+      const finger: At = [screen.x + (first + at + 0.5) * cell, screen.y + (row + 0.5) * line];
+      await fingers(page, [{ 1: finger }], 700);
+      await see(copy);
+      // to let go of it may have copied it already
+      await page.evaluate("taken.length = 0");
+      await tap(copy);
+      await until(async () => await page.evaluate<number>("taken.length") > 0);
+      deepEqual([row, at, await page.evaluate("taken.at(-1)")], [row, at, word]);
+      // the mark stays for whoever wants more of it, until a finger touches elsewhere
+      await fingers(page, [{ 1: [screen.x + 20 * cell, screen.y + 9.5 * line] }]);
+      await gone(copy);
+    }
+    equal(terminal.typed.replace(REPORTS, ""), "");
+  } },
+
   "a finger that stays on a word marks it, and the whole text is there for the phone to mark": { async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay");
     terminal.grid = { columns: 40, rows: 20 };
