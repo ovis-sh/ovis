@@ -1,20 +1,27 @@
 import { change, isFile, kindOf, type Place, withOpen } from "./open.ts";
 
-/** What somebody closed on this page, the last one last, by its workspace: so many are kept. */
-const closed = new Map<string, Place[]>(), MOST_CLOSED = 10;
-export function close(workspace: string, id: number): void {
-  change(workspace, (all) => {
+/** What somebody closed on this page, the last one last, each with its workspace, `address|id`: so many are kept. */
+let closed: readonly (Place & { home: string })[] = [];
+const MOST_CLOSED = 10;
+export function close(home: string, id: number): void {
+  change(home, (all) => {
     const box = all.find((one) => one.id === id);
     // an agent beside is opened from its own place, and the word of a helper is of the moment
-    if (box && (isFile(box) || kindOf(box) === "web")) closed.set(workspace, [...closed.get(workspace) ?? [], { pane: box.pane, at: box.at }].slice(-MOST_CLOSED));
+    if (box && (isFile(box) || kindOf(box) === "web")) closed = [...closed, { home, pane: box.pane, at: box.at }].slice(-MOST_CLOSED);
     return all.filter((one) => one.id !== id);
   });
 }
-export const canReopen = (workspace: string): boolean => (closed.get(workspace)?.length ?? 0) > 0;
-/** Opens the one again that was closed last; `there`: whether its pane is. */
-export function reopen(workspace: string, there: (pane: string) => boolean): void {
-  for (let place = closed.get(workspace)?.pop(); place; place = closed.get(workspace)!.pop()) if (there(place.pane)) {
-    const back = place;
-    return change(workspace, (all) => withOpen(all, back));
+/** `of`: a workspace, or `address|` for all of a PC. */
+const isOf = (of: string) => ({ home }: { home: string }): boolean => of.endsWith("|") ? home.startsWith(of) : home === of;
+export const canReopen = (of: string): boolean => closed.some(isOf(of));
+/** Opens the one again that was closed last, and says beside which pane; `there`: whether its pane is. */
+export function reopen(of: string, there: (pane: string) => boolean): string | undefined {
+  for (let last = closed.findLast(isOf(of)); last; last = closed.findLast(isOf(of))) {
+    const { home, ...place } = last;
+    closed = closed.filter((one) => one !== last);
+    if (!there(place.pane)) continue;
+    change(home, (all) => withOpen(all, place));
+    return place.pane;
   }
+  return undefined;
 }

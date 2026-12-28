@@ -176,6 +176,8 @@ export const FILE_WAYS: Ways = {
     await see(page.getByRole("heading", { name: "Guide" }));
     await page.getByRole("button", { name: "Show beside the pane" }).click();
     await see(box.getByRole("heading", { name: "Guide" }));
+    // others work in that folder too: it is the one that was in front before
+    ok(path().startsWith("/pane/pay"), path());
     // what the old client wrote for everybody is no choice, its own key is
     await page.evaluate(() => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), fileOpen: "popup" })); });
     await page.reload();
