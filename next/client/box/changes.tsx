@@ -140,7 +140,7 @@ function Patch({ pc, pane, changes, file }: Pick<BoxProps, "pc" | "pane"> & { ch
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Git knows no lines of a file it was never told of: all of them are new, and end in a copied patch as they do in the file
     const asked = file.what === "new" ? whole(stop.signal, true).then((text) => text === null ? { why: "" } : { patch: patchOfNew(file.path, text) }) : patchOf(pc.address, pane.id, changes, file, stop.signal).then((patch) => ({ patch }));
-    asked.then(setFound, (error: Error) => {
+    asked.then((now) => { if (!stop.signal.aborted) setFound(now); }, (error: Error) => {
       if (stop.signal.aborted) return;
       if (error.message !== "connection" && error.message in t.noFile) return setFound({ why: error.message });
       // it was lost on its way: as with the list, what was read stands, and is asked for again
