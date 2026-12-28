@@ -24,14 +24,15 @@ const isBuilt = (folder: string | undefined): folder is string => folder !== und
 assert.ok(isBuilt(dist) && (baselineDist === undefined || (isBuilt(baselineDist) && /^v\d+\.\d+\.\d+$/.test(baselineTag ?? ""))), "Usage: bun scripts/render-bench.ts <dist> [<baseline dist> <vX.Y.Z>], each built with its next/ in it");
 assert.notEqual(process.env["HEADED"], "1", "The release benchmark requires headless Chromium");
 
-async function sample(browser: Browser, folder: string, phone: boolean): Promise<RenderSample> {
+/** A terminal that was there and never draws the end is as slow as was waited for it. `isBaseline`: that would make this build look fast, so it is no sample there. */
+async function sample(browser: Browser, folder: string, phone: boolean, isBaseline: boolean): Promise<RenderSample> {
   const pcs = shop(), terminal = pcs.get("")!.terminal("pay"), server = serve(() => pcs, folder);
   try {
     return await withBrowserPage(browser, { url: `${server.url.origin}/pane/pay/terminal`, phone, height: phone ? 844 : 800, timeoutMs: TIMEOUT_MS, checkErrors: true }, async ({ page }) => {
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       terminal.print("\x1b[2J\x1b[HBENCH-READY\r\n");
-      await page.evaluate(markerShown, { marker: "BENCH-READY", timeoutMs: TIMEOUT_MS });
-      const shown = page.evaluate(markerShown, { marker: "BENCH-RENDER-END", timeoutMs: TIMEOUT_MS });
+      assert.ok((await page.evaluate(markerShown, { marker: "BENCH-READY", timeoutMs: TIMEOUT_MS })).shown, "The terminal did not come");
+      const end = page.evaluate(markerShown, { marker: "BENCH-RENDER-END", timeoutMs: TIMEOUT_MS });
       // the page looks for the end from before its beginning
       await page.evaluate(() => undefined);
       const began = performance.timeOrigin + performance.now();
@@ -39,7 +40,8 @@ async function sample(browser: Browser, folder: string, phone: boolean): Promise
         terminal.print(CHUNK + (i === CHUNKS - 1 ? "BENCH-RENDER-END\r\n" : ""));
         await Bun.sleep(EVERY_MS);
       }
-      const { at, longTasks } = await shown;
+      const { shown, at, longTasks } = await end;
+      assert.ok(shown || !isBaseline, "The last release did not draw the end");
       return { paintMs: at - began, longTaskMs: longTasks.reduce((sum, { start, end }) => sum + Math.max(0, Math.min(at, end) - Math.max(began, start)), 0) };
     });
   } finally {
@@ -54,7 +56,7 @@ await withBrowser(undefined, async (browser) => {
       for (const [folder, samples] of [[baselineDist, baseline], [dist, candidate]] as const) {
         if (folder === undefined || samples === null) continue;
         try {
-          samples.push(await sample(browser, folder, phone));
+          samples.push(await sample(browser, folder, phone, samples === baseline));
         } catch (error) { // no-excuse-ok: catch — a scene that did not run is no evidence of a slowdown
           console.warn(`Render sample unavailable: ${name}, ${samples === candidate ? "candidate" : "baseline"}, round ${round}:`, error);
         }
