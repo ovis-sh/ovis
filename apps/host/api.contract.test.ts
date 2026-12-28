@@ -3514,7 +3514,7 @@ describe("WebSocket roles and status push", () => {
   }, 15_000);
 
   it("pushes pane-status and pane-exited for a pane nobody is attached to", async () => {
-    const paneId = qaPaneId!;
+    const paneId = qaPaneId!, leave = new AbortController();
     const watcher = await RecordingSocket.connect(`ws://localhost:${server.port}/ws`);
     try {
       // the collector subscribed to this pane when it was created; prove it by pushing
@@ -3562,7 +3562,7 @@ describe("WebSocket roles and status push", () => {
       }
       expect(subscribed).toBeTrue();
       // the new screens are told as well, on their own stream, and of no pane that somebody closed
-      const leave = new AbortController(), events = (await fetch(`http://localhost:${server.port}/v1/events`, { signal: leave.signal })).body!.pipeThrough(new TextDecoderStream()).getReader();
+      const events = (await fetch(`http://localhost:${server.port}/v1/events`, { signal: leave.signal })).body!.pipeThrough(new TextDecoderStream()).getReader();
       interface Told { kind: string; id?: string; ended?: { id: string }[] }
       const listed = Promise.withResolvers<void>();
       const ended = (async (): Promise<string[]> => {
@@ -3579,7 +3579,7 @@ describe("WebSocket roles and status push", () => {
             if (over.includes(exitPaneId)) return over;
           }
         }
-      })().finally(() => { leave.abort(); });
+      })().catch(() => []);
       await listed.promise;
       const other = await herdrRpc<{ workspace: { workspace_id: string }; root_pane: { pane_id: string } }>("workspace.create", { label: "ovis-test-closed", cwd: "/tmp", focus: false });
       await herdrRpc("workspace.close", { workspace_id: other.workspace.workspace_id });
@@ -3592,6 +3592,7 @@ describe("WebSocket roles and status push", () => {
       expect(exited.type).toBe("pane-exited");
       expect(await Promise.race([ended, Bun.sleep(15_000).then(() => "never told")])).toEqual([exitPaneId]);
     } finally {
+      leave.abort();
       watcher.close();
     }
   }, 40_000);

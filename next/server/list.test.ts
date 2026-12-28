@@ -44,7 +44,7 @@ it("keeps the list while the runtime does not answer, and says so", async () => 
 
 it("tells of a pane that ended by itself for a minute, whether the runtime's list or the host said first that it is over, and of no other one", async () => {
   try {
-    const at = 1_790_000_000_000, two: Reading = { ...reading, panes: [reading.panes[0]!, { ...reading.panes[0]!, id: "q", own: "w2:q", agent: null, given: "Logs" }] }, now: { reading: Reading | null } = { reading: two };
+    const at = 1_790_000_000_000, two: Reading = { ...reading, panes: [reading.panes[0]!, { ...reading.panes[0]!, id: "q", own: "w2:q", term: "t2", agent: null, given: "Logs" }] }, now: { reading: Reading | null } = { reading: two };
     setSystemTime(at);
     const list = new List(fake(now), "desk", 1_000, undefined, undefined, undefined, null, (pane) => pane === "p" ? { quiet: true, finish: "held" } : {});
     const ended = (): unknown => (list.all() as Event & { type: "all" }).entities.flatMap((entity) => entity.kind === "pc" ? [entity.ended?.map(({ id, at, title, agent, quiet, finish }) => [id, at, title, agent?.id, quiet, finish])] : [])[0];
@@ -59,6 +59,9 @@ it("tells of a pane that ended by itself for a minute, whether the runtime's lis
     await list.refresh();
     setSystemTime(at + 31_000);
     for (const pane of ["w2:q", "q", "none"]) list.ended(pane);
+    // the host may say it once more
+    setSystemTime(at + 32_000);
+    list.ended("w2:q");
     await list.refresh();
     expect(ended()).toEqual([["p", at, "Fix", "claude", true, "held"], ["q", at + 31_000, "Logs", undefined, undefined, undefined]]);
     setSystemTime(at + 62_000);

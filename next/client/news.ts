@@ -154,7 +154,8 @@ export class News {
       const carried = (was: boolean | undefined, sent: boolean, beforeTold: Known["told"] | undefined): boolean =>
         // an error that ended what somebody asked for since: nothing was told of that, and its own end may come out of a watch
         rest === "failed" && !pane.continued ? false : rest !== "done" ? !!was : !!((repeats && was) || (beforeTold === rest && was) || (!asked && sent && !first && !pane.quiet && !silent));
-      const worked = isNext ? 0 : !busy && before?.busy && before.working !== null && pane.since !== undefined ? pane.since - before.working : before?.worked ?? null;
+      // when it ended may be mended later
+      const worked = isNext ? 0 : rest && before && before.working !== null && pane.since !== undefined ? pane.since - before.working : before?.worked ?? null;
       known.set(pane.id, { worked, end: rest && pane.backgroundCount ? pane.since : undefined, busy, working, notified: carried(before?.notified, news && (!old || alertsNow() === "on"), told), sounded: carried(before?.sounded, news, told), spoken: carried(before?.spoken, aloud && !old, said), told: tells(news, told), said: tells(aloud, said) });
       if ((!news && !aloud) || first || pane.quiet || silent) continue;
       const key = asked ?? `${address}|${pane.id} ${rest} ${pane.since}`, shown = !document.hidden && `${address}|${pane.id}` === this.#looked;
