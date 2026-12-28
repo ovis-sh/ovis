@@ -13129,6 +13129,15 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
   "a page of several PCs that is left and stands still from then on holds up no other page at the store": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
+    await page.addInitScript(`{
+      const { transaction } = IDBDatabase.prototype;
+      globalThis.going = new Set();
+      IDBDatabase.prototype.transaction = function (...asked) {
+        const all = transaction.apply(this, asked);
+        if (this.name === "ovis-next") { going.add(all); for (const end of ["complete", "abort"]) all.addEventListener(end, () => going.delete(all)); }
+        return all;
+      };
+    }`);
     await open("/pane/pay/chat");
     const log = page.getByRole("log"), beside = await page.context().newPage();
     await see(log.getByText(/^Turn 59\./));
@@ -13136,22 +13145,32 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await beside.goto(new URL("/favicon.ico", page.url()).href);
     const store = "new Promise((done) => { indexedDB.open('ovis-next').onsuccess = ({ target }) => { globalThis.db = target.result; done(); }; })";
     await beside.evaluate(store);
-    // for another app, where it is only out of sight for a moment first, and for another page, where it is left at once
+    // for another app, where a phone lets it go on for a while: what it writes down as it goes out of sight takes some milliseconds, more on a slow machine,
+    // and it stands still after that. And for another page, where it is left at once
     for (const leaves of ["for another app", "for another page"]) {
       // each of them has something new to be written down
       for (const [address, one] of pcs) for (const entity of one.entities.values()) if (entity.kind === "pane") { one.change(entity.id, { title: `${entity.title} ${leaves}` }); break; } else ok(address !== undefined);
       await until(async () => (await page.locator(".agents").innerText()).includes(leaves));
       await page.waitForTimeout(200);
+      const still = page.waitForEvent("console", (said) => said.text() === "stands still");
       await page.evaluate(`{
         if (${leaves === "for another page"}) dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
         Object.defineProperty(document, "hidden", { value: true, configurable: true });
         document.dispatchEvent(new Event("visibilitychange"));
         // what is asked for right then may still go out, and nothing is heard any more
-        setTimeout(() => { const from = Date.now(); while (Date.now() - from < 2_500); }, ${leaves === "for another page" ? 0 : 100});
+        const stands = () => {
+          if (${leaves === "for another app"} && going.size > 0) { setTimeout(stands, 5); return; }
+          console.log("stands still");
+          const from = Date.now(); while (Date.now() - from < 2_500);
+        };
+        setTimeout(stands, ${leaves === "for another page" ? 0 : 100});
       }`);
-      await Bun.sleep(250);
-      const waited = await beside.evaluate<number>("new Promise((done) => { const from = Date.now(), all = db.transaction('kept', 'readwrite'); all.objectStore('kept').put(1, 'beside'); all.oncomplete = () => done(Date.now() - from); })");
+      await still;
+      const began = Date.now(), waited = await beside.evaluate<number>("new Promise((done) => { const from = Date.now(), all = db.transaction('kept', 'readwrite'); all.objectStore('kept').put(1, 'beside'); all.oncomplete = () => done(Date.now() - from); })");
       ok(waited < 1_200, `${leaves}: another page waited ${waited} ms`);
+      // it answers only once it goes on: so it stood still until then
+      await page.evaluate("0");
+      ok(Date.now() - began > 1_200, `${leaves}: it did not stand still, and so shows nothing`);
       await page.evaluate("delete document.hidden; dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); document.dispatchEvent(new Event('visibilitychange'))");
       // and all of them are written down in the end
       await until(async () => (await beside.evaluate<string>("new Promise((done) => { const all = db.transaction('kept').objectStore('kept').getAll(IDBKeyRange.bound('pc:', 'pc:~')); all.onsuccess = () => done(JSON.stringify(all.result)); })")).split(leaves).length > pcs.size);
