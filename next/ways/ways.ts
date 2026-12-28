@@ -14447,6 +14447,47 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.getByRole("dialog").getByRole("link", { name: "Alerts", exact: true }).getAttribute("href"), "/?settings=alerts&today=%2Fsettings%2Falerts");
   } },
 
+  "on app.ovis.sh the alerts of this device are turned on and off and tried in the settings and by the bell, and what was refused is said": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, open }) {
+    // the shell hands the switch in, as it knows the way to the PC; the browser is asked by the press itself
+    await page.addInitScript(`{
+      let may = sessionStorage.getItem("may") ?? "default";
+      globalThis.Notification = class { static get permission() { return may; } static requestPermission() { may = sessionStorage.getItem("says") ?? "granted"; sessionStorage.setItem("may", may); return Promise.resolve(may); } };
+      const did = (what, is) => { sessionStorage.setItem("did", [sessionStorage.getItem("did"), what].filter(Boolean).join(" ")); return Promise.resolve(is); };
+      globalThis.ovisWay = (near) => ({ ...near, served: false, troubled: () => Promise.resolve(null),
+        alerts: { can: true, on: () => did("on", true), anew: () => did("anew", true), off: () => did("off"), stay: () => did("stay"), test: () => did("test", sessionStorage.getItem("test") ?? "sent") } });
+    }`);
+    const did = (): Promise<string | null> => page.evaluate<string | null>("sessionStorage.getItem('did')"), alerts = page.getByRole("dialog"), button = (name: string): Locator => alerts.getByRole("button", { name, exact: true });
+    await open("/settings/alerts");
+    await see(button("Turn on alerts"));
+    equal(await alerts.getByText("Push alerts need HTTPS").count(), 0);
+    await button("Turn on alerts").click();
+    await see(button("Alerts on this device: Turn off"));
+    equal(await did(), "on");
+    await button("Send test").click();
+    await see(alerts.getByText("Test notification sent."));
+    // its push service has given the address up: another one is made
+    await page.evaluate("sessionStorage.setItem('test', 'gone')");
+    await button("Send test").click();
+    await button("Turn alerts on again").click();
+    await until(async () => await did() === "on test test anew");
+    await button("Alerts on this device: Turn off").click();
+    await see(button("Turn on alerts"));
+    equal(await button("Send test").isDisabled(), true);
+    equal(await page.evaluate("JSON.parse(localStorage.getItem('ovis:settings')).alertsOn"), false);
+    // and by the bell over a pane
+    await open("/pane/pay");
+    const bell = page.getByRole("button", { name: "Alerts on this device" });
+    equal(await bell.getAttribute("aria-pressed"), "false");
+    await bell.click();
+    await until(async () => await bell.getAttribute("aria-pressed") === "true");
+    equal(await did(), "on test test anew off on");
+    // who said no is told where that is changed
+    await page.evaluate("sessionStorage.setItem('may', 'denied')");
+    await open("/settings/alerts");
+    await see(alerts.getByText("Allow notifications in your browser settings, then try again."));
+    equal(await button("Send test").isDisabled(), true);
+  } },
+
   "where another page looks after the alerts, what is wrong with them is not told of this one": { async walk({ page, open }) {
     // as in the apps and on app.ovis.sh
     await page.addInitScript(`globalThis.ovisWay = (near) => ({ ...near, served: false, troubled: () => Promise.resolve("unmade") });`);

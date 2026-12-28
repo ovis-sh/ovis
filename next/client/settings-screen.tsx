@@ -2,7 +2,7 @@ import { AppWindow, ArrowDownUp, ArrowLeft, Bell, BellRing, Bot, Brain, CheckChe
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { DEFAULT_KEY_BAR_LAYOUT, editKeyBar, type KeyBarEdit, keyBarEditRefusal, keyBarItemId, keyBarItemLabel, type KeyBarLayout, keyBarLayoutOf } from "../../packages/terminal/index.ts";
 import { isOrdered, keepOrder, type Order, orderNow } from "./agent-order.ts";
-import { alertsNow, appAlerts, canAlert, type Tried, tryAlert, TURNED, turnOff, turnOn, turnOnAnew } from "./alerts.ts";
+import { alertsNow, appAlerts, canAlert, permission, type Tried, tryAlert, TURNED, turnOff, turnOn, turnOnAnew } from "./alerts.ts";
 import { Awaited } from "./awaited.tsx";
 import { chatSettings, DEFAULT_REPLIES } from "./chat/settings.ts";
 import { go } from "./go.ts";
@@ -20,7 +20,7 @@ import { askAgain, discardFailed, editThemes, RENDERER_CHOICES, RENDERER_KEY, re
 import { ThemeFile, useBrought } from "./settings-theme-files.tsx";
 import { CountsRow, VersionRow } from "./settings-update.tsx";
 import { barNow, HISTORY_MB, keepBar, SIZES, smallScreen, terminalSettings } from "./terminal/settings.ts";
-import { HOME, NARROW } from "./way.ts";
+import { APP, HOME, NARROW } from "./way.ts";
 import { isOutdated, t } from "./words.ts";
 import type { SettingsWords } from "./words/settings/en.ts";
 type Group = keyof SettingsWords["groups"];
@@ -249,10 +249,10 @@ function TerminalPage({ w, own, pcs, phone, found }: { w: SettingsWords; own: Pc
 function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: readonly PcView[] }) {
   const [busy, setBusy] = useState(false), [tried, setTried] = useState<Tried | "tries" | null>(null), [msg, setMsg] = useState<string | null>(null);
   const now = useSyncExternalStore((fn) => { for (const ev of [TURNED, "storage"]) window.addEventListener(ev, fn); return () => { for (const ev of [TURNED, "storage"]) window.removeEventListener(ev, fn); }; }, alertsNow);
-  const supported = canAlert(), denied = supported && Notification.permission === "denied";
+  const supported = canAlert(), denied = supported && permission() === "denied", refusal = APP ? w.alerts.deniedPhone : w.alerts.denied;
   const togglePush = async (): Promise<void> => {
     setBusy(true); setMsg(null); setTried(null);
-    try { if (now !== "off") { await turnOff(); setMsg(t.alertsOff); } else { const ok = await turnOn(); setMsg(ok ? t.alertsOn : Notification.permission === "denied" ? w.alerts.denied : t.alertsFailed); } }
+    try { if (now !== "off") { await turnOff(); setMsg(t.alertsOff); } else { const ok = await turnOn(); setMsg(ok ? t.alertsOn : permission() === "denied" ? refusal : t.alertsFailed); } }
     catch { setMsg(t.alertsFailed); } finally { setBusy(false); }
   };
   const sendOne = async (): Promise<void> => {
@@ -265,7 +265,7 @@ function AlertsPage({ w, own, pcs }: { w: SettingsWords; own: PcView; pcs: reado
     setMsg(await turnOnAnew().catch(() => false) ? t.alertsOn : t.alertsFailed); setBusy(false);
   };
   const lost = tried === "missing" || tried === "gone", came = tried && tried !== "tries" ? { sent: w.old.sent, missing: w.old.missing, gone: w.old.gone, watch: w.old.onlyWatches, failed: w.old.sendFailed }[tried] : null;
-  const state = msg ?? came ?? (!supported ? w.alerts.httpsOnly : denied ? w.alerts.denied : now === "off" ? alertsOff() ? w.old.alertsOff : w.old.offHere : t.alertsNow(now));
+  const state = msg ?? came ?? (!supported ? w.alerts.httpsOnly : denied ? refusal : now === "off" ? alertsOff() ? w.old.alertsOff : w.old.offHere : t.alertsNow(now));
   const pcsOff = Array.isArray(heard["pcsOff"]) ? heard["pcsOff"].filter((x): x is string => typeof x === "string") : [];
   return <>
     <Card>

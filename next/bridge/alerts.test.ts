@@ -3,7 +3,7 @@ import type { Entity, Pane } from "../protocol/v1.ts";
 import type { Transport } from "./lib/transport.ts";
 import { nextPc } from "./lib/nextShell.ts";
 import { memoryStorage, withLanguages } from "../../apps/web/src/lib/test-helpers.ts";
-import { type Shown, stayRegistered, tidyAlerts, wishes } from "./alerts.ts";
+import { type Shown, stayRegistered, test, tidyAlerts, turnOff, wishes } from "./alerts.ts";
 
 const HERE = "a".repeat(32), THERE = "b".repeat(32);
 const pane = (id: string, status: Pane["status"], failed = false): [string, Entity] => [`pane:${id}`, { kind: "pane", id, status, agent: null, title: id, folder: "/", ...failed && { failed } }];
@@ -79,3 +79,27 @@ it("wishes for the alerts that today's settings have, and for those of before wh
     for (const none of [undefined, "{", [], { alertInput: "no", alertDone: "sometimes", language: "xx" }]) expect(of(none)).toEqual([true, "long", "ko"]);
   } finally { if (had) Object.defineProperty(globalThis, "localStorage", had); else Reflect.deleteProperty(globalThis, "localStorage"); }
 });
+
+/** A browser that has this address for its alerts, until it is given up. */
+async function inBrowser(walk: (held: () => boolean) => Promise<void>): Promise<void> {
+  let held = true;
+  const subscription = { endpoint: "https://push.example/one", options: {}, toJSON: () => ({ endpoint: "https://push.example/one", keys: {} }), unsubscribe: async () => { held = false; return true; } };
+  const registration = { scope: `https://app.ovis.sh/s/${HERE}/`, pushManager: { getSubscription: async () => held ? subscription : null } };
+  const fakes = { navigator: { serviceWorker: { getRegistration: async () => registration, getRegistrations: async () => [registration] } }, PushManager: class {}, Notification: { permission: "granted" }, window: { location: { pathname: `/s/${HERE}/next/` }, localStorage: memoryStorage() }, localStorage: memoryStorage() };
+  const before = Object.entries(fakes).map(([name, fake]) => { const was = Object.getOwnPropertyDescriptor(globalThis, name); Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: fake }); return [name, was] as const; });
+  try { await walk(() => held); } finally { for (const [name, was] of before) if (was) Object.defineProperty(globalThis, name, was); else Reflect.deleteProperty(globalThis, name); }
+}
+
+it("gives a browser's address up when alerts are turned off, also where the PC cannot be told, and asks nobody else for it", () => inBrowser(async (held) => {
+  const { fetch } = globalThis, asked: string[] = [];
+  globalThis.fetch = (async (url: string) => { asked.push(String(url)); return new Response(null, { status: 204 }); }) as unknown as typeof fetch;
+  try { await turnOff(null); } finally { globalThis.fetch = fetch; }
+  expect([held(), asked]).toEqual([false, []]);
+}));
+
+it("says why an alert to try them did not go", () => inBrowser(async () => {
+  const says = (status: number, code?: string): Transport => ({ fetch: async () => code ? Response.json({ error: { code, message: code } }, { status }) : new Response(null, { status }) } as unknown as Transport);
+  const said = [];
+  for (const pc of [says(204), says(404, "subscription_not_found"), says(410, "subscription_gone"), says(403, "read_only"), says(500, "other")]) said.push(await test(pc));
+  expect(said).toEqual(["sent", "missing", "gone", "watch", "failed"]);
+}));
