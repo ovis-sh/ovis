@@ -1,4 +1,4 @@
-import { expect, it, spyOn } from "bun:test";
+import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,28 +135,34 @@ it("presses no key to stop an agent whose turn ends while its conversation is lo
 });
 
 it("stops OpenCode also as it forgets the keys of a stop before, which would leave it with one of two", async () => {
-  // the first of the two would go in just before it forgets those of the first stop, and the other one just after; also where another stop came between
-  await Promise.all([[], [2_500]].map(async (between) => {
-    const presses: number[] = [];
-    let begins = 0;
-    // it counts them, each sets that to none 5 s later, and the second one stops it
-    const works = (): boolean => {
-      let count = 0, since = 0;
-      for (const at of presses.filter((at) => at > begins)) {
-        if (presses.some((before) => before + 5_000 > since && before + 5_000 <= at)) count = 0;
-        if (++count === 2) return false;
-        since = at;
+  // a clock of its own, which only a wait moves on
+  let now = 1_790_000_000_000;
+  using _slept = spyOn(Bun, "sleep").mockImplementation(async (ms) => { now += Number(ms); setSystemTime(now); });
+  try {
+    // the first of the two would go in just before it forgets those of the first stop, and the other one just after; also where another stop came between
+    for (const between of [[], [2_500]]) {
+      setSystemTime(now += 60_000);
+      const presses: number[] = [], start = now;
+      let turn = 0;
+      // it counts them, each sets that to none 5 s later, and the second one stops it
+      const works = (): boolean => {
+        let count = 0, since = 0;
+        for (const at of presses.slice(turn)) {
+          if (presses.some((before) => before + 5_000 > since && before + 5_000 <= at)) count = 0;
+          if (++count === 2) return false;
+          since = at;
+        }
+        return true;
+      };
+      const { stop, typed } = pane("opencode", () => "", () => ({ status: works() ? "working" : "idle" }), undefined, { key: 0, look: 0, waits: () => { presses.push(Date.now()); } });
+      for (const [nth, at] of [0, ...between, 4_970].entries()) {
+        turn = presses.length;
+        setSystemTime(now = Math.max(now, start + at));
+        expect([between, nth, await stop(), typed.length]).toEqual([between, nth, "delivered", 2 * nth + 2]);
       }
-      return true;
-    };
-    const { stop, typed } = pane("opencode", () => "", () => ({ status: works() ? "working" : "idle" }), undefined, { key: 0, look: 0, waits: () => { presses.push(Date.now()); } });
-    for (const [nth, at] of [0, ...between, 4_970].entries()) {
-      begins = Date.now();
-      if (nth) await Bun.sleep(presses[0]! + at - Date.now());
-      expect([between, nth, await stop(), typed.length]).toEqual([between, nth, "delivered", 2 * nth + 2]);
     }
-  }));
-}, 20_000);
+  } finally { setSystemTime(); }
+});
 
 it("presses no key to stop an agent whose turn is over while its command goes on", async () => {
   const { stop, typed, written } = pane("claude", () => "", () => ({ status: "working", background: true }));
