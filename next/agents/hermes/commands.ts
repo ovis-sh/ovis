@@ -1,6 +1,6 @@
 import { dirname, join, resolve } from "node:path";
 import { existsSync } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, realpath } from "node:fs/promises";
 import type { Command } from "../agent.ts";
 import { listed, own, skills, yaml } from "../commands.ts";
 import { STORE } from "./records.ts";
@@ -20,20 +20,20 @@ const plain = (name: string): string => name.toLowerCase().replace(/[ _]/g, "-")
 export async function commands(folder = process.cwd()): Promise<Command[]> {
   const home = dirname(STORE), config = await yaml(join(home, "config.yaml")), settings = Object(config["skills"]);
   const values = (value: unknown): string[] => {
-    if (Array.isArray(value)) return value.filter((one): one is string => typeof one === "string" && one.length > 0);
+    if (Array.isArray(value)) return value.filter((one): one is string => typeof one === "string").map((one) => one.trim()).filter(Boolean);
     if (typeof value !== "string") return [];
     const text = value.trim();
-    if (text.startsWith("[")) try { return values(Bun.YAML.parse(text)); } catch { return [value]; }
-    return [value];
+    if (text.startsWith("[")) try { return values(Bun.YAML.parse(text)); } catch { return text ? [text] : []; }
+    return text ? [text] : [];
   };
   const disabled = new Set(values(settings.disabled)), userHome = process.env[process.platform === "win32" ? "USERPROFILE" : "HOME"] ?? home;
   const expand = (path: string): string => resolve(home, path.replace(/^~(?=\/|$)/, userHome).replace(/\$\{([^}]+)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (token, braced, bare) => process.env[braced ?? bare ?? ""] ?? token));
   const roots = [join(home, "skills")];
-  if (settings.project_discovery !== false) { let project = resolve(folder); while (!existsSync(join(project, ".git")) && dirname(project) !== project) project = dirname(project); for (const root of values(settings.trusted_project_dirs)) if (resolve(expand(root)) === project) roots.unshift(join(project, ".hermes", "skills"), join(project, ".agents", "skills")); }
+  if (settings.project_discovery !== false) { let project = resolve(folder); while (!existsSync(join(project, ".git")) && dirname(project) !== project) project = dirname(project); const canonicalProject = await realpath(project).catch(() => project); for (const root of values(settings.trusted_project_dirs)) if (await realpath(expand(root)).catch(() => resolve(expand(root))) === canonicalProject) roots.unshift(join(project, ".hermes", "skills"), join(project, ".agents", "skills")); }
   if (typeof settings.create_dir === "string") roots.push(expand(settings.create_dir));
   roots.push(...values(settings.external_dirs).map(expand));
   const found = (await Promise.all([...new Set(roots)].map((root) => skills(root, { deep: 5, named: true, told: false })))).flat().flatMap((skill) => disabled.has(skill.name) || !plain(skill.name) ? [] : [{ ...skill, name: plain(skill.name) }]);
-  const bundlesDir = join(home, "skill-bundles"), bundleFiles = await readdir(bundlesDir).catch(() => []), bundles = (await Promise.all(bundleFiles.filter((name) => /\.ya?ml$/.test(name)).map(async (name) => { const bundle = await yaml(join(bundlesDir, name)), members = values(bundle.skills), title = typeof bundle.name === "string" ? bundle.name : name.replace(/\.ya?ml$/, ""); return members.length && plain(title) ? [{ name: plain(title), about: typeof bundle.description === "string" ? bundle.description : `Load ${members.length} skills as a bundle` }] : []; }))).flat();
+  const bundlesDir = join(home, "skill-bundles"), bundleFiles = (await readdir(bundlesDir).catch(() => [])).filter((name) => /\.ya?ml$/.test(name)).sort((a, b) => Number(a.endsWith(".yml")) - Number(b.endsWith(".yml")) || a.localeCompare(b)), bundles = (await Promise.all(bundleFiles.map(async (name) => { const bundle = await yaml(join(bundlesDir, name)), members = Array.isArray(bundle.skills) ? bundle.skills.filter((one: unknown): one is string => typeof one === "string" && one.trim()) : [], title = typeof bundle.name === "string" ? bundle.name : name.replace(/\.ya?ml$/, ""); return members.length && plain(title) ? [{ name: plain(title), about: typeof bundle.description === "string" ? bundle.description : `Load ${members.length} skills as a bundle` }] : []; }))).flat();
   const quickValue = config.quick_commands, quick = quickValue && typeof quickValue === "object" && !Array.isArray(quickValue) ? own(Object.fromEntries(Object.entries(quickValue).map(([name, value]) => [name, typeof value === "object" && value && "description" in value ? String(value.description) : `Run /${name}`]))) : [];
   return listed(own(OWN), quick, bundles, found);
 }
