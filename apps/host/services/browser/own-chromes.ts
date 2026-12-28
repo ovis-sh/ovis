@@ -3,12 +3,14 @@
  *
  * Only a person connects one, ends that, and says who may work there. An agent asks by trying to (browser.control with `own`): the
  * question stands beside its pane in the list (next/server/list.ts) until they have answered it. Their yes is for that agent in that
- * pane, for as long as it is in that conversation, and a restart of Ovis does not end it. They take it back whenever they like, and
- * whatever that agent has open there closes with it, but for a page that they have themselves just then.
+ * pane, for as long as it is in that conversation. They take it back whenever they like, and whatever that agent has open there closes
+ * with it, but for a page that they have themselves just then. It is written down nowhere, and ends with this server: one that they take
+ * back while a disk is full would hold again after the next start, and to be asked once more is a press.
  *
- * What is kept stands in `own-chromes.json`, for this user alone to read: the key of the extension is in it. That goes nowhere else but
- * to the computer it is of.
+ * That a Chrome is connected is kept in `own-chromes.json`, for this user alone to read: the key of the extension is in it. That goes
+ * nowhere else but to the computer it is of.
  */
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import * as z from "zod/mini";
 import { type ChromeComputers, OWN_CHROME, type OwnChrome, type PageEnded, type Question } from "../../../../next/protocol/v1.ts";
@@ -29,11 +31,9 @@ export const OWN_CHROMES_FILE = "own-chromes.json";
  * An agent that asks, by its terminal, as it was seen there `at` last, with its conversation by both names (in-pane.ts). `run`: of the
  * runtime, which gives its ids out anew with the next.
  */
-const Who = z.object({ terminal: z.string(), kind: z.optional(z.string()), conversation: z.nullable(z.string()), named: z.nullable(z.string()), run: z.optional(z.string()), at: z.number() });
-type Who = z.infer<typeof Who>;
+interface Who { terminal: string; kind: string | undefined; conversation: string | null; named: string | null; run: string | undefined; at: number }
 /** One that was let in, `since` then. One whose conversation is not known is asked for each time, and its yes is over as soon as any is known there. */
-const Yes = z.extend(Who, { since: z.number() });
-type Yes = z.infer<typeof Yes>;
+interface Yes extends Who { since: number }
 const isRun = (a: string | undefined, b: string | undefined): boolean => a === undefined || b === undefined || a === b;
 const isAgent = (a: Who, b: Who): boolean => a.terminal === b.terminal && a.kind === b.kind && isRun(a.run, b.run);
 /** Whether the yes to one is for the other, too: that is known to be the same, or no more is known of either. */
@@ -41,7 +41,7 @@ const isSame = (a: Who, b: Who): boolean => isAgent(a, b) && a.conversation === 
 /** One who may be the other: an agent that has just begun may ask before its conversation is known, and again once it is. */
 const isStill = (a: Who, b: Who): boolean => isAgent(a, b) && (a.conversation !== null && b.conversation !== null ? a.conversation === b.conversation : a.named === null || b.named === null || a.named === b.named);
 const isUnknown = ({ conversation, named }: Who): boolean => conversation === null && named === null;
-const Kept = z.object({ chromes: z.array(z.extend(KeptChrome, { yes: z.array(Yes) })) });
+const Kept = z.object({ chromes: z.array(KeptChrome) });
 
 interface One { readonly chrome: PersonsChrome; yes: Yes[] }
 /** They are asked whether that agent may work there. */
@@ -92,28 +92,29 @@ export class OwnChromes {
         this.saved = "[]";
         return;
       }
-      for (const { yes, ...kept } of Kept.parse(read.kind === "json" ? read.value : null).chromes) this.adds(kept).yes = yes;
+      for (const kept of Kept.parse(read.kind === "json" ? read.value : null).chromes) this.adds(kept);
     } catch (error) { console.warn(`${OWN_CHROMES_FILE} is left out, and a Chrome that was connected has to be so anew: ${error instanceof Error ? error.message : String(error)}`); }
   }
 
   private adds(given: ConstructorParameters<typeof PersonsChrome>[0]): One {
-    const one: One = { yes: [], chrome: new PersonsChrome(given, { ...this.options, changed: () => { this.saves(); }, ended: (before = Infinity) => { one.yes = one.yes.filter(({ since }) => since > before); this.saves(); }, awaited: () => one.yes.length > 0 }) };
+    const one: One = { yes: [], chrome: new PersonsChrome(given, { ...this.options, changed: () => { this.saves(); }, ended: (before = Infinity) => { one.yes = one.yes.filter(({ since }) => since > before); }, awaited: () => one.yes.length > 0 }) };
     this.all.set(given.id, one);
     return one;
   }
-  /** Soon: much of it changes at once. A yes to one whose conversation is not known goes with the page that it was for. */
+  /** Soon: much of it changes at once. */
   private saves(): void {
-    if (this.saving || this.path === undefined) return;
+    if (this.saving) return;
     this.saving = true;
     queueMicrotask(() => {
       this.saving = false;
-      const chromes = [...this.all.values()].flatMap(({ chrome, yes }) => { const kept = chrome.kept(); return kept ? [{ ...kept, yes: yes.filter(({ conversation }) => conversation !== null) }] : []; }), now = JSON.stringify(chromes);
-      if (now === this.saved) return;
-      try {
-        writePrivateState(this.path!, { chromes });
-        this.saved = now;
-      } catch (error) { console.warn(`${OWN_CHROMES_FILE} could not be written: ${error instanceof Error ? error.message : String(error)}`); }
+      try { this.writes(); } catch (error) { console.warn(`${OWN_CHROMES_FILE} could not be written: ${error instanceof Error ? error.message : String(error)}`); }
     });
+  }
+  private writes(): void {
+    const chromes = [...this.all.values()].flatMap(({ chrome }) => chrome.kept() ?? []), now = JSON.stringify(chromes);
+    if (this.path === undefined || now === this.saved) return;
+    writePrivateState(this.path, { chromes });
+    this.saved = now;
   }
 
   private roster(): SessionSnapshot | undefined {
@@ -150,17 +151,28 @@ export class OwnChromes {
   /** Goes on with one that was given up, or looks whether one is reached by now. */
   again(id: string): boolean {
     const chrome = this.all.get(id)?.chrome;
-    aside(() => chrome?.connected ? chrome.looks() : chrome?.connects());
+    if (!this.stopped) aside(() => chrome?.connected ? chrome.looks() : chrome?.connects());
     return chrome !== undefined;
   }
-  /** Ends one, with all that Ovis has open there, its key and each yes. */
+  /**
+   * Ends one, with all that Ovis has open there, its key and each yes. It throws where the key cannot be taken out of the file, as the
+   * next start would find it there: no agent works there any more then, but it is connected still, until they press that again.
+   */
   leaves(id: string): boolean {
     const one = this.all.get(id);
     if (!one) return false;
+    one.yes = [];
     this.all.delete(id);
-    this.saves();
     for (const asking of [...this.asking.values()]) if (asking.chrome === id) this.drops(asking);
     this.options.over(id, BROWSER_CONTROL_END_REASONS.ownDisconnected);
+    try { this.writes(); } catch (error) {
+      // a disk that is full takes nothing new, but a file goes
+      try { rmSync(this.path!, { force: true }); } catch {
+        this.all.set(id, one);
+        throw error;
+      }
+      this.saved = "[]";
+    }
     const going = one.chrome.forgets().catch(() => undefined).finally(() => { this.going.delete(going); });
     this.going.add(going);
     return true;
@@ -173,7 +185,6 @@ export class OwnChromes {
   }
   private takes(one: One, terminal: string, why: EndReason): void {
     one.yes = one.yes.filter((yes) => yes.terminal !== terminal);
-    this.saves();
     const asking = this.asking.get(terminal);
     if (asking?.said === "yes" && asking.chrome === one.chrome.id) this.drops(asking);
     this.options.over(one.chrome.id, why, terminal);
@@ -236,11 +247,9 @@ export class OwnChromes {
     const asking = [...this.asking.values()].find((one) => one.question.id === question && one.said === undefined), one = asking && this.all.get(asking.chrome);
     if (!asking || !one) return false;
     const { terminal, kind, conversation, named, run, at } = asking;
-    if (yes) {
-      one.yes = [...one.yes.filter((other) => other.terminal !== terminal), { terminal, conversation, named, kind, run, at, since: Date.now() }];
-      this.saves();
-      // an earlier conversation there had a yes: this ends that one, too
-    } else if (one.yes.some((other) => other.terminal === terminal)) this.takes(one, terminal, BROWSER_CONTROL_END_REASONS.ownTaken);
+    if (yes) one.yes = [...one.yes.filter((other) => other.terminal !== terminal), { terminal, conversation, named, kind, run, at, since: Date.now() }];
+    // an earlier conversation there had a yes: this ends that one, too
+    else if (one.yes.some((other) => other.terminal === terminal)) this.takes(one, terminal, BROWSER_CONTROL_END_REASONS.ownTaken);
     asking.said = yes ? "yes" : "no";
     this.stands(asking, yes ? this.waits.stands : this.waits.no);
     asking.answer.resolve(asking.said);

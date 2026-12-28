@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BROWSER_CONTROL_END_REASONS, BROWSER_REFUSALS } from "../../../../packages/protocol/browser-panel.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
+import { privateStateFs } from "../../platform/private-state.ts";
 import { BrowserControls } from "./browser-control.ts";
 import { BrowserPanels, type PanelRefusal } from "./browser-panels.ts";
 import type { WAITS } from "./own-chrome.ts";
@@ -409,32 +410,36 @@ describe("the way to that Chrome is cut, or its computer falls asleep", () => {
 });
 
 describe("what is kept of it", () => {
-  test("a yes outlasts a restart of Ovis, whose pages close with it. The key goes nowhere but to that computer", () => withTempDir("ovis-own-", async (dir) => {
+  test("a restart of Ovis leaves it connected, and ends its pages and each yes, which is written down nowhere: they are asked once more. The key goes nowhere but to that computer", () => withTempDir("ovis-own-", async (dir) => {
     const there = new Computer(), before = await ovis(dir, { there }), id = await before.connects();
     const { control } = await before.let(ONE);
     await before.stops();
     expect([there.ours(), there.open()]).toEqual([[], [0, 0]]);
     const path = join(dir, OWN_CHROMES_FILE), { key } = there.is;
-    expect([statSync(path).mode & 0o777, readFileSync(path, "utf8").includes(key)]).toEqual([0o600, true]);
+    expect([statSync(path).mode & 0o777, readFileSync(path, "utf8").includes(key), readFileSync(path, "utf8").includes(PANES[0]!.terminal_id!)]).toEqual([0o600, true, false]);
     const after = await ovis(dir, { there });
     after.chromes.observe();
-    expect(after.chromes.shown()).toEqual([{ id, name: "MacBook", is: "ready", panes: [ONE] }]);
+    expect(after.chromes.shown()).toEqual([{ id, name: "MacBook", is: "ready", panes: [] }]);
+    expect(await refusal(after.starts(ONE))).toBe("browser_own_asked");
+    await after.answers(ONE, true);
     expect(await refusal(after.starts(ONE))).toBe("it did");
     expect(JSON.stringify([control, after.chromes.shown(), await after.chromes.computers()])).not.toContain(key);
     await after.stops();
   }));
 
-  test("a yes to one whose conversation is not known does not: it was for the page that went with that Ovis", () => withTempDir("ovis-own-", async (dir) => {
-    const there = new Computer(), before = await ovis(dir, { there }), unknown: HerdrPane[] = [PANES[0]!, { ...pane(TWO, "w1:t2", "term-b"), agent: "codex" }];
-    await before.connects();
-    before.roster(unknown);
+  test("a yes that they take back while the disk is full does not hold again after a restart", () => withTempDir("ovis-own-", async (dir) => {
+    const there = new Computer(), before = await ovis(dir, { there }), id = await before.connects();
     await before.let(ONE);
-    await before.let(TWO, OTHER);
-    expect(before.is()!.panes).toEqual([ONE, TWO]);
-    await before.stops();
+    // what was changed until now is written down
+    await Bun.sleep(0);
+    const full = spyOn(privateStateFs, "openSync").mockImplementation(() => { throw new Error("ENOSPC: no space left on device"); });
+    try {
+      expect(before.chromes.forbids(id, ONE)).toBe(true);
+      await before.stops();
+    } finally { full.mockRestore(); }
     const after = await ovis(dir, { there });
-    after.roster(unknown);
-    expect([after.is()!.panes, await refusal(after.starts(TWO))]).toEqual([[ONE], "browser_own_asked"]);
+    after.chromes.observe();
+    expect([after.is()!.panes, await refusal(after.starts(ONE))]).toEqual([[], "browser_own_asked"]);
     await after.stops();
   }));
 
@@ -461,6 +466,31 @@ describe("what is kept of it", () => {
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ chromes: [] });
   }));
 
+  test("nor where the disk is full as they do that: the file goes then, and the key with it", () => withTempDir("ovis-own-", async (dir) => {
+    const there = new Computer(), before = await ovis(dir, { there }), id = await before.connects(), path = join(dir, OWN_CHROMES_FILE);
+    const full = spyOn(privateStateFs, "openSync").mockImplementation(() => { throw new Error("ENOSPC: no space left on device"); });
+    try {
+      expect([existsSync(path), before.chromes.leaves(id), existsSync(path)]).toEqual([true, true, false]);
+      await before.stops();
+    } finally { full.mockRestore(); }
+    const after = await ovis(dir, { there });
+    expect(after.chromes.shown()).toEqual([]);
+    await after.stops();
+  }));
+
+  test("where the key cannot even be taken away that is not said to be done: no agent works there any more all the same, and they press it again", () => withTempDir("ovis-own-", async (dir) => {
+    const { there, chromes, controls, starts, connects, stops, let: lets } = await ovis(dir), id = await connects(), path = join(dir, OWN_CHROMES_FILE), { panel, key } = await lets(ONE);
+    // something is in the way that can neither be replaced nor removed as a file is
+    rmSync(path);
+    mkdirSync(path);
+    expect(() => chromes.leaves(id)).toThrow();
+    expect([chromes.shown(), await refusal(controls.act(panel, key, { kind: "read" })), await refusal(starts(ONE))]).toEqual([[{ id, name: "MacBook", is: "ready", panes: [] }], "browser_control_ended", "browser_own_asked"]);
+    rmdirSync(path);
+    expect([chromes.leaves(id), chromes.shown(), await refusal(starts(ONE))]).toEqual([true, [], "browser_own_none"]);
+    await stops();
+    expect([JSON.parse(readFileSync(path, "utf8")), there.ours(), there.open()]).toEqual([{ chromes: [] }, [], [0, 0]]);
+  }));
+
   test("a file that says something else is left out, and connecting it begins anew", () => withTempDir("ovis-own-", async (dir) => {
     writeFileSync(join(dir, OWN_CHROMES_FILE), "{ \"chromes\": [{ \"id\": 1 }] }", { mode: 0o600 });
     const { warn } = console, said: unknown[] = [];
@@ -485,6 +515,18 @@ test("nothing is begun for a device that is let in no more by the time that the 
   await stops();
   known.resolve();
   expect([await second, chromes.shown(), there.asked]).toEqual([null, [], []]);
+}));
+
+test("nor is one gone on with by a server that stops, which is asked still for a moment", () => withTempDir("ovis-own-", async (dir) => {
+  const { chromes, there, is, stops } = await ovis(dir);
+  there.is.reached = false;
+  const id = (await chromes.begins(AT))!;
+  await until(() => is()!.is === "stopped");
+  await stops();
+  there.is.reached = true;
+  expect(chromes.again(id)).toBe(true);
+  await Bun.sleep(20);
+  expect([there.asked, there.open()]).toEqual([[], [0, 0]]);
 }));
 
 test("a computer that this PC does not know is none to connect", () => withTempDir("ovis-own-", async (dir) => {

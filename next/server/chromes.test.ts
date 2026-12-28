@@ -16,7 +16,7 @@ function ovis({ has = true } = {}) {
   const chromes: Chromes = {
     shown: () => [MINE], computers: async () => [{ at: AT, name: "MacBook", detail: null }],
     begins: async (at, access?: AbortSignal) => { if (at === "slow") ends(); if (access?.aborted) return null; done.push(["begins", at]); return at === AT ? MINE.id : null; },
-    again: does("again"), leaves: does("leaves"), forbids: does("forbids"), asked: (pane) => pane === "p" ? asked : undefined,
+    again: does("again"), leaves: (id) => { if (id === "stuck") throw new Error("nothing can be written"); return does("leaves")(id); }, forbids: does("forbids"), asked: (pane) => pane === "p" ? asked : undefined,
     answers: (question, yes) => { done.push(["answers", question, yes]); const was = asked?.id === question; if (was) asked = undefined; return was; },
   };
   const host = { usage: () => false, hidden: () => null, order: () => [], kept: [], run: () => undefined, access: () => "all", finish: () => undefined, muted: () => false, mute() {}, typed() {}, seen() {}, server: () => undefined, others: () => [], ask: async () => new Response(), ...has && { chromes } } as unknown as Host;
@@ -54,6 +54,8 @@ it("tells whoever uses this PC which computers have a Chrome to connect, and has
   for (const change of [{ do: "again", chrome: "c1" }, { do: "forbid", chrome: "c1", pane: "p" }, { do: "leave", chrome: "c1" }]) expect(await ask("/v1/chromes", "POST", change)).toEqual([204]);
   expect(done).toEqual([["begins", AT], ["again", "c1"], ["forbids", "c1", "p"], ["leaves", "c1"]]);
   for (const change of [{ do: "begin", at: "elsewhere" }, { do: "again", chrome: "another" }, { do: "leave", chrome: "another" }, { do: "forbid", chrome: "another", pane: "p" }]) expect(await ask("/v1/chromes", "POST", change)).toEqual([404, error("not_found")]);
+  // its key is there still, and they read that it is not done
+  expect(await ask("/v1/chromes", "POST", { do: "leave", chrome: "stuck" })).toEqual([500, error("failed")]);
   for (const change of [null, {}, { do: "begin" }, { do: "forbid", chrome: "c1" }, { do: "leave" }]) expect(await ask("/v1/chromes", "POST", change)).toEqual([400, error("invalid")]);
   expect([await ask("/v1/chromes", "PUT", {}), await ovis({ has: false }).ask("/v1/chromes", "GET")]).toEqual([[405, error("method_not_allowed")], [404, error("not_found")]]);
 });

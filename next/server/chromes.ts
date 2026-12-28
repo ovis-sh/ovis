@@ -7,7 +7,7 @@ export interface Chromes {
   computers(): Promise<ChromeComputers["computers"]>;
   /** Connects that of a computer, and says how it is called from then on; null where there is no such computer, or `access` has ended by the time that is known. */
   begins(at: string, access: AbortSignal): Promise<string | null>;
-  /** Each says whether there was such a one. */
+  /** Each says whether there was such a one. The end of one throws where its key could not be forgotten for good: it is connected still. */
   again(id: string): boolean;
   leaves(id: string): boolean;
   forbids(id: string, pane: string): boolean;
@@ -33,6 +33,8 @@ export async function chromesOf(chromes: Chromes, request: Request, types: boole
     if (asks.aborted) return null;
     return chrome === null ? refused(404, "not_found", "This PC knows no such computer") : Response.json({ chrome } satisfies ChromeBegun);
   }
-  const done = wanted.do === "forbid" ? chromes.forbids(wanted.chrome, wanted.pane) : wanted.do === "again" ? chromes.again(wanted.chrome) : chromes.leaves(wanted.chrome);
-  return done ? new Response(null, { status: 204 }) : refused(404, "not_found", "There is no such Chrome");
+  try {
+    const done = wanted.do === "forbid" ? chromes.forbids(wanted.chrome, wanted.pane) : wanted.do === "again" ? chromes.again(wanted.chrome) : chromes.leaves(wanted.chrome);
+    return done ? new Response(null, { status: 204 }) : refused(404, "not_found", "There is no such Chrome");
+  } catch (error) { return refused(500, "failed", error instanceof Error ? error.message : String(error)); }
 }
