@@ -122,6 +122,8 @@ try {
   const phone = await device(), { page } = phone;
   await page.goto(`${APP}/`);
   await page.getByRole("heading", { name: "Connect your PC" }).waitFor();
+  assert.ok((await (await fetch(`http://127.0.0.1:${now.port}/`)).text()).includes('<div id="root"><div class="boot"></div></div>'), "the phone apps cover the page until that is gone");
+  assert.equal(await page.locator("#root > .boot").count(), 0);
   await shot(page, "first");
   note("nobody is signed in and no PC is known: the door says what to do");
 
