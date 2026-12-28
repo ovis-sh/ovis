@@ -16187,7 +16187,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(alerts.getByText("Test notification sent."));
     await button("Alerts on this device: Turn off").tap();
     await see(button("Turn on alerts"));
-    equal(await did(), "phone phone on test off");
+    // the button says so at once, and the switch is told a moment later
+    await until(async () => await did() === "phone phone on test off");
     // what is wrong with them is said, and mended here
     await page.evaluate("sessionStorage.setItem('off', '1'); localStorage.setItem('ovis:settings', '{}')");
     await open("/");
@@ -16228,6 +16229,12 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(button("Alerts on this device: Turn off"));
     equal(await did(), "on");
     equal(await page.evaluate("sessionStorage.getItem('early')"), null, "they are said to be on before they are");
+    // somebody takes the permission away in the browser's settings, and gives it back
+    const allows = (may: string): Promise<void> => page.evaluate((may) => { sessionStorage.setItem("may", may); dispatchEvent(new Event("focus")); }, may);
+    await see(alerts.getByRole("status").getByText("Alerts are on"));
+    await allows("denied");
+    await see(alerts.getByRole("status").getByText("Allow notifications in your browser settings, then try again."));
+    await allows("granted");
     await button("Send test").click();
     await see(alerts.getByText("Test notification sent."));
     // its push service has given the address up: another one is made
