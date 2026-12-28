@@ -543,13 +543,15 @@ const first = leaving ? new Promise<never>(() => {}) : learned.then(() => {
   return drawn ? Promise.race([drawn.catch(() => {}), wait(10_000)]) : settingsFirst?.stood;
 });
 if (!leaving) start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
+/** What the settings need as well comes beside them. */
+const beside = settingsFirst ? learned : first;
 // they come beside a chat. Until they are here, or without a connection, the browser draws them with the device's own
-const typed = (opened || settingsFirst ? learned : first).then(letters).catch(() => {});
+const typed = (opened ? learned : beside).then(letters).catch(() => {});
 // a font somebody chose may be on the PC alone; until it is here the words are drawn as on a device without it
 const { uiFont, chatFont } = settings;
-if (uiFont || chatFont) void first.then(() => import("./pc-fonts.ts")).then(({ fontsOfPc }) => fontsOfPc([uiFont, chatFont].filter(Boolean).join())).catch(() => {});
+if (uiFont || chatFont) void beside.then(() => import("./pc-fonts.ts")).then(({ fontsOfPc }) => fontsOfPc([uiFont, chatFont].filter(Boolean).join())).catch(() => {});
 const { userAgent, maxTouchPoints } = navigator;
-if (/Macintosh/.test(userAgent) && /Version\/[\d.]+ Safari\//.test(userAgent) && !/Chrom|Edg|OPR/.test(userAgent) && maxTouchPoints === 0) void first.then(() => import("./lost-press.ts")).catch(() => {});
+if (/Macintosh/.test(userAgent) && /Version\/[\d.]+ Safari\//.test(userAgent) && !/Chrom|Edg|OPR/.test(userAgent) && maxTouchPoints === 0) void beside.then(() => import("./lost-press.ts")).catch(() => {});
 // these come one after the other, for whoever opens something meanwhile needs the line too, and at the first visit once what is read has come
 void first.then(async () => {
   await settingsFirst?.came;
