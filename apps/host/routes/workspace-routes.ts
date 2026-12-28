@@ -17,7 +17,7 @@ import { agentFault, type AgentPayload } from "../panes/agent-launch.ts";
 import { chosenDirectory, createDirectory, expandedDirectory, listDirectories } from "../services/files/directories.ts";
 import { scopeToPolicy, type FileSafetyScope } from "../services/files/file-view.ts";
 import { FileSafetyError } from "../services/files/fs-safety.ts";
-import { HerdrError, herdrRpc, paneClose, sessionSnapshot, tabCreate, tabMove, tabRename, workspaceCreate, workspaceMove, workspaceRename, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
+import { HerdrError, paneClose, sessionSnapshot, tabCreate, tabMove, tabRename, workspaceCreate, workspaceMove, workspaceRename, wholeSnapshot, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
 import { badRequest, conflictResponse, isJsonObject, jsonResponse, readJsonObject, setRequestRoute } from "../platform/http.ts";
 import { errorResponse, wordedHeaders } from "../herdr/worded-errors.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
@@ -28,15 +28,14 @@ import { GITHUB_SIGN_IN_COMMAND, type GitHubSignInStarted } from "../../../packa
 import { inputController, ovisWriter } from "../terminal/input-ledger.ts";
 import { repoDiffResponse } from "../services/files/repo-diff.ts";
 import { repoLogResponse } from "../services/files/repo-log.ts";
-import type { SessionSnapshot } from "../../../packages/protocol/runtime-api.ts";
 import { leavesNobody } from "../../../next/server/worktrees.ts";
 
 /**
  * herdr deletes a worktree though somebody in another workspace is in it, as an agent that was moved there; the screens
- * refuse that by the same function. Read from herdr itself: sessionSnapshot leaves Collie out, who may be in it as well.
+ * refuse that by the same function. Of all there are: Collie, whom sessionSnapshot leaves out, may be in it as well.
  */
 async function refuseWhileInUse(workspaceId: string): Promise<void> {
-  const { snapshot: { workspaces, panes } } = await herdrRpc<{ snapshot: SessionSnapshot }>("session.snapshot", {});
+  const { workspaces, panes } = await wholeSnapshot();
   const checkout = workspaces.find(({ workspace_id }) => workspace_id === workspaceId)?.worktree?.checkout_path;
   // one that is no worktree herdr refuses in its own words
   if (!checkout) return;
