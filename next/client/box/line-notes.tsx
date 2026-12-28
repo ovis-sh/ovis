@@ -60,9 +60,9 @@ export function LineNotes({ pc, pane, ends, changes, path, was, children }: BoxP
     void kept<Draft>(key).then(async (own) => {
       const before = key === first ? undefined : await kept<Draft>(first);
       // written before its PC had said what it runs, or by an Ovis that did not note that; a tab that has not heard it yet may have gone on with what is here
-      const goesOn = (now: unknown): boolean => now === undefined || (now as Draft).quote === before!.quote && before!.text.startsWith((now as Draft).text);
-      if (!before || !goesOn(own)) return own;
-      if (await keep(key, before, goesOn)) void keep(first, undefined, (now) => (now as Draft | undefined)?.text === before.text);
+      if (!before || own && !(own.quote === before.quote && before.text.startsWith(own.text))) return own;
+      // unless somebody has written here since it was read
+      if (await keep(key, before, (now) => (now as Draft | undefined)?.text === own?.text)) void keep(first, undefined, (now) => (now as Draft | undefined)?.text === before.text);
       return before;
     }).catch(() => undefined).then((before) => {
       if (turn.current !== asked) return;
