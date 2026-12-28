@@ -24,8 +24,8 @@ import type { AgentsSettingsWords } from "./words/settings/agents-en.ts";
 import type { SettingsWords } from "./words/settings/en.ts";
 
 export type AgentSettingsPageId = "agents" | "permissions" | "models" | "usage" | "runtime" | "experimental";
-const useMove = later(async () => ({ ...await import("./move.tsx"), say: (await import("./move-words.ts")).say }));
-const useSignIn = later(() => import("./signin.tsx")), useAccounts = later(() => import("./settings-accounts.tsx"));
+const useMove = later(async () => ({ ...await import("./move.tsx"), say: (await import("./move-words.ts")).say }), "first");
+const useSignIn = later(() => import("./signin.tsx"), "first"), useAccounts = later(() => import("./settings-accounts.tsx"), "first");
 const useWords = later(async () => (language === "ko" ? await import("./words/settings/agents-ko.ts") : language === "ja" ? await import("./words/settings/agents-ja.ts") : language === "zh" ? await import("./words/settings/agents-zh.ts") : await import("./words/settings/agents-en.ts")).agentsWords, "first");
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v), rawText = (v: unknown): string => typeof v === "string" ? v : JSON.stringify(v);
 const barePc = (id: string): string => id.replace(/^(?:account|shell-pc)-(?=[0-9a-f]{32}$)/, "");

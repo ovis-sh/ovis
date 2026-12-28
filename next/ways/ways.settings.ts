@@ -940,6 +940,14 @@ export const SETTINGS_WAYS: Ways = {
     await see(page.locator("section.terminal .pane-canvas"));
   } },
 
+  "a page of the settings that needs a part more has it before what lies under them": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const asked = (name: RegExp): number => pc.parts.findIndex((path) => name.test(path));
+    await open("/settings/usage");
+    await until(() => asked(/\/settings-accounts-/) >= 0 && asked(/\/face-/) >= 0);
+    ok(asked(/\/settings-accounts-/) < asked(/\/face-/));
+  } },
+
   "who leaves the settings before they are here has what lies under them at once": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const devices = pc.hold(/\/settings-devices-/);
