@@ -681,8 +681,8 @@ export class TerminalConnection {
   #turned(): void { for (const changed of this.#changed) changed(); }
 }
 
-/** An Enter, also with other keys held; within a paste that the program takes as one there is none. */
-const ENTER = new RegExp(`${"\x1b"}\\[200~.*?${"\x1b"}\\[201~|(${"\x1b"}?[\r\n]|${"\x1b"}(?:OM|\\[13(?:;[\\d:]+)?u|\\[27;\\d+;13~))`, "gs");
+/** An Enter, also with other keys held, and as a console of Windows has it (herdr-input.ts, WINDOWS_CTRL_ENTER); within a paste that the program takes as one there is none. */
+const ENTER = new RegExp(`${"\x1b"}\\[200~.*?${"\x1b"}\\[201~|(${"\x1b"}?[\r\n]|${"\x1b"}(?:OM|\\[13(?:;[\\d:]+)?u|\\[27;\\d+;13~|\\[13(?:;\\d+)+_(?:${"\x1b"}\\[13(?:;\\d+)+_)?))`, "gs");
 const PLAIN = new RegExp(`^(?:[\r\n]|${"\x1b"}(?:OM|\\[13u))+$`);
 /** A letter for each byte. */
 const LATIN1 = new TextDecoder("latin1");
