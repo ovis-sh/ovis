@@ -45,6 +45,10 @@ it("finds the files somebody means, in a repository without what it ignores, and
   utimesSync(join(folder, "docs/how to order.md"), 1_000, 1_000);
   utimesSync(join(folder, "next.md"), 2_000, 2_000);
   expect(await named.documents(folder, true)).toEqual({ files: ["next.md", "docs/how to order.md"], more: false, changed: [2_000_000, 1_000_000] });
+  // a disk that never answers for one keeps nobody waiting: that one comes last, without a time
+  const real = promises.stat, stuck = spyOn(promises, "stat").mockImplementation(((path: string) => path.endsWith("next.md") ? new Promise(() => {}) : real(path)) as typeof promises.stat);
+  expect(await named.documents(folder, true)).toEqual({ files: ["docs/how to order.md", "next.md"], more: false, changed: [1_000_000] });
+  stuck.mockRestore();
   // whoever looks for a document is told that not all of them were looked at
   write(...Array.from({ length: 1_000 }, (_, i) => `shop/many/${i}.md`));
   named.forget();

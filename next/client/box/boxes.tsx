@@ -5,11 +5,12 @@ import { Broken } from "../broken.tsx";
 import { Edge } from "../edge.tsx";
 import { go } from "../go.ts";
 import { Held } from "../held.tsx";
+import { useKey } from "../keys.ts";
 import { later } from "../later.ts";
 import { stands } from "../moves.ts";
 import { CARD } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { goneOf, isHeld, paneOf } from "../pcs.ts";
+import { goneOf, isHeld, linkTo, paneOf } from "../pcs.ts";
 import { HOME } from "../way.ts";
 import { t } from "./words.ts";
 import { FileBox } from "./file.tsx";
@@ -18,7 +19,7 @@ import { ChangesBox } from "./changes.tsx";
 import { Awaited } from "../awaited.tsx";
 import { type BoxProps, type Ends, Frame, Note, TOOL } from "./frame.tsx";
 import { withBack, withNext } from "./back.ts";
-import { boxWidth, BROWSER, change, frontOf, type Open, type Place, tabsIn, thingAt, withFront } from "./open.ts";
+import { boxWidth, BROWSER, change, frontOf, type Open, type Place, tabsIn, thingAt, withFront, withOpen } from "./open.ts";
 import { canReopen, close, reopen } from "./closed.ts";
 import { WebBox } from "./web.tsx";
 import { AgentBox, type Beside } from "./agent.tsx";
@@ -40,8 +41,12 @@ export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
 }
 
 export { canReopen, reopen };
-/** Takes a file from its page to a box beside its pane. */
-export const ToSide = ({ act }: { act: () => void }) => <button type="button" className={TOOL} aria-label={t.besidePane} title={t.besidePane} onClick={act}><PanelRight size={16} /></button>;
+/** Takes a file from its page to a box beside its pane; what was closed last opens there too. */
+export function ToSide({ pc, pane, workspace, at, covered }: Pick<BoxProps, "pc" | "pane"> & Pick<Place, "at"> & { workspace: string; covered: boolean }) {
+  const home = `${pc.address}|${workspace}`;
+  useKey("reopen", !covered && canReopen(home) ? () => { reopen(home, (id) => paneOf(pc, id) !== undefined); go(linkTo(pc, pane.id)); } : undefined);
+  return <button type="button" className={TOOL} aria-label={t.besidePane} title={t.besidePane} onClick={() => { change(home, (all) => withOpen(all, { pane: pane.id, at })); go(linkTo(pc, pane.id), true); }}><PanelRight size={16} /></button>;
+}
 
 /** The boxes beside a pane, one under the other, and the edge between them and it. `size`: how wide that one is to be. */
 export function Boxes({ pc, pane: beside, workspace, boxes, agent, busy, size, resize }: { /** What an agent's box shows. */ agent: (box: Open) => Beside | undefined; pc: PcView; pane: Pane; workspace: string; boxes: readonly Open[]; busy: RefObject<Set<number>>; size: number | null; resize: (size: number | null) => void }) {

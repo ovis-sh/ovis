@@ -128,6 +128,32 @@ export const FILE_WAYS: Ways = {
     const raw = await press("Open raw file");
     await until(async () => (await raw.locator("body").innerText()).startsWith("# Guide"));
     await raw.close();
+    // one that is too long to be read here has both rows still
+    pc.files.set(`${SHOP}/docs/long.md`, "words of it\n".repeat(30_000));
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/long.md`)}`);
+    await see(box.getByText("words of it").first());
+    const long = await press("Open in a tab of its own");
+    await until(() => decodeURIComponent(new URL(long.url()).pathname) === `/file/${SHOP}/docs/long.md`);
+    await long.close();
+    await (await press("Open raw file")).close();
+  } },
+  "the app that somebody installed copies the link to a document or a picture, where a tab would be another window": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/docs/a.md`, "# Guide");
+    pc.files.set(`${SHOP}/logo.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>');
+    await page.addInitScript(() => {
+      const real = matchMedia.bind(globalThis);
+      globalThis.matchMedia = (query) => query === "(display-mode: tabbed)" ? Object.defineProperty(real(query), "matches", { value: true }) : real(query);
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { (globalThis as { took?: string }).took = text; } } });
+    });
+    const box = page.locator("[data-box]:not([hidden])");
+    for (const name of ["docs/a.md", "logo.svg"]) {
+      await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/${name}`)}`);
+      await see(name.endsWith(".md") ? box.getByRole("heading", { name: "Guide" }) : box.getByRole("img", { name: "logo.svg" }));
+      await box.getByRole("button", { name: "More" }).click();
+      equal(await page.getByText("Open in a tab of its own", { exact: true }).count(), 0);
+      await page.getByText("Copy link", { exact: true }).click();
+      await until(async () => await page.evaluate(() => (globalThis as { took?: string }).took) === `${new URL(page.url()).origin}/file/${encodeURIComponent(`${SHOP}/${name}`)}`);
+    }
   } },
   "a file goes on the whole page and back beside its pane, and opens there where somebody chose that": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
     pc.files.set(`${SHOP}/docs/a.md`, "# Guide\n\nSee [the next one](b.md).");
@@ -177,6 +203,15 @@ export const FILE_WAYS: Ways = {
     await box.getByRole("button", { name: "More" }).click();
     await page.getByText("Reopen what was closed last", { exact: true }).click();
     await see(guide);
+    // from the page of another file it opens beside the pane, and Back leads to that page again
+    pc.files.set(`${SHOP}/docs/b.md`, "# Second");
+    await shut();
+    await page.evaluate((to) => { const link = document.createElement("a"); link.href = to; document.querySelector("main")!.append(link); link.click(); link.remove(); }, `/file/${encodeURIComponent(`${SHOP}/docs/b.md`)}`);
+    await see(page.getByRole("heading", { name: "Second" }));
+    await page.keyboard.press("Control+Alt+KeyR");
+    await see(guide);
+    await page.goBack();
+    await see(page.getByRole("heading", { name: "Second" }));
   } },
 
   "a link to a file in a tab of its own leads to the old client where the PC has an Ovis from before these screens": { async walk({ page, pcs, open }) {

@@ -32,21 +32,25 @@ export class Named {
     return best.map(({ path }) => path);
   }
 
-  /** Those that are Markdown, the one that was written last first, each with its time, and whether there are more. */
+  /** Those that are Markdown, the one that was written last first, each with its time, and whether there are more. Those that a slow disk told no time of come behind them, by their paths. */
   async documents(folder: string, plain: boolean): Promise<{ files: string[]; more: boolean; changed: number[] }> {
     const all = (await this.#of(folder, false)).filter(({ path, lower }) => /\.(?:md|markdown|mdx)$/.test(lower) && !(plain && /(?:^|\/)\./.test(path))).map(({ path }) => path);
-    const until = Date.now() + TIMES_MS, timed: { path: string; at: number }[] = [];
-    let next = 0;
+    const timed: { path: string; at: number }[] = [], left = new Set(all);
+    let next = 0, isOver = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const over = new Promise<undefined>((end) => { timer = setTimeout(() => { isOver = true; end(undefined); }, TIMES_MS); });
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-      while (next < all.length && Date.now() < until) {
-        const path = all[next++]!, info = await promises.stat(join(folder, path)).catch(() => null);
+      while (next < all.length && !isOver) {
+        const path = all[next++]!, info = await Promise.race([promises.stat(join(folder, path)).catch(() => null), over]);
+        if (info === undefined) return;
+        left.delete(path);
         // one that is gone since the list was made is none
         if (info?.isFile()) timed.push({ path, at: Math.round(info.mtimeMs) });
       }
     }));
+    clearTimeout(timer);
     timed.sort((one, other) => other.at - one.at || (one.path < other.path ? -1 : 1));
-    const first = timed.slice(0, MOST_DOCUMENTS);
-    return { files: first.map(({ path }) => path), more: next < all.length || timed.length > MOST_DOCUMENTS, changed: first.map(({ at }) => at) };
+    const files = [...timed.map(({ path }) => path), ...[...left].sort()];
+    return { files: files.slice(0, MOST_DOCUMENTS), more: files.length > MOST_DOCUMENTS, changed: timed.slice(0, MOST_DOCUMENTS).map(({ at }) => at) };
   }
 
   /**
