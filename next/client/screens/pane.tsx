@@ -5,7 +5,7 @@ import { COLLIE, type Pane } from "../../protocol/v1-first.ts";
 import { AlertButton, useAlerts } from "../alert-switch.tsx";
 import { fixed, linkToFile, nameOf } from "../box/first.ts";
 import type { Beside } from "../box/agent.tsx";
-import { agentAt, BROWSER, canReopen, change, type Open, opens, placeOf, reopen, same, useOpen, withOpen } from "../box/open.ts";
+import { agentAt, BROWSER, change, type Open, opens, placeOf, same, useOpen, withOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
 import { Awaited } from "../awaited.tsx";
 import { copyTold } from "../copy.ts";
@@ -165,7 +165,7 @@ export function PaneScreen(props: ScreenProps) {
   const steps = useSteps(), strip = pc && pane && workspace && <Strip pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} asks={menu !== null} />;
   const toOther = pc && pane && !collie && !isShell(address, pane) && linkTo(pc, pane.id, other.face), kind = (face: string) => face === "terminal" ? "terminal" as const : "chat" as const;
   useKey("face", toOther && !covered ? () => { go(toOther, true); if (isOwn(address)) used(...viewed(kind(other.face), "shortcut", pane.agent)); } : undefined);
-  useKey("reopen", !narrow && !covered && pc && canReopen(home) ? () => reopen(home, (id) => paneOf(pc, id) !== undefined) : undefined);
+  useKey("reopen", !covered && pc && loaded?.canReopen(home) ? () => loaded.reopen(home, (id) => paneOf(pc, id) !== undefined) : undefined);
   /** For what opens another face: which one, and whose. */
   const views = (face: string, of = pane) => of && use(...viewed(kind(face), "header", of.agent));
   /** Each pane has a head of its own. A phone on its side has no room for that over a single one. */

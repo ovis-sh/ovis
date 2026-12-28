@@ -18,7 +18,8 @@ import { ChangesBox } from "./changes.tsx";
 import { Awaited } from "../awaited.tsx";
 import { type BoxProps, type Ends, Frame, Note, TOOL } from "./frame.tsx";
 import { withBack, withNext } from "./back.ts";
-import { boxWidth, BROWSER, canReopen, change, close, frontOf, type Open, type Place, reopen, tabsIn, thingAt, withFront } from "./open.ts";
+import { boxWidth, BROWSER, change, frontOf, type Open, type Place, tabsIn, thingAt, withFront } from "./open.ts";
+import { canReopen, close, reopen } from "./closed.ts";
 import { WebBox } from "./web.tsx";
 import { AgentBox, type Beside } from "./agent.tsx";
 
@@ -38,6 +39,7 @@ export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
   return kind === "file" ? <FileBox key={key} {...given} at={what} named={named} /> : kind === "web" ? <WebBox key={key} {...given} at={what} /> : kind === "helper" ? <HelperBox key={key} {...given} at={what} /> : <ChangesBox key={key} {...given} />;
 }
 
+export { canReopen, reopen };
 /** Takes a file from its page to a box beside its pane. */
 export const ToSide = ({ act }: { act: () => void }) => <button type="button" className={TOOL} aria-label={t.besidePane} title={t.besidePane} onClick={act}><PanelRight size={16} /></button>;
 

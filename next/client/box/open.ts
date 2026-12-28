@@ -25,7 +25,7 @@ export function placeOf(path: string): Place & { pc: string } | null {
 /** What it shows, however it was named. */
 export const thingAt = (at: string): string => at.split(";")[0]!;
 export const same = (one: Place, other: Place): boolean => thingAt(one.at) === thingAt(other.at) && (one.pane === other.pane || agentAt(one.at) !== undefined);
-const kindOf = ({ at }: Place): string => at.split("/")[0]!;
+export const kindOf = ({ at }: Place): string => at.split("/")[0]!;
 /** A file, a folder or what changed: each has a box of its own, and those that nobody pinned stand in one place, as tabs. */
 export const isFile = ({ at }: Place): boolean => at === "changes" || at.startsWith("file/");
 /** As many tabs stand there at most: one more takes the place of the one looked at longest ago. */
@@ -135,23 +135,6 @@ export function change(workspace: string, how: (all: readonly Open[]) => readonl
     remember(key, JSON.stringify([...all].slice(-MOST)));
   }
   for (const tell of changed) tell();
-}
-/** What somebody closed on this page, the last one last, by its workspace: so many are kept. */
-const closed = new Map<string, Place[]>(), MOST_CLOSED = 10;
-export function close(workspace: string, id: number): void {
-  const box = now.get(workspace)?.find((one) => one.id === id);
-  if (!box) return;
-  // an agent beside is opened from its own place, and the word of a helper is of the moment
-  if (isFile(box) || kindOf(box) === "web") closed.set(workspace, [...closed.get(workspace) ?? [], { pane: box.pane, at: box.at }].slice(-MOST_CLOSED));
-  change(workspace, (all) => all.filter((one) => one.id !== id));
-}
-export const canReopen = (workspace: string): boolean => (closed.get(workspace)?.length ?? 0) > 0;
-/** Opens the one again that was closed last; `there`: whether its pane is. */
-export function reopen(workspace: string, there: (pane: string) => boolean): void {
-  for (let place = closed.get(workspace)?.pop(); place; place = closed.get(workspace)!.pop()) if (there(place.pane)) {
-    const back = place;
-    return change(workspace, (all) => withOpen(all, back));
-  }
 }
 const subscribe = (tell: () => void): (() => void) => { changed.add(tell); return () => { changed.delete(tell); }; };
 export const useOpen = (workspace: string): readonly Open[] => useSyncExternalStore(subscribe, () => now.get(workspace) ?? NONE);
