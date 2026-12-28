@@ -62,7 +62,7 @@ it("tells what changed since the last commit and since the branch began, and sho
   // somebody names another one: a branch, one of a remote or a commit; what is not committed counts too
   git("tag", "spring", began);
   for (const [name, from] of [["spring", git("rev-parse", "refs/heads/spring")], ["origin/trunk", began], ["HEAD~1", began]] as const) expect(await changes(shop, { branch: name }, files)).toMatchObject({ main: name, from, files: expect.arrayContaining([expect.objectContaining({ path: "note.txt" })]) });
-  for (const [name, code] of [["nowhere", "no_commit"], ["--all", "no_commit"], ["origin/lone", "no_shared"]] as const) expect(changes(shop, { branch: name }, files)).rejects.toMatchObject({ code });
+  for (const [name, code] of [["nowhere", "no_commit"], ["--all", "no_commit"], ["origin/lone", "no_shared"]] as const) await expect(changes(shop, { branch: name }, files)).rejects.toMatchObject({ code });
   expect((await branches(shop, files)).sort()).toEqual(["main", "origin/lone", "origin/trunk", "sale", "spring"]);
   git("tag", "-d", "spring");
   git("symbolic-ref", "--delete", "refs/remotes/origin/HEAD"); git("update-ref", "-d", "refs/remotes/origin/trunk"); git("update-ref", "-d", "refs/remotes/origin/lone");

@@ -243,9 +243,9 @@ export const FILE_WAYS: Ways = {
     await until(async () => (await page.getByRole("heading", { name: "Part 2", exact: true }).boundingBox())!.y < 100);
   } },
   "the files of a folder are gone through by the keys of a tree": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
-    pc.files.set(`${SHOP}/src/a.ts`, "a"); pc.files.set(`${SHOP}/src/deep/b.ts`, "b");
+    pc.files.set(`${SHOP}/tree/deep/b.ts`, "b"); pc.files.set(`${SHOP}/tree/zz.ts`, "z");
     await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
-    const src = page.locator("[data-box]").getByRole("button", { name: "src", exact: true }), at = async (): Promise<string> => page.evaluate(() => document.activeElement?.querySelector("span")?.textContent ?? ""), press = (key: string): Promise<void> => page.keyboard.press(key);
+    const src = page.locator("[data-box]").getByRole("button", { name: "tree", exact: true }), at = async (): Promise<string> => page.evaluate(() => document.activeElement?.querySelector("span")?.textContent ?? ""), press = (key: string): Promise<void> => page.keyboard.press(key);
     await see(src);
     await page.getByRole("searchbox", { name: "Find a file by its name" }).click();
     await press("ArrowDown");
@@ -254,16 +254,16 @@ export const FILE_WAYS: Ways = {
     await src.focus();
     await press("ArrowRight");
     await see(page.getByRole("button", { name: "deep", exact: true }));
-    equal(await at(), "src");
+    equal(await at(), "tree");
     await press("ArrowRight");
     equal(await at(), "deep");
     await press("ArrowDown");
-    equal(await at(), "a.ts");
+    equal(await at(), "zz.ts");
     await press("ArrowLeft");
-    equal(await at(), "src");
+    equal(await at(), "tree");
     await press("ArrowLeft");
     await gone(page.getByRole("button", { name: "deep", exact: true }));
-    equal(await at(), "src");
+    equal(await at(), "tree");
     await press("Home");
     equal(await at(), first);
     await press("End");
@@ -275,10 +275,10 @@ export const FILE_WAYS: Ways = {
     await see(page.locator("[data-box]:not([hidden])").getByText(last, { exact: true }).first());
   } },
   "a branch is compared with the one somebody names, and long lines of nothing new fold to one": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
-    const all = pc.changes!, file = all.files[0]!, lines = ["one", "two", "three", "-four", "+FOUR", "five", "six", "seven"];
+    const file = pc.changes!.files[1]!, all = pc.changes = { ...pc.changes!, files: [file] }, lines = ["one", "two", "three", "-four", "+FOUR", "five", "six", "seven"];
     pc.branches = ["main", "origin/next"];
     pc.compared.set("branch", { ...all, main: "main" });
-    pc.compared.set("branch origin/next", { ...all, main: "origin/next", files: [file] });
+    pc.compared.set("branch origin/next", { ...all, main: "origin/next" });
     pc.patches.set(file.path, `@@ -1,7 +1,7 @@\n${lines.map((line) => /^[-+]/.test(line) ? line : ` ${line}`).join("\n")}\n`);
     await open("/pane/pay/changes");
     const box = page.locator("[data-box]"), one = box.getByText("two", { exact: true });
