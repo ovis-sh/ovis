@@ -120,11 +120,13 @@ export function change(news: Record<string, unknown>): void {
   // the old client has its pins beside its settings, and goes by them
   if ("pinnedTabs" in news) remember("ovis:pinned-tabs", JSON.stringify(news["pinnedTabs"]));
 }
-const STORAGE_KEY = /^ovis:(?:settings|alert-filters|themes|custom-themes|ui-font|file-font-size|pc-load|enter-sends|expand-thinking|composer-(?:artifacts|attach-long-paste)|terminal-(?:display-mode|password-field|scrollback-mb|pictures|images|font-size|line-height|keyboard-on-request|fold-key-bar|double-tap-paste|attach-button)|key-bar(?:-(?:own|revision|haptics|custom-style))?|renderer|mirror-wrap|next-terminal-input|usage-(?:sort|source)|next-usage|sidebar-(?:context|agent-tree|hide-agents-list)|herdr-signs)$/;
+const STORAGE_KEY = /^ovis:(?:settings|alert-filters|themes|custom-themes|ui-font|file-font-size|pc-load|enter-sends|expand-thinking|composer-(?:artifacts|attach-long-paste)|terminal-(?:display-mode|password-field|scrollback-mb|pictures|images|font-size|line-height|keyboard-on-request|fold-key-bar|double-tap-paste|attach-button|predictive-echo(?:-underline)?)|key-bar(?:-(?:own|revision|haptics|custom-style))?|renderer|mirror-wrap|next-terminal-input|usage-(?:sort|source)|next-usage|sidebar-(?:context|agent-tree|hide-agents-list)|herdr-signs)$/;
 export function refresh(keepPending = true): void {
   const fresh = fields(saved("ovis:settings")), filters = fields(saved("ovis:alert-filters"));
   for (const k of Object.keys(all)) if (!(k in fresh) && (!keepPending || !pending.has(k))) delete all[k];
   for (const [k, v] of Object.entries(fresh)) if (!keepPending || !pending.has(k)) all[k] = v;
+  // another window may keep older replies there for a moment. What is written from those would bring them back beside the new ones
+  if ("quickReplies" in said.byPc && !(keepPending && pending.has("quickReplies"))) all["quickReplies"] = said.byPc["quickReplies"];
   for (const k of Object.keys(heard)) if (!(k in filters)) delete heard[k];
   Object.assign(heard, filters);
 }

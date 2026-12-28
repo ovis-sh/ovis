@@ -19,6 +19,7 @@ import { viewerSelection } from "../approvals/codex-selection.ts";
 import { launchFolder } from "../approvals/codex-server-wire.ts";
 import { agentGet, type ProcessInfo } from "../herdr/client.ts";
 import { optionValue } from "../herdr-core/codex-executable.ts";
+import { capabilities } from "../runtime/capabilities.ts";
 
 /**
  * Only this terminal's foreground processes. Never pass the PID of a shared app-server
@@ -50,10 +51,10 @@ async function rollout(info: ProcessInfo): Promise<Claim> {
   if (remote) return null;
   const { open, held, complete } = await readHeldRollouts(list, home);
   if (!open.size) return;
-  const [file] = open;
-  if (!complete || !file || open.size !== 1) return null;
-  const found = authorizedTranscript(file, home);
-  return found && held.get(file) === found.identity ? found.path : null;
+  const files = [...open].map((file) => { const found = authorizedTranscript(file, home); return found && held.get(file) === found.identity ? found.path : null; });
+  if (!complete || files.includes(null)) return null;
+  // after /new it keeps the rollout of before open as well, and those of its agents
+  return files.length === 1 ? files[0]! : { among: files as string[] };
 }
 
 /** The process information the runtime already read, in the form used by the host. */
@@ -84,13 +85,15 @@ const readers: Readonly<Record<string, Reader>> = {
   },
   async pi(pane, running, _kind, fresh) {
     const session = await piTranscriptPath(pane, undefined, { processInfo: foreground(pane, running), confirmExtensionSession: fresh, allowFresh: true });
-    return session ? "path" in session ? session.path : { begun: session.unwritten.path } : undefined;
+    if (session) return "path" in session ? session.path : { begun: session.unwritten.path };
+    // what herdr reports of it was looked into and does not hold. Without a report there was nothing to look into
+    return running.report ? null : undefined;
   },
-  async omp(pane, running, kind) {
+  async omp(pane, running) {
     const route = await ompPaneRoute(pane, foreground(pane, running));
     if (route === "unproved") return null;
     if (!route) return;
-    const active = await ompHeldOpen(route, kind === "herdr-core");
+    const active = await ompHeldOpen(route, capabilities().spawner === "core");
     const file = ompRouteTranscript(active, running.folder);
     if (file) {
       const checked = authorizedTranscript(file, active.layout.sessions);
@@ -103,7 +106,7 @@ const readers: Readonly<Record<string, Reader>> = {
     const found = authorizedTranscript(path, store);
     return found && ompRouteOwns(route, found.path, running.folder) ? found.path : null;
   },
-  async hermes(_, { folder, processes }) {
+  async hermes(_, { folder, processes, report }) {
     const all = processes.filter(isHermesProcess);
     if (all.length > 1) return null;
     const only = all[0];
@@ -112,6 +115,7 @@ const readers: Readonly<Record<string, Reader>> = {
     if (terminal?.startedAt == null) return;
     const home = await processHermesHome(only.pid, only.argv) ?? defaultHermesHome();
     const id = hermesBreadcrumbSession(home, terminal.id, folder, terminal.startedAt);
+    if (id && report?.kind === "id" && report.value !== id) return null;
     if (id) return `${hermesDbPath(home)}#${id}`;
     return;
   },
@@ -120,10 +124,10 @@ const readers: Readonly<Record<string, Reader>> = {
     if (found) return found.grokDatabase ? null : found.path;
     return;
   },
-  async opencode(pane, running, kind) {
+  async opencode(pane, running) {
     // The core exposes the TUI's plugin report through the host. Its
     // "last seen" session, or just a title shared by several tabs, is a hint.
-    const report = running.report ?? (kind === "herdr-core" ? (await agentGet(pane).catch(() => null))?.agent_session : null);
+    const report = running.report ?? (capabilities().spawner === "core" ? (await agentGet(pane).catch(() => null))?.agent_session : null);
     const id = opencodeSessionOnScreen({ agent_session: report ?? null });
     return id ? opencodeRecord(running, id) : undefined;
   },
@@ -131,8 +135,10 @@ const readers: Readonly<Record<string, Reader>> = {
 
 /** A missing reader leaves the decision to the program's own integration. */
 export async function heldBy(agent: string, pane: string, running: Running, kind: Runtime["kind"], fresh: boolean): Promise<Claim> {
-  if (Object.hasOwn(readers, agent)) return readers[agent]!(pane, running, kind, fresh);
-  return undefined;
+  if (!Object.hasOwn(readers, agent)) return undefined;
+  // what stands there of the agent that ran before says nothing of this one
+  const { report, ...rest } = running;
+  return readers[agent]!(pane, report?.agent === agent ? running : rest, kind, fresh);
 }
 
 /** Make the host's process and store checks available to the reader of this pane only. */

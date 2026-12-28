@@ -14,7 +14,7 @@ import { pcRefusal } from "./lib/relay/pcRefusals.ts";
 import { asEventStream } from "./lib/relay/relayStreams.ts";
 import { readRemovals, subscribeRemovals } from "./lib/relay/removedPcs.ts";
 import { revokeResourceUrl } from "./lib/relay/resources.ts";
-import { RelayUnreachableError } from "./lib/relay/channel.ts";
+import { RelayPcOfflineError, RelayUnreachableError } from "./lib/relay/channel.ts";
 import { failureOf } from "./lib/relay/shellState.ts";
 import { compareVersions, parseVersion } from "./lib/relay/skew.ts";
 import { openRelayTransport, type RelayTransport } from "./lib/relay/transport.ts";
@@ -53,7 +53,7 @@ type Opens = (away: (yes: boolean) => void) => OpenOtherPc;
 /** As today's shell opens the PCs beside the page's own: by the account where it lists the PC, else by the pairing, and in an app also without the relay. `away` hears what the relay says of the PC long before the wait for it is over. */
 const opens: Opens = (away) => browserPcOpen(undefined, (offer, options) => {
   const direct = nativeDirectSocket();
-  return openRelayTransport(offer, { ...options, onAssigned: (online) => { away(online === false); }, ...direct ? { directSocket: direct, directTailnet: nativeDirectTailnet() } : {} });
+  return openRelayTransport(offer, { ...options, watchSilence: true, onAssigned: (online) => { away(online === false); }, ...direct ? { directSocket: direct, directTailnet: nativeDirectTailnet() } : {} });
 });
 
 /** One PC this device reaches by itself. Its connection is opened by the first request, and then held by the transport. */
@@ -67,12 +67,12 @@ export class PhonePc {
   readonly #closed = new AbortController();
   /** Who waits for its connection, told once there is none to wait for any more. */
   readonly #waits = new Set<() => void>();
-  readonly #open: OpenOtherPc;
+  // All callbacks from an open, including a refusal after a successful login, belong to its turn.
+  #turn = 0;
+  #unlisten: (() => void) | undefined;
 
   /** `told` hears of a PC that only today's screens can open: its Ovis is from before the new ones, or it does not let this device in. `because` hears whenever there is another cause why it is not reached, and whenever it is reached another way. */
-  constructor(readonly candidate: OtherPcCandidate, private readonly told: () => void, open = opens, readonly because: () => void = () => {}) {
-    this.#open = open((yes) => { this.#nobody = yes; if (yes) { this.#away.resolve(); this.because(); } });
-  }
+  constructor(readonly candidate: OtherPcCandidate, private readonly told: () => void, private readonly open = opens, readonly because: () => void = () => {}) {}
 
   /** Its transport, once it was reached; null where it cannot be. */
   async connected(): Promise<OtherPcTransport | null> { const transport = await this.#up(); return transport instanceof Response ? null : transport; }
@@ -92,6 +92,9 @@ export class PhonePc {
     transport?.close();
   }
   #gone(): void {
+    ++this.#turn;
+    this.#unlisten?.();
+    this.#unlisten = undefined;
     this.#transport = undefined;
     for (const look of [...this.#waits]) look();
   }
@@ -113,7 +116,9 @@ export class PhonePc {
   /** Somebody does not want to wait for the next try. */
   again(): void {
     this.#soon();
-    if (this.#transport?.route === undefined) this.#transport?.reconnectNow?.();
+    const transport = this.#transport;
+    if (transport?.route === undefined) transport?.reconnectNow?.();
+    else void transport.probeCarrier?.();
   }
   #soon(): void { if (this.#failed) this.#failed = { ...this.#failed, until: 0, pause: AGAIN_MS }; }
 
@@ -132,27 +137,37 @@ export class PhonePc {
     const refused = pcRefusal(this.candidate.server_id);
     if (refused) { this.told(); return answerFor(refused); }
     if (!this.#opening && this.#failed && Date.now() < this.#failed.until) return answerFor(this.#failed.error);
-    const lost = (error: unknown): void => {
-      if (this.#closed.signal.aborted) return;
-      const pause = Math.min(this.#failed ? this.#failed.pause * 2 : AGAIN_MS, LONGEST_MS);
-      this.#failed = { error, until: Date.now() + pause, pause };
-      this.#nobody = false;
-      this.#gone();
-      this.because();
-      if (answerFor(error).status !== 503) this.told();
-    };
     if (!this.#opening) {
-      this.#away = Promise.withResolvers();
-      this.#opening = this.#open(this.candidate.server_id, this.#closed.signal, lost, this.candidate)
-        .then((opened) => {
-          if (this.#closed.signal.aborted) { opened.close(); throw new CarrierDownError(); }
-          this.#failed = undefined;
-          this.#nobody = false;
-          this.#transport = opened;
-          opened.onRouteChange?.(this.because);
-          this.because();
-          return opened;
-        }, (error: unknown) => { lost(error); throw error; })
+      const turn = ++this.#turn;
+      const current = (): boolean => !this.#closed.signal.aborted && turn === this.#turn;
+      const away = this.#away = Promise.withResolvers<void>();
+      const lost = (error: unknown): void => {
+        if (!current()) return;
+        const pause = error instanceof RelayPcOfflineError ? AGAIN_MS : Math.min(this.#failed ? this.#failed.pause * 2 : AGAIN_MS, LONGEST_MS);
+        this.#failed = { error, until: Date.now() + pause, pause };
+        this.#nobody = false;
+        this.#gone();
+        this.because();
+        if (answerFor(error).status !== 503) this.told();
+      };
+      // Publish the one promise before the opener can call back into this PC.
+      this.#opening = Promise.resolve().then(() => {
+        this.#closed.signal.throwIfAborted();
+        const connect: OpenOtherPc = this.open((yes) => {
+          if (!current() || this.#transport) return;
+          this.#nobody = yes;
+          if (yes) { away.resolve(); this.because(); }
+        });
+        return connect(this.candidate.server_id, this.#closed.signal, lost, this.candidate);
+      }).then((opened) => {
+        if (!current()) { opened.close(); throw new CarrierDownError(); }
+        this.#failed = undefined;
+        this.#nobody = false;
+        this.#transport = opened;
+        this.#unlisten = opened.onRouteChange?.(this.because);
+        this.because();
+        return opened;
+      }, (error: unknown) => { lost(error); throw error; })
         .finally(() => { this.#opening = undefined; });
       // whoever asked for it may be gone when it fails
       this.#opening.catch(() => {});

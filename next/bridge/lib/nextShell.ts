@@ -21,8 +21,8 @@ export const NEXT_META = "ovis-next";
  * leads on once it has reached the PC.
  */
 const READY = "ovis:next-ready";
-/** Somebody asked for today's Ovis: in this tab, until it is closed or they are done with what it was for and go back to the new page that this names; or on this device from then on ("today"). Both are read and written in newScreens.ts too. */
-const STAY = "ovis:next-stay", SCREENS = "ovis:screens";
+/** Somebody asked for today's Ovis: in this tab, until it is closed or they are done with what it was for and go back to the new page that this names. It is read and written in newScreens.ts too. */
+const STAY = "ovis:next-stay";
 /** The address of a new page, of whichever PC. */
 export const NEW_PAGE = /^\/s\/[0-9a-f]{32}\/next\/#\//;
 /** Whoever has not seen a pane in today's screens knows no earlier ones, and is not to be told of them (next/client/screens/list.tsx). Today's page shows one of its own accord while it pairs: this is how it was before. */
@@ -72,9 +72,10 @@ function open(next: string): void {
 }
 /** To the new page, also from today's in its place, as the worker shows that where there is no network: there only the fragment is another, which loads nothing. */
 export function goTo(next: string, replace: boolean): void {
-  const here = location.pathname;
+  const here = location.pathname + location.search;
   if (replace) location.replace(next); else location.assign(next);
-  if (new URL(next, location.href).pathname === here) location.reload();
+  const { pathname, search, hash } = new URL(next, location.href);
+  if (hash && pathname + search === here) location.reload();
 }
 
 /** Today's page shows its PC. From the first press on it is in use, and not taken from under somebody's hands: the new one opens at the next start. */
@@ -105,18 +106,33 @@ const asked = ({ search, hash }: Pick<URL, "search" | "hash">): URLSearchParams 
 /** Whether today's page, which loads this before it shows anything, was opened for a pane; null once it has reached its PC, from when on the pane it shows is the one somebody looks at. */
 let forPane: boolean | null = "location" in globalThis && asked(location).has("pane");
 
+/** The form of new work that a link asks for, after the address of its PC, with what the link says for it: the form looks at that itself (next/client/new-link.ts). As in next/client/earlier-link.ts, which may take nothing from here. A tab of no workspace is one of its own. null for another kind of thing. */
+function newWork(want: URLSearchParams): string | null {
+  const kind = want.get("new"), /* the id of a pane of herdr begins with that of its workspace */ ws = kind === "tab" ? want.get("ws") || /^([^:]+):/.exec(want.get("pane") ?? "")?.[1] : undefined, said = new URLSearchParams(["cwd", "name", "agent", "first"].flatMap((name) => want.getAll(name).map((value) => [name, value]))).toString();
+  return kind === "workspace" || kind === "tab" ? `/new${ws ? `/${encodeURIComponent(ws)}` : ""}${said && `?${said}`}` : null;
+}
+
+/** Whether today's page keeps a form for new work on that `machine`, half filled in in this tab, by the server it was typed for: whoever wrote there goes on there. */
+const drafted = (serverId: string, machine: string): boolean => { try { return Object.keys(sessionStorage).some((key) => key.startsWith(`ovis:new-session-draft:${serverId}\n${machine}\n`)); } catch { return false; } };
+
 /** Where the new screens show what today's address `url` does; null where today's page is the one to open. */
 export function nextAddress(url: string, isReady: (serverId: string) => boolean): string | null {
   const place = new URL(url), id = /^\/s\/([^/]+)\/$/.exec(place.pathname)?.[1];
   // a fragment behind a query is a link to pair with or a sign-in
   if (!id || !SERVER_ID_PATTERN.test(id) || !isReady(id) || (place.search.length > 1 && place.hash.length > 1)) return null;
   const want = asked(place), pane = want.get("pane"), file = want.get("file");
-  // a link to pair with, a sign-in, a setting, a file in a tab of its own or a form is today's page's own
+  const read = want.get("read");
+  if (read?.trim() && [...want.keys()].every((name) => name === "read" || name === "machine")) return `${nextHome(id)}${nextPc(id, want.get("machine") || "local")}/file/${encodeURIComponent(read)}`;
+  if (want.has("new")) {
+    const machine = want.get("machine") || "local", work = file || drafted(id, machine) || [...want.keys()].some((name) => !["machine", "ws", "pane", "view", "new", "cwd", "name", "agent", "first", "sidebar"].includes(name)) ? null : newWork(want);
+    return work && nextHome(id) + nextPc(id, machine) + work;
+  }
+  // a link to pair with, a sign-in or a setting is today's page's own
   if ([...want.keys()].some((name) => !["machine", "ws", "pane", "view", "file", "sidebar", "picked"].includes(name)) || (file && !pane)) return null;
   return nextHome(id) + (pane ? nextPane(id, want.get("machine") ?? "local", pane, file ? null : want.get("view")) + (file ? `/file/${encodeURIComponent(file)}` : "") : "/");
 }
 
-const stays = (): boolean => { try { return sessionStorage.getItem(STAY) !== null || localStorage.getItem(SCREENS) === "today"; } catch { return false; } };
+const stays = (): boolean => { try { return sessionStorage.getItem(STAY) !== null; } catch { return false; } };
 
 /** The PC of this page of today's, where it has the new screens. */
 export function newHere(): string | null {
@@ -163,7 +179,7 @@ export async function goOnToNext(serverId: string, pc: Pick<Transport, "fetch">,
   const round = back(serverId) >= ROUNDS;
   // where the line broke, it is as it was
   setReady(serverId, has ? round ? null : signIn : has === undefined && underOf(serverId) !== undefined ? null : undefined);
-  const next = stays() || round || gone || stayed || document.documentElement.dataset[FAILED] ? null : nextAddress(location.href, () => has === true), picked = forPane === false;
+  const next = stays() || round || gone || stayed || document.documentElement.dataset[FAILED] ? null : nextAddress(location.href, () => has === true), picked = forPane === false && !asked(location).has("new");
   if (has !== undefined) forPane = null;
   if (next === null) return;
   if (!knowsEarlier) try { localStorage.setItem("ovis:next-told", "1"); } catch { /* nothing is told there either */ }

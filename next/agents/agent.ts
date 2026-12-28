@@ -77,6 +77,8 @@ export interface Agent {
    * where nobody seems to have said anything there yet; null where somebody has, or that is not certain.
    */
   unsaid?(terminal: string): string | null;
+  /** Tried with the real program: what names its conversation is never the one before while the screen of a new one is empty. Of any other a record counts as proven only while the screen is not empty. */
+  namesAtOnce?: true;
   /** Whether the end of its terminal says that something went wrong where nothing is written down yet: only there it is to be read. */
   fails?(terminal: string): boolean;
   /** Whether somebody looks further up in it, where it scrolls by itself: its last lines without colours are not there then. */
@@ -90,6 +92,8 @@ export interface Agent {
    * too, which nobody waits for: the record leaves that out.
    */
   background?: { told?(words: string): boolean; shown?(screen: Screen): boolean | null };
+  /** The runtime can report work across several turns. Consult the prompt only where the record has no answer. */
+  activity?(screen: Screen): { working: boolean; count?: number } | null;
   /** How many questions it says on its screen, while it works, that it goes on without, and that a message answers; null where what covers that, or cuts it off, leaves it open. */
   asides?(screen: Screen): number | null;
   /** Whether its terminal counts commands that it left running, by its last lines without colours: they end with it, and nobody waits for them. */
@@ -225,9 +229,9 @@ export type Press = { at: string } & ({ key: string; last?: true } | { text: str
 /** A picture as a record keeps it: `data` in base64. */
 export interface Picture { type: string; data: string }
 
-/** One file or database row, an identified but unwritten conversation, a
- * conflict (null), or no evidence (undefined). */
-export type Claim = string | { path: string; as: string } | { begun: string } | null | undefined;
+/** One file or database row, an identified but unwritten conversation, several files of which its program has each open
+ * and the screen tells one (`among`), a conflict (null), or no evidence (undefined). */
+export type Claim = string | { path: string; as: string } | { begun: string } | { among: readonly string[] } | null | undefined;
 
 export interface Records {
   /** Records that may be the pane's, likeliest first. Which one it is, the screen decides: `read` it and compare. */
@@ -251,7 +255,7 @@ export interface Records {
    */
   read(record: string, from?: ({ before?: string } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
   /** What goes on beside its answers, since its last turn began, or with `far` as far back as somebody looks. It may be asked every few seconds: who is asked again reads only what is new. */
-  work?(record: string, far?: boolean): Promise<Pick<Work, "goesOn" | "tasks" | "plan" | "made" | "calls" | "queue" | "rings">>;
+  work?(record: string, far?: boolean): Promise<Pick<Work, "goesOn" | "tasks" | "plan" | "made" | "calls" | "queue" | "rings" | "activity">>;
   /** Whether it left commands running, since then, whose end it does not tell: only that nobody knows. */
   leaves?(record: string, since: number): Promise<boolean>;
   /** The pages it has put on the web, the last one first. All of a record is read for them, once. */

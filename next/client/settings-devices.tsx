@@ -3,7 +3,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef
 import qrcode from "qrcode-generator";
 import { stayOn, without } from "./alerts.ts";
 import { copy } from "./copy.ts";
-import { go, removed } from "./go.ts";
+import { drawn, go, removed } from "./go.ts";
 import { settingsLink, SMALL, TOOL, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { isAway, isOn, ownOf, pcOf } from "./pcs.ts";
@@ -15,7 +15,7 @@ import { dw } from "./settings-devices-words.ts";
 import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Fold, formatBytes, formatCountdown, INPUT, pcApi, readError, Row, Toggle, Unreached } from "./settings-parts.tsx";
 import { hideOnly, onHidden, settings } from "./settings.ts";
 import { Sure } from "./sure.tsx";
-import { fetch, HOME, isReached, letOut, screenAt } from "./way.ts";
+import { fetch, HOME, isReached, letOut } from "./way.ts";
 import { Window } from "./window.tsx";
 import { language, lasted, since, t } from "./words.ts";
 
@@ -258,7 +258,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
         removed.add(confirm.pc.address); setConfirm(null);
       } else if (confirm.kind === "revokeAll") {
         const r = await fetch(`${own.address}/api/devices/revoke-all`, { method: "POST", headers: MUTATE_HEADERS, body: "{}" });
-        if (!r.ok) return fail((await readError(r, dw.devices.revokeAllFailed)).message);
+        if (!r.ok) return fail(dw.devices.revokeAllFailed);
         setConfirm(null); setRevokedAllNote(true); setPairedNote(null); knownIds.current = new Set(); setDevices([]);
         // nothing that was asked for before tells who is let in now
         asked.current.shown = ++asked.current.begun;
@@ -270,7 +270,8 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
       } else {
         const err = await relayAction("reset-identity", undefined, false);
         if (err) return fail(err);
-        setConfirm(null);
+        // with the old name go the devices that came by it, and the account of the PC
+        setConfirm(null); await lookAgain(devices?.some((one) => one.current && one.via_relay) ?? false);
       }
     } catch {
       fail(t.maybeDone);
@@ -287,7 +288,8 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
     hideOnly(next);
     if (!show && pc.id !== null) {
       if (recall(LAST)?.startsWith(`${pc.address}/`)) remember(LAST, null);
-      if (screenAt(location.href).startsWith(`${HOME}${pc.address}/`)) go(`${HOME}/`, true);
+      // these settings lie over it
+      if (drawn().startsWith(`${HOME}${pc.address}/`)) go(`${HOME}/`, true);
     }
   };
 
@@ -323,7 +325,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
         ) : <Row icon={UserRound} label={dw.account.title} note={dw.account.notInAccount}><a className={BTN} {...settingsLink(on, "environments", "account")}>{dw.account.signIn}<ExternalLink size={13} aria-hidden="true" /></a></Row>}
     </Card>
 
-    <Card>
+    <Card group="devices">
       <Row label={<>{own.name || t.host} <Badge tone="accent">{dw.devices.thisPc}</Badge></>} note={ownRuntime || undefined}>
         {canCheck && <button type="button" className={BTN} disabled={checking} onClick={() => void loadDevices(true)}>{checking ? dw.devices.checking : dw.devices.checkNow}</button>}
       </Row>
@@ -381,7 +383,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
     <Fold title={dw.devices.moreSettings}>
       {load}
       {allPcs.length >= 2 && (
-        <Card title={dw.devices.showInSidebar} note={dw.devices.showInSidebarNote}>
+        <Card group="sidebar-pcs" title={dw.devices.showInSidebar} note={dw.devices.showInSidebarNote}>
           {allPcs.map((pc) => {
             const shown = !hidden.includes(pc.id ?? "local") || shownSidebarCount <= 0;
             return <Row key={pc.address} label={pc.name || t.host} note={pc.id === null ? dw.devices.hostNote : undefined}><Toggle label={dw.devices.showPcInSidebar(pc.name || t.host)} checked={shown} disabled={shown && shownSidebarCount <= 1} onChange={(v) => toggleSidebarPc(pc, v)} /></Row>;
@@ -389,7 +391,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
         </Card>
       )}
 
-      <Card title={dw.devices.devicesAndAccess}>
+      <Card group="devices-more" title={dw.devices.devicesAndAccess}>
         {relay?.direct !== undefined && relay.phase !== "off" && <Row label={dw.devices.directConnection} note={relay.direct.on ? dw.devices.directOn : dw.devices.directOff}>{!watchOnly && relayDirect && ownLive && <Toggle label={dw.devices.directConnection} checked={relay.direct.on} disabled={relayBusy} onChange={(v) => void relayAction("direct", { on: v })} />}</Row>}
         {revokedAllNote && <p role="status" className="px-4 py-2 text-xs text-done">{dw.devices.revokeAllDone}</p>}
         {devices !== null && devices.some((d) => !d.through_account) && <Row label={dw.devices.revokeAll} note={revokeAllLocal ? dw.devices.revokeAllLocalOnly : dw.devices.revokeAllDesc}>{!watchOnly && !revokeAllLocal && ownLive && <button type="button" className={BTN} onClick={() => setConfirm({ kind: "revokeAll", busy: false, error: null })}>{dw.devices.revokeAllBtn}</button>}</Row>}
@@ -401,7 +403,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
       {children}
 
       {relay && !watchOnly && relayDirect && ownLive && (
-        <Card title={dw.devices.relayTitle}>
+        <Card group="relay" title={dw.devices.relayTitle}>
           <Row label={dw.devices.relaySwitch} note={<>{relayText(relay)}{closesGate && relay.phase === "off" && relay.blocked === null && <span className="mt-1 block">{dw.devices.relayClosesGate}</span>}</>}>{relay.blocked === null && <Toggle label={dw.devices.relaySwitch} checked={relay.phase !== "off"} disabled={relayBusy} onChange={(v) => void relayAction(v ? "start" : "stop")} />}</Row>
           {relayError && <AlertBox message={relayError.message} retryLabel={dw.github.retry} disabled={relayBusy} onRetry={relayError.retry} />}
           {relay.blocked !== "serve_only" && <Row label={dw.devices.relayReset} note={dw.devices.relayResetDesc}><button type="button" className={BTN} disabled={relayBusy} onClick={() => setConfirm({ kind: "resetRelay", busy: false, error: null })}>{dw.devices.relayResetBtn}</button></Row>}
@@ -409,7 +411,7 @@ export function DevicesSettings({ pcs, watchOnly, on, load, children }: { pcs: r
       )}
 
       {usageEntries.length > 0 && (
-        <Card title={dw.devices.relayData} note={dw.devices.relayDataNote}>
+        <Card group="relay-usage" title={dw.devices.relayData} note={dw.devices.relayDataNote}>
           {usageEntries.map(([pc, u]) => (
             <div key={pc.address} className="px-4 py-3">
               <p className="mb-2 flex items-center gap-1.5 text-sm font-medium text-strong">{pc.name || t.host}{pc.id === null && <Badge tone="accent">{dw.devices.thisPc}</Badge>}</p>

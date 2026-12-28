@@ -45,6 +45,86 @@ it("knows a conversation that nobody has begun, also under what is left of anoth
   } finally { rmSync(home, { recursive: true, force: true }); delete process.env["CLAUDE_CONFIG_DIR"]; }
 });
 
+it("takes a program that is not seen for a moment for the same one, and another one for another", async () => {
+  const agent = agentOf("codex")!, original = agent.records!, words = ["Look at the login page", "It has two forms now"];
+  Object.assign(agent, { records: { of: async () => ["/tmp/a.jsonl"], mark: async () => "1", read: async () => ({ entries: words.map((text, at) => ({ type: "text" as const, id: String(at), at: null, text })), shown: words, before: null, after: "2" }) } });
+  try {
+    let pid: number | undefined;
+    const chats = new Chats({
+      kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }), history: async () => words.join("\n"),
+      running: async () => ({ folder: "/shop", processes: pid ? [{ pid, argv: ["codex"] }] : [], session: null }),
+    } as unknown as Runtime), { conversation } = await chats.read("p");
+    // it is seen, not seen again, and seen: each time what was known before is asked against what is there now
+    const left: boolean[] = [];
+    for (pid of [2 ** 30, undefined, 2 ** 30, 2 ** 30 + 1]) left.push(await chats.hasLeft("p", conversation));
+    expect(left).toEqual([false, false, false, true]);
+  } finally { Object.assign(agent, { records: original }); }
+});
+
+it("gives a conversation to the pane that goes on with it once the agent of the one before has ended, though nobody looked there since", async () => {
+  const agent = agentOf("codex")!, original = agent.records!, words = ["Look at the login page", "It has two forms now"];
+  Object.assign(agent, { records: { of: async () => ["/tmp/a.jsonl"], mark: async () => "1", read: async () => ({ entries: words.map((text, at) => ({ type: "text" as const, id: String(at), at: null, text })), shown: words, before: null, after: "2" }) } });
+  try {
+    let seen = true;
+    const runs = new Set(["p"]), chats = new Chats({
+      kind: "herdr", state: async (pane: string) => { if (pane === "p" && !seen) throw new Error("Not now"); return runs.has(pane) ? { agent: "codex", status: "idle", mark: "1", since: 1 } : null; }, history: async () => words.join("\n"),
+      running: async () => ({ folder: "/shop", processes: [], session: null }),
+    } as unknown as Runtime);
+    expect((await chats.read("p")).from).toBe("record");
+    // while both run nobody can tell whose it is
+    runs.add("q");
+    expect((await chats.read("q")).from).toBe("screen");
+    runs.delete("p");
+    seen = false;
+    expect((await chats.read("q")).from).toBe("screen");
+    seen = true;
+    expect((await chats.read("q")).from).toBe("record");
+  } finally { Object.assign(agent, { records: original }); }
+});
+
+it("lets go of the conversation before as soon as the screen says that a new one has begun, whatever is proven then", async () => {
+  // Codex still has only the record of the one before open, and OpenCode names that one. Of Grok, Hermes, omp and Antigravity nobody
+  // has tried what they say then, so nothing old counts. Of Pi nothing is proven for a while, or two things are
+  const rule = "─".repeat(40), starts = { grok: ` │ >_ Grok Build 1.0.92 │\n\n ❯ `, hermes: "Welcome to Hermes\n\n❯ ", omp: "omp 19.1.0\n\n> ", agy: `  ▄▀▀▄ Antigravity CLI 1.6.4\n\n${rule}\n>\n${rule}\n  ? for shortcuts`, opencode: `  ▀▀▀▀ █▀▀▀ ▀▀▀▀\n\n  ┃\n  ┃  Ask anything… "Fix a TODO in the codebase"\n  ┃\n  ┃  Build · Stub\n  ╹${"▀".repeat(20)}`, codex: " >_ OpenAI Codex (v0.180.0)\n\n› Ask Codex to do anything\n\n  gpt-6 · /shop", pi: `✓ New session started\n${"─".repeat(20)}\n\n${"─".repeat(20)}\n/shop\n0.0%/200k (auto)` };
+  for (const [id, then] of [...(["codex", "opencode", "grok", "hermes", "omp", "agy"] as const).map((id) => [id, "/tmp/old.jsonl"] as const), ["pi", undefined], ["pi", null]] as const) {
+    const agent = agentOf(id)!, original = agent.records!, words = ["Look at the login page", "It has two forms now"];
+    Object.assign(agent, { records: { of: async () => ["/tmp/old.jsonl"], mark: async () => "1", read: async () => ({ entries: words.map((text, at) => ({ type: "text" as const, id: String(at), at: null, text })), shown: words, before: null, after: "2" }) } });
+    try {
+      let terminal = words.join("\n"), held: string | null | undefined = "/tmp/old.jsonl";
+      const chats = new Chats({
+        kind: "herdr", state: async () => ({ agent: id, status: "idle", mark: "1", since: 1 }), history: async () => terminal,
+        running: async () => ({ folder: "/shop", processes: [], session: null, held: () => held }),
+      } as unknown as Runtime);
+      const old = await chats.read("p");
+      expect([id, old.entries.length, await chats.hasLeft("p", old.conversation)]).toEqual([id, 2, false]);
+      [terminal, held] = [starts[id], then];
+      const now = await chats.read("p");
+      expect([id, then, now.conversation, now.entries.filter((entry) => "text" in entry && words.includes(entry.text)).length, await chats.hasLeft("p", now.conversation), await chats.hasLeft("p", old.conversation)]).toEqual([id, then, null, 0, false, true]);
+    } finally { Object.assign(agent, { records: original }); }
+  }
+});
+
+it("uses the lowest interactive Codex rollout when an older one remains open", async () => {
+  const codex = agentOf("codex")!, original = codex.records!, a = "/tmp/codex-old.jsonl", b = "/tmp/codex-new.jsonl";
+  const records = {
+    of: async () => [a, b], mark: async () => "1",
+    read: async (record: string) => ({ entries: [{ type: "text" as const, id: "1", at: null, text: record === a ? "old" : "new" }], shown: [record === a ? "old" : "new"], before: null, after: "2" }),
+  } as unknown as typeof original;
+  Object.assign(codex, { records });
+  try {
+    const runtime: Runtime = {
+      kind: "herdr", read: async () => { throw new Error("Only looks"); }, type: async () => {}, open: async () => { throw new Error("Only looks"); }, change: async () => { throw new Error("Only looks"); }, watched: async () => true, seen: async () => true,
+      state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }),
+      history: async () => "old\nnew\n› Ask Codex to do anything",
+      running: async () => ({ folder: "/shop", processes: [], session: null, held: () => ({ among: [a, b] }) }),
+      screen: async () => "",
+    };
+    const found = await new Chats(runtime).find("p", "", true);
+    expect(found.disputed).not.toBe(true);
+    expect(found.chat?.record).toBe(b);
+  } finally { Object.assign(codex, { records: original }); }
+});
+
 it("stays with a pane's own conversation while words that begin like what was said in another one stand in its line, and once they are sent", async () => {
   const home = process.env["CLAUDE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "chats-"));
   try {

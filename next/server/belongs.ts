@@ -43,6 +43,10 @@ interface Fits {
   at: number; ahead: boolean; thin: boolean;
   /** More than one record accounts for the screen. Ranking them cannot prove a change of conversation. */
   conflict?: true;
+  /** The very lowest line that any of them has stands in this one alone: with a conflict, what tells it all the same where these are known to be all there are. */
+  lowest?: true;
+  /** With a conflict: all of it stands there from its first line on, as of a new conversation under the one before. Of one that is only quoted there is a part. */
+  whole?: true;
 }
 
 /**
@@ -169,9 +173,10 @@ function fits(terminal: string, records: readonly (readonly string[])[], known =
   const conflict = possible.length > 1 && possible.some((index) => {
     if (index === best) return false;
     const own = older(index), chosen = older(best);
-    return own.size >= chosen.size || [...own].some((at) => !chosen.has(at));
+    // one that began as the known one did, and of which nothing more is there, says nothing against that
+    return (own.size >= chosen.size && best !== known) || [...own].some((at) => !chosen.has(at));
   });
-  const told = (at: number, ahead = false): Fits => ({ at, ahead, thin: at >= 0 && found[at]!.places.size * 3 < found[at]!.all, ...conflict && { conflict: true } });
+  const told = (at: number, ahead = false): Fits => ({ at, ahead, thin: at >= 0 && found[at]!.places.size * 3 < found[at]!.all, ...conflict && { conflict: true, ...alone && at >= 0 && found[at]!.places.has(lowest[0]!) && { lowest: true, ...place(records[at]!.map(bare).find((line) => line && !unsent.includes(line)) ?? "")[0] >= 0 && { whole: true } } } });
   // what was said just now is on the screen before it is in the pane's own record. One that began as that did, a fork say,
   // may have the same words ("go on") and be ahead by them: the pane is in that one only if its newest line is there too
   if (best === known || !just || !agrees || found[best]!.ends) return told(best);
