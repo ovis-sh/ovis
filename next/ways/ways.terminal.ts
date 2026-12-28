@@ -1300,12 +1300,14 @@ export const TERMINAL_WAYS: Ways = {
       await until(() => typing(page));
       await page.keyboard.type(words);
       await until(() => terminal.typed.length >= words.length);
-      // each key once and in its order, also with those that come after it: the one before takes nothing any more
+      // each key once and in its order, also with those that come after it: the one before takes nothing any more.
+      // Whatever went in twice stands before the last one, or is seen once nothing else has come for a while: that is
+      // longer than the browser takes between two of its own, by which a slow PC is as slow in both
+      const began = Date.now();
       await page.keyboard.type(" -a");
       const all = `${words} -a`;
       await until(() => terminal.typed.length >= all.length);
-      // and nothing of it once more, a moment later either
-      await Bun.sleep(400);
+      for (let seen = "", since = Date.now(), quiet = Math.max(1_000, 3 * (since - began)); Date.now() - since < quiet; await Bun.sleep(25)) if (seen !== terminal.typed) [seen, since] = [terminal.typed, Date.now()];
       equal(terminal.typed, all);
     };
     await breaks(true);

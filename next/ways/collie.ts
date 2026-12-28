@@ -652,7 +652,7 @@ const WAYS: Way[] = [
     if (runtime === "herdr") {
       const now = page.getByRole("button", { name: "지금 입력", exact: true });
       await until(async () => await now.isVisible() || ran().length > 1, "the question about what was typed", 30_000);
-      await Bun.sleep(1_000);
+      await Bun.sleep(3_000);
       same("What ran before somebody said so", ran().slice(1), []);
       await now.click();
       await until(() => ran().length > 1, "what was typed meanwhile runs");
@@ -661,8 +661,9 @@ const WAYS: Way[] = [
     const had = ran().length;
     // the shell of before may take a last word while it ends: only another one is the new one
     await until(async () => { if (ran().length === had) await type("echo after $$ >> ~/ran"); await Bun.sleep(1_500); return ran().length > had; }, "a command runs in the terminal of now", 30_000);
-    const shells = ran().filter((line) => /^(?:before|after)/.test(line)).map((line) => line.split(" ")[1]);
-    if (shells[0] === shells.at(-1)) throw new Error("It is the shell of before: nothing was started anew");
+    const [before, ...after] = ran().filter((line) => /^(?:before|after)/.test(line)).map((line) => line.split(" ")[1]);
+    if (after.includes(before)) throw new Error("It is the shell of before: nothing was started anew");
+    same("The shells it ran in since", new Set(after).size, 1);
     same("What ran while it was away", ran().filter((line) => line === "away").length, runtime === "herdr" ? 1 : 0);
     same("The page is the one of before", [await page.evaluate("globalThis.same"), new URL(page.url()).pathname], [true, `/pane/${encodeURIComponent(pane)}/terminal`]);
   } },
