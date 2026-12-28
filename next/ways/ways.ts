@@ -8413,8 +8413,8 @@ export const WAYS: Ways = {
     // somebody reads further up as it ends
     pc.change("export", { status: "working", since: Date.now() });
     await log.hover();
-    await page.mouse.wheel(0, -4_000);
-    await until(async () => await leftBelow(log) > 2_000);
+    // one turn may end on its way, as the chat puts right where it stands
+    await until(async () => { await page.mouse.wheel(0, -4_000); return await leftBelow(log) > 2_000; });
     await finishes("the first");
     await unread("its end is far below");
     // its beginning is not its end
