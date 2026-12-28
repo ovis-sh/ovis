@@ -36,6 +36,8 @@ class Stand {
   /** the sessions in which it says where documents come from */
   readonly tells = new Set<string>();
   answers: (message: Message) => CdpReply | undefined = () => ({ result: {} });
+  /** where there is such a list Chrome says that a tab was made as one of these is called */
+  made: (() => void)[] | undefined;
   /** what waits for its answer */
   private readonly waiting: Message[] = [];
   chrome = this.connects();
@@ -52,8 +54,10 @@ class Stand {
     const cdp: Cdp = new Cdp((message) => {
       this.asked.push(message);
       const answer = this.reply(message);
-      if (answer) queueMicrotask(() => cdp.takes({ id: message.id!, ...answer }));
-      else this.waiting.push(message);
+      const says = (): void => { cdp.takes({ id: message.id!, ...answer! }); };
+      if (!answer) this.waiting.push(message);
+      else if (this.made && message.method === "Target.createTarget") this.made.push(says);
+      else queueMicrotask(says);
     });
     return cdp;
   }
@@ -265,6 +269,63 @@ describe("where a page may go", () => {
     expect(title).toBe("its title");
     expect(stand.events()).toEqual([["Page.frameNavigated", SITE], ["Page.screencastFrame", { data: "a picture" }], ["Target.targetInfoChanged", SITE]]);
     expect(stand.heard()).toEqual(["Runtime.evaluate"]);
+  });
+
+  const KEY = { key: "a", code: "KeyA", windowsVirtualKeyCode: 65 }, AT = { x: 1, y: 1 }, LEFT = { ...AT, button: "left", buttons: 1, clickCount: 1 };
+  /** what is done to the page that somebody sees, and what only goes on with that */
+  const DONE = [["Input.insertText", { text: "a password" }], ["Input.imeSetComposition", { text: "a pass", selectionStart: 6, selectionEnd: 6 }], ["Input.dispatchKeyEvent", { type: "rawKeyDown", ...KEY }], ["Input.dispatchMouseEvent", { type: "mousePressed", ...LEFT }], ["Page.handleJavaScriptDialog", { accept: true }]] as const;
+  const GOES_ON = [["Input.dispatchKeyEvent", { type: "keyUp", ...KEY }], ["Input.dispatchMouseEvent", { type: "mouseReleased", ...LEFT }], ["Input.dispatchMouseEvent", { type: "mouseMoved", ...AT }], ["Runtime.evaluate", { expression: whereScript }]] as const;
+  /** a page whose agent has seen a site in it. `slow`: of that one it is known only once `known` is */
+  const seen = async () => {
+    const known = Promise.withResolvers<boolean>(), slow = "https://slow.test/", stand = await new Stand({ ...SITES, leads: async (url) => url === slow ? known.promise : SITES.leads(url) }).begins(), page = await stand.opens();
+    await stand.loads(page.targetId, SITE);
+    await settles();
+    stand.heard();
+    const does = (all: readonly (readonly [string, object])[]): Promise<string[]> => Promise.all(all.map(([method, params]) => stand.call(method, { ...params }, page.session).then(() => "done", ({ message }: Error) => message)));
+    return { stand, known, slow, does, ...page };
+  };
+  const OTHER = "another page has come since";
+
+  test("what was typed or pressed for the page that they saw goes to no other one, which has come before it was their turn", async () => {
+    const { stand, known, slow, does, targetId } = await seen();
+    stand.navigates(targetId, slow);
+    const done = does(DONE), goesOn = does(GOES_ON);
+    await settles();
+    expect(stand.heard()).toEqual([]);
+    known.resolve(true);
+    expect([await done, await goesOn]).toEqual([DONE.map(() => OTHER), GOES_ON.map(() => "done")]);
+    expect(stand.heard()).toEqual(GOES_ON.map(([method]) => method));
+    // they have heard of that one by now
+    expect([await does(DONE), stand.heard()]).toEqual([DONE.map(() => "done"), DONE.map(([method]) => method)]);
+  });
+
+  test("nor is it lost where the page itself is still the same: only a frame in it has gone on, or Chrome had let go of it", async () => {
+    const { stand, known, slow, does, targetId, real } = await seen(), methods = DONE.map(([method]) => method), all = DONE.map(() => "done");
+    stand.says("Page.frameNavigated", { frame: { id: "a frame", parentId: targetId, loaderId: slow, url: slow }, type: "Navigation" }, real);
+    const inPage = does(DONE);
+    await settles();
+    expect(stand.heard()).toEqual([]);
+    known.resolve(true);
+    expect([await inPage, stand.heard()]).toEqual([all, methods]);
+    stand.goes(targetId);
+    const back = does(DONE);
+    stand.comes(targetId, SITE, undefined, `${real}-again`);
+    expect([await back, stand.heard().filter((method) => methods.includes(method as typeof methods[number]))]).toEqual([all, methods]);
+  });
+
+  test("Chrome had let go of a tab, and another page stands in it as it comes again: nothing goes there that was for the one before, whenever it was asked", async () => {
+    const { stand, does, targetId, real } = await seen(), methods = DONE.map(([method]) => method), asked = (): string[] => stand.heard().filter((method) => methods.includes(method as typeof methods[number]));
+    // Chrome has not had it
+    stand.answers = ({ method = "" }) => methods.includes(method as typeof methods[number]) ? { error: { code: -32_000, message: "No tab found for sessionId: pw-tab-2" } } : { result: {} };
+    const before = does(DONE);
+    await settles();
+    expect(asked()).toEqual(methods);
+    stand.answers = () => ({ result: {} });
+    stand.goes(targetId);
+    const meanwhile = does(DONE);
+    stand.comes(targetId, "https://next.test/", undefined, `${real}-again`);
+    expect([await before, await meanwhile, asked()]).toEqual([DONE.map(() => OTHER), DONE.map(() => OTHER), []]);
+    expect([await does(DONE), asked()]).toEqual([DONE.map(() => "done"), methods]);
   });
 
   test("a tab is closed that has come where it may not be, and nothing of that is told", async () => {
@@ -674,6 +735,25 @@ describe("the window of its pages", () => {
     } finally { jest.useRealTimers(); }
   });
 
+  test("closes once a tab has gone that was being made just then, and one that a page opens then goes, too", async () => {
+    const stand = await new Stand().begins(), { targetId } = await stand.opens(), closed = (): unknown[] => stand.asked.splice(0).flatMap(({ method, params }) => method === "Target.closeTarget" ? [params!["targetId"]] : []);
+    stand.made = [];
+    const made = stand.opens().then(() => "it did", ({ message }: Error) => message);
+    await settles();
+    stand.closes = false;
+    let isOver = false;
+    const closes = stand.gate.closes().then(() => { isOver = true; });
+    stand.comes("a window", SITE, targetId);
+    await settles();
+    expect([closed(), isOver]).toEqual([[targetId, "a window"], false]);
+    stand.closes = true;
+    stand.made[0]!();
+    await closes;
+    expect([closed(), await made]).toEqual([["made-2", "keeper"], "it did"]);
+    // and none comes after that
+    await expect(stand.opens()).rejects.toThrow("its window was closed there");
+  });
+
   test("is there still where it could not be closed", async () => {
     const stand = await new Stand().begins();
     stand.closes = false;
@@ -712,7 +792,7 @@ describe("Chrome lets go of a tab", () => {
     const stand = await new Stand().begins(), { targetId, session, real } = await stand.opens();
     await stand.call("Page.setLifecycleEventsEnabled", { enabled: true }, session);
     await stand.call("Emulation.setDeviceMetricsOverride", { width: 900, height: 700, deviceScaleFactor: 1, mobile: false }, session);
-    stand.urls.set(real, SITE);
+    await stand.loads(targetId, SITE);
     stand.answers = ({ method, params }) => method === "Page.captureScreenshot" || params?.["text"] === "had" ? undefined : params?.["text"] === "not had" ? { error: { code: -32_000, message: "No tab found for sessionId: pw-tab-2" } } : { result: {} };
     const [had, picture, notHad] = [stand.call("Input.insertText", { text: "had" }, session), stand.call("Page.captureScreenshot", { format: "png" }, session), stand.call("Input.insertText", { text: "not had" }, session)];
     picture.catch(() => undefined);

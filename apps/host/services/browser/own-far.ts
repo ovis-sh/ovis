@@ -138,6 +138,7 @@ while read -r id what one; do
   hand) hand "$one" | says "$id" ;;
   start) start; echo | says "$id" ;;
   name) { name "$one"; networks; } | says "$id" & ;;
+  networks) networks | says "$id" & ;;
   esac
 done
 } 2>/dev/null
@@ -209,14 +210,14 @@ export async function far({ host, socket, config, program, data, before }: FarOp
   const close = (): void => ssh.kill();
   port.promise.catch(() => undefined);
   let networks: string[] = [];
-  /** It says so with each name that it is asked for, too: somebody may have carried it into another one since. The lines that are left are what it was asked. */
+  /** It says so with each site that it is asked for, too: somebody may have carried it into another one since, or joined one from it. The lines that are left are what it was asked. */
   const isIn = (answer: string): string[] => {
     const all = answer.split("\n"), at = all.lastIndexOf("networks"), its = at < 0 ? [] : all.slice(at).flatMap(networksOf);
     if (its.length === 0) throw new NotReached("system", "it does not say which networks it is in");
     networks = its;
     return all.slice(0, at);
   };
-  /** the names that are looked up just now */
+  /** what is looked up just now */
   const looking = new Map<string, Promise<string[]>>();
   try {
     const [its, self] = await Promise.all([inTime(port.promise, ANSWERS_MS), asks(shell(mark, ...[program, data, before].map((one = "") => coded(one, "utf8", "base64"))))]);
@@ -236,10 +237,11 @@ export async function far({ host, socket, config, program, data, before }: FarOp
       async opens() { await asks("start"); },
       networks: () => networks,
       resolve(host) {
-        if (!/^[\w.-]+$/.test(host)) return Promise.resolve([]);
+        const inNumbers = isIP(host) !== 0;
+        if (!inNumbers && !/^[\w.-]+$/.test(host)) return Promise.resolve([]);
         const before = looking.get(host);
         if (before) return before;
-        const found = asks("name", host).then((answer) => [...new Set(isIn(answer).filter((one) => isIP(one) !== 0))]), over = (): void => { looking.delete(host); };
+        const found = asks(inNumbers ? "networks" : "name", host).then(isIn).then((all) => inNumbers ? [host] : [...new Set(all.filter((one) => isIP(one) !== 0))]), over = (): void => { looking.delete(host); };
         looking.set(host, found);
         // whoever has that name may have it lead somewhere else a moment later
         found.then(over, over);

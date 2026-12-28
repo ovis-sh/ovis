@@ -191,8 +191,8 @@ export class OwnChromes {
     one.chrome.rests();
   }
 
-  /** The Chrome that an agent may work in, once its person has said so. It fails with what the agent is to know. */
-  async lets({ agent: { pane_id: pane, terminal_id: terminal }, kind, conversation, named }: InPane, url: string): Promise<string> {
+  /** The Chrome that an agent may work in, once its person has said so. It fails with what the agent is to know. `gone`: that one waits no longer. */
+  async lets({ agent: { pane_id: pane, terminal_id: terminal }, kind, conversation, named }: InPane, url: string, gone?: AbortSignal): Promise<string> {
     const one = [...this.all.values()].find(({ chrome }) => chrome.connected);
     if (!one) throw new BrowserPanelRefused("browser_own_none");
     if (terminal === undefined) throw new BrowserPanelRefused("browser_control_unavailable");
@@ -215,8 +215,8 @@ export class OwnChromes {
     const said = await inTime(asking.answer.promise, this.waits.answer).catch(() => undefined);
     if (said === "no") throw new BrowserPanelRefused("browser_own_refused");
     if (said === "gone" && !this.all.has(id)) throw new BrowserPanelRefused("browser_own_none");
-    // what they have said may be for another one than the one that asks here
-    if (said !== "yes" || !isSame(asking, who)) throw new BrowserPanelRefused("browser_own_asked");
+    // what they have said may be for another one than the one that asks here, and is for its next call where it has given this one up
+    if (said !== "yes" || !isSame(asking, who) || gone?.aborted) throw new BrowserPanelRefused("browser_own_asked");
     this.drops(asking);
     return id;
   }

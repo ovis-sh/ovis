@@ -1341,6 +1341,9 @@ describe("a page a person opens", () => {
     // it goes on in the same page
     await controls.openBeside(id, "https://example.com/other");
     expect(left()[1]).toEqual([id, "w1:p3", "https://example.com/other"]);
+    // and in no other browser: that would be a page beside a pane that nobody has
+    await refused(controls.openBeside(id, SITE, "a Chrome of theirs"), "pane_not_found");
+    expect(left()[1]).toEqual([id, "w1:p3", "https://example.com/other"]);
     controls.handBack(id);
     controls.close(panelId);
     expect([left(), controls.beside(id), fake.opened.map(({ closed }) => closed)]).toEqual([[], undefined, [true, true]]);

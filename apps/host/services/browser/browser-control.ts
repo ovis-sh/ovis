@@ -370,17 +370,17 @@ export class BrowserControls implements PanelPages {
    * empty profile of its own instead of the agent profile, and `own` has it in the person's own Chrome. Another agent's live
    * control is not taken over; the same agent starting again gets a new key and the old one ends, unless a person holds the
    * page. The page is another one then, at the panel's address, but where the agent goes on in it (goesOn). In one of the
-   * person's own Chrome it does that only as they have let it in, too.
+   * person's own Chrome it does that only as they have let it in, too. `gone`: whoever asks waits no longer, as they were asked.
    */
-  async start(panelId: string, paneId: string, { fresh = false, own = false }: { fresh?: boolean; own?: boolean } = {}): Promise<ControlStarted> {
+  async start(panelId: string, paneId: string, { fresh = false, own = false }: { fresh?: boolean; own?: boolean } = {}, gone?: AbortSignal): Promise<ControlStarted> {
     if (this.options.panels.get(panelId).machine_id !== LOCAL_MACHINE) throw new BrowserPanelRefused("browser_control_unavailable");
     const opener = await this.options.panels.agentPaneFor(panelId, paneId);
     const pane = await this.pane(opener ?? paneId, true), before = this.free(panelId, pane);
     const asks = own || (!fresh && before?.own !== undefined && goesOn(before, pane)), chromes = this.options.own;
     this.options.panels.asksOwn(panelId, pane.agent, asks);
     if (asks && !chromes) throw new BrowserPanelRefused("browser_own_unsupported");
-    const chrome = asks ? await chromes!.lets(pane, this.options.panels.get(panelId).url) : undefined;
-    if (this.stopped) throw new BrowserPanelRefused("browser_control_unavailable");
+    const chrome = asks ? await chromes!.lets(pane, this.options.panels.get(panelId).url, gone) : undefined;
+    if (this.stopped || gone?.aborted) throw new BrowserPanelRefused("browser_control_unavailable");
     // read again after the wait for the roster and for the person: the panel may be gone by now
     const panel = this.options.panels.get(panelId);
     const held = this.free(panelId, pane);
@@ -504,6 +504,8 @@ export class BrowserControls implements PanelPages {
       if (!there || !(taken(there) || there.keyHash)) return undefined;
       if (!taken(there)) return Promise.resolve();
       if (chrome !== undefined && there.own !== own && !there.keyHash) {
+        // nothing would come in its place
+        if (this.paneLeft(there)) throw new BrowserPanelRefused("pane_not_found");
         this.close(there.panelId);
         return undefined;
       }

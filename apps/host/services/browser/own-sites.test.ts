@@ -36,6 +36,13 @@ it("goes by where a name leads to on that computer: to the internet with all of 
   expect(await Promise.all(["about:blank", "blob:https://example.com/1f", "data:text/html,a"].map((url) => leads(url)))).toEqual([true, true, true]);
 });
 
+it("asks there for an address in numbers as for a name: somebody may have joined the network that it is of since", async () => {
+  const lan = "192.168.0.7/24", asked: string[] = [];
+  let networks = [lan];
+  const { named, leads } = sites({ networks: () => networks, resolve: async (host) => { asked.push(host); networks = [lan, "93.184.216.34/24"]; return [host]; } }), url = "https://93.184.216.36/";
+  expect([named(url), await leads(url), named(url), asked]).toEqual([true, false, false, ["93.184.216.36"]]);
+});
+
 it("goes by where a document of plain http has come from: an address of the internet, at the port that its own address names", () => {
   type From = Parameters<ReturnType<typeof sites>["came"]>;
   const { came } = sites(placeOf()), plain = "http://example.com/a", other = "http://example.com:8080/";

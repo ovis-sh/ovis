@@ -108,6 +108,7 @@ describe.skipIf(!has("ip", "ifconfig"))("what stands there", () => {
       expect(await there.looks()).toEqual({ mac: process.platform === "darwin", there: true, open: true, version: 157, screen: expect.any(Boolean), last: "Profile 1", having: new Map([["Profile 1", "0.7.0"]]), profiles: new Map([["Default", "Ha\\neul"], ["Profile 1", `하늘 (${ODD})`], ["Profile 2", "At home"], ["Profile 3", "Ada (Person 3)"], ["Profile 4", "Ada (Person 4)"]]) });
       expect(there.networks()).toContain("127.0.0.1/8");
       expect([await there.resolve("localhost"), await there.resolve("$(touch pwned)"), await there.resolve("a b")]).toEqual([expect.arrayContaining(["127.0.0.1"]), [], []]);
+      expect([await there.resolve("93.184.216.36"), await there.resolve("2606:2800:220::3")]).toEqual([["93.184.216.36"], ["2606:2800:220::3"]]);
       expect(there.self).toMatch(/^(?:|\d+ .+)$/);
     } finally { there.close(); chrome.close(); }
     await there.ended;
@@ -171,14 +172,20 @@ describe.skipIf(!has("ip", "ifconfig"))("what stands there", () => {
     ] as const) await looks(system, line, async ({ networks }) => { expect([line, await whyOf(networks())]).toEqual([line, "system"]); });
   });
 
-  test("it says which networks it is in with each name that it is asked for: somebody may have carried it into another one, and it is kept out of that from then on", () => looks("Linux", "1: lo    inet 127.0.0.1/8 scope host lo\n", async ({ networks, opens, moves }) => {
-    expect([await networks(), await opens("93.184.216.36")]).toEqual([["127.0.0.1/8"], true]);
-    moves("1: lo    inet 127.0.0.1/8 scope host lo\n2: eth0    inet 93.184.216.34/24 scope global eth0\n");
-    expect([await opens("shop.test"), await opens("93.184.216.36")]).toEqual([true, false]);
-    // one that is not understood opens nothing
-    moves("1: lo    inet 127.0.0.1/8 scope host lo\n2: eth0    inet 93.184.216.34 scope global eth0\n");
-    expect(await opens("shop.test")).toBe(false);
-  }));
+  test("it says which networks it is in each time that it is asked for a site, by its name or in numbers: somebody may have carried it into another one, or joined one from it, and it is kept out of that from then on", () => {
+    const lo = "1: lo    inet 127.0.0.1/8 scope host lo\n";
+    return looks("Linux", lo, async ({ networks, opens, moves }) => {
+      const joins = (its: string): void => moves(`${lo}2: tun0    ${its} scope global tun0\n`), all = async (...hosts: string[]): Promise<boolean[]> => { const is: boolean[] = []; for (const host of hosts) is.push(await opens(host)); return is; };
+      expect([await networks(), await all("93.184.216.36", "[2606:2800:220::3]", "shop.test")]).toEqual([["127.0.0.1/8"], [true, true, true]]);
+      joins("inet 93.184.216.34/24");
+      expect(await all("93.184.216.36", "[2606:2800:220::3]", "shop.test")).toEqual([false, true, true]);
+      joins("inet6 2606:2800:220::1/64");
+      expect(await all("[2606:2800:220::3]", "93.184.216.36", "shop.test")).toEqual([false, true, true]);
+      // one that is not understood opens nothing
+      joins("inet 93.184.216.34");
+      expect(await all("93.184.217.1", "[2606:2800:220::3]", "shop.test")).toEqual([false, false, false]);
+    });
+  });
 
   test("where a name leads is asked each time, and an answer is good for nobody who asks later: it may lead somewhere else by then", () => withSsh(`echo "Allocated port ${PORT} for remote forward to $OVIS_TEST_SOCKET:-2" >&2
 { printf '%s\\n' 'uname() { echo Linux; }' 'getent() { echo "$2" >> "$OVIS_TEST_SOCKET.looked"; cat "$OVIS_TEST_SOCKET.names"; }'; cat; } | /bin/sh`, async ({ dir, reaches }) => {

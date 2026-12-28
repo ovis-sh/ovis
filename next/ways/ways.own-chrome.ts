@@ -33,8 +33,13 @@ export const OWN_CHROME_WAYS: Ways = {
     pc.computers = [{ at: "macbook", name: "macbook", detail: "me@macbook.example.net" }, { at: "office", name: "office", detail: null }];
     chrome(pc);
     await open(SETTINGS);
+    pc.loseNext = 1;
     await button(page, "Connect").click();
     const connects = window(page, "Connect my Chrome"), now = connects.locator("[aria-current=step]");
+    // nobody knows yet whether there is one
+    await see(connects.getByRole("alert").getByText("Could not look for computers."));
+    equal(await connects.getByText(/knows no computer/).count(), 0);
+    await button(connects, "Try again").click();
     // what Chrome is going to say is said before anything is pressed
     await see(connects.getByText(/It can, but Ovis gives an agent only the tabs that Ovis opened/));
     await button(connects, "Connect: macbook").click();
@@ -86,13 +91,13 @@ export const OWN_CHROME_WAYS: Ways = {
     await see(window(page, "Connect my Chrome").locator("[aria-current=step]").getByText("Connect to macbook", { exact: true }));
     await page.keyboard.press("Escape");
     await until(() => pc.chromed.length === 5);
-    // but one that somebody has connected at another device meanwhile stays
+    // but one that is connected by then stays, as where somebody has done so at another device
     await button(page, "Connect").click();
-    chrome(pc, "ready");
-    await see(page.getByText("Chrome on macbook"));
     const late = pc.hold(/^\/v1\/chromes begin$/);
     await button(window(page, "Connect my Chrome"), "Connect: macbook").click();
     await until(() => pc.chromed.length === 6);
+    chrome(pc, "ready");
+    await see(page.getByText("Chrome on macbook"));
     await page.keyboard.press("Escape");
     late();
     await button(page, "Disconnect").click();
@@ -218,6 +223,14 @@ export const OWN_CHROME_WAYS: Ways = {
     await page.keyboard.press("Enter");
     await until(() => browser.did.filter(({ type }) => type === "open").length === 3);
     deepEqual(browser.did.at(-1), { type: "open", url: "https://mail.example.com/", chrome: "mac" });
+    // where one is connected lies over this page, and Back leads to it again
+    await which.click();
+    await item(/^Settings of my Chrome/).click();
+    const settings = window(page, "Settings");
+    await see(settings.getByText("Chrome on macbook", { exact: true }));
+    await page.goBack();
+    await gone(settings);
+    await see(which);
   } },
 
   "a page in their own Chrome that is over says why, and its chat whose Chrome the agent uses": { ...PC, async walk({ page, pc, open }) {

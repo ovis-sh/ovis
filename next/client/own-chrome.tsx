@@ -28,7 +28,7 @@ const Spins = ({ size = 14 }: { size?: number }) => <LoaderCircle size={size} cl
 
 /** The way to a Chrome of the person's own: they say which computer has it, and what is waited for there its PC tells. `begun`: one that is on its way already. */
 export function ConnectChrome({ pc, begun, onClose }: { pc: PcView; begun: OwnChrome | null; onClose: () => void }) {
-  const [computers, setComputers] = useState<ChromeComputers["computers"] | null>(null), [mine, setMine] = useState<{ id: string; name: string } | null>(begun), [busy, setBusy] = useState<string | null>(null), [failed, setFailed] = useState(false);
+  const [computers, setComputers] = useState<ChromeComputers["computers"] | "failed" | null>(null), [looks, setLooks] = useState(0), [mine, setMine] = useState<{ id: string; name: string } | null>(begun), [busy, setBusy] = useState<string | null>(null), [failed, setFailed] = useState(false);
   const host = hostOf(pc), known = (id: string): OwnChrome | undefined => chromesIn(pcOf(pc))?.find((one) => one.id === id), one = mine && known(mine.id), stopped = one?.is === "stopped", at = !one || stopped ? 0 : isConnected(one) ? STEPS.length : (STEPS as readonly string[]).indexOf(one.is);
   const act = async (what: ChromeChange, of: string, then?: (answer: Response) => Promise<void>): Promise<void> => {
     setBusy(of); setFailed(false);
@@ -37,13 +37,14 @@ export function ConnectChrome({ pc, begun, onClose }: { pc: PcView; begun: OwnCh
   useEffect(() => {
     if (mine) return;
     let live = true;
-    void ask(pc).then(async (answer) => ChromeComputers.parse(await answer.json()).computers, () => []).catch(() => []).then((all) => { if (live) setComputers(all); });
+    void ask(pc).then(async (answer) => ChromeComputers.parse(await answer.json()).computers).catch(() => "failed" as const).then((all) => { if (live) setComputers(all); });
     return () => { live = false; };
-  }, [mine, pc.address]);
-  const closed = useRef(false);
-  /** What is not connected yet ends with its window, also where the PC's list does not have it so far. */
+  }, [mine, pc.address, looks]);
+  const closed = useRef(false), now = useRef(known);
+  now.current = known;
+  /** What is not connected yet ends with its window, also where the PC's list does not have it so far. By that list as it is now: this may have waited for the PC. */
   const leave = (id = mine?.id): void => {
-    const its = id === undefined ? undefined : known(id);
+    const its = id === undefined ? undefined : now.current(id);
     if (id !== undefined && !(its && isConnected(its))) void ask(pc, { do: "leave", chrome: id }).catch(() => {});
   };
   const alert = failed && <p role="alert" className="text-xs text-blocked">{t.notDone}</p>, only = <p className="flex gap-2.5 border-t border-hair pt-4 text-xs text-dim"><LockKeyhole size={14} className="mt-px flex-none" aria-hidden /><span className="min-w-0">{t.only}</span></p>;
@@ -53,7 +54,8 @@ export function ConnectChrome({ pc, begun, onClose }: { pc: PcView; begun: OwnCh
       {!mine ? <>
         <p className="text-text">{t.lead}</p>
         <p className="text-xs text-dim">{t.does}</p>
-        {!computers ? <Spins size={18} /> : computers.length === 0 ? <p className="text-sm text-text">{t.none(host)}</p> : <ul className={CARD}>{computers.map(({ at: way, name, detail }) => <li key={way} className="flex min-h-12.5 items-center gap-3 px-4 py-2 touch:min-h-14.5">
+        {!computers ? <Spins size={18} /> : computers === "failed" ? <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-xs text-blocked"><span>{t.unlooked}</span><button type="button" className={BTN} onClick={() => { setComputers(null); setLooks((n) => n + 1); }}>{t.again}</button></div>
+          : computers.length === 0 ? <p className="text-sm text-text">{t.none(host)}</p> : <ul className={CARD}>{computers.map(({ at: way, name, detail }) => <li key={way} className="flex min-h-12.5 items-center gap-3 px-4 py-2 touch:min-h-14.5">
           <Monitor size={16} className="flex-none text-dim" aria-hidden />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5"><b className="truncate text-sm font-medium text-strong">{name}</b>{detail && detail !== name && <span className="truncate text-xs text-dim">{detail}</span>}</span>
           <button type="button" className={BTN} aria-label={`${t.connect}: ${name}`} disabled={busy !== null} onClick={() => void act({ do: "begin", at: way }, way, async (answer) => { const { chrome: id } = ChromeBegun.parse(await answer.json()); if (closed.current) leave(id); else setMine({ id, name }); })}>{busy === way && <Spins />}{t.connect}</button>

@@ -9,8 +9,7 @@ import { SMALL, StatusSign } from "../parts.tsx";
 import { paneOf, pcOf } from "../pcs.ts";
 import { write } from "../terminal/place.ts";
 import { touch } from "../settings.ts";
-import { settingsLink } from "../settings-link.ts";
-import { isRelayed, SERVED } from "../way.ts";
+import { HOME, isRelayed, SERVED } from "../way.ts";
 import { PageDialog } from "./browser-asks.tsx";
 import { PageFile } from "./browser-file.tsx";
 import { drives } from "./browser-input.ts";
@@ -197,7 +196,7 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   /** Brings the phone's keyboard for what has the cursor in the page, or puts it away. */
   const keys = touch && hears && <button type="button" className={`${TOOL} flex-none max-wide:size-11`} aria-label={t.keyboard} title={t.keyboard} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (writes()) (document.activeElement as HTMLElement).blur(); else [field, other].find(({ current }) => current?.ariaHidden !== "true")!.current!.focus({ preventScroll: true }); }}><Keyboard size={18} /></button>;
   const chooses = hears && pick && <PagePick key={pick.id} pick={pick} picks={(value) => line.ask({ type: "pick", pick: pick.id, value })} back={toPage} takes={takes} />;
-  const inOwn = page?.chrome ?? next, /* an agent has it, or waits for it */ stays = page !== null && (!mine || page?.driven === true), sign = "flex h-7 flex-none items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold";
+  const inOwn = page?.chrome ?? next, /* an agent has it, or waits for it, or there is no pane any more that another one could stand beside */ stays = isLeft || (page !== null && (!mine || page?.driven === true)), sign = "flex h-7 flex-none items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold";
   /** why the last page is over */
   const over = ended && (ended.why === "near" ? t.failed.near : t.ended[ended.why](ended.chrome));
   const opensIn = (chrome: string | null) => (): void => { setChosen(chrome); if (url) line.ask({ type: "open", url, chrome }); };
@@ -205,7 +204,7 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   const which = chromes && !touch && <More label={t.whichBrowser} look={`${sign} ${inOwn ? "bg-accent-soft text-accent" : "text-text hover:bg-hover"}`} trigger={<>{inOwn ? <AppWindow size={14} aria-hidden /> : <Globe size={14} aria-hidden />}{inOwn ? t.ownChrome : t.ovisBrowser}<ChevronDown size={13} aria-hidden /></>} choices={[
     { icon: Globe, label: t.ovisBrowser, hint: pc.name, on: !inOwn, part: t.opensIn, off: stays, act: opensIn(null) },
     ...chromes.map((one) => ({ id: one.id, icon: AppWindow, label: t.ownChrome, hint: one.is === "ready" ? one.name : t.awayNow(one.name), on: inOwn?.name === one.name, off: stays || (one.is !== "ready" && one.is !== "away"), act: opensIn(one.id) })),
-    { icon: chromes.length ? Settings : Plus, label: chromes.length ? t.chromeSettings : t.connectChrome, part: "", ...settingsLink(true, "browser", "own-chrome") },
+    { icon: chromes.length ? Settings : Plus, label: chromes.length ? t.chromeSettings : t.connectChrome, part: "", href: `${HOME}/settings/browser` },
   ]} />;
   return <Frame icon={inOwn ? AppWindow : Globe} name={name} place={inOwn?.name} {...ends} tools={touch && inOwn && <span className={`${sign} mr-1 bg-accent-soft text-accent`} title={t.inOwnChrome(inOwn.name)}><AppWindow size={14} aria-hidden />{t.ownChrome}</span>}>
     {page === undefined && <>{!touch && <div className={BAR} />}<div className={ROW} /></>}

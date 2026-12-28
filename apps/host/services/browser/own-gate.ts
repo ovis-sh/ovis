@@ -13,6 +13,7 @@ import * as z from "zod/mini";
 import { aside, type Cdp, type CdpEvent, type CdpReply, inTime, type Message } from "./chrome-cdp.ts";
 import { LET_GO, LET_GO_BEFORE, MOVES, type Out } from "./own-extension.ts";
 import { isKept, KEPT, type Sites } from "./own-sites.ts";
+import { begins } from "./page-input.ts";
 import { isScript, WORLD } from "./page-scripts.ts";
 
 type Params = Record<string, unknown>;
@@ -80,6 +81,8 @@ const BROWSER = new Map(Object.entries({
 }));
 /** What is told of a page, beside the windows and the frames of it. */
 const TOLD = /^Page\.(?:download(?:WillBegin|Progress)|fileChooserOpened|frame(?:Detached|Navigated|RequestedNavigation|StartedLoading|StoppedLoading)|javascriptDialog(?:Closed|Opening)|lifecycleEvent|loadEventFired|navigatedWithinDocument|screencastFrame)$/;
+/** What is done to the page that stands there, beside what begins something in it (page-input.ts): a dialog of it is answered, or a form that it has come by is sent once more. */
+const DOES = /^Page\.(?:handleJavaScriptDialog|reload)$/;
 /** What a tab has to be asked anew once Chrome has let go of it for a moment. */
 const STAYS = /^(?:Emulation\.set|Page\.(?:add|enable|set|startScreencast))/;
 
@@ -143,15 +146,17 @@ interface Tab extends Session {
   readonly passed: Map<string, { readonly site?: string; readonly seen?: true }>;
   /** the last one that was to come there and had a no */
   refused: string;
+  /** the last one that came there, for all that whoever drives the page has heard */
+  stands: string;
   /** It has just come, or Chrome has let go of it: it is not known what stands in it. */
   away: boolean;
   /** so many of its documents came with nobody asked, as a site's own worker gives them, and it is not known yet whether they may */
   doubts: number;
   /** one has come that may not */
   strayed?: true;
-  /** until all of that is known nobody hears what comes of it, and what it is asked waits */
+  /** Until all of that is known nobody hears what comes of it, and what it is asked waits. `knew`: what they knew to stand there as they asked. */
   readonly unheard: Message[];
-  readonly unasked: Message[];
+  readonly unasked: (readonly [message: Message, knew: string])[];
   /** Chrome has let go of it, and may have it again until then */
   late?: ReturnType<typeof setTimeout> | undefined;
   /** it was there again, and its document has not said since that it is there in whole */
@@ -183,12 +188,15 @@ export class Gate {
   private readonly others = new Map<string, { readonly real: string; readonly url: string }>();
   /** when the keeper was gone */
   private left = -Infinity;
-  private making = 0;
+  /** the tabs that Chrome was asked for, and which are not there in whole yet */
+  private readonly making = new Set<Promise<Tab>>();
   private chrome: Cdp;
   private out: (() => Out) | undefined;
   private filling: Promise<void> | undefined;
   /** there is no connection just now */
   private off = false;
+  /** all of it goes, and no page is opened there any more */
+  private closing = false;
 
   constructor(
     /** the extension's connection */
@@ -262,7 +270,7 @@ export class Gate {
     this.off = true;
     for (const tab of this.tabs.values()) {
       this.lets(tab);
-      for (const message of tab.unasked.splice(0)) this.takes(message);
+      for (const asked of tab.unasked.splice(0)) this.takes(...asked);
     }
   }
   /** Nothing has come from there for a while, or something has again: the connection may go on. */
@@ -270,10 +278,10 @@ export class Gate {
   /** No other one comes: whoever has a page there hears that it is over. */
   gives(): void { for (const tab of [...this.tabs.values()]) this.ends(tab); }
 
-  /** Whoever drives a page asks something. */
-  takes(message: Message): void {
+  /** Whoever drives a page asks something, or has asked it while they `knew` something else to stand there. */
+  takes(message: Message, knew?: string): void {
     const { id, method = "", params = {}, sessionId } = message, session = sessionId === undefined ? undefined : this.names.get(sessionId);
-    const tab = session?.tab ?? (method === "Target.getTargetInfo" ? this.tabs.get(params["targetId"] as string) : undefined), visit = tab?.visit;
+    const tab = session?.tab ?? (method === "Target.getTargetInfo" ? this.tabs.get(params["targetId"] as string) : undefined), visit = tab?.visit, stood = knew ?? tab?.stands ?? "";
     // only what a page has said has to wait until it is known whose that is
     const answer = (reply: CdpReply, its?: Tab): void => this.tells({ ...id !== undefined && { id }, ...reply }, its, its && visit);
     const refuse = (why: string): void => answer({ error: { code: -32_000, message: why } });
@@ -286,7 +294,9 @@ export class Gate {
       return answer({ result: {} });
     }
     if (sessionId !== undefined && !session?.told) return refuse("there is no such page");
-    if (tab && waits(tab) && !this.off) return void tab.unasked.push(message);
+    if (tab && waits(tab) && !this.off) return void tab.unasked.push([message, stood]);
+    // what somebody types is for the page that they see. In which frame of it that goes nobody knows here
+    if (tab && stood !== tab.stands && (DOES.test(method) || begins(method, params))) return refuse("another page has come since");
     const given = (session ? PAGE : BROWSER).get(method)?.safeParse(params);
     if (!given?.success) return refuse(`${method} is not for the person's own Chrome${given ? " with that" : ""}`);
     const its: Params = given.data;
@@ -318,7 +328,7 @@ export class Gate {
       if (LET_GO_BEFORE.test(reply.error.message)) {
         // it is asked once Chrome has that tab again
         if (whose.visit === visit) whose.away = true;
-        this.takes(message);
+        this.takes(message, stood);
       } else answer(LET_GO.test(reply.error.message) && method.startsWith("Input.") ? { result: {} } : reply);
     }, Infinity);
   }
@@ -327,19 +337,25 @@ export class Gate {
   private tells(message: Message, tab?: Tab, visit = tab?.visit): void {
     if (tab && visit !== tab.visit) { if (message.id !== undefined) this.says(untold(message)); }
     else if (tab && waits(tab)) tab.unheard.push(message);
-    else this.says(message);
+    else this.hands(message, tab);
+  }
+  private hands(message: Message, tab?: Tab): void {
+    const { method, params, sessionId } = message, frame = params?.["frame"] as Document | undefined;
+    if (method === "Page.frameNavigated" && sessionId === tab?.name && frame!.parentId === undefined) tab!.stands = frame!.loaderId;
+    this.says(message);
   }
   /** Something more is known of that tab. */
   private knows(tab: Tab): void {
     if (waits(tab)) return;
-    for (const message of tab.unheard.splice(0)) this.says(message);
+    for (const message of tab.unheard.splice(0)) this.hands(message, tab);
     this.changed(tab);
-    for (const message of tab.unasked.splice(0)) this.takes(message);
+    for (const asked of tab.unasked.splice(0)) this.takes(...asked);
   }
 
-  /** Closes all that is its own, its window at last: over once Chrome has. */
+  /** Closes all that is its own, its window at last: over once Chrome has. What is made just now would come into theirs without that. */
   async closes(): Promise<void> {
-    await Promise.all([...this.tabs.values()].map((tab) => this.shuts(tab)));
+    this.closing = true;
+    await Promise.all([...[...this.tabs.values()].map((tab) => this.shuts(tab)), ...[...this.making].map((made) => made.then((tab) => this.shuts(tab), () => undefined))]);
     const { standing } = this, { keeper: targetId } = standing, keeps = (keeper?: string): void => { standing.keeper = keeper; standing.changed(); };
     if (targetId === undefined) return;
     keeps();
@@ -348,7 +364,9 @@ export class Gate {
 
   private async does(method: string, params: Params): Promise<Params> {
     if (method === "Target.createTarget") {
-      const { targetId, name } = await this.makes();
+      const made = this.makes().finally(() => { this.making.delete(made); });
+      this.making.add(made);
+      const { targetId, name } = await made;
       return { targetId, sessionId: name };
     }
     const tab = this.tabs.get(params["targetId"] as string);
@@ -359,32 +377,29 @@ export class Gate {
   }
 
   private async makes(): Promise<Tab> {
-    if (this.tabs.size + this.making >= MOST_TABS) throw new Error(`${MOST_TABS} pages are open there`);
+    if (this.tabs.size + this.making.size >= MOST_TABS) throw new Error(`${MOST_TABS} pages are open there`);
     // it would come into theirs
-    if (!this.keeps() && this.tabs.size === 0) throw new Error("its window was closed there");
-    this.making += 1;
+    if (this.closing || (!this.keeps() && this.tabs.size === 0)) throw new Error("its window was closed there");
+    const targetId = (await this.chrome.call("Target.createTarget", { url: "about:blank", background: true }))["targetId"] as string, its = this.others.get(targetId);
+    // the extension tells of a tab before it says whose that is
+    if (!its) throw new Error("the tab was closed as it came");
+    this.others.delete(targetId);
+    const tab = this.adds(targetId, its.real), { visit } = tab;
     try {
-      const targetId = (await this.chrome.call("Target.createTarget", { url: "about:blank", background: true }))["targetId"] as string, its = this.others.get(targetId);
-      // the extension tells of a tab before it says whose that is
-      if (!its) throw new Error("the tab was closed as it came");
-      this.others.delete(targetId);
-      const tab = this.adds(targetId, its.real), { visit } = tab;
-      try {
-        await this.holds(tab);
-        if (tab.visit !== visit) throw new Error("the tab was gone as it came");
-      } catch (error) {
-        aside(() => this.shuts(tab));
-        throw error;
-      }
-      tab.told = true;
-      tab.away = false;
-      tab.unheard.length = 0;
-      return tab;
-    } finally { this.making -= 1; }
+      await this.holds(tab);
+      if (tab.visit !== visit) throw new Error("the tab was gone as it came");
+    } catch (error) {
+      aside(() => this.shuts(tab));
+      throw error;
+    }
+    tab.told = true;
+    tab.away = false;
+    tab.unheard.length = 0;
+    return tab;
   }
 
   private adds(targetId: string, real: string, opener?: string): Tab {
-    const tab: Tab = { name: crypto.randomUUID(), real, targetId, opener, visit: 0, under: undefined, held: false, told: false, wants: false, next: new Map(), coming: new Set(), kept: new Map(), passed: new Map(), refused: "", away: true, doubts: 0, unheard: [], unasked: [], get tab(): Tab { return tab; } };
+    const tab: Tab = { name: crypto.randomUUID(), real, targetId, opener, visit: 0, under: undefined, held: false, told: false, wants: false, next: new Map(), coming: new Set(), kept: new Map(), passed: new Map(), refused: "", stands: "", away: true, doubts: 0, unheard: [], unasked: [], get tab(): Tab { return tab; } };
     this.tabs.set(targetId, tab);
     this.names.set(tab.name, tab);
     this.reals.set(real, tab);
@@ -576,7 +591,7 @@ export class Gate {
   /** A window that a page of ours has opened. */
   private async opens(targetId: string, real: string, openerId: string): Promise<void> {
     const tab = this.adds(targetId, real, openerId);
-    await (this.tabs.size > MOST_TABS ? this.shuts(tab) : this.enters(tab));
+    await (this.closing || this.tabs.size > MOST_TABS ? this.shuts(tab) : this.enters(tab));
   }
   /** Something may stand already in a tab that has come: Chrome holds none of them. Where it goes meanwhile, and comes again, that is asked anew, and this is over. */
   private async enters(tab: Tab): Promise<void> {
@@ -587,7 +602,7 @@ export class Gate {
       await this.holds(tab);
       if (isOver()) return;
       for (const [method, params] of tab.kept) void this.chrome.call(method, params, real).catch(() => undefined);
-      const frame = await this.stands(tab), says = (method: string, params: Params): void => { this.says({ method, params, sessionId: tab.name }); };
+      const frame = await this.stands(tab), says = (method: string, params: Params): void => { this.hands({ method, params, sessionId: tab.name }, tab); };
       if (isOver()) return;
       this.settles(tab, tab.name);
       if (openerId !== undefined && !tab.told) {
@@ -633,7 +648,7 @@ export class Gate {
     standing.changed();
   }
   /** A page is open there, or on its way. */
-  has(): boolean { return this.tabs.size + this.making > 0; }
+  has(): boolean { return this.tabs.size + this.making.size > 0; }
 
   /** The extension counts its tabs, anew for each connection: another one may have the name that this one had. */
   private isGone(tab: Tab): boolean { return this.reals.get(tab.real) !== tab; }
@@ -658,7 +673,7 @@ export class Gate {
     if (!this.off) this.standing.made.delete(tab.targetId);
     this.standing.changed();
     if (tab.told) this.says({ method: "Target.targetDestroyed", params: { targetId: tab.targetId, ...tab.strayed && { strayed: true } } });
-    for (const message of tab.unasked.splice(0)) this.takes(message);
+    for (const asked of tab.unasked.splice(0)) this.takes(...asked);
     // the window is gone too, or was before: who has closed the last page of it has ended it all
     if (!this.has()) this.empties(!this.off && !tab.closing && this.standing.keeper === undefined);
   }
@@ -666,6 +681,8 @@ export class Gate {
   private async shuts(tab: Tab): Promise<void> {
     tab.closing = true;
     const { targetId } = tab, { made } = this.standing;
+    // it has ended meanwhile
+    if (this.tabs.get(targetId) !== tab) return;
     if (!this.isGone(tab)) {
       made.set(targetId, false);
       if (this.out && !this.keeps() && [...this.tabs.values()].every(({ closing }) => closing)) await this.fills();

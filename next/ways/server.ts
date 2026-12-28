@@ -539,7 +539,7 @@ export class ScriptedPc {
     if (path === "/v1/page") return this.pageHost();
     if (path === "/v1/pages") return Response.json({ pages: this.held } satisfies HeldPages);
     if (path === "/v1/chromes") {
-      if (request.method === "GET") return Response.json({ computers: this.computers } satisfies ChromeComputers);
+      if (request.method === "GET") return this.loseNext > 0 ? (this.loseNext -= 1, new Response(null, { status: 504 })) : Response.json({ computers: this.computers } satisfies ChromeComputers);
       const change = ChromeChange.parse(await request.json());
       this.chromed.push(change);
       await this.part(`${path} ${change.do}`);

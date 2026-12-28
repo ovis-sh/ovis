@@ -50,7 +50,7 @@ function inside(address: string): string | undefined {
   return [24, 16, 8, 0].map((bits) => Math.floor(all / 2 ** bits) % 256).join(".");
 }
 
-/** How that computer finds a name, and the networks that it is in by now, each as an address and its bits. */
+/** How that computer finds a name, and the networks that it is in as of the last one that it was asked for, each as an address and its bits. An address in numbers leads to itself, and is asked for all the same. */
 export interface Place { readonly resolve: (host: string) => Promise<readonly string[]>; readonly networks: () => readonly string[] }
 /** This one. */
 export const HERE: Place = {
@@ -101,7 +101,7 @@ export function sites({ resolve, networks }: Place, { homes = [], allows = [] }:
     async leads(given) {
       const url = new URL(given), host = hostOf(url);
       if ((url.protocol !== "https:" && url.protocol !== "http:") || known.has(host)) return true;
-      const addresses = isIP(host) === 0 ? await inTime(resolve(host), LOOKS_MS).catch(() => []) : [host], own = near();
+      const addresses = await inTime(resolve(host), LOOKS_MS).catch(() => []), own = near();
       return addresses.length > 0 && addresses.every((address) => isSite(address, own));
     },
     came(given, address = "", at) {

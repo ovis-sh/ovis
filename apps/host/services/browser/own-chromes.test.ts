@@ -118,6 +118,16 @@ describe("an agent asks for the person's own Chrome", () => {
     expect([await refusal(starts(TWO, next)), await refusal(starts(TWO, next))]).toEqual(["it did", "browser_own_asked"]);
   }));
 
+  for (const [what, id] of [["", ONE], [", also where its conversation is not known", TWO]] as const) test(`a yes to a call that was given up meanwhile opens nothing, and is for the next one${what}`, run(async ({ there, chromes, controls, panelOf, answers, roster }) => {
+    roster([PANES[0]!, { ...pane(TWO, "w1:t2", "term-b"), agent: "codex" }]);
+    const panel = await panelOf(id), gives = new AbortController(), first = refusal(controls.start(panel, id, { own: true }, gives.signal));
+    await until(() => chromes.asked(id));
+    gives.abort();
+    await answers(id, true);
+    expect([await first, there.ours(), controls.drivenBy(id)]).toEqual(["browser_own_asked", ["about:blank"], undefined]);
+    expect([await refusal(controls.start(panel, id, { own: true })), chromes.asked(id), there.ours()]).toEqual(["it did", undefined, ["about:blank", SHOP]]);
+  }));
+
   test("one that has just begun is known by its conversation only as it asks again: they are asked once, and what they say holds for that", run(async ({ chromes, starts, answers, roster }) => {
     const begins = (): void => roster([PANES[0]!, { ...pane(TWO, "w1:t2", "term-b"), agent: "codex" }]);
     begins();
@@ -168,7 +178,7 @@ describe("an agent asks for the person's own Chrome", () => {
     expect([await refusal(starts(ONE)), chromes.asked(ONE), chromes.shown()[0]!.panes]).toEqual(["browser_own_refused", undefined, []]);
     expect(await refusal(controls.act(panel, key, { kind: "read" }))).toBe("browser_control_ended");
     await until(() => there.open().join() === "0,0");
-    await until(() => refusal(starts(ONE)).then(() => chromes.asked(ONE) !== undefined) as never);
+    await until(() => refusal(starts(ONE)).then(() => chromes.asked(ONE) !== undefined));
   }, { no: 60 }));
 
   test("a no holds against an agent that asks by itself: once they say something to it, they are asked again", run(async ({ chromes, starts, answers }) => {

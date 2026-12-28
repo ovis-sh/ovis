@@ -226,9 +226,9 @@ export class Computer {
 }
 
 /** Waits until it is so. */
-export async function until<T>(is: () => T | undefined | false, ms = 10_000): Promise<T> {
+export async function until<T>(is: () => T | undefined | false | Promise<T | undefined | false>, ms = 10_000): Promise<T> {
   for (const end = Date.now() + ms; ;) {
-    const value = is();
+    const value = await is();
     if (value !== undefined && value !== false) return value;
     if (Date.now() > end) throw new Error(`it never was so: ${is.toString()}`);
     await Bun.sleep(2);

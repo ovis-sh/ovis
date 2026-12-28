@@ -91,7 +91,7 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
       }
       // the person is asked, and their Chrome may have to be opened
       if (own) ctx.timeout(request, OWN_SECONDS);
-      return jsonResponse(await controls.start(id, pane, { fresh, own }) satisfies ControlStarted, 200, NO_STORE);
+      return jsonResponse(await controls.start(id, pane, { fresh, own }, request.signal) satisfies ControlStarted, 200, NO_STORE);
     }
     if (method !== "DELETE") return fail("method_not_allowed", "Use GET, POST or DELETE", 405);
     agentHere();
