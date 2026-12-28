@@ -108,4 +108,4 @@ export function handOver(ready: () => boolean, take: (typed: string, keyboard: b
   return () => clearTimeout(timer);
 }
 
-takesOver({ typeAhead, letGo, leadTo, taking: () => ahead?.as });
+takesOver({ typeAhead, letGo, leadTo, leave, taking: () => ahead?.as });

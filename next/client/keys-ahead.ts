@@ -3,7 +3,7 @@ import { screenAt } from "./way.ts";
 
 /** What is typed while a terminal is made is taken from the press on, by a field out of sight. All that goes on with it (typed-ahead.ts) comes after the first picture, and has the field from the moment it is here. */
 export interface Taken { field: HTMLTextAreaElement; /** Who had the keyboard before. */ before: Element | null; composes: boolean; /** A menu it was chosen in may still hand the keyboard back to where it was. */ closes: () => boolean; over: AbortController }
-type Part = Pick<typeof import("./typed-ahead.ts"), "typeAhead" | "letGo" | "leadTo"> & { taking: () => string | undefined };
+type Part = Pick<typeof import("./typed-ahead.ts"), "typeAhead" | "letGo" | "leadTo" | "leave"> & { taking: () => string | undefined };
 
 /** So long at most a menu that closes hands the keyboard on by itself. */
 const CLOSES_MS = 500;
@@ -79,8 +79,8 @@ export function leadTo(pane: string, as: string, to: string): boolean {
     own.leads = [pane, to];
     // the rest may never come, nor the terminal, which needs it too: what was typed waits for as long as somebody stays there
     let looks = 0;
-    // it is led there a moment from now, and may have left again before the first look
-    const look = setInterval(() => { looks += 1; if (screenAt(location.href) === to) looks = 10; else if (looks >= 10) giveUp(); }, 100);
+    // it is led there a moment from now, and may have left again before the first look, or before the rest came and had the field
+    const look = setInterval(() => { looks += 1; if (screenAt(location.href) === to) looks = 10; else if (looks >= 10) { if (waits === own) giveUp(); else part?.leave(pane); } }, 100);
     signal.addEventListener("abort", () => clearInterval(look));
   }
   return part?.leadTo(pane, as, to) ?? true;
