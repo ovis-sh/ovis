@@ -22,22 +22,22 @@ export function tabMemory(): ReloadMemory | null {
   try { return window.sessionStorage; } catch { return null; }
 }
 
-/** Brings the page of now from app.ovis.sh for a PC that is newer than this one, once in a tab; false where that was done already, or cannot be written down. */
-export function loadedAnew(serverId: string, version: string, load = reloadPage): boolean {
+/** Brings the page of now from app.ovis.sh for a PC that is newer than this one, once in a tab; false where that was done already, or cannot be written down. `stays`, asked once more just before the page goes: it is not to go any more, and the next try to reach the PC finds it as it is. */
+export function loadedAnew(serverId: string, version: string, stays: () => boolean, load = reloadPage): boolean {
   const memory = tabMemory();
   if (!memory || !reloadOnce(memory, ours(), version)) return false;
-  void load(serverId);
+  void load(serverId, stays);
   return true;
 }
 
-export async function reloadPage(serverId: string | null): Promise<void> {
+export async function reloadPage(serverId: string | null, stays: () => boolean = () => false): Promise<void> {
   try {
     const registration = await navigator.serviceWorker?.getRegistration();
     // a worker check that hangs must not keep the stale shell up: the reload goes on without it
     await Promise.race([registration?.update(), wait(5000)]);
   } catch (error) { console.warn("Ovis: the service worker did not check for a newer shell", error); }
   if (serverId !== null) await freshShellNext(serverId);
-  window.location.reload();
+  if (!stays()) window.location.reload();
 }
 
 /** The hosted shell's worker is asked to fetch its copy anew; the app's own copy has no worker to ask. */

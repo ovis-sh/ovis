@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
 import type { OtherPcCandidate, OtherPcTransport } from "./lib/relay/otherPc.ts";
 import { RelayPcOfflineError, RelayRefusedError, RelayUnreachableError } from "./lib/relay/channel.ts";
 import { CarrierDownError } from "./lib/transport.ts";
+import { reloadPage } from "./lib/relay/fits.ts";
 import { loadedAnew, PhonePc, PhonePcs } from "./pcs.ts";
 import { Shown } from "./shown.ts";
 import { holdBack, LateSocket } from "./socket.ts";
@@ -448,10 +449,32 @@ describe("a PC and a client of two versions", () => {
     const tab = (sessionStorage: object): void => { Object.defineProperty(globalThis, "window", { configurable: true, value: { sessionStorage } }); };
     try {
       tab({ getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } });
-      expect([loadedAnew("pc", "0.7.0", load), loadedAnew("pc", "0.7.0", load), loadedAnew("pc", "0.7.1", load)]).toEqual([true, false, true]);
+      const goes = (version: string): boolean => loadedAnew("pc", version, () => false, load);
+      expect([goes("0.7.0"), goes("0.7.0"), goes("0.7.1")]).toEqual([true, false, true]);
       tab({ getItem: () => null, setItem: () => { throw new Error("private"); } });
-      expect(loadedAnew("pc", "0.8.0", load)).toBe(false);
+      expect(goes("0.8.0")).toBe(false);
       expect(loads).toEqual(["pc", "pc"]);
     } finally { if (had) Object.defineProperty(globalThis, "window", had); else Reflect.deleteProperty(globalThis, "window"); }
+  });
+
+  it("stays where somebody began to type while the page of now was being got", async () => {
+    const names = ["window", "navigator", "caches"] as const, had = names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+    let loads = 0, typed = false, got = Promise.withResolvers<void>();
+    const give = (name: string, value: object): void => { Object.defineProperty(globalThis, name, { configurable: true, value }); };
+    try {
+      give("window", { location: { reload: () => { loads += 1; } } });
+      give("navigator", { serviceWorker: { getRegistration: async () => ({ update: () => got.promise }) } });
+      give("caches", { open: async () => ({ put: async () => {} }) });
+      const stays = reloadPage("pc", () => typed);
+      typed = true;
+      got.resolve();
+      await stays;
+      expect(loads).toBe(0);
+      [typed, got] = [false, Promise.withResolvers<void>()];
+      const goes = reloadPage("pc", () => typed);
+      got.resolve();
+      await goes;
+      expect(loads).toBe(1);
+    } finally { for (const [name, was] of had) if (was) Object.defineProperty(globalThis, name, was); else Reflect.deleteProperty(globalThis, name); }
   });
 });
