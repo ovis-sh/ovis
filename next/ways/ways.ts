@@ -10255,7 +10255,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await until(() => page.evaluate<boolean>(`document.querySelector("img[alt='logo.svg']")?.naturalWidth === 40`));
     for (const name of ["Open in a tab of its own", "Download"]) {
       await page.getByRole("button", { name: "More" }).tap();
-      await page.getByText(name, { exact: true }).tap();
+      await tap(page.getByText(name, { exact: true }));
     }
     await until(() => page.evaluate<boolean>("told.filter((one) => !one.startsWith('address ')).length === 2"));
     // for the picture it may be asked once more, as the connection comes back
@@ -11120,7 +11120,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await tap(page.locator(".list").getByRole("button", { name: "Actions for checkout-api" }).first());
     await tap(page.getByRole("dialog", { name: "checkout-api" }).getByRole("button", { name: "Close group" }));
     await see(page.getByText(/All 7 terminals in it end/));
-    await page.getByRole("alertdialog").getByRole("button", { name: "Close group" }).tap();
+    await tap(page.getByRole("alertdialog").getByRole("button", { name: "Close group" }));
     await see(page.getByRole("link", { name: /cli-tools/ }));
     equal(await page.getByRole("link", { name: /checkout-api/ }).count(), 0);
   } },
@@ -13718,6 +13718,27 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual(pc.typed, ["refund answers refund?: 1"]);
     await page.keyboard.type("tence");
     equal(await box(page).inputValue(), "half a sentence");
+  } },
+
+  "the buttons for Collie's conversations stand with Collie alone, one PC knows nothing of another's, and no answer is no failure": { size: { width: 1280, height: 700 }, async walk({ page, pc, pcs, open }) {
+    const anew = page.getByRole("button", { name: "New conversation", exact: true }), mini = pcs.get("mini")!;
+    for (const one of [pc, mini]) one.put({ ...[...one.entities.values()].find((entity): entity is Pane => entity.kind === "pane")!, id: "collie", agent: { id: "collie", name: "Collie" }, status: "idle", title: "Collie", topic: undefined, earlier: [] });
+    // each is held until its connection is lost
+    await page.addInitScript("const asks = fetch; globalThis.fetch = (of, how) => String(of?.url ?? of).endsWith('/panes/collie/conversation') ? new Promise((_, lose) => { globalThis.lose = () => lose(new TypeError('lost')); }) : asks(of, how);");
+    await open("/pane/collie");
+    await anew.click();
+    await until(() => anew.isDisabled());
+    await page.getByRole("link", { name: /^Talk to Collie on 맥미니/ }).click();
+    await until(() => anew.isEnabled());
+    await page.evaluate("lose()");
+    await Bun.sleep(500);
+    equal(await page.getByText("No answer from the PC").count(), 0);
+    await anew.click();
+    await until(() => anew.isDisabled());
+    await page.evaluate("lose()");
+    await see(page.getByText("No answer from the PC"));
+    await page.getByRole("button", { name: "Work", exact: true }).click();
+    await until(async () => !page.url().includes("collie") && await anew.count() === 0);
   } },
 
   "the second of two quick presses on the model at the message box changes neither it nor how hard it thinks, and a press after that does": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {

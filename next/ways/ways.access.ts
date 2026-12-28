@@ -3,7 +3,7 @@ import type { Locator, Page } from "playwright-core";
 import type { Limit, Pane, Pc } from "../protocol/v1.ts";
 import type { MockPairedDevice } from "./server-devices.ts";
 import type { ScriptedPc } from "./server.ts";
-import { gone, see, until, type Ways } from "./ways.ts";
+import { gone, see, tap, until, type Ways } from "./ways.ts";
 
 const DESKTOP = { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
 const device = (id: number, label: string, more: Partial<MockPairedDevice> = {}): MockPairedDevice =>
@@ -81,6 +81,41 @@ export const ACCESS_WAYS: Ways = {
     }
     deepEqual([sent, pc.dev.signedOut], [[], false]);
     await see(page.getByText("Old phone"));
+  } },
+
+  "on a phone two quick presses on what asks first are no yes, wherever its button stands, and a press after that is": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    paired(pc);
+    const sent = asked(page, "POST", /\/revoke-all$/), sure = page.getByRole("alertdialog"), all = page.getByRole("button", { name: "Revoke all" }).first(), yes = sure.getByRole("button", { name: "Revoke all" }), no = sure.getByRole("button", { name: "Cancel" });
+    await open("/settings/devices");
+    await more(page);
+    await tap(all);
+    await see(yes);
+    await Bun.sleep(400);
+    const to = (await yes.boundingBox())!, y = to.y + to.height / 2;
+    await tap(no);
+    await gone(sure);
+    // scrolled to where the yes comes up
+    await all.evaluate((button, y) => {
+      let box = button.parentElement!;
+      while (box.scrollHeight <= box.clientHeight + 1) box = box.parentElement!;
+      const at = button.getBoundingClientRect();
+      box.scrollTop += at.y + at.height / 2 - y;
+    }, y);
+    await Bun.sleep(200);
+    const from = (await all.boundingBox())!, at = [Math.min(to.x + to.width / 2, from.x + from.width - 4), y] as const;
+    ok(from.y <= y && y <= from.y + from.height);
+    for (const gap of [40, 70, 100, 140, 200]) {
+      await page.touchscreen.tap(...at);
+      await Bun.sleep(gap);
+      await page.touchscreen.tap(...at);
+      await Bun.sleep(400);
+      deepEqual([gap, sent], [gap, []]);
+      await tap(no);
+      await gone(sure);
+    }
+    await tap(all);
+    await tap(yes);
+    await until(() => sent.length === 1);
   } },
 
   "a PC is removed only by a yes, once however often that is pressed, and stays with the reason where it was refused": { ...DESKTOP, async walk({ page, pc, open }) {

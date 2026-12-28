@@ -16,13 +16,18 @@ export const labelOf = ({ tool }: Question, { id, label }: Question["options"][n
 
 /** When the press that is under way began, on the clock of the events: on a slow device its handler runs much later. A held Enter presses again and again, and none of those is one. */
 let pressed: number | undefined;
+/** It is one of a finger or a pen. */
+let isFinger = false;
 /** A lost press had no `pointerdown`: give it the time it began (`lost-press.ts`). */
-export const beganAt = (time: number): void => { pressed = time; };
+export const beganAt = (time: number): void => { pressed = time; isFinger = true; };
 const presses = ({ key }: KeyboardEvent): boolean => key === "Enter" || key === " ";
-document.addEventListener("pointerdown", ({ timeStamp }) => { pressed = timeStamp; }, true);
-document.addEventListener("keydown", (event) => { if (presses(event)) pressed = !event.repeat ? event.timeStamp : event.key === "Enter" ? -Infinity : pressed; }, true);
+document.addEventListener("pointerdown", ({ timeStamp, pointerType }) => { pressed = timeStamp; isFinger = pointerType !== "mouse"; }, true);
+document.addEventListener("keydown", (event) => { if (!presses(event)) return; isFinger = false; pressed = !event.repeat ? event.timeStamp : event.key === "Enter" ? -Infinity : pressed; }, true);
 // it is over once everybody has heard of its end, by when the next one may have begun
 for (const end of ["click", "keyup", "pointercancel"] as const) document.addEventListener(end, (event) => { if (event instanceof KeyboardEvent && !presses(event)) return; const over = pressed; setTimeout(() => { if (pressed === over) pressed = undefined; }); }, true);
+
+/** Whether a finger or a pen presses now. What clicks without a press, as a voice does, is none. */
+export const fingerPresses = (): boolean => pressed !== undefined && isFinger;
 
 /**
  * Whether the press that is under way is meant for `what`: that was on the screen, and stood there for a moment, before the
