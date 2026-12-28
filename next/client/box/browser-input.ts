@@ -58,9 +58,9 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
   const begin = (word: Extract<BrowserInput, { type: "pointer" | "wheel" | "key" | "text" | "composing" }>, at = seen()): boolean => at !== null && say({ ...word, front: at.front, ...word.type === "pointer" && { document: at.document } });
   /** The keyboard of an Android phone says only what became of the field: where that is empty nothing is taken away. So there is always something in it. */
   const EMPTY = finger ? " " : "";
-  const empties = (): void => { field.value = EMPTY; has = EMPTY.length; };
-  /** What the page shows as still being written, and how much of what stands in the field it has for good. */
-  let open = "", has = 0;
+  const empties = (): void => { field.value = sent = EMPTY; };
+  /** What the page shows as still being written, and what of the field it has for good. */
+  let open = "", sent = "";
   /** What they saw as they began the word that is being written. */
   let began: Seen | undefined;
   /** An input method writes in the field; `done`: the page has what it writes, as something else came before it had ended that. */
@@ -101,14 +101,20 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
   on(field, "input", (event) => {
     const { inputType, isComposing } = event as InputEvent, { value } = field;
     // of that its own events tell
-    if (composes || isComposing || inputType.includes("Composition")) { has = value.length; return; }
-    if (finger && value.length < has) {
-      for (let gone = has - value.length; gone > 0; gone--) { press({ key: "Backspace", code: "Backspace", number: 8 }); release("Backspace", []); }
-      return empties();
+    if (composes || isComposing || inputType.includes("Composition")) { sent = value; return; }
+    if (finger && !value.startsWith(sent)) {
+      // its keyboard has taken back what the page has already, or put something else there
+      let same = 0;
+      while (same < value.length && value[same] === sent[same]) same += 1;
+      write("");
+      const back = { type: "key", key: "Backspace", code: "Backspace", number: 8 } as const;
+      for (const _ of new Intl.Segmenter().segment(sent.slice(same))) if (begin({ ...back, do: "down" })) say({ ...back, do: "up" });
+      sent = value.slice(0, same);
+      if (!value) return empties();
     }
-    const rest = value.slice(has), stays = inputType === "insertReplacementText" ? rest : MAC && SYLLABLE.exec(rest)?.[0] || "", goes = rest.slice(0, rest.length - stays.length);
+    const rest = value.slice(sent.length), stays = inputType === "insertReplacementText" ? rest : MAC && SYLLABLE.exec(rest)?.[0] || "", goes = rest.slice(0, rest.length - stays.length);
     if (goes) put(goes);
-    has = Math.min(has, value.length) + goes.length;
+    sent = value.slice(0, Math.min(sent.length, value.length) + goes.length);
     write(stays);
   });
 
@@ -138,6 +144,8 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
     event.stopPropagation();
     // an input method has it, and writes in the field. Chrome gives that number also to a shortcut right after a syllable
     if (!command && (keyCode === METHOD || key === "Dead")) return;
+    // an iPhone says of no Korean letter that it is part of a syllable: the field joins them, and takes them apart again
+    if (finger && !command && (letter && !/^[ -~]$/.test(key) || key === "Backspace" && field.value !== EMPTY)) return;
     if ((!letter && name.length > 1 && !NAMED.test(name)) || (metaKey && !MAC) || (command && !altKey && BROWSERS.test(name))) return;
     if (name === "v" && command && !altKey || name === "Insert" && shiftKey && held.length === 1) { pastes = true; return; }
     const again = repeat ? { again: true as const } : {};
@@ -206,9 +214,12 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
     // or the field would lose the keyboard. An input method shows what it offers beside that
     event.preventDefault();
     if (elsewhere && event.detail > 1) return;
-    const { left, top } = field.offsetParent!.getBoundingClientRect();
-    Object.assign(field.style, { left: `${event.clientX - left}px`, top: `${event.clientY - top}px` });
-    if (!finger) field.focus({ preventScroll: true });
+    // a phone would move all of the screen to have it over its keyboard
+    if (!finger) {
+      const { left, top } = field.offsetParent!.getBoundingClientRect();
+      Object.assign(field.style, { left: `${event.clientX - left}px`, top: `${event.clientY - top}px` });
+      field.focus({ preventScroll: true });
+    }
     if (event.button > 2) ask({ type: event.button === 3 ? "back" : "forward" }); else goDown(event);
   });
   on(window, "mousemove", (event) => {

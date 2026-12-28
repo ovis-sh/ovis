@@ -64,9 +64,9 @@ function Address({ url, goes, wrong, changes, input, back }: { url: string; goes
   // all of it is marked: whoever comes here mostly writes another one
   useLayoutEffect(() => { if (writes) input.current!.select(); }, [writes]);
   return <form className="mx-1 min-w-0 flex-1" onSubmit={(event) => { event.preventDefault(); if (goes?.(typed ?? "")) setTyped(null); }}>
-    <label className="flex h-7 items-center gap-1.5 rounded-md border border-hair-strong bg-panel px-2 font-mono text-xs text-text focus-within:border-accent">
+    <label className="flex h-7 touch:h-9 items-center gap-1.5 rounded-md border border-hair-strong bg-panel px-2 font-mono text-xs text-text focus-within:border-accent">
       {!writes && url.startsWith("https:") && <Lock size={11} className="flex-none text-dim" aria-hidden />}
-      <input ref={input} className="h-full min-w-0 flex-1 truncate bg-transparent outline-none placeholder:text-faint" aria-label={t.address} placeholder={t.addressSuch} inputMode="url" autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false}
+      <input ref={input} className="h-full min-w-0 flex-1 truncate bg-transparent outline-none placeholder:text-faint touch:text-field" aria-label={t.address} placeholder={t.addressSuch} inputMode="url" autoCapitalize="off" autoCorrect="off" autoComplete="off" spellCheck={false}
         value={typed ?? url.replace(/^https?:\/\//i, "").replace(/\/$/, "")} readOnly={!goes} aria-invalid={wrong || undefined}
         // where it was pressed would take the mark off again
         onMouseDown={(event) => { if (goes && !writes) { event.preventDefault(); event.currentTarget.focus(); } }} onFocus={() => { if (goes) setTyped(url); }} onBlur={() => { setTyped(null); if (wrong) changes(); }}
@@ -108,6 +108,21 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   }
   // what is still held down comes up before the connection ends
   useLayoutEffect(() => near?.stands(box.current!, sheet.current!), [near]);
+  useLayoutEffect(() => near?.whole(), [near, drawn?.document]);
+  // an iPhone lays its keyboard over the page, which ends above it then
+  useLayoutEffect(() => {
+    const view = window.visualViewport, over = new AbortController();
+    if (!near || !view) return;
+    let covered = 0;
+    view.addEventListener("resize", () => {
+      const { current } = box, now = document.activeElement === field.current ? Math.max(0, Math.round(current!.getBoundingClientRect().bottom + covered - view.offsetTop - view.height)) : 0, comes = now > covered;
+      current!.style.marginBottom = now ? `${now}px` : "";
+      covered = now;
+      near.resized();
+      if (comes) near.shows();
+    }, { signal: over.signal });
+    return () => over.abort();
+  }, [near]);
   useLayoutEffect(() => drives(picture.current!, field.current!, {
     say: (word) => { const { page, uses } = line.now(); return uses && page?.taken === true && line.say(word); }, seen: line.seen,
     ask: line.ask, leave: () => address.current!.focus(), copy: () => void copies(), tooLong: () => say("long"), scale: () => touch ? inPicture() : into(box.current!), finger: touch,

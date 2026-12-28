@@ -26,6 +26,8 @@ const OVER = "button, input, form, [role=listbox], [role=dialog], [role=alertdia
 export class Near {
   #parts: { box: HTMLElement; page: HTMLElement } | null = null;
   #view = WHOLE;
+  /** How far down the page a finger was put last, as it is unenlarged. */
+  #pressed = 0;
 
   constructor(private readonly given: {
     /** To the chat. */ back: () => void;
@@ -42,8 +44,10 @@ export class Near {
     /** Where one finger began that may go back, and whether it has moved anything. */
     let from: Point | null = null, goes = false;
     hears("pointerdown", ({ pointerId, clientX: x, clientY: y, target }) => {
+      goes = false;
       if ((target as Element).closest(OVER)) return;
       fingers.set(pointerId, { x, y });
+      this.#pressed = (y - box.getBoundingClientRect().top - this.#view.y) / this.#view.by;
       from = fingers.size === 1 && this.#view.by === 1 && !this.given.uses() ? { x, y } : null;
       goes = fingers.size > 1;
     });
@@ -69,7 +73,17 @@ export class Near {
       if (leads) this.given.back();
       else this.#draws(this.#view);
     });
+    // Safari makes a press of two fingers that are lifted together, between them
+    for (const type of ["mousemove", "mousedown", "mouseup", "click"]) box.addEventListener(type, (event) => { if (goes) { event.preventDefault(); event.stopPropagation(); } }, { capture: true, signal: over.signal });
     return () => { over.abort(); this.#parts = null; };
+  }
+
+  /** Another page is seen as a whole at first. */
+  whole(): void { if (this.#parts) this.#draws(WHOLE); }
+  /** The keyboard has come: what was pressed last is to be seen over it. */
+  shows(): void {
+    const { page, box } = this.#sizes()!, { by, x, y } = this.#view, at = y + this.#pressed * by;
+    if (at > box.height * .75) this.#draws(held({ by, x, y: y + box.height / 2 - at }, page, box));
   }
 
   /** The page or its box has another size. */

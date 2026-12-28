@@ -1130,12 +1130,55 @@ export const BROWSER_WAYS: Ways = {
     await until(() => did("wheel").length > 0);
     const down = browser.did.reduce((sum, one) => one.type === "wheel" ? sum + one.down : sum, 0);
     ok(Math.abs(down - 100 * 1280 / width) < 2, `${down}`);
+    // Safari makes a press of two fingers that are lifted together
+    const { length } = did("pointer");
+    await picture(page).evaluate((canvas) => {
+      const says = (type: string, pointerId: number, clientX: number): void => void canvas.dispatchEvent(new PointerEvent(type, { pointerId, pointerType: "touch", clientX, clientY: 200, bubbles: true }));
+      for (const id of [7, 8]) says("pointerdown", id, 180 + (id - 7) * 40);
+      for (const id of [7, 8]) says("pointerup", id, 180 + (id - 7) * 40);
+      for (const type of ["mousemove", "mousedown", "mouseup", "click"]) canvas.dispatchEvent(new MouseEvent(type, { clientX: 200, clientY: 200, detail: 1, bubbles: true, cancelable: true }));
+    });
+    equal(did("pointer").length, length);
+    // letters under 16 pixels have Safari enlarge all of the screen
+    ok(await address(page).evaluate((one) => parseFloat(getComputedStyle(one).fontSize)) >= 16);
     // and across it does not lead away from what they do there
     equal(new URL(page.url()).pathname, "/pane/pay/web/-");
     await keys.tap();
     await typesThere(page);
     await page.keyboard.type("hi");
     await until(() => browser.did.filter((one) => one.type === "key" && one.do === "down").map((one) => "key" in one ? one.key : "").join("") === "hi");
+    /** What stands in the page by all that it was told since. */
+    const wrote = (from: number): string => {
+      let text = "", open = "";
+      for (const one of browser.did.slice(from)) {
+        if (one.type === "composing") open = one.text;
+        if (one.type === "text") { text += one.text; open = ""; }
+        if (one.type === "key" && one.do === "down") text = one.key === "Backspace" ? text.slice(0, -1) : text + one.key;
+      }
+      return text + open;
+    };
+    /** As an iPhone tells of each key: it says of no letter that a syllable is written, and takes that back to put the next one there. */
+    const strikes = (...keys: (readonly [key: string, takes: number, puts: string])[]): Promise<void> => field(page).evaluate((one, keys) => {
+      const field = one as HTMLTextAreaElement, input = (inputType: string, value: string): void => { field.value = value; field.dispatchEvent(new InputEvent("input", { inputType, bubbles: true })); };
+      for (const [key, takes, puts] of keys) {
+        const hears = (type: string): boolean => field.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true }));
+        if (hears("keydown") && (key === "Backspace" || hears("keypress"))) {
+          if (takes) input("deleteContentBackward", field.value.slice(0, -takes));
+          if (puts) input("insertText", field.value + puts);
+        }
+        hears("keyup");
+      }
+    }, keys);
+    const korean = browser.did.length;
+    await strikes(["ㅇ", 0, "ㅇ"], ["ㅏ", 1, "아"], ["ㄴ", 1, "안"], ["ㄴ", 0, "ㄴ"], ["ㅕ", 1, "녀"], ["ㅇ", 1, "녕"]);
+    await until(() => wrote(korean) === "안녕");
+    // a letter of the last syllable, that syllable, and one that the page has for good
+    await strikes(["Backspace", 1, "녀"]);
+    await until(() => wrote(korean) === "안녀");
+    await strikes(["Backspace", 1, "ㄴ"], ["Backspace", 1, ""], ["Backspace", 1, "아"]);
+    await until(() => wrote(korean) === "아");
+    await strikes(["ㅁ", 1, "암"], [" ", 0, " "], ["ㄱ", 0, "ㄱ"], ["ㅡ", 1, "그"]);
+    await until(() => wrote(korean) === "암 그");
     // the keyboard of an Android phone tells of no key, but of what became of the field
     await field(page).evaluate((field) => { (field as HTMLTextAreaElement).value = ""; field.dispatchEvent(new InputEvent("input", { inputType: "deleteContentBackward", bubbles: true })); });
     await until(() => browser.did.some((one) => one.type === "key" && one.do === "down" && one.key === "Backspace"));
