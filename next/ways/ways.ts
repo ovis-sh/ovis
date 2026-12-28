@@ -10151,6 +10151,48 @@ export const WAYS: Ways = {
     } finally { await anew.close(); }
   } },
 
+  "an answer that ends behind the changed files of a phone, or in a pane that a zoom hides, is not read by who works there": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const status = (pane: string): string => (pc.entities.get(`pane:${pane}`) as { status: string }).status, log = page.getByRole("log");
+    const ends = async (pane: string, text: string): Promise<void> => {
+      pc.change(pane, { status: "working", since: Date.now() });
+      pc.say(pane, { type: "text", id: text, at: Date.now(), text });
+      pc.change(pane, { status: "done", since: Date.now() });
+    };
+    /** Somebody does something there again and again, also once the page knows that it has finished, and it stays as it is. */
+    const unread = async (pane: string): Promise<void> => {
+      for (let time = 0; time < 8; time++) { await page.keyboard.press("Shift"); await Bun.sleep(120); }
+      deepEqual([pane, status(pane)], [pane, "done"]);
+    };
+    const read = (pane: string): Promise<void> => until(async () => { await page.keyboard.press("Shift"); return status(pane) === "idle"; });
+    for (const pane of ["pay", "retry"]) pc.chats.set(pane, talk({ type: "text", text: `All of ${pane}.` }));
+    await open("/pane/pay/chat");
+    await see(log.getByText("All of pay."));
+    await tap(page.locator("main > header").getByRole("button", { name: "More", exact: true }));
+    await tap(page.getByRole("dialog").getByRole("button", { name: "Changed files" }));
+    await until(() => new URL(page.url()).pathname.endsWith("/changes"));
+    const files = page.getByRole("list", { name: "Changed files" });
+    await see(files);
+    await ends("pay", "It ends behind the files.");
+    await unread("pay");
+    await page.goBack();
+    await gone(files);
+    await see(log.getByText("It ends behind the files."));
+    await read("pay");
+    // the other half of a tab, of which one has all of it
+    await page.setViewportSize({ width: 1280, height: 800 });
+    pc.put({ kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "retry" } }, alone: "pay" },
+      { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "export", "retry"], tabs: ["pay-tab", "export-tab"] });
+    await ends("retry", "It ends where nobody sees it.");
+    await unread("retry");
+    equal(await page.getByText("It ends where nobody sees it.").and(page.locator(":visible")).count(), 0);
+    // both show again, and somebody goes to it
+    pc.put({ kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "retry" } }, alone: null });
+    await page.getByText("It ends where nobody sees it.").and(page.locator(":visible")).click();
+    await until(() => page.url().includes("/pane/retry"));
+    await read("retry");
+  } },
+
   "an answer that ends behind the list of a phone, or behind something that lies over the chat, is not read by that, and is once somebody is at it again": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const status = (): string => (pc.entities.get("pane:export") as { status: string }).status, log = page.getByRole("log");
