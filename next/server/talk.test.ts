@@ -922,15 +922,16 @@ function clearing() {
       else if ("key" in input && (input.key === "tab" || input.key === "enter")) { const text = held; held = ""; if (works && input.key === "tab") queue.push(text); else say(text); }
     },
   } as unknown as Runtime;
-  const chats = new Chats(runtime), talk = new Talk(runtime, new Questions(runtime, chats), chats, new Receipts(null), new Turns(), () => {}, () => run);
+  const turns = new Turns(), chats = new Chats(runtime), talk = new Talk(runtime, new Questions(runtime, chats), chats, new Receipts(null), turns, () => {}, () => run);
   // for so many looks its program still names the one before, once somebody has spoken in the new one
   let late = 0;
   const find = chats.find.bind(chats);
-  chats.find = async (...given) => { const found = await find(...given); return late > 0 && records.has(NEW) && late-- ? { ...found, unsaid: undefined, begun: undefined, chat: { ...found.chat!, conversation: old!, sure: true } } as unknown as typeof found : found; };
+  let seen: ((found: Awaited<ReturnType<typeof find>>) => typeof found) | undefined;
+  chats.find = async (...given) => { const read = await find(...given), found = seen?.(read) ?? read; return late > 0 && records.has(NEW) && late-- ? { ...found, unsaid: undefined, begun: undefined, chat: { ...found.chat!, conversation: old!, sure: true } } as unknown as typeof found : found; };
   let old: string | undefined;
   const known = { of: async () => [...records.keys()].map((one) => `/tmp/rollout-${one}.jsonl`), mark: async (path: string) => String(records.get(path.slice(13, -6))?.length), read: async (path: string) => { const all = records.get(path.slice(13, -6)) ?? []; return { entries: all.map((text, at) => ({ type: "user", id: String(at), at: null, text, files: [] })), shown: all, before: null, after: String(all.length) }; } };
   const send = async (text: string, conversation: string | null, named: string | undefined = run) => (await talk.message("p", { request: crypto.randomUUID(), text, files: [], conversation, run: named || undefined })).result;
-  return { known, chats, send, talk, fails: () => { fails = 1; }, namesLate: (conversation: string) => { old = conversation; late = 2; }, resumes: (other: string) => { records.set(other, ["Another"]); id = other; works = false; mark += 1; }, queue: () => queue, anew: () => { run = "second"; }, ends: () => { works = false; mark += 1; const next = queue.shift(); if (next !== undefined) say(next); }, all: () => [records.get(OLD)!.slice(1), records.get(NEW) ?? [], queue] };
+  return { known, chats, send, talk, fails: () => { fails = 1; }, turns, sees: (as: typeof seen) => { seen = as; }, opens: (other: string) => { id = other; works = false; mark += 1; }, of: (other: string) => records.get(other), namesLate: (conversation: string) => { old = conversation; late = 2; }, resumes: (other: string, said = ["Another"]) => { records.set(other, said); id = other; works = false; mark += 1; }, queue: () => queue, anew: () => { run = "second"; }, ends: () => { works = false; mark += 1; const next = queue.shift(); if (next !== undefined) say(next); }, all: () => [records.get(OLD)!.slice(1), records.get(NEW) ?? [], queue] };
 }
 async function cleared(walk: (codex: ReturnType<typeof clearing>, old: string) => Promise<void>): Promise<void> {
   const agent = agentOf("codex")!, original = agent.records!, codex = clearing();
@@ -1024,6 +1025,89 @@ it("gives what was written for the one before to the new conversation alone, and
   expect(await send("the first", old)).toBe("delivered");
   resumes("01a2bb09-5a57-79b0-97d5-163deb4787b5");
   expect([await send("astray", old), all()]).toEqual(["refused", [[], ["the first"], []]]);
+}), 30_000);
+
+const THIRD = "01a2bb09-5a57-79b0-97d5-163deb4787b5";
+
+it("gives nothing for the new conversation to an empty third one", () => cleared(async ({ send, ends, opens, of, all }, old) => {
+  await send("/new", old);
+  ends();
+  expect(await send("the first", old)).toBe("delivered");
+  opens(THIRD);
+  expect([await send("astray", old), of(THIRD), all()]).toEqual(["refused", undefined, [[], ["the first"], []]]);
+}), 30_000);
+
+it("gives what it held to no other conversation, whichever comes first", () => cleared(async ({ send, ends, resumes, of }, old) => {
+  await send("/new", old);
+  const sent = [send("one", old), send("two", null)];
+  await Bun.sleep(300);
+  // nobody has looked in between
+  ends();
+  resumes(THIRD);
+  expect([await Promise.all(sent), of(THIRD)]).toEqual([["refused", "refused"], ["Another"]]);
+}), 30_000);
+
+it("gives one that names no conversation to the new one alone, too", () => cleared(async ({ send, sees, ends, resumes, of, all }, old) => {
+  await send("/new", old);
+  // somebody goes on right after the look that tells the name, before the second one has its turn
+  sees((found) => { if (all()[1]!.length > 0) { sees(undefined); resumes(THIRD); } return found; });
+  const sent = [send("one", old), send("two", null)];
+  await Bun.sleep(300);
+  ends();
+  expect(await Promise.all(sent)).toEqual(["delivered", "refused"]);
+  expect([of(THIRD), all()]).toEqual([["Another"], [[], ["one"], []]]);
+}), 30_000);
+
+it("gives nothing to another conversation that comes between the look and the words", () => cleared(async ({ send, sees, ends, resumes, of }, old) => {
+  await send("/new", old);
+  ends();
+  expect(await send("the first", old)).toBe("delivered");
+  // the look says the new one, and by the next somebody has gone on
+  sees((found) => { sees(undefined); resumes(THIRD); return found; });
+  expect([await send("astray", old), of(THIRD)]).toEqual(["refused", ["Another"]]);
+}), 30_000);
+
+it.each<{ said: string[] }>([{ said: ["Another"] }, { said: ["one", "Another"] }])("takes no conversation for the new one in which more was said, or something else: $said", ({ said }) => cleared(async ({ send, sees, ends, resumes, of, all }, old) => {
+  await send("/new", old);
+  // somebody goes on before that has told its name
+  sees((found) => { if (all()[1]!.length === 0) return found; sees(undefined); resumes(THIRD, said); return { ...found, chat: null }; });
+  const sent = [send("one", old), send("two", old)];
+  await Bun.sleep(300);
+  ends();
+  expect(await Promise.all(sent)).toEqual(["delivered", "refused"]);
+  expect([of(THIRD), all()]).toEqual([said, [[], ["one"], []]]);
+}), 30_000);
+
+it("gives one that says no run to none that began while it was looked at first", () => cleared(async ({ send, sees, anew, ends, all }, old) => {
+  await send("/new", old);
+  sees((found) => { anew(); return found; });
+  const sent = send("the first", null, "");
+  await Bun.sleep(300);
+  ends();
+  expect([await sent, all()]).toEqual(["refused", [[], [], []]]);
+}), 30_000);
+
+it("types nothing that it held once Ovis ends, also where that comes while another has the turn", () => cleared(async ({ send, talk, turns, ends, all }, old) => {
+  await send("/new", old);
+  const sent = send("the first", old), { promise, resolve } = Promise.withResolvers<void>();
+  await Bun.sleep(50);
+  const other = turns.take("p", () => promise);
+  await Bun.sleep(300);
+  ends();
+  talk.end();
+  resolve();
+  await other;
+  expect([await sent, all()]).toEqual(["refused", [[], [], []]]);
+}), 30_000);
+
+it("refuses what it held where nobody could tell which conversation that was in", () => cleared(async ({ send, sees, queue, all }, old) => {
+  queue().push("/new");
+  sees((found) => ({ ...found, chat: null }));
+  const sent = send("the first", old);
+  await Bun.sleep(300);
+  queue().pop();
+  sees(undefined);
+  expect([await sent, all()]).toEqual(["refused", [[], [], []]]);
 }), 30_000);
 
 it("holds a message back behind a /new from the terminal, and none that is for another conversation", () => cleared(async ({ send, queue, ends, all }, old) => {

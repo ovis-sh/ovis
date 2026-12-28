@@ -23,7 +23,11 @@ it("finds the line for messages of a new conversation under the dots that drift 
   expect(input(at("fix it"))).toBe("draft");
   expect(written(at("fix it"))).toBe("fix it");
   // what waits there is found as well
-  expect(waiting(at("").replace("     ⠈⠙⠛⠿\n", "• Queued follow-up inputs ⠁\n  ↳ /new\n"))).toEqual(["/new"]);
+  expect(waiting(at("").replace("     ⠈⠙⠛⠿\n", "• Queued follow-up inputs \x1b[2m⠁\x1b[0m\n  ↳ /new\n"))).toEqual(["/new"]);
+  // what somebody wrote in the same signs stays, whether the terminal knows its colours or not
+  const own = (dot: string, words: string): string => `  >_ OpenAI Codex (v0.180.0)\n     ${dot}\n\n${words}\n\n  gpt-5.6 high · ~/shop\n  ? for shortcuts\n`;
+  expect(written(own("\x1b[2m⠈⠙\x1b[0m", "\x1b[1m›\x1b[0m real ⠁ draft \x1b[2m⠂\x1b[0m"))).toBe("real ⠁ draft");
+  expect(written(own("\x1b[38;2;58;64;74m⠈⠙\x1b[0m", "\x1b[38;2;255;255;255m\x1b[48;2;65;69;76m› real ⠁ draft\x1b[0m\x1b[38;2;58;64;74m⠂\x1b[0m"))).toBe("real ⠁ draft");
   // its name in an answer is no new conversation: the signs in the line are somebody's
   expect(written("• It says >_ OpenAI Codex (v0.180.0) there.\n\n› real ⠁ draft\n\n  gpt-5.6 high · ~/shop\n  ? for shortcuts\n")).toBe("real ⠁ draft");
 });

@@ -440,5 +440,7 @@ it("says of a message that its PC holds back that it waits for the /new before i
   // until its files are there its words are not with the PC, and it can be taken back
   const filed = { ...goes, what: { ...goes.what, files: [{ name: "a.png", path: undefined }] } } as unknown as Sent;
   expect([held(true, filed), held(true, { ...filed, went: true })]).toEqual([[undefined], [true]]);
+  // nor are they where it surely did not arrive
+  expect(held(true, { ...goes, unsure: undefined })).toEqual([undefined]);
   expect([held(undefined, goes), held(true, { ...goes, turn: undefined }), held(true, { ...goes, state: "delivered" })]).toEqual([[undefined], [undefined], [undefined]]);
 });

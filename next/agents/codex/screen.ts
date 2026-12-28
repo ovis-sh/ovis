@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, cells, joined, linesOf, numbered, paragraphs, parted, placed, type Row, showsText, unsaidUnder } from "../screen.ts";
+import { asProse, type Cell, cells, joined, linesOf, numbered, paragraphs, parted, placed, type Row, showsText, unsaidUnder } from "../screen.ts";
 
 /**
  * Codex puts a dialog in the place of its input line: a title out of a few, what it is about, numbered answers with `›`
@@ -105,9 +105,16 @@ function columns(rows: readonly Row[], pane: number): Asked["options"] | null {
 export const question = (screen: Screen): Asked | null | false =>
   dialogOn(screen)?.asked ?? (asides(screen) ? false : null);
 
+const DOTS = /[\u2801-\u28ff]/g;
 /** Under its name Codex 0.180 lets dots of Braille drift over a new conversation for a quarter of a minute, also through its input line, which takes words all the while. */
 function withoutDots(screen: Screen): Screen {
-  const plain = screen.replace(/[\u2801-\u28ff]/g, " ");
+  // they are grey, or of a colour of their own on no background; what somebody wrote is neither
+  const isDrift = ({ dim, color, back }: Cell): boolean => dim || (color !== "" && back === ""), styled = screen.includes("\x1b[");
+  const plain = screen.split("\n").map((row) => {
+    if (!styled || row.search(DOTS) < 0) return row.replace(DOTS, " ");
+    const drifts = cells(row).flatMap((cell) => cell.char.match(DOTS)?.map(() => isDrift(cell)) ?? []);
+    return row.replace(DOTS, (dot) => drifts.shift() ? " " : dot);
+  }).join("\n");
   return /^ *>_ OpenAI Codex \(v\d[^)\n]*\)\s*$/m.test(Bun.stripANSI(plain)) ? plain : screen;
 }
 
