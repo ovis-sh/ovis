@@ -892,9 +892,9 @@ describe("ci.yml", () => {
       git("commit", "-q", "-m", "a unit test");
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: moved })).toBe("draft=false\ncode=true\nbrowser=false\nserver=true\n");
       const tested = git("rev-parse", "HEAD");
-      mkdirSync(join(dir, "apps/web/src"), { recursive: true });
-      writeFileSync(join(dir, "apps/web/src/App.tsx"), "export {};\n");
-      git("add", "apps/web/src/App.tsx");
+      mkdirSync(join(dir, "packages/terminal"), { recursive: true });
+      writeFileSync(join(dir, "packages/terminal/keys.ts"), "export {};\n");
+      git("add", "packages/terminal/keys.ts");
       git("commit", "-q", "-m", "client code");
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: tested })).toBe("draft=false\ncode=true\nbrowser=true\nserver=false\n");
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: moved })).toBe("draft=false\ncode=true\nbrowser=true\nserver=true\n");
@@ -913,11 +913,11 @@ describe("ci.yml", () => {
         git("commit", "-q", "-m", "another pull request, merged meanwhile");
         git("merge", "-q", "--no-ff", "-m", "the run's merge commit", branch);
       };
-      merged("unit-test-only", "apps/host/other.test.ts", "apps/web/src/Other.tsx");
+      merged("unit-test-only", "apps/host/other.test.ts", "packages/terminal/other.ts");
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: seen })).toBe("draft=false\ncode=true\nbrowser=false\nserver=true\n");
-      merged("docs-only", "docs/other.md", "apps/web/src/Another.tsx");
+      merged("docs-only", "docs/other.md", "packages/terminal/another.ts");
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: seen })).toBe("draft=false\ncode=false\nbrowser=true\nserver=true\n");
-      merged("client-code", "apps/web/src/Mine.tsx", "docs/theirs.md");
+      merged("client-code", "packages/terminal/mine.ts", "docs/theirs.md");
       expect(await decided({ EVENT_NAME: "pull_request", PR_DRAFT: "false", BASE_SHA: seen })).toBe("draft=false\ncode=true\nbrowser=true\nserver=false\n");
 
       // A merge queue run leaves the old Ovis's tests out for a change to next/ alone, and takes everything
