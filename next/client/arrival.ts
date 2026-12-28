@@ -1,12 +1,10 @@
 import { TODAY, VISIT } from "../protocol/first.ts";
 import { arrival, isEarlier } from "./earlier-link.ts";
-import { recall } from "./remember.ts";
 import { FORMER, leadsIn, SERVED } from "./way.ts";
 
 const FORMERLY = new RegExp(`^${FORMER}(?=/|$)`);
 const kept = (key: string): string | null => { try { return sessionStorage.getItem(key); } catch { return null; } };
 const known = {
-  listed: (server: string): boolean => recall("ovis:next-pcs")?.includes(`"server_id":"${server}"`) === true,
   // by the workspace's id alone, behind which a link has the name too (next/protocol/old-link.ts)
   drafted: (machine: string, tab: string | null): boolean => {
     const drafts = `ovis:new-session-draft:\n${machine}\n`;

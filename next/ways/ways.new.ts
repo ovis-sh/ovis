@@ -200,6 +200,31 @@ export const NEW_WAYS: Ways = {
     await name.press("Enter");
     await until(() => begun() === before + 2);
   } },
+  "a link to a PC that is not set up here says so, opens no pane and no work of another one, and leads on": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pcs, open }) {
+    const id = "0".repeat(32), says = page.getByText("This link's PC is not set up here."), last = page.getByRole("link", { name: "Open the last one" });
+    await open("/pane/export");
+    await until(() => page.url().endsWith("/pane/export"));
+    await see(page.locator("section.terminal, .composer").first());
+    for (const [link, path] of [
+      [`/?machine=shell-pc-${id}&ws=w1&pane=pay&view=terminal`, `/pc/${id}/pane/pay/terminal`], ["/?machine=nobody&pane=pay", "/pc/nobody/pane/pay"], ["/pc/nobody/pane/pay/chat", "/pc/nobody/pane/pay/chat"],
+      ["/pc/nobody/file/%2Fsrv%2Fnotes.md", "/pc/nobody/file/%2Fsrv%2Fnotes.md"], ["/?machine=nobody&ws=w1", "/pc/nobody/"],
+      ["/?machine=nobody&new=workspace&cwd=%2Fsrv", "/pc/nobody/new"], ["/pc/nobody/new", "/pc/nobody/new"],
+    ] as const) {
+      await open(link);
+      await see(says);
+      // nor a moment later, as what was looked at last might come
+      await page.waitForTimeout(400);
+      equal(new URL(page.url()).pathname, path);
+      // new work lies over the pane that was looked at last, and offers no other PC
+      if (path.endsWith("/new")) equal(await page.getByRole("dialog").getByRole("group", { name: "PC" }).count(), 0);
+      else equal(await page.locator("section.terminal, .composer").count(), 0);
+    }
+    deepEqual([...pcs.values()].map((pc) => [pc.typed, pc.layouts]), [...pcs.values()].map(() => [[], []]));
+    await open("/pc/nobody/pane/pay");
+    await last.click();
+    await until(() => new URL(page.url()).pathname.startsWith("/pane/export"));
+  } },
+
   "a link for new work says what does not fit this PC": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const popup = page.getByRole("dialog", { name: /^New workspace/ }), name = field(page, "Optional workspace label"), folder = field(page, "Directory"), told = popup.getByRole("status"), begun = (): number => pc.layouts.length, before = begun();

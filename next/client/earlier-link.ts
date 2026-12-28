@@ -25,8 +25,6 @@ const OWN = "shell-pc-";
 
 /** What this device knows of what a link names. */
 export interface Known {
-  /** Whether the list has this PC, which the browser reaches by itself. */
-  listed: (server: string) => boolean;
   /** Whether the earlier client keeps a form for new work on this PC, half filled in: that of a `tab` in this workspace, "" for one of any, or null for that of a new workspace. */
   drafted: (machine: string, tab: string | null) => boolean;
   /** A phone app turns alerts on by its own means. */
@@ -45,10 +43,9 @@ function newWork(want: URLSearchParams): string | null {
 }
 
 /** The screen that shows what a link of the earlier client does; null where only that can. With the workspace that it names beside the pane, by which the screens see whether it is still the same one (next/client/linked.ts). */
-export function arrival(search: string, { listed, drafted, inApp }: Known): string | null {
+export function arrival(search: string, { drafted, inApp }: Known): string | null {
   const want = new URLSearchParams(search);
   const named = want.get("machine") || "local", machine = named.startsWith(OWN) ? named.slice(OWN.length) : named, pane = want.get("pane"), file = want.get("file");
-  if (machine !== named && !listed(machine)) return null;
   const pc = machine === "local" ? "" : `/pc/${encodeURIComponent(machine)}`, ws = want.get("ws"), settings = want.get("settings"), create = want.get("new");
   const read = want.get("read");
   if (read?.trim()) return `${pc}/file/${encodeURIComponent(read)}`;
