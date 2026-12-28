@@ -306,6 +306,38 @@ export const FILE_WAYS: Ways = {
     equal(await box.getByRole("combobox", { name: "Compare with branch" }).count(), 0);
   } },
 
+  "the list of files has a sign for each kind, and tells which stand open and which one is in sight": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+    for (const name of ["one.md", "two.md"]) pc.files.set(`${SHOP}/docs/${name}`, `# ${name}`);
+    pc.files.set(`${SHOP}/logo.svg`, "<svg/>"); pc.files.set(`${SHOP}/.env.local`, "A=1");
+    await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/one.md`)}`);
+    await see(page.locator("[data-box]").getByRole("heading", { name: "one.md" }));
+    const at = (name: string) => page.locator("[data-box]:not([hidden]) li a", { hasText: name }).first(), sign = async (name: string): Promise<string> => await at(name).locator("svg").first().getAttribute("class") ?? "";
+    await open(`/pane/pay/file/${encodeURIComponent(SHOP)}`);
+    await page.getByRole("button", { name: "Keep it here" }).last().click();
+    await see(at("logo.svg"));
+    deepEqual([/image/.test(await sign("logo.svg")), /json/.test(await sign("package.json")), /text/.test(await sign("README.md"))], [true, true, true]);
+    await page.getByRole("button", { name: "docs", exact: true }).click();
+    await until(async () => await at("one.md").getAttribute("aria-current") === "true");
+    equal(await at("two.md").getAttribute("data-open"), null);
+    await at("two.md").click();
+    await until(async () => await at("two.md").getAttribute("aria-current") === "true");
+    deepEqual([await at("one.md").getAttribute("aria-current"), await at("one.md").getAttribute("data-open")], [null, ""]);
+  } },
+  "a text that is too long for its colours says so, and one that never has any does not": { async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/long.ts`, "const a = 1;\n".repeat(6_000)); pc.files.set(`${SHOP}/short.ts`, "const a = 1;\n"); pc.files.set(`${SHOP}/long.txt`, "words\n".repeat(12_000));
+    const said = page.getByText("This is too long to be shown in colours."), go = async (name: string, words: string): Promise<void> => { await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/${name}`)}`); await see(page.getByText(words).first()); };
+    await go("long.ts", "const a = 1;");
+    await see(said);
+    await go("short.ts", "const");
+    await see(page.locator(".c-kwd").first());
+    equal(await said.count(), 0);
+    await go("long.txt", "words");
+    // its language was asked for as well by then
+    await page.waitForFunction(() => performance.getEntriesByType("resource").length > 0);
+    await Bun.sleep(500);
+    equal(await said.count(), 0);
+  } },
+
   "a link to a file in a tab of its own leads to the old client where the PC has an Ovis from before these screens": { async walk({ page, pcs, open }) {
     pcs.get("hatch")!.old = true;
     await open("/?read=%2Fsrv%2Fa%20b.md%23L3&machine=hatch");
