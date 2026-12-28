@@ -3890,6 +3890,20 @@ export const TERMINAL_WAYS: Ways = {
     equal(pc.terminal("lined").typed, "");
   } },
 
+  "on a phone the terminal that comes after a closed one calls no keyboard": { async walk({ page, pc, open }) {
+    await chosen(page, { settings: { defaultView: "terminal" } });
+    pc.gone("question:q1");
+    for (const pane of ["pay", "export", "retry"]) pc.terminal(pane).print(`$ ${pane}`);
+    await open("/pane/export/terminal");
+    await shows(page, "$ export");
+    equal(await typing(page), false);
+    pc.ends("export");
+    await until(() => !page.url().includes("/pane/export") && page.url().includes("/pane/"));
+    await until(async () => await page.locator("section.terminal").count() > 0);
+    await page.waitForTimeout(700);
+    equal(await page.evaluate("document.activeElement?.matches('textarea, input') ?? false"), false);
+  } },
+
   "from a tab that is new, and from the one beside a closed one, a phone's own back leads to the list": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("export", { status: "working" });
