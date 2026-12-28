@@ -116,6 +116,9 @@ function hand(name: string, now: NoteKind & { text?: string }): NoteKind & { tex
   return now;
 }
 
+/** Whether it is one of those lines. */
+const leans = (told: readonly Told[]): boolean => told.some((item) => item.type === "ended" || (item.type === "note" && item.same?.startsWith("task.")));
+
 /** What a line says to a person. Claude keeps much more in it: its reminders to itself, its subagents' talk, its counts. */
 function tell(line: Json): Told[] {
   const at = Date.parse(line["timestamp"]) || null;
@@ -290,7 +293,7 @@ const printed = (text: string): string | null =>
   /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
 
 /** A helper's conversation lies in a file of its own beside that of the agent that started it, and each line of it says that it is one. */
-const helpers = jsonlRecords({ of: () => Promise.resolve([]), tell: (line) => tell({ ...line, isSidechain: false }).map((told) => told.type === "user" ? { ...told, text: told.text.replace(/^<fork-boilerplate>[^]*?<\/fork-boilerplate>\s*/, "") } : told) });
+const helpers = jsonlRecords({ of: () => Promise.resolve([]), leans, tell: (line) => tell({ ...line, isSidechain: false }).map((told) => told.type === "user" ? { ...told, text: told.text.replace(/^<fork-boilerplate>[^]*?<\/fork-boilerplate>\s*/, "") } : told) });
 const TEAM = /^(?:Another Claude session sent a message[^\n:]*:\s*)?(<teammate-message teammate_id="[^]*)<\/teammate-message>\s*(?:This came from another Claude session\b[^]*)?$/;
 /** What the agents of a team wrote to one of them, by who did: null where it is no such message, or one that cannot be read whole. */
 function fromTeam(text: string): { who: string; words: string }[] | null {
@@ -306,7 +309,7 @@ function toldByProgram(words: string): { text: string; ended?: "failed" } | null
 }
 const isHelper = (record: string): boolean => basename(dirname(record)) === "subagents";
 const kept = jsonlRecords({
-  of, tell: (line) => {
+  of, leans, tell: (line) => {
     if (line["isSidechain"]) return [];
     const told = tell(line);
     return [...told, ...asked(line, told), ...planning(line)];
@@ -343,13 +346,25 @@ export const records: Records = {
     if (context !== undefined || !("after" in from)) newest.set(record, context ? { used: context.used, model: model?.id } : null);
     return newest.has(record) ? { ...stretch, runs: { ...stretch.runs, context: await contextOf(record) } } : stretch;
   },
-  async own({ processes }, records) {
+  async reported(running, { kind, value }) {
+    if (kind !== "id" || !/^[a-f\d-]{36}$/i.test(value)) return;
+    const files = [...new Set((await of(running)).filter((path) => basename(path, ".jsonl") === value))];
+    const [home] = await homesOf(running);
+    return files.length > 1 || !home ? null : files[0] ?? { begun: join(home.at, "projects", projectOf(running.folder), `${value}.jsonl`) };
+  },
+  async own(running, records) {
+    const { processes } = running;
+    if (!processes.length) return;
     const homes = await homesOf({ processes });
     for (const { pid } of processes) {
       const note = await noteOf(homes, pid);
-      if (!note) continue;
-      const own = records.find((path) => basename(path, ".jsonl") === note["sessionId"]);
-      return own && !note["parkedJobId"] && await isOf(pid, String(note["procStart"])) ? own : undefined;
+      if (!note || note["parkedJobId"] || (note["pid"] !== undefined && note["pid"] !== pid) ||
+        (note["kind"] !== undefined && note["kind"] !== "interactive") || !await isOf(pid, String(note["procStart"]))) continue;
+      const paths = records.length ? records : await of(running);
+      // The process can name its new session before its first message creates the file.
+      const matches = [...new Set(paths.filter((path) => basename(path, ".jsonl") === note["sessionId"]))];
+      if (matches.length > 1 || !homes[0]) return null;
+      return matches[0] ?? { begun: join(homes[0].at, "projects", projectOf(String(note["cwd"] ?? running.folder)), `${note["sessionId"]}.jsonl`) };
     }
   },
 };

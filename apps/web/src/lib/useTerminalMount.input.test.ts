@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { act } from "react";
 import * as api from "./api.ts";
-import * as clipboard from "./clipboard.ts";
+import * as clipboard from "../../../../next/bridge/lib/clipboard.ts";
 import { applyToDraft, EMPTY_DRAFT, type InputDraft } from "./draft.ts";
 import { TERMINAL_FAILED_EVENT } from "../../../../packages/terminal/ghostty/terminal.ts";
 import * as herdrUi from "./herdrUi.ts";
@@ -311,7 +311,7 @@ describe("useTerminalMount input controllers", () => {
       expect(draftRow!).toBeLessThan(9);
 
       // Real Codex Ultra fixture (40-col screen with `» Ask Codex to do anything` at row 11, rows 0..10 transcript)
-      const ultraLines = readFileSync(new URL("./fixtures-input-rows/codex-0.167.0/composer-ultra-empty-40.txt", import.meta.url), "utf8").split("\n");
+      const ultraLines = readFileSync(new URL("../../../host/fixtures/input-rows/codex-0.167.0/composer-ultra-empty-40.txt", import.meta.url), "utf8").split("\n");
       const ultraRecord: Record<number, { text: string }> = {};
       ultraLines.forEach((text, i) => { ultraRecord[i] = { text }; });
       const ultraComposerRow = ultraLines.findIndex((line) => line.startsWith("» "));

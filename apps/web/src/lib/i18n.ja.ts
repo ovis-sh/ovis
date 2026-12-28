@@ -24,7 +24,7 @@ import { RUNTIME_MOVE_JA } from "./i18n/runtime-move.ja.ts";
 import { MOVE_SUGGESTION_JA } from "./i18n/move-suggestion.ja.ts";
 import { STOPPED_SESSIONS_JA } from "./i18n/stopped-sessions.ja.ts";
 import { BROWSER_JA } from "./i18n/browser.ja.ts";
-import { APP_NAMES_JA } from "./i18n/app-names.ts";
+import { APP_NAMES_JA } from "../../../../next/bridge/lib/i18n/app-names.ts";
 
 /**
  * Japanese for every `t("…")` in apps/web/src/ that no part in lib/i18n/ holds: keys more than one feature
@@ -211,7 +211,6 @@ const BASE: Record<string, string> = {
   "The health check failed": "状態確認に失敗しました",
   "Start herdr on this PC, or check HERDR_SOCKET.": "この PC で herdr を起動するか、HERDR_SOCKET を確認してください。",
   "That PC removed this PC's access. Add it again with a new pairing link.": "相手の PC がこの PC のアクセスを取り消しました。新しいペアリングリンクで追加し直してください。",
-  "That PC does not answer. If it took this PC off its list, make a new code there and add it here again.": "その PC から応答がありません。その PC の一覧からこの PC が削除された場合は、その PC で新しいコードを作り、ここにもう一度追加してください。",
   "That PC no longer accepts this one. Remove it here and add it again with a new code from that PC.": "その PC はこの PC を受け付けなくなりました。ここで削除してから、その PC で作った新しいコードで追加し直してください。",
   "The other PC's answer was larger than this app accepts": "別の PC の応答が、このアプリで受け取れるサイズを超えています",
   "The other PC's answer could not be read": "別の PC の応答を読み取れませんでした",
@@ -662,7 +661,6 @@ const BASE: Record<string, string> = {
   "Next": "次へ",
   "Setup: {count} left": "残りの設定 {count}",
   "Hide setup reminder": "残りの設定を隠す",
-  "Open the new screens": "新しい画面を開く",
   "Connect your phone": "スマートフォンをつなぐ",
   "Turn on alerts": "通知をオンにする",
   "Open a workspace": "ワークスペースを開く",

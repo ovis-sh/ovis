@@ -36,12 +36,12 @@ const bring = async (): Promise<NonNullable<typeof far>> => {
 
 /**
  * In a phone app, and on an iPhone as an app from the home screen, a link saves no file, or leads out of the page with no way back.
- * Asked for here as `inNativeApp` does: all else of apps/web/src/lib/nativeApp.ts would come before the first picture with it.
+ * Asked for here as `inNativeApp` does: all else of next/bridge/lib/nativeApp.ts would come before the first picture with it.
  */
 const inApp = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.() === true, onHome = (navigator as { standalone?: boolean }).standalone === true, linksSave = !inApp && !onHome;
 if (onHome) import("./safari.ts").then(({ linksToSafari }) => { linksToSafari(); }).catch(failed);
 const app = inApp ? import("./app.ts") : undefined;
-app?.then(({ lookAfterAlerts, useAppsClipboard }) => { useAppsClipboard(); lookAfterAlerts(); }).catch(failed);
+app?.then(({ lookAfterAlerts, startsAnew, useAppsClipboard }) => { startsAnew(); useAppsClipboard(); lookAfterAlerts(); }).catch(failed);
 
 const isItself = (url: string): boolean => ITSELF.test(url);
 /** As one that is refused: whoever opened it tries again. */
@@ -82,7 +82,9 @@ document.addEventListener("visibilitychange", () => { seek().catch(warn); });
   },
   // where nobody is signed in and no pairing is kept, nothing is loaded to ask
   joins: async () => await (await import("./reaches.ts")).reachesAny() ? await (await import("./joins.ts")).joins() : [],
-  ended: async () => await (await import("./reaches.ts")).ended(),
+  signedInAs: async () => await (await import("./joins.ts")).signedInAs(),
+  ended: async () => { const { ended, hearOthers } = await import("./reaches.ts"); hearOthers(); return ended(); },
+  accountPage: async () => await (await import("./account.ts")).account(async (act) => { await (await pcs)?.each(act); }),
   // today's Ovis keeps such a PC under a name of its own (shown.ts)
   today: (pc = "", ...pane) => near.today(isItself(`${pc}/`) ? pc.replace("/pc/", "/pc/shell-pc-") : pc, ...pane),
 });

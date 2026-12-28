@@ -8,8 +8,8 @@ export const same = (a: Grid | null, b: Grid | null): boolean => a?.columns === 
 
 /** Where what the PC tells is shown. Each says when that is done. */
 export interface Screen {
-  /** A whole screen in place of the one before, in one step. `whose`: the terminal has this size because it is wanted here, or by another program, which alone can change it. */
-  show(grid: Grid, whose: "yours" | "theirs" | null, bytes: Uint8Array): Promise<void>;
+  /** A whole screen in place of the one before, in one step. `whose`: the terminal has this size because it is wanted here, or by another program, which alone can change it. `kept`: only its size is new, and the lines above it stay. */
+  show(grid: Grid, whose: "yours" | "theirs" | null, bytes: Uint8Array, kept: boolean): Promise<void>;
   print(bytes: Uint8Array): Promise<void>;
   /** The terminal was asked for another size: what its program draws next is all of its screen. */
   resized(): void;
@@ -30,6 +30,8 @@ export interface Line {
   types: boolean;
   /** What shows is what the terminal shows now: after a lost connection what was missed comes a moment later. */
   caught: boolean;
+  /** Input still waiting for the PC to count it. Never copy its contents into a notice. */
+  confirming: boolean;
 }
 
 /** The `n`th thing that was typed. `went`: it was sent on this connection, and may have arrived. `blind`: the terminal asked for a password by the time the line was back, and this may be it. */
@@ -69,7 +71,7 @@ export class TerminalConnection {
   #socket: WebSocket | null = null;
   /** The PC has said its first word on this connection: what it is told before that would come out of turn. */
   #greeted = false;
-  #line: Line = { state: "opening", since: Date.now(), held: null, secret: false, unsure: null, types: true, caught: false };
+  #line: Line = { state: "opening", since: Date.now(), held: null, secret: false, unsure: null, types: true, caught: false, confirming: false };
   #changed = new Set<() => void>();
   #closed = false;
 
@@ -113,10 +115,11 @@ export class TerminalConnection {
   /** Reads what the PC has packed on this connection. */
   #unpack = (bytes: Uint8Array): Uint8Array => bytes;
   /** A screen that is on its way. */
-  #whole: { grid: Grid; whose: "yours" | "theirs" | null; parts: Uint8Array[] } | null = null;
+  #whole: { grid: Grid; whose: "yours" | "theirs" | null; kept: boolean; parts: Uint8Array[] } | null = null;
 
   /** Bytes the PC has said to have typed, and what came after them. */
   #typed = 0;
+  #confirming: ReturnType<typeof setTimeout> | undefined;
   #typing: Typed[] = [];
   /** What the person is asked about, in the order in which it was typed. */
   #held: Typed[] = [];
@@ -127,6 +130,8 @@ export class TerminalConnection {
   /** One word at a time is timed: when it went out, and how many bytes its answer counts at least. */
   #asked: { at: number; bytes: number } | undefined;
   #takes: number | undefined;
+  /** Whether somebody else looks at the terminal; undefined until the PC has said so on this connection. */
+  #company: boolean | undefined;
   /** The size of the last whole screen, which this viewer has made (`yours`) or somebody else. */
   #has: { grid: Grid; yours: boolean } | undefined;
 
@@ -162,6 +167,8 @@ export class TerminalConnection {
   readonly line = (): Line => this.#line;
   /** How long a word to the PC and back takes, in milliseconds; undefined until one has. */
   readonly roundTrip = (): number | undefined => this.#takes;
+  /** Whether what is typed goes to the program at once, and nobody else types there as far as the PC knows. */
+  readonly byItself = (): boolean => this.#goes() && !this.#held.length && this.#line.types && this.#company === false;
   readonly subscribe = (changed: () => void): (() => void) => {
     this.#changed.add(changed);
     return () => { this.#changed.delete(changed); };
@@ -253,8 +260,12 @@ export class TerminalConnection {
       this.#decide();
     }, next.length ? this.#apart - performance.now() : 100);
     for (const typed of goes) this.#send(typed);
-    if (isOpen) return;
+    if (isOpen) {
+      if (stays.length) this.#waitForInput();
+      return;
+    }
     this.#held = inOrder(stays, this.#held);
+    if (!this.#typing.length) this.#stopConfirming();
     this.#show(this.#waiting());
   };
 
@@ -330,7 +341,7 @@ export class TerminalConnection {
     window.removeEventListener("online", this.#back);
     document.removeEventListener("visibilitychange", this.#look);
     for (const comes of COMES) window.removeEventListener(comes, this.#front);
-    for (const timer of [this.#retry, this.#quiet, this.#telling, this.#deciding]) clearTimeout(timer);
+    for (const timer of [this.#retry, this.#quiet, this.#telling, this.#deciding, this.#confirming]) clearTimeout(timer);
     this.#socket?.close(1000);
     return asText(left.flatMap(({ bytes, secret, blind }) => secret || blind ? [] : [bytes]));
   }
@@ -343,7 +354,7 @@ export class TerminalConnection {
     const { columns, rows } = this.grid;
     this.#behind = !isHere();
     const asked = {
-      viewer: this.#viewer, columns: String(columns), rows: String(rows), history: String(this.history), wish: String(this.#wish), packed: "1", ...this.#fit ? { fit: this.#fit } : {}, ...this.#behind ? { behind: "1" as const } : {},
+      viewer: this.#viewer, columns: String(columns), rows: String(rows), history: String(this.history), wish: String(this.#wish), packed: "1", company: "1", ...this.#fit ? { fit: this.#fit } : {}, ...this.#behind ? { behind: "1" as const } : {},
       ...this.#mark === undefined ? {} : { mark: this.#mark }, ...this.#blank ? {} : { seen: String(this.#came) }, ...this.#take ? { take: "1" as const } : {},
     } satisfies TerminalQuery;
     const socket = openSocket(`${this.url}?${new URLSearchParams(asked)}`), before = this.#socket;
@@ -364,7 +375,9 @@ export class TerminalConnection {
     if (this.#line.state !== "live") return;
     this.#meant = false;
     this.#stood = -1;
-    this.#show({ state: "lost", since: Date.now() });
+    clearTimeout(this.#confirming);
+    this.#confirming = undefined;
+    this.#show({ state: "lost", since: Date.now(), confirming: false });
   }
   #lost(socket: WebSocket): void {
     if (this.#socket !== socket) return;
@@ -413,23 +426,30 @@ export class TerminalConnection {
       // in the middle of a whole screen all of it has come once that is there
       if (this.#missed === "answer") if (this.#whole) this.#missed = "screen"; else this.#catch();
     }
+    if (word?.type === "company") {
+      this.#company = word.is;
+      this.#turned();
+    }
     if (word?.type === "screen") {
       // it takes the place of one that was not whole yet, whose frames need not be shown any more
       if (this.#whole) this.#shown += this.#whole.parts.length + 1;
       this.#came++;
       this.#has = { grid: { columns: word.columns, rows: word.rows }, yours: word.yours === true };
-      this.#whole = { grid: word, whose: word.yours ? "yours" : word.theirs ? "theirs" : null, parts: [] };
+      this.#whole = { grid: word, whose: word.yours ? "yours" : word.theirs ? "theirs" : null, kept: word.kept === true, parts: [] };
     }
     if (word?.type === "shown" && this.#whole) {
-      const { grid, whose, parts } = this.#whole;
+      const { grid, whose, kept, parts } = this.#whole;
       this.#whole = null;
       // the word that opened it and this one are shown with it
       this.#came++;
-      this.#account(this.screen.show(grid, whose, joined(parts)), parts.length + 2, 0);
+      this.#account(this.screen.show(grid, whose, joined(parts), kept), parts.length + 2, 0);
       // where the PC goes on, more of what was missed may come behind it
       if (this.#missed === "screen") this.#catch();
     }
-    if (word?.type === "end") this.#show({ state: word.why, since: Date.now() });
+    if (word?.type === "end") {
+      this.#stopConfirming();
+      this.#show({ state: word.why, since: Date.now() });
+    }
   }
 
   #print(bytes: Uint8Array): void {
@@ -488,6 +508,7 @@ export class TerminalConnection {
     this.#heard();
     this.#unpack = packed ? unpacker() : (bytes) => bytes;
     this.#greeted = true;
+    this.#company = undefined;
     this.#take = this.#blank = false;
     this.#mark = mark;
     this.#missed = goes_on ? "answer" : "screen";
@@ -520,17 +541,37 @@ export class TerminalConnection {
 
   #hasTyped(bytes: number): void {
     let more = bytes - this.#typed;
-    this.#typed = Math.max(this.#typed, bytes);
+    if (more <= 0) return;
+    this.#typed = bytes;
     while (more > 0 && this.#typing.length) {
       const first = this.#typing[0]!;
       if (first.bytes.length > more) { this.#typing[0] = { ...first, bytes: first.bytes.subarray(more) }; break; }
       more -= first.bytes.length;
       this.#typing.shift();
     }
+    // A receipt, not another key, starts the wait afresh. A reply that counted no new bytes did not help.
+    this.#stopConfirming();
+    if (this.#typing.some((part) => !isMouse(part.bytes))) this.#waitForInput();
+  }
+
+  #stopConfirming(): void {
+    clearTimeout(this.#confirming);
+    this.#confirming = undefined;
+    if (this.#line.confirming) this.#show({ confirming: false });
+  }
+
+  /** A receipt or the PC's list may be the missing answer. Do not show what the person typed. */
+  #waitForInput(): void {
+    if (this.#line.confirming || this.#confirming !== undefined) return;
+    this.#confirming = setTimeout(() => {
+      this.#confirming = undefined;
+      if (this.#line.state === "live" && this.#typing.some((part) => !isMouse(part.bytes))) this.#show({ confirming: true });
+    }, 400);
   }
 
   #send(typed: Typed): void {
     typed.went = true;
+    if (!isMouse(typed.bytes)) this.#waitForInput();
     this.#socket?.send(typed.bytes);
     this.#timed();
     this.#listen();
@@ -584,8 +625,10 @@ export class TerminalConnection {
     if (Object.entries(line).every(([name, value]) => this.#line[name as keyof Line] === value)) return;
     if (line.held !== undefined && this.#line.held === null) this.#seen = Date.now();
     this.#line = { ...this.#line, ...line };
-    for (const changed of this.#changed) changed();
+    this.#turned();
   }
+  /** Who follows the line looks at it anew. */
+  #turned(): void { for (const changed of this.#changed) changed(); }
 }
 
 /** An Enter, also with other keys held; within a paste that the program takes as one there is none. */

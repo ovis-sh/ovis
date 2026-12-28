@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@ovis/sdk/host";
 import type { ControlState, PersonInput } from "../../../../packages/protocol/browser-control.ts";
-import { host } from "./host.ts";
+import { host } from "../../../../next/bridge/lib/host.ts";
 import { usePageVisible } from "./visibility.ts";
 
 type Requests = Pick<typeof host.browser, "controlState" | "input" | "handBack">;
@@ -20,8 +20,8 @@ const newWheel = (): Wheel => ({ dx: 0, dy: 0, meant: undefined, sending: false,
 
 export interface BrowserControlView {
   state: ControlState | null;
-  /** `seen`: the page or the window that they had before them as they did it (BrowserControlView.tsx). */
-  input: (input: PersonInput, seen: string) => void;
+  /** `seen`: the page or the window that they had before them as they did it, where that matters (BrowserControlView.tsx). */
+  input: (input: PersonInput, seen: string | undefined) => void;
   handBack: () => void;
 }
 
@@ -61,7 +61,7 @@ export function useBrowserControl(panelId: string | null, requests: Requests = h
   // the page as a read made since reading last started answered it: input goes to no page that is not shown
   const shown = read !== null && read.panelId === reading ? read : null;
   const target = shown?.panelId ?? null, state = shown?.state ?? null;
-  const input = useCallback((given: PersonInput, seen: string): void => {
+  const input = useCallback((given: PersonInput, seen: string | undefined): void => {
     if (target === null || state === null) return;
     // an Ovis that says nothing of windows takes no name of one
     const panelId = target, meant = state.control?.window === undefined ? undefined : seen;

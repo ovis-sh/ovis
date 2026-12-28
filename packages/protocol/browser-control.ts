@@ -9,19 +9,24 @@
  *   shows the panel. The panel shows that browser's page while the control lasts, a site that refuses to be framed
  *   included.
  * - `profile`: `agent`, the agent browser's own profile, one per PC in Ovis's state folder: what an agent signs in to
- *   stays signed in for the next control. `fresh`: an empty profile asked for at the start, gone with the control.
+ *   stays signed in for the next control. `fresh`: an empty profile asked for at the start, gone with the page.
  *   Neither the viewer's cookies and sign-ins nor the PC user's own browser profile are used, and the agent never
  *   reaches another tab: one control is one page, with the windows that it opens.
  * - `window`: such a window stands in front of the page, the newest of those that are open. It is what the panel shows and
  *   whoever has the page uses, as they would the page (`target_id`, `url` and `title` are its own), until it closes, or one
  *   of them closes it.
+ * - `dialog`: a script of the page has opened one (`alert`, `confirm`, `prompt`), or the page asks whether it may be left. It
+ *   stands still until whoever has it answers: an agent is told so (`browser_dialog_open`) rather than kept waiting.
+ * - `file`: a field of the page asks for one. An agent gives none: it hands the page over, or goes on, and the field gets none.
  * - `agent`: the pane that started it. Only the key that start returned drives it (the server keeps its sha256).
  * - `holder`: who has the page now. `person` from the moment the person uses the page in the panel until they hand it
  *   back or leave it alone for `PERSON_HOLD_MS`, or from the moment they take it, or the agent hands it over with a
  *   reason, until they hand it back, however long that is. Meanwhile the agent can neither act on the page nor learn
  *   what is on it: its actions, reads and screenshots are refused (`browser_control_paused`), the ones under way
  *   included, and none is queued for later.
- * The control ends with that pane, with the panel, or when the agent ends it. One agent drives a page at a time.
+ * The control ends with that pane, with the panel, or when the agent ends it. One agent drives a page at a time. A page whose
+ * agent has ended its control stays open for the person, and the record of it, with nobody who drives it: the same conversation
+ * goes on there with its next start, any other agent gets a new page at the panel's address.
  *
  * Who may do what:
  * - The agent's side (start, act, hand-over, end) is answered only for a caller on this PC: its own loopback, not forwarded,
@@ -94,16 +99,44 @@ export interface ControlAgent {
   terminal_id?: string;
 }
 
-/** What was last done to the page, and by whom: the panel says it. Typed text is never repeated, only its length. */
+/** What was last done to the page, and by whom: the panel says it. Typed text is never repeated, only its length; and of a secret field, or one that nobody could ask about, neither that nor which it was. */
 export interface ControlAction {
   by: ControlHolder;
-  kind: "navigate" | "read" | "click" | "type" | "press" | "scroll" | "screenshot" | "close-window" | "take-over" | "hand-over" | "hand-back";
+  kind: "navigate" | "read" | "click" | "type" | "press" | "scroll" | "screenshot" | "close-window" | "answer-dialog" | "take-over" | "hand-over" | "hand-back";
   /** the element clicked or typed into, as the page names it (its label or text), or the address opened */
   target?: string;
   chars?: number;
   /** why the agent handed the page over, in its own words (`handOverReason`) */
   reason?: string;
   at: number;
+}
+
+/** A dialog that the page or a window of it has open, and waits in for an answer. */
+export interface PageDialog {
+  /** another one with each dialog */
+  id: string;
+  /** `leave`: something written there may be lost if the page is left. It says so in no words of its own */
+  kind: "alert" | "confirm" | "prompt" | "leave";
+  /** the site that asks, such as `accounts.example.com`, which may be that of a frame of the page; "" where it has none */
+  from: string;
+  /** in the page's own words */
+  says: string;
+  /** what a prompt has written there already */
+  value?: string;
+}
+
+/** A file that a field of the page asks for, or of a window of it. The page goes on meanwhile. */
+export interface PageFile {
+  /** another one each time */
+  id: string;
+  /** the site that asks, as with a dialog */
+  from: string;
+  /** the kinds that the field takes, as its `accept` names them; absent where that is any */
+  takes?: string;
+  /** it takes several */
+  many?: true;
+  /** it wants a whole folder */
+  folder?: true;
 }
 
 export interface BrowserControl {
@@ -116,6 +149,10 @@ export interface BrowserControl {
   target_id: string;
   /** whether a window stands in front of the page; absent from an Ovis that shows none, and to an agent while a person holds the page */
   window?: boolean;
+  /** the dialog that is open; absent where none is, and to an agent while a person holds the page */
+  dialog?: PageDialog;
+  /** the file that a field asks for, the first of several; absent as a dialog is */
+  file?: PageFile;
   holder: ControlHolder;
   /**
    * while the person uses it: when the page goes back to the agent unless they act again (server clock, ms); absent for
@@ -200,13 +237,18 @@ export type AgentAction =
   | { kind: "press"; key: string }
   | { kind: "scroll"; dx?: number; dy: number }
   | { kind: "screenshot" }
-  | { kind: "close-window" };
+  | { kind: "close-window" }
+  | AnswerDialog;
+
+/** What whoever has the page says to the `dialog` of that ID: `accept` is its OK, or that the page may be left; `text` is for a prompt, which has its own `value` without. */
+export interface AnswerDialog { kind: "answer-dialog"; dialog: string; accept: boolean; text?: string }
 
 export type ActionResult =
   | { kind: "read"; page: PageRead }
   /** `window` where it is of a window in front of the page, or led there */
   | { kind: "screenshot"; mime: "image/png"; data: string; window?: true }
-  | { kind: "done"; url: string; title: string; window?: true };
+  /** `dialog`: one is open, mostly for what was done just then, as `file` is asked for */
+  | { kind: "done"; url: string; title: string; window?: true; dialog?: PageDialog; file?: PageFile };
 
 /** The person's input in the panel, as on a page of CONTROL_VIEWPORT. */
 export type PersonInput =
@@ -214,7 +256,8 @@ export type PersonInput =
   | { kind: "scroll"; dx: number; dy: number }
   | { kind: "press"; key: string }
   | { kind: "text"; text: string }
-  | { kind: "close-window" };
+  | { kind: "close-window" }
+  | AnswerDialog;
 /**
  * POST `<panel>/control/input`. `target_id`: the control's, of the page or the window whose picture they had before them as
  * they did it, or as they began the word that an input method wrote. It goes to no other that has come in front since. Without
@@ -235,6 +278,12 @@ const isDelta = (value: unknown): value is number => typeof value === "number" &
 const isSelector = (value: unknown): value is string => isText(value, MAX_SELECTOR);
 const record = (value: unknown): Record<string, unknown> | null => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const only = (value: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(value).every((key) => keys.includes(key));
+
+function answerDialog(given: Record<string, unknown>): AnswerDialog | null {
+  const { dialog, accept, text } = given;
+  if (!only(given, ["kind", "dialog", "accept", "text"]) || !isText(dialog, 100) || typeof accept !== "boolean" || (text !== undefined && (typeof text !== "string" || text.length > MAX_TYPED_TEXT))) return null;
+  return { kind: "answer-dialog", dialog, accept, ...(text === undefined ? {} : { text }) };
+}
 
 /** An address the agent may open: any web page, as a panel's page is (browserPanelUrl). */
 export const controlUrl = (given: unknown): string | null => typeof given === "string" ? browserPanelUrl(given) : null;
@@ -273,6 +322,7 @@ export function agentAction(value: unknown): AgentAction | null {
       return only(action, ["kind", "dx", "dy"]) && isDelta(dx) && isDelta(dy) ? { kind: "scroll", dx, dy } : null;
     }
     case "screenshot": case "close-window": return only(action, ["kind"]) ? { kind: action["kind"] } : null;
+    case "answer-dialog": return answerDialog(action);
     default: return null;
   }
 }
@@ -286,6 +336,7 @@ export function personInput(value: unknown): PersonInput | null {
     case "press": return only(input, ["kind", "key"]) && isKey(input["key"]) ? { kind: "press", key: input["key"] } : null;
     case "text": return only(input, ["kind", "text"]) && isText(input["text"], MAX_TYPED_TEXT) ? { kind: "text", text: input["text"] } : null;
     case "close-window": return only(input, ["kind"]) ? { kind: "close-window" } : null;
+    case "answer-dialog": return answerDialog(input);
     default: return null;
   }
 }

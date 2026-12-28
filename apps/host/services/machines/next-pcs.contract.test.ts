@@ -53,6 +53,8 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   expect(told.settings).toEqual({ codexLaunchMode: "readOnly" });
   expect((await fetch(`${a.base}/pc/nobody/v1/load`, { headers: signedIn })).status).toBe(404);
   expect([await status("/v1/alerts"), await status("/v1/here", { method: "POST" }), await status("/v1/counts", { method: "POST" }), await status("/v1/alerts/opened", { method: "POST" })]).toEqual([404, 404, 404, 404]);
+  // refused here, whatever that PC would say: an older one takes a key for a way of its own there
+  for (const method of ["GET", "POST"]) expect(await (await ask("/v1/way", { method })).json()).toEqual({ error: { code: "not_found", message: "Only this PC itself has that" } });
 
   const watcher = { authorization: `Device ${a.devices.pair(a.devices.startPairing().code, "Viewer", "watch")!.token}` };
   expect([
@@ -103,6 +105,9 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   await until(() => said.length === 1 && written(a.dir).length === 3 && written(b.dir).length === 3);
   page.close();
   expect(said).toEqual([{ type: "page", uses: true, page: null }]);
+  // and a file for it, which comes there from that window too
+  const gives = (headers: Record<string, string>) => fetch(`${a.base}/pc/${id}/v1/panes/w9%3Ap9/browser/pieces?name=cv.pdf&of=of-one-file&by=w&size=3`, { method: "POST", headers }).then(async (answer) => [answer.status, await answer.json()]);
+  expect([await gives(signedIn), await gives({ ...phone, origin: a.base })]).toMatchObject([[403, { error: { code: "browser_control_person_only" } }], [200, { there: 0 }]]);
   const typed = ["ws input", "ws browser-input"];
   expect(written(a.dir)).toEqual([["Phone", "POST /pc/:id/v1/layout close", { pane: "w9:p9", pc: id }], ...typed.map((what) => ["Phone", what, { pane: "w9:p9", pc: id }])]);
   expect(written(b.dir).map(([, ...line]) => line)).toEqual([["POST /v1/layout close", { pane: "w9:p9" }], ...typed.map((what) => [what, { pane: "w9:p9" }])]);

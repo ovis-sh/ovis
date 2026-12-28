@@ -46,6 +46,8 @@ export class ScriptedPc {
   readonly #queued = new Map<string, Pick<Chat, "queue" | "now">>();
   /** Those of which no record is found: their terminal is the chat. */
   readonly unread = new Set<string>();
+  /** So many rows more their terminals have, under one that is wider than a phone. */
+  rows = 0;
   /** By pane, what its program runs and offers. */
   readonly runs = new Map<string, Runs>();
   readonly models = new Map<string, Models>();
@@ -93,6 +95,10 @@ export class ScriptedPc {
   preferences: Record<string, unknown> = {};
   preferencesRev = 0;
   preferencesFail = false;
+  /** Panes that it knows to be locked, though its list has not told of it. */
+  readonly guards = new Set<string>();
+  /** Its list tells of a new lock only once the way puts it there. */
+  pinsLate = false;
   preferences403 = false;
   readonly preferencesPut: Record<string, unknown>[] = [];
   readonly preferencesPuts: { settings: Record<string, unknown>; expected_revision?: number | undefined }[] = [];
@@ -108,11 +114,20 @@ export class ScriptedPc {
   updateRefusal: { code: string; message: string } | null = null;
   readonly updateAsks: { path: string; body: unknown }[] = [];
   countsBlocked = false;
+  /** What else than its runtime goes out. */
+  countsSent: unknown = undefined;
   /** What it counts is not read, though it takes a change. */
   countsUnread = false;
   /** The herdr of this PC as the host tells of it; null where it cannot be updated from here. */
   herdrUpdate: { phase: "idle" | "updating" | "error"; output: string | null; finished_at?: string } | null = null;
   tailscale: "missing" | "stopped" | "running" = "running";
+  /** The PC as its system calls it; the address that Tailscale has for it, or the command that would give it one, and why it refuses that. */
+  platform = "linux";
+  servingUrl: string | null = null;
+  serveCommand: string | null = null;
+  serveRefusal: { code: string; operator?: true } | null = null;
+  /** What was asked of Tailscale. */
+  readonly tailscaleAsks: string[] = [];
   /** Host-typed settings page answers and refusals for Agents, Models, Usage and Runtime. */
   catalog: AgentCatalogResponse | null = null;
   catalogFail = false;
@@ -125,6 +140,14 @@ export class ScriptedPc {
   /** The addresses that an alert was sent to try them, and what came of it where that is not 204. */
   readonly alertsTried: string[] = [];
   alertTryFails: { status: number; code: string } | null = null;
+  /** By what somebody writes as the address of a repository, an issue or a pull request, what is there; and what was cloned, once `cloning` is over, unless `noClone` says why not. */
+  readonly gits = new Map<string, Record<string, unknown>>();
+  readonly gitsAsked: string[] = [];
+  readonly cloned: unknown[] = [];
+  cloning: Promise<void> = Promise.resolve();
+  noClone: string | null = null;
+  /** There is no git on it. */
+  noGit = false;
   /** What the routes of today's screens answer about its pull requests, by route and number, and by the job of a log; and what was asked. */
   readonly pulls = new Map<string, unknown>();
   readonly pullsAsked: string[] = [];
@@ -187,8 +210,9 @@ export class ScriptedPc {
   }
   async part(path: string): Promise<void> {
     this.parts.push(path);
-    for (const [file, until] of this.#late) if (file.test(path)) await until;
+    await this.#comes(path);
   }
+  async #comes(path: string): Promise<void> { for (const [file, until] of this.#late) if (file.test(path)) await until; }
   /** POST agent-catalog/install as the host answers it (apps/host/panes/agent-catalog-install.ts). */
   async install(request: Request): Promise<Response> {
     if (this.watch) { this.forbidden += 1; return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 }); }
@@ -217,6 +241,8 @@ export class ScriptedPc {
   onAgentUpdate: ((agent: string) => void | Promise<void>) | null = null;
   /** Hung: nothing is answered or said, and nothing closes either. */
   hung = false;
+  /** Its news does not begin yet, as over a slow line, and all else is answered. */
+  silent = false;
   /** Its news comes over a request alone, as through a proxy that knows no WebSockets. */
   requests = false;
   /** Loses the next so many: the answer to one that types or opens something, after it was carried out, or the word that a pane was looked at. */
@@ -256,6 +282,8 @@ export class ScriptedPc {
   /** So many times more it does not hear that somebody is there. */
   hereFails = 0;
 
+  /** Why no sign-in begins. */
+  signInRefusal: { code: string; message: string } | null = null;
   /** What the sign-in that somebody follows shows now, and all that was asked of it. */
   signIn = { url: null as string | null, user_code: null as string | null, wants_code: false, ended: false, succeeded: undefined as boolean | undefined, account: null as string | null };
   readonly signIns: string[] = [];
@@ -374,7 +402,7 @@ export class ScriptedPc {
 
   async fetch(request: Request, path: string, query: URLSearchParams, behind: ReadonlyMap<string, ScriptedPc>): Promise<Response> {
     if (this.off) return new Response(null, { status: 502 });
-    if (this.hung) return new Promise(() => {});
+    if (this.hung || (this.silent && path === "/v1/events")) return new Promise(() => {});
     if (path === "/v1/events") return this.events(query, behind);
     if (path === "/v1/look") {
       const { reader, panes } = Look.parse(await request.json());
@@ -444,6 +472,7 @@ export class ScriptedPc {
       await this.part(path);
       const change = Change.parse(await request.json());
       this.layouts.push(change);
+      if (this.guards.has("pane" in change ? change.pane : "tab" in change ? change.tab.replace(/-tab$/, "") : "") && change.do.startsWith("close")) return Response.json({ error: { code: "not_done", message: "An agent there is locked. Unlock it in its menu first." } }, { status: 409 });
       if (this.cuts && "resting" in change) return Response.json({ error: { code: this.cuts, message: "Refused" } }, { status: 409 });
       if (this.refuses && change.do === "order_workspaces") return Response.json({ error: { code: this.because, message: this.refuses } }, { status: 409 });
       const made = this.onChange ? Response.json({ pane: await this.onChange(change) } satisfies Changed) : this.#layout(change);
@@ -452,7 +481,7 @@ export class ScriptedPc {
     if (path === "/v1/page") return this.pageHost();
     if (path === "/v1/pages") return Response.json({ pages: this.held } satisfies HeldPages);
     if (path === "/v1/files") return this.#file(request, query);
-    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|now|files|pieces|chat|commands|aside|seen|changes|model|later|find|work|lines|view)(?:\/(.+))?$/.exec(path) ?? [];
+    const [, id, what, entry] = /^\/v1\/panes\/([^/]+)\/(answer|message|stop|now|files|(?:browser\/)?pieces|chat|commands|aside|seen|changes|model|later|find|work|lines|view)(?:\/(.+))?$/.exec(path) ?? [];
     if (!what) return new Response(null, { status: 404 });
     const pane = decodeURIComponent(id!);
     if (this.delayMs) await Bun.sleep(this.delayMs);
@@ -474,6 +503,7 @@ export class ScriptedPc {
       return entry ? Response.json(this.details.get(decodeURIComponent(entry)) ?? { given: {}, answer: null }) : this.#chat(helper === null ? pane : `${pane}/${helper}`, query, helper, task);
     }
     if (what === "changes") await this.part(path);
+    if (what === "changes" && this.noGit) return Response.json({ error: { code: "git_unavailable", message: "git is not installed on this PC" } }, { status: 409 });
     if (what === "changes") return query.has("path") ? new Response(this.patches.get(query.get("path")!)) : Response.json(this.compared.get([query.get("of"), query.get("base")].filter(Boolean).join(" ")) ?? this.changes);
     if (what === "aside") {
       const asked = await request.json() as AsideQuestion;
@@ -507,7 +537,7 @@ export class ScriptedPc {
       if (status === "done" && (since ?? null) === seen.since) this.change(pane, { status: "idle" });
       return new Response(null, { status: 204 });
     }
-    if (what === "pieces") {
+    if (what.endsWith("pieces")) {
       const [name, of, by, at, size] = ["name", "of", "by", "at", "size"].map((key) => query.get(key)!) as [string, string, string, string | null, string], known = this.#pieces.get(of) ?? { bytes: Buffer.alloc(0), by, until: 0 }, wait = known.until - Date.now();
       if (known.by !== by && wait > 0) return Response.json({ there: known.bytes.length, waits: Math.min(wait, 200) } satisfies Piece);
       this.#pieces.set(of, Object.assign(known, { by, until: Infinity }));
@@ -522,9 +552,12 @@ export class ScriptedPc {
       if (at === null || there < Number(size)) return Response.json({ there } satisfies Piece);
       this.uploaded = known.bytes;
       this.uploads.push({ name, size: there });
-      return Response.json({ there, path: `/shop/.ovis/${name}` } satisfies Piece);
+      return Response.json({ there, path: `${what === "pieces" ? "/shop/.ovis" : "/lent"}/${name}` } satisfies Piece);
     }
-    const receipt = this.#act(pane, what, await request.json() as { request: string });
+    const body = await request.json() as { request: string };
+    // `hold` has these come late too, under their pane and name
+    await this.#comes(`${pane}/${what}`);
+    const receipt = this.#act(pane, what, body);
     if (what === "model") await this.changing;
     if (this.loseNext > 0) { this.loseNext -= 1; return new Response(null, { status: 504 }); }
     return Response.json(receipt);
@@ -553,6 +586,25 @@ export class ScriptedPc {
     this.usage = { providers: gone ? rest(providers) : [...rest(providers), one], removed: gone ? [...rest(removed), one] : rest(removed) };
     return new Response(null, { status: 204 });
   }
+  /** The sign-ins that the hub waits for, by their state, and what was asked of them. */
+  readonly hubSignIns = new Map<string, "wait" | "ok">();
+  readonly hubSignInAsks: string[] = [];
+  async signInThere(request: Request, what: string, state: string | null): Promise<Response> {
+    const no = (code: string, message: string, status: number): Response => Response.json({ error: { code, message } }, { status });
+    const asked = request.method === "POST" ? await request.json() as { provider: string; state?: string; redirect_url?: string } : null, one = asked?.state ?? state;
+    if (request.method !== "GET") this.hubSignInAsks.push([request.method, what, asked?.provider, one, asked?.redirect_url].filter(Boolean).join(" "));
+    if (what === "login" && asked) {
+      const made = `s${this.hubSignInAsks.length}`;
+      this.hubSignIns.set(made, "wait");
+      return Response.json({ url: `https://hub.example/authorize?state=${made}`, state: made });
+    }
+    const now = this.hubSignIns.get(one ?? "");
+    if (now === undefined) return no("cliproxy_login_expired", "Hub login expired. Start again.", 400);
+    if (what === "callback" && !asked?.redirect_url?.includes(`state=${one}`)) return no("cliproxy", "Invalid Hub request", 400);
+    if (what === "callback" || now === "ok" || request.method === "DELETE") this.hubSignIns.delete(one!);
+    if (what === "callback") this.hubSignIns.set(one!, "ok");
+    return Response.json({ status: request.method === "GET" ? now : "ok" });
+  }
   /** As apps/host/routes/cliproxy-routes.ts: another address needs the key again, and the key is never told. */
   async throughHub(request: Request): Promise<Response> {
     if (request.method === "GET") return this.accountsUnread ? new Response(null, { status: 503 }) : Response.json(this.hub);
@@ -568,6 +620,7 @@ export class ScriptedPc {
   async login(request: Request, path: string): Promise<Response> {
     if (request.method === "GET") return Response.json(this.signIn);
     const asked = await request.json() as Record<string, unknown>;
+    if (path === "" && this.signInRefusal) return Response.json({ error: this.signInRefusal }, { status: 409 });
     this.signIns.push([path, ...Object.values(asked)].filter(Boolean).join(" "));
     if (path === "/code") await this.part("usage/login/code");
     return path || !asked["follow"] ? path ? new Response(null, { status: 204 }) : Response.json({ pane_id: "pay" }) : Response.json({ login_id: "one" });
@@ -713,7 +766,7 @@ export class ScriptedPc {
 
   /** Of a pane, or of a `helper` of its agent, who works on a `task`. */
   #chat(pane: string, query: URLSearchParams, helper: string | null, task?: Task): Response {
-    if (this.unread.has(pane)) return Response.json({ from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: `Only the terminal — ${"an unwrapped wide line from the terminal ".repeat(6)}/shop${"/a-long-folder".repeat(20)} last-word` }], before: null, after: null } satisfies Chat);
+    if (this.unread.has(pane)) return Response.json({ from: "screen", conversation: null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: `Only the terminal — ${"an unwrapped wide line from the terminal ".repeat(6)}/shop${"/a-long-folder".repeat(20)} last-word${Array.from({ length: this.rows }, (_, at) => `\nrow ${at}`).join("")}` }], before: null, after: null } satisfies Chat);
     const all = this.chats.get(pane) ?? [], conversation = this.#conversationOf(pane);
     // of one that has become shorter it tells all anew
     const same = query.get("conversation") === conversation && Number(query.get("after")) <= all.length, before = same ? query.get("before") : null, after = same ? query.get("after") : null;
@@ -776,14 +829,14 @@ export class ScriptedPc {
 
 const ENTRY = /(<script type="module"[^>]* src=")([^"]+)"/, BEFORE = "/next/assets/before.js";
 /** The built client and the scripted PCs behind one address, as an Ovis serves them: the first is the PC itself, the others are at /pc/:id. */
-export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, port = 0, first = false): ReturnType<typeof Bun.serve> {
+export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, port = 0): ReturnType<typeof Bun.serve> {
   const page = async (): Promise<Response> => {
     const pc = pcs().get("")!, html = await Bun.file(join(dist, "next", "index.html")).text();
     await pc.part("page");
     if (pc.halfPage) return new Response(new ReadableStream({ async pull(to) { to.enqueue("<!doctype html>"); await Bun.sleep(50); to.error(); } }), { headers: { "content-type": "text/html; charset=utf-8" } });
     const now = pc.before ? html.replace(ENTRY, `$1${BEFORE}"`) : html;
-    // as a PC serves it (apps/host/routes/static.ts): one that opens the new screens first says so in it, and no script that stands in the page itself runs
-    return new Response(first ? now.replace("</title>", `</title><meta name="${FIRST}" content="1" />`) : now, { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } });
+    // as a PC serves it (apps/host/routes/static.ts): it says that these screens come first there, and no script that stands in the page itself runs
+    return new Response(now.replace("</title>", `</title><meta name="${FIRST}" content="1" />`), { headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": "script-src 'self' 'wasm-unsafe-eval'" } });
   };
   return Bun.serve<Viewing | Browsing | Telling>({
     port, hostname: "127.0.0.1", idleTimeout: 0,
@@ -796,9 +849,10 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       const [, looksAt, what] = /^\/v1\/panes\/([^/]+)\/(terminal|browser)$/.exec(path ?? "") ?? [], pc = looksAt && pcs().get(other ?? ""), pane = decodeURIComponent(looksAt ?? "");
       if (pc) return !pc.off && server.upgrade(request, { data: { ...what === "browser" ? { browser: pc.browser(pane) } : { terminal: pc.terminal(pane) }, query: searchParams } }) ? undefined : new Response(null, { status: 502 });
       // an Ovis from before these screens answers with its page whatever it does not know
+      if (pathname === "/" && pcs().get("")!.old) return new Response("<!doctype html><title>Ovis</title>The earlier screens", { headers: { "content-type": "text/html" } });
       if (path && pcs().get("")!.old) return new Response("<!doctype html>", { headers: { "content-type": "text/html" } });
       const news = path === "/v1/events" && request.headers.has("upgrade") ? pcs().get(other ?? "") : undefined;
-      if (news && !news.hung) return !news.off && !news.requests && server.upgrade(request, { data: telling(news.events(searchParams, pcs())) }) ? undefined : new Response(null, { status: 502 });
+      if (news && !news.hung && !news.silent) return !news.off && !news.requests && server.upgrade(request, { data: telling(news.events(searchParams, pcs())) }) ? undefined : new Response(null, { status: 502 });
       if (path) return await pcs().get(other ?? "")?.fetch(request, path, searchParams, pcs()) ?? new Response(null, { status: 502 });
       // the first one hands out the page too. One that is an earlier Ovis now is there again
       if (pcs().get("")!.off && !pcs().get("")!.old) return new Response(null, { status: 502 });
@@ -816,11 +870,12 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         if (request.headers.get("x-herdr-machine") !== "1") return Response.json({ error: { code: "invalid_machine_request", message: "Use PC controls from this app" } }, { status: 403 });
         if (request.headers.get(UPDATE_HEADER) !== "1") return Response.json({ error: { code: "forbidden", message: "Only the owner's own signed-in or paired devices can change this PC's PCs, from this app's own page." } }, { status: 403 });
         if (own.watch) return Response.json({ error: { code: "read_only", message: "this device can only watch" } }, { status: 403 });
+        await own.part(pathname);
         if (own.dev.machineFail) return Response.json({ error: { code: "machine_request_failed", message: own.dev.machineFail } }, { status: 500 });
         own.keeps.push([kept, request.method, await request.json().catch(() => null)]);
         return Response.json({ ok: true });
       }
-      if (/^\/api\/(?:machines\/address$|devices(?:\/|$)|relay\/|auth$)/.test(pathname)) await pcs().get("")!.part(pathname);
+      if (/^\/api\/(?:machines\/address$|devices(?:\/|$)|relay\/|auth$|account\/status$)/.test(pathname)) await pcs().get("")!.part(pathname);
       const devicesAnswer = await handleDevicesApi(request, pathname, searchParams, pcs());
       if (devicesAnswer) return devicesAnswer;
       if (pathname.startsWith("/api/fonts")) {
@@ -832,6 +887,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       }
       if (pathname === "/api/usage") return pcs().get("")!.accountsUnread ? new Response(null, { status: 503 }) : Response.json(pcs().get("")!.usage);
       if (pathname === "/api/usage/accounts") return await pcs().get("")!.accounts(request);
+      if (pathname.startsWith("/api/cliproxy/")) return await pcs().get("")!.signInThere(request, pathname.slice("/api/cliproxy/".length), searchParams.get("state"));
       if (pathname === "/api/cliproxy") return await pcs().get("")!.throughHub(request);
       if (pathname.startsWith("/api/usage/login")) return await pcs().get("")!.login(request, pathname.slice("/api/usage/login".length));
       const [installs, onPc = ""] = /^\/api\/(?:machines\/([^/]+)\/)?agent-catalog\/install$/.exec(pathname) ?? [];
@@ -841,6 +897,15 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         own.alertsTried.push((await request.json() as { endpoint: string }).endpoint);
         await own.part("push/test");
         return fails ? Response.json({ error: { code: fails.code, message: fails.code } }, { status: fails.status }) : new Response(null, { status: 204 });
+      }
+      const [, gitPc = "local", gitSub] = /^\/api\/(?:machines\/([^/]+)\/)?workspace\/(git-resolve|clone)$/.exec(pathname) ?? [], ofGit = gitSub && pcs().get(gitPc === "local" ? "" : gitPc);
+      if (ofGit) {
+        const asked = await request.json() as { input: string; target_dir: string }, no = (code: string, status: number): Response => Response.json({ error: { code, message: code } }, { status });
+        if (ofGit.noGit) return no("git_unavailable", 409);
+        if (gitSub === "git-resolve") { ofGit.gitsAsked.push(asked.input); const found = ofGit.gits.get(asked.input); return found ? Response.json(found) : no("invalid_git_target", 400); }
+        ofGit.cloned.push(asked);
+        await ofGit.cloning;
+        return ofGit.noClone ? no(ofGit.noClone, 422) : Response.json({ path: asked.target_dir.replace("~", "/home/me"), cloned_via: "https" });
       }
       const [, pullPc = "local", pullSub] = /^\/api\/(?:machines\/([^/]+)\/)?workspace\/(prs?|pr\/log)$/.exec(pathname) ?? [], ofPulls = pullSub && pcs().get(pullPc === "local" ? "" : pullPc);
       if (ofPulls) {
@@ -860,7 +925,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         }
         return target.integrationsFail ? Response.json({ error: { code: "failed", message: "integrations failed" } }, { status: target.integrationsFail === 404 ? 404 : 503 }) : Response.json(target.integrations satisfies IntegrationsResponse);
       }
-      const [, apiPc, apiPath] = /^(?:\/pc\/([^/]+))?(\/api\/(?:preferences|telemetry|updates(?:\/(?:check|install))?|herdr\/update|access|agent-catalog|integrations|agent-skills|agents\/models|usage\/statusline|health|runtime\/move|runtime))$/.exec(pathname) ?? [];
+      const [, apiPc, apiPath] = /^(?:\/pc\/([^/]+))?(\/api\/(?:preferences|telemetry|updates(?:\/(?:check|install))?|herdr\/update|access(?:\/tailscale\/(?:serve|open))?|agent-catalog|integrations|agent-skills|agents\/models|usage\/statusline|health|runtime\/move|runtime))$/.exec(pathname) ?? [];
       if (apiPath) {
         const target = pcs().get(apiPc ?? "");
         if (!target || (target.off && !target.old)) return new Response(null, { status: 502 });
@@ -871,7 +936,17 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
           target.updateAsks.push({ path: apiPath, body: await request.json().catch(() => null) });
           return target.updateRefusal ? Response.json({ error: target.updateRefusal }, { status: 409 }) : Response.json({ accepted: true }, { status: 202 });
         }
-        if (apiPath === "/api/access") return Response.json({ port: 7317, platform: "linux", tailscale: { state: target.tailscale } });
+        const access = (): object => ({ port: 7317, platform: target.platform, tailscale: { state: target.tailscale, dns_name: null, serving_url: target.servingUrl, serve_command: target.servingUrl ? null : target.serveCommand, serve_url: null } });
+        if (apiPath === "/api/access") return Response.json(access());
+        if (apiPath.startsWith("/api/access/tailscale/")) {
+          if (request.headers.get("x-herdr-machine") !== "1") return Response.json({ error: { code: "invalid_origin", message: "Use controls from this app" } }, { status: 403 });
+          const what = apiPath.slice("/api/access/tailscale/".length);
+          target.tailscaleAsks.push(what);
+          if (what === "open") return target.platform === "linux" ? Response.json({ error: { code: "tailscale_app_unavailable", message: "This PC has no Tailscale app to open." } }, { status: 409 }) : new Response(null, { status: 204 });
+          if (target.serveRefusal) return Response.json({ error: { ...target.serveRefusal, message: "Tailscale did not serve Ovis here." } }, { status: 409 });
+          target.servingUrl = "https://workstation.tail1234.ts.net";
+          return Response.json(access());
+        }
         if (apiPath === "/api/herdr/update") {
           if (request.method === "POST") {
             if (request.headers.get(UPDATE_HEADER) !== "1") return Response.json({ error: { code: "invalid_update_request", message: "Use the update controls from this app." } }, { status: 403 });
@@ -945,7 +1020,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
             if (typeof change?.enabled === "boolean") target.telemetryEnabled = change.enabled;
           } else if (target.countsUnread) return new Response(null, { status: 503 });
           const runtime = (target.entities.get("pc") as Pc | undefined)?.runtime ?? "herdr";
-          return Response.json({ enabled: target.telemetryEnabled, blocked_by_env: target.countsBlocked, notice_seen: true, next: null, settings_list: target.telemetryList, counts_generation: 1, active: { runtime } } satisfies Counts & Record<string, unknown>);
+          return Response.json({ enabled: target.telemetryEnabled, blocked_by_env: target.countsBlocked, notice_seen: true, next: null, settings_list: target.telemetryList, counts_generation: 1, active: { runtime }, counts: target.countsSent } satisfies Counts & Record<string, unknown>);
         }
         if (request.method === "GET") return Response.json({ revision: target.preferencesRev, settings: target.preferences });
         if (request.method === "PUT") {
@@ -964,7 +1039,10 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
           const entity = target.entities.get("pc") as Pc | undefined;
           if (entity) {
             const showUsage = target.preferences["showUsage"];
-            target.put({ ...entity, settings: projectNextSettings(target.preferences), ...typeof showUsage === "boolean" && { usage: showUsage } });
+            // as apps/host/services/next-pins.ts tells them
+            const { agentLocks, lockedAgents } = target.preferences, locks = agentLocks === true && Array.isArray(lockedAgents) ? lockedAgents : [];
+            const pins = target.pinsLate ? undefined : entity.pins?.map(({ pc, kind, id }) => ({ ...pc !== undefined && { pc }, kind, id, ...pc === undefined && kind === "pane" && locks.includes(`local:${id}`) && { locked: true } }));
+            target.put({ ...entity, ...pins && { pins }, settings: projectNextSettings(target.preferences), ...typeof showUsage === "boolean" && { usage: showUsage } });
           }
           return Response.json({ revision: target.preferencesRev, settings: target.preferences });
         }
@@ -979,7 +1057,8 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
       // as app.ovis.sh has it, for the way of a phone app
       if (/^\/s\/[^/]+\/~render$/.test(pathname)) return pcs().get("")!.pageHost();
       if (pathname === "/sw.js") return new Response(Bun.file(join(import.meta.dir, "..", "client", "sw.js")));
-      return pathname.startsWith("/next") ? await page() : new Response(null, { status: 404 });
+      // a browser asks for icons and the like by itself, which a PC has as files
+      return /^\/(?:api\/|icons\/|(?!index\.html$)[^/]+\.\w+$)/.test(pathname) ? new Response(null, { status: 404 }) : await page();
     },
     websocket: {
       open: (wire) => { if (isLook(wire)) wire.data.terminal.open(wire); else if (isBrowsing(wire)) wire.data.browser.open(wire); else void (wire.data as Telling).tell(wire); },

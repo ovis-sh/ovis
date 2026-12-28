@@ -18,8 +18,8 @@ import { COUNTS_ON } from "../../../../packages/protocol/telemetry-notice.ts";
 import { harnessOf, type TelemetryAction, type TelemetryActionSource, type TelemetryCounter, type TelemetryCountsChange, type TelemetryOpenWay, type TelemetryShown, type TelemetryStatus, type TelemetryViewSource, type TelemetryWidth } from "../../../../packages/protocol/telemetry.ts";
 import type { PaneView } from "./actions.ts";
 import { changeTelemetry, fetchTelemetry, onTelemetryStatus } from "./api.ts";
-import { onFeatureUse } from "./featureUse.ts";
-import { cameFromNext } from "./otherClient.ts";
+import { onFeatureUse } from "../../../../next/bridge/lib/featureUse.ts";
+import { cameFromNext } from "../../../../next/bridge/lib/otherClient.ts";
 import { SHEET_QUERY } from "./sheets.ts";
 
 export const FLUSH_MS = 60_000;

@@ -10,9 +10,9 @@ import { later } from "./later.ts";
 import { within } from "./outbox.ts";
 import { Mark, matching, settingsLink } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
-import { pcOf } from "./pcs.ts";
+import { isOn, pcOf } from "./pcs.ts";
 import { pending, set, settings } from "./settings.ts";
-import { BTN, BTN_GHOST, Card, Choice, Fold, Found, INPUT, pcApi, Row, says, Segmented, Sought, SwitchRow, Toggle } from "./settings-parts.tsx";
+import { BTN, BTN_GHOST, Card, Choice, Fold, Found, INPUT, pcApi, Row, says, Segmented, Sought, SwitchRow, Toggle, Unreached } from "./settings-parts.tsx";
 import { GroupNames } from "./settings-groups.tsx";
 import { isHeard, sharedValue } from "./settings-sync.ts";
 import { Sure } from "./sure.tsx";
@@ -24,7 +24,7 @@ import type { SettingsWords } from "./words/settings/en.ts";
 
 export type AgentSettingsPageId = "agents" | "permissions" | "models" | "usage" | "runtime" | "experimental";
 const useSignIn = later(() => import("./signin.tsx")), useAccounts = later(() => import("./settings-accounts.tsx"));
-const useWords = later(async () => (language === "ko" ? await import("./words/settings/agents-ko.ts") : await import("./words/settings/agents-en.ts")).agentsWords);
+const useWords = later(async () => (language === "ko" ? await import("./words/settings/agents-ko.ts") : language === "ja" ? await import("./words/settings/agents-ja.ts") : language === "zh" ? await import("./words/settings/agents-zh.ts") : await import("./words/settings/agents-en.ts")).agentsWords);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v), rawText = (v: unknown): string => typeof v === "string" ? v : JSON.stringify(v);
 const barePc = (id: string): string => id.replace(/^(?:account|shell-pc)-(?=[0-9a-f]{32}$)/, "");
 /** What a PC says of the models of an agent; null where it has no list of them. */
@@ -79,7 +79,7 @@ function SkillsCard({ own, watchOnly, w }: { own: PcView; watchOnly: boolean; w:
   };
   if (!status && !error) return null;
   const copies = status?.skills.flatMap((s) => s.copies) ?? [], missing = copies.some((c) => c.state === "missing"), ours = copies.some((c) => c.state === "installed");
-  return <Card>
+  return <Card group="agent-skills">
     <Row icon={BookOpen} label={w.agents.skills} help={w.agents.skillsDesc} state={status?.removed && <span className="text-notice">{w.agents.skillsRemoved}</span>} wide>
       {!watchOnly && status && <span className="flex flex-wrap gap-2">
         {(missing || status.outdated || status.removed) && <button type="button" className={BTN} disabled={busy} onClick={() => void act("install")}>{status.outdated && !status.removed ? w.agents.skillsUpdate(status.app_version) : w.agents.skillsInstall}</button>}
@@ -123,6 +123,10 @@ function AgentsPage({ pcs, own, watchOnly, w }: { pcs: readonly PcView[]; own: P
   const integrations = ints?.addr === target.address ? ints.list : [], installed = catalog?.agents.filter((a) => a.state.installed === true) ?? [], installable = catalog?.agents.filter((a) => a.state.installed === false && a.install !== null) ?? [];
   const intFor = (a: AgentCatalogRow): AgentIntegration | null => integrations.find((i) => i.target === a.id || a.detect.binaries.includes(i.command)) ?? null;
   const otherInts = integrations.filter((i) => !installed.some((a) => intFor(a)?.target === i.target) && (i.available || i.state !== "not_installed"));
+  // where none is there somebody comes to install one: the list stands open and first, and stays so as they come
+  const bare = useRef<{ of: string; is: boolean }>(undefined);
+  if (catalog && bare.current?.of !== target.address) bare.current = { of: target.address, is: installed.length === 0 };
+  const isBare = catalog !== null && bare.current?.is === true;
   const chosen = installed.find((a) => a.id === picked) ?? installed[0], limits = [...target.entities.values()].filter((e): e is Limit => e.kind === "limit"), usageOn = pending.has("showUsage") ? settings.usage : (pcOf(own)?.usage ?? settings.usage);
   const standing = (a: AgentCatalogRow) => {
     const provider = isLocal ? a.sign_in?.provider ?? null : null, accs = provider && usageOn ? limits.filter((l) => l.agent === provider) : [], probs = accs.filter((x) => x.problem !== null && x.problem !== "resting");
@@ -139,11 +143,17 @@ function AgentsPage({ pcs, own, watchOnly, w }: { pcs: readonly PcView[]; own: P
     {intg ? <div className={FACT}><IntegrationRow integration={intg} label={w.agents.sessionResume} w={w} /></div> : ints?.addr === target.address && <p>{w.agents.noResume(a.name)}</p>}
   </div>; };
   const toggle = (id: string) => setOpen((cur) => { const next = new Set(cur); if (!next.delete(id)) next.add(id); return next; });
+  const others = !watchOnly && catalog && <>
+    {installable.length > 0 && <Fold key={target.address} group="install" title={(isBare ? w.agents.installFirst : w.agents.installAnother)(installable.length)} open={isBare}>
+      <div className="grid grid-cols-2 gap-2 max-[389px]:grid-cols-1">{installable.map((a) => <Found key={a.id} text={[a.name, w.agents.install]}><InstallTile pc={target} agent={a} is={installs.of(a.id)} onInstall={() => installs.begin(a.id)} w={w} /></Found>)}</div>
+    </Fold>}
+    <NotInstalled pc={target} agents={catalog.agents} of={installs.of} w={w} />
+  </>;
   return <>
     {pcs.length > 1 && <div role="group" aria-label={w.agents.pcPicker} className="flex flex-wrap gap-2">
-      {pcs.filter((p) => !p.twin).map((p) => <button key={p.address} type="button" aria-pressed={p.address === target.address} onClick={() => setPcAddr(p.address)} className={`inline-flex min-h-8.5 items-center gap-1.5 rounded-md border px-3 text-xs touch:min-h-11 ${p.address === target.address ? "border-accent bg-accent-soft font-medium text-strong" : "border-line-strong bg-raised text-dim hover:bg-hover"}`}><Monitor size={14} aria-hidden="true" /><span>{p.name || w.runtime.thisPc}</span>{p.connection !== "live" && <span>· {w.offline}</span>}</button>)}
+      {pcs.filter((p) => !p.twin).map((p) => <button key={p.address} type="button" aria-pressed={p.address === target.address} onClick={() => setPcAddr(p.address)} className={`inline-flex min-h-8.5 items-center gap-1.5 rounded-md border px-3 text-xs touch:min-h-11 ${p.address === target.address ? "border-accent bg-accent-soft font-medium text-strong" : "border-line-strong bg-raised text-dim hover:bg-hover"}`}><Monitor size={14} aria-hidden="true" /><span>{p.name || w.runtime.thisPc}</span>{isOn(p) || <span>· {p.connection === "connecting" ? t.connection.connecting : w.offline}</span>}</button>)}
     </div>}
-    {target.connection !== "live" && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.pcOffline(target.name || w.runtime.thisPc)}</p>}
+    <Unreached pc={target} gone={w.pcOffline} itself={w.runtime.itself} />
     <div className="-mb-3 flex flex-wrap items-center justify-end gap-3">
       <button ref={checks} type="button" className={`${BTN_GHOST} min-w-30`} aria-disabled={checking || target.connection !== "live" || undefined} aria-busy={checking || undefined} onClick={() => { if (!checking && target.connection === "live") recheck(); }}><RotateCw size={14} aria-hidden="true" />{checking ? w.agents.checking : w.agents.checkAgain}</button>
     </div>
@@ -163,20 +173,18 @@ function AgentsPage({ pcs, own, watchOnly, w }: { pcs: readonly PcView[]; own: P
           {isOpen && <div className="pr-4 pb-4 pl-12.5 sheet:pl-4"><Sought.Provider value={[]}>{details(a)}</Sought.Provider></div>}
         </Found>;
       })}</Card>}
+    {isBare && others}
     {intErr && <p className="px-4 text-xs text-blocked" role="alert">{w.agents.integrationsFailed}</p>}
-    {otherInts.length > 0 && <Fold title={w.agents.otherIntegrations(otherInts.length)}><Card>{otherInts.map((i) => <IntegrationRow key={i.target} integration={i} label={i.label} w={w} />)}</Card></Fold>}
-    {isLocal ? <SkillsCard own={own} watchOnly={watchOnly} w={w} /> : <p className="px-4 text-xs text-dim">{w.agents.skillsLocalOnly(own.name || w.runtime.thisPc)}</p>}
-    {!watchOnly && installable.length > 0 && <Fold title={w.agents.installAnother(installable.length)}>
-      <div className="grid grid-cols-2 gap-2">{installable.map((a) => <Found key={a.id} text={[a.name, w.agents.install]}><InstallTile pc={target} agent={a} is={installs.of(a.id)} onInstall={() => installs.begin(a.id)} w={w} /></Found>)}</div>
-    </Fold>}
-    {!watchOnly && catalog && <NotInstalled pc={target} agents={catalog.agents} of={installs.of} w={w} />}
+    {otherInts.length > 0 && <Fold title={w.agents.otherIntegrations(otherInts.length)}><Card group="integrations">{otherInts.map((i) => <IntegrationRow key={i.target} integration={i} label={i.label} w={w} />)}</Card></Fold>}
+    {isLocal ? <SkillsCard own={own} watchOnly={watchOnly} w={w} /> : <p className="px-4 text-xs text-dim">{w.agents.skillsLocalOnly(own.name || w.runtime.itself)}</p>}
+    {!isBare && others}
     {renew?.renew && signInMod && <signInMod.SignIn agent={renew.agent} whose={{ account: renew.renew }} done={() => void fetch(`${own.address}/v1/limits`, { cache: "no-store" })} close={() => setRenew(null)} />}
   </>;
 }
 
 function PermissionsPage({ own, watchOnly, w }: { own: PcView; watchOnly: boolean; w: AgentsSettingsWords }) {
   const { catalog, failed, recheck } = useCatalog(own, watchOnly), [confirming, setConfirming] = useState(false);
-  const pcName = own.name || w.runtime.thisPc, disabled = watchOnly || own.connection !== "live";
+  const pcName = own.name || w.runtime.itself, disabled = watchOnly || own.connection !== "live";
   const rawClaude = sharedValue("claudeLaunchMode"), claudeVal = typeof rawClaude === "string" && rawClaude !== "" ? rawClaude : "default";
   const rawCodex = sharedValue("codexLaunchMode"), codexVal = typeof rawCodex === "string" && rawCodex !== "" ? rawCodex : "default";
   const rawPi = sharedValue("piApprovals"), piUnknown = rawPi !== undefined && typeof rawPi !== "boolean";
@@ -196,7 +204,7 @@ function PermissionsPage({ own, watchOnly, w }: { own: PcView; watchOnly: boolea
   const row = { help: w.scopeNewSessions(pcName) }, undo = (isOther: boolean, back: () => void) => isOther && !disabled && back;
   const pick = (label: string, value: string, options: readonly { value: string; label: string }[], onChange: (value: string) => void) => <span className="inline-flex w-44 max-w-full sheet:w-full"><Choice label={label} value={value} disabled={disabled} stretch options={options} onChange={onChange} /></span>;
   return <>
-    {own.connection !== "live" && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.pcOffline(pcName)}</p>}
+    <Unreached pc={own} gone={w.pcOffline} itself={w.runtime.itself} />
     {!watchOnly && <div className="flex justify-end"><button type="button" className={BTN_GHOST} disabled={disabled} onClick={() => setConfirming(true)}><ShieldOff size={14} aria-hidden="true" />{w.permissions.skipAll}…</button></div>}
     <Card>
       <AgentRow {...row} id="claude" name="Claude Code" wide undo={undo(claudeVal !== "default", () => set("claudeLaunchMode", "default", own))}>{pick("Claude Code", claudeVal, withUnknown(CLAUDE_LAUNCH_MODES.map((m) => ({ value: m, label: w.permissions.claude[m] ?? m })), claudeVal), (v) => set("claudeLaunchMode", v, own))}</AgentRow>
@@ -229,7 +237,7 @@ function PermissionsPage({ own, watchOnly, w }: { own: PcView; watchOnly: boolea
 }
 
 /** Model and effort under their headings, one below the other in every row. */
-const MODEL_COLUMNS = "grid w-96 max-w-full min-w-0 grid-cols-[minmax(0,1fr)_9rem] items-center gap-2 max-[954px]:w-full max-[954px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] max-[954px]:[&:not(:has(>:nth-child(3)))>*]:col-span-2", MODEL_NAME_OF = "-mb-1 hidden text-xs text-dim max-[954px]:block";
+const MODEL_COLUMNS = "grid w-96 max-w-full min-w-0 grid-cols-[minmax(0,1fr)_9rem] items-center gap-2 max-[954px]:w-full max-[954px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] max-[954px]:[&:not(:has(>:nth-child(3)))>*]:col-span-2 max-[359px]:grid-cols-1", MODEL_NAME_OF = "-mb-1 hidden text-xs text-dim max-[954px]:block";
 function ModelRow({ agent, name, own, watchOnly, disabled, rawModel, rawEffort, onSave, onReset, w }: { agent: string; name: string; own: PcView; watchOnly: boolean; disabled: boolean; rawModel: string; rawEffort: string; onSave: (patch: { model?: string; effort?: string }) => void; onReset: () => void; w: AgentsSettingsWords }) {
   const cap = modelCapability(agent), cacheKey = `${own.address}|${agent}`;
   const [probe, setProbe] = useState<Probe | undefined>(() => probed(cacheKey));
@@ -260,9 +268,9 @@ function ModelRow({ agent, name, own, watchOnly, disabled, rawModel, rawEffort, 
   /** `meant`: Enter says that it is to be this one, also where it is the first one again. Who only leaves the field has changed nothing then. */
   const commit = (meant: boolean): void => { const clean = draft?.trim(); if (!writes || clean === undefined || (clean !== "" && !MODEL_NAME.test(clean))) return; setWrites(null); if (writes.typed && (meant || clean !== writes.from) && clean !== rawModel) onSave({ model: clean }); };
   const note = invalid ? <span className="text-blocked" role="alert">{w.models.invalidModel}</span> : probe === "not_installed" ? w.models.notInstalled : probe === "signed_out" ? w.models.signedOut(name) : selected && selected.label && selected.label.toLowerCase() !== rawModel.toLowerCase() ? <span className="font-mono">{rawModel}</span> : undefined;
-  return <AgentRow id={agent} name={name} help={w.scopeNewSessions(own.name || w.runtime.thisPc)} state={note && <span className="text-dim">{note}</span>} wide undo={(rawModel !== "" || rawEffort !== "") && !disabled && (() => { setWrites(null); onReset(); })}>
+  return <AgentRow id={agent} name={name} help={w.scopeNewSessions(own.name || w.runtime.itself)} state={note && <span className="text-dim">{note}</span>} wide undo={(rawModel !== "" || rawEffort !== "") && !disabled && (() => { setWrites(null); onReset(); })}>
     <div className={MODEL_COLUMNS}>
-      <span className={MODEL_NAME_OF} aria-hidden="true">{w.models.model}</span>{hasEffort && <span className={MODEL_NAME_OF} aria-hidden="true">{w.models.effort}</span>}
+      <span className={MODEL_NAME_OF} aria-hidden="true">{w.models.model}</span>{hasEffort && <span className={`${MODEL_NAME_OF} max-[359px]:order-1`} aria-hidden="true">{w.models.effort}</span>}
       {modelChoices.length > 0 && draft === null
         ? <Choice label={`${name} · ${w.models.model}`} value={rawModel} disabled={disabled} stretch icon={Box} options={modelOpts} onChange={(v) => {
           if (v === "__custom__") { setWrites({ text: rawModel, from: rawModel, typed: false }); return; }
@@ -270,13 +278,13 @@ function ModelRow({ agent, name, own, watchOnly, disabled, rawModel, rawEffort, 
           onSave(dropEffort ? { model: v, effort: "" } : { model: v });
         }} />
         : <input className={`${INPUT} w-full`} value={draft ?? rawModel} placeholder={w.default} aria-label={`${name} · ${w.models.model}`} aria-invalid={invalid || undefined} disabled={disabled} spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(e) => setWrites({ text: e.target.value, from: writes?.from ?? rawModel, typed: true })} onBlur={() => commit(false)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); commit(true); } if (e.key === "Escape") setWrites(null); }} />}
-      {hasEffort && <Choice label={`${name} · ${w.models.effort}`} value={rawEffort} disabled={disabled} stretch icon={SignalHigh} options={effortOpts} onChange={(v) => onSave({ effort: v })} />}
+      {hasEffort && <div className="grid min-w-0 max-[359px]:order-1"><Choice label={`${name} · ${w.models.effort}`} value={rawEffort} disabled={disabled} stretch icon={SignalHigh} options={effortOpts} onChange={(v) => onSave({ effort: v })} /></div>}
     </div>
   </AgentRow>;
 }
 
 function ModelsPage({ own, watchOnly, w }: { own: PcView; watchOnly: boolean; w: AgentsSettingsWords }) {
-  const { catalog, failed, recheck } = useCatalog(own, watchOnly), pcName = own.name || w.runtime.thisPc, disabled = watchOnly || own.connection !== "live";
+  const { catalog, failed, recheck } = useCatalog(own, watchOnly), disabled = watchOnly || own.connection !== "live";
   const rawMap = sharedValue("agentModels"), savedMap: Record<string, unknown> = isRecord(rawMap) ? rawMap : {};
   const known = [...new Set(["claude", "codex", ...(catalog?.agents.map((a) => a.id) ?? []).filter((id) => SUPPORTED_AGENT_KINDS.has(id)), ...Object.keys(savedMap)])].filter((id) => id === "claude" || id === "codex" || modelCapability(id).model || Object.hasOwn(savedMap, id));
   const readPair = (id: string) => {
@@ -291,7 +299,7 @@ function ModelsPage({ own, watchOnly, w }: { own: PcView; watchOnly: boolean; w:
     set("agentModels", copyMap, own);
   };
   return <>
-    {own.connection !== "live" && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.pcOffline(pcName)}</p>}
+    <Unreached pc={own} gone={w.pcOffline} itself={w.runtime.itself} />
     <div className="max-[954px]:[&_[data-row]]:flex-col max-[954px]:[&_[data-row]]:flex-nowrap max-[954px]:[&_[data-row]]:items-stretch"><Card>
       <div className="flex items-center justify-between gap-4 px-4 py-2 text-xs font-semibold text-dim max-[954px]:hidden" aria-hidden="true"><span>{w.models.agent}</span><span className={MODEL_COLUMNS}><span>{w.models.model}</span><span>{w.models.effort}</span></span></div>
       {known.map((id) => { const p = readPair(id); return <ModelRow key={id} agent={id} name={catalog?.agents.find((a) => a.id === id)?.name ?? agentDisplayName(id)} own={own} watchOnly={watchOnly} disabled={disabled} rawModel={p.model} rawEffort={p.effort} onSave={(patch) => savePair(id, patch)} onReset={() => savePair(id, { model: "", effort: "" })} w={w} />; })}
@@ -301,7 +309,7 @@ function ModelsPage({ own, watchOnly, w }: { own: PcView; watchOnly: boolean; w:
 }
 
 function UsagePage({ pcs, own, watchOnly, said, w }: { pcs: readonly PcView[]; own: PcView; watchOnly: boolean; said: SettingsWords; w: AgentsSettingsWords }) {
-  const accounts = useAccounts(), pcName = own.name || w.runtime.thisPc, disabled = watchOnly || own.connection !== "live", scope = w.scopeAllDevices(pcName);
+  const accounts = useAccounts(), pcName = own.name || w.runtime.itself, disabled = watchOnly || own.connection !== "live", scope = w.scopeAllDevices(pcName);
   const usageOn = pending.has("showUsage") ? settings.usage : (sharedValue("showUsage") ?? pcOf(own)?.usage ?? settings.usage) === true;
   const count = sharedValue("usageCount") === "used" ? "used" : "left", glance = sharedValue("usageGlance") === "week" ? "week" : "session";
   const rawSort = sharedValue("usageSort"), sort = rawSort === "remaining" || rawSort === "used" ? rawSort : "manual";
@@ -345,7 +353,7 @@ function UsagePage({ pcs, own, watchOnly, said, w }: { pcs: readonly PcView[]; o
 }
 
 function RuntimePage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; own: PcView; watchOnly: boolean; on: boolean; w: AgentsSettingsWords }) {
-  const pc = pcOf(own), pcName = own.name || w.runtime.thisPc, disabled = watchOnly || own.connection !== "live";
+  const pc = pcOf(own), pcName = own.name || w.runtime.itself, disabled = watchOnly || own.connection !== "live";
   const [health, setHealth] = useState<RuntimeHealth | null>(null), [confirming, setConfirming] = useState<RuntimeName | null>(null), [restarting, setRestarting] = useState<RuntimeName | null>(null), [switching, setSwitching] = useState(false), [switchErr, setSwitchErr] = useState<string | null>(null);
   useEffect(() => {
     if (own.connection !== "live") return;
@@ -384,7 +392,7 @@ function RuntimePage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; o
   };
   const others = pcs.filter((p) => p.address !== own.address && !p.twin);
   return <>
-    {own.connection !== "live" && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.pcOffline(pcName)}</p>}
+    <Unreached pc={own} gone={w.pcOffline} itself={w.runtime.itself} />
     <Card title={pcs.length > 1 ? `${w.runtime.thisPc} · ${pcName}` : w.runtime.thisPc}>
       {restarting ? <p className="px-4 py-3 text-xs text-dim" role="status">{restarting === "herdr-core" ? w.runtime.restartingCore : w.runtime.restartingTui}</p> : <>
         {(["herdr-core", "herdr"] as const).map((rt) => {
@@ -406,17 +414,17 @@ function RuntimePage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; o
 }
 
 function ExperimentalPage({ own, watchOnly, said, w }: { own: PcView; watchOnly: boolean; said: SettingsWords; w: AgentsSettingsWords }) {
-  const pcName = own.name || w.runtime.thisPc, disabled = watchOnly || own.connection !== "live", e = w.experimental;
+  const pcName = own.name || w.runtime.itself, disabled = watchOnly || own.connection !== "live", e = w.experimental;
   const shared = (icon: LucideIcon, label: string, desc: string, key: string) => <SwitchRow icon={icon} label={label} help={<>{desc} {w.scopeAllDevices(pcName)}</>} usual={false} checked={sharedValue(key) === true} disabled={disabled} onChange={(v) => set(key, v, own)} />;
   return <>
-    {own.connection !== "live" && <p role="status" className="rounded-lg border border-hair bg-frame px-4 py-2.5 text-xs text-dim">{w.pcOffline(pcName)}</p>}
+    <Unreached pc={own} gone={w.pcOffline} itself={w.runtime.itself} />
     <Card>
       {shared(Tags, said.rows.namedGroups.label, said.rows.namedGroups.help, "agentNamedGroups")}
       {sharedValue("agentNamedGroups") === true && <Found text={[said.rows.namedGroups.label, said.rows.namedGroups.help]}><GroupNames own={own} disabled={disabled} w={e} /></Found>}
       {shared(Lock, e.agentLocks, e.agentLocksDesc, "agentLocks")}
       <SwitchRow icon={MousePointer2} label={said.terminal.codexDrag} help={said.help.codexDrag} usual={false} checked={terminalSettings.codexDrag} onChange={(v) => set("codexDrag", v, own)} />
     </Card>
-    <Card title={said.groups.agents}>
+    <Card group="experimental-agents" title={said.groups.agents}>
       {shared(Bot, e.opencodeParentEnds, e.opencodeParentEndsDesc, "opencodeParentEnds")}
       {shared(MessageSquare, e.ompHeldFiles, e.ompHeldFilesDesc, "ompHeldFiles")}
     </Card>

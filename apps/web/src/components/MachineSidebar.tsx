@@ -27,7 +27,7 @@ import { askAddConnection } from "../lib/addConnectionRequest.ts";
 import { requestSettingsPage } from "../lib/paletteSettings.ts";
 import { useLinkPcs, useMachineRow, usePagePcs } from "./PagePcs.tsx";
 import { relayFailureText } from "./relayFailureText.ts";
-import { nameTails, tailedName } from "../lib/pcNames.ts";
+import { nameTails, tailedName } from "../../../../next/bridge/lib/pcNames.ts";
 import { RowMenu, rowMenuAnchor, type RowMenuItem } from "./RowMenu.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { sidebarAgents } from "../lib/sidebarAgents.ts";
@@ -40,13 +40,12 @@ import { shownSidebarLists, showsWorkspaceTree } from "../lib/settings.ts";
 import { shallowEqual, useSettingsSelector, useSettingsStore } from "../lib/settingsSelectors.ts";
 import { useAnnouncedText } from "../lib/useAnnouncedText.ts";
 import { machineErrorText, saysHerdrAway } from "../lib/userError.ts";
-import { NewScreensRow } from "./NewScreensRow.tsx";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { usePressMenu } from "../lib/usePressMenu.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
 import { leavePageFromSheet } from "../lib/sheetHistory.ts";
-import { chooseAnotherPc, inNativeApp } from "../lib/nativeApp.ts";
-import { serverIdOfPath, shellMode } from "../lib/shellMode.ts";
+import { chooseAnotherPc, inNativeApp } from "../../../../next/bridge/lib/nativeApp.ts";
+import { serverIdOfPath, shellMode } from "../../../../next/bridge/lib/shellMode.ts";
 import { canHideMachine, HIDDEN_MACHINES_MAX, setHiddenMachines, useHiddenMachines, withMachineHidden } from "../lib/hiddenMachines.ts";
 import { machineOrderDropped, machineOrderMoved, setMachineOrder, useMachineOrder } from "../lib/machineOrder.ts";
 import { MachineOffLine, retryDeadline, SpokenBreak, useRecheck } from "./MachineOffLine.tsx";
@@ -452,7 +451,6 @@ export function MachineSidebar(props: Props) {
     {!hideAgentsList && !settings.agentGroups && !workspacesOnly && !agentsOnly && <SidebarSplit shell={shell} order={order} split={splits[order]} controls={listId} onSplit={changeSplit} onFold={foldSections} />}
     {!hideAgentsList && !settings.agentGroups && !workspacesOnly && !agentsOnly && agentList}
     <footer className="sidebar-footer">
-      <NewScreensRow />
       {props.footerStart}
       {/* no Install app here: a page knows it is installed only in the app's own window, so a row kept
           showing in every tab. */}

@@ -2,16 +2,16 @@ import type { AlertPrefs } from "../../packages/protocol/notify-policy.ts";
 import type { AgentStatus } from "../../packages/protocol/protocol.ts";
 import type { Way } from "../client/way.ts";
 import type { Entity } from "../protocol/v1.ts";
-import { readAlertFilters, withAlertFilters } from "../../apps/web/src/lib/alertFilters.ts";
+import { readAlertFilters, withAlertFilters } from "./lib/alertFilters.ts";
 import { indexedAccountService } from "../../packages/account/service.ts";
-import { watchAccountDoorbell } from "../../apps/web/src/lib/account/doorbell.ts";
-import { LANGUAGE_SETTINGS, resolveLanguage } from "../../apps/web/src/lib/i18n/language.ts";
-import { alertIsOver, closeAlerts, refreshNotificationState } from "../../apps/web/src/lib/notifications.ts";
-import { ensurePushSubscription, heldPushSubscription, pushSupported, registerPendingPush, removeOtherPushSubscriptions, removePushSubscription } from "../../apps/web/src/lib/push.ts";
-import { indexedDeviceStore, indexedPendingPush } from "../../apps/web/src/lib/relay/device.ts";
-import { readPushHealth, refreshPushHealth } from "../../apps/web/src/lib/pushHealth.ts";
-import { SETTINGS_STORAGE_KEY } from "../../apps/web/src/lib/settingsKey.ts";
-import { setTransport, type Transport } from "../../apps/web/src/lib/transport.ts";
+import { watchAccountDoorbell } from "./lib/account/doorbell.ts";
+import { LANGUAGE_SETTINGS, resolveLanguage } from "./lib/i18n/language.ts";
+import { alertIsOver, closeAlerts, refreshNotificationState } from "./lib/notifications.ts";
+import { ensurePushSubscription, heldPushSubscription, pushSupported, registerPendingPush, removeOtherPushSubscriptions, removePushSubscription } from "./lib/push.ts";
+import { indexedDeviceStore, indexedPendingPush } from "./lib/relay/device.ts";
+import { readPushHealth, refreshPushHealth } from "./lib/pushHealth.ts";
+import { SETTINGS_STORAGE_KEY } from "./lib/settingsKey.ts";
+import { setTransport, type Transport } from "./lib/transport.ts";
 import { fields, kept } from "./shown.ts";
 
 const settings = (): Record<string, unknown> => fields(kept(SETTINGS_STORAGE_KEY));
@@ -48,7 +48,7 @@ export async function troubled(pc: Transport): ReturnType<NonNullable<Way["troub
   return problem === null || problem === "permission" ? null : problem === "rejected" ? "refused" : "unmade";
 }
 
-/** As every page of the shell in an app: this phone's doorbell of the account follows the sign-in, and one that somebody tapped opens the PC where a device waits to be let in. Today's page has the card for that. */
+/** As every page of the shell in an app: this phone's doorbell of the account follows the sign-in, and one that somebody tapped opens the PC where a device waits. Every page has the card for a PC that waits. */
 export function answerRings(open: (serverId: string) => void): void {
   watchAccountDoorbell({ service: indexedAccountService, devices: () => indexedDeviceStore.list(), here: () => null, open });
 }

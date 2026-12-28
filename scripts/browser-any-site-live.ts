@@ -1,8 +1,9 @@
 // An agent opens a real site (https://example.com/ unless B3_SITE names another) through the SDK on a stack of this
 // run's own, beside its pane, in a split and in a new tab, and drives it in the host's agent browser while the app's
 // panels show its frames: the site refuses nothing for being framed, since no window frames it. The person takes the
-// page over in the panel and the agent waits, told nothing of where they go in it. A cookie set in one control is there
-// in the next one, after the browser closed between them, and not in a fresh profile.
+// page over in the panel and the agent waits, told nothing of where they go in it. The cookies set in one control, one that
+// lasts and one that a browser forgets as it closes, are there in the next one, after the browser closed between them, and
+// not in a fresh profile.
 //
 //   bun scripts/check.ts run --build bun scripts/browser-any-site-live.ts
 //
@@ -36,14 +37,14 @@ process.env["OVIS_CHROME_PATH"] ||= chromePath();
 // the test boxes are containers, where Chrome's sandbox cannot start (headless-page.ts)
 process.env["OVIS_BROWSER_NO_SANDBOX"] ||= "1";
 
-// a page of this PC that sets a lasting cookie, and one that shows the cookies it is sent
+// a page of this PC that sets a lasting cookie and one without a date, and one that shows the cookies it is sent
 const cookies = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   fetch(request): Response {
     const set = new URL(request.url).pathname === "/set";
-    return new Response(`<!doctype html><title>cookies</title><p id="sent">sent: ${request.headers.get("cookie") ?? "none"}</p>`, {
-      headers: { "content-type": "text/html", ...(set ? { "set-cookie": "b3=kept; Max-Age=3600; Path=/" } : {}) },
-    });
+    const headers = new Headers({ "content-type": "text/html" });
+    if (set) for (const cookie of ["b3=kept; Max-Age=3600; Path=/", "b3-session=kept; HttpOnly; SameSite=Strict; Path=/"]) headers.append("set-cookie", cookie);
+    return new Response(`<!doctype html><title>cookies</title><p id="sent">sent: ${request.headers.get("cookie") ?? "none"}</p>`, { headers });
   },
 });
 const cookiePage = `http://127.0.0.1:${cookies.port}`;
@@ -159,26 +160,30 @@ const report = await withBrowser(undefined, (browser) => withScene({ browser, tr
     await shot("b3-tab-desktop.png");
   });
 
-  await check("the browser closes once no control is left", async () => {
+  await check("the browser closes once every panel is closed", async () => {
     for (const control of [first, second, third]) await control.driver.end();
+    for (const panel of [beside.panel, split.panel, tab.panel]) await sdk.browser.close(panel.id);
     await noBrowser();
   });
 
-  await check("a cookie set in one control is sent in the next, after the browser closed between them, and not in a fresh one", async () => {
-    const setting = await sdk.browser.control(beside.panel.id, paneA);
+  await check("the cookies set in one control are sent in the next, one without a date too, after the browser closed between them, and not in a fresh one", async () => {
+    const firstCookie = await sdk.browser.open(paneA, `${cookiePage}/set`);
+    const setting = await sdk.browser.control(firstCookie.panel.id, paneA);
     await setting.driver.navigate(`${cookiePage}/set`);
-    await setting.driver.end();
+    await sdk.browser.close(firstCookie.panel.id);
     await noBrowser();
-    const kept = await sdk.browser.control(beside.panel.id, paneA);
+    const secondCookie = await sdk.browser.open(paneA, `${cookiePage}/get`);
+    const kept = await sdk.browser.control(secondCookie.panel.id, paneA);
     await kept.driver.navigate(`${cookiePage}/get`);
     const sent = (await kept.driver.read({ selector: "#sent" })).text;
     await kept.driver.end();
     assert.match(sent, /b3=kept/);
-    const fresh = await sdk.browser.control(beside.panel.id, paneA, { fresh: true });
+    assert.match(sent, /b3-session=kept/);
+    const fresh = await sdk.browser.control(secondCookie.panel.id, paneA, { fresh: true });
     assert.equal(fresh.control.profile, "fresh");
     await fresh.driver.navigate(`${cookiePage}/get`);
     const none = (await fresh.driver.read({ selector: "#sent" })).text;
-    await fresh.driver.end();
+    await sdk.browser.close(secondCookie.panel.id);
     assert.match(none, /sent: none/);
     await noBrowser();
     return `${sent.trim()} / fresh: ${none.trim()}`;

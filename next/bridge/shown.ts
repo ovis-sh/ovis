@@ -1,5 +1,5 @@
 import type { Reached } from "../client/way.ts";
-import { SHOWN } from "../../apps/web/src/lib/nextKept.ts";
+import { LISTED, SHOWN } from "./lib/nextKept.ts";
 
 /** An answer that no PC gave. `Response.json` is missing on iOS 16. */
 export const says = (status: 401 | 409 | 503, code: string): Response => new Response(JSON.stringify({ error: { code, message: code } }), { status, headers: { "content-type": "application/json" } });
@@ -40,6 +40,9 @@ export class Shown<Page extends string | null = string> {
   again: (serverId: string) => void = () => {};
 
   constructor(readonly page: Page) {
+    // every page of these screens begins here, also where nobody is signed in any more: the list alone stays (pcs.ts)
+    const { signInAgain, ...listed } = fields(kept(LISTED));
+    if (signInAgain !== undefined) remember(LISTED, listed);
     const before = kept<unknown>(SHOWN);
     this.#named = Array.isArray(before) ? before.filter((pc): pc is Named => typeof (pc as Named | null)?.server_id === "string") : [];
     this.#list = this.#of(this.#named);
@@ -77,7 +80,7 @@ export class Shown<Page extends string | null = string> {
     const page: string | null = this.page, own = pcs.find(({ server_id }) => server_id === page);
     return [
       page === null ? { address: "", id: null, name: "" } : { address: `/pc/${page}`, id: null, name: own?.name ?? "", server: page, ...this.#helps(page) },
-      // `shell-pc-…` is what today's Ovis keeps of another PC under (apps/web/src/lib/relay/otherPc.ts otherPcId)
+      // `shell-pc-…` is what today's Ovis keeps of another PC under (next/bridge/lib/relay/otherPc.ts otherPcId)
       ...pcs.filter((pc) => pc !== own).map(({ server_id, name }) => ({ address: `/pc/${server_id}`, id: `shell-pc-${server_id}`, name: name ?? "", server: server_id, ...this.#helps(server_id) })),
     ];
   }

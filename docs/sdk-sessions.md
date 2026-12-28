@@ -270,12 +270,46 @@ the page nor read it: every call fails with `browser_control_paused`, one that w
 says who holds the page and nothing of what is on it. That keeps out whoever asks as an agent does: a program on this PC
 that forges a window's request, on the new screens' connection to the page too, is not told apart from a window. The agent
 browser keeps one profile in Ovis's state folder, so sign-ins last from one control to the next; `fresh` gives a control
-an empty profile of its own.
+an empty profile of its own. It does not take over the account of the computer either, as Edge would by itself in a new
+profile. A sign-in that its site keeps only until the browser closes lasts until Ovis is started again.
+
+`browser.end` gives up the control and closes nothing: the page stays open in its panel for the person. The agent that had it
+goes on there as it left it, with a `browser.control` in the same conversation. Where Ovis cannot tell that it is the same
+one, for any other agent, and with `fresh` then or now, that opens a new page at the panel's address, with nothing of what was
+written in the one before. A page that a person opened, or took while no agent had it, is theirs to leave to the agents:
+whichever starts a control of it goes on there. `browser.close` closes a page and its panel.
+
+A page that nobody uses for three hours is closed, so that it takes no more memory and processor: its control ends, the
+panel stays, and `browser.control` opens it again at the panel's address. Sign-ins stay, except with `fresh`. What stood in a
+form is gone. A page stays open for as long as a person has it or is to have it, a window of Ovis shows it, its agent works,
+asks something or waits for work of its own, or it saves a file, and hours in which the PC sleeps do not count. Each call
+begins the three hours anew.
 
 A page may open windows of its own, as for a sign-in with another account. The newest stands in front of the page until it
 closes: the panel shows it, every call reads and drives it, and what the calls answer says `window: true`. Whoever has the
 page has its windows, up to five at a time. `browser.close_window` closes the one in front and leads back to the page, as the
 person's own button does.
+
+A page may open a dialog: an `alert`, a `confirm` or a `prompt` of a script, or the question whether it may be left though
+something written there may be lost (`leave`). The page stands still until whoever has it answers, however long that takes.
+The call that the dialog opened on answers with it, as `browser.state` does, and leaves undone what it had left to do, as the
+rest of a long text: `dialog` has its `id`, its `kind`, the site it is `from` and what it `says`, in the page's words.
+`browser.answer_dialog` answers it by that `id`, with `accept` and for a prompt `text`. Until then any other call that would
+act on the page or read it fails with `browser_dialog_open`, and so does a new connection of a tool. A person who has the
+page is shown the dialog and answers it themselves.
+
+A field of the page, or of a window of it, may ask for a file, as one for a CV does. The call that it asked on answers with
+`file`, as `browser.state` does: the site it is `from`, the kinds that it `takes`, and whether that may be `many` or a whole
+`folder`. It asks on though a window comes in front of it or a dialog opens. An agent gives a page no file, nor does a tool
+through `cdp`: it hands the page over, and in the new Ovis screens the person picks one on their own device or on this PC.
+The page does not stand still meanwhile, and whoever goes on with something else there leaves the field without one. Once the
+agent has the page again it can read what the person put into it, a file too.
+
+A file that a page saves goes into this PC's folder for downloads: `~/Downloads`, or on Linux the one that its desktop has
+for them. It has its own name there, or one beside it where that is taken, whoever has the page and also with `fresh`. The new
+Ovis screens say so to the person in one line, and nothing opens or runs it. A file may have 2 GB, and ten may come between
+two things that somebody does in the page. An address that leads to a file fails with `browser_leads_to_file` in
+`browser.navigate`: the file is saved, and the page stays where it was.
 
 `browser.hand_over` gives the page to the person for what is theirs to do there, with a `reason`: one line of plain text of
 up to 160 characters, without an address. The page is theirs as if they had taken it, until they give it back or close it.
@@ -305,9 +339,12 @@ filled in). The tool sees one browser that holds that one page and the windows t
 and the cookies requests carry are left out of the network events it hears (a script it runs in the page still sees what
 `document.cookie` shows), it sends no file, opens no page of its own and does not size this one: it is 1280x800, or as large
 as the window that shows it to the person. A page that a window stands in front of gets no input: the tool drives the window,
-or closes it first. While the person holds the page every command fails with `browser_control_paused`, reads too, and no
-event comes. The connection closes once the page is the agent's again, and the tool connects anew; it also closes when
-the control ends.
+or closes it first. It answers a dialog as in any Chrome, unless somebody has done so already. A window that the page opens
+waits for the tool as it does there, and for each of several, so that they hear also what the window asks at once, but for
+five seconds at most. Chrome does not hold a window that a press with Ctrl or the middle button opens: what the first script
+of its page asks may come before the tool is ready there, which then waits for good. `browser.state` says what is asked.
+While the person holds the page every command fails with `browser_control_paused`, reads too, and no event comes. The
+connection closes once the page is the agent's again, and the tool connects anew; it also closes when the control ends.
 
 The ovis-workspace skill's [browser guide](../skills/ovis-workspace/references/browser.md) walks an agent through it, refusals included.
 Ovis installs that skill for the agents on its PC and keeps it current with the running version

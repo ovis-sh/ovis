@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, minifySync, type Plugin } from "vite";
 import { ONE_SIDED } from "./one-sided.ts";
+import { styleParts } from "./style-parts.ts";
 import { turning } from "./turning.ts";
 
 /**
@@ -24,8 +25,8 @@ const KEPT = `{
   const own = kept("custom-themes")[side], row = kept("custom-theme-rows")[side], name = kept("themes")[side + "Theme"] || all[side + "Theme"] || all.palette;
   if ((own && row && row.id === "custom:" + own ? row.mode : ${JSON.stringify(ONE_SIDED)}[name] || side) === "light") document.documentElement.dataset.theme = "light";
   if (name ? name !== "codex" : Object.keys(all).length) document.querySelector("link[rel=palettes]").rel = "preload";
-  const words = [...document.querySelectorAll("link[rel=words]")], language = (/^(?:en|ko|ja|zh)$/.test(all.language) ? all.language : navigator.language).slice(0, 2);
-  ahead(words.find((link) => link.hreflang === language) || words.find((link) => link.hreflang === "en"));
+  const words = [...document.querySelectorAll("link[rel=words]")], language = /^(?:en|ko|ja|zh)$/.test(all.language) ? all.language : (/(?:^|,)(en|ko|ja|zh)\\b/i.exec(navigator.languages) || ["", "en"])[1].toLowerCase();
+  ahead(words.find((link) => link.hreflang === language));
 }\n`;
 /**
  * What draws a chat or a terminal is no part of the entry. A page that opens at one asks for it by itself, beside the
@@ -37,6 +38,8 @@ const KEPT = `{
  */
 const EARLY = `const at = /\\/pane\\/[^/]+(\\/terminal)?$/.exec(location.pathname + location.hash), face = at && (at[1] ? "terminal" : "chat");
 for (const link of document.querySelectorAll("link[rel~=chat], link[rel~=terminal]")) if (link.relList.contains(face)) ahead(link); else link.remove();
+const rest = document.querySelector("link[data-rest]");
+if (rest && /\\/(?:settings|new|pane)(?:\\/|$)/.test(location.pathname + location.hash)) rest.rel = "preload";
 `;
 let base = "";
 const facesEarly: Plugin = {
@@ -78,11 +81,35 @@ const styleWithin: Plugin = {
   } },
 };
 
+/**
+ * The page begins with the style of what it can draw by then, and names the rest of it (style-parts.ts). What a part draws that is loaded
+ * later waits for that by `later`; a small one that is no screen, whose file is a `.ts`, waits for nothing, so what it names is there too.
+ */
+const styleOfFirst: Plugin = {
+  name: "next-style-of-first", apply: "build", enforce: "post",
+  // once the page and its files have their names
+  generateBundle: { order: "post", handler(_options, bundle) {
+    const page = bundle["index.html"], [, at] = /<link rel="stylesheet"[^>]* href="([^"]+)"/.exec(page?.type === "asset" ? String(page.source) : "") ?? [], name = at && Object.keys(bundle).find((file) => at.endsWith(`/${file}`)), whole = name && bundle[name];
+    if (page?.type !== "asset" || !whole || whole.type !== "asset") throw new Error("the page of next/client names no style of its own any more");
+    const drawing = new Set(Object.values(bundle).flatMap((file) => file.type === "chunk" && (file.isEntry || (file.isDynamicEntry && /\/next\/client\/[^?]+\.ts$/.test(file.facadeModuleId ?? "") && /\bclass(?:Name|List)\b/.test(file.code))) ? file.fileName : []));
+    // with what they cannot run without
+    for (const file of drawing) { const part = bundle[file]; if (part?.type === "chunk") for (const other of part.imports) drawing.add(other); }
+    const code = [...drawing].flatMap((file) => { const part = bundle[file]; return part?.type === "chunk" ? part.code : []; });
+    const { first, rest } = styleParts(String(whole.source), code.join("\n"));
+    const [start, more] = [["start.css", first], ["rest.css", rest]].map(([name, source]) => `${base}${this.getFileName(this.emitFile({ type: "asset", name: name!, source: source! }))}`);
+    delete bundle[name];
+    page.source = String(page.source).replace(at, start!).replace(/<head>\n?/, (head) => `${head}    <link rel="rest" data-rest as="fetch" href="${more}">\n`);
+    // what comes later lists the style of the page among its files, which is here by then (bring.ts); public/sw.js would look for one of that name
+    for (const file of Object.values(bundle)) if (file.type === "chunk") file.code = file.code.replaceAll(name.replace(/^.*(?=assets\/)/, ""), "");
+  } },
+};
+
 /** Vite brings the files of a part beside it and lets it fail with them. Here it waits for them (bring.ts). */
 const partsWhole: Plugin = {
   name: "next-parts-whole", apply: "build", enforce: "pre",
-  // Vite takes a `then` right behind an `import()` in with it, and what that does where the part does not come would never hear of files that did not
-  transform: { filter: { id: /\/next\/(?:client|bridge)\/[^?]+\.tsx?$/, code: /import\("[^"]+"\)\.then\(/ }, handler: (code) => ({ code: code.replace(/import\("[^"]+"\)(?=\.then\()/g, "Promise.resolve($&)"), map: null }) },
+  // Vite takes a `then` right behind an `import()` in with it, and what that does where the part does not come would never hear of files that did not.
+  // One that only takes a name out of the part has nothing to do then, and stays: the bundler sees by it what of the part is needed
+  transform: { filter: { id: /\/next\/(?:client|bridge)\/[^?]+\.tsx?$/, code: /import\("[^"]+"\)\.then\(/ }, handler: (code) => ({ code: code.replace(/import\("[^"]+"\)(?=\.then\()(?!\.then\((\w+) => \1\.\w+\))/g, "Promise.resolve($&)"), map: null }) },
   load: { filter: { id: /^\0vite\/preload-helper\.js$/ }, handler: () => `import { bring } from ${JSON.stringify(`${import.meta.dirname}/bring.ts`)}; export const __vitePreload = (load, files = []) => bring(load, files.map((file) => ${JSON.stringify(base)} + file));` },
 };
 
@@ -118,13 +145,13 @@ const pdfFiles = (): Plugin => {
 };
 
 /**
- * The new client, built into the old one's folder and served by the same host at /next. `bun --bun vite next/client`
+ * The new client, built into the old one's folder, whose files stand at /next while its page is that of the PC. `bun --bun vite next/client`
  * shows it while it is written, on the terminals of the Ovis that runs on this PC (OVIS_URL names another).
  */
 export default defineConfig({
   root: import.meta.dirname,
   base: "/next/",
-  plugins: [styleWithin, tailwindcss(), turning, react(), pdfFiles(), facesEarly, partsWhole, plainSigns, shapesAlone],
+  plugins: [styleWithin, tailwindcss(), turning, react(), pdfFiles(), facesEarly, styleOfFirst, partsWhole, plainSigns, shapesAlone],
   // the sign-in to an account again is the old host's
   server: { proxy: Object.fromEntries(["/v1", "/api/usage/login"].map((path) => [path, { target: process.env["OVIS_URL"] ?? "http://localhost:7317", changeOrigin: false, ws: true }])) },
   // the phones the apps can be put on today, from iOS 15 on, and the other browsers of that year

@@ -19,6 +19,8 @@ import { Behind, ROW, SMALL } from "./rows.tsx";
 const WORDS = {
   en: { pending: "Pending", now: (n: number) => `Pending, ${n} waiting`, none: "Nobody waits for you.", close: "Close pending", keep: "Keep until I close it", done: (name: string) => `Done with ${name}`, width: "Width of pending", from: (name: string) => `from ${name}` },
   ko: { pending: "대기 중", now: (n: number) => `대기 중, ${n}개`, none: "기다리는 에이전트가 없어요.", close: "대기 중 닫기", keep: "닫을 때까지 남겨 두기", done: (name: string) => `${name} 완료`, width: "대기 중 너비", from: (name: string) => `${name}에서 시작` },
+  ja: { pending: "確認待ち", now: (n: number) => `確認待ち、${n} 件`, none: "確認を待っているエージェントはありません。", close: "確認待ちを閉じる", keep: "自分で閉じるまで残す", done: (name: string) => `${name} を確認済みにする`, width: "確認待ちの幅", from: (name: string) => `${name} が起動` },
+  zh: { pending: "待处理", now: (n: number) => `待处理，${n} 个`, none: "没有等待你处理的 Agent。", close: "关闭待处理", keep: "保留到我关闭为止", done: (name: string) => `将 ${name} 标为已处理`, width: "待处理列表的宽度", from: (name: string) => `由 ${name} 启动` },
 }[language];
 
 /** So much of its width a terminal keeps; where that is not left the panel lies over the page. */
@@ -46,10 +48,14 @@ export function saw(key: string, pane: Pane): void {
 function begin(pcs: Pcs, read: ReadMarks): void {
   if (heard) return;
   heard = pcs;
-  const follow = (): void => { all = arrivals.follow(pcs.views(), read.panes()); for (const tell of changed) tell(); };
-  pcs.subscribe(follow);
-  read.subscribe(follow);
-  all = arrivals.follow(pcs.views(), read.panes());
+  let next = all;
+  const hear = (): void => { next = arrivals.follow(pcs.latest(), read.panes()); }, tell = (): void => { all = next; for (const tell of changed) tell(); };
+  pcs.each(hear);
+  // shown as the rest of the page is, which is told of many changes at once
+  pcs.subscribe(tell);
+  read.subscribe(() => { hear(); tell(); });
+  hear();
+  all = next;
 }
 const useRows = (): readonly Pending[] => useSyncExternalStore(onRows, () => all);
 

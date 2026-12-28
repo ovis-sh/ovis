@@ -52,8 +52,8 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
   const over = new AbortController(), { signal } = over;
   const on = <K extends keyof HTMLElementEventMap>(target: EventTarget, type: K, hear: (event: HTMLElementEventMap[K]) => void): void => { target.addEventListener(type, hear as EventListener, { signal, passive: false }); };
 
-  /** Says what they begin there, for what they see: where that is nothing there is nothing to press, nor to write in. */
-  const begin = (word: Extract<BrowserInput, { type: "pointer" | "wheel" | "key" | "text" | "composing" }>, at = seen()): boolean => at !== null && say({ ...word, ...at });
+  /** Says what they begin there, for what they see: where that is nothing there is nothing to press, nor to write in. A press alone is for that page and no other: somebody types on while the next one comes. */
+  const begin = (word: Extract<BrowserInput, { type: "pointer" | "wheel" | "key" | "text" | "composing" }>, at = seen()): boolean => at !== null && say({ ...word, front: at.front, ...word.type === "pointer" && { document: at.document } });
   /** What the page shows as still being written, and how much of what stands in the field it has for good. */
   let open = "", has = 0;
   /** What they saw as they began the word that is being written. */
@@ -189,9 +189,14 @@ export function drives(canvas: HTMLElement, field: HTMLTextAreaElement, { say, s
     const button = buttons.get(event.button);
     if (buttons.delete(event.button)) point("up", event, button);
   };
+  /** The last press was on something else. One that follows it at once belongs to that, as to a file in a list that lay over the page. */
+  let elsewhere = false;
+  on(window, "mousedown", ({ detail, target }) => { if (detail < 2) elsewhere = target !== canvas; });
+  on(window, "blur", () => { elsewhere = false; });
   on(canvas, "mousedown", (event) => {
     // or the field would lose the keyboard. An input method shows what it offers beside that
     event.preventDefault();
+    if (elsewhere && event.detail > 1) return;
     const { left, top } = field.offsetParent!.getBoundingClientRect();
     Object.assign(field.style, { left: `${event.clientX - left}px`, top: `${event.clientY - top}px` });
     field.focus({ preventScroll: true });

@@ -10,21 +10,22 @@ import { SIGNED_OUT, type AccountRead } from "../lib/account/accountList.ts";
 import { accountLists, useAccountList, useListedAccount } from "../lib/account/accountLists.ts";
 import { ANSWER_MS, SIGNED_IN_RETRY_MS, warned, type SignedInHere } from "../lib/account/addPcWait.ts";
 import { keepAddPcWaiting, pageHidden, thisPcInNoAccount } from "../lib/account/addThisPc.ts";
-import { holdingSessionStore, installSignInAgain } from "../lib/account/deleteAccount.ts";
+import { holdingSessionStore, installSignInAgain } from "../../../../next/bridge/lib/account/heldSignIn.ts";
 import { settlingUntil, useSettlingDeadline } from "../lib/account/methodSettling.ts";
 import { fetchBridgeHealth, fetchRelay } from "../lib/api.ts";
 import { startDeviceSignIn, startLinkPageSignIn, type DeviceSignInProvider } from "../../../../packages/account/deviceSignIn.ts";
 import { within } from "../lib/account/join.ts";
-import { myPcs, type MyPc } from "../lib/account/myPcs.ts";
+import { myPcs, type MyPc } from "../../../../next/bridge/lib/account/myPcs.ts";
 import { noteAccountRow } from "../lib/account/accountRowHint.ts";
-import { ownWindowSignIn, pcServiceHere, useOwnWindowRedirect } from "../lib/account/ownWindow.ts";
+import { ownWindowSignIn } from "../../../../next/bridge/lib/account/ownWindow.ts";
+import { pcServiceHere, useOwnWindowRedirect } from "../lib/account/useOwnWindow.ts";
 import { accountNow, AccountService, indexedAccountService } from "../../../../packages/account/service.ts";
 import { AccountServiceError, DEVICE_PROVIDERS, offeredProviders, sameSignIn, SignedOutError, type DeviceProvider, type OfferedProviders } from "../../../../packages/account/service-wire.ts";
 import { SignInError } from "../../../../packages/account/signin.ts";
 import { indexedAccountStore, type AccountProvider, type AccountSession, type AccountStore } from "../../../../packages/account/store.ts";
 import { currentLocale, useT, type Translate } from "../lib/i18n.ts";
-import { deviceOs, thisDeviceLabel } from "../lib/phone.ts";
-import { ExternalLink } from "../lib/externalLink.ts";
+import { deviceOs, thisDeviceLabel } from "../../../../next/bridge/lib/phone.ts";
+import { ExternalLink } from "../../../../next/bridge/lib/externalLink.ts";
 import { PROVIDER_NAMES, providerChoice } from "../lib/account/providerNames.ts";
 import { AccountPcList, AccountSignIn } from "./AccountPcs.tsx";
 import { AccountHead, ManageAccountSheet } from "./AccountHead.tsx";
@@ -362,7 +363,7 @@ export function AccountSection({ onAccount, recheck = 0, opensAll, withdrawn, si
    * link page, where the person picks GitHub or Google; a sign-in again for this same account passes
    * false, so it stays with the provider the account signed in with.
    */
-  /** `store`: where the sign-in is kept; a sign-in again holds it back (deleteAccount.ts, holdingSessionStore) */
+  /** `store`: where the sign-in is kept; a sign-in again holds it back (heldSignIn.ts, holdingSessionStore) */
   const runSignIn = (provider: AccountProvider, options: { readonly viaLinkPage?: boolean; readonly store?: AccountStore } = {}): Promise<AccountSession> | null => {
     const { viaLinkPage = linkPage, store = indexedAccountStore } = options;
     if (pcService === null) return null;

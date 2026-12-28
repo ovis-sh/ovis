@@ -1,11 +1,11 @@
-import { readClipboardContent, readClipboardText } from "../../apps/web/src/lib/clipboard.ts";
-import { callNative, CLIPBOARD_PLUGIN, hasNativeMethod, tellAppWhichPc } from "../../apps/web/src/lib/nativeApp.ts";
-import { nextPc } from "../../apps/web/src/lib/nextShell.ts";
-import { nativeTransport } from "../../apps/web/src/lib/transport.ts";
+import { readClipboardContent, readClipboardText } from "./lib/clipboard.ts";
+import { callNative, CLIPBOARD_PLUGIN, hasNativeMethod, tellAppWhichPc } from "./lib/nativeApp.ts";
+import { nextPc } from "./lib/nextShell.ts";
+import { nativeTransport } from "./lib/transport.ts";
 import type { Pc } from "../protocol/v1.ts";
 import type { Shown } from "./alerts.ts";
 
-export { chooseAnotherPc } from "../../apps/web/src/lib/nativeApp.ts";
+export { chooseAnotherPc } from "./lib/nativeApp.ts";
 
 /**
  * What a phone app gives the new client on a page that a PC serves itself: its WebView lets no page read the clipboard, and has none at
@@ -25,6 +25,9 @@ export function useAppsClipboard(): void {
   const write = async (items: readonly ClipboardItem[]): Promise<void> => { for (const item of items) await writeText(await (await item.getType("text/plain")).text()); };
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { readText: readClipboardText, writeText, write, ...has("read") && { read } } });
 }
+
+/** As boot.ts: WebKit shows a page that somebody comes back to as it was left, and nothing that it waits for of the app comes any more. */
+export function startsAnew(): void { window.addEventListener("pageshow", ({ persisted }) => { if (persisted) location.reload(); }); }
 
 const warn = (error: unknown): void => { console.warn("Ovis: this device's alerts were not looked after", error); };
 /** How an alert names a PC, and where that stands on a page a PC serves itself. */

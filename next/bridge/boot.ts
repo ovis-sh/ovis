@@ -1,18 +1,19 @@
 import type { Way } from "../client/way.ts";
-import { APP_BACK_EVENT, chooseAnotherPc, inNativeApp } from "../../apps/web/src/lib/nativeApp.ts";
-import { countBack, nextHome, nextPane, nextPc, nextShows, setReady, stillReady } from "../../apps/web/src/lib/nextShell.ts";
-import { notificationTargets } from "../../apps/web/src/lib/notificationTarget.ts";
-import { nobodyChanged } from "../../apps/web/src/lib/otherClient.ts";
-import { serverIdOfPath } from "../../apps/web/src/lib/shellMode.ts";
+import { APP_BACK_EVENT, chooseAnotherPc, inNativeApp } from "./lib/nativeApp.ts";
+import { countBack, nextHome, nextPane, nextPc, nextShows, setReady, stillReady } from "./lib/nextShell.ts";
+import { notificationTargets } from "./lib/notificationTarget.ts";
+import { nobodyChanged } from "./lib/otherClient.ts";
+import { serverIdOfPath } from "./lib/shellMode.ts";
 import { Shown } from "./shown.ts";
 import { nextWay, todays } from "./way.ts";
+import { accountHere } from "./reaches.ts";
 
 /** Before the new client starts: the page at `/s/<server_id>/next/` hands it the way to the PCs of this device. */
 const page = serverIdOfPath(location.pathname)!;
 
 nobodyChanged();
 const shown = new Shown(page), root = document.getElementById("root")!;
-new MutationObserver((_, shows) => { if (root.querySelector(":scope > :not([data-broke])")) { shows.disconnect(); nextShows(); } }).observe(root, { childList: true });
+new MutationObserver((_, shows) => { if (root.querySelector(":scope > :not([data-broke], .boot)")) { shows.disconnect(); nextShows(); } }).observe(root, { childList: true });
 // asked before the part is brought, which nobody else needs
 if ((navigator as { standalone?: boolean }).standalone === true) import("./safari.ts").then(({ linksToSafari }) => { linksToSafari(); }).catch((error: unknown) => { console.warn("Ovis: links open in the app's own view", error); });
 // WebKit shows a page that somebody comes back to as it was left: another may be signed in by now, and in the app nothing that it waits for comes any more
@@ -42,7 +43,7 @@ const settings: NonNullable<Way["settings"]> = (back, at, section) => {
 };
 // before they were looked after at this start, the PC may not know this device yet
 const troubled = async () => { const pc = tried ? await (await (await pcs).find(page))?.connected() : undefined; return pc && (await import("./alerts.ts")).troubled(pc); };
-Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, ...inNativeApp() && { choosePc: () => { chooseAnotherPc().catch(warn); } }, joins: async () => (await import("./joins.ts")).joins(), ended: async () => (await import("./reaches.ts")).ended(), shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
+Object.assign(globalThis, { ovisWay: { ...nextWay(shown, pcs), settings, troubled, account: accountHere(), ...inNativeApp() && { choosePc: () => { chooseAnotherPc().catch(warn); } }, joins: async () => (await import("./joins.ts")).joins(), signedInAs: async () => (await import("./joins.ts")).signedInAs(), ended: async () => (await import("./reaches.ts")).ended(), accountPage: async () => (await import("./account.ts")).account(async (act) => (await pcs).each(act)), shows: (now) => { latest = now; tidy().catch(warn); } } } satisfies { ovisWay: Way });
 stillReady(page);
 
 // an alert was tapped: the worker, and in the Android app the app itself, tells the page that is open
@@ -79,7 +80,7 @@ const stay = async (): Promise<void> => {
 };
 const lookAfter = async (): Promise<void> => { if (settled && !document.hidden && (!stayed || await (await import("./alerts.ts")).isAmiss())) await stay(); };
 const warn = (error: unknown): void => { console.warn("Ovis: this device's alerts were not looked after", error); };
-void pcs.then(async () => { (await import("./alerts.ts")).answerRings((serverId) => { location.assign(todays(serverId, "", undefined, undefined, "today")); }); }).catch(warn);
+void pcs.then(async () => { (await import("./alerts.ts")).answerRings((serverId) => { location.assign(`${nextHome(serverId)}/`); }); }).catch(warn);
 // after what somebody came to see
 setTimeout(() => { settled = true; tidy().catch(warn); lookAfter().catch(warn); }, 5_000);
 setInterval(() => { if (!stayed) lookAfter().catch(warn); }, 30_000);

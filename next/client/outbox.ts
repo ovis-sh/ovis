@@ -5,7 +5,7 @@ import { soon } from "./soon.ts";
 import { fetch, isElsewhere, isReached } from "./way.ts";
 
 /** A file of a message: the bytes until the PC has it, then where the PC keeps it. */
-export interface Attached { name: string; file: File; path?: string }
+export interface Attached { name: string; file: File; path?: string | undefined; /** Of a picture: its number in the words (labels.ts). */ n?: number }
 
 /** An answer or a message on its way, and what became of it. */
 export interface Sent {
@@ -15,7 +15,7 @@ export interface Sent {
   pane: string;
   made: number;
   what:
-    | { kind: "answer"; question: Question; options: string[]; text: string | null }
+    | { kind: "answer"; conversation?: string | undefined; question: Question; options: string[]; text: string | null }
     /** `after`: the newest entry of the chat when it was written, or of one that was not here yet, when it was typed, as its PC tells. Its own entry comes later than that one. */
     /** `over`: the words in the line of the terminal that this one takes the place of. */
     | { kind: "message"; text: string; files: Attached[]; conversation: string | null; after: string | null; over?: string | undefined; /** The agent was started with it: its record says whether it heard it. */ begun?: true | undefined };
@@ -27,8 +27,12 @@ export interface Sent {
   noted?: true;
   /** How many percent of its files the PC has, while they are on their way. */
   far?: number | undefined;
+  /** The last stop that had put words back into the line as this was written, as its tab knows it: another tab that hands it over names this one, and never its own. */
+  stop?: string | undefined;
   /** This page hands it over now: its words may be with the PC. Without it, it waits for one before it. */
   turn?: true | undefined;
+  /** Of none that is on its way: somebody holds it (holds.ts), and it goes once they say so. `before`: its terminal is another one since. */
+  waits?: "now" | "before";
   /** Stopped because an earlier message for the same conversation expired before it. */
   held?: true | undefined;
   /** Its files are there and its words went after them, maybe from another tab: from then on nobody can take it back. */
@@ -76,7 +80,7 @@ export const PASTED = /^pasted-text(?:-\d+)?\.txt$/;
 
 export const isOpen = ({ state }: Pick<Sent, "state">): boolean => state === "sending" || state === "waiting";
 /** It did not arrive, or nobody knows: something a person has to be told. */
-export const isTrouble = ({ state }: Sent): boolean => state === "expired" || state === "missing" || state === "gone" || state === "refused" || state === "unclear";
+export const isTrouble = ({ state, waits }: Sent): boolean => (state === "expired" && !waits) || state === "missing" || state === "gone" || state === "refused" || state === "unclear";
 /**
  * How much is known of a message, from nothing on: it is on its way, or the store has not said yet that it ended. It ran out of time.
  * Its words were kept for recovery, too. Its PC answered. It was delivered. The record goes on without it. This is its entry there.
@@ -111,6 +115,8 @@ export class Outbox {
   #writing = new Set<string>();
   /** Those that could not be written down, or not yet: only this page has them. */
   #loose = new Set<string>();
+  /** Those written in this tab, also before it was loaded again. */
+  readonly #own = new Set(ownBefore());
   /** What was read before that was forgotten may still have it. */
   #forgotten = new Set<string>();
   /** PCs currently in the list; null until known. */
@@ -134,9 +140,34 @@ export class Outbox {
     return () => { this.#changed.delete(changed); };
   };
 
+  #begin(address: string, pane: string, what: Sent["what"], request: string): Sent {
+    const stop = what.kind === "message" ? gaveBack(`${address}|${pane}`) : undefined;
+    this.#own.add(request);
+    try { sessionStorage.setItem(OWN, [...this.#own].slice(-MOST_OWN).join(" ")); } catch { /* until the page is loaded again */ }
+    return { request, address, pane, made: Date.now(), what, state: "sending", noted: true, ...stop !== undefined && { stop } };
+  }
+  /** Sends what was held in the store under `held`, if it still `isFree`. It goes from there and is written down here in one moment, so that one window alone sends it and none loses it. */
+  async release(held: string, isFree: (kept: unknown) => boolean, address: string, pane: string, what: Sent["what"]): Promise<void> {
+    const sent = this.#begin(address, pane, what, uuid());
+    let mine = false;
+    // it has its place before whatever is said meanwhile, which waits for it
+    this.#writing.add(sent.request);
+    this.#items = [...this.#items, sent];
+    this.#tell();
+    const done = await atOnce([held], (now) => { mine = isFree(now.get(held)); return new Map<string, unknown>(mine ? [[held, undefined], [`sent:${sent.request}`, sent]] : []); });
+    this.#writing.delete(sent.request);
+    if (!done || !mine) {
+      this.#items = this.#items.filter((one) => one !== sent);
+      this.#tell();
+    }
+    this.#work();
+  }
+
   /** It is over once the message cannot go with this page any more: it is written down, or where it cannot be, settled. */
-  send(address: string, pane: string, what: Sent["what"], /** Of one that its PC has already. */ request = uuid()): Promise<void> {
-    const sent: Sent = { request, address, pane, made: Date.now(), what, state: "sending", noted: true };
+  send(address: string, pane: string, what: Sent["what"], /** Of one that its PC has already, or that another window may send as well. */ request = uuid()): Promise<void> {
+    // the other window was first
+    if (this.#items.some((sent) => sent.request === request)) return Promise.resolve();
+    const sent = this.#begin(address, pane, what, request);
     this.#items = [...this.#items, sent];
     this.#tell();
     // on its way only once it is written down, or a page that dies now would forget it
@@ -288,7 +319,7 @@ export class Outbox {
       const note = `${request}|${uuid()}`;
       // an error says nothing of whether it arrived, but for one without any network
       let never = navigator.onLine === false;
-      const receipt = await ask(sent, open, gone, () => { never = true; }, far, () => this.#goes(sent, note)).catch(() => null);
+      const receipt = await ask(sent, open, gone, () => { never = true; }, far, () => this.#goes(sent, note), async () => this.#own.has(request) ? stopOf(`${sent.address}|${sent.pane}`) : sent.stop).catch(() => null);
       // it was not done now, but another try may have been
       if (receipt?.result === "refused" && receipt.why === "failed" && await this.#never(sent, note)) return this.#settle(request, { state: "unclear" });
       if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : receipt.result === "delivered" ? { opened: receipt.opened } : {}, ..."place" in receipt && receipt.place && what.kind === "message" && { what: { ...what, ...receipt.place } } });
@@ -387,7 +418,7 @@ export class Outbox {
  * By `address|pane`, the last stop from here that put words back into the line of the terminal, as soon as that is known.
  * They come into the box, and what goes there after them takes their place. Where its answer was lost nobody saw them, and they stay.
  */
-const stops = new Map<string, Promise<string | undefined>>();
+const stops = new Map<string, Promise<string | undefined>>(), gives = new Map<string, string>();
 /**
  * The last of them, for a page that is loaded again: the words are still in its box then. Its PC takes it once, so an old one does nothing.
  * No other tab that is open hears of it: it may not have taken those words into its box yet, and is asked before they go from the line.
@@ -400,12 +431,19 @@ function lastStop(chat: string): string | undefined {
     return of === encodeURIComponent(chat) ? request : undefined;
   } catch { return undefined; }
 }
+/** The messages of this tab, for a page that is loaded again while they wait: a stop may have put words back since they were written. */
+const OWN = "ovis:next-own", MOST_OWN = 50;
+function ownBefore(): string[] { try { return sessionStorage.getItem(OWN)?.split(" ") ?? []; } catch { return []; } }
+/** What is known of it now. */
+const gaveBack = (chat: string): string | undefined => gives.get(chat) ?? lastStop(chat);
+/** The same, once a stop that is on its way has its answer. */
 export const stopOf = async (chat: string): Promise<string | undefined> => stops.has(chat) ? stops.get(chat) : lastStop(chat);
 /** `gave`: whether that stop put words back. One that did not leaves those of the one before in the box. */
 export function stopsWith(chat: string, request: string, gave: Promise<boolean>): void {
   const before = stopOf(chat);
   stops.set(chat, gave.then((has) => {
     if (!has) return before;
+    gives.set(chat, request);
     try { sessionStorage.setItem(STOP, `${encodeURIComponent(chat)} ${request}`); } catch { /* until the page is closed */ }
     return request;
   }));
@@ -414,26 +452,25 @@ export function stopsWith(chat: string, request: string, gave: Promise<boolean>)
 /**
  * Hands `sent` over and says what became of it; null where nothing answered, which is worth another try. `never` is called
  * when it surely did not arrive, `far` as its files do, and `goes` before the words go out, which says whether they still are to. `gone` ends once it is no longer `open`.
+ * `stopped`: the stop whose words this one takes the place of in the line of the terminal.
  */
-async function ask({ request, address, pane, what }: Sent, open: () => boolean, gone: Promise<null>, never: () => void, far: (part: number) => void, goes: () => Promise<boolean>): Promise<Receipt | null> {
+async function ask({ request, address, pane, what }: Sent, open: () => boolean, gone: Promise<null>, never: () => void, far: (part: number) => void, goes: () => Promise<boolean>, stopped: () => Promise<string | undefined>): Promise<Receipt | null> {
   const at = `${address}/v1/panes/${encodeURIComponent(pane)}`;
-  // both are here already where files were chosen; a page that was loaded again waits for them as for the PC
-  const later = what.kind === "message" && what.files.length > 0 ? await soon(Promise.all([import("./upload.ts"), import("./photo.ts")]), PATIENCE_MS, "parts").catch(() => undefined) : null;
-  if (later === undefined) { never(); return null; }
-  const [sends, pictures] = later ?? [];
+  // it is here already where files were chosen; a page that was loaded again waits for it as for the PC
+  const sends = what.kind === "message" && what.files.length > 0 ? await soon(import("./upload.ts"), PATIENCE_MS, "parts").catch(() => undefined) : null;
+  if (sends === undefined) { never(); return null; }
   if (what.kind === "message" && what.files.some(({ path }) => path === undefined)) {
     // what comes after one that was taken back does not wait for what a browser still does with its files
     const done = await Promise.race([sends!.uploadTo(at, what.files, request, open, far).catch(() => null), gone]);
     if (done === null) { never(); return null; }
     if (!done) return { request, result: "refused", why: "failed" };
   }
-  const stop = what.kind === "message" ? await stopOf(`${address}|${pane}`) : undefined;
+  const stop = what.kind === "message" ? await stopped() : undefined;
   // somebody took it back while its files were on their way
   if (!open() || !await goes()) { never(); return null; }
-  const numbers = what.kind === "message" ? pictures?.numberedPictures(what.files.map(({ name }) => name)) ?? [] : [];
   const receipt = await act(`${at}/${what.kind}`, what.kind === "answer"
-    ? { request, question: what.question.id, options: what.options, text: what.text, screen: what.question.screen?.id, over: what.question.given }
-    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path }, i) => numbers[i] ? `Image ${numbers[i]}: ${path}` : path), over: what.over, stop });
+    ? { request, conversation: what.conversation, question: what.question.id, options: what.options, text: what.text, screen: what.question.screen?.id, over: what.question.given }
+    : { request, conversation: what.conversation, text: what.text, files: what.files.map(({ path, n }) => n === undefined ? path : `Image ${n}: ${path}`), over: what.over, stop });
   if (!receipt) never();
   return receipt;
 }
