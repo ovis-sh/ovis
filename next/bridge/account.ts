@@ -6,7 +6,7 @@ import { beginSignIn, SignInError } from "../../packages/account/signin.ts";
 import { ACCOUNT_OS_NAMES, accountLabel } from "../../packages/protocol/account-asker.ts";
 import type { Account, AccountRefusal, SignedIn, SignInEnd } from "../client/way.ts";
 import { signInFor } from "./lib/account/heldSignIn.ts";
-import { addPc, blockAccountDevice, isSettled, readAnew, signsHere, soon, takeAdded } from "./lib/account/manage.ts";
+import { addPc, blockAccountDevice, deleteAccount, isSettled, readAnew, signsHere, soon, takeAdded } from "./lib/account/manage.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT, accountSilentSince } from "./lib/account/myPcs.ts";
 import { nativeSignIn, nativeSignInAvailable } from "./lib/account/native.ts";
 import { ownWindowRedirect, ownWindowSignIn } from "./lib/account/ownWindow.ts";
@@ -30,7 +30,8 @@ function refusal(error: unknown): AccountRefusal {
   if (error instanceof AccountServiceUnreachableError) return "unreachable";
   switch (error instanceof AccountServiceError ? error.code : "") {
     case "reauth_required": case "session_not_fresh": return "old_sign_in";
-    case "own_sign_in_required": return "other_sign_in";
+    case "own_sign_in_required": case "web_sign_in_required": return "other_sign_in";
+    case "subscription_active": return "renews";
     case "method_settling": return "new_way_in";
     case "pc_add_cap": return "too_many";
     default: return "failed";
@@ -90,6 +91,16 @@ async function signedIn(session: AccountSession, hosted: boolean, isOwnWindow: b
       let isOut = false;
       // this device is out at once; that the service ends the sign-in too may fail, and it runs out by itself
       try { await service.signOut(() => { isOut = true; }); } catch (error) { if (!isOut) throw error; warn("the service did not hear of the sign-out", error); }
+    },
+    ends: async () => {
+      // where the service says nothing of it, it says no itself as it is asked
+      const [isOwn, ways] = await Promise.all([service.ownSignIn(patience()).catch(() => true), service.identities().catch(() => null)]);
+      if (!isOwn) return "elsewhere";
+      if (ways && !isSettled(session.provider, ways, accountNow())) return "later";
+      return {
+        signOutEverywhere: () => tried("not every device was signed out", () => service.signOutEverywhere()),
+        deleteAccount: () => tried("the account was not deleted", async () => { await deleteAccount(service, store, session); changed(); }),
+      };
     },
     ...!isOwnWindow ? {} : { addThisPc: async () => {
       try {

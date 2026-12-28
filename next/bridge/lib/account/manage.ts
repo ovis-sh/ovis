@@ -30,6 +30,17 @@ export async function blockAccountDevice(service: AccountService, account: strin
   catch (error) { if (!(error instanceof AccountServiceError && error.status === 409 && error.code === "target_removed")) throw error; }
 }
 
+/**
+ * Deletes the account of `session` for good, at the service that `service` asks for that sign-in alone, and forgets here what was that account's:
+ * the sign-in, its key and its records. What was paired with a PC stays, with its own copy of the key. Nothing of it goes where another sign-in took its place meanwhile.
+ */
+export async function deleteAccount(service: AccountService, store: AccountStore, session: AccountSession): Promise<void> {
+  await service.deleteAccount();
+  // a key that cannot be read is not cleared on a guess
+  if (await store.key().then(() => true, () => false)) return store.clear(undefined, { only: (current) => current === undefined || sameSignIn(current, session), spare: ["pending", "generation"] });
+  await store.update("session", (current) => current && sameSignIn(current, session) ? undefined : current);
+}
+
 /** `Waiting`: this sign-in was made with a code, so another device of the account has to say yes. */
 export type Added = "done" | "relay_off" | "refused" | Waiting;
 /** The one request that somebody made here, for as long as it can be answered. */

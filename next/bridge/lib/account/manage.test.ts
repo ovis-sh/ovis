@@ -6,7 +6,7 @@ import { AccountService } from "../../../../packages/account/service.ts";
 import { type AccountSession, type AccountStore, memoryAccountStore, memoryLock, newKey, type SignInKey } from "../../../../packages/account/store.ts";
 import { identityAnswer } from "../../../../packages/account/identityAnswers.ts";
 import { signInFor } from "./heldSignIn.ts";
-import { addPc, blockAccountDevice, isSettled, readAnew, signsHere, takeAdded, type Waiting } from "./manage.ts";
+import { addPc, blockAccountDevice, deleteAccount, isSettled, readAnew, signsHere, takeAdded, type Waiting } from "./manage.ts";
 
 const ACCOUNT = "acct_owner", ORIGIN = "https://account.ovis.sh", MINUTE = 60_000;
 const { publicKey } = generateKeyPair(), PC = deriveServerId(publicKey);
@@ -249,3 +249,45 @@ it("names no account to the PC for somebody who signed out as it was listed", as
   expect(await addPc(by, store, session, "linux", ask)).toBe("refused");
   expect(asked.some((one) => one.startsWith("/api/account/relay-account"))).toBe(false);
 });
+
+it("deletes the account of the sign-in it was asked for, and keeps nothing of it here but a sign-in that is under way", async () => {
+  await signIn();
+  const own = (await store.key()).public_spki;
+  await store.set("last_pc", PC);
+  await store.set("generation", "g1");
+  await deleteAccount(mine(), store, session);
+  expect(fake.pcs(ACCOUNT)).toEqual([]);
+  expect((await fake.fetch(new URL("/v1/pcs", ORIGIN), { headers: { authorization: `Bearer ${session.access_token}` } })).ok).toBe(false);
+  expect([await store.get("session"), await store.get("signin_key"), await store.get("generation"), await store.get("last_pc")]).toEqual([undefined, undefined, "g1", PC]);
+  expect((await store.key()).public_spki).not.toBe(own);
+});
+
+it("leaves alone whoever signed in meanwhile, here and at the service", async () => {
+  await signIn();
+  const asked = session, by = mine();
+  await signInAnother();
+  await expect(deleteAccount(by, store, asked)).rejects.toThrow();
+  expect((await store.get("session"))?.account).toBe("acct_other");
+  expect([await isThere(asked), await isThere(session)]).toEqual([true, true]);
+});
+
+it("keeps the account and the sign-in where the service says no", async () => {
+  const says = async (): Promise<string> => { try { await deleteAccount(mine(), store, session); return "gone"; } catch (error) { return (error as { code: string }).code; } };
+  await signIn();
+  fake.subscribe(ACCOUNT);
+  expect(await says()).toBe("subscription_active");
+  fake.subscribe(ACCOUNT, false);
+  now += 11 * MINUTE;
+  expect(await says()).toBe("reauth_required");
+  expect(await store.get("session")).toEqual(session);
+  await signIn(true);
+  expect(await says()).toBe("web_sign_in_required");
+  expect(await store.get("session")).toEqual(session);
+});
+
+const isThere = async (one: AccountSession): Promise<boolean> => (await fake.fetch(new URL("/v1/pcs", ORIGIN), { headers: { authorization: `Bearer ${one.access_token}` } })).ok;
+/** Somebody else signs in here, in another tab. */
+async function signInAnother(): Promise<void> {
+  session = { service: ORIGIN, account: "acct_other", provider: "google", access_token: fake.issueToken("acct_other", { provider: "google" }), refresh_token: "other", expires_at: now + 60 * MINUTE, sign_in_id: "d".repeat(32), signed_in_at: now };
+  await store.set("session", session);
+}
