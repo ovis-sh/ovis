@@ -39,7 +39,7 @@ interface Relay { readonly phase?: string; readonly server_id?: string | null; r
 const isStill = async (store: AccountStore, session: AccountSession): Promise<boolean> => { const now = await store.get("session"); return now !== undefined && now.account === session.account && sameSignIn(now, session); };
 const patience = (): AbortSignal => AbortSignal.timeout(15_000);
 /** What takes no signal of its own. */
-const soon = <T>(work: Promise<T>, ms = 15_000): Promise<T> => { let timer: ReturnType<typeof setTimeout>; return Promise.race([work, new Promise<never>((_, late) => { timer = setTimeout(() => { late(new DOMException("No answer in time", "TimeoutError")); }, ms); })]).finally(() => { clearTimeout(timer); }); };
+export const soon = <T>(work: Promise<T>, ms = 15_000): Promise<T> => { let timer: ReturnType<typeof setTimeout>; return Promise.race([work, new Promise<never>((_, late) => { timer = setTimeout(() => { late(new DOMException("No answer in time", "TimeoutError")); }, ms); })]).finally(() => { clearTimeout(timer); }); };
 /** Until when another device may say yes to a request. */
 const askedUntil = ({ asking_until: until, invited_at: invited, added_at: added }: DirectoryPc): number => typeof until === "string" ? Date.parse(until) : Date.parse(invited ?? added) + NEW_PC_MS;
 
@@ -74,6 +74,7 @@ export async function addPc(service: AccountService, store: AccountStore, sessio
     }
   }
   const { account, provider } = session;
+  if (!await isStill(store, session)) return "refused";
   // the PC takes the word of this account's service alone
   if (!(await ask("/api/account/relay-account", { account, provider })).ok) return "refused";
   try { await service.admitPc(id, patience()); }
