@@ -4489,6 +4489,25 @@ export const TERMINAL_WAYS: Ways = {
     await until(() => page.url() === "about:blank");
   } },
 
+  "a program that asks for what is on the clipboard gets nothing, and it is not looked at": { async walk({ page, pc, open }) {
+    await page.addInitScript(`globalThis.looked = []; globalThis.taken = [];
+      Object.defineProperty(navigator, "clipboard", { value: { readText: async () => { looked.push("text"); return "secret-1"; }, read: async () => { looked.push("all"); return [new ClipboardItem({ "text/plain": new Blob(["secret-1"], { type: "text/plain" }) })]; }, writeText: async (text) => { taken.push(text); } } });`);
+    const terminal = pc.terminal("pay");
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    // also with somebody there, whose press would let a page read it
+    await tap(canvas(page));
+    for (const of of ["c", "p", "", "s0"]) for (const end of ["\x07", "\x1b\\"]) terminal.print(`\x1b]52;${of};?${end}`);
+    // what is copied after it is, so all of them were read
+    terminal.print(`\x1b]52;c;${Buffer.from("copied after").toString("base64")}\x07the end`);
+    await shows(page, "the end");
+    await until(async () => (await page.evaluate<string[]>("taken")).length > 0);
+    await page.waitForTimeout(300);
+    deepEqual(await page.evaluate("({ looked, taken })"), { looked: [], taken: ["copied after"] });
+    ok(!terminal.typed.includes("52;") && !terminal.typed.includes(Buffer.from("secret-1").toString("base64")) && !terminal.typed.includes("secret"), JSON.stringify(terminal.typed));
+  } },
+
   "what a program copies is taken as it does so, and not once more with a screen that comes again": { async walk({ page, pc, open }) {
     await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { taken.push(text); } } })");
     const terminal = pc.terminal("pay"), copies = (text: string): void => terminal.print(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`), taken = (): Promise<string[]> => page.evaluate<string[]>("taken");
