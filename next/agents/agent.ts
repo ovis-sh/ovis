@@ -147,6 +147,9 @@ export interface Agent {
   /** How it is asked something beside its conversation. */
   aside?: Aside;
 
+  /** What makes words of a message that starts with "!", which many run in the shell of their pane and ask nobody; "" where it is words by itself. Tried with the program: without this nobody knows, and none is sent. */
+  shell?: string;
+
   /** What it does for a message that starts with `/` and one of these names, in `folder`. The pane's `processes`, and its conversation where that is known, tell which of a person's settings they have. */
   commands?(folder: string, processes: Running["processes"], record?: string): Promise<Command[]>;
 

@@ -78,6 +78,8 @@ export interface AgentDriver {
   };
   readonly rewriteCommand?: (text: string) => string;
   readonly backslashContinuesLine?: true;
+  /** What makes words of a message that starts with "!", which an agent may run in its shell, as `Agent.shell` in next/agents/ has it for the new screens. Without this nobody knows, and none is sent. */
+  readonly bangAsWords?: "" | " " | "\u200b";
   /** Choices for launching a new process, independent of controls on a running pane. */
   readonly models?: ModelProbe;
   /** Model and reasoning controls bound to the process occupying this pane. */
@@ -116,13 +118,13 @@ const drivers = {
     approval: { ...claudeApprovals, selection: claudeHookSelection, generation: claudeGeneration },
     prompt: dialogs("claude", { suggestion: parseClaudeSuggestion }),
     stream: streamReaders.claude, resume: sessionResume("claude", "-r"),
-    model: (_pane, host) => host.claude(), typedModel: true, backslashContinuesLine: true, launch: { projectSettings: true, args: agentStartArgs, file: { installed: () => nativeClaude(), toStart: claudeProgram } },
+    model: (_pane, host) => host.claude(), typedModel: true, backslashContinuesLine: true, bangAsWords: " ", launch: { projectSettings: true, args: agentStartArgs, file: { installed: () => nativeClaude(), toStart: claudeProgram } },
     terminalModelReason: (canType) => canType
       ? "Ovis could not read Claude Code's models: pick one in its terminal with /model"
       : "Ovis types /model for Claude Code only on herdr-core: pick one in its terminal",
   },
   codex: {
-    models: codexProbe, model: codexModel, commands: codexCommands, text: { sessionBound: true, accepts: codexTakesAsData, send: sendCodexTextAsData },
+    models: codexProbe, model: codexModel, commands: codexCommands, bangAsWords: " ", text: { sessionBound: true, accepts: codexTakesAsData, send: sendCodexTextAsData },
     prompt: dialogs("codex", { live: { responder: "codex-question", bind: withServedAsk, answer: answerServed, closed: questionClosed } }), stream: streamReaders.codex, resume: sessionResume("codex"),
     launch: { program(servers, paneId, args, version) {
       const program = servers.launch(paneId, args, version);
@@ -131,14 +133,14 @@ const drivers = {
   },
   pi: {
     models: cliProbe("pi"),
-    model: socketModel, backslashContinuesLine: true, commands: omoCommands, approval: piApprovals,
+    model: socketModel, backslashContinuesLine: true, bangAsWords: "\u200b", commands: omoCommands, approval: piApprovals,
     // herdr names an omo pane pi too, and omo is pi's own build; omo's cards on such a pane keep their own checks
     prompt: dialogs("pi", { keyboard: { programs: ["pi", "omo"], runs: entry => isPiProcess(entry.argv ?? []), windows: true, cards: "pi-", afterTrust: true } }),
     stream: streamReaders.pi, resume: sessionResume("pi"),
   },
   omo: {
     models: cliProbe("omo"),
-    model: socketModel, commands: omoCommands, approval: omoApprovals, launch: {
+    model: socketModel, bangAsWords: "\u200b", commands: omoCommands, approval: omoApprovals, launch: {
       shell: true, windows: true, process: isOmoProcess,
       foreground: entry => omoProcessIdentity(entry, "", userHome()) !== null,
     },
@@ -153,7 +155,7 @@ const drivers = {
   },
   "dsh-tui": { launch: { shell: true, windows: false, process: isDshProcess, start: startDshTui }, prompt: dialogs("dsh-tui", { blockedOnly: true }), page: pageReaders.dsh },
   opencode: {
-    commands: { sessionBound: true, route: openCodeCommand, send: sendOpenCodeCommand }, prompt: dialogs("opencode"),
+    commands: { sessionBound: true, route: openCodeCommand, send: sendOpenCodeCommand }, bangAsWords: "", prompt: dialogs("opencode"),
     page: pageReaders.opencode, resume: sessionResume("opencode"),
   },
   hermes: {

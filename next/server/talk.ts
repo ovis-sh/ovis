@@ -1,5 +1,6 @@
 import type { Press } from "../agents/agent.ts";
 import { effortsNow } from "../protocol/models.ts";
+import { asWords, asWritten, mayRun } from "../agents/index.ts";
 import { type AllowsChange, type Answer, type ConversationChange, KEYS, type Message, type ModelChange, type Receipt, type Stop } from "../protocol/v1.ts";
 import type { Chats } from "./chats.ts";
 import type { Begins } from "./counts.ts";
@@ -104,9 +105,9 @@ function shown(screen: string, words: string, taken = false): number[] {
   return [head(words), tail(words), /\[(?:paste|image)/i].map((part) => all.split(part).length)
     .concat(letters === null ? [] : [mine.slice(0, 40), mine.slice(-40)].map((part) => letters.split(part).length));
 }
-/** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. Behind a "!" that is not of `words` the agent runs them as a command. */
+/** Rows that hold the first line of `words` or what stands for it, and those that begin with it after the signs of a prompt. Behind a "!" of the program's the agent runs them as a command, which no message is. */
 function rows(screen: string, words: string): [hold: number, begin: number] {
-  const first = squeezed(words.split("\n").find(squeezed) ?? "").slice(0, 10), folded = /^\s*!|!\[(?:paste|image)/i.test(words) ? /!?\[(?:paste|image)/i : /\[(?:paste|image)/i;
+  const first = squeezed(words.split("\n").find(squeezed) ?? "").slice(0, 10), folded = /!\[(?:paste|image)/i.test(words) ? /!?\[(?:paste|image)/i : /\[(?:paste|image)/i;
   const before = Bun.stripANSI(screen).split("\n").map(squeezed).flatMap((row) => {
     const at = [row.indexOf(first), row.search(folded)].filter((found) => found >= 0);
     return at.length ? [row.slice(0, Math.min(...at))] : [];
@@ -348,9 +349,7 @@ export class Talk {
       if (this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
       let before = await this.#look(pane);
       // each file on a line of its own: its path, which every agent reads, as this one takes it in by itself
-      const said = [text.trimEnd(), ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + (before?.agent?.names?.(path) ?? path)))].filter(Boolean).join("\n");
-      // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
-      const words = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(said) ? `${said} ` : said;
+      const said = (): string => [asWords(before?.agent, text.trimEnd()), ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + (before?.agent?.names?.(path) ?? path)))].filter(Boolean).join("\n");
       // an agent that draws itself anew has no line for a moment
       if (before && !before.question && line(before) === null) before = (await this.#see(pane, (now) => !now || now.question !== null || line(now) !== null, 1)).look;
       if (before && !before.question && conversation !== undefined) {
@@ -363,7 +362,7 @@ export class Talk {
       const hasLeft = async (said = ""): Promise<boolean> => conversation !== undefined && await this.chats.hasLeft(pane, into, said, { program: firstProgram });
       // nor is anything of theirs taken out of another one's line
       if ((given.over !== undefined || given.stop) && await hasLeft()) return { result: "refused", why: "conversation" };
-      if (before && said) before = await this.#free(pane, before, given, access);
+      if (before && said()) before = await this.#free(pane, before, given, access);
       if (!before) return { result: "refused", why: "no_agent" };
       if (atRest && !before.question) {
         before = await this.#still(pane, before);
@@ -376,7 +375,12 @@ export class Talk {
         if (draft !== undefined) this.#asked.set(pane, { draft, line: heldIn(before) });
         return { result: "refused", why: "draft", draft };
       }
-      if (held === null || !said) return { result: "refused", why: held === null ? "no_input" : "failed" };
+      // as the agent takes it that is there now: the first look may not have known which one that is
+      const told = said();
+      // "@src/a" last leaves the agent's list of files open, "$review" that of its skills, and Enter would take one of those; behind "\" it is a new line
+      const words = /(?:^|\s)(?:[@$]\S*|@"[^"\n]*")$|\\$/.test(told) ? `${told} ` : told;
+      if (held === null || !told) return { result: "refused", why: held === null ? "no_input" : "failed" };
+      if (mayRun(agent, text)) return { result: "refused", why: "command" };
 
       if (await hasLeft() || this.#isAnother(given.run)) return { result: "refused", why: "conversation" };
       access?.throwIfAborted();
@@ -608,7 +612,7 @@ export class Talk {
       const { look: after } = await this.#see(pane, (now) => now !== null && line(now) === "draft", 2, BACK_MS), put = after && draftIn(after), back = put && madeOf(put, said.items);
       if (!back) return { result: "delivered" };
       this.#put.set(pane, { stop: request, line: heldIn(after) });
-      return { result: "delivered", back };
+      return { result: "delivered", back: back.map(({ text, ...one }) => ({ ...one, text: asWritten(after.agent, text) })) };
     } catch {
       return typed ? { result: "unclear" } : { result: "refused", why: "failed" };
     }

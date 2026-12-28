@@ -2,6 +2,7 @@ import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { agentOf, asWords, asWritten } from "../agents/index.ts";
 import type { Answer } from "../protocol/v1.ts";
 import { Chats } from "./chats.ts";
 import { type Counts, delivered } from "./counts.ts";
@@ -408,12 +409,38 @@ it("presses no Enter into a dialog that comes up while its conversation is looke
   }
 }, 10_000);
 
-it("sends a long command of the shell where the sign for it stands before what is folded, and nobody else's sign", async () => {
+it("gives each agent a message that begins with the sign of its shell as words, wherever that stands, and nothing before any other", async () => {
+  const words = async (agent: string, empty: string, draft: string, text: string): Promise<[result: string, typed: Input | undefined]> => {
+    // the program draws what it was given, with what was put before it
+    const { message, typed } = pane(agent, (after) => after === 1 ? draft.replace("leftover 글", (typed[0] as { text: string }).text.replaceAll("\n", "\n  ")) : empty, (after) => ({ mark: after > 1 ? "3" : "1" }));
+    return [await message(text), typed[0]];
+  };
+  const draft = await recorded("claude/recordings/2.1.354-input-draft.ansi"), [idle, codex] = await Promise.all(["idle", "draft"].map((name) => recorded(`codex/recordings/0.179.0-input-${name}.ansi`)));
+  for (const [agent, ...screens] of [["claude", draft.replace("leftover 글", ""), draft], ["codex", idle!, codex!]] as const) {
+    for (const [text, typed] of [["!important: check the tests", " !important: check the tests"], ["  !!ls -la /shop", " !!ls -la /shop"], ["Look at this one:\n!ls", "Look at this one:\n!ls"]] as const) expect([agent, await words(agent, ...screens, text)]).toEqual([agent, ["delivered", { text: typed }]]);
+  }
+  // the first look may not know yet which agent that is
+  let looks = 0;
+  const late = pane("claude", (after) => after === 1 ? draft.replace("leftover 글", " !ls -la /shop") : draft.replace("leftover 글", ""), (after) => ({ ...looks++ === 0 && { agent: "newcomer" }, mark: after > 1 ? "3" : "1" }));
+  expect([await late.message("!ls -la /shop"), late.typed[0]]).toEqual(["delivered", { text: " !ls -la /shop" }]);
+  // what a stop puts back is given back as it was written
+  for (const id of ["claude", "codex", "pi", "omo", "opencode"]) expect([id, ...["!ls", "ls !", " ls"].map((text) => asWritten(agentOf(id), asWords(agentOf(id), text)))]).toEqual([id, "!ls", "ls !", " ls"]);
+  // these two cut the blank off, and OpenCode runs nothing that is put in at once
+  expect(["claude", "codex", "pi", "omo", "opencode"].map((agent) => agentOf(agent)!.shell)).toEqual([" ", " ", "\u200b", "\u200b", ""]);
+  // of any other nobody knows whether it runs that: it is told so, and nothing is typed. Other words go
+  const idle46 = await recorded("agy/recordings/1.6.3-input-idle-46.ansi"), agy = pane("agy", () => idle46);
+  const receipt = await agy.talk.message("p", { request: crypto.randomUUID(), text: "\n !ls", files: [], conversation: null });
+  expect([receipt, agy.typed]).toMatchObject([{ result: "refused", why: "command" }, []]);
+  await agy.message("ls!");
+  expect(agy.typed[0]).toEqual({ text: "ls!" });
+}, 10_000);
+
+it("presses no Enter where the sign of the shell stands before what is folded, whatever the message begins with", async () => {
   const paste = await recorded("claude/recordings/2.1.354-input-paste.ansi");
   const lines = "cat > notes.txt <<'EOF'\n" + "a line\n".repeat(11) + "EOF", empty = paste.replace("[Pasted text #1 +12 lines]", ""), folded = paste.replace("❯\u00a0[P", "!\u00a0[P");
-  for (const [words, result] of [[`!${lines}`, "delivered"], [lines, "unclear"], [`${lines} if (![1].length)`, "unclear"]] as const) {
+  for (const words of [`!${lines}`, lines, `${lines} if (![1].length)`]) {
     const { message, typed } = pane("claude", (after) => after === 1 ? folded : empty, (after) => ({ mark: after > 1 ? "3" : "1" }));
-    expect([await message(words), typed.length]).toEqual([result, result === "delivered" ? 2 : 1]);
+    expect([await message(words), typed.length]).toEqual(["unclear", 1]);
   }
 }, 10_000);
 
