@@ -15626,6 +15626,24 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await line.count(), 0);
   } },
 
+  "a phone whose browser offers to install Ovis has a button for it beside the note": { device: { userAgent: "Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 Chrome/143.0 Mobile Safari/537.36", platform: "Linux armv81", touch: 5 }, async walk({ page, pc, open }) {
+    pc.notices = { devices: [] };
+    await open("/");
+    const line = page.getByRole("status").filter({ hasText: "Install Ovis as an app" }), install = line.getByRole("button", { name: "Install", exact: true });
+    await see(line);
+    equal(await install.count(), 0);
+    await page.evaluate(() => { dispatchEvent(Object.assign(new Event("beforeinstallprompt", { cancelable: true }), { prompt: async () => { document.documentElement.dataset["asked"] = "1"; }, userChoice: Promise.resolve({ outcome: "dismissed" }) })); });
+    await tap(install);
+    // each offer is taken once
+    await gone(install);
+    equal(await page.evaluate("document.documentElement.dataset.asked"), "1");
+    // once it is installed nobody is told how, there or after the page was loaded again
+    await see(line);
+    await page.evaluate("dispatchEvent(new Event('appinstalled'))");
+    await gone(line);
+    equal(await page.evaluate("localStorage.getItem('ovis:install-hint-dismissed')"), "1");
+  } },
+
   "a relay that stopped is told, and leads to where one signs in": { async walk({ page, pc, open }) {
     pc.notices = { devices: [], relay: { why: "sign_in" } };
     await open("/");
@@ -17810,9 +17828,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
 
   "who opens the settings from the message box and leaves before they have come writes on in it": { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    let come = (): void => {};
+    let come = (): void => {}, asked = 0;
     const held = new Promise<void>((done) => { come = done; });
-    await page.route(/\/settings-dialog-[^/]+\.js$/, async (route) => { await held; await route.continue(); });
+    // what the worker of the page fetches goes past a route of the page
+    await page.addInitScript("delete Navigator.prototype.serviceWorker");
+    await page.route(/\/settings-dialog-[^/]+\.js$/, async (route) => { asked += 1; await held; await route.continue(); });
     await open("/pane/pay");
     const settings = page.getByRole("dialog", { name: "Settings" }), writes = (): Promise<boolean> => box(page).evaluate((field) => field === field.ownerDocument.activeElement), opens = async (): Promise<void> => { await page.keyboard.press("Control+Shift+Comma"); await see(settings); };
     await box(page).focus();
@@ -17825,6 +17845,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     // who waits for them has the keyboard in them
     await opens();
     await box(page).evaluate((field) => { field.addEventListener("focus", () => { Object.assign(field, { taken: true }); }); });
+    ok(asked > 0, "the settings have another name now, so nothing is shown");
     come();
     await see(settings.getByRole("heading", { name: "Appearance", level: 1 }));
     await until(() => settings.evaluate((el) => el.contains(el.ownerDocument.activeElement)));
