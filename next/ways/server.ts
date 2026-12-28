@@ -168,6 +168,8 @@ export class ScriptedPc {
   readonly moveAsked: [what: string, body: unknown][] = [];
   onMove: (what: string, body: unknown) => object | string | undefined = () => undefined;
   moveAsks = 0;
+  /** What it says of the move comes only after this. */
+  moveWaits: Promise<void> | null = null;
   runtimeSwitchRefusal: { status: number; code: string; message: string } | null = null;
   readonly runtimeSwitches: RuntimeName[] = [];
   readonly dev = createDevicesState();
@@ -1005,6 +1007,7 @@ export function serve(pcs: () => ReadonlyMap<string, ScriptedPc>, dist: string, 
         }
         if (apiPath === "/api/runtime/move" && target.runtimeMove) {
           target.moveAsks++;
+          await target.moveWaits;
           return target.runtimeMove === "fails" ? Response.json({ error: { code: "failed", message: "the PC did not look" } }, { status: 503 }) : Response.json(target.runtimeMove);
         }
         if (apiPath === "/api/health") {

@@ -417,7 +417,7 @@ export const SETTINGS_WAYS: Ways = {
     onHerdr(pc);
     pc.runtimeMove = moveOf();
     let answers = Promise.withResolvers<void>();
-    await page.route("**/api/runtime/move", async (route) => { await answers.promise; await route.continue().catch(() => {}); });
+    pc.moveWaits = answers.promise;
     await open("/settings/runtime");
     const move = sheet(page).getByRole("button", { name: "Move…" });
     await see(move);
@@ -427,12 +427,13 @@ export const SETTINGS_WAYS: Ways = {
     await until(async () => !await move.isDisabled());
     // what it said counts no more once it was away
     answers = Promise.withResolvers<void>();
-    const asked = page.waitForRequest("**/api/runtime/move");
+    pc.moveWaits = answers.promise;
+    const before = pc.moveAsks;
     pc.off = true;
     pc.cut();
     await see(sheet(page).getByRole("status").filter({ hasText: "offline" }));
     pc.off = false;
-    await asked;
+    await until(() => pc.moveAsks > before);
     await until(async () => await move.getAttribute("aria-busy") === "true");
     deepEqual([await move.isDisabled(), await use.count()], [true, 0]);
     // that it could not look does not say that nothing can be moved: it is asked once more
@@ -460,15 +461,15 @@ export const SETTINGS_WAYS: Ways = {
     await see(window.getByText("Some terminals the move started on herdr-core may still run."));
     deepEqual(pc.moveAsked, [["POST /reopen", { move: "m1", panes: ["p1"] }]]);
     // the plan is asked for anew, and whoever wants to leave meanwhile is not held; but nothing is begun with one that may be old
-    const held = Promise.withResolvers<void>(), isPlan = (url: URL): boolean => url.pathname.endsWith("/api/runtime/move");
-    await page.route(isPlan, async (route) => { await held.promise; await route.continue().catch(() => {}); });
+    const held = Promise.withResolvers<void>();
+    pc.moveWaits = held.promise;
     await window.getByRole("button", { name: "Try again" }).click();
     await see(window.locator('[data-moves="p1"]'));
     equal(await window.getByRole("button", { name: /^Move everything|^Wait/ }).isDisabled(), true);
     await page.keyboard.press("Escape");
     await gone(window);
     held.resolve();
-    await page.unroute(isPlan);
+    pc.moveWaits = null;
     // one that an earlier move left holds the next one back
     pc.moveAsked.length = 0;
     pc.runtimeMove = { ...moveOf(), previous: { checked: true, shells: 1, running: [{ command: "vim", cwd: "/home/me/shop" }], others: 0 } } as MovePlanResponse;
@@ -486,7 +487,7 @@ export const SETTINGS_WAYS: Ways = {
     await page.reload();
     const ends = sheet(page).getByRole("button", { name: "End the shell…" }), answers = Promise.withResolvers<void>();
     await see(ends);
-    await page.route("**/api/runtime/move", async (route) => { await answers.promise; await route.continue().catch(() => {}); });
+    pc.moveWaits = answers.promise;
     pc.off = true;
     pc.cut();
     await see(sheet(page).getByRole("status").filter({ hasText: "offline" }));
@@ -496,7 +497,7 @@ export const SETTINGS_WAYS: Ways = {
     equal(await ends.count(), 0);
     answers.resolve();
     await see(ends);
-    await page.unroute("**/api/runtime/move");
+    pc.moveWaits = null;
     // without it on the PC it is installed first, and then shown and not begun
     pc.runtimeMove = { available: false, reason: "no_herdr_core", install: { version: "0.1.30" }, status: { state: "idle" } };
     await page.reload();
