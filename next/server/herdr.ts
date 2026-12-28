@@ -12,6 +12,7 @@ import { herdrTerminal } from "./herdr-terminal.ts";
 import { movesTo } from "./moves.ts";
 import { Homes, pasted, type Runtime } from "./runtime.ts";
 import type { Grid } from "./terminal.ts";
+import { leavesNobody } from "./worktrees.ts";
 
 const text = z.nullish(z.string());
 /** The conversation, where the agent has a hook that tells herdr. */
@@ -135,7 +136,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
   /** So many changes have herdr's own focus for a moment. */
   let borrows = 0;
   const layout = async (pane_id: string) => Layout.parse(await ask("pane.layout", { pane_id })).layout;
-  return {
+  const runtime: Runtime = {
     kind: "herdr",
     ...windows && { console: true },
     async read() {
@@ -298,6 +299,8 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         case "delete_worktree": {
           const { workspaces } = Snapshot.parse(await act("session.snapshot", {})).snapshot, shown = workspaces.find(({ workspace_id }) => workspace_id === change.workspace);
           if (shown?.worktree?.checkout_path !== change.folder) throw new Error(`${shown?.label ?? "This workspace"} is not on a worktree at ${change.folder} any more`);
+          // herdr itself looks at nobody else
+          await leavesNobody(change.workspace, change.folder, await runtime.read());
           await byGit("worktree.remove", { force: change.force ?? false });
           break;
         }
@@ -339,4 +342,5 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     find: (pane, asked, access) => find((method, params) => ask(method, params, access), pane, asked),
     lines: (pane, asked, access) => lines((method, params) => ask(method, params, access), pane, asked),
   };
+  return runtime;
 }
