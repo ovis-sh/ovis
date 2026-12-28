@@ -1907,7 +1907,7 @@ export const MENU_WAYS: Ways = {
     pc.onChange = () => null;
     const mini = row(page, "pc", "/pc/mini|");
     await open("/pc/mini/pane/flag");
-    deepEqual(await menuOf(page, row(page, "pc", "|")), ["New workspace", "Sort workspaces by name"]);
+    deepEqual(await menuOf(page, row(page, "pc", "|")), ["New workspace", "Sort workspaces by name", "Move down"]);
     await entry(page, "Sort workspaces by name").click();
     await until(() => pc.layouts.length === 1);
     // a worktree stays under its repository
