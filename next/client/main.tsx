@@ -434,6 +434,14 @@ async function start(): Promise<void> {
   drafts.follow(all.views());
   followLocks(all.views());
 
+  // where that part does not come it is asked for again with the next word of the PC, and also without one: it may say nothing more for long
+  const takes = (told: Record<string, unknown>, ms = 1_000): void => {
+    import("./taken.ts").then(({ take }) => { if (told === taken) take(told); }, () => {
+      if (told !== taken) return;
+      taken = undefined;
+      setTimeout(() => { if (taken === undefined) takes(taken = told, Math.min(2 * ms, 30_000)); }, ms);
+    }).catch((error: unknown) => { console.warn(error); });
+  };
   let live = "", knownPcs: string | null = null, leaving = false, wasOut = recall(OUT) !== null, onIcon: number | undefined, taken: object | undefined;
   all.subscribe(() => {
     const pcs = all.views(), own = ownOf(pcs);
@@ -441,7 +449,7 @@ async function start(): Promise<void> {
     // until it answers there is only what it said the last time
     const told = own.connection === "live" ? pcOf(own)?.settings : undefined;
     // of several that it says while that part is on its way the last holds: Chromium has them ready in any order
-    if (told && told !== taken) { taken = told; import("./taken.ts").then(({ take }) => { if (told === taken) take(told); }, () => { taken = undefined; }).catch((error: unknown) => { console.warn(error); }); }
+    if (told && told !== taken) takes(taken = told);
     read.follow(pcs);
     drafts.follow(pcs);
     followLocks(pcs);
