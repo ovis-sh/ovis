@@ -112,7 +112,7 @@ export const BROWSER_REFUSALS = {
   browser_control_paused: { status: 409, message: "The person has this page: you can neither act on it nor read it now. Wait until browser.state says that the agent holds it again, then read the page before you act." },
   browser_control_ended: { status: 404, message: "This control ended, or Ovis was started again. Start a new one." },
   browser_dialog_open: { status: 409, message: "A dialog of the page is open, and the page stands still until it is answered. browser.state says what it asks. Answer it, or hand the page to the person, who answers it then." },
-  browser_leads_to_file: { status: 409, message: "That address leads to a file and no page. This PC saves it into its folder for downloads unless it is over 2 GB or breaks off, and the page stays where it is." },
+  browser_leads_to_file: { status: 409, message: "That address leads to a file and no page. It is saved in the folder for downloads of the computer whose browser this is, and the page stays where it is. This PC saves none over 2 GB." },
   browser_action_failed: { status: 422, message: "The page did not do it." },
   browser_own_none: { status: 409, message: `The person has no Chrome of their own connected to Ovis. They do that in Ovis's settings: ${MY_CHROME}. Tell them so, by the names in their language. Ovis's own browser is not signed in where they are: go on there only if they say so.` },
   browser_own_unsupported: { status: 501, message: "This Ovis runs on Windows, where it cannot work in the person's own Chrome. Tell them so. Ovis's own browser is not signed in where they are: go on there only if they say so." },

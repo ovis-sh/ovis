@@ -116,7 +116,7 @@ you hold drives only the page it was returned for.
 | `browser_control_unavailable` | This PC has no Chrome, Chromium, Edge or Brave, or the panel is another PC's. Tell the person. |
 | `browser_panels_full` | This PC keeps eight pages, and all are in use. Close one that you opened and nobody needs any more (`browser.close`), or tell the person. |
 | `browser_dialog_open` | A dialog of the page is open. `browser.state` says which: answer it as in step 3, or hand the page over. Then read the page again: a call that it cut short may be done in part. |
-| `browser_leads_to_file` | The address is that of a file. This PC saves it into its folder for downloads: look for it there (step 3). The page stays where it was. |
+| `browser_leads_to_file` | The address is that of a file. It is saved as any that a page saves: look for it there (step 3). The page stays where it was. |
 | `browser_action_failed` | The page did not finish it: part of it may have happened (typed text half in, a click that landed). Read again and check what changed before you repeat a write; when you cannot tell, stop and tell the person. |
 | `browser_not_web` | The address is no `http` or `https` page, or carries a user name or password. Ask the person for the page's address. |
 | `browser_pc_unsupported` | A page was asked for on another PC. Open it on this PC (leave out `machineId`). |
@@ -132,11 +132,14 @@ Open the page as in step 1, then:
 ovis sdk call browser.control --input '{"panelId":"PANEL_ID","paneId":"PANE_ID","own":true}'
 ```
 
-Ovis asks them in this chat whether you may, once for each conversation, and the call waits for their answer: it can take
-two minutes. Everything else goes by the steps above. You have that one page there, and the windows that it opens: none of
-their other tabs, no cookies, no files of that computer, and no `cdp`. What you do there is done in their name, so step 4
-holds as written. Name `own` each time that you start there, and end it once you are done (step 6): the page closes when
-nobody has used it for some ten minutes.
+Ovis asks them in this chat whether you may, once for each conversation. The question stands for ten minutes. A call waits
+for their answer for some 25 seconds, and says `browser_own_asked` where there is none by then.
+
+Everything else goes by the steps above, but where a file goes that the page saves (step 3): that is with the other files
+that their Chrome has saved, on its computer, and never on this PC. Do not look for it here: tell them that it is there. You
+have that one page, and the windows that it opens: none of their other tabs, no cookies, no files of that computer, and no
+`cdp`. What you do there is done in their name, so step 4 holds as written. Name `own` each time that you start there, and end
+it once you are done (step 6): the page closes when nobody has used it for some ten minutes.
 
 **Ovis's own browser is no stand-in for theirs**: they are signed in to nothing there. Whatever keeps you out of their Chrome,
 stop, say so and why, and go on in the other one only if they tell you to.

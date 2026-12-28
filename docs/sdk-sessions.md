@@ -281,8 +281,10 @@ connect a Chrome. The call waits for their answer for about 25 seconds and then 
 `browser_own_asked`: the same call waits on. Their no is `browser_own_refused`, no Chrome connected `browser_own_none`, one that
 does not answer, as its computer sleeps, `browser_own_away`, and an Ovis on Windows, which cannot do this, `browser_own_unsupported`. The agent gets the tabs that Ovis opened for it in a window of its own, and
 none of theirs, no cookies, no files of that computer and no `cdp`. Only sites of the internet open there (`browser_own_address`).
-**Take back** beside the conversation in those settings, and **Disconnect**, end it at once and close its tabs. What the agent does there
-is done as the person: whatever a site lets them do without asking again, it lets the agent do.
+**Take back** beside the conversation in those settings ends it at once and closes its tab, unless the person has that page: then
+it stays theirs. **Disconnect** ends it for every conversation and closes all that Ovis has open there. Tabs that are left, as that
+computer did not answer, are the person's to close. What the agent does there is done as the person: whatever a site lets them do
+without asking again, it lets the agent do.
 
 `browser.end` gives up the control and closes nothing: the page stays open in its panel for the person. The agent that had it
 goes on there as it left it, with a `browser.control` in the same conversation. Where Ovis cannot tell that it is the same
@@ -323,8 +325,9 @@ agent has the page again it can read what the person put into it, a file too.
 A file that a page saves goes into this PC's folder for downloads: `~/Downloads`, or on Linux the one that its desktop has
 for them. It has its own name there, or one beside it where that is taken, whoever has the page and also with `fresh`. The new
 Ovis screens say so to the person in one line, and nothing opens or runs it. A file may have 2 GB, and ten may come between
-two things that somebody does in the page. An address that leads to a file fails with `browser_leads_to_file` in
-`browser.navigate`: the file is saved, and the page stays where it was.
+two things that somebody does in the page. What a page saves in the person's own Chrome goes where that puts its files, on its
+computer. An address that leads to a file fails with `browser_leads_to_file` in `browser.navigate`: the file is saved, and the
+page stays where it was.
 
 `browser.hand_over` gives the page to the person for what is theirs to do there, with a `reason`: one line of plain text of
 up to 160 characters, without an address. The page is theirs as if they had taken it, until they give it back or close it.
