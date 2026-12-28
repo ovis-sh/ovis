@@ -633,6 +633,40 @@ const WAYS: Way[] = [
     same("How often it was begun and told", [heard().filter(({ hired }) => hired !== undefined).length, news().length], [1, 1]);
   } },
 
+  // nothing of Collie's: here is the one real runtime that is started anew under a page
+  { name: "19 a terminal that is open comes back by itself once its runtime was started anew, and an Enter from before asks first", env: { OVIS_COLLIE: "" }, async walk({ page, ovis, step }) {
+    const ran = (): string[] => { try { return readFileSync(join(ovis.home, "ran"), "utf8").split("\n").filter(Boolean); } catch { return []; } };
+    const type = async (what: string): Promise<void> => { await page.locator(".pane-terminal").click(); await page.keyboard.type(what); await page.keyboard.press("Enter"); };
+    step("a terminal is opened");
+    const { pane } = await (await fetch(`${ovis.url}/v1/layout`, { method: "POST", headers: { origin: ovis.url }, body: JSON.stringify({ do: "new_workspace", folder: join(ovis.home, "shop"), name: "가게" }) })).json() as { pane: string };
+    await page.goto(`${ovis.url}/pane/${encodeURIComponent(pane)}/terminal`);
+    await until(async () => /[$#]/.test(await page.locator("section.terminal").innerText()), "its prompt");
+    await type("echo before $$ >> ~/ran");
+    await until(() => ran().length === 1, "the first command has run");
+    await page.evaluate("globalThis.same = true");
+    step("the runtime is started anew");
+    await ovis.runtimeAnew(runtime === "herdr" ? async () => {
+      await see(page.getByText("herdr가 꺼져 있어요. PC에서 herdr를 시작하세요."), "that herdr is not running");
+      await type("echo away >> ~/ran");
+    } : async () => {});
+    if (runtime === "herdr") {
+      const now = page.getByRole("button", { name: "지금 입력", exact: true });
+      await until(async () => await now.isVisible() || ran().length > 1, "the question about what was typed", 30_000);
+      await Bun.sleep(1_000);
+      same("What ran before somebody said so", ran().slice(1), []);
+      await now.click();
+      await until(() => ran().length > 1, "what was typed meanwhile runs");
+    }
+    step("somebody goes on");
+    const had = ran().length;
+    // the shell of before may take a last word while it ends: only another one is the new one
+    await until(async () => { if (ran().length === had) await type("echo after $$ >> ~/ran"); await Bun.sleep(1_500); return ran().length > had; }, "a command runs in the terminal of now", 30_000);
+    const shells = ran().filter((line) => /^(?:before|after)/.test(line)).map((line) => line.split(" ")[1]);
+    if (shells[0] === shells.at(-1)) throw new Error("It is the shell of before: nothing was started anew");
+    same("What ran while it was away", ran().filter((line) => line === "away").length, runtime === "herdr" ? 1 : 0);
+    same("The page is the one of before", [await page.evaluate("globalThis.same"), new URL(page.url()).pathname], [true, `/pane/${encodeURIComponent(pane)}/terminal`]);
+  } },
+
   { name: "12 without OVIS_COLLIE there is nothing of it", env: { OVIS_COLLIE: "" }, async walk({ page, ovis, heard, step }) {
     step("a terminal of Work is there"); await ovis.terminal("가게");
     const loaded: string[] = [];
