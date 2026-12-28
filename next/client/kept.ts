@@ -20,32 +20,59 @@ let store = opened();
 /**
  * Safari freezes a page that is left as it stands, with what it has open in the store, and no page after it could read or
  * write. So what waits for an answer then is given up and asked again once somebody comes back, and none of it is begun.
+ * Nor is anything begun behind a thing that is not over: Safari has the page hear first that its turn has come, and a frozen
+ * one never does, though it had ended it. The store would not have done it any sooner.
  */
 const going = new Set<IDBTransaction>();
-let here: Promise<void> | null = null, comeBack = (): void => {};
+interface Turn { mode: IDBTransactionMode; isWhole: boolean; begins: () => void }
+const waits: Turn[] = [], begun = new Set<Turn>();
+let isLeft = false;
+function next(): void {
+  const ahead = [...begun];
+  for (const turn of [...waits]) {
+    if (isLeft && !turn.isWhole) continue;
+    // what somebody wrote as they left is worth more than that another page need not wait
+    const isFree = isLeft || !ahead.some(({ mode }) => mode === "readwrite" || turn.mode === "readwrite");
+    ahead.push(turn);
+    if (!isFree) continue;
+    waits.splice(waits.indexOf(turn), 1);
+    begun.add(turn);
+    turn.begins();
+  }
+}
+/** Once those before it are done. What it gives says that this one is. One that the store never answers holds up nobody for longer than that. */
+const inTurn = (mode: IDBTransactionMode, isWhole: boolean): Promise<() => void> => new Promise((resolve) => {
+  const turn: Turn = { mode, isWhole, begins: () => {
+    const over = (): void => { clearTimeout(late); if (begun.delete(turn)) next(); }, late = setTimeout(over, STORE_MS);
+    resolve(over);
+  } };
+  waits.push(turn);
+  next();
+});
 globalThis.addEventListener?.("pagehide", (event) => {
   if (!(event as PageTransitionEvent).persisted) return;
-  here ??= new Promise((resolve) => { comeBack = resolve; });
+  isLeft = true;
   for (const all of going) try { all.abort(); going.delete(all); } catch { /* it has its commit, and is done without the page */ }
 });
-globalThis.addEventListener?.("pageshow", () => { here = null; comeBack(); });
+globalThis.addEventListener?.("pageshow", () => { isLeft = false; next(); });
 
 /** One thing after the other, also where several windows ask. undefined where the browser keeps nothing. `isWhole`: it asks for nothing and commits, so a page that is left can still do it, and it is never given up: done later, it would go over what another tab wrote since. */
 export async function run<T>(mode: IDBTransactionMode, ask: (kept: IDBObjectStore) => Pick<IDBRequest<T>, "result">, isWhole = false): Promise<T | undefined> {
-  if (!isWhole) await here;
-  const had = store, open = await had;
+  const over = await inTurn(mode, isWhole), had = store, open = await had;
+  // it was left while the store opened
+  if (isLeft && !isWhole) { over(); return run(mode, ask); }
   let all: IDBTransaction | undefined;
   try { all = open?.transaction("kept", mode); } catch {
     // Safari closes a database under a page that slept, and then refuses at once
     if (store === had) store = opened();
-    all = (await store)?.transaction("kept", mode);
+    try { all = (await store)?.transaction("kept", mode); } catch (error) { over(); throw error; }
   }
-  if (!all) return undefined;
+  if (!all) { over(); return undefined; }
   if (!isWhole) going.add(all);
   return new Promise((resolve) => {
     const asked = ask(all.objectStore("kept"));
-    all.oncomplete = () => { going.delete(all); resolve(asked.result); };
-    all.onabort = () => { if (isWhole || going.delete(all)) { console.warn(all.error); resolve(undefined); } else resolve(run(mode, ask)); };
+    all.oncomplete = () => { going.delete(all); over(); resolve(asked.result); };
+    all.onabort = () => { over(); if (isWhole || going.delete(all)) { console.warn(all.error); resolve(undefined); } else resolve(run(mode, ask)); };
   });
 }
 
@@ -103,6 +130,15 @@ export async function write(key: string, value: unknown, over?: (now: unknown) =
     if (!done || !stands) return false;
   } catch (error) { console.warn(error); return false; }
   tabs?.postMessage(key);
+  return true;
+}
+
+/** Keeps all of `now`, or forgets those without a value, whatever is there. A page that is left does it once somebody is back. */
+export async function writeAll(now: ReadonlyMap<string, unknown>): Promise<boolean> {
+  if (now.size === 0) return true;
+  if (!await store) return false;
+  try { if (!await run<true>("readwrite", (all) => { for (const [key, value] of now) if (value === undefined) all.delete(key); else all.put(value, key); commit(all); return { result: true }; })) return false; } catch (error) { console.warn(error); return false; }
+  for (const key of now.keys()) tabs?.postMessage(key);
   return true;
 }
 

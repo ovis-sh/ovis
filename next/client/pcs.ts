@@ -2,7 +2,7 @@ import { panesIn } from "../protocol/shape.ts";
 import { isCollie } from "../protocol/v1-first.ts";
 import type { Pane, Pc, Pin, Question, Stopped, Tab, Workspace } from "../protocol/v1.ts";
 import { onClosed } from "./closed.ts";
-import { keep } from "./kept.ts";
+import { inTime, writeAll } from "./kept.ts";
 import { isSaid, PcConnection, type PcKept, type PcView } from "./pc.ts";
 import { standing } from "./placing.ts";
 import { LAST, oldName, oldPane, recall, remember } from "./remember.ts";
@@ -57,16 +57,17 @@ export class Pcs {
     clearTimeout(this.#keeping);
     this.#keeping = undefined;
     // also what is held from the others for a moment
-    const views = this.#known();
+    const views = this.#known(), all = new Map<string, PcKept | undefined>();
     for (const { address, entities, seen, watch } of views) {
       if (seen === null || seen === this.#written.get(address)) continue;
       this.#written.set(address, seen);
-      void keep(`pc:${address}`, { entities: [...entities.values()].map((entity) => entity.kind === "question" ? { ...entity, screen: undefined } : entity), seen, watch } satisfies PcKept);
+      all.set(`pc:${address}`, { entities: [...entities.values()].map((entity) => entity.kind === "question" ? { ...entity, screen: undefined } : entity), seen, watch });
     }
     for (const address of this.#written.keys()) if (!views.some((view) => view.address === address)) {
       this.#written.delete(address);
-      if (!isElsewhere(address)) void keep(`pc:${address}`, undefined);
+      if (!isElsewhere(address)) all.set(`pc:${address}`, undefined);
     }
+    void inTime(writeAll(all));
   };
 
   #open = (): void => {

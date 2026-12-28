@@ -12797,6 +12797,39 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(await page.evaluate(() => (window as unknown as { __chatPuts: number }).__chatPuts), 0);
   } },
 
+  "a page of several PCs that is left and stands still from then on holds up no other page at the store": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, pcs, open }) {
+    pc.gone("question:q1");
+    pc.chats.set("pay", talk(...Array.from({ length: 60 }, (_, i) => ({ type: "text" as const, text: `Turn ${i}. ${"Details for reading. ".repeat(5)}` }))));
+    await open("/pane/pay/chat");
+    const log = page.getByRole("log"), beside = await page.context().newPage();
+    await see(log.getByText(/^Turn 59\./));
+    await log.evaluate((el) => { el.scrollBy(0, -1_000); });
+    await beside.goto(new URL("/favicon.ico", page.url()).href);
+    const store = "new Promise((done) => { indexedDB.open('ovis-next').onsuccess = ({ target }) => { globalThis.db = target.result; done(); }; })";
+    await beside.evaluate(store);
+    // for another app, where it is only out of sight for a moment first, and for another page, where it is left at once
+    for (const leaves of ["for another app", "for another page"]) {
+      // each of them has something new to be written down
+      for (const [address, one] of pcs) for (const entity of one.entities.values()) if (entity.kind === "pane") { one.change(entity.id, { title: `${entity.title} ${leaves}` }); break; } else ok(address !== undefined);
+      await until(async () => (await page.locator(".agents").innerText()).includes(leaves));
+      await page.waitForTimeout(200);
+      await page.evaluate(`{
+        if (${leaves === "for another page"}) dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+        Object.defineProperty(document, "hidden", { value: true, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+        // what is asked for right then may still go out, and nothing is heard any more
+        setTimeout(() => { const from = Date.now(); while (Date.now() - from < 2_500); }, ${leaves === "for another page" ? 0 : 100});
+      }`);
+      await Bun.sleep(250);
+      const waited = await beside.evaluate<number>("new Promise((done) => { const from = Date.now(), all = db.transaction('kept', 'readwrite'); all.objectStore('kept').put(1, 'beside'); all.oncomplete = () => done(Date.now() - from); })");
+      ok(waited < 1_200, `${leaves}: another page waited ${waited} ms`);
+      await page.evaluate("delete document.hidden; dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); document.dispatchEvent(new Event('visibilitychange'))");
+      // and all of them are written down in the end
+      await until(async () => (await beside.evaluate<string>("new Promise((done) => { const all = db.transaction('kept').objectStore('kept').getAll(IDBKeyRange.bound('pc:', 'pc:~')); all.onsuccess = () => done(JSON.stringify(all.result)); })")).split(leaves).length > pcs.size);
+    }
+    await beside.close();
+  } },
+
   "a page that is left holds nothing open in the store, or Safari freezes it so and every page after it waits, and keeps what it began once somebody comes back": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
@@ -12840,8 +12873,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       await turn();
       done([before, going.size]);
     }; })`);
-    ok(before > 0);
-    equal(after, 0);
+    // the chat's own waits for that of the PCs before it, or was given up: it is done below, once somebody is back
+    equal(after, 0, `of ${before} before`);
     equal(await has(), false);
     await page.evaluate(`delete document.hidden; dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))`);
     await until(has);
