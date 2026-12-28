@@ -34,6 +34,7 @@ const opensToday = (serverId: string, blocked?: "relay" | "network"): void => {
   location.replace(there.replace(beforeAt(page), `/s/${page}/`));
 };
 const pcs = import("./pcs.ts").then(({ PhonePcs }) => new PhonePcs(shown, opensToday));
+void import("./lasting.ts").then(({ lasts }) => lasts()).catch((error: unknown) => { console.warn("Ovis: the browser was not asked to keep what this device saved", error); });
 // this device may have been told to forget the PC since
 void pcs.then((all) => all.find(page)).then((pc) => { if (!pc) opensToday(page); }, () => { opensToday(page); });
 /** Whether another PC is connected on the first page of these screens. */

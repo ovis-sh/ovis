@@ -306,6 +306,63 @@ try {
   await button(page, "Cancel").tap();
   note("an address that brings a code asks first too");
 
+  // a PC of its own: each gives only so many codes in a while
+  const attic = await startPc("Attic"), keeps = await device();
+  let asks = 0;
+  await keeps.context.exposeFunction("asksToKeep", () => { asks += 1; });
+  await keeps.context.addInitScript(() => { if (!isSecureContext) return; StorageManager.prototype.persisted = async () => false; StorageManager.prototype.persist = async () => { await (window as unknown as { asksToKeep: () => Promise<void> }).asksToKeep(); return true; }; });
+  const isMarked = async (): Promise<boolean> => (await keeps.context.cookies(APP)).some(({ name }) => name === "ovis-kept"), comesTo = async (what: string, holds: () => Promise<boolean>): Promise<void> => {
+    const end = Date.now() + 20_000;
+    while (!await holds()) { assert.ok(Date.now() < end, what); await Bun.sleep(25); }
+  };
+  const cleared = keeps.page.getByText("This browser no longer has your Ovis sign-in or pairings"), stays = "Add to Home Screen to stay paired: Safari may clear this page's storage after a week without a visit.";
+  const pairs = async (): Promise<string> => {
+    const offer = await attic.offer();
+    await keeps.page.goto(links(offer));
+    await read(keeps.page);
+    assert.equal(await keeps.page.getByText(stays).count(), 0, "that is for Safari alone");
+    await button(keeps.page, "Connect").tap();
+    await inNew(keeps.page, offer.server_id);
+    await comesTo("the browser holds no mark of what was saved", isMarked);
+    return offer.server_id;
+  };
+  await keeps.page.goto(`${APP}/`);
+  await button(keeps.page, "Sign in with GitHub").waitFor();
+  assert.deepEqual([asks, await isMarked(), await cleared.count()], [0, false, 0], "nothing is saved yet");
+  await pairs();
+  await comesTo("the browser was not asked to keep the pairing", async () => asks > 0);
+  note("the browser is asked to keep what this device saved, as soon as there is something");
+  // as a browser does that is short of room, or Safari after a week
+  await keeps.page.goto("about:blank");
+  const clears = await keeps.context.newCDPSession(keeps.page);
+  await clears.send("Storage.clearDataForOrigin", { origin: APP, storageTypes: "indexeddb,local_storage" });
+  await keeps.page.goto(`${APP}/`);
+  await cleared.waitFor();
+  await shot(keeps.page, "cleared");
+  await button(keeps.page, "Sign in with GitHub").tap();
+  await button(keeps.page, "Sign out").tap();
+  await button(keeps.page, "Sign in with GitHub").waitFor();
+  assert.equal(await cleared.count(), 0, "they signed out themselves");
+  await comesTo("the mark outlives a sign-out", async () => !await isMarked());
+  const paired = attic.devices.list(null).map(({ id }) => id);
+  await pairs();
+  for (const { id } of attic.devices.list(null)) if (!paired.includes(id)) attic.devices.revoke(id);
+  await comesTo("the mark outlives a pairing that the PC ended", async () => !await isMarked());
+  await keeps.page.goto(`${APP}/`);
+  await button(keeps.page, "Sign in with GitHub").waitFor();
+  assert.equal(await cleared.count(), 0, "the PC took it away and no browser");
+  note("a browser that cleared it by itself is told as that, and nobody who took it away themselves");
+
+  for (const [standalone, count] of [[false, 1], [true, 0]] as const) {
+    const iphone = await device({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1" });
+    await iphone.context.addInitScript((is) => { Object.defineProperty(Navigator.prototype, "standalone", { get: () => is }); }, standalone);
+    await iphone.page.goto(links(await attic.offer()));
+    await button(iphone.page, "Connect").waitFor();
+    assert.equal(await iphone.page.getByText(stays, { exact: true }).count(), count);
+    if (count) await shot(iphone.page, "stays-paired");
+  }
+  note("in a tab of Safari on an iPhone the question to pair says how the pairing stays, and not in the app on the Home Screen");
+
   if (old) {
     const kept = await device({ viewport: { width: 1300, height: 900 }, isMobile: false, hasTouch: false }), offer = await desk.offer();
     site = old;
