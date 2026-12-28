@@ -136,13 +136,13 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
     brought.by = view.request;
     go(linkTo(pc, pane.id, "terminal"), true);
   }, [view?.request]);
-  const saysWhy = ({ why, noEnter }: Pick<Sent, "why" | "noEnter">): void => { if (why || noEnter) setLacks(why ? t.why[why] : notices.messageUnclear); };
+  const saysWhy = (why: Sent["why"] | undefined, noEnter: true | undefined): void => { if (why || noEnter) setLacks(why ? t.why[why] : notices.messageUnclear); };
   // into the box, with their files where they were sent from here, before what was begun since; and out of the chat, whose record does not have them
   const returned = (messages: Back): void => {
     const all = messages.map(({ request, text }): Draft => {
       const { what, why, noEnter } = outbox.items().find((item) => item.request === request) ?? {};
       outbox.forget(request);
-      saysWhy({ why, noEnter });
+      saysWhy(why, noEnter);
       return what?.kind === "message" ? asDraft(what) : { text, files: [] };
     });
     all.push(drafts.of(draftKey));
@@ -155,7 +155,7 @@ export function Chat({ pc, pane, outbox, drafts, front, behind, covered, offer, 
       const { what, why, noEnter } = outbox.items().find((item) => item.request === request) ?? {};
       // the pane may have gone on to another conversation while the store was asked, or somebody away from this chat
       if (what?.kind !== "message" || !lostNow.current.includes(request)) return false;
-      puts(() => { saysWhy({ why, noEnter }); drafts.put(draftKey, joined(asDraft(what), drafts.of(draftKey))); });
+      puts(() => { saysWhy(why, noEnter); drafts.put(draftKey, joined(asDraft(what), drafts.of(draftKey))); });
       return true;
     }, true);
   };
