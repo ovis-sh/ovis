@@ -32,7 +32,7 @@ export const words: SettingsWords = {
   },
   chat: {
     defaultView: "窗格默认视图", auto: "自动", chat: "聊天", terminal: "终端", thinking: "显示思考过程", hidden: "隐藏", folded: "折叠", expanded: "展开",
-    width: "聊天宽度", narrow: "窄", wide: "宽", full: "全宽", keepScreenOn: "保持屏幕常亮", enterSends: "按 Enter 发送", returnNewLine: "按 Return 换行",
+    width: "聊天宽度", handed: "显示委派的任务", narrow: "窄", wide: "宽", full: "全宽", keepScreenOn: "保持屏幕常亮", enterSends: "按 Enter 发送", returnNewLine: "按 Return 换行",
     composerButtons: "输入框按钮", artifacts: "Artifact（Claude Code）", suggestion: "建议", longPaste: "将长文本粘贴为附件", showReplies: "显示在输入框上方",
     addReply: "添加回复", restoreReplies: "恢复默认值", reply: (n) => `快捷回复 ${n}`, removeReply: (n) => `删除快捷回复 ${n}`, openFiles: "打开文件", besidePane: "在窗格旁", wholePage: "放大", wrapCode: "长行自动换行",
   },
@@ -46,7 +46,7 @@ export const words: SettingsWords = {
   },
   alerts: {
     device: "此设备上的提醒", turnOn: "开启提醒", turnOff: "关闭", httpsOnly: "推送提醒需要 HTTPS 或 localhost。在 iPhone 上请使用添加到主屏幕的应用。",
-    denied: "请在浏览器设置中允许通知，然后重试。", deniedPhone: "请在手机的设置中允许 Ovis 的通知，然后重试。", when: "何时提醒我", question: "需回应", permission: "需要权限",
+    denied: "请在浏览器设置中允许通知，然后重试。", deniedPhone: "请在手机的设置中允许 Ovis 的通知，然后重试。", updateApp: "要接收提醒，请更新 Ovis 应用。", when: "何时提醒我", question: "需回应", permission: "需要权限",
     longDone: "长时间的一轮完成", anyDone: "每一轮完成", workers: "其他 Agent 委托的任务完成", error: "因错误停止", sound: "播放提示音", fromPc: (name) => `来自 ${name} 的提醒`,
   },
   shortcuts: {
@@ -86,6 +86,7 @@ export const words: SettingsWords = {
     language: "应用的显示语言。“跟随系统”让每个浏览器跟随它自己的语言；在这里选定的语言会对所有设备生效。",
     defaultView: "在此设备上，窗格首次打开时显示聊天还是终端。“自动”在触摸屏上将 Agent 窗格打开为聊天，其他情况打开为终端；Shell 窗格始终打开为终端。你手动切换过的窗格会保持原样；更改这个选择后，所有窗格都会回到这个选择。",
     thinking: "聊天中 Agent 的思考过程：不显示、折叠成一行，或展开显示。是否显示对所有设备生效；折叠还是展开只对此设备生效。",
+    handed: "在输入框的任务列表中显示此 Agent 委派给其他窗格的 Agent 或从它们收到的任务。",
     chatWidth: "在大屏幕上，对话和消息输入框最多可以占用的宽度。比它更窄的窗格不受影响。",
     keepScreenOn: "在终端或聊天窗格打开且应用处于前台时，让此设备的屏幕保持常亮。",
     returnNewLine: "开启时，在此设备上 Return 换行，用发送按钮发送。关闭时，Return 直接发送消息。",
