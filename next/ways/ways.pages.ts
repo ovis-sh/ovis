@@ -600,7 +600,9 @@ export const PAGE_WAYS: Ways = {
     ok(was.startsWith("urn first;") && was.endsWith("ret"), was);
     await page.waitForTimeout(1_000);
     equal(await marked(), was);
-    ok(await linesOf(page).locator("span").count() > 0);
+    // where they were not found by the time it was marked, they come once it is not
+    await page.evaluate(() => { getSelection()!.removeAllRanges(); });
+    await until(async () => await linesOf(page).locator("span").count() > 0);
   } },
 
   "code in an answer that is marked before its colours come stays marked": { ...DESKTOP, async walk({ page, pc, open }) {
