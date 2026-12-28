@@ -369,6 +369,58 @@ async function clonesTwo(lost: boolean, { page, pc, open }: Parameters<Ways[stri
   }
 }
 
+/** A pull request is begun whose start nobody answers for: its answer `comes` late or was lost before. Another one is begun meanwhile. */
+async function unanswered(comes: "late, and well" | "late, and lost" | "lost before", { page, pc, open }: Parameters<Ways[string]["walk"]>[0]): Promise<void> {
+  const urls = twoPulls(pc), popup = page.getByRole("dialog", { name: /^New workspace/ }), address = page.getByLabel("Repository, issue, or PR URL"), of = page.getByText(/^No answer from the PC/), start = popup.getByRole("button", { name: "Start", exact: true }), words = page.getByLabel("First message (optional)");
+  const answered = (): Promise<void> => until(async () => !await page.evaluate<boolean>("/\"goes\"/.test(sessionStorage.getItem('ovis:next-new-work') ?? '')"));
+  const starts = async (number: number): Promise<void> => {
+    const at = pc.layouts.length;
+    await see(page.getByText(new RegExp(`^Makes a worktree of b${number}`)));
+    await start.click();
+    await until(() => pc.layouts.length > at);
+  };
+  const leaves = async (): Promise<void> => { await page.keyboard.press("Escape"); await gone(popup); };
+  const { promise, resolve } = Promise.withResolvers<string>();
+  await open("/pane/pay");
+  await beginsPull(page, "Number 1");
+  await picks(page, "Claude Code");
+  await writesFirst(page, "About 1");
+  if (comes === "lost before") pc.loseNext = 1; else pc.onChange = () => promise;
+  await starts(1);
+  pc.onChange = null;
+  if (comes === "lost before") { await see(of); await leaves(); } else { await page.goBack(); await gone(popup); }
+  // the other one is answered at once, and leaves nothing in the form
+  await beginsPull(page, "Number 2");
+  await writesFirst(page, "About 2");
+  await starts(2);
+  await gone(popup);
+  if (comes === "late, and well") {
+    await beginsPull(page, "Number 1");
+    await see(of);
+    await leaves();
+    resolve("pay");
+    await answered();
+    await beginsPull(page, "Number 1");
+    await see(address);
+    equal(await of.count(), 0);
+    await leaves();
+    return;
+  }
+  if (comes === "late, and lost") { pc.loseNext = 1; resolve("pay"); }
+  await answered();
+  // also by somebody who writes its address there
+  if (comes === "lost before") {
+    await beginsPull(page, "Number 2");
+    await address.fill(urls[0]!);
+    await see(of);
+    await leaves();
+  }
+  await beginsPull(page, "Number 1");
+  await see(of);
+  deepEqual([await address.inputValue(), await words.inputValue()], [urls[0], "About 1"]);
+  await leaves();
+}
+
 export const MENU_WAYS: Ways = {
   "a right click on a workspace has what can be done with it, and a group closes with its worktrees first": { ...PC, async walk({ page, pc, open }) {
     await open("/pane/pay");
@@ -2158,58 +2210,9 @@ export const MENU_WAYS: Ways = {
     }
   } },
 
-  "a pull request whose start nobody answered for says so again after another one was begun, whenever its answer comes": { ...PC, async walk({ page, pc, open }) {
-    const urls = twoPulls(pc), popup = page.getByRole("dialog", { name: /^New workspace/ }), address = page.getByLabel("Repository, issue, or PR URL"), of = page.getByText(/^No answer from the PC/), start = popup.getByRole("button", { name: "Start", exact: true }), words = page.getByLabel("First message (optional)");
-    const answered = (): Promise<void> => until(async () => !await page.evaluate<boolean>("/\"goes\"/.test(sessionStorage.getItem('ovis:next-new-work') ?? '')"));
-    const starts = async (number: number): Promise<void> => {
-      const at = pc.layouts.length;
-      await see(page.getByText(new RegExp(`^Makes a worktree of b${number}`)));
-      await start.click();
-      await until(() => pc.layouts.length > at);
-    };
-    const leaves = async (): Promise<void> => { await page.keyboard.press("Escape"); await gone(popup); };
-    for (const comes of ["late, and well", "late, and lost", "lost before"] as const) {
-      const { promise, resolve } = Promise.withResolvers<string>();
-      await open("/pane/pay");
-      await beginsPull(page, "Number 1");
-      await picks(page, "Claude Code");
-      await writesFirst(page, "About 1");
-      if (comes === "lost before") pc.loseNext = 1; else pc.onChange = () => promise;
-      await starts(1);
-      pc.onChange = null;
-      if (comes === "lost before") { await see(of); await leaves(); } else { await page.goBack(); await gone(popup); }
-      // the other one is answered at once, and leaves nothing in the form
-      await beginsPull(page, "Number 2");
-      await writesFirst(page, "About 2");
-      await starts(2);
-      await gone(popup);
-      if (comes === "late, and well") {
-        await beginsPull(page, "Number 1");
-        await see(of);
-        await leaves();
-        resolve("pay");
-        await answered();
-        await beginsPull(page, "Number 1");
-        await see(address);
-        equal(await of.count(), 0);
-        await leaves();
-        continue;
-      }
-      if (comes === "late, and lost") { pc.loseNext = 1; resolve("pay"); }
-      await answered();
-      // also by somebody who writes its address there
-      if (comes === "lost before") {
-        await beginsPull(page, "Number 2");
-        await address.fill(urls[0]!);
-        await see(of);
-        await leaves();
-      }
-      await beginsPull(page, "Number 1");
-      await see(of);
-      deepEqual([await address.inputValue(), await words.inputValue()], [urls[0], "About 1"]);
-      await leaves();
-    }
-  } },
+  "a pull request whose start nobody answered for is forgotten once its late answer is a good one": { ...PC, walk: (tools) => unanswered("late, and well", tools) },
+  "a pull request whose start nobody answered for says so again after another one was begun, once its late answer is lost": { ...PC, walk: (tools) => unanswered("late, and lost", tools) },
+  "a pull request whose start nobody answered for says so again after another one was begun, also to somebody who writes its address there": { ...PC, walk: (tools) => unanswered("lost before", tools) },
 
   "the end of a clone changes nothing of what was written meanwhile for another pull request, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("pull", ["begins", "refused"], tools) },
   "the end of a clone changes nothing of what was written meanwhile for work in a folder, and gives back only its own": { ...PC, walk: (tools) => clonesBeside("folder", ["begins", "refused"], tools) },
@@ -2815,10 +2818,45 @@ export const MENU_WAYS: Ways = {
     equal(await asks(page).count(), 0);
   } },
 
+  "a press on the button of a tab opens its menu, also where the whole one comes before the small one it waits for": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    // held at the PC: once the worker has the page, what it asks for goes past a route of the browser
+    const small = pc.hold(/\/menu-(?!words-)/), whole = pc.hold(/\/pane-menu-/);
+    await open("/pane/pay/chat");
+    const tab = page.locator("[data-tab='export-tab']"), waits = tab.locator("button[aria-busy=true]");
+    await tab.hover();
+    await tab.getByRole("button", { name: /^Actions for/ }).click();
+    await see(waits);
+    whole();
+    // it is drawn by then, and the press still waits
+    await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/pane-menu-') && responseEnd > 0)"));
+    await page.waitForTimeout(300);
+    small();
+    await see(menu(page));
+  } },
+
+  "a press on the button of a tab that is called off leaves it to the whole menu, as soon as that is here": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const small = pc.hold(/\/menu-(?!words-)/), whole = pc.hold(/\/pane-menu-/);
+    await open("/pane/pay/chat");
+    const tab = page.locator("[data-tab='export-tab']"), dots = tab.getByRole("button", { name: /^Actions for/ });
+    await tab.hover();
+    await page.mouse.move(...await middle(dots));
+    await page.mouse.down();
+    whole();
+    await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => name.includes('/pane-menu-') && responseEnd > 0)"));
+    // it is let go of elsewhere, or by itself after a while: nothing else is drawn anew here
+    await page.mouse.move(700, 500);
+    await page.mouse.up();
+    await until(async () => await tab.locator("[data-asks]").count() === 1);
+    equal(await menu(page).count(), 0);
+    small();
+  } },
+
   "the middle button on the first small menu of a tab closes nothing": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    // the whole menu does not come
-    await page.route(/\/(pane-menu|asked)-[^/]+\.js$/, () => {});
+    // the whole menu does not come: held at the PC, as the worker asks past a route of the browser
+    pc.hold(/\/pane-menu-/);
     await open("/pane/pay/chat");
     const tab = row(page, "tab", "export-tab");
     await page.locator("[data-tab='export-tab']").hover();

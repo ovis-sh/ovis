@@ -64,6 +64,8 @@ export const Pc = z.object({
   looks: z.optional(z.literal(true)),
   /** What somebody chose there for all their devices, by the names today's settings have. What nobody chose is not among it. */
   settings: z.optional(z.looseObject({})),
+  /** The pane that herdr's own window has in front. */
+  front: z.optional(id),
   /** To let go of a mark in a terminal copies nothing, as somebody chose for herdr itself there (`copy_on_select`). */
   only_marks: z.optional(z.literal(true)),
   /** What somebody pinned, on whichever device, in the order it stands in: of this PC, and of those behind it. */
@@ -154,7 +156,7 @@ export const Pane = z.object({
   background: z.optional(z.boolean()),
   /** Jobs left running independently of the turn at the prompt. */
   backgroundCount: z.optional(z.number()),
-  /** A watch woke it after the last finished turn, with no further message from the person. */
+  /** A watch woke it after the last finished turn, with no further message from the person. Also of a turn that an error ended. */
   continued: z.optional(z.literal(true)),
   /** A completion that predates the first reading, even if its record arrived later. */
   previous: z.optional(z.literal(true)),
