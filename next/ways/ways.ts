@@ -9606,7 +9606,7 @@ export const WAYS: Ways = {
     await page.evaluate("globalThis.write = navigator.clipboard.writeText; navigator.clipboard.writeText = () => Promise.reject(new Error('not allowed')); document.execCommand = () => false");
     await page.getByRole("button", { name: "Copied" }).tap();
     await see(page.getByRole("button", { name: "Could not be copied" }));
-    await page.evaluate("navigator.clipboard.writeText = globalThis.write");
+    await page.evaluate("navigator.clipboard.writeText = globalThis.write; globalThis.taken = ''");
     await page.getByRole("button", { name: "Could not be copied" }).tap();
     await see(page.getByRole("button", { name: "Copied" }));
     match(await page.evaluate<string>("taken"), /^Error: no address\n[\s\S]+\nPath: \/[^\n]*\nBrowser: Mozilla/);
