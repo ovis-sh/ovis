@@ -3890,6 +3890,40 @@ export const TERMINAL_WAYS: Ways = {
     equal(pc.terminal("lined").typed, "");
   } },
 
+  "what is no keyboard is not taken for one while somebody types: two fingers that draw the page larger, its zoom, and a window that is shorter for a moment": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
+    const terminal = pc.terminal("pay"), isUp = (): Promise<boolean> => page.evaluate(() => document.documentElement.hasAttribute("data-keyboard"));
+    const shows = (height: number, scale: number): Promise<void> => page.evaluate(([height, scale]) => {
+      for (const [name, value] of [["height", height], ["scale", scale]] as const) Object.defineProperty(visualViewport, name, { configurable: true, get: () => value });
+      visualViewport!.dispatchEvent(new Event("resize"));
+    }, [height, scale] as const);
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await tap(canvas(page));
+    await until(() => typing(page));
+    await page.waitForTimeout(300);
+    const sizes = [...terminal.sizes];
+    // a real one is known, and goes
+    await keyboard(page, true);
+    ok(await isUp());
+    await keyboard(page, false);
+    ok(!await isUp());
+    await shows(844 / 2, 2);
+    ok(!await isUp(), "two fingers are taken for it");
+    await shows(844, 1);
+    // an iPad does so for a moment as a key of a keyboard of its own is pressed
+    await shows(500, 1);
+    await shows(844, 1);
+    ok(!await isUp(), "a moment is taken for it");
+    await page.waitForTimeout(300);
+    deepEqual(terminal.sizes, sizes);
+    ok(await typing(page), "the keyboard went elsewhere");
+    // the page drawn half as large again has as much less room both ways
+    await page.evaluate(() => { for (const name of ["height", "scale"]) delete (visualViewport as unknown as Record<string, unknown>)[name]; });
+    await page.setViewportSize({ width: 260, height: 563 });
+    await page.waitForTimeout(300);
+    ok(!await isUp(), "a zoom is taken for it");
+  } },
+
   "on a phone the terminal that comes after a closed one calls no keyboard": { async walk({ page, pc, open }) {
     await chosen(page, { settings: { defaultView: "terminal" } });
     pc.gone("question:q1");
