@@ -5,7 +5,7 @@ import { isAbsolute, join } from "node:path";
 import type { Context } from "../protocol/context.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type HeldPages, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../protocol/v1.ts";
+import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, ConversationChange, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type HeldPages, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
 import { changes, patch, type Compared } from "./changes.ts";
 import { cutsOf, mayClose, mayEnd, refusesEnd, UNREAD } from "./closing.ts";
@@ -19,6 +19,7 @@ import type { Collie } from "./collie.ts";
 import { type Begins, BY_CHANGE, type Counts, delivered, isPressed } from "./counts.ts";
 import { Far } from "./far.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
+import { FilesThere } from "./files-there.ts";
 import { Later } from "./later.ts";
 import { Limits } from "./limits.ts";
 import { List } from "./list.ts";
@@ -158,14 +159,14 @@ const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is 
 const HOSTS = { "content-type": "text/html; charset=utf-8", "content-security-policy": PAGE_POLICY, [NO_CONNECTION[0]]: NO_CONNECTION[1], "cache-control": "no-cache", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin" };
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:worktrees|files|load|limits|updates|panes\/[^/]+\/(?:files|pieces|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|allows|stop|now|later|files|pieces|seen|terminal|browser(?:\/pieces)?|find|lines|commands|changes|model|aside|writing|work|view)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|allows|conversation|stop|now|later|files|pieces|seen|terminal|browser(?:\/pieces)?|find|lines|commands|changes|model|aside|writing|work|view)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`. `collie`: whose `runtime`, `chats` and `questions` those given are, where there is one.
  */
 export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), context: host.context?.(pane), plan: host.plan?.(pane), page: host.page?.(pane), handed: host.handed?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), only_marks: host.onlyMarks?.() || undefined, pins: host.pins?.all(), ...host.pages && { browses: true, pages: held(host.pages) } }) : undefined, () => host?.pulls?.() ?? true, new Locks(folder && join(folder, "next-locks"), () => host?.locked?.() ?? [])), collie: Collie | null = null): Next {
-  const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]);
+  const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]), there = runtime.exec && new FilesThere(runtime.exec);
   const lent = host?.pages && folder ? new Lent(join(folder, "next-page-files")) : null;
   const browsers = host?.pages && new Browsers(host.pages, async (pane, path) => {
     const mine = lent?.takes(path);
@@ -190,6 +191,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     message: (pane, body, access, request) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access, spoken(pane, delivered(counts, request, ["chat_send"]))) : null; },
     model: (pane, body, access, request) => { const given = ModelChange.safeParse(body); return given.success ? talk.model(pane, given.data, access, delivered(counts, request, ["model_change"])) : null; },
     allows: (pane, body, access) => { const given = AllowsChange.safeParse(body); return given.success ? talk.allow(pane, given.data, access) : null; },
+    conversation: (pane, body, access) => { const given = ConversationChange.safeParse(body); return given.success ? talk.converse(pane, given.data, access) : null; },
     stop: (pane, body, access, request) => { const given = Stop.safeParse(body); return given.success ? talk.stop(pane, given.data, access, spoken(pane, delivered(counts, request, ["composer_stop"]))) : null; },
     now: (pane, body, access) => { const given = Now.safeParse(body); return given.success ? talk.now(pane, given.data, access) : null; },
     later: (pane, body, access, _request, owner) => { const given = Wish.safeParse(body); return given.success ? later.wish(pane, given.data, owner, access) : null; },
@@ -221,14 +223,15 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return failure(404, "not_found", entry ? "This entry is not in the pane's conversation" : `There is no chat of ${pane}`);
   }
 
-  /** A file or a folder of this PC. */
+  /** A file or a folder of this PC, or of the machine it stands for. */
   async function file(request: Request, asked: URLSearchParams, until: Until | undefined): Promise<Response> {
     if (isForeign(request)) return failure(403, "cross_site", "Only Ovis itself reads files here");
     const path = asked.get("path") ?? "", pane = asked.get("pane"), access = new AbortController(), done = until?.(() => access.abort());
     try {
       const folder = pane === null ? null : (await runtime.running(pane)).folder;
       if (request.method === "GET") {
-        const read = (path: string): Promise<Response> => asked.has("page") ? files.page(path, folder, request.headers.get("if-none-match")) : files.read(path, folder, { range: request.headers.get("range"), known: request.headers.get("if-none-match"), download: asked.has("download"), anyLetters: asked.has("letters"), until });
+        const range = request.headers.get("range"), known = request.headers.get("if-none-match");
+        const read = (path: string): Promise<Response> => there ? there.read(asked, folder, { range, known, until }) : asked.has("page") ? files.page(path, folder, known) : files.read(path, folder, { range, known, download: asked.has("download"), anyLetters: asked.has("letters"), until });
         const answer = await read(path).catch(async (error: unknown) => {
           if (folder === null || !isMissing(error)) throw error;
           const meant = await files.meant(path, folder, asked.get("named"), (below, end) => named.ending(below, end)), [one] = meant.files;
@@ -323,7 +326,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         if (how !== "later") continue;
         // it goes on after this answer, for as long as its device may type
         const may = new AbortController(), ends = until?.(() => may.abort());
-        void talk.first(pane!, { ...first, files: [] }, may.signal, spoken(pane!, delivered(counts, request, ["chat_send"]))).then(({ result }) => { if (result !== "refused") expect(); }).finally(() => ends?.());
+        void talk.first(pane!, { ...first, files: [], agent: "start" in wanted.data ? wanted.data.start?.agent : undefined }, may.signal, spoken(pane!, delivered(counts, request, ["chat_send"]))).then(({ result }) => { if (result !== "refused") expect(); }).finally(() => ends?.());
       }
       if ("start" in wanted.data && wanted.data.start?.resume) counts?.used(request, ["session_resume"]);
       return Response.json({ pane } satisfies Changed);
@@ -541,7 +544,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (pathname === "/v1/pin") return use("POST") ?? pin(request);
       if (pathname === "/v1/look") return use("POST") ?? look(request, owner);
       if (pathname === "/v1/pages") return use("POST") ?? Response.json({ pages: host?.pages?.left().map(({ id, url, title }) => ({ id, url, title })) ?? [] } satisfies HeldPages, { headers: { "cache-control": "no-store" } });
-      if (runtime.elsewhere && DISK.test(pathname)) return failure(404, "elsewhere", "The files of that machine are not on this PC");
+      if (runtime.elsewhere && DISK.test(pathname) && !(there && pathname === "/v1/files" && request.method === "GET")) return failure(404, "elsewhere", "The files of that machine are not on this PC");
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
       if (pathname === "/v1/stopped") return use("POST") ?? again(request);
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
