@@ -12553,6 +12553,39 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     deepEqual([pc.terminal(pane).typed, pc.terminal("pay").typed], ["ls sr\tx", ""]);
   } },
 
+  "new work: what is typed for a second start is kept from the answer to the first one, which somebody had left, and goes into its own shell": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const start = page.getByRole("button", { name: "Start", exact: true }), ahead = page.locator("body > textarea.opacity-0"), shown = (): string | undefined => /\/pane\/([^/]+)/.exec(page.url())?.[1], goes = (path: string): Promise<unknown> => page.evaluate((path) => { history.pushState(null, "", path); dispatchEvent(new PopStateEvent("popstate")); }, path);
+    await open("/pane/pay/terminal");
+    await goes("/new");
+    await picks(page, "Shell");
+    await until(() => start.isEnabled());
+    // the first is refused, but its answer comes late
+    pc.refuses = "There is no room for it";
+    pc.delayMs = 2_500;
+    await start.click();
+    await until(async () => await ahead.count() === 1);
+    await page.keyboard.type("old", { delay: 20 });
+    await goes("/pane/pay/terminal");
+    await until(async () => await ahead.count() === 0);
+    await goes("/new");
+    await picks(page, "Shell");
+    await until(() => start.isEnabled());
+    const answered = page.waitForResponse((response) => response.status() === 409);
+    pc.delayMs = 4_000;
+    await start.click();
+    await until(async () => await ahead.count() === 1);
+    await page.keyboard.type("ls", { delay: 20 });
+    await answered;
+    pc.refuses = null;
+    await Bun.sleep(200);
+    equal(await ahead.inputValue(), "ls");
+    await until(() => shown() !== undefined && shown() !== "pay");
+    const shell = decodeURIComponent(shown()!);
+    await until(() => pc.terminal(shell).typed !== "");
+    deepEqual([pc.terminal(shell).typed, pc.terminal("pay").typed], ["ls", ""]);
+  } },
+
   "new work: what is typed after a Start that the PC refuses goes nowhere, and none of it into the shell of the next one, nor into an agent": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const start = page.getByRole("button", { name: "Start", exact: true }), /** What takes the keys until the shell is there. */ ahead = page.locator("body > textarea.opacity-0"), typing = (): Promise<unknown> => page.evaluate("document.activeElement?.matches('.terminal textarea') === true"), shown = (): string | undefined => /\/pane\/([^/]+)/.exec(page.url())?.[1];
