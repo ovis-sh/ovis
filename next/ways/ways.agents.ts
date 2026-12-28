@@ -346,6 +346,12 @@ export const AGENT_WAYS: Ways = {
     await draws(pay, ["Question: !"]);
     await sheet(page).getByRole("radio", { name: SIGNS.symbols, exact: true }).click();
     await draws(pay, ["Question: ×"]);
+    // and the page tells itself that texts have left their panes, as the terminals of the PC are started anew
+    await page.evaluate("for (const type of ['storage', 'ovis:texts-moved']) addEventListener(type, ({ storageArea }) => { if (!storageArea) globalThis.moved = true; })");
+    pc.put({ ...pc.entities.get("pc") as Pc, run: "second" });
+    await until(() => page.evaluate<boolean>("globalThis.moved === true"));
+    await draws(pay, ["Question: ×"]);
+    equal(await sheet(page).getByRole("radio", { name: SIGNS.symbols, exact: true }).getAttribute("aria-checked"), "true");
   } },
 
   "the signs of the Herdr app stay when today's Ovis writes its settings down, and go once somebody chooses others there": { ...DESK, async walk({ page, pc, open }) {

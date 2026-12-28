@@ -1,4 +1,5 @@
 import { looksLikeKey } from "../../packages/terminal/index.ts";
+import { TEXTS_MOVED } from "../protocol/texts.ts";
 import type { Pc } from "../protocol/v1.ts";
 import { commentsIn, withComments } from "./chat/comments.ts";
 import { hashOf } from "./chat/left-open.ts";
@@ -87,7 +88,7 @@ export async function recover(sent: Sent, title?: string): Promise<string | fals
     const its = { machine_id: pc, pane_id: sent.pane, pane_title: title, run: keptRun(sent.address), at: Date.now(), ...written(), ...one }, key = keyOf(its), kept = JSON.stringify(its);
     remember(key, kept);
     if (recall(key) !== kept) return false;
-    window.dispatchEvent(new StorageEvent("storage"));
+    window.dispatchEvent(new Event(TEXTS_MOVED));
     return flags;
   };
   return "locks" in navigator ? navigator.locks.request("ovis-earlier", act) : act();

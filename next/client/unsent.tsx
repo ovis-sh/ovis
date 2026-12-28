@@ -1,4 +1,5 @@
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+import { TEXTS_MOVED } from "../protocol/texts.ts";
 import type { Pane } from "../protocol/v1.ts";
 import { BTN, BTN_GHOST, BTN_PRIMARY } from "./buttons.ts";
 import { hashOf } from "./chat/left-open.ts";
@@ -58,7 +59,7 @@ function waiting(chat: string, title: string): Text[] {
   return isTaken(draft) && text ? [...sent, { ...of, id: draft, kind: "message", text, unsure: true, agentOnly: recall(AGENT_ONLY + pane) !== null, was: Object.fromEntries(keys.map((key) => [key, recall(key)])), gone: leased(draft) !== null ? null : Object.fromEntries(keys.map((key) => [key, null])) }] : sent;
 }
 
-const tell = (): void => { window.dispatchEvent(new StorageEvent("storage")); };
+const tell = (): void => { window.dispatchEvent(new Event(TEXTS_MOVED)); };
 const stands = (kept: Kept): boolean => Object.entries(kept).every(([key, value]) => recall(key) === value);
 const write = (kept: Kept): boolean => { for (const [key, value] of Object.entries(kept)) remember(key, value); return stands(kept); };
 
@@ -102,7 +103,7 @@ async function takeOut(text: Text, first: () => Promise<boolean> = () => Promise
   return done;
 }
 
-const heard = (changed: () => void): (() => void) => { window.addEventListener("storage", changed); return () => window.removeEventListener("storage", changed); };
+const heard = (changed: () => void): (() => void) => { for (const type of ["storage", TEXTS_MOVED]) window.addEventListener(type, changed); return () => { for (const type of ["storage", TEXTS_MOVED]) window.removeEventListener(type, changed); }; };
 
 /** A pane that a text can go into. */
 interface Into { pc: PcView; pane: Pane }

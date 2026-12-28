@@ -1,3 +1,4 @@
+import { TEXTS_MOVED } from "../protocol/texts.ts";
 import { isHeldFor } from "./holds.ts";
 import { inTime, kept, keptUnder, onKept, STORE_MS, write } from "./kept.ts";
 import { joined, labelOf, NO_PICTURES, numberedBeside, type Pictures, samePictures, standing, withNames } from "./labels.ts";
@@ -105,7 +106,7 @@ export class Drafts {
       this.#fetch(key.slice("draft:".length));
     });
     // the words, and those that the old client has under way, from another tab of either client, or since this page was put aside
-    window.addEventListener("storage", ({ key, newValue }) => {
+    const hears = (key: string | null, newValue: string | null): void => {
       if (key === null || key === GONE) { const now = recall(GONE) ?? ""; if (now !== this.#gone) { this.#gone = now; this.#tell(); } }
       const looked = key === null || MAY_HOLD.test(key) ? forgetOld(key ?? undefined) : null;
       const id = notedIn(key);
@@ -115,7 +116,9 @@ export class Drafts {
       if (!key?.startsWith("ovis:unsent:") || !newValue) return;
       const { machine_id, copy } = JSON.parse(newValue) as { machine_id: string; copy?: true }, address = [...this.#runs.keys()].find((one) => oldName(one) === machine_id);
       if (address !== undefined && !copy) void looked?.then(() => { if (recall(key) !== null) { this.#left.add(address); this.#tell(); } });
-    });
+    };
+    window.addEventListener("storage", ({ key, newValue }) => { hears(key, newValue); });
+    window.addEventListener(TEXTS_MOVED, () => { hears(null, null); });
     window.addEventListener("pageshow", ({ persisted }) => { if (persisted) { void forgetOld(); this.#return(); this.#again(); } });
   }
 
@@ -201,7 +204,7 @@ export class Drafts {
       if (left > 0 || (were > 0 && !again)) this.#left.add(address);
       this.#tell();
       // all that reads what is kept by a pane reads it again
-      window.dispatchEvent(new StorageEvent("storage"));
+      window.dispatchEvent(new Event(TEXTS_MOVED));
       if (!all) throw new Error("no room for what was not sent");
     }).catch((error: unknown) => { console.warn(error); setTimeout(() => { this.#settle(address, old, title, true); }, 10_000); });
   }
