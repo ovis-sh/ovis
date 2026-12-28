@@ -259,6 +259,13 @@ export class Drafts {
     // with files alone the words stay what they were begun as
     this.put(pane, { ...all, ...!draft.text && { to: now.to } }, keeps(all.text));
   }
+  /** Whether pictures of this box are still to come from the store: until it has said what it has, their names stand there alone. */
+  lacks(pane: string): boolean {
+    if (!this.#early || this.of(pane).to !== undefined) return false;
+    const place = this.#place(pane), there = place === null ? null : recall(place), labels = there === null ? null : recall(LABELS + place);
+    // what was written since is noted anew, and names no picture that is not here
+    return (labels !== null && (JSON.parse(labels) as Labelled).named === there) || (noted(this.#id(pane))[0]?.is?.set !== undefined && !this.of(pane).pictures?.size);
+  }
   /** Whether this device's disk has the words that were just put into this box; undefined where it takes long to say so. */
   stands(pane: string): Promise<boolean | undefined> {
     const place = this.#place(pane);

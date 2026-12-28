@@ -331,6 +331,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     const field = box.current!;
     if (composing.current) return composed(() => submit(holds));
     if (asked) return reply(asked);
+    if (drafts.lacks(draftKey)) return setRefused(t.stillLacks);
     const { files, pictures = NO_PICTURES, to } = drafts.of(draftKey), many = files.length + pictures.size + coming.filter(({ failed }) => !failed).length;
     if (!field.value.trim() && many === 0 && carried.length === 0) return;
     // an answer whose question is gone: said once, and then it is a message for whoever sends it again

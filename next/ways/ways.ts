@@ -2709,6 +2709,8 @@ export const WAYS: Ways = {
       await page.reload();
       // the store alone has the picture: until it says so its name stands there
       await has("[a.png] Like this", "");
+      await box(page).press("ControlOrMeta+Enter");
+      await see(page.getByText("Not sent: the images of this message are still loading on this device."));
       await letsGo(other);
       await has("[Image #1] Like this", "[Image #1]a.png");
       // a picture that never came there is gone with the page, and its name says which one it was
