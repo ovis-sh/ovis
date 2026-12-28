@@ -3612,6 +3612,8 @@ export const WAYS: Ways = {
       equal(await rows.count(), 0);
     }
     // a command stands at the beginning alone
+    await box(page).fill("/compa");
+    await until(async () => await rows.count() === 1 && (await rows.first().innerText()).startsWith("/compact"));
     await box(page).fill("see /compa");
     await Bun.sleep(200);
     equal(await rows.count(), 0);

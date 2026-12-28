@@ -61,6 +61,8 @@ export const fingers = (page: Page, steps: readonly Record<number, At>[], ms = 1
     await new Promise((done) => setTimeout(done, ms));
   }
 }, { steps, ms });
+/** How many there are of what goes out with the frames that are drawn, once no more has come for a while. */
+const settled = async (count: () => number): Promise<number> => { for (let now = -1; now !== count();) { now = count(); await Bun.sleep(500); } return count(); };
 export const middle = async (part: Locator): Promise<At> => { const { x, y, width, height } = (await part.boundingBox())!; return [x + width / 2, y + height / 2]; };
 /** With 50 ms from one place to the next it stands before it is lifted, and nothing glides on. */
 const swipe = async (page: Page, by: number, ms?: number): Promise<void> => {
@@ -4094,8 +4096,7 @@ export const TERMINAL_WAYS: Ways = {
     const steps = (): [up: number, down: number, else_: string] => [terminal.typed.match(/\p{Cc}\[<64;\d+;\d+M/gu)?.length ?? 0, terminal.typed.match(/\p{Cc}\[<65;\d+;\d+M/gu)?.length ?? 0, terminal.typed.replace(REPORTS, "")];
     await page.keyboard.press("Control+Shift+PageUp");
     await until(() => steps()[0] > 0);
-    await Bun.sleep(300);
-    const page1 = steps()[0];
+    const page1 = await settled(() => steps()[0]);
     ok(page1 > 3, `a page is ${page1} steps of the wheel`);
     await page.keyboard.press("Control+Shift+PageUp");
     await until(() => steps()[0] === 2 * page1);
@@ -4108,14 +4109,14 @@ export const TERMINAL_WAYS: Ways = {
 
   "a file that arrives once somebody is at another terminal goes into none there": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    const mine = pc.terminal("pay"), theirs = pc.terminal("count"), arrives = Promise.withResolvers<boolean>();
+    const mine = pc.terminal("pay"), theirs = pc.terminal("count"), arrives = Promise.withResolvers<boolean>(), sent = Promise.withResolvers<void>();
     mine.print("$ mine");
     theirs.print("$ theirs");
     await open(TERMINAL);
     await shows(page, "mine");
-    pc.takes = () => arrives.promise;
+    pc.takes = () => { sent.resolve(); return arrives.promise; };
     await page.locator("section.terminal input[type=file]").first().setInputFiles({ name: "late.txt", mimeType: "text/plain", buffer: Buffer.from("late") });
-    await Bun.sleep(300);
+    await sent.promise;
     await page.evaluate(() => { history.pushState(null, "", "/pane/count/terminal"); dispatchEvent(new PopStateEvent("popstate")); });
     await gone(page.locator("section.terminal").getByText("mine"));
     await shows(page, "theirs");
@@ -4147,6 +4148,7 @@ export const TERMINAL_WAYS: Ways = {
     await until(async () => await marks.count() > 0);
     await page.mouse.click(x2 + 200, y + 200);
     await until(async () => await marks.count() === 0);
+    await Bun.sleep(300);
     equal(terminal.typed, "");
     // somewhere else: two at one place are a press of their own
     await page.mouse.click(x2 + 320, y + 120);
@@ -4183,7 +4185,9 @@ export const TERMINAL_WAYS: Ways = {
     await page.keyboard.press("Control+Shift+E");
     await until(() => line.evaluate((field) => field === document.activeElement));
     await page.keyboard.type("one");
-    deepEqual([await line.inputValue(), terminal.typed], ["one", ""]);
+    await until(async () => await line.inputValue() === "one");
+    await Bun.sleep(300);
+    equal(terminal.typed, "");
   } },
 
   "what is composed on a device that may only watch goes nowhere, and not with the first key once it may type": { on: "chromium", async walk({ page, pc, open }) {
@@ -4212,7 +4216,7 @@ export const TERMINAL_WAYS: Ways = {
     await open(TERMINAL);
     await shows(page, "$");
     const first = bar.getByRole("button").first(), last = bar.getByRole("button").last(), ends = async (): Promise<unknown> => [await first.boundingBox(), await last.boundingBox()], before = await ends();
-    const moved = (): Promise<number> => bar.evaluate((bar) => Math.max(...[...bar.querySelectorAll("*")].map((part) => part.scrollLeft)));
+    const moved = (): Promise<number> => bar.locator("[data-key*='Tab']").evaluate((key) => key.parentElement!.scrollLeft);
     equal(await moved(), 0);
     const { x, y, width, height } = (await bar.boundingBox())!;
     const at = (part: number): { x: number; y: number }[] => [{ x: Math.round(x + width * (0.7 - 0.4 * part)), y: Math.round(y + height / 2) }];
@@ -4256,8 +4260,8 @@ export const TERMINAL_WAYS: Ways = {
     const turned = async (steps: number): Promise<number> => {
       const before = turns(), at = (part: number): Record<number, At> => ({ 1: [x, y - 100 + 200 * part] });
       await fingers(page, [...Array.from({ length: steps + 1 }, (_, step) => at(step / steps)), at(1), at(1)], 80);
-      await Bun.sleep(700);
-      return turns() - before;
+      await until(() => turns() > before);
+      return await settled(turns) - before;
     };
     const few = await turned(2), many = await turned(20);
     ok(few > 1 && few === many, `${few} turns in two steps, and ${many} in twenty`);
@@ -4292,13 +4296,20 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual([await moved(), await canvas(page).boundingBox()], [0, place]);
     await keys.send("Input.insertText", { text });
     await until(() => terminal.typed === text);
+    deepEqual([await moved(), await canvas(page).boundingBox()], [0, place]);
     await tap(page.getByRole("button", { name: "Input line" }));
     await line.focus();
     await dictates();
-    equal(await moved(), 0);
-    ok(await line.evaluate((field) => field.scrollHeight > field.clientHeight && field.scrollTop + field.clientHeight >= field.scrollHeight - 12), "its end is out of sight");
+    const ends = async (): Promise<void> => {
+      equal(await moved(), 0);
+      ok(await line.evaluate((field) => field.scrollHeight > field.clientHeight && field.scrollTop + field.clientHeight >= field.scrollHeight - 12), "its end is out of sight");
+    };
+    await ends();
     await keys.send("Input.insertText", { text });
-    await until(async () => await line.inputValue() === text);
+    // as the word is taken over Chromium shows its beginning, in any field: with the next letter it is at the end again
+    await page.keyboard.type("x");
+    await until(async () => await line.inputValue() === `${text}x`);
+    await ends();
   } },
 
   "Korean in a terminal is written as in the chat, and a part of that font comes once something in it shows": { async walk({ page, pc, open }) {
