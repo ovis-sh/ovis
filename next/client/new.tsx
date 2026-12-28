@@ -190,7 +190,7 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
   // the one that was started last may not be on this PC, and then it is a plain terminal, as in today's Ovis; null until that is known
   const agent = picked === "" ? "" : agents === null ? null : agents.some(({ id }) => id === picked) ? picked : "";
   // `maybe`: what nobody answered for. It is begun once more only as it was, and by somebody who was told
-  const [state, setState] = useState<{ sending?: true; /** What is done just now, where that takes several. */ step?: string; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; /** The start that what was typed since is for. */ as?: string | undefined; failed?: string; /** The pane that stands open though nothing was started in it: once more would make a second one. */ open?: string | undefined; maybe?: Change }>({});
+  const [state, setState] = useState<{ sending?: true; /** What is done just now, where that takes several. */ step?: string; pane?: string; /** Not every PC tells at once that an agent runs there. */ agent?: boolean; /** The start that what was typed since is for. */ as?: string | undefined; failed?: string; /** The pane that stands open though nothing was started in it: once more would make a second one. */ open?: string | undefined; /** What that was made for. */ made?: Change; maybe?: Change }>({});
   /** What was begun here before may have been: whoever begins now is told so first, also in a form that was opened anew. */
   const unsure = useSyncExternalStore(hear, () => ofForm(begun).some((one) => isOut(one) && one.of === subject(writtenIn(begun)))), before = useSyncExternalStore(hear, () => ofForm(begun).some((one) => isOut(one) && !one.told));
   /** Somebody waits in it for the answer, and so writes nothing else there. */
@@ -310,7 +310,7 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
     // but for what was written since, by somebody who came back meanwhile
     const kept = "pane" in outcome && draftOf(begun);
     if (kept && change.do === "new_worktree" && git === null) { if (kept.branch.trim() === change.branch) keepDraft(begun, null); } else if (kept && kept === drafted) keepDraft(begun, { ...kept, agent: undefined });
-    setState("unsure" in outcome ? { maybe: change } : "failed" in outcome ? { failed: treeWords.whyNot[outcome.code ?? ""] ?? outcome.failed, open: outcome.open, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined, as });
+    setState("unsure" in outcome ? { maybe: change } : "failed" in outcome ? { failed: treeWords.whyNot[outcome.code ?? ""] ?? outcome.failed, ...outcome.open !== undefined && { open: outcome.open, made: change }, ...again } : { pane: outcome.pane ?? "", agent: "start" in change && change.start !== undefined, as });
   };
   const begin = (chosen: Start | undefined): void => void start({ ...from && tree ? { do: "new_worktree", workspace: from.id, branch: planned.branch.trim(), ...planned.base.trim() && { base: planned.base.trim() } } : workspace ? { do: "new_tab", workspace: workspace.id, ...folder ? { folder } : {} } : { do: "new_workspace", folder }, ...(tree ? treeName(planned) : name).trim() ? { name: (tree ? treeName(planned) : name).trim() } : {}, ...chosen ? { start: chosen } : {} });
 
@@ -409,7 +409,7 @@ function Form({ place, pcs, pc, own, workspace, link, earlier, tree: wants, setT
       </div>
       {/* no menu leads to them: below the fields, however many those are, they stay in sight */}
       <fieldset disabled={starting} className={earlier ? "min-h-0 flex-auto overflow-y-auto overscroll-contain px-5 pb-4 sheet:pb-5" : "max-h-[40dvh] min-w-0 flex-none overflow-y-auto overscroll-contain px-5 pb-3 empty:hidden"}>
-        {isOn(pc) && !tree && git === null && <Talks pc={pc} folder={folder} maybe={maybe} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && permits(agent.id, may.permission) })} />}
+        {isOn(pc) && !tree && git === null && <Talks pc={pc} folder={folder} maybe={maybe ?? state.made} sought={earlier} onPick={({ agent, resume }) => begin({ agent: agent.id, resume, ...may?.agent === agent.id && permits(agent.id, may.permission) })} />}
       </fieldset>
       <p className="flex-none px-5 pb-3 text-sm text-dim empty:hidden" role="status">{starting ? tree ? treeWords[tree === "make" ? "creating" : "opening"] : state.step ?? WORDS.starting : failed || unsure ? <span className="text-blocked">{failed ?? WORDS.maybeStarted}</span> : !isOn(pc) ? t.connection[pc.connection] : unmade ? WORDS.nameFirst : tree && !from ? treeWords.notNow : before && WORDS.startedBefore}</p>
       <footer className="flex flex-none justify-end gap-2 border-t border-hair bg-well px-5 py-3">
@@ -479,7 +479,7 @@ export async function earlierOf(pc: PcView, workspace: Workspace, { agent, folde
 }
 
 /** What was talked about in this folder before: a tap goes on with it, or to where it is open. */
-function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: string; sought: boolean; /** What may have been started already. */ maybe: Change | undefined; onPick: (earlier: Earlier) => void }) {
+function Talks({ pc, folder, maybe, sought, onPick }: { pc: PcView; folder: string; sought: boolean; /** What may have been started already, or stands open. */ maybe: Change | undefined; onPick: (earlier: Earlier) => void }) {
   const [all, setAll] = useState(sought);
   // where one is open changes with the panes
   const panes = [...pc.entities.values()].flatMap((one) => one.kind === "pane" ? [`${one.id} ${one.agent?.id}`] : []).join();

@@ -13436,6 +13436,17 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     equal(made.length, 2);
     await open("/new");
     equal(await first.inputValue(), "look at the refunds first");
+    // an earlier conversation: its row makes no second one either, and the way to the terminal is there
+    await open("/new/checkout/earlier");
+    const talk = page.getByRole("button", { name: /환불 메일 문구/ });
+    await talk.click();
+    await see(opens);
+    equal(made.length, 3);
+    equal(await talk.isDisabled(), true);
+    pc.put({ kind: "workspace", id: "made3-w", name: "shop 3", panes: ["made3"], tabs: ["made3-tab"] }, { kind: "tab", id: "made3-tab", name: null, shape: { pane: "made3" }, alone: null }, { kind: "pane", id: "made3", title: "sh", folder: "/home/me/shop", agent: null, status: "idle", since: 1, failed: false } as Pane);
+    await opens.click();
+    await until(() => new URL(page.url()).pathname.startsWith("/pane/made3"));
+    equal(made.length, 3);
   } },
 
 
