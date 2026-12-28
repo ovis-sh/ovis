@@ -283,7 +283,8 @@ const RECORDS = { devices: indexedDeviceStore, accounts: indexedAccountStore, ac
 export class PhonePcs {
   readonly #pcs = new Map<string, PhonePc>();
   readonly #account: Pick<ReturnType<typeof signedInAccount>, "list">;
-  readonly #known: Promise<void>;
+  /** Once this device's records were read the first time. */
+  readonly known: Promise<void>;
   /** The account asked for a PC that this device does not know: after a sign-in the first list may still be on its way. */
   #sought: Promise<void> | undefined;
   /** Who is signed in: null for nobody, undefined until it was read. */
@@ -300,7 +301,7 @@ export class PhonePcs {
   constructor(private readonly shown: Shown<string | null>, private readonly told: (serverId: string, blocked?: PhonePc["blocked"]) => void, private readonly from: { devices: Pick<typeof indexedDeviceStore, "list">; accounts: Pick<typeof indexedAccountStore, "get">; account: () => Pick<ReturnType<typeof signedInAccount>, "list">; registers?: () => Promise<void> } = RECORDS, private readonly otherwise: () => ReadonlySet<string> = () => new Set(), private readonly leaves: (serverId: string, version: string) => boolean = () => false) {
     this.#account = from.account();
     shown.again = (serverId) => { this.#pcs.get(serverId)?.again(); };
-    this.#known = this.look();
+    this.known = this.look();
     watchSavedDeviceWrites();
     window.addEventListener(SAVED_PCS_CHANGED_EVENT, () => void this.look());
     subscribeRemovals(() => void this.look());
@@ -325,12 +326,14 @@ export class PhonePcs {
 
   /** One that this page may have shown before the device's records were read is waited for, and one of the account until that was asked once. */
   readonly find = async (serverId: string): Promise<PhonePc | undefined> => {
-    await this.#known;
+    await this.known;
     if (!this.#pcs.has(serverId)) await (this.#sought ?? this.#seek());
     return this.#pcs.get(serverId);
   };
+  /** The pairing of this device with that PC, if there is one: the account may list it too. */
+  readonly pairing = (serverId: string): PhonePc["candidate"]["saved"] => this.#pcs.get(serverId)?.candidate.saved;
   /** Does `act` with each of them, as far as it goes. */
-  async each(act: (fetch: PhonePc["fetch"]) => Promise<void>): Promise<void> { await this.#known; await Promise.allSettled([...this.#pcs.values()].map((pc) => act((target, init) => pc.fetch(target, init)))); }
+  async each(act: (fetch: PhonePc["fetch"]) => Promise<void>): Promise<void> { await this.known; await Promise.allSettled([...this.#pcs.values()].map((pc) => act((target, init) => pc.fetch(target, init)))); }
   #seek(): Promise<void> { return this.#sought = Promise.race([this.#ask(), sleep(ACCOUNT_MS)]); }
 
   async #ask(): Promise<void> {
