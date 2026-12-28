@@ -47,7 +47,7 @@ export function SignInWays({ of, done, again = false }: { of: Account; done: () 
 
 /** The account somebody is signed in to on this device: in and out, its devices and PCs, and the PC of this page. `inAccount`: which account that PC is in, null for none, undefined where nobody knows or may change it. */
 export function AccountCard({ inAccount, changed: onChange, children }: { inAccount: string | null | undefined; changed: () => void; children: ReactNode }) {
-  const [of, setOf] = useState<Account | null>(), [who, setWho] = useState<SignedIn | null>(), [lists, setLists] = useState<Lists | "failed" | null>(null);
+  const [of, setOf] = useState<Account | null>(), [who, setWho] = useState<SignedIn | null>(), [lists, setLists] = useState<Lists | "failed" | null>(null), [isOlder, setOlder] = useState(false);
   const [why, setWhy] = useState<Why | null>(null), [asks, setAsks] = useState<Asks | null>(null), [busy, setBusy] = useState(false), [adds, setAdds] = useState<"busy" | Waits | null>(null), wanted = useAsks().again, told = useRef(onChange), looks = useRef(0), shown = useRef<string>(undefined);
 
   // the same one through every news of the PC, which may come more often than somebody is asked about
@@ -64,12 +64,12 @@ export function AccountCard({ inAccount, changed: onChange, children }: { inAcco
       setWho(now);
       if (!now) return;
       const [devices, pcs] = await Promise.all([now.devices(), now.pcs()]);
-      if (!isOld()) setLists({ devices, pcs });
+      if (!isOld()) { setLists({ devices, pcs }); setOlder(false); }
     } catch {
       if (isOld()) return;
       setOf((before) => before ?? null);
       setWho((before) => before ?? null);
-      setLists((before) => before ?? "failed");
+      setLists((before) => before ?? "failed"); setOlder(true);
     }
   }, []);
   useEffect(() => { void look(); const stop = looks; return () => { stop.current += 1; }; }, [look]);
@@ -123,6 +123,7 @@ export function AccountCard({ inAccount, changed: onChange, children }: { inAcco
       {(!who || again) && <SignInWays of={of} again={again} done={() => { setWhy(null); wantSignIn(false); void look(); }} />}
     </Card>
     {who && (lists === "failed" ? <Card><AlertBox message={w.failed} retryLabel={w.again} onRetry={() => void look()} /></Card> : <>
+      {isOlder && lists !== null && <Card><AlertBox message={w.failed} retryLabel={w.again} onRetry={() => void look()} /></Card>}
       {lists?.devices !== null && <Card title={w.devices}>
         {lists === null ? <Row label={w.loading} /> : lists.devices!.length === 0 ? <Row label={w.noDevices} /> : [...lists.devices!].sort((a, b) => Number(b.current) - Number(a.current)).map((device) => { const name = device.name || w.unnamed(device.no); return <Row key={device.id} icon={/^(?:iOS|Android)$/.test(device.os ?? "") ? Smartphone : Laptop}
           label={<>{name}{device.current && <> <Badge tone="accent">{w.here}</Badge></>}</>} note={[device.os, device.lastUse ? w.used(new Date(device.lastUse).toLocaleDateString(language, { timeZone: "UTC" })) : device.current ? null : w.useUnknown].filter(Boolean).join(" · ")}>{taken({ ...device, name }, w.deviceText)}</Row>; })}

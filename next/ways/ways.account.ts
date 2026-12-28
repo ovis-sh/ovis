@@ -190,4 +190,31 @@ export const OVIS_ACCOUNT_WAYS: Ways = {
     await see(settings(page).getByText("Signed in with GitHub", { exact: true }));
     deepEqual(await did(page), ["in by github"]);
   } },
+
+  "a sign-in that is under way goes on while somebody searches the settings": { ...DESKTOP, async walk({ page, open }) {
+    await account(page, false);
+    await open("/settings/account");
+    await button(page, "Sign in with GitHub").click();
+    const waits = settings(page).getByText("Finish signing in on the page that opened."), search = settings(page).getByRole("searchbox");
+    await see(waits);
+    await search.fill("font");
+    await gone(waits);
+    await search.fill("");
+    await see(waits);
+    await page.evaluate("window.go('done')");
+    await see(settings(page).getByText("Signed in with GitHub", { exact: true }));
+  } },
+
+  "devices and PCs of the account that could not be read again stay in sight, and say so": { ...DESKTOP, async walk({ page, open }) {
+    await account(page, true);
+    await open("/settings/account");
+    await see(settings(page).getByText("Pixel", { exact: true }));
+    await page.evaluate("window.before = window.devices; window.devices = null; window.tell()");
+    const alert = settings(page).getByRole("alert");
+    await see(alert);
+    equal(await settings(page).getByText("Pixel", { exact: true }).count(), 1);
+    await page.evaluate("window.devices = window.before");
+    await alert.getByRole("button").click();
+    await gone(alert);
+  } },
 };

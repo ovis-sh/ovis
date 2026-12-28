@@ -1,12 +1,12 @@
 import { accountNow, indexedAccountService } from "../../packages/account/service.ts";
-import { AccountServiceError, accountProvidersOf, AccountServiceUnreachableError, listingChanged, offeredProviders, pcAccountServiceOf, shellAccountServiceOf, SignedOutError } from "../../packages/account/service-wire.ts";
+import { AccountServiceError, accountProvidersOf, AccountServiceUnreachableError, listingChanged, type OfferedProviders, offeredProviders, pcAccountServiceOf, shellAccountServiceOf, SignedOutError } from "../../packages/account/service-wire.ts";
 import { startDeviceSignIn, startLinkPageSignIn } from "../../packages/account/deviceSignIn.ts";
 import { ACCOUNT_SESSION_EVENT, ACCOUNT_PROVIDERS, type AccountProvider, type AccountSession, type AccountStore, indexedAccountStore, type PendingPairing, watchAccountWrites } from "../../packages/account/store.ts";
 import { beginSignIn, SignInError } from "../../packages/account/signin.ts";
 import { ACCOUNT_OS_NAMES, accountLabel } from "../../packages/protocol/account-asker.ts";
 import type { Account, AccountRefusal, SignedIn, SignInEnd } from "../client/way.ts";
 import { signInFor } from "./lib/account/heldSignIn.ts";
-import { addPc, blockAccountDevice, isSettled, readAnew, signsHere, takeAdded } from "./lib/account/manage.ts";
+import { addPc, blockAccountDevice, isSettled, readAnew, signsHere, soon, takeAdded } from "./lib/account/manage.ts";
 import { ACCOUNT_PCS_CHANGED_EVENT, accountSilentSince } from "./lib/account/myPcs.ts";
 import { nativeSignIn, nativeSignInAvailable } from "./lib/account/native.ts";
 import { ownWindowRedirect, ownWindowSignIn } from "./lib/account/ownWindow.ts";
@@ -104,6 +104,9 @@ function ended(error: unknown, signal: AbortSignal): SignInEnd {
   return error instanceof TypeError || (error instanceof AccountServiceError && error.status >= 500) ? "unreachable" : "failed";
 }
 
+/** So long the account's service may take to say by whom one signs in. */
+const OFFERED_MS = 5_000;
+
 /** The account as this page may use it: null where it cannot sign in, as a page that a PC hands out without https. */
 export async function account(eachPc: EachPc = async () => {}, pairing: () => PendingPairing | undefined = () => undefined): Promise<Account | null> {
   const hosted = shellMode() === "relay", app = hosted && inNativeApp() && nativeSignInAvailable();
@@ -111,7 +114,8 @@ export async function account(eachPc: EachPc = async () => {}, pairing: () => Pe
   if (service === null) return null;
   /** Whether this is the PC's own window, which alone brings that PC into the account, and where the service may then send a browser back to. */
   const health = hosted ? {} : await ask("/api/health?scope=bridge").then((answer) => answer.json() as Promise<{ own_window?: { port: number } }>).catch(() => ({})), redirect = hosted ? null : ownWindowRedirect(health, location);
-  const offered = await offeredProviders(service, accountProvidersOf(document)), byCode = !hosted && redirect === null;
+  // a service that does not answer keeps nobody from what is known here, nor from signing out
+  const offered = await soon(offeredProviders(service, accountProvidersOf(document)), OFFERED_MS).catch((): OfferedProviders => ({ providers: accountProvidersOf(document), listed: null, device: ["github"], page: [] })), byCode = !hosted && redirect === null;
   return {
     ways: !byCode ? offered.providers : offered.page.length > 0 ? ["ovis"] : offered.device,
     who: async () => { const session = await indexedAccountService.session(); return session ? signedIn(session, hosted, "own_window" in health, eachPc) : null; },
