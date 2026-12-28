@@ -8,9 +8,14 @@ it("discovers Hermes commands, bundles, trusted project skills and external skil
   writeFileSync(join(home, "config.yaml"), `skills:\n  trusted_project_dirs: [${project}]\n  external_dirs: [${external}]\nquick_commands:\n  doctor:\n    description: Run doctor\n`);
   for (const path of [join(home, "skills", "mine", "SKILL.md"), join(project, ".hermes", "skills", "trusted", "SKILL.md"), join(external, "outside", "SKILL.md")]) writeFileSync(path, "---\ndescription: Skill\n---\nbody\n");
   writeFileSync(join(home, "skill-bundles", "work.yaml"), "name: Work Pack\nskills: [mine, trusted]\ndescription: Pack\n");
-  const old = process.env["HERMES_HOME"]; process.env["HERMES_HOME"] = home;
+  const child = Bun.spawn([process.execPath, import.meta.path], { env: { ...process.env, HERMES_HOME: home, HOME: root, HERMES_FIXTURE_CHILD: "1" }, stdout: "pipe", stderr: "pipe" });
   try {
-    const { commands } = await import("./commands.ts"), names = (await commands(join(project, "src"))).map(({ name }) => name);
-    expect(names).toEqual(expect.arrayContaining(["doctor", "work-pack", "mine", "trusted", "outside"]));
-  } finally { if (old === undefined) delete process.env["HERMES_HOME"]; else process.env["HERMES_HOME"] = old; rmSync(root, { recursive: true, force: true }); }
+    expect(await child.exited).toBe(0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+if (process.env["HERMES_FIXTURE_CHILD"]) {
+  const root = process.env.HOME!, project = join(root, "project");
+  const { commands } = await import("./commands.ts"), names = (await commands(join(project, "src"))).map(({ name }) => name);
+  if (!["doctor", "work-pack", "mine", "trusted", "outside"].every((name) => names.includes(name))) process.exit(1);
+}
