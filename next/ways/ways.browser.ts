@@ -1291,8 +1291,9 @@ export const BROWSER_WAYS: Ways = {
     await see(asks);
     browses(pc);
     await see(page.getByText("No page is open here yet"));
-    // whoever opened it is about to say where to go
+    // whoever opened it is about to say where to go. The message box takes the keyboard as it comes, and has it back from the menu
     await open("/pane/export");
+    await until(() => box(page).evaluate((field) => field === field.ownerDocument.activeElement));
     await menu();
     await until(() => address(page).evaluate((field) => field === field.ownerDocument.activeElement));
     pc.watch = true;
