@@ -198,6 +198,8 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
   const keys = touch && hears && <button type="button" className={`${TOOL} flex-none max-wide:size-11`} aria-label={t.keyboard} title={t.keyboard} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (writes()) (document.activeElement as HTMLElement).blur(); else [field, other].find(({ current }) => current?.ariaHidden !== "true")!.current!.focus({ preventScroll: true }); }}><Keyboard size={18} /></button>;
   const chooses = hears && pick && <PagePick key={pick.id} pick={pick} picks={(value) => line.ask({ type: "pick", pick: pick.id, value })} back={toPage} takes={takes} />;
   const inOwn = page?.chrome ?? next, /* an agent has it, or waits for it */ stays = page !== null && (!mine || page?.driven === true), sign = "flex h-7 flex-none items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold";
+  /** why the last page is over */
+  const over = ended && (ended.why === "near" ? t.failed.near : t.ended[ended.why](ended.chrome));
   const opensIn = (chrome: string | null) => (): void => { setChosen(chrome); if (url) line.ask({ type: "open", url, chrome }); };
   /** In which browser the page is, and another one opens it anew. */
   const which = chromes && !touch && <More label={t.whichBrowser} look={`${sign} ${inOwn ? "bg-accent-soft text-accent" : "text-text hover:bg-hover"}`} trigger={<>{inOwn ? <AppWindow size={14} aria-hidden /> : <Globe size={14} aria-hidden />}{inOwn ? t.ownChrome : t.ovisBrowser}<ChevronDown size={13} aria-hidden /></>} choices={[
@@ -234,9 +236,9 @@ export function Browser({ pc, pane, ends, empty }: BoxProps & { empty?: ReactNod
       {mine && file && <PageFile key={`file ${file.id}`} file={file} pc={pc} pane={pane} isLeft={isLeft} lost={lost} hidden={dialog !== undefined} failed={failed === "file"} takes={takes} back={toPage} gives={(files) => { toPage(); line.ask({ type: "files", file: file.id, files }); }} />}
       {uses && dialog && <PageDialog key={`dialog ${dialog.id}`} dialog={dialog} lost={lost} takes={takes} back={toPage} answers={mine ? (accept, text) => press({ type: "answer", dialog: dialog.id, accept, text }, true)() : null} />}
       {/* over the page: with a room of its own it would give that another size each time. What became of a file stands in the card, whose head tells who asks for one, unless a dialog hides that */}
-      <p role="status" className="pointer-events-none absolute inset-x-0 top-0 border-b border-hair bg-chrome px-3 py-2 text-xs text-dim empty:hidden">{lost ? t.lost : page?.chrome?.away ? t.chromeAway(page.chrome.name) : failed && !(failed === "file" && mine && file && !dialog) ? t.failed[failed] : page === null && empty && ended && t.ended[ended.why](ended.chrome)}</p>
+      <p role="status" className="pointer-events-none absolute inset-x-0 top-0 border-b border-hair bg-chrome px-3 py-2 text-xs text-dim empty:hidden">{lost ? t.lost : page?.chrome?.away ? t.chromeAway(page.chrome.name) : failed && !(failed === "file" && mine && file && !dialog) ? t.failed[failed] : page === null && empty && over}</p>
       <div role="status" className="absolute inset-x-0 bottom-0 flex items-center gap-2 border-t border-hair bg-chrome py-1 pr-1 pl-3 text-xs text-text empty:hidden">{uses && note && <Did note={note} pc={inOwn?.name ?? pc.name} lost={lost} reads={press({ type: "read", note: note.id }, hears)} />}</div>
-      {!uses ? <Note>{t.onlyWatches}</Note> : page === null && empty && !isLeft ? empty : page === null ? <Note>{isLeft ? t.pageClosed : <><b className="font-semibold text-strong">{ended ? t.ended[ended.why](ended.chrome) : t.noPage}</b><br />{t.opensOn(pc.name)}{agent && <><br />{t.showsToo(agent)}</>}</>}</Note> : !drawn && <Note>{t.opening}</Note>}
+      {!uses ? <Note>{t.onlyWatches}</Note> : page === null && empty && !isLeft ? empty : page === null ? <Note>{isLeft ? t.pageClosed : <><b className="font-semibold text-strong">{over || t.noPage}</b><br />{t.opensOn(pc.name)}{agent && <><br />{t.showsToo(agent)}</>}</>}</Note> : !drawn && <Note>{t.opening}</Note>}
     </div>
   </Frame>;
 }

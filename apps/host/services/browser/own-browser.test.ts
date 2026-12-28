@@ -26,7 +26,7 @@ function theirs(is: { dots: number; behind?: number }) {
     if (method === "Page.getFrameTree") return answers({ frameTree: { frame: { id: sessionId!.slice(3), loaderId: "first", url: SITE } } });
     answers();
   });
-  const { gate, openPage } = ownBrowser({ chrome, sites: { named: () => true, leads: async () => true }, mac: true, standing: { made: new Map(), changed: () => undefined }, empties: () => undefined });
+  const { gate, openPage } = ownBrowser({ chrome, sites: { named: () => true, leads: async () => true, came: () => true }, mac: true, standing: { made: new Map(), changed: () => undefined }, empties: () => undefined });
   return {
     openPage, begins: () => gate.begins(),
     says: (method: string, params: Record<string, unknown>, page = 1) => chrome.takes({ method, params, sessionId: `on page-${page}` }),

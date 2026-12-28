@@ -122,8 +122,8 @@ export interface PageEvents {
   readonly onChange?: (() => void) | undefined;
   /** The page opened a window. Whoever is to see it begin has it wait for that at once (waitsFor). */
   readonly onWindow?: ((window: PageWindow) => void) | undefined;
-  /** the page or its browser ended without being closed */
-  readonly onExit: () => void;
+  /** The page or its browser ended without being closed. `strayed`: it had come where none may be (own-gate.ts). */
+  readonly onExit: (strayed?: boolean) => void;
 }
 
 export interface PageOptions {
@@ -737,7 +737,7 @@ export async function openTab(browser: Browser, { onFrame, onChange, onWindow, o
   const offs: (() => void)[] = [];
   const pages = new Map<string, Driven>(), known = new Set<string>();
   let closed = false;
-  const exit = (): void => { if (!closed) onExit(); };
+  const exit = (strayed?: boolean): void => { if (!closed) onExit(strayed); };
   const teardown = (): void => {
     if (closed) return;
     closed = true;
@@ -773,7 +773,7 @@ export async function openTab(browser: Browser, { onFrame, onChange, onWindow, o
           notes.tells({ kind: "windows", most: MOST_WINDOWS });
           return void shut(cdp, window);
         }
-        const opened = keeps(window, () => goes(window.targetId));
+        const opened = keeps(window, () => goes(window));
         onWindow?.(opened);
         // before it comes in front, for which Chrome takes some milliseconds: one that was opened with Ctrl is on its way already. It may be closed before it runs
         opened.runs().catch(() => undefined);
@@ -800,18 +800,18 @@ export async function openTab(browser: Browser, { onFrame, onChange, onWindow, o
       onChange?.();
     };
     /** A window is closed: by itself, by whoever has the page, or as it crashed. */
-    const goes = (targetId: string): void => {
+    const goes = ({ targetId, strayed }: { targetId: string; strayed?: boolean }): void => {
       const window = pages.get(targetId);
       if (window === undefined) return;
       // there is no page left to drive
-      if (window === main) return exit();
+      if (window === main) return exit(strayed);
       pages.delete(targetId);
       void window.ends();
       // what it opened last may still come
       setTimeout(() => known.delete(targetId), ASKED_MS);
       turns();
     };
-    const ended = ({ targetId }: Record<string, unknown>): void => goes(targetId as string);
+    const ended = (params: Record<string, unknown>): void => goes(params as { targetId: string; strayed?: boolean });
     offs.push(cdp.on("Target.targetDestroyed", ended), cdp.on("Target.targetCrashed", ended));
     browser.tabs.add(tab);
     offs.push(() => browser.tabs.delete(tab));

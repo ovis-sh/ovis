@@ -130,6 +130,7 @@ export const BROWSER_CONTROL_END_REASONS = {
   unused: "Nobody used this page for three hours after your turn, so it was closed. browser.control opens it anew at its address.",
   browserClosed: "This page closed itself, or its browser ended. browser.control opens it anew at its address.",
   ownClosed: "This page in the person's own Chrome is closed: by itself, by somebody there, or as nobody used it. browser.control with own opens it anew at its address.",
+  ownStrayed: "This page in the person's own Chrome is closed: it came from a PC or a network of theirs, or Ovis could not tell from where, and only sites of the internet open there. Do not open that address again, unless by https instead of http.",
   ownTaken: "You may not work in the person's own Chrome any more, and the page is closed. Ask again only if they tell you to.",
   ownDisconnected: "The person has disconnected their own Chrome from Ovis, and the page is closed.",
 } as const;

@@ -11,13 +11,13 @@ import { type Far, type FarOptions, NotReached } from "./own-far.ts";
 const MANAGE = `chrome-extension://${EXTENSION}/manage.html`;
 /** A tab group of the extension's, and its connection: none where it is grey. */
 interface Group { ws?: WebSocket | undefined; readonly name: string | null; /** in the bar of their tabs */ readonly shown: boolean; /** it is in a window of its own */ readonly alone: boolean; /** another connection from there */ readonly shows: (url: URL, tab: Tab) => void }
-interface Tab { readonly id: string; url: string; group: Group | undefined }
+interface Tab { readonly id: string; url: string; /** the name of what stands in it */ loaderId: string; /** Chrome tells where that comes from */ says?: boolean; group: Group | undefined }
 /** A connection of ssh. */
 interface Line { /** that computer has ended it */ ends(): void; /** only this side has heard that it is over */ lost(): void; readonly heard: Set<() => void> }
 
 export class Computer {
   /** what is so there now. `reached`: ssh gets there. `awake`: anything there answers */
-  readonly is = { reached: true, awake: true, installed: true, open: true, screen: true, extension: "0.7.0" as string | undefined, key: "the-key-that-the-extension-has", profiles: ["Their own"] };
+  readonly is = { reached: true, awake: true, installed: true, open: true, screen: true, extension: "0.7.0" as string | undefined, key: "the-key-that-the-extension-has", profiles: ["Their own"], /** which address its Chrome gets to, whatever a name leads to for whoever looks */ gets: "93.184.215.14" };
   /** what was asked of it, and what its Chrome was handed */
   readonly asked: string[] = [];
   readonly handed: string[] = [];
@@ -26,8 +26,8 @@ export class Computer {
   private readonly late: (() => void)[] = [];
   /** so many groups Chrome shows beside their bookmarks from now on */
   kept = 0;
-  /** by the name of its request, where a tab is on its way to, and what is told once that has led somewhere, or nowhere */
-  private readonly going = new Map<string, { url: string; ends: (errorText?: string) => void }>();
+  /** by its name, where a tab is on its way to, and what is told once that has led somewhere, or nowhere */
+  private readonly going = new Map<string, { url: string; ends: ((errorText?: string) => void) | undefined }>();
   private made = 0;
   /** is told before each thing that goes to and fro there */
   moment: (() => void) | undefined;
@@ -36,7 +36,7 @@ export class Computer {
 
   constructor() { for (const url of ["https://their-mail.test/", "https://their-bank.test/"]) this.adds(url); }
   private adds(url: string, group?: Group): Tab {
-    const tab: Tab = { id: `tab-${this.made += 1}`, url, group };
+    const tab: Tab = { id: `tab-${this.made += 1}`, url, loaderId: "the first", group };
     this.tabs.set(tab.id, tab);
     return tab;
   }
@@ -118,6 +118,14 @@ export class Computer {
   private comes(group: Group, { id, url }: Tab): void { this.says(group, { method: "Target.attachedToTarget", params: { sessionId: `on ${id}`, targetInfo: { targetId: id, type: "page", url }, waitingForDebugger: false } }); }
   private lets(group: Group, targetId: string): void { this.says(group, { method: "Target.detachedFromTarget", params: { sessionId: `on ${targetId}`, targetId } }); }
 
+  /** Chrome names what is to come, and asks before it fetches that. */
+  private goes(group: Group, { id: frameId }: Tab, url: string, ends?: (loaderId: string, errorText?: string) => void): void {
+    const name = `document-${this.made += 1}`, sessionId = `on ${frameId}`;
+    this.going.set(name, { url, ends: ends?.bind(undefined, name) });
+    this.says(group, { method: "Page.frameStartedNavigating", params: { frameId, url, loaderId: name, navigationType: "differentDocument" }, sessionId });
+    this.says(group, { method: "Fetch.requestPaused", params: { requestId: name, frameId, request: { url } }, sessionId });
+  }
+
   private takes(group: Group, { id, method, params = {}, sessionId }: Message): void {
     this.moment?.();
     const answers = (result: Record<string, unknown> = {}): void => { this.says(group, { id: id!, result }); };
@@ -139,23 +147,26 @@ export class Computer {
           answers({ frameId: tab.id, loaderId: url });
           return group.shows(new URL(url), tab);
         }
-        const requestId = `request-${this.made += 1}`;
-        this.going.set(requestId, { url, ends: (errorText) => answers({ frameId: tab.id, loaderId: url, ...errorText !== undefined && { errorText } }) });
-        return tells("Fetch.requestPaused", { requestId, frameId: tab.id, request: { url } });
+        return this.goes(group, tab, url, (loaderId, errorText) => { answers({ frameId: tab.id, loaderId, ...errorText !== undefined && { errorText } }); });
       }
+      case "Network.enable":
+      case "Network.disable":
+        tab.says = method === "Network.enable";
+        return answers();
       case "Fetch.failRequest":
       case "Fetch.continueRequest": {
-        const requestId = params["requestId"] as string, one = this.going.get(requestId);
+        const loaderId = params["requestId"] as string, one = this.going.get(loaderId);
         answers();
-        if (!one || !this.going.delete(requestId)) return;
-        if (method === "Fetch.failRequest") return one.ends("net::ERR_BLOCKED_BY_CLIENT");
-        const url = tab.url = one.url;
-        one.ends();
-        tells("Page.frameNavigated", { frame: { id: tab.id, loaderId: url, url }, type: "Navigation" });
+        if (!one || !this.going.delete(loaderId)) return;
+        if (method === "Fetch.failRequest") return one.ends?.("net::ERR_ACCESS_DENIED");
+        const { url } = Object.assign(tab, { url: one.url, loaderId });
+        if (tab.says) tells("Network.responseReceived", { type: "Document", frameId: tab.id, loaderId, response: { url, remoteIPAddress: this.is.gets, remotePort: Number(new URL(url).port || (url.startsWith("https:") ? 443 : 80)) } });
+        one.ends?.();
+        tells("Page.frameNavigated", { frame: { id: tab.id, loaderId, url }, type: "Navigation" });
         tells("Page.loadEventFired", {});
         return tells("Page.frameStoppedLoading", { frameId: tab.id });
       }
-      case "Page.getFrameTree": return answers({ frameTree: { frame: { id: tab.id, loaderId: tab.url, url: tab.url } } });
+      case "Page.getFrameTree": return answers({ frameTree: { frame: { id: tab.id, loaderId: tab.loaderId, url: tab.url } } });
       case "Target.getTargetInfo": return answers({ targetInfo: { type: "page", title: "its title", url: tab.url } });
       case "Page.getNavigationHistory": return answers({ currentIndex: 0, entries: [{ id: 1, url: tab.url }] });
       case "Page.captureScreenshot": return answers({ data: "iVBORw0KGgo=" });
@@ -168,6 +179,11 @@ export class Computer {
   opensOne(url: string): void {
     const group = [...this.tabs.values()].findLast(({ group }) => group?.ws)!.group!;
     this.comes(group, this.adds(url, group));
+  }
+  /** the newest page of Ovis's goes on by itself */
+  leads(url: string): void {
+    const tab = [...this.tabs.values()].findLast(({ group }) => group?.ws)!;
+    this.goes(tab.group!, tab, url);
   }
   /** somebody closes the first tab with that in it */
   closesOne(url: string): void { this.closes([...this.tabs.values()].find((tab) => tab.url === url)!.id); }

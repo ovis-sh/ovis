@@ -5,7 +5,8 @@
  * could say its own "yes".
  *
  * That is asked of each document, not of what a page fetches by itself: Chrome judges that, as in any tab. Whoever has a site may
- * have its name lead somewhere else a moment later. They had the page then, and with it no more than any page may do there.
+ * have its name lead somewhere else a moment later. With https nobody answers there but who has a certificate for that name. With
+ * plain http anybody does, so there it goes by the address that Chrome has really reached, too.
  */
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
@@ -24,8 +25,8 @@ for (const [network, bits] of [["2001::", 32], ["2001:db8::", 32], ["2002::", 16
 const SITES = new BlockList();
 SITES.addSubnet("2000::", 3, "ipv6");
 
-/** What Chrome says of an address that is kept from it. So does the gate. */
-export const KEPT = "net::ERR_BLOCKED_BY_CLIENT";
+/** What Chrome says of an address that the gate keeps from it, and hardly ever by itself. */
+export const KEPT = "net::ERR_ACCESS_DENIED";
 export const isKept = (error: unknown): boolean => error instanceof Error && error.message === KEPT;
 
 /** Ovis itself, and whatever stands below that. */
@@ -37,6 +38,8 @@ export interface Sites {
   readonly named: (url: string, inPage?: boolean) => boolean;
   /** Whether its name leads to the internet, and nowhere else. One that is not found does not. */
   readonly leads: (url: string) => Promise<boolean>;
+  /** Whether a document may have come from there: of plain http only with the `address` that Chrome says it reached, and by its own port. At another one a proxy has answered, which has it from wherever. */
+  readonly came: (url: string, address?: string, port?: number) => boolean;
 }
 
 /** The address of IPv4 that a network without one gives a site (RFC 6052), by the way in which a URL writes it. */
@@ -76,7 +79,8 @@ export function sites({ resolve, networks }: Place, { homes = [], allows = [] }:
   const isSite = (address: string, own: BlockList): boolean => {
     const family = isIP(address);
     if (family === 4) return !NO_SITE.check(address, "ipv4") && !own.check(address, "ipv4");
-    if (family !== 6) return false;
+    // with a zone it is one of the network at hand
+    if (family !== 6 || address.includes("%")) return false;
     const four = inside(address);
     return four === undefined ? SITES.check(address, "ipv6") && !NO_SITE.check(address, "ipv6") && !own.check(address, "ipv6") : isSite(four, own);
   };
@@ -99,6 +103,11 @@ export function sites({ resolve, networks }: Place, { homes = [], allows = [] }:
       if ((url.protocol !== "https:" && url.protocol !== "http:") || known.has(host)) return true;
       const addresses = isIP(host) === 0 ? await inTime(resolve(host), LOOKS_MS).catch(() => []) : [host], own = near();
       return addresses.length > 0 && addresses.every((address) => isSite(address, own));
+    },
+    came(given, address = "", at) {
+      if (!URL.canParse(given)) return false;
+      const url = new URL(given), { protocol, port } = url;
+      return protocol !== "http:" || known.has(hostOf(url)) || (at === Number(port || 80) && isSite(address.replace(/^\[|\]$/g, ""), near()));
     },
   };
 }

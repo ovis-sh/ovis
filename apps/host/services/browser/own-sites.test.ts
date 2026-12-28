@@ -36,7 +36,24 @@ it("goes by where a name leads to on that computer: to the internet with all of 
   expect(await Promise.all(["about:blank", "blob:https://example.com/1f", "data:text/html,a"].map((url) => leads(url)))).toEqual([true, true, true]);
 });
 
+it("goes by where a document of plain http has come from: an address of the internet, at the port that its own address names", () => {
+  type From = Parameters<ReturnType<typeof sites>["came"]>;
+  const { came } = sites(placeOf()), plain = "http://example.com/a", other = "http://example.com:8080/";
+  for (const given of [[plain, "93.184.216.34", 80], [other, "93.184.216.34", 8080], [plain, "[2606:4700::1111]", 80], [plain, "2606:4700::1111", 80], [plain, "[64:ff9b::5db8:d822]", 80]] as From[]) expect([given, came(...given)]).toEqual([given, true]);
+  for (const given of [
+    // that computer, its networks and another PC of theirs, whatever the name said before
+    [plain, "127.0.0.1", 80], [plain, "[::1]", 80], [plain, "192.168.0.9", 80], [plain, "10.0.0.5", 80], [plain, "[fe80::1]", 80], [plain, "[2001:4860:1:2::9]", 80], [plain, "[64:ff9b::c0a8:1]", 80], [plain, "100.106.1.2", 80], [plain, "[fd7a:115c:a1e0::1]", 80],
+    // a proxy has fetched it, from wherever
+    [plain, "93.184.216.34", 3128], [other, "93.184.216.34", 80],
+    // nobody has said
+    [plain], [plain, "", 0], [plain, "not an address", 80], [plain, "fe80::1%en0", 80], ["", "93.184.216.34", 80],
+  ] as From[]) expect([given, came(...given)]).toEqual([given, false]);
+  // with https nobody answers but who has a certificate for that name, and what is no site has come from none
+  for (const given of [["https://example.com/", "192.168.0.9", 443], ["https://example.com/", "127.0.0.1", 7890], ["https://example.com/"], ["about:blank"], ["chrome-error://chromewebdata/"], ["blob:http://example.com/1f"]] as From[]) expect([given, came(...given)]).toEqual([given, true]);
+});
+
 it("lets a trial's own site through, and nothing beside it", async () => {
-  const { named, leads } = sites(placeOf(), { allows: ["100.106.1.2"] });
+  const { named, leads, came } = sites(placeOf(), { allows: ["100.106.1.2"] });
   expect([named("http://100.106.1.2:17690/"), await leads("http://100.106.1.2:17690/"), named("http://100.106.1.3/")]).toEqual([true, true, false]);
+  expect([came("http://100.106.1.2:17690/", "100.106.1.2", 17_690), came("http://100.106.1.2:17690/"), came("http://100.106.1.3/", "100.106.1.3", 80)]).toEqual([true, true, false]);
 });

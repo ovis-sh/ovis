@@ -133,10 +133,10 @@ export class OwnChromes {
     return chrome && { name: chrome.name, mac: chrome.onMac, away: chrome.is !== "ready" };
   }
 
-  /** Why a page there has ended by itself, as that is told. */
-  whyEnded(id: string): PageEnded | undefined {
+  /** Why a page there has ended by itself, as that is told. `strayed`: it had come where none may be. */
+  whyEnded(id: string, strayed = false): PageEnded | undefined {
     const chrome = this.all.get(id)?.chrome;
-    return chrome && { chrome: chrome.name, why: chrome.is !== "away" ? "there" : chrome.why === "closed" ? "closed" : "away" };
+    return chrome && { chrome: chrome.name, why: strayed ? "near" : chrome.is !== "away" ? "there" : chrome.why === "closed" ? "closed" : "away" };
   }
 
   computers(): Promise<ChromeComputers["computers"]> { return this.options.computers(); }

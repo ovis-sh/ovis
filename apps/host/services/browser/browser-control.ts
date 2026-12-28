@@ -467,7 +467,7 @@ export class BrowserControls implements PanelPages {
         onChange: () => { if (this.controls.get(panelId) === control) this.changed(panelId); },
         onWindow: (window) => { for (const tool of control.cdp.values()) tool.came(window); },
         // the page or its browser crashed or was killed: there is no page left to drive
-        onExit: () => { if (own === undefined) this.end(control, BROWSER_CONTROL_END_REASONS.browserClosed); else this.end(control, BROWSER_CONTROL_END_REASONS.ownClosed, this.options.own?.whyEnded(own)); },
+        onExit: (strayed) => { if (own === undefined) this.end(control, BROWSER_CONTROL_END_REASONS.browserClosed); else this.end(control, BROWSER_CONTROL_END_REASONS[strayed ? "ownStrayed" : "ownClosed"], this.options.own?.whyEnded(own, strayed)); },
       }, { fresh });
     } catch (error) {
       if (this.controls.get(panelId) === control) this.end(control);

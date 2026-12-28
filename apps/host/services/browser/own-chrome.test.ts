@@ -144,7 +144,7 @@ describe("a page in it", () => {
 
   test("goes only to the internet: not to Ovis, nor to a network of theirs", async () => {
     const { chrome } = connected(), page = await opens(chrome);
-    for (const url of ["https://app.ovis.sh/", "http://192.168.0.1/", "http://localhost:7317/", "http://93.184.215.14:1@10.0.0.1/"]) await expect(page.navigate(url), url).rejects.toThrow("ERR_BLOCKED_BY_CLIENT");
+    for (const url of ["https://app.ovis.sh/", "http://192.168.0.1/", "http://localhost:7317/", "http://93.184.215.14:1@10.0.0.1/"]) await expect(page.navigate(url), url).rejects.toThrow("ERR_ACCESS_DENIED");
     expect(page.url()).toBe(SHOP);
   });
 

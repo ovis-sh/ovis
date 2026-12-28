@@ -15,7 +15,7 @@ import { ownChromes } from "./own-reached.ts";
 import { sites } from "./own-sites.ts";
 import { conversation, pane, pc, talks } from "./roster.test-helpers.ts";
 
-const SHOP = "https://shop.test/", OTHER = "https://other.test/", NEAR = "https://near.test/", AT = "their-mac", ONE = "w1:p1", TWO = "w1:p2";
+const SHOP = "https://shop.test/", OTHER = "https://other.test/", NEAR = "https://near.test/", PLAIN = "http://plain.test/", AT = "their-mac", ONE = "w1:p1", TWO = "w1:p2";
 const SOON: Partial<typeof WAITS> = { looks: 2, opens: 300, comes: 200, rests: 20, asks: 5, again: [2], closes: 500, answer: 40, lags: 0 };
 /** Two agents, each in a conversation. */
 const PANES: HerdrPane[] = [{ ...pane(ONE, "w1:t1", "term-a"), ...talks("one") }, { ...pane(TWO, "w1:t2", "term-b"), ...talks("two", "codex") }];
@@ -221,6 +221,28 @@ describe("an agent asks for the person's own Chrome", () => {
     expect(await refusal(starts(ONE, NEAR))).toBe("browser_own_address");
     await until(() => there.ours().join() === ["about:blank", OTHER].join());
   }));
+
+  for (const [what, goes] of [
+    ["by itself", async ({ there, controls, key, panel }) => {
+      there.leads(PLAIN);
+      await until(() => controls.beside(ONE) === undefined);
+      return controls.act(panel, key, { kind: "read" });
+    }],
+    ["as the agent has it go there", ({ controls, key, panel }) => controls.act(panel, key, { kind: "navigate", url: PLAIN })],
+    ["as the agent begins there", ({ starts }) => starts(ONE, PLAIN)],
+  ] satisfies [string, (given: Awaited<ReturnType<typeof ovis>> & { panel: string; key: string }) => Promise<unknown>][]) {
+    test(`a page that gets to a PC of theirs ${what}, though its name led to a site, is closed: the agent hears that it is not to go there again, whoever looks why, and the yes holds`, run(async (given) => {
+      const { there, controls, is, starts, let: lets } = given, { panel, key } = await lets(ONE);
+      there.is.gets = "192.168.0.9";
+      await expect(goes({ ...given, panel, key })).rejects.toMatchObject({ code: "browser_control_ended", message: BROWSER_CONTROL_END_REASONS.ownStrayed });
+      expect([controls.endedBeside(ONE), is()!.panes]).toEqual([{ chrome: "MacBook", why: "near" }, [ONE]]);
+      await until(() => !there.ours().includes(PLAIN));
+      // it may go on elsewhere, there too once that is a site again
+      expect(await refusal(starts(ONE, OTHER))).toBe("it did");
+      there.is.gets = "93.184.215.14";
+      expect([await refusal(starts(ONE, PLAIN)), there.ours().at(-1)]).toEqual(["it did", PLAIN]);
+    }));
+  }
 
   test("it goes on in a page of before only where it may still, and a page of Ovis's own browser is not opened in its place", run(async ({ there, chromes, controls, let: lets, id }) => {
     const { panel, key } = await lets(ONE);
