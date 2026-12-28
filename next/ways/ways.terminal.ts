@@ -5500,9 +5500,11 @@ export const TERMINAL_WAYS: Ways = {
     await page.mouse.move(x, screen.y - 30);
     await until(() => now.behind >= 5);
     // its program has cleared the old lines before they were read
-    pc.onReach = (lines) => ({ ...told(lines), ...lines.read && { text: "" } });
+    let empty = 0;
+    pc.onReach = (lines) => { if (lines.read) empty += 1; return { ...told(lines), ...lines.read && { text: "" } }; };
     await page.mouse.up();
     const copied = (await taken(1)).split("\n");
+    ok(empty > 0, "the PC was asked for no line");
     ok(copied.length > 5 && copied.every((line) => line === "row" || all.includes(line)), JSON.stringify(copied));
     await page.waitForTimeout(500);
     equal(await page.evaluate("taken.length"), 1);

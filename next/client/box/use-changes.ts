@@ -13,9 +13,10 @@ export function useChanges(pc: PcView | undefined, pane: Pane | undefined, how: 
     const look = async (): Promise<void> => {
       asked = new AbortController();
       timer = setTimeout(() => asked.abort(), 90_000);
-      const changes = await changesOf(pc.address, pane.id, how, asked.signal).catch(() => null);
+      let lost: unknown;
+      const changes = await changesOf(pc.address, pane.id, how, asked.signal).catch((error: unknown) => { lost = error; return null; });
       if (closed) return;
-      setFound((before) => changes ? { of, changes } : before?.of === of && "files" in before.changes ? before : { of, changes: { why: lostBy(pc) } });
+      setFound((before) => changes ? { of, changes } : before?.of === of && "files" in before.changes ? before : { of, changes: { why: lostBy(pc, lost) } });
       later();
     };
     const later = (): void => { clearTimeout(timer); if (pane.status === "working") timer = setTimeout(() => { if (document.hidden) later(); else void look(); }, 15_000); };
