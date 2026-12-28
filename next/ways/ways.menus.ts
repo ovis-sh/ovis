@@ -3724,6 +3724,40 @@ export const MENU_WAYS: Ways = {
     equal(await page.locator(".mine").getByRole("button", { name: "Send", exact: true }).count(), 0);
   } },
 
+  "what an agent proposes to say next stands with that agent alone, is taken by Tab and sent once, and is gone from the box with what one sends": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}") as object, defaultView: "chat" })); });
+    const box = page.locator(".composer textarea"), proposes = (): Promise<string | null> => box.getAttribute("placeholder"), words = "run the tests";
+    const goes = async (pane: string): Promise<void> => { await row(page, "tab", `${pane}-tab`).click(); await until(() => new URL(page.url()).pathname.split("/")[2] === pane); await see(box); };
+    pc.change("pay", { status: "done", suggestion: words });
+    pc.change("export", { status: "done" });
+    await open("/pane/pay/chat");
+    await until(async () => await proposes() === words);
+    // the one beside it has none, and Tab puts none in there
+    await goes("export");
+    await settles(page);
+    ok(await proposes() !== words, "it stands with another agent");
+    await box.press("Tab");
+    equal(await box.inputValue(), "");
+    await goes("pay");
+    await until(async () => await proposes() === words);
+    // whoever has written something of their own keeps that
+    await box.fill("no, wait");
+    await box.press("Tab");
+    equal(await box.inputValue(), "no, wait");
+    await box.fill("");
+    await box.press("Tab");
+    equal(await box.inputValue(), words);
+    equal(pc.typed.length, 0);
+    await box.press("Enter");
+    await until(() => pc.typed.length === 1);
+    pc.change("pay", { status: "working", suggestion: undefined });
+    await until(async () => await proposes() !== words);
+    await settles(page);
+    equal(await box.inputValue(), "");
+    deepEqual(pc.typed, [`pay gets ${words}`]);
+  } },
+
   "a held message that the browser's store does not give out holds up none behind it, and goes once it does": { ...PC, on: "chromium", async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/pane/pay/chat");
