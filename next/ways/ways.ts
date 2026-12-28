@@ -6748,8 +6748,8 @@ export const WAYS: Ways = {
     await field.press("Enter");
     await see(bar.getByText("1/2", { exact: true }));
     await until(() => bar.evaluate((bar) => bar.contains(document.activeElement)));
-    // up and down by the page, to the end and to the beginning
-    const found = page.getByText("Line 280."), before = await rest(found), high = await log.evaluate((log) => log.clientHeight);
+    // up and down by the page, to the end and to the beginning; the list of what was found, which has the same words, may still be closing
+    const found = log.getByText("Line 280."), before = await rest(found), high = await log.evaluate((log) => log.clientHeight);
     await page.keyboard.press("PageUp");
     ok(Math.abs(await rest(found) - before - high + 48) < 40, `${await rest(found) - before} of ${high}`);
     await page.keyboard.press("End");
