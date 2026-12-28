@@ -4934,6 +4934,43 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual([shell.typed, await line.inputValue()], ["rm 옛\r", ""]);
   } },
 
+  "a file that comes while the line of its terminal is lost goes into a shell once as that is back, and to an agent that may be asking only when somebody says so": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    // it waits for an answer, and nobody can say to what
+    pc.gone("question:q1");
+    const goes = page.getByRole("button", { name: "Type it now" }), path = "'/shop/.ovis/late.txt' ";
+    for (const [n, pane] of ["log", "pay"].entries()) {
+      const terminal = pc.terminal(pane), arrives = Promise.withResolvers<boolean>(), sent = Promise.withResolvers<void>();
+      terminal.print("$ ");
+      await open(`/pane/${pane}/terminal`);
+      await shows(page, "$");
+      pc.takes = () => { sent.resolve(); return arrives.promise; };
+      await page.locator("section.terminal input[type=file]").first().setInputFiles({ name: "late.txt", mimeType: "text/plain", buffer: Buffer.from("late") });
+      await sent.promise;
+      // the line says nothing any more, and what goes into it arrives nowhere
+      terminal.dead = true;
+      terminal.cut();
+      arrives.resolve(true);
+      await until(() => pc.uploads.length === n + 1);
+      await Bun.sleep(900);
+      equal(terminal.typed, "");
+      terminal.dead = false;
+      terminal.cut();
+      if (pane === "pay") {
+        await see(goes);
+        await see(page.getByText(path.trim()).first());
+        await Bun.sleep(700);
+        equal(terminal.typed, "");
+        await goes.click();
+      }
+      await until(() => terminal.typed.length > 0);
+      await gone(goes);
+      await Bun.sleep(700);
+      deepEqual([pane, terminal.typed], [pane, path]);
+    }
+  } },
+
+
+
   "a file that arrives once somebody is at another terminal goes into none there": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const mine = pc.terminal("pay"), theirs = pc.terminal("count"), arrives = Promise.withResolvers<boolean>(), sent = Promise.withResolvers<void>();
