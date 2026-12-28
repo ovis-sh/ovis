@@ -14700,7 +14700,8 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await open("/pane/pay");
     const bell = page.getByRole("button", { name: "Alerts on this device" });
     equal(await bell.getAttribute("aria-pressed"), "false");
-    await bell.click();
+    // pressed twice by whoever cannot wait: that is one turn
+    await bell.evaluate((bell) => { (bell as HTMLButtonElement).click(); (bell as HTMLButtonElement).click(); });
     await until(async () => await bell.getAttribute("aria-pressed") === "true");
     equal(await did(), "on test test anew off on");
     equal(await page.evaluate("sessionStorage.getItem('early')"), null, "they are said to be on before they are");

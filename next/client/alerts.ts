@@ -11,9 +11,9 @@ const FAILED = `ovis:next-alerts${alerts && PAGE ? `:${PAGE}` : ""}`;
 /** On is what this browser allows and nobody turned off, here or in the old client: the two have one switch and one address at the push service, and the PC alerts for the one that was opened last. */
 const wanted = (): boolean => canAlert() && permission() === "granted" && !alertsOff();
 /** `page`: no push can bring them, and only an open page shows them itself (alone.ts). */
-export const alertsNow = (): "on" | "page" | "off" => { const failed = recall(FAILED); return under > 0 || !wanted() || refused || failed === "failed" ? "off" : failed === "push" ? "page" : "on"; };
-/** How often they were turned on by whoever handed out the page, and how many of these are under way: what is found meanwhile is of before. */
-let turns = 0, under = 0;
+export const alertsNow = (): "on" | "page" | "off" => { const failed = recall(FAILED); return running !== undefined || !wanted() || refused || failed === "failed" ? "off" : failed === "push" ? "page" : "on"; };
+/** How often they were turned on by whoever handed out the page, and the one that is under way: what is found meanwhile is of before. */
+let turns = 0, running: Promise<boolean> | undefined;
 /** The push service did not take the last one, as far as the PC was asked for that; or, where the PC did not hand out this page, this device has no address either. */
 let refused = false;
 // another window has got a new address, or tries to
@@ -51,7 +51,6 @@ export async function turnOn(): Promise<boolean> {
   // before any wait: Safari and Firefox ask only on a press
   if (alerts) return underWay(async () => {
     if (!alerts!.can || await (alerts!.phone ? alerts!.phone.ask() : Notification.requestPermission()) !== "granted") return false;
-    setAlerts(true);
     return byOther(refused ? alerts!.anew : alerts!.on);
   });
   if (!canAlert() || await Notification.requestPermission() !== "granted") return false;
@@ -61,19 +60,17 @@ export async function turnOn(): Promise<boolean> {
   return refused ? turnOnAnew() : inTurn(subscribe);
 }
 
-/** They are off until it is done, and stay so where nothing came of it. */
+/** They are off until it is done, and stay so where nothing came of it. Wanted they are in any case: the button may stand there from before another window turned them off. */
 async function byOther(turn: () => Promise<boolean>): Promise<boolean> {
   let is = false;
   const ends = (): void => { refused = !is; remember(FAILED, is ? null : "failed"); };
   ends();
+  setAlerts(true);
   turns += 1;
   return await inTurn(async () => { try { is = await turn(); return is; } finally { ends(); } });
 }
-/** From the press on, so before the question whether this device may, they are not said to be on until it is done. */
-async function underWay(turn: () => Promise<boolean>): Promise<boolean> {
-  under += 1;
-  try { return await turn(); } finally { under -= 1; window.dispatchEvent(new Event(TURNED)); }
-}
+/** From the press on, so before the question whether this device may, they are not said to be on until it is done. A second press meanwhile waits for the same: another turn would give up the address that the first one makes. */
+const underWay = (turn: () => Promise<boolean>): Promise<boolean> => running ??= turn().finally(() => { running = undefined; window.dispatchEvent(new Event(TURNED)); });
 
 async function subscribe(): Promise<boolean> {
   // one that is not allowed or never gets ready would leave the button without a word
@@ -108,7 +105,7 @@ async function subscribe(): Promise<boolean> {
 export async function alertTrouble(): Promise<"unmade" | "refused" | null | undefined> {
   if (troubled) {
     const before = turns, is = await troubled();
-    if (under > 0 || turns !== before) return is;
+    if (running || turns !== before) return is;
     // the PC and this device agree again, also after a start that knew only that it had failed
     if (alerts && is !== undefined && (is !== null) !== (refused || recall(FAILED) !== null)) { refused = is !== null; if (!refused) remember(FAILED, null); window.dispatchEvent(new Event(TURNED)); }
     return is;
@@ -172,6 +169,6 @@ export async function without<T>(out: () => Promise<T>): Promise<T> {
   return done;
 }
 /** For another address, where the push service does not take the one there was. They stay on: with the page closed before it is done, the next start goes on with it. */
-export const turnOnAnew = (): Promise<boolean> => { if (alerts) { /* the button may stand there from before another window turned them off */ setAlerts(true); return underWay(() => byOther(alerts!.anew)); } remember(FAILED, "failed"); return inTurn(async () => { await leave(); return subscribe(); }); };
+export const turnOnAnew = (): Promise<boolean> => { if (alerts) return underWay(() => byOther(alerts!.anew)); remember(FAILED, "failed"); return inTurn(async () => { await leave(); return subscribe(); }); };
 
 const text = (key: ArrayBuffer | null): string => btoa(String.fromCharCode(...new Uint8Array(key ?? new ArrayBuffer(0)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
