@@ -14,4 +14,3 @@
   the agent's record has both numbers.
 - A question of OpenCode that needs no answer can be skipped in the new screens, where it asks several together or
   takes several answers.
-- The new screens no longer stop with "Ovis stopped on a mistake of its own" where a PC tells very much at once.
