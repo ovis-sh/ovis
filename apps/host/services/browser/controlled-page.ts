@@ -419,10 +419,10 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac }: Common, first: Pa
   };
   offs.push(
     cdp.on("Page.frameNavigated", ({ frame, type }) => {
-      const { id, loaderId } = frame as { id: string; loaderId: string };
+      const { id, loaderId, url: from } = frame as { id: string; loaderId: string; url: string };
       if (id !== targetId) return;
       for (const over of under) over(false);
-      [former, document, until] = [document, loaderId, Date.now() + STILL_MS];
+      [former, left, document, home, until] = [document, home, loaderId, from, Date.now() + STILL_MS];
       files.comes(document);
       changed();
       scrolled = undefined;
@@ -438,8 +438,8 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac }: Common, first: Pa
   let last = "";
   /** its newest picture, in front or not, where it was then, and the document it is of */
   let drawn: ControlFrame | undefined, at = "", of = "";
-  /** the document before, and until when Chrome may draw that one still */
-  let former = "", until = 0;
+  /** the document before, the address that it came with, as this one did with `home`, and until when Chrome may draw it still */
+  let former = "", left = "", home = "", until = 0;
   /** how long the page is to rest before it is taken as it is: longer each time that has shown nothing new */
   let patience = REST_MS;
   const show = (data: string, its = document, { width, height }: { width: number; height: number } = view): void => {
@@ -447,7 +447,8 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac }: Common, first: Pa
     last = data;
     patience = REST_MS;
     drawn = { data: `data:image/jpeg;base64,${data}`, width, height };
-    [at, of] = [its === document ? url : at, its];
+    // one that was there for a moment may have its first picture only now
+    [at, of] = [its === document ? url : its === of ? at : left, its];
     if (front) onFrame(drawn, at, of);
     soon();
   };

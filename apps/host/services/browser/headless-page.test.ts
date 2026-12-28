@@ -77,6 +77,7 @@ it("refuses at once a browser that cannot be started, rather than waiting on it,
  * of a page whose address says `long` is taken until the next script, ends with the page in the size it began in, and is
  * never answered where another page comes first, unless that one's address says `overlaps`. The first one of a page whose address says
  * `unable` fails.
+ * The script `moves` and an address gives the page that one, as the same document.
  * The script `cookie` and a list as JSON has a site give those. Several come in together or not at all, and none that is `odd`.
  * By what the file `how` beside its profile says, `no-sandbox` and `leaves` end it as it starts, whatever lock is there; `hangs` keeps it running when
  * it is asked to close or sent a SIGTERM; `plain` draws no page sharper than one dot to a pixel, as an older one; `loses` has
@@ -301,6 +302,7 @@ input.on("data", (chunk) => {
       continue;
     }
     if (method === "Runtime.evaluate" && params.expression.startsWith("open")) finds = JSON.parse(params.expression.slice("open".length));
+    if (method === "Runtime.evaluate" && params.expression.startsWith("moves")) { past.entries[past.currentIndex].url = params.expression.split(" ")[1]; send({ method: "Target.targetInfoChanged", params: info(page) }); }
     if (method === "Runtime.evaluate" && params.expression.startsWith("cookie")) cookies = JSON.parse(params.expression.slice("cookie".length));
     if (method === "DOM.resolveNode") { send({ id, result: { object: { objectId: "node " + params.backendNodeId + " in " + params.executionContextId } } }); continue; }
     if (method === "Runtime.callFunctionOn") { send({ id, result: { result: params.returnByValue ? { value: wants } : {} } }); continue; }
@@ -651,6 +653,18 @@ it.skipIf(process.platform === "win32")("says of which document each picture is 
   await page.go({ url: at("unable") });
   await page.evaluate("1 still");
   await come([looks("unable", 5), at("overlaps"), "document-8"], [looks("unable", 5), at("unable"), "document-9"]);
+  // one that was there for a moment alone has its first picture once the next one is there
+  for (const name of ["held", "empty"]) await page.go({ url: at(name) });
+  await page.evaluate("1 still");
+  await come([looks("empty", 6), at("held"), "document-10"], [looks("empty", 6), at("empty"), "document-11"]);
+  // and one that has got another address since it came is left at that
+  await page.evaluate(`moves ${at("moved")}`);
+  await page.evaluate("1");
+  await come([looks("moved", 7), at("moved"), "document-11"]);
+  await until(() => all("Page.screencastFrameAck") >= all("Runtime.evaluate"));
+  await page.go({ url: at("last") });
+  await page.evaluate("1 still");
+  await come([looks("last", 8), at("moved"), "document-11"], [looks("last", 8), at("last"), "document-12"]);
   page.close();
   await gone();
 }), 20_000);
