@@ -12803,10 +12803,10 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
       globalThis.wrote = [];
       const { put, get } = IDBObjectStore.prototype;
       IDBObjectStore.prototype.put = function (value, key) { wrote.push(String(key)); return put.call(this, value, key); };
-      // a look into the store that takes long, once somebody says so: asked again and again it keeps its turn
+      // a look into the store that takes long, once somebody says so: asked again and again it keeps its turn. What the page knows of its account stands in another one, which holds up nothing here
       const { commit } = IDBTransaction.prototype;
       IDBTransaction.prototype.commit = function () { if (this !== globalThis.looks || !globalThis.slow) commit?.call(this); };
-      IDBObjectStore.prototype.get = function (key) { const asked = get.call(this, key); if (globalThis.slow && !globalThis.looks) { globalThis.looks = this.transaction; const again = () => { if (globalThis.slow) get.call(this, key).onsuccess = again; }; asked.addEventListener("success", again); } return asked; };
+      IDBObjectStore.prototype.get = function (key) { const asked = get.call(this, key); if (globalThis.slow && !globalThis.looks && this.transaction.db.name === "ovis-next") { globalThis.looks = this.transaction; const again = () => { if (globalThis.slow) get.call(this, key).onsuccess = again; }; asked.addEventListener("success", again); } return asked; };
     }`);
     await open("/pane/pay/chat");
     await see(box(page));
