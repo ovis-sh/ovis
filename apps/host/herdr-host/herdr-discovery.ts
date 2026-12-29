@@ -46,6 +46,18 @@ function sessionOf(path: string, roots: Iterable<string> = []): string | undefin
   return /\/herdr\/sessions\/([a-zA-Z0-9_-]{1,64})\/herdr\.sock$/.exec(path)?.[1];
 }
 
+/**
+ * The herdr-core session of a server that serves a named herdr session (its HERDR_SOCKET in a herdr root's
+ * sessions/<name>/): that name, so each herdr session's work keeps a core of its own on herdr-core and after a move.
+ * None when HC_SESSION or HC_SOCKET already names a core, for the unnamed herdr session (it stays on hc's shared
+ * `default`, where the hc command line and the Herdr app open terminals), and in the desktop app or an hc machine's child.
+ */
+export function coreSessionOfHerdr(env: Record<string, string | undefined>): string | undefined {
+  if (env["HC_SESSION"]?.trim() || env["HC_SOCKET"]?.trim() || env["OVIS_DESKTOP_APP"] === "1" || env["OVIS_HC_MACHINE"]) return undefined;
+  const socket = env["HERDR_SOCKET"];
+  return socket ? sessionOf(socket) : undefined;
+}
+
 function processSocket(args: string[], home: string, xdg?: string): string | null {
   if (!args[0]?.split("/").pop()?.startsWith("herdr")) return null;
   const tail = args.slice(1);
