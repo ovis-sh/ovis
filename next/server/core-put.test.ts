@@ -1,22 +1,21 @@
 import { expect, it } from "bun:test";
 import { panesIn } from "../protocol/shape.ts";
 import type { Change } from "../protocol/v1.ts";
-import { Refusal } from "./ask.ts";
 import { arrange } from "./core.ts";
 import { changeCore, type Seen } from "./core-change.ts";
 import { ownLayout } from "./core-layout.ts";
-import { PART } from "./herdr-put.ts";
+import { GONE, PART } from "./herdr-put.ts";
 
 /** herdr-core in memory: `a` and `b` in one tab of shop, `c` in till, and `d` in none. A label on one of `refuses` is not taken. */
 function pc() {
   const labels = (space: string, tab: string) => ({ "ovis.workspace": space, "herdr.space": space, "herdr.tab": tab });
   const terminals = Object.entries({ a: labels("shop", "1"), b: labels("shop", "1"), c: labels("till", "2"), d: {} }).map(([address, labels]) => ({ address, state: "live", cwd: "/", labels: labels as Record<string, string>, records: {} }));
-  const it = { document: { value: undefined as unknown, version: 0 }, refuses: [] as string[], unsure: false };
-  const look = async (): Promise<Seen> => { if (it.unsure) throw new Refusal("no answer", "unsure"); return { ...arrange(structuredClone(terminals), null, ownLayout(it.document.value)), terminals: structuredClone(terminals), byApp: false, document: it.document }; };
+  const it = { document: { value: undefined as unknown, version: 0 }, refuses: [] as string[], ends: [] as string[] };
+  const look = async (): Promise<Seen> => { return { ...arrange(structuredClone(terminals), null, ownLayout(it.document.value)), terminals: structuredClone(terminals), byApp: false, document: it.document }; };
   const ask = async (method: string, params: object): Promise<unknown> => {
     const { terminal, labels, value } = params as { terminal: string; labels: Record<string, string>; value: unknown };
     if (method === "doc.set") it.document = { value, version: it.document.version + 1 };
-    if (method === "terminal.label") { if (it.refuses.includes(terminal)) throw new Error("refused"); Object.assign(terminals.find(({ address }) => address === terminal)!.labels, labels); }
+    if (method === "terminal.label") { if (it.ends.includes(terminal)) terminals.splice(terminals.findIndex(({ address }) => address === terminal), 1); if (it.ends.includes(terminal) || it.refuses.includes(terminal)) throw new Error("refused"); Object.assign(terminals.find(({ address }) => address === terminal)!.labels, labels); }
     return {};
   };
   const tabOf = async (pane: string) => (await look()).tabs.find(({ shape }) => panesIn(shape).includes(pane))!;
@@ -31,6 +30,14 @@ it("says so where only a part of a tab went, and that nothing did where that is 
     // each is somewhere, and where nothing went it stands as it did
     expect((await here.look()).tabs.flatMap(({ shape }) => panesIn(shape)).sort()).toEqual(["a", "b", "c", "d"]);
     if (says === "refused") expect((await here.tabOf("a")).shape).toEqual((await here.tabOf("b")).shape);
+  }
+});
+
+it("does not say that one went which ended meanwhile, but does of the others of its tab", async () => {
+  for (const [ends, says] of [[["a", "b"], GONE], [["b"], null]] as const) {
+    const here = pc(), from = (await here.tabOf("a")).id;
+    here.ends = [...ends];
+    expect(await here.change({ do: "own_tab", pane: "a", all: true, workspace: "till", before: null, from })).toBe(says);
   }
 });
 

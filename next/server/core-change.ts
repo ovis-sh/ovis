@@ -5,7 +5,7 @@ import { isBeside, panesIn, shareAt } from "../protocol/shape.ts";
 import type { Change, Shape, Tab, Workspace } from "../protocol/v1.ts";
 import { closedFolder, Refusal } from "./ask.ts";
 import { checkoutOf, isOwn, OTHER, ownDocument, ownId, putAt, splitAt, swapped, tabId, withPanes } from "./core-layout.ts";
-import { MOVED, PART } from "./herdr-put.ts";
+import { GONE, MOVED, PART } from "./herdr-put.ts";
 import { folderName, type Reading } from "./runtime.ts";
 import { add, open, type Opens, remove } from "./worktrees.ts";
 
@@ -145,8 +145,9 @@ export async function changeCore(
   const goes = async (panes: readonly string[], from: string, labels: Record<string, string>): Promise<void> => {
     try { await label(panes, labels); } catch (error) {
       const now = await look().catch(() => { throw new Refusal("The terminals did not answer, and it may have been done", "unsure"); });
-      const left = panes.filter((id) => now.tabs.some((tab) => tab.id === from && panesIn(tab.shape).includes(id)));
-      if (left.length === panes.length) throw error;
+      const there = now.tabs.flatMap(({ id, shape }) => panesIn(shape).filter((pane) => panes.includes(pane)).map(() => id)), left = there.filter((id) => id === from);
+      if (there.length === 0) throw new Error(GONE, { cause: error });
+      if (left.length === there.length) throw error;
       if (left.length > 0) throw new Error(PART, { cause: error });
     }
   };
