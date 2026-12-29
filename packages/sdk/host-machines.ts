@@ -1,5 +1,5 @@
 import { readMachineRoster, rosterPath } from "./roster.ts";
-import type { BridgeHealth, Machine, MachineRoster } from "../protocol/machines.ts";
+import type { BridgeHealth, LocalHerdrSession, Machine, MachineRoster } from "../protocol/machines.ts";
 import type { HostHttp } from "./host-http.ts";
 
 export function createMachinesRequests(http: HostHttp) {
@@ -46,9 +46,13 @@ export function createMachinesRequests(http: HostHttp) {
   }
   /** POST /api/machines/address: pairs with another PC's Ovis at that https address by the six-digit code it shows, and adds it. */
   const addAddressPc = (address: string, code: string) => machineRequest<{ machine: Machine }>("/address", "POST", { address, code });
+  /** GET /api/machines/local-sessions: the other herdr sessions running on this PC, each with the PC that serves it if added. */
+  const findLocalSessions = () => machineRequest<{ sessions: LocalHerdrSession[] }>("/local-sessions");
+  /** POST /api/machines/local-sessions: adds a herdr session of this PC as a PC of its own, with no SSH. */
+  const addLocalSession = (socketPath: string) => machineRequest<{ machine: Machine }>("/local-sessions", "POST", { socket_path: socketPath });
 
   return {
     fetchBridgeHealth, fetchMachines, verifySourceBoot, machineRequest,
-    addAddressPc,
+    addAddressPc, findLocalSessions, addLocalSession,
   };
 }

@@ -49,6 +49,8 @@ export const zh: Words = {
     otherWays: "改用 Tailscale 或 Wi-Fi", noWifi: "这里无法显示 Wi-Fi 地址。", selfFirst: "已先连接此浏览器。",
     typeCode: "在打开此电脑 Ovis 的另一台设备上输入：通过反向代理，或在按地址添加此电脑的另一台电脑上。",
     onPc: "要添加连接，请在那台电脑上打开 Ovis。",
+    localSessions: "此 PC 上的 herdr 会话", sessionWay: "herdr 会话",
+    sessionErrors: { served: "此 Ovis 已在提供该 herdr 会话：它就是此 PC。", added: "该 herdr 会话已添加。", gone: "该 herdr 会话未在运行。请用 herdr 启动它，然后再添加。", refused: "该 herdr 会话的套接字不是此账户可以安全使用的。", held: "另一个 Ovis 已在提供该 herdr 会话的 herdr-core。请关闭那个 Ovis，或打开它。", fallback: "无法添加该 herdr 会话。请重试。" },
     addrErrors: {
       address: "只输入那台电脑 Ovis 的地址，以 https:// 开头。", target: "该地址不可能是另一台电脑的 Ovis。", code: "输入那台电脑显示的 6 位配对码。",
       wrong_code: "配对码错误、已使用或已过期。请在那台电脑上显示新的配对码并输入。", waiting: "由于多次输错，那台电脑暂时不接受配对码。请等一分钟后重试。",

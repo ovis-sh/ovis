@@ -51,6 +51,8 @@ const EN = {
     otherWays: "Use Tailscale or Wi-Fi instead", noWifi: "No Wi-Fi address to show here.", selfFirst: "This browser is connected first.",
     typeCode: "Type it on the other device where it opens this PC's Ovis: through a proxy, or from another PC adding this one by its address.",
     onPc: "Open Ovis on the PC itself to add a connection.",
+    localSessions: "herdr sessions on this PC", sessionWay: "herdr session",
+    sessionErrors: { served: "This Ovis serves that herdr session already: it is this PC.", added: "That herdr session is added already.", gone: "That herdr session is not running. Start it with herdr, then add it.", refused: "That herdr session's socket is not one this account can use safely.", held: "Another Ovis serves that herdr session's herdr-core already. Close that Ovis, or open it.", fallback: "That herdr session could not be added. Try again." } as Readonly<Record<string, string>>,
     addrErrors: {
       address: "Enter only that PC's Ovis address, starting with https://", target: "That address cannot be another PC's Ovis.", code: "Type the six-digit code that PC shows.",
       wrong_code: "That code is wrong, spent or expired. Show a new code on that PC and type it.", waiting: "That PC refuses codes for a while after wrong ones. Wait a minute, then try again.",
@@ -147,6 +149,8 @@ const KO: Words = {
     otherWays: "대신 Tailscale이나 Wi-Fi 쓰기", noWifi: "여기서는 Wi-Fi 주소를 보여줄 수 없어요.", selfFirst: "이 브라우저를 먼저 연결했어요.",
     typeCode: "다른 기기에서 이 PC의 Ovis를 연 곳에 입력하세요: 프록시, 또는 이 PC를 주소로 추가하는 다른 PC.",
     onPc: "연결을 추가하려면 그 PC에서 Ovis를 여세요.",
+    localSessions: "이 PC의 herdr 세션", sessionWay: "herdr 세션",
+    sessionErrors: { served: "이 Ovis가 이미 그 herdr 세션을 제공합니다. 바로 이 PC입니다.", added: "그 herdr 세션은 이미 추가되었습니다.", gone: "그 herdr 세션이 실행 중이 아닙니다. herdr로 시작한 다음 추가하세요.", refused: "그 herdr 세션의 소켓은 이 계정이 안전하게 쓸 수 있는 것이 아닙니다.", held: "다른 Ovis가 이미 그 herdr 세션의 herdr-core를 제공하고 있습니다. 그 Ovis를 닫거나 그쪽을 여세요.", fallback: "그 herdr 세션을 추가하지 못했습니다. 다시 시도하세요." },
     addrErrors: {
       address: "https://로 시작하는 그 PC의 Ovis 주소만 입력하세요.", target: "그 주소는 다른 PC의 Ovis일 수 없어요.", code: "그 PC에 보이는 6자리 코드를 입력하세요.",
       wrong_code: "코드가 틀렸거나, 이미 쓰였거나, 만료됐어요. 그 PC에서 새 코드를 띄워 입력하세요.", waiting: "틀린 코드가 들어와서 그 PC가 잠시 코드를 받지 않아요. 1분 뒤에 다시 시도하세요.",

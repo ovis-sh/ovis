@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PcUpdateOffer } from "../../../../packages/protocol/machines.ts";
-import { PcUpdateRefused, type Runtime } from "./machines-parts.ts";
+import { LOCAL_SESSION_NO_UPDATE, PcUpdateRefused, type Runtime } from "./machines-parts.ts";
 import type { MachineManager } from "./machines.ts";
 import { followOwnUpdate, offerFromStatus, OwnUpdateCancelled, readOwnStatus } from "./pc-update.ts";
 
@@ -55,6 +55,7 @@ export class MachineUpdates {
   update(id: string, shown?: string): { job_id: string } {
     const runtime = this.manager.machines.get(id);
     if (!runtime) throw new Error("PC not found");
+    if (runtime.machine.kind === "session") throw new PcUpdateRefused(LOCAL_SESSION_NO_UPDATE);
     if (this.manager.updateRunning(runtime)) throw new PcUpdateRefused("This PC is already updating.");
     const offer = this.manager.updateOffer(runtime);
     if (!offer) throw new PcUpdateRefused(runtime.machine.state === "connected" ? "This PC's Ovis is up to date." : "This PC is not connected; its update is offered once it is.");

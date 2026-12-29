@@ -4,10 +4,10 @@
  * only talks to a core can import it without the rest of the server; it never connects.
  */
 
-import { statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { createConnection } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { readHerdrConfig } from "./config-file.ts";
 import { sameSocket } from "./test-session.ts";
 import { userHome } from "../protocol/user-home.ts";
@@ -57,6 +57,24 @@ export function sessionSocket(session: string, options: CoreSocketOptions = {}):
   const home = options.home ?? userHome(env, platform);
   const run = runtimeDir(env, options);
   return run === null ? join(env["XDG_STATE_HOME"] || join(home, ".local", "state"), "herdr-core", session, `${session}.sock`) : join(run, "herdr-core", `${session}.sock`);
+}
+
+/**
+ * The sessions whose core answers where hc puts session sockets (sessionSocket): `<name>.sock` in the runtime dir's
+ * herdr-core folder, or each `<name>/` folder of the state's herdr-core folder (macOS). A socket that HC_SOCKET or hc's
+ * config names is not looked for. None on Windows: its pipes are not listed.
+ */
+export async function runningCoreSessions(options: CoreSocketOptions = {}): Promise<string[]> {
+  if ((options.platform ?? process.platform) === "win32") return [];
+  const probe = sessionSocket("x", options);
+  // macOS keeps each session's socket in a folder of its own: `<state>/herdr-core/x/x.sock`
+  const perFolder = basename(dirname(probe)) === "x";
+  const folder = perFolder ? dirname(dirname(probe)) : dirname(probe);
+  let names: string[];
+  try { names = readdirSync(folder); } catch { return []; }
+  const sessions = names.map((name) => perFolder ? name : name.endsWith(".sock") ? name.slice(0, -5) : "").filter((name) => /^[a-zA-Z0-9_-]{1,64}$/.test(name));
+  const answering = await Promise.all(sessions.map((session) => coreAnswers(sessionSocket(session, options))));
+  return sessions.filter((_, index) => answering[index]).sort();
 }
 
 /**

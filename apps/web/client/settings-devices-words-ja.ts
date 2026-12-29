@@ -49,6 +49,8 @@ export const ja: Words = {
     otherWays: "代わりに Tailscale か Wi-Fi を使う", noWifi: "ここでは Wi-Fi のアドレスを出せません。", selfFirst: "このブラウザーを先につなぎました。",
     typeCode: "この PC の Ovis を開いている別のデバイスで入力します: プロキシ、またはこの PC をアドレスで追加する別の PC。",
     onPc: "接続を追加するには、その PC で Ovis を開いてください。",
+    localSessions: "この PC の herdr セッション", sessionWay: "herdr セッション",
+    sessionErrors: { served: "この Ovis はすでにその herdr セッションを提供しています。この PC そのものです。", added: "その herdr セッションはすでに追加されています。", gone: "その herdr セッションは実行されていません。herdr で起動してから追加してください。", refused: "その herdr セッションのソケットは、このアカウントが安全に使えるものではありません。", held: "別の Ovis がその herdr セッションの herdr-core をすでに提供しています。その Ovis を閉じるか、そちらを開いてください。", fallback: "その herdr セッションを追加できませんでした。もう一度お試しください。" },
     addrErrors: {
       address: "https:// で始まるその PC の Ovis のアドレスだけを入力してください。", target: "そのアドレスは別の PC の Ovis ではありえません。", code: "その PC に表示される 6 桁のコードを入力してください。",
       wrong_code: "コードが違うか、使用済みか、期限切れです。その PC で新しいコードを表示して入力してください。", waiting: "間違ったコードが続いたため、その PC はしばらくコードを受け付けません。1 分待ってからもう一度お試しください。",

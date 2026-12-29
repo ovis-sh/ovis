@@ -108,7 +108,7 @@ for Ovis's code, with a link to the place that defines each one.
 | **Pane** | A herdr terminal and the process in it. herdr owns its pty, scrollback and agent state; Ovis attaches to it, or mirrors it where there is no attach. | [How it works](docs/guide.md#how-it-works) |
 | **Tab** | A herdr tab: one or more panes split inside one workspace, as herdr's prefix+c makes. Not a browser tab. | [Quick start](docs/guide.md#quick-start), [Features](docs/guide.md#features) |
 | **Workspace** | A herdr workspace: a project's group of tabs and their panes, one sidebar row each. | [Quick start](docs/guide.md#quick-start) |
-| **PC** | This computer or another one, reached through the relay, at its address or through herdr-core. The sidebar groups PC → workspace → pane, and drafts, held messages, recent panes and notifications name the PC together with the pane. | [Remote PCs](docs/guide.md#remote-pcs) |
+| **PC** | This computer or another one, reached through the relay, at its address or through herdr-core, or another herdr session of this computer. The sidebar groups PC → workspace → pane, and drafts, held messages, recent panes and notifications name the PC together with the pane. | [Remote PCs](docs/guide.md#remote-pcs) |
 | **Agent session** | An agent's own conversation: its ID and history in that agent's store. A resumable session-history row can reopen it; not every row carries resume data. Not a pane, a workspace or a herdr session. | `SessionHistoryRow` in [packages/protocol/session-history.ts](packages/protocol/session-history.ts), [How it works](docs/guide.md#how-it-works) |
 
 A **browser tab** is the browser tab showing Ovis; it shows herdr tabs but is not one. A

@@ -403,7 +403,7 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
           const rt = live && pcOf(pc)?.runtime ? [pcOf(pc)?.runtime === "herdr-core" ? "herdr-core" : "herdr TUI", pcOf(pc)?.version].filter(Boolean).join(" ") : null;
           return (
             <Row key={pc.address}
-              label={<>{tried ? <LoaderCircle size={12} className="-ml-0.5 mr-1.5 inline-block animate-spin align-middle text-accent" aria-hidden="true" /> : <span className={`mr-2 inline-block size-2 rounded-full align-middle ${live ? "bg-done" : "border border-dim"}`} aria-hidden="true" />}<span className={away ? "text-dim" : ""}>{pc.name}</span> <Badge>{pc.way === "address" ? t.ways["address"] ?? "Address" : pc.way === "hc" ? "herdr-core" : "PC"}</Badge>{hidden.includes(pc.id!) && <> <Badge tone="warn">{dw.devices.hiddenInSidebar}</Badge></>}</>}
+              label={<>{tried ? <LoaderCircle size={12} className="-ml-0.5 mr-1.5 inline-block animate-spin align-middle text-accent" aria-hidden="true" /> : <span className={`mr-2 inline-block size-2 rounded-full align-middle ${live ? "bg-done" : "border border-dim"}`} aria-hidden="true" />}<span className={away ? "text-dim" : ""}>{pc.name}</span> <Badge>{pc.way === "address" ? t.ways["address"] ?? "Address" : pc.way === "hc" ? "herdr-core" : pc.way === "session" ? dw.devices.sessionWay : "PC"}</Badge>{hidden.includes(pc.id!) && <> <Badge tone="warn">{dw.devices.hiddenInSidebar}</Badge></>}</>}
               note={[pc.cut ? dw.devices.disconnected : tried && pc.connection !== "connecting" ? dw.devices.reconnecting : t.connection[live ? "live" : pc.connection], rt, pc.way === "hc" ? dw.devices.hcNote : null].filter(Boolean).join(" · ")}>
               {kept && <>
                 <button type="button" className={`${SMALL} text-dim`} disabled={pcBusy === pc.id} aria-label={`${dw.devices.renamePc} ${pc.name}`} title={dw.devices.renamePc} onClick={() => setRenamingPc(pc)}><Pencil size={14} aria-hidden="true" /></button>
@@ -693,9 +693,55 @@ function ConnectDialog({ own, phone, relay, relayDirect, openGate, closesGate, o
             {addrDone && <p role="status" className="text-xs text-done">{addrDone}</p>}
             {addrError && <p role="alert" className="text-xs text-blocked">{addrError}</p>}
           </form>
+          <LocalSessionPicks />
         </>}
       </div>
     </Window>
+  );
+}
+
+/** A herdr session of this PC as GET /api/machines/local-sessions lists it (packages/protocol/machines.ts LocalHerdrSession). */
+interface LocalHerdrSession { socket_path: string; label: string; runtime: "herdr" | "herdr-core"; added?: string }
+/**
+ * The other herdr sessions of this PC (`herdr --session <name>`), one press each, "· herdr-core" where that session's panes
+ * are on herdr-core: this PC serves the one added through a child server of its own, with no SSH
+ * (MachineManager.addLocalSession). The session this Ovis serves is not listed; nor anything to a window the PC tells none (owner_only).
+ */
+function LocalSessionPicks() {
+  const [sessions, setSessions] = useState<LocalHerdrSession[] | null>(null), [adding, setAdding] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null), [done, setDone] = useState<string | null>(null);
+  const read = useCallback(async (): Promise<void> => {
+    const r = await fetch("/api/machines/local-sessions", { cache: "no-store" }).catch(() => null);
+    setSessions(r?.ok ? ((await r.json() as { sessions?: LocalHerdrSession[] }).sessions ?? []) : []);
+  }, []);
+  useEffect(() => { void read(); }, [read]);
+  if (!sessions?.length) return null;
+  const add = async (found: LocalHerdrSession): Promise<void> => {
+    if (adding !== null) return;
+    setAdding(found.socket_path); setFailure(null); setDone(null);
+    try {
+      const r = await fetch("/api/machines/local-sessions", { method: "POST", headers: MACHINE_HEADERS, body: JSON.stringify({ socket_path: found.socket_path }) });
+      if (!r.ok) {
+        const err = await readError(r, dw.devices.sessionErrors["fallback"]!);
+        return setFailure(dw.devices.sessionErrors[err.code?.startsWith("local_session_") ? err.code.slice("local_session_".length) : ""] ?? err.message);
+      }
+      const body = await r.json() as { machine?: { name?: string } };
+      setDone(dw.devices.pcAdded(body.machine?.name ?? found.label));
+      await read();
+    } catch { setFailure(dw.devices.sessionErrors["fallback"]!); } finally { setAdding(null); }
+  };
+  const named = (found: LocalHerdrSession): string => `${found.label}${found.runtime === "herdr-core" ? " · herdr-core" : ""}`;
+  return (
+    <section className="flex flex-col gap-2 border-t border-hair pt-4" aria-label={dw.devices.localSessions} data-testid="local-sessions">
+      <p className="text-xs font-semibold text-strong">{dw.devices.localSessions}</p>
+      <div className="flex flex-wrap gap-2">
+        {sessions.map((found) => found.added
+          ? <span key={found.socket_path} className="inline-flex items-center gap-1 text-xs text-done"><Check size={14} aria-hidden="true" />{named(found)}</span>
+          : <button key={found.socket_path} type="button" className={BTN} disabled={adding !== null} title={found.socket_path} onClick={() => void add(found)}>{named(found)}</button>)}
+      </div>
+      {done && <p role="status" className="text-xs text-done">{done}</p>}
+      {failure && <p role="alert" className="text-xs text-blocked">{failure}</p>}
+    </section>
   );
 }
 

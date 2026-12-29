@@ -22,7 +22,10 @@ export interface Machine {
   name: string;
   /** hc: another machine of this PC's herdr-core (`hc machine add`), reached through that core */
   /** address: another PC's own Ovis added by its https address, paired as a device that drives it */
-  kind: "local" | "relay" | "hc" | "address";
+  /** session: another herdr session on this PC (`herdr --session <name>`), served by a child server of this one */
+  kind: "local" | "relay" | "hc" | "address" | "session";
+  /** a `session` PC's herdr socket on this PC, its session name (absent for herdr's default session), and `on_core` once it served herdr-core */
+  local_session?: LocalSession;
   /** Last observation from the core's machine list, for PCs reached through hc. */
   logout_warning?: LogoutWarning;
   /** a PC added through the Ovis relay: its relay ID and the relay it is reached through */
@@ -230,6 +233,14 @@ export interface HerdrCoreFacts {
   running: boolean;
   login_env_missing?: true;
 }
+/**
+ * A herdr session of this PC that GET /api/machines/local-sessions lists: its herdr socket, its name (absent for herdr's
+ * default session), `runtime`, the one that holds its panes now (herdr-core while its core of the same name answers), and
+ * `added`, the PC that serves it already.
+ */
+export interface LocalHerdrSession { socket_path: string; session?: string; label: string; runtime: "herdr" | "herdr-core"; added?: string }
+/** A `session` PC's session as saved: `on_core` once it served herdr-core's session of that name, which it keeps serving. */
+export interface LocalSession { socket_path: string; session?: string; label: string; on_core?: true }
 /** `ovis`: the PC's own Ovis updates itself */
 export interface MachineUpdate {
   /** what cancels it: DELETE /api/machines/:id/update */

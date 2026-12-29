@@ -259,6 +259,16 @@ export async function discoverPinnableHerdrSessions(host: HerdrDiscoveryHost = c
   };
 }
 
+/**
+ * Where herdr puts a session's socket for this account (`herdr --session <name>`): `sessions/<name>/herdr.sock` in its
+ * config folder, or `herdr.sock` for its default session, through the folder's real path as discovery names it.
+ */
+export function herdrSessionSocket(session: string | undefined, host: Pick<HerdrDiscoveryHost, "home" | "xdg"> = currentHost()): string {
+  let root = join(host.xdg?.startsWith("/") ? host.xdg : join(host.home, ".config"), "herdr");
+  try { root = realpathSync(root); } catch { /* no herdr folder yet: named as herdr would make it */ }
+  return session ? join(root, "sessions", session, "herdr.sock") : join(root, "herdr.sock");
+}
+
 export function validHerdrSocket(value: unknown): value is string {
   return typeof value === "string" && value.length <= 4096 && value.startsWith("/") && value.endsWith("/herdr.sock") && !/[\0\r\n]/.test(value);
 }

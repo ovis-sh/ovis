@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { chosenHerdrSocketStatus, discoverPinnableHerdrSessions, type HerdrDiscoveryHost, profileGroups, throwawayPath } from "./herdr-discovery.ts";
+import { chosenHerdrSocketStatus, discoverPinnableHerdrSessions, type HerdrDiscoveryHost, herdrSessionSocket, profileGroups, throwawayPath } from "./herdr-discovery.ts";
 import { harmlessGroups } from "../platform/harmless-groups.ts";
 
 const roots: string[] = [];
@@ -252,5 +252,19 @@ describe("the machine profile's own folders", () => {
     expect(harmlessGroups("darwin", own)(80, "/opt/homebrew/var/herdr")).toBe(true);
     const groups = profileGroups(own);
     expect([groups(80, "/opt/homebrew/var/herdr"), groups(80, "/usr/local/state"), groups(20, "/Users/me/.config"), groups(21, "/Users/me/.config")]).toEqual([false, false, true, false]);
+  });
+});
+
+describe("herdrSessionSocket", () => {
+  it("names where herdr puts a session's socket, through its folder's real path", () => {
+    const root = mkdtempSync(join(tmpdir(), "hss-"));
+    roots.push(root);
+    mkdirSync(join(root, "real", "herdr"), { recursive: true });
+    symlinkSync(join(root, "real"), join(root, "config"));
+    const real = realpathSync(join(root, "real", "herdr"));
+    expect(herdrSessionSocket("ngo", { home: root, xdg: join(root, "config") })).toBe(join(real, "sessions", "ngo", "herdr.sock"));
+    expect(herdrSessionSocket(undefined, { home: root, xdg: join(root, "config") })).toBe(join(real, "herdr.sock"));
+    // no herdr folder yet, no XDG_CONFIG_HOME: ~/.config/herdr as herdr makes it
+    expect(herdrSessionSocket("ngo", { home: join(root, "nobody") })).toBe(join(root, "nobody", ".config", "herdr", "sessions", "ngo", "herdr.sock"));
   });
 });

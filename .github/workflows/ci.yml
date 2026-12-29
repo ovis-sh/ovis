@@ -486,6 +486,7 @@ jobs:
             ./packages/hc/core.fake.live.test.ts
             ./apps/host/herdr-core/core-lock.live.test.ts
             ./apps/host/herdr-core/attach-session.contract.test.ts
+            ./apps/host/herdr-core/session-core.contract.test.ts
             ./apps/host/herdr-core/live.test.ts
             ./apps/host/agents/resume-report.live.test.ts
             ./apps/host/herdr-core/terminal-env.contract.test.ts

@@ -572,6 +572,44 @@ The PCs of your Ovis account are in the sidebar of every device signed in to it,
 
 A PC added by its address runs its own Ovis, and its sessions, files and settings stay there. When a newer release is out for it, its row here offers the update. With Ovis on herdr-core, the machines that core reaches join the sidebar too, with nothing of Ovis installed on them ([Herdr app terminals](#herdr-app-terminals)).
 
+### Other herdr sessions on this PC
+
+You can run more than one herdr session on one PC, for example `herdr --session work` beside the
+default session. One Ovis can show all of them, with no SSH. The session can run on herdr or on
+herdr-core.
+
+1. Start the other session, for example `herdr --session work server`, or move it to herdr-core.
+2. Open **Settings → PCs & devices → Add a connection → Add PC by address**.
+3. Under **herdr sessions on this PC**, press the name of the session. A session on herdr-core
+   shows "· herdr-core" after its name.
+
+The session then shows as a PC of its own. Rename, turn off, hide or remove it as any other PC.
+
+- Ovis lists herdr's sockets under this account's herdr folders that answer, and herdr-core's
+  sessions whose core answers where hc puts session sockets (`$XDG_RUNTIME_DIR/herdr-core/<name>.sock`,
+  or `~/.local/state/herdr-core/<name>/<name>.sock` on macOS). herdr's session `<name>` and
+  herdr-core's session `<name>` are one row; herdr's default session is herdr-core's `default`. The
+  session this Ovis serves itself is not listed.
+- Ovis starts a child server of its own for each added session, on `127.0.0.1` only, with a token of
+  its own. It uses this account, home folder and environment, so files and agents work as on this PC.
+- Before each connection, Ovis selects the runtime that holds the session's panes: herdr-core's
+  session of that name when its core answers, or when the PC served herdr-core before (saved as
+  `"on_core": true`; the child then starts that core when it is not running). Otherwise herdr's
+  socket, checked as a socket of this account under its herdr folders that answers.
+- One Ovis serves one herdr-core: the child holds the core's lock while it runs. When another Ovis
+  holds it, Ovis starts no child and the PC shows which Ovis serves that core. Ovis tries again with
+  the usual back-off, also when the session stops.
+- There is nothing to install or update: the child is this Ovis. Update and a move to herdr-core are
+  refused for such a PC.
+- Ovis saves these PCs in `<stateDir>/local-sessions.json`, and each child's state in
+  `<stateDir>/local-sessions/<id>/`.
+
+`GET /api/machines/local-sessions` answers `{ "sessions": [...] }`, each row with `socket_path`,
+`label`, `session` (absent for the default session), `runtime` (`herdr` or `herdr-core`) and `added`
+(the id of the PC that serves it). `POST /api/machines/local-sessions` with `{ "socket_path": "…" }`
+adds one, or answers `local_session_invalid` (400), `local_session_served`, `local_session_added`,
+`local_session_held`, `local_session_gone` (409) or `local_session_refused` (403). Both are the owner's only.
+
 ## Access and safety
 
 Anyone who can reach the server can type into your terminals, so what matters is who gets in. It listens on `127.0.0.1` by default, which means only this computer. With no token set, a browser here opens it with nothing at a local name (`localhost`, a `*.localhost` name, a `127.x` address, `[::1]`); under another name, such as the PC's hostname, it is asked to pair (see below). From anywhere else, a request gets in in one of four ways:
@@ -828,7 +866,7 @@ The `HERDR_WEB_*` names these settings had before Ovis took its name (`HERDR_WEB
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | Bind address. Use `0.0.0.0` or a LAN address only with `OVIS_TOKEN` set or once a device is paired: until then that address is open to any other device that reaches it (see [Access and safety](#access-and-safety)) |
 | `PORT` | `7317` | HTTP and WebSocket port. Left unset, the one-line install takes the next of 17317, 27317, 37317 and 47317 when 7317 cannot be opened, keeps that port for later starts, and the installer and the **Ovis status** action print the address. A port set here is never changed |
-| `HERDR_SOCKET` | `~/.config/herdr/herdr.sock` | herdr socket for API calls and terminal attach; for a named session, `~/.config/herdr/sessions/<name>/herdr.sock`. The one-line install follows the socket of the herdr session that starts it, unless its settings file sets this ([In a terminal](#in-a-terminal)) |
+| `HERDR_SOCKET` | `~/.config/herdr/herdr.sock` | herdr socket for API calls and terminal attach; for a named session, `~/.config/herdr/sessions/<name>/herdr.sock`. To show other sessions of this PC in the same Ovis, add them as PCs ([Other herdr sessions on this PC](#other-herdr-sessions-on-this-pc)). The one-line install follows the socket of the herdr session that starts it, unless its settings file sets this ([In a terminal](#in-a-terminal)) |
 | `HERDR_RPC_COUNT` | unset (off) | `1` counts the server's requests to herdr's socket API per method and writes the tally as one line on standard error when the server exits cleanly (the one-line install keeps it in its server log). The counts are sent nowhere |
 | `OVIS_TOKEN` | unset | Shared token for scripts and proxies. Once set, every client that is not a paired device needs it, this computer and your own Tailscale login included |
 | `OVIS_LAN_HTTPS_PORT` | unset (off) | Opens an HTTPS listener on this port for devices on the same network, beside the main one; only the token or a paired device gets in there (see [On your LAN over HTTPS](#on-your-lan-over-https)) |

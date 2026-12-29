@@ -166,6 +166,10 @@ async function reachedCore(hc: HcConnection, timeoutMs = REACHED_TIMEOUT_MS): Pr
 /** HERDR_SOCKET as this process had it before startRuntime pointed it at the adapter (null until then): a core `hc connect` starts hands its env to every pane */
 let herdrSocketBefore: { HERDR_SOCKET: string | undefined } | null = null;
 let adapterSocket: string | null = null;
+/** The herdr socket this process was started for (HERDR_SOCKET before the adapter took its place), or null before a start. */
+export function herdrSocketBeforeCore(): string | null {
+  return herdrSocketBefore?.HERDR_SOCKET ?? null;
+}
 let reached: CoreReached | null = null;
 
 let terminalEnvironment: Record<string, string> = {};
