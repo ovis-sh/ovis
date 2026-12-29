@@ -55,7 +55,6 @@ const isUnknown = ({ conversation, named }: Who): boolean => conversation === nu
 const isOther = ({ kind, conversation, named, run }: Who, now: Omit<Who, "at">, mayBe = false): boolean => !isRun(run, now.run) || (now.kind !== undefined && now.kind !== kind)
   || (!mayBe && (now.conversation === null ? now.named !== null && now.named !== named && now.named !== conversation : now.conversation !== (conversation ?? named)));
 const idOf = (): string => `${OWN_CHROME} ${crypto.randomUUID()}`;
-/** `left`: the keys of those that were disconnected here, and have not heard of it yet. */
 const Kept = z.object({ chromes: z.array(KeptChrome), bridged: z._default(z.array(KeptBridged), []), left: z._default(z.array(z.string()), []) });
 /** So many of these are kept: one of them may never come again. */
 const MOST_LEFT = 10;
@@ -90,7 +89,8 @@ export class OwnChromes {
   private readonly asking = new Map<string, Asking>();
   /** none where another account could write there */
   private readonly path: string | undefined;
-  private left: string[] = [];
+  /** the keys of those that were disconnected here and have not heard of it yet, each with that one time */
+  private left = new Map<string, object>();
   private readonly bridge: Bridge | undefined;
   private saved = "";
   private saving = false;
@@ -104,12 +104,12 @@ export class OwnChromes {
     this.waits = { ...WAITS, ...options.waits };
     this.bridge = options.bridge && new Bridge({
       ...options.bridge,
-      heard: (key) => { this.hasHeard(key); },
+      tells: (key) => this.tells(key),
       knows: (key) => [...this.all.values()].map(({ chrome }) => chrome).find((chrome): chrome is BridgedChrome => chrome instanceof BridgedChrome && chrome.key === key),
       adds: (kept) => {
         for (const [id, { chrome }] of [...this.all]) if (chrome instanceof BridgedChrome && chrome.key === kept.extension) this.leaves(id);
         const chrome = this.bridges(kept);
-        this.left = this.left.filter((one) => one !== kept.extension);
+        this.left.delete(kept.extension);
         this.saves();
         return chrome;
       },
@@ -128,7 +128,7 @@ export class OwnChromes {
       const { chromes, bridged, left } = Kept.parse(read.kind === "json" ? read.value : null);
       for (const kept of chromes) this.adds(kept);
       for (const kept of bridged) this.bridges(kept);
-      this.left = left;
+      this.left = new Map(left.map((key) => [key, {}]));
     } catch (error) { console.warn(`${OWN_CHROMES_FILE} is left out, and a Chrome that was connected has to be so anew: ${error instanceof Error ? error.message : String(error)}`); }
   }
 
@@ -163,7 +163,7 @@ export class OwnChromes {
   }
   private kept(): { readonly all: z.infer<typeof Kept>; readonly now: string } {
     const kept = [...this.all.values()].map(({ chrome }) => chrome instanceof BridgedChrome ? { bridged: chrome.kept() } : { chrome: chrome.kept() });
-    const all = { chromes: kept.flatMap(({ chrome }) => chrome ?? []), bridged: kept.flatMap(({ bridged }) => bridged ?? []), left: this.left };
+    const all = { chromes: kept.flatMap(({ chrome }) => chrome ?? []), bridged: kept.flatMap(({ bridged }) => bridged ?? []), left: [...this.left.keys()] };
     return { all, now: JSON.stringify(all) };
   }
   private writes(): void {
@@ -219,7 +219,7 @@ export class OwnChromes {
     return { chrome, ...offer, ms: OFFER_MS };
   }
   /** Somebody has come to where Ovis's own extension does: what is to have their socket, if anybody may come now. */
-  comes(): Comer | undefined { return this.bridge?.comes(this.left.length > 0 || [...this.all.values()].some(({ chrome }) => chrome instanceof BridgedChrome)); }
+  comes(): Comer | undefined { return this.bridge?.comes(this.left.size > 0 || [...this.all.values()].some(({ chrome }) => chrome instanceof BridgedChrome)); }
 
   /** Goes on with one that was given up, or looks whether one is reached by now. */
   again(id: string): boolean {
@@ -237,7 +237,7 @@ export class OwnChromes {
     const { chrome } = one;
     one.yes = [];
     this.all.delete(id);
-    if (chrome instanceof BridgedChrome) this.left = [...left, chrome.key].slice(-MOST_LEFT);
+    if (chrome instanceof BridgedChrome) this.left = new Map([...left, [chrome.key, {}] as const].slice(-MOST_LEFT));
     for (const asking of [...this.asking.values()]) if (asking.chrome === id) this.drops(asking);
     this.options.over(id, BROWSER_CONTROL_END_REASONS.ownDisconnected);
     try { this.writes(); } catch (error) {
@@ -249,15 +249,18 @@ export class OwnChromes {
       }
       this.saved = "";
     }
-    const going = Promise.resolve(chrome.forgets()).then((heard) => { if (heard === true && chrome instanceof BridgedChrome) this.hasHeard(chrome.key); }).catch(() => undefined).finally(() => { this.going.delete(going); });
+    const hasHeard = chrome instanceof BridgedChrome ? this.tells(chrome.key) : undefined, going = Promise.resolve(chrome.forgets()).then((heard) => { if (heard === true) hasHeard?.(); }).catch(() => undefined).finally(() => { this.going.delete(going); });
     this.going.add(going);
     return true;
   }
-  /** That one knows that it is connected no more, and does not come again. */
-  private hasHeard(key: string): void {
-    if (!this.left.includes(key)) return;
-    this.left = this.left.filter((one) => one !== key);
-    this.saves();
+  /** That one is told that it is connected no more. What this answers is called once it has heard that, and does not come again: by then it may have been connected and left once more. */
+  private tells(key: string): () => void {
+    const which = this.left.get(key);
+    return () => {
+      if (!which || this.left.get(key) !== which) return;
+      this.left.delete(key);
+      this.saves();
+    };
   }
   /** Takes back that the agent in that pane may work there. */
   forbids(id: string, pane: string): boolean {

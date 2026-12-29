@@ -18,8 +18,8 @@ const WAKES = "goes", WAKES_MINUTES = 1;
 const all = new Map<string, Ovis>(), visits = new Map<object, { readonly of: Ovis; readonly tabs: readonly Standing[] }>();
 /** the windows behind the button that are open */
 const windows = new Set<chrome.runtime.Port>();
-/** those that are being connected anew: the one of before is over with that, and what is kept of it stays */
-const coming = new Set<string>();
+/** Those that are being connected: where one of before is over with that, what is kept of it stays. `left`: their person has disconnected it meanwhile. */
+const coming = new Map<string, { left: boolean }>();
 let updates = false, telling = false;
 /** What Chrome was told last by each of these names: it is told again only of what is another by now. */
 const told = new Map<string, string>();
@@ -50,7 +50,9 @@ function tells(): void {
     only("wakes", known.length > 0, () => known.length > 0 ? chrome.alarms.create(WAKES, { periodInMinutes: WAKES_MINUTES }) : chrome.alarms.clear(WAKES));
     for (const window of windows) window.postMessage(shown());
     // a newer one of this would close the pages of an agent that is at work
-    if (updates && visits.size === 0) chrome.runtime.reload();
+    if (!updates || visits.size > 0) return;
+    updates = false;
+    chrome.runtime.reload();
   });
 }
 
@@ -87,10 +89,16 @@ async function connects({ offer: { key, secret, name }, at, as }: FromWindow & {
   const where = await whereIs(at);
   if (where !== "near") return where;
   if (coming.has(key)) return "late";
-  coming.add(key);
+  const its = { left: false };
+  coming.set(key, its);
   try {
     const ovis = made({ at, key, name, as }), said = await ovis.begins(secret);
     if (said !== "welcome") return said;
+    if (its.left) {
+      // it has let this one in, and is to hear of it as well
+      await ovis.leaves();
+      return "late";
+    }
     const before = all.get(key);
     all.set(key, ovis);
     before?.ends();
@@ -103,16 +111,22 @@ async function connects({ offer: { key, secret, name }, at, as }: FromWindow & {
 }
 
 /** What is known from before: whatever was open for it is over, and each is gone to. */
-const begun = (async () => {
+async function begins(): Promise<void> {
   aside(() => chrome.action.setBadgeBackgroundColor({ color: "#8c5000" }));
   await clears(await left());
   await has([]);
   for (const known of await ovises()) all.set(known.key, made(known));
   for (const ovis of all.values()) ovis.goes();
   tells();
-})();
-begun.catch((error: unknown) => { console.error("What this extension knew could not be read", error); });
-const goes = (): void => { aside(async () => { await begun; for (const ovis of all.values()) ovis.goes(); }); };
+}
+let beginning: Promise<void> | undefined;
+/** Over once that is done. Where Chrome could not read or write just then, the next one that waits for it has it tried again. */
+const begun = (): Promise<void> => beginning ??= begins().catch((error: unknown) => {
+  beginning = undefined;
+  throw error;
+});
+const goes = (): void => { aside(async () => { await begun(); for (const ovis of all.values()) ovis.goes(); }); };
+goes();
 
 // with each of these Chrome wakes this, and has it go on
 chrome.runtime.onStartup.addListener(goes);
@@ -122,7 +136,7 @@ chrome.alarms.onAlarm.addListener(goes);
 addEventListener("online", goes);
 chrome.runtime.onUpdateAvailable.addListener(() => {
   updates = true;
-  aside(async () => { await begun; tells(); });
+  aside(async () => { await begun(); tells(); });
 });
 chrome.runtime.onConnect.addListener((window) => {
   windows.add(window);
@@ -130,10 +144,12 @@ chrome.runtime.onConnect.addListener((window) => {
   window.onMessage.addListener((said) => {
     const wanted = said as FromWindow;
     aside(async () => {
-      await begun;
+      await begun();
       if (wanted.do !== "connect") {
-        const ovis = all.get(wanted.key);
-        return wanted.do === "stop" ? ovis?.stops() : ovis?.leaves();
+        const ovis = all.get(wanted.key), its = coming.get(wanted.key);
+        if (wanted.do === "stop") return ovis?.stops();
+        if (its) its.left = true;
+        return ovis?.leaves();
       }
       const connected = await connects(wanted).catch((error: unknown): Failed => {
         console.error(error);
@@ -143,7 +159,7 @@ chrome.runtime.onConnect.addListener((window) => {
     });
   });
   aside(async () => {
-    await begun;
+    await begun();
     if (windows.has(window)) window.postMessage(shown());
   });
   goes();

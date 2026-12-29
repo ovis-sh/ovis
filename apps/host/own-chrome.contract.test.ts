@@ -47,8 +47,9 @@ it("opens that door for an extension alone, once a person has offered this PC, a
   expect([(await asks({ do: "offer" }, { authorization: person.authorization })).status, (await asks({ do: "offer" }, { origin: base })).status]).toEqual([403, 401]);
   expect(await comes({ origin: ITS })).toBe("refused");
   const offer = ChromeOffer.parse(await (await asks({ do: "offer" })).json());
-  expect(await comes({ origin: ITS })).toBe("opens");
-  for (const headers of [{}, { origin: base }, { origin: "https://evil.test" }, { origin: "null" }, { origin: "chrome-extension://short" }, { origin: ITS, "tailscale-funnel-request": "?1" }]) expect([headers, await comes(headers as Record<string, string>)]).toEqual([headers, "refused"]);
+  // as Tailscale's own proxy on this PC has it, too
+  for (const headers of [{ origin: ITS }, { origin: ITS, "x-forwarded-for": "100.100.1.2", "x-forwarded-proto": "https" }]) expect([headers, await comes(headers)]).toEqual([headers, "opens"]);
+  for (const headers of [{}, { origin: base }, { origin: "https://evil.test" }, { origin: "null" }, { origin: "chrome-extension://short" }, { origin: ITS, "tailscale-funnel-request": "?1" }, { origin: ITS, "x-forwarded-for": "203.0.113.9" }, { origin: ITS, "x-forwarded-host": "ovis.example.com" }]) expect([headers, await comes(headers as Record<string, string>)]).toEqual([headers, "refused"]);
   const plain = await fetch(`${base}${EXTENSION_PATH}`, { headers: { origin: ITS } });
   expect([plain.status, await plain.json()]).toEqual([404, { error: { code: "not_found", message: `unknown endpoint ${EXTENSION_PATH}` } }]);
   expect((await asks({ do: "leave", chrome: offer.chrome })).status).toBe(204);

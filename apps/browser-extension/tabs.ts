@@ -7,11 +7,25 @@ import { aside, Cdp, inTime, type Message, onceDropped } from "../../packages/br
 import { isScript } from "../../packages/browser/page-scripts.ts";
 
 type Params = Record<string, unknown>;
-/** A tab that the gate may ask. */
-interface Held { readonly id: number; readonly targetId: string; /** as it is called until Chrome lets go of it */ readonly name: string }
+/** A tab of Ovis's, for as long as it is that. */
+interface Its {
+  readonly id: number;
+  /** it is the empty one that keeps the window, or one like that, and no page of anybody's */
+  readonly keeps: boolean;
+  /** it stands in the group of Ovis's */
+  inGroup: boolean;
+  /** as Chrome calls what stands in it, also while the gate may not ask it anything */
+  target?: string | undefined;
+  /** as the gate calls it, for as long as it may ask it something */
+  name?: string | undefined;
+  /** something has come into the empty one that was not asked for here */
+  went: boolean;
+  /** when Chrome has let go of it for a moment */
+  again: number;
+}
 
 /** The empty tab, as the gate knows it: it needs no debugger, which Chrome says in a bar for as long as there is one. */
-const KEEPER = "keeper";
+const KEEPER = "keeper", EMPTY = "about:blank", OVER = "the window of Ovis is closed";
 /**
  * Where a frame asks for a program of that computer Chrome lets go of a tab that is there still, and where a frame of another
  * extension comes into it, for as long as that is there. It is tried so often after that, for as long as the gate waits for it, and
@@ -20,9 +34,9 @@ const KEEPER = "keeper";
 const AGAIN_MS = [150, 150, 300, 300], NOT_TWICE_MS = 3_000;
 /** Where a page says that it opens a window, that comes so soon if it comes at all. Chrome may have kept it from that. */
 const OPENS_MS = 2_000;
-/** The site has so long to say where it answers from, and that is good for as long. Of what Chrome tells of it a part may come a moment after the other. */
+/** The site has so long to answer, and that is good for as long. Of what Chrome tells of it a part may come a moment after the other. */
 const ANSWERS_MS = 4_000, TELLS_MS = 500;
-/** One that an earlier worker has left, and that does not close, keeps the next one so long from what else it is there for. */
+/** What an earlier worker has left, and does not close, keeps the next one so long from what else it is there for. */
 const CLOSES_MS = 5_000;
 
 /** Chrome gives an error of the protocol as JSON, in the words of its own. */
@@ -37,36 +51,50 @@ function errorOf(error: unknown): NonNullable<Message["error"]> {
 /** A script goes to Chrome as its text. */
 const written = (params: Params): Params => Object.fromEntries(Object.entries(params).map(([name, value]) => [name, isScript(value) ? String(value) : value]));
 
-/** A tab of Ovis's, as it is kept for the next one of these: the group that it stands in, if it stands in one. Out of that it is the person's. */
-export interface Standing { readonly id: number; readonly group?: number | undefined; /** it keeps the window, and is no page of anybody's */ readonly keeps?: true | undefined }
-const ungroups = (id: number): Promise<void> => onceDropped(() => chrome.tabs.ungroup(id)).catch(() => undefined);
+/** An empty tab in that window, which nobody sees come. */
+const made = async (windowId: number): Promise<number> => {
+  const { id } = await onceDropped(() => chrome.tabs.create({ windowId, url: EMPTY, active: false }));
+  if (id === undefined) throw new Error("Chrome opens no tab");
+  return id;
+};
 /**
- * Closes a tab that nobody drives any more. Its page may ask whether it is to be left, which comes in front of whatever the person does,
- * and Chrome closes nothing until they have answered. A tab that is out of memory has no page that asks.
+ * Closes a tab of which nobody answers what its page asks. That may be whether it is to be left, which comes in front of whatever the
+ * person does, and Chrome closes nothing until they have answered. A tab that is out of memory has no page that asks.
  */
 async function drops(id: number): Promise<void> {
-  const { tabs } = chrome, { id: now = id } = await onceDropped(() => tabs.discard(id)).catch(() => undefined) ?? {};
-  await onceDropped(() => tabs.remove(now));
+  const { tabs } = chrome, { id: now = id } = await tabs.discard(id).catch(() => undefined) ?? {};
+  await tabs.remove(now);
 }
-/** Whether nobody has gone anywhere in the empty tab. Of a page of Chrome's own, or of another extension's, nothing is told here. */
+const addressOf = async (tabId: number): Promise<string> => (await chrome.debugger.sendCommand({ tabId }, "Target.getTargetInfo") as { targetInfo: { url: string } }).targetInfo.url;
+/** Whether nobody has gone anywhere in an empty tab. Of a page of Chrome's own, or of another extension's, nothing is told here. */
 async function isEmpty(tabId: number): Promise<boolean> {
-  const { debugger: asks } = chrome;
   // an earlier worker may have it still
-  await asks.attach({ tabId }, "1.3").catch(() => undefined);
-  const { targetInfo } = await asks.sendCommand({ tabId }, "Target.getTargetInfo").catch(() => undefined) as { targetInfo: { url: string } } | undefined ?? {};
-  await asks.detach({ tabId }).catch(() => undefined);
-  return targetInfo?.url === "about:blank";
+  await chrome.debugger.attach({ tabId }, "1.3").catch(() => undefined);
+  const url = await addressOf(tabId).catch(() => undefined);
+  await chrome.debugger.detach({ tabId }).catch(() => undefined);
+  return url === EMPTY;
 }
+
+/** A tab of Ovis's, as it is kept for the next one of these: the group that it stands in, if it stands in one. Out of that it is the person's. */
+export interface Standing { readonly id: number; readonly group?: number | undefined; readonly keeps?: true | undefined }
 /** Closes the tabs that an earlier one of these has left: Chrome had ended this extension's worker, and nobody drives them any more. */
 export async function clears(left: readonly Standing[]): Promise<void> {
-  for (const { id, group, keeps } of left) {
-    const now = await chrome.tabs.get(id).catch(() => undefined);
-    // nobody has heard of it here as the person has taken it out of the group, or has gone somewhere in the empty one
-    if (!now || (group !== undefined && now.groupId !== group)) continue;
-    const isTheirs = keeps && !await isEmpty(id);
-    // Chrome would keep their group, for whoever wants it back
-    await inTime(ungroups(id).then(() => isTheirs ? undefined : drops(id)), CLOSES_MS).catch(() => undefined);
-  }
+  const { tabs } = chrome;
+  const closes = async ({ id, group, keeps }: Standing): Promise<void> => {
+    let isOut = group === undefined;
+    // each time anew: they may be dragging just this one, to have it for themselves
+    await onceDropped(async () => {
+      if (!isOut) {
+        // nobody has heard of it here as they have taken it out of the group
+        if ((await tabs.get(id)).groupId !== group) return;
+        // Chrome would keep their group, for whoever wants it back
+        await tabs.ungroup(id);
+        isOut = true;
+      }
+      if (!keeps || await isEmpty(id)) await drops(id);
+    }, Infinity);
+  };
+  await Promise.all(left.map((one) => inTime(closes(one), CLOSES_MS).catch(() => undefined)));
 }
 
 export class Tabs {
@@ -75,182 +103,171 @@ export class Tabs {
     void this.does(message).then((result) => ({ result }), (error: unknown) => ({ error: errorOf(error) })).then((reply) => { aside(() => { this.cdp.takes({ ...message.id !== undefined && { id: message.id }, ...reply }); }); });
   });
   private window = -1;
-  private keeper: number | undefined;
-  private group: number | undefined;
-  private readonly held = new Map<number, Held>();
+  private group = -1;
+  /** All of Ovis's. What does not stand here is the person's: nothing here asks it anything, nor closes it. */
+  private readonly all = new Map<number, Its>();
   /** the frames of other sites in those, by the names that Chrome gives them */
-  private readonly frames = new Map<string, Held>();
-  /** all that were made here or opened by one of them, and that nobody has taken away */
-  private readonly mine = new Set<number>();
-  /** those that the person has taken out of the group: nothing here holds them any more, nor closes them */
-  private readonly theirs = new Set<number>();
-  /** those that stand in the group */
-  private readonly grouped = new Set<number>();
-  /** the target of each, also while Chrome has let go of it for a moment */
-  private readonly targets = new Map<number, string>();
-  /** something else than what is asked there (`looks`) has come into the empty tab */
-  private wentSomewhere = false;
-  private isAsked = false;
-  /** so many times they have ended all of it at once */
-  private cancels = 0;
+  private readonly frames = new Map<string, Its>();
   /** the targets of those, also once they are closed, and when each has said that it opens a window which is not there yet */
   private readonly ours = new Set<string>();
   private readonly opening: number[] = [];
   private serial = 0;
-  private readonly again = new Map<number, number>();
-  /** it is over: whatever comes still, closes */
+  /** nothing more is opened here: whatever comes still, closes */
   private over = false;
-  private readonly holding = new Set<Promise<Held>>();
+  private readonly holding = new Set<Promise<Its>>();
   /** the groups are changed one after the other */
   private changing: Promise<unknown> = Promise.resolve();
 
   /** `has`: told which tabs are Ovis's by now, so that the next one closes them where this one could not. */
   constructor(private readonly has: (tabs: readonly Standing[]) => void) {}
 
-  /** The window is there. */
-  get stands(): boolean { return this.keeper !== undefined; }
+  private get empty(): Its | undefined { return [...this.all.values()].find(({ keeps }) => keeps); }
+  /** The window is there, with the empty tab in it that the gate knows. */
+  get stands(): boolean { return !this.over && this.empty?.name === KEEPER; }
 
   /** Opens the window, behind what they look at. */
   async opens(): Promise<void> {
-    const { tabs, windows } = chrome, made = await windows.create({ url: "about:blank", focused: false }), id = made?.tabs?.[0]?.id;
-    if (made?.id === undefined || id === undefined) throw new Error("Chrome opens no window");
-    this.window = made.id;
-    this.keeper = id;
-    this.tells();
+    const { tabs, windows } = chrome, one = await windows.create({ url: EMPTY, focused: false }), id = one?.tabs?.[0]?.id;
+    if (one?.id === undefined || id === undefined) throw new Error("Chrome opens no window");
+    this.window = one.id;
     tabs.onCreated.addListener(this.comes);
     tabs.onRemoved.addListener(this.goes);
     tabs.onUpdated.addListener(this.moves);
     chrome.debugger.onEvent.addListener(this.hears);
     chrome.debugger.onDetach.addListener(this.loses);
-    await this.groups(id);
+    this.adds(id, { keeps: true, target: KEEPER, name: KEEPER });
+    await this.changing;
   }
   /** It is over: what is left of it closes, and nothing more is heard of any tab. */
   async ends(): Promise<void> {
     const { tabs } = chrome;
     this.over = true;
     tabs.onCreated.removeListener(this.comes);
-    tabs.onRemoved.removeListener(this.goes);
     chrome.debugger.onEvent.removeListener(this.hears);
     chrome.debugger.onDetach.removeListener(this.loses);
     // a window that a page has just opened may be on its way here
     await Promise.allSettled(this.holding);
-    // nobody hears any more what their pages ask
-    this.held.clear();
-    // what the person takes out of the group is theirs until the last moment
-    for (const id of [...this.mine]) if (this.mine.has(id)) await this.closes(id).catch(() => undefined);
-    const { keeper } = this;
-    if (keeper !== undefined) await this.empties(keeper).catch(() => undefined);
+    // no gate answers any more what their pages ask
+    for (const its of this.all.values()) its.name = undefined;
+    await Promise.all([...this.all.values()].map((its) => this.closes(its).catch(() => undefined)));
+    tabs.onRemoved.removeListener(this.goes);
     tabs.onUpdated.removeListener(this.moves);
-    this.mine.clear();
-    this.keeper = undefined;
     this.tells();
   }
-  /** Closes the empty tab, where it is that still: whoever has gone somewhere in it has it for their own. */
-  private async empties(tabId: number): Promise<void> {
-    await this.asking;
-    // it is asked only where something has come there: Chrome shows a bar for that, which they may just have closed
-    if (!this.wentSomewhere || await isEmpty(tabId)) return this.closes(tabId);
-    await ungroups(tabId);
-    this.grouped.delete(tabId);
-    if (tabId === this.keeper) this.leaves();
-    this.tells();
-  }
-  private tells(): void {
-    const { keeper, group, grouped } = this, standing = (id: number): Standing => ({ id, ...grouped.has(id) && { group } });
-    this.has([...[...this.mine].map(standing), ...keeper === undefined ? [] : [{ ...standing(keeper), keeps: true as const }]]);
-  }
+  private tells(): void { this.has([...this.all.values()].map(({ id, inGroup, keeps }) => ({ id, ...inGroup && { group: this.group }, ...keeps && { keeps } }))); }
 
   private async does({ method = "", params = {}, sessionId }: Message): Promise<Params> {
     if (sessionId !== undefined) {
-      const own = [...this.held.values()].find(({ name }) => name === sessionId), held = own ?? this.frames.get(sessionId);
-      if (!held) throw new Error("No tab found with that name");
-      return await chrome.debugger.sendCommand({ tabId: held.id, ...!own && { sessionId } }, method, written(params)) ?? {};
+      const own = [...this.all.values()].find(({ name, keeps }) => name === sessionId && !keeps), its = own ?? this.frames.get(sessionId);
+      if (!its) throw new Error("No tab found with that name");
+      return await chrome.debugger.sendCommand({ tabId: its.id, ...!own && { sessionId } }, method, written(params)) ?? {};
     }
     switch (method) {
       case "Target.setAutoAttach":
-        if (this.keeper !== undefined) this.cdp.takes({ method: "Target.attachedToTarget", params: { sessionId: KEEPER, targetInfo: { targetId: KEEPER, type: "page", url: "about:blank" } } });
+        if (this.stands) this.cdp.takes({ method: "Target.attachedToTarget", params: { sessionId: KEEPER, targetInfo: { targetId: KEEPER, type: "page", url: EMPTY } } });
         return {};
-      case "Target.createTarget": return { targetId: (await this.makes()).targetId };
+      case "Target.createTarget": return { targetId: (await this.makes()).target };
       case "Target.closeTarget": {
-        const { targetId } = params, { keeper } = this, id = [...this.targets].find(([, its]) => its === targetId)?.[0];
-        if (targetId === KEEPER && keeper !== undefined) await this.empties(keeper);
-        if (id !== undefined) await this.closes(id);
+        const its = [...this.all.values()].find(({ target }) => target === params["targetId"]);
+        if (its) await this.closes(its);
         return {};
       }
       default: throw new Error(`${method} is asked of no tab`);
     }
   }
 
-  private async makes(): Promise<Held> {
-    const { cancels } = this, { id } = await onceDropped(() => chrome.tabs.create({ windowId: this.window, url: "about:blank", active: false }));
-    if (id === undefined) throw new Error("Chrome opens no tab");
-    // they have ended all of it meanwhile
-    if (cancels !== this.cancels || this.over) {
-      await chrome.tabs.remove(id).catch(() => undefined);
-      throw new Error("the window of Ovis is closed");
-    }
-    this.adds(id);
-    aside(() => this.shows(id));
-    try { return await this.holds(id); } catch (error) {
-      if (!this.theirs.has(id)) await chrome.tabs.remove(id).catch(() => undefined);
+  private async makes(): Promise<Its> {
+    if (this.over) throw new Error(OVER);
+    const its = this.adds(await made(this.window));
+    try {
+      // they have ended all of it meanwhile
+      if (this.over) throw new Error(OVER);
+      aside(() => this.shows(its));
+      return await this.holds(its.id, its);
+    } catch (error) {
+      await this.closes(its).catch(() => undefined);
       throw error;
     }
   }
   /** Whoever looks at that window sees what is done there, unless they have another page of it in front. One that is made in front would bring its window there, too, before what they work in. */
-  private shows(id: number): Promise<void> {
+  private shows({ id }: Its): Promise<void> {
     const { tabs } = chrome;
-    return onceDropped(async () => { if (this.keeper !== undefined && (await tabs.get(this.keeper)).active) await tabs.update(id, { active: true }); });
+    return onceDropped(async () => { if (this.empty && (await tabs.get(this.empty.id)).active) await tabs.update(id, { active: true }); });
   }
-  private adds(id: number): void {
-    this.mine.add(id);
+  private adds(id: number, more: Partial<Its> = {}): Its {
+    const its: Its = { id, keeps: false, inGroup: false, went: false, again: 0, ...more };
+    this.all.set(id, its);
     this.tells();
-    aside(() => this.groups(id));
+    // one that comes too late is there only to be closed
+    if (!this.over) aside(() => this.groups(its));
+    return its;
   }
-  /** Has Chrome let the gate at that tab, which hears of it with that. */
-  private holds(tabId: number): Promise<Held> {
-    const holds = this.takes(tabId).finally(() => { this.holding.delete(holds); });
+  /** Has Chrome let the gate at that tab, which hears of it with that. `its`: it is one of Ovis's already. */
+  private holds(id: number, its?: Its): Promise<Its> {
+    const holds = this.takes(id, its).finally(() => { this.holding.delete(holds); });
     this.holding.add(holds);
     return holds;
   }
-  private async takes(tabId: number): Promise<Held> {
+  private async takes(tabId: number, known?: Its): Promise<Its> {
     await chrome.debugger.attach({ tabId }, "1.3");
     const { targetInfo } = await chrome.debugger.sendCommand({ tabId }, "Target.getTargetInfo") as { targetInfo: { targetId: string; openerId?: string } };
-    if (!this.mine.has(tabId)) {
-      if (this.theirs.has(tabId) || !this.ours.has(targetInfo.openerId ?? "")) {
-        await chrome.debugger.detach({ tabId }).catch(() => undefined);
-        throw new Error("that tab is no window of a page of Ovis's");
-      }
-      this.adds(tabId);
+    const its = known ?? (this.ours.has(targetInfo.openerId ?? "") ? this.adds(tabId) : undefined);
+    if (!its || this.all.get(tabId) !== its) {
+      await chrome.debugger.detach({ tabId }).catch(() => undefined);
+      throw new Error("that tab is no page of Ovis's");
     }
-    if (this.over) throw new Error("the window of Ovis is closed");
-    const held: Held = { id: tabId, targetId: targetInfo.targetId, name: `tab ${this.serial += 1}` };
-    this.held.set(tabId, held);
-    this.targets.set(tabId, held.targetId);
-    this.ours.add(held.targetId);
-    this.cdp.takes({ method: "Target.attachedToTarget", params: { sessionId: held.name, targetInfo, waitingForDebugger: false } });
-    return held;
+    if (this.over) throw new Error(OVER);
+    Object.assign(its, { target: targetInfo.targetId, name: `tab ${this.serial += 1}` });
+    this.ours.add(targetInfo.targetId);
+    this.cdp.takes({ method: "Target.attachedToTarget", params: { sessionId: its.name, targetInfo, waitingForDebugger: false } });
+    return its;
   }
-  /** Closes one. The last of a group leaves that first: Chrome keeps a group whose last tab closes, in the bar of their bookmarks and on whatever else they sync with. */
-  private async closes(id: number): Promise<void> {
-    const { tabs } = chrome, { group } = this;
-    // they may have taken it out of the group a moment ago
-    if (this.grouped.has(id) && (await tabs.get(id)).groupId !== group) return this.frees(id);
-    if (group !== undefined && (await tabs.query({ groupId: group }).catch(() => [])).every((one) => one.id === id)) {
+  /** Whose it is by now, which Chrome may not have told yet: they may have made it their own, or closed it. */
+  private async whose({ id, inGroup, went }: Its): Promise<"ovis's" | "theirs" | "nobody's"> {
+    const now = await chrome.tabs.get(id).catch(() => undefined);
+    if (!now) return "nobody's";
+    // out of the group, or in one of their own
+    const isOut = now.groupId !== this.group && (inGroup || now.groupId !== -1);
+    return isOut || (went && !await isEmpty(id)) ? "theirs" : "ovis's";
+  }
+  /** Closes one, if it is Ovis's still. It leaves the group first: Chrome keeps one whose last tab closes, in the bar of their bookmarks and on whatever else they sync with. */
+  private closes(its: Its): Promise<void> {
+    const { tabs } = chrome, { id } = its;
+    // each time anew: they may be dragging just this one, to have it for themselves
+    return onceDropped(async () => {
+      await Promise.all([this.changing, its.keeps && this.asking]);
+      if (this.all.get(id) !== its) return;
+      const whose = await this.whose(its);
+      if (whose === "nobody's") return this.goes(id);
+      if (this.all.get(id) !== its) return;
+      if (whose === "theirs") return this.frees(its);
+      const { inGroup } = its;
       // it is not theirs by that
-      this.grouped.delete(id);
-      await ungroups(id);
-    }
-    // what a page asks that the gate has open, the gate answers
-    await (this.mine.has(id) && !this.held.has(id) ? drops(id) : onceDropped(() => tabs.remove(id)));
+      its.inGroup = false;
+      try {
+        if (inGroup) await tabs.ungroup(id);
+      } catch (error) {
+        its.inGroup = inGroup;
+        throw error;
+      }
+      // what a page asks that the gate has open, the gate answers
+      await (its.name === undefined ? drops(id) : tabs.remove(id));
+      this.goes(id);
+    }, Infinity);
   }
   /** All of them stand in a group, so that whoever looks there sees whose they are. A window without tabs in a bar has none. */
-  private groups(id: number): Promise<unknown> {
-    const { tabs, tabGroups } = chrome;
+  private groups(its: Its): Promise<unknown> {
+    const { tabs, tabGroups } = chrome, { id } = its;
     return this.changing = this.changing.then(async () => {
-      const { group: before } = this, group = this.group = await onceDropped(() => tabs.group({ tabIds: [id], ...before === undefined ? { createProperties: { windowId: this.window } } : { groupId: before } }));
-      this.grouped.add(id);
+      // one without tabs is none any more
+      const isThere = [...this.all.values()].some(({ inGroup }) => inGroup);
+      this.group = await onceDropped(async () => {
+        if (this.all.get(id) !== its) throw new Error("that tab is no page of Ovis's");
+        return tabs.group({ tabIds: [id], ...isThere ? { groupId: this.group } : { createProperties: { windowId: this.window } } });
+      });
+      its.inGroup = true;
       this.tells();
-      if (before === undefined) await onceDropped(() => tabGroups.update(group, { title: "Ovis", color: "blue" }));
+      if (!isThere) await onceDropped(() => tabGroups.update(this.group, { title: "Ovis", color: "blue" }));
     }).catch(() => undefined);
   }
 
@@ -262,138 +279,163 @@ export class Tabs {
   private readonly comes = ({ id, windowId, openerTabId }: chrome.tabs.Tab): void => {
     const { opening } = this;
     // one that has come from another window of theirs is not even looked at
-    if (windowId !== this.window && openerTabId !== this.keeper && !this.mine.has(openerTabId ?? -1)) return;
+    if (windowId !== this.window && !this.all.has(openerTabId ?? -1)) return;
     while (opening.length > 0 && Date.now() - opening[0]! > OPENS_MS) opening.shift();
     // those that are made here have none in front of them
     if (id !== undefined && openerTabId !== undefined && opening.length > 0) void this.holds(id).then(() => { opening.shift(); }, () => undefined);
   };
+  /** It is closed. */
   private readonly goes = (id: number): void => {
-    for (const all of [this.mine, this.theirs, this.grouped, this.targets]) all.delete(id);
-    if (id === this.keeper) this.leaves();
-    else this.lets(id);
+    const its = this.all.get(id);
+    if (!its) return;
+    this.all.delete(id);
+    this.lets(its);
     this.tells();
   };
-  /** The empty tab is gone. */
-  private leaves(): void {
-    this.keeper = undefined;
-    this.cdp.takes({ method: "Target.detachedFromTarget", params: { sessionId: KEEPER, targetId: KEEPER } });
-  }
   /** Nobody can ask that tab any more. */
-  private lets(id: number): void {
-    const held = this.held.get(id);
-    if (!held) return;
-    this.held.delete(id);
-    for (const [name, one] of this.frames) if (one === held) this.frames.delete(name);
-    this.cdp.takes({ method: "Target.detachedFromTarget", params: { sessionId: held.name, targetId: held.targetId } });
+  private lets(its: Its): void {
+    const { name: sessionId, target: targetId } = its;
+    if (sessionId === undefined) return;
+    its.name = undefined;
+    for (const [name, one] of this.frames) if (one === its) this.frames.delete(name);
+    this.cdp.takes({ method: "Target.detachedFromTarget", params: { sessionId, targetId } });
   }
 
   private readonly hears = ({ tabId = -1, sessionId }: chrome.debugger.DebuggerSession, method: string, params: Params = {}): void => {
-    const held = this.held.get(tabId), frame = params["sessionId"] as string;
-    if (tabId === this.keeper) this.said(method, params);
-    if (!held) return;
+    const its = this.all.get(tabId), frame = params["sessionId"] as string;
+    if (its?.keeps) return this.said(method, params);
+    if (its?.name === undefined) return;
     if (method === "Page.windowOpen") this.opening.push(Date.now());
-    if (method === "Target.attachedToTarget") this.frames.set(frame, held);
-    this.cdp.takes({ method, params, sessionId: sessionId ?? held.name });
+    if (method === "Target.attachedToTarget") this.frames.set(frame, its);
+    this.cdp.takes({ method, params, sessionId: sessionId ?? its.name });
     if (method === "Target.detachedFromTarget") this.frames.delete(frame);
   };
   private readonly loses = ({ tabId: id = -1 }: chrome.debugger.Debuggee, reason: string): void => {
     if (reason === "canceled_by_user") return this.canceled();
-    if (!this.held.has(id)) return;
-    this.lets(id);
-    if (Date.now() - (this.again.get(id) ?? 0) < NOT_TWICE_MS) return;
-    this.again.set(id, Date.now());
+    const its = this.all.get(id);
+    if (its?.name === undefined || its.keeps) return;
+    this.lets(its);
+    if (Date.now() - its.again < NOT_TWICE_MS) return;
+    its.again = Date.now();
     aside(async () => {
       for (const ms of AGAIN_MS) {
         await new Promise((goes) => { setTimeout(goes, ms); });
-        if (!this.mine.has(id) || await this.holds(id).then(() => true, () => false)) return;
+        if (this.all.get(id) !== its || await this.holds(id, its).then(() => true, () => false)) return;
       }
     });
   };
   /** They have pressed "Cancel" in Chrome's own bar, which ends all of it: what stands open is theirs from now on, but for the empty tab. Chrome says so of each tab that is asked something. */
   private canceled(): void {
+    if (this.over) return;
     // each goes beside the group, so that they stand as they stood
-    const { keeper, held, mine } = this, theirs = [...mine].reverse();
-    if (keeper === undefined && theirs.length === 0) return;
-    this.cancels += 1;
-    for (const all of [mine, this.ours, this.targets]) all.clear();
-    this.leaves();
-    for (const id of [...held.keys()]) this.lets(id);
-    this.tells();
-    this.changing = this.changing.then(async () => {
-      for (const id of theirs) {
-        this.grouped.delete(id);
-        await ungroups(id);
-      }
-      if (keeper !== undefined) await this.empties(keeper);
-    }).catch(() => undefined);
+    const all = [...this.all.values()].reverse(), pages = all.filter(({ keeps }) => !keeps), empty = all.filter(({ keeps }) => keeps);
+    this.over = true;
+    for (const its of [...empty, ...pages]) this.lets(its);
+    const theirs = pages.map((its) => this.gives(its));
+    aside(async () => {
+      for (const goes of theirs) await goes();
+      for (const its of empty) await this.closes(its);
+    });
   }
-  /** They have taken a tab out of the group: it is theirs from now on. */
   private readonly moves = (id: number, { groupId, status }: { readonly groupId?: number; readonly status?: string }): void => {
-    if (id === this.keeper && status === "loading" && !this.isAsked) this.wentSomewhere = true;
-    if (groupId === undefined || !this.grouped.has(id) || !(this.mine.has(id) || id === this.keeper)) return;
+    const its = this.all.get(id);
+    if (!its) return;
+    if (its.keeps && status === "loading" && its !== this.askedIn) its.went = true;
+    if (groupId === undefined || !its.inGroup) return;
     aside(async () => {
       // Chrome takes each tab of a group that moves to another window out of it, and puts it back there
       await this.changing;
       const now = await chrome.tabs.get(id).catch(() => undefined);
-      if (now && now.groupId !== this.group) await this.frees(id);
+      // they have taken it out
+      if (now && its.inGroup && now.groupId !== this.group) await this.frees(its);
     });
   };
-  /** That one is theirs from now on, and nothing of it is Ovis's any more. */
-  private async frees(id: number): Promise<void> {
-    if (!this.mine.delete(id) && id !== this.keeper) return;
-    this.theirs.add(id);
-    this.grouped.delete(id);
-    // nor is what it opens
-    this.ours.delete(this.targets.get(id) ?? "");
-    this.targets.delete(id);
-    if (id === this.keeper) this.leaves();
+  /** That one is theirs from now on, and nothing of it is Ovis's any more, nor is what it opens. What is left to do for that is to let go of it. */
+  private gives(its: Its): () => Promise<void> {
+    const { tabs } = chrome, { id, keeps } = its;
+    if (this.all.get(id) === its) this.all.delete(id);
+    this.lets(its);
+    this.ours.delete(its.target ?? "");
     this.tells();
-    // also one that is only on its way here: it finds that it is theirs
-    await chrome.debugger.detach({ tabId: id }).catch(() => undefined);
-    this.lets(id);
+    return async () => {
+      // also of one that is only on its way here: it finds that it is theirs
+      if (!keeps) await chrome.debugger.detach({ tabId: id }).catch(() => undefined);
+      await this.changing;
+      // they may have put it into one of their own
+      await onceDropped(async () => { if ((await tabs.get(id)).groupId === this.group) await tabs.ungroup(id); }).catch(() => undefined);
+    };
   }
+  private frees(its: Its): Promise<void> { return this.gives(its)(); }
 
-  /** the sites that were asked where they answer from, and what is heard of the one that is asked now */
-  private readonly asked = new Map<string, { readonly at: number; readonly from: Promise<"public" | "near" | undefined> }>();
+  /** the sites that were asked by which address they answer, and what is heard of the one that is asked now */
+  private readonly asked = new Map<string, { readonly at: number; readonly from: Promise<string | undefined> }>();
   private asking: Promise<unknown> = Promise.resolve();
+  /** the empty tab in which that is asked just now */
+  private askedIn: Its | undefined;
   private said: (method: string, params: Params) => void = () => { /* nothing is asked */ };
   /**
-   * From where a site answers by now, as Chrome alone knows: it is asked for its icon, as Chrome does itself for each, in the empty tab.
-   * What comes is thrown away before that tab has any of it.
+   * By which address a site answers by now, as Chrome alone knows: it is asked for its icon, as Chrome does itself for each, in an empty
+   * tab. What it says is thrown away before that tab has any of it.
    */
-  answers(origin: string): Promise<"public" | "near" | undefined> {
+  answers(origin: string): Promise<string | undefined> {
     const before = this.asked.get(origin);
     if (before && Date.now() - before.at < ANSWERS_MS) return before.from;
-    const from = this.asking.then(() => inTime(this.looks(origin), ANSWERS_MS)).catch(() => undefined);
+    const from = this.asking.then(() => inTime(this.looks(`${origin}/favicon.ico`), ANSWERS_MS)).catch(() => undefined);
     this.asking = from;
     this.asked.set(origin, { at: Date.now(), from });
     return from;
   }
-  private async looks(origin: string): Promise<"public" | "near" | undefined> {
-    const { keeper: tabId } = this;
-    if (tabId === undefined) return undefined;
+  /** An empty tab, in which nobody is: the one that keeps the window, or a new one where they have closed that, or gone somewhere in it. */
+  private async blank(): Promise<Its> {
+    const { empty: before } = this, whose = before && await this.whose(before);
+    if (before && whose === "ovis's") {
+      before.went = false;
+      return before;
+    }
+    if (before && whose === "nobody's") this.goes(before.id);
+    const its = this.adds(await made(this.window), { keeps: true });
+    if (before && whose === "theirs") {
+      // the gate has it for the one that it knows
+      Object.assign(its, { target: before.target, name: before.name });
+      Object.assign(before, { target: undefined, name: undefined });
+      await this.frees(before);
+    }
+    if (!this.over) return its;
+    aside(() => this.closes(its));
+    throw new Error(OVER);
+  }
+  private async looks(icon: string): Promise<string | undefined> {
+    const its = await this.blank(), { id: tabId } = its, said = Promise.withResolvers<string>();
     const asks = (method: string, params: Params = {}): Promise<Params | undefined> => chrome.debugger.sendCommand({ tabId }, method, params);
-    const said = Promise.withResolvers<"public" | "near">();
-    let isOnItsWay = false;
-    this.said = (method, { requestId, resourceIPAddressSpace: from }) => {
-      if (method === "Network.responseReceivedExtraInfo") said.resolve(from === "Public" ? "public" : "near");
+    /** what goes out for that, and nothing else that may go out there */
+    let own: unknown;
+    this.said = (method, { requestId, request, networkId, response, redirectResponse, responseStatusCode: status }) => {
+      // of an answer that leads on it is told with what goes out next
+      const from = (method === "Network.requestWillBeSent" ? redirectResponse : method === "Network.responseReceived" ? response : undefined) as { url: string; remoteIPAddress?: string } | undefined;
+      if (from?.url === icon && from.remoteIPAddress) said.resolve(from.remoteIPAddress);
       if (method !== "Fetch.requestPaused") return;
-      // the first time it is held it has not gone out yet
-      void asks(isOnItsWay ? "Fetch.failRequest" : "Fetch.continueRequest", { requestId, ...isOnItsWay && { errorReason: "Aborted" } }).catch(() => undefined);
-      isOnItsWay = true;
+      const isFirst = own === undefined && (request as { url: string }).url === icon, leadsOn = Number(status) >= 300 && Number(status) < 400;
+      if (isFirst) own = networkId;
+      if (isFirst || leadsOn || networkId !== own) void asks("Fetch.continueRequest", { requestId }).catch(() => undefined);
+      // nothing goes on from there, and what has come is made to be nothing
+      else void (status === undefined ? asks("Fetch.failRequest", { requestId, errorReason: "Aborted" }) : asks("Fetch.continueResponse", { requestId, responseCode: 204, responseHeaders: [] })).catch(() => undefined);
     };
     await chrome.debugger.attach({ tabId }, "1.3");
-    this.isAsked = true;
+    this.askedIn = its;
     try {
-      await Promise.all([asks("Network.enable"), asks("Fetch.enable", { patterns: ["Request", "Response"].map((requestStage) => ({ urlPattern: "*", requestStage })) })]);
-      // until that has failed: what is held would come into the tab as soon as nobody holds it
-      await asks("Page.navigate", { url: `${origin}/favicon.ico` });
+      await Promise.all([
+        asks("Network.enable"), asks("Network.setCacheDisabled", { cacheDisabled: true }), asks("Network.setBypassServiceWorker", { bypass: true }),
+        asks("Fetch.enable", { patterns: ["Request", "Response"].map((requestStage) => ({ urlPattern: "*", requestStage })) }),
+      ]);
+      // they may have gone somewhere in it by now
+      if (await addressOf(tabId) !== EMPTY) return undefined;
+      await asks("Page.navigate", { url: icon });
       return await inTime(said.promise, TELLS_MS);
     } finally {
       this.said = () => { /* nothing is asked */ };
-      // nor has the person gone somewhere in it in that time
-      this.wentSomewhere ||= ((await asks("Target.getTargetInfo").catch(() => undefined))?.["targetInfo"] as { url?: string } | undefined)?.url !== "about:blank";
-      this.isAsked = false;
+      // or in that time
+      its.went ||= await addressOf(tabId).catch(() => undefined) !== EMPTY;
+      this.askedIn = undefined;
       await chrome.debugger.detach({ tabId }).catch(() => undefined);
     }
   }

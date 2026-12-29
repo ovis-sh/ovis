@@ -548,9 +548,9 @@ describe("where a document has come from", () => {
 
 describe("nobody can ask where a name leads, as in an extension", () => {
   const PRIVATE = "https://nas.test/";
-  /** Chrome alone says where a site answers from, and `asked` has who was asked for by itself. */
-  const alone = async (answers: Record<string, "public" | "near">): Promise<{ stand: Stand; asked: string[] }> => {
-    const asked: string[] = [], stand = new Stand(sites({ answers: async (origin) => { asked.push(origin); return answers[`${origin}/`]; } }));
+  /** Chrome alone says by which address a site answers, and `asked` has who was asked for by itself. */
+  const alone = async (answers: Record<string, string>): Promise<{ stand: Stand; asked: string[] }> => {
+    const asked: string[] = [], stand = new Stand(sites({ answers: async (origin) => { asked.push(origin); return answers[`${origin}/`]; }, networks: async () => ["192.168.0.7/24"] }));
     return { stand: await stand.begins(), asked };
   };
   const calls = (stand: Stand, of: RegExp, real: string): unknown[] => stand.asked.flatMap(({ method = "", params, sessionId }) => sessionId === real && of.test(method) ? [[method, params]] : []);
@@ -572,7 +572,7 @@ describe("nobody can ask where a name leads, as in an extension", () => {
 
   test("one of their networks, or of a proxy there, is told to nobody, and its tab is closed: also where it stood on the way to another", async () => {
     for (const from of ["192.168.0.9", "[fd7a:115c:a1e0::1]", "127.0.0.1", "100.100.1.2"]) {
-      const { stand, asked } = await alone({ [PRIVATE]: "public" }), { targetId } = await stand.opens();
+      const { stand, asked } = await alone({ [PRIVATE]: FAR }), { targetId } = await stand.opens();
       stand.told.length = 0;
       await stand.loads(targetId, PRIVATE, from);
       await settles();
@@ -587,7 +587,7 @@ describe("nobody can ask where a name leads, as in an extension", () => {
   });
 
   test("a window whose document stands there already comes once its site has said by itself where it answers from, and nobody hears of it before", async () => {
-    for (const [answer, comes] of [["public", true], ["near", false], [undefined, false]] as const) {
+    for (const [answer, comes] of [[FAR, true], ["192.168.0.9", false], [undefined, false]] as const) {
       const { stand, asked } = await alone(answer ? { [SITE]: answer } : {}), { targetId } = await stand.opens();
       await stand.loads(targetId, SITE);
       stand.told.length = 0;
@@ -599,7 +599,7 @@ describe("nobody can ask where a name leads, as in an extension", () => {
   });
 
   test("with plain http no such answer is good for one that stands there: its name may lead somewhere else by now", async () => {
-    const { stand, asked } = await alone({ [PLAIN]: "public" }), { targetId } = await stand.opens();
+    const { stand, asked } = await alone({ [PLAIN]: FAR }), { targetId } = await stand.opens();
     await stand.loads(targetId, SITE);
     await settles();
     stand.told.length = 0;
@@ -609,7 +609,7 @@ describe("nobody can ask where a name leads, as in an extension", () => {
   });
 
   test("a document that another extension gives has come from nowhere: its site is asked", async () => {
-    const { stand, asked } = await alone({ [SITE]: "public" }), { targetId } = await stand.opens();
+    const { stand, asked } = await alone({ [SITE]: FAR }), { targetId } = await stand.opens();
     stand.told.length = 0;
     await stand.loads(targetId, SITE, "");
     await settles();
@@ -620,7 +620,7 @@ describe("nobody can ask where a name leads, as in an extension", () => {
   });
 
   test("a file that a link has it fetch goes with nobody to say where it comes from: its site is asked before", async () => {
-    const { stand, asked } = await alone({ [SITE]: "public", [PRIVATE]: "near", [PLAIN]: "public" }), { targetId, real } = await stand.opens();
+    const { stand, asked } = await alone({ [SITE]: FAR, [PRIVATE]: "10.0.0.5", [PLAIN]: FAR }), { targetId, real } = await stand.opens();
     for (const [url, goes] of [[SITE, true], [PRIVATE, false], [PLAIN, false]] as const) {
       stand.says("Fetch.requestPaused", { requestId: url, frameId: targetId, resourceType: "Document", request: { url, headers: {} } }, real);
       await settles();

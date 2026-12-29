@@ -15,17 +15,17 @@ function event() {
 /** What this extension asks of Chrome, and what has become of it. This Chrome takes its time with who may debug it, and then lets nobody. */
 function browser(before: { local: object; session: object }) {
   const isFull = (): boolean => is.full, area = (all: Record<string, unknown>) => ({ all, get: async (name: string) => ({ [name]: all[name] }), set: async (what: object) => { if (isFull()) throw new Error("no space left"); Object.assign(all, structuredClone(what)); } });
-  const is = { closed: [] as number[], ungrouped: [] as number[], badge: "", alarms: new Set<string>(), reloads: 0, windows: 0, /** those tabs take until then to close */ closes: new Map<number, Promise<void>>(), /** a window takes until then to open */ opens: Promise.resolve(), /** the disk takes nothing */ full: false }, debugs = Promise.withResolvers<void>(), keys = new Map<string, unknown>(), tabs = new Set<number>();
+  const is = { closed: [] as number[], ungrouped: [] as number[], badge: "", alarms: new Set<string>(), reloads: 0, windows: 0, /** those tabs take until then to close */ closes: new Map<number, Promise<void>>(), /** a window takes until then to open */ opens: Promise.resolve(), /** Chrome takes until then to say on what it runs */ says: Promise.resolve(), /** the disk takes nothing */ full: false }, debugs = Promise.withResolvers<void>(), keys = new Map<string, unknown>(), tabs = new Set<number>();
   const onAlarm = event(), onUpdateAvailable = event(), onConnect = event(), onRemoved = event();
   const chrome = {
     storage: { local: area(before.local as Record<string, unknown>), session: area(before.session as Record<string, unknown>) },
     alarms: { onAlarm, create: async (name: string) => { is.alarms.add(name); }, clear: async (name: string) => is.alarms.delete(name) },
     action: { setBadgeText: async ({ text }: { text: string }) => { is.badge = text; }, setBadgeBackgroundColor: async () => undefined },
-    runtime: { onConnect, onUpdateAvailable, onInstalled: event(), onStartup: event(), getManifest: () => ({ version: "0.1.0" }), getPlatformInfo: async () => ({ os: "mac" }), reload: () => { is.reloads += 1; } },
+    runtime: { onConnect, onUpdateAvailable, onInstalled: event(), onStartup: event(), getManifest: () => ({ version: "0.1.0" }), getPlatformInfo: async () => { await is.says; return { os: "mac" }; }, reload: () => { is.reloads += 1; } },
     windows: { create: async () => { is.windows += 1; await is.opens; const id = 100 + is.windows; tabs.add(id); return { id: is.windows, tabs: [{ id }] }; } },
     tabs: {
       onRemoved, onCreated: event(), onUpdated: event(), group: async () => 1, query: async () => [], ungroup: async (id: number) => { is.ungrouped.push(id); },
-      create: async () => ({ id: 900 }), get: async (id: number) => ({ active: false, groupId: id === 13 ? -1 : id < 100 ? 3 : 1 }), remove: async (id: number) => { await is.closes.get(id); is.closed.push(id); if (tabs.delete(id)) onRemoved.comes(id); },
+      create: async () => ({ id: 900 + is.windows }), get: async (id: number) => { if (is.closed.includes(id)) throw new Error(`No tab with id: ${id}.`); return { active: false, groupId: id === 13 ? -1 : id < 100 ? 3 : 1 }; }, discard: async (id: number) => ({ id }), remove: async (id: number) => { await is.closes.get(id); is.closed.push(id); if (tabs.delete(id)) onRemoved.comes(id); },
     },
     tabGroups: { update: async () => undefined },
     debugger: { onEvent: event(), onDetach: event(), /** but at the empty tabs, of which it says that they are that */ attach: async ({ tabId }: { tabId: number }) => { if (tabId < 200) return; await debugs.promise; throw new Error("not here"); }, detach: async () => undefined, sendCommand: async () => ({ targetInfo: { url: "about:blank" } }) },
@@ -44,7 +44,7 @@ function ovis(at: string, left = false) {
     chromes.set(given.id, chrome);
     return chrome;
   };
-  const bridge = new Bridge({ identity: () => its, name: () => "home-pc", adds, heard: () => undefined, knows: (key) => [...chromes.values()].find((chrome) => chrome.key === key) });
+  const bridge = new Bridge({ identity: () => its, name: () => "home-pc", adds, tells: () => () => undefined, knows: (key) => [...chromes.values()].find((chrome) => chrome.key === key) });
   return { at, its, chromes, bridge, way: wayTo(() => bridge.comes(left || chromes.size > 0)), offers: async () => { const { hash } = await bridge.offers(), offer = offerIn(`${at}/settings${hash}`); if (typeof offer !== "object") throw new Error("nothing is offered there"); return offer; } };
 }
 
@@ -60,20 +60,28 @@ test("the worker of the extension: what an earlier one has left, who is let in, 
     WebSocket: function dials(address: string) { return all.find(({ at }) => address.startsWith(at.replace("http", "ws")))!.way.dials(address); },
     fetch: async (address: URL, how: RequestInit) => { if ((how as { targetAddressSpace?: string }).targetAddressSpace !== (address.origin === evil ? "public" : answers)) throw new TypeError("Failed to fetch"); },
   });
-  await import("./worker.ts");
   const { is, chrome, keys, debugs } = its, kept = (): unknown => chrome.storage.local.all["ovises"];
+  // Chrome keeps nothing just as it begins: whatever wakes it next has it begin once more
+  is.full = true;
+  await import("./worker.ts");
+  await until(() => is.closed.length === 2);
+  chrome.alarms.onAlarm.comes();
+  await new Promise((over) => { setImmediate(over); });
+  expect([kept(), old.way.wires.length]).toEqual([[known], 0]);
+  is.full = false;
+  chrome.alarms.onAlarm.comes();
 
   // tabs of before are closed, and their group with them, but for one that its person has taken out of it. The one that is known is gone to, and does not know this Chrome: so it is over
-  await until(() => is.closed.length === 2);
-  expect([is.closed, is.ungrouped, chrome.storage.session.all["tabs"]]).toEqual([[11, 12], [11, 12], []]);
+  await until(() => (chrome.storage.session.all["tabs"] as unknown[]).length === 0);
+  expect([new Set(is.closed), new Set(is.ungrouped)]).toEqual([new Set([11, 12]), new Set([11, 12])]);
   const told: FromWorker[] = [], /** so many pages were shown, one time or another */ pages = new Set<number>(), fromWindow = event(), closes = event();
   chrome.runtime.onConnect.comes({ postMessage: (what: FromWorker) => { told.push(structuredClone(what)); if ("ovises" in what) for (const one of what.ovises) pages.add(one.pages); }, onMessage: fromWindow, onDisconnect: closes });
-  const says = (what: FromWindow): void => { fromWindow.comes(what); }, shown = (): readonly Shown[] => told.findLast((one) => "ovises" in one)!.ovises, connects = async (what: Omit<FromWindow & { do: "connect" }, "do" | "as">): Promise<unknown> => {
+  const says = (what: FromWindow): void => { fromWindow.comes(what); }, shown = (): readonly Shown[] | undefined => told.findLast((one) => "ovises" in one)?.ovises, connects = async (what: Omit<FromWindow & { do: "connect" }, "do" | "as">): Promise<unknown> => {
     told.length = 0;
     says({ do: "connect", as: "Mina's MacBook", ...what });
     return (await until(() => told.find((one) => "connected" in one))).connected;
   };
-  await until(() => told.length > 0 && shown().length === 0);
+  await until(() => told.length > 0 && shown()?.length === 0);
   expect([kept(), keys.size, [...is.alarms]]).toEqual([[], 0, []]);
 
   // a site of the internet is not gone to at all, nor is one that does not answer
@@ -89,7 +97,7 @@ test("the worker of the extension: what an earlier one has left, who is let in, 
 
   expect(await connects({ offer, at: home.at })).toBeNull();
   const mine = { at: home.at, key: home.its.public_key, name: "home-pc", as: "Mina's MacBook" };
-  await until(() => shown().length === 1);
+  await until(() => shown()?.length === 1);
   expect([shown(), kept(), keys.size, [...is.alarms]]).toEqual([[{ ...mine, is: "here", pages: 0 }], [mine], 1, ["goes"]]);
   expect([...home.chromes.values()].map((one) => one.kept())).toMatchObject([{ name: "Mina's MacBook", mac: true }]);
 
@@ -98,14 +106,14 @@ test("the worker of the extension: what an earlier one has left, who is let in, 
   chrome.storage.local.all["ovises"] = [];
   is.full = true;
   says({ do: "connect", as: "Another name", offer: await home.offers(), at: home.at });
-  await until(() => shown()[0]?.as === "Another name");
+  await until(() => shown()?.[0]?.as === "Another name");
   is.full = false;
   // whatever is another then: the way there is cut for a moment
   home.way.wires.at(-1)!.cuts();
-  await until(() => shown()[0]?.is === "away");
-  await until(() => shown()[0]?.is === "here" && (kept() as unknown[]).length === 1);
+  await until(() => shown()?.[0]?.is === "away");
+  await until(() => shown()?.[0]?.is === "here" && (kept() as unknown[]).length === 1);
   expect(home.chromes.size).toBe(1);
-  expect([shown().length, [...keys.values()][0] === key, kept()]).toEqual([1, true, [{ ...mine, as: "Another name" }]]);
+  expect([shown()?.length, [...keys.values()][0] === key, kept()]).toEqual([1, true, [{ ...mine, as: "Another name" }]]);
 
   // a page is wanted: its window opens, and as long as that is there this one of it goes on
   const opened = Promise.withResolvers<void>();
@@ -138,12 +146,20 @@ test("the worker of the extension: what an earlier one has left, who is let in, 
   second.resolve();
   await until(() => is.reloads === 1);
   expect(chrome.storage.session.all["tabs"]).toEqual([]);
-  // one was there of each of the two, and the empty tabs are none
-  expect(pages).toEqual(new Set([0, 1, 2]));
+  // an empty tab is no page
+  expect(pages).toEqual(new Set([0, 1]));
 
-  // disconnected there it is forgotten on both sides
+  // disconnected there it is forgotten on both sides, also where it is just being connected once more
+  const platform = Promise.withResolvers<void>(), { length: wires } = home.way.wires;
+  is.says = platform.promise;
+  told.length = 0;
+  says({ do: "connect", as: "Mina's MacBook", offer: await home.offers(), at: home.at });
+  await until(() => home.way.wires.length > wires);
   says({ do: "leave", key: home.its.public_key });
-  await until(() => shown().length === 0 && home.chromes.size === 0);
+  await until(() => shown()?.length === 0 && home.chromes.size === 0);
+  platform.resolve();
+  expect((await until(() => told.find((one) => "connected" in one))).connected).toBe("late");
+  expect([shown(), home.chromes.size]).toEqual([[], 0]);
   await until(() => keys.size === 0 && is.alarms.size === 0);
   expect([kept(), is.badge]).toEqual([[], ""]);
   // nobody is told anything once that window is closed

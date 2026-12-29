@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, networkInterfaces, userInfo } from "node:os";
 import { join } from "node:path";
-import { offerIn } from "../../../../packages/browser/bridge.ts";
+import { HEARD, offerIn } from "../../../../packages/browser/bridge.ts";
 import { sites } from "../../../../packages/browser/sites.ts";
 import { BROWSER_CONTROL_END_REASONS, BROWSER_REFUSALS } from "../../../../packages/protocol/browser-panel.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
@@ -14,7 +14,7 @@ import { BrowserControls } from "./browser-control.ts";
 import { BrowserPanels, type PanelRefusal } from "./browser-panels.ts";
 import type { WAITS } from "./own-chrome.ts";
 import { OWN_CHROMES_FILE, OwnChromes } from "./own-chromes.ts";
-import { extension, wayTo } from "./own-bridge.test-helpers.ts";
+import { extension, hello, stranger, wayTo } from "./own-bridge.test-helpers.ts";
 import { Computer, until, WARNED } from "./own-computer.test-helpers.ts";
 import { door } from "./own-extension.ts";
 import { THIS_PC } from "./own-far.ts";
@@ -1047,6 +1047,31 @@ describe("a Chrome that has come by itself, and is disconnected here", () => {
     way.is.reached = true;
     await until(() => there.is.over && left().length === 0);
     expect(chromes.comes()).toBeUndefined();
+    await stops();
+  }));
+
+  test("one that hears late of an end before this one has not heard of this one", () => withTempDir("ovis-own-", async (dir) => {
+    const { chromes, there, id, left, way, stops } = await comes(dir), its = loadRelayIdentity(dir), again = async (): Promise<ReturnType<typeof stranger>> => stranger({ way, its }, { hello: hello(there.pair) });
+    way.is.reached = false;
+    way.wires[0]!.hangs();
+    chromes.leaves(id);
+    way.is.reached = true;
+    // it is told of that, and before it says that it has heard it they connect it once more, and disconnect it
+    const one = await again();
+    await until(() => one.heard.length > 0);
+    const { chrome: next, hash } = await chromes.offers(), offer = offerIn(`http://home-pc/${hash}`) as { secret: string }, second = await stranger({ way, its }, { hello: hello(there.pair, { secret: offer.secret }) });
+    await until(() => second.heard.length > 0);
+    way.wires.at(-1)!.cuts();
+    await until(() => chromes.shown()[0]!.is === "away");
+    expect([chromes.leaves(next), left()]).toEqual([true, [there.pair.key]]);
+    await one.says(HEARD);
+    await one.over;
+    expect([left(), chromes.comes() === undefined]).toEqual([[there.pair.key], false]);
+    // now it does
+    const last = await again();
+    await until(() => last.heard.length > 0);
+    await last.says(HEARD);
+    await until(() => left().length === 0);
     await stops();
   }));
 

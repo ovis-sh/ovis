@@ -18,10 +18,10 @@ export async function inTime<T>(given: Promise<T>, ms: number): Promise<T> {
   try { return await Promise.race([given, late]); } finally { clearTimeout(timer); }
 }
 
-/** Chrome changes nothing about its tabs while somebody drags one of them, and says so. It is asked for that again until they have let go of it, which nobody waits for longer than for an answer. */
+/** Chrome changes nothing about its tabs while somebody drags one of them, and says so. It is asked for that again until they have let go of it, or for `ms`: without that for no longer than somebody waits for an answer. */
 const DRAGS = /^Tabs cannot be edited right now/, DRAGS_MS = 25_000, ASKS_AGAIN_MS = 500;
-export async function onceDropped<T>(asks: () => Promise<T>): Promise<T> {
-  for (const until = Date.now() + DRAGS_MS; ;) {
+export async function onceDropped<T>(asks: () => Promise<T>, ms = DRAGS_MS): Promise<T> {
+  for (const until = Date.now() + ms; ;) {
     try { return await asks(); } catch (error) { if (Date.now() > until || !(error instanceof Error && DRAGS.test(error.message))) throw error; }
     await new Promise((goes) => { setTimeout(goes, ASKS_AGAIN_MS); });
   }

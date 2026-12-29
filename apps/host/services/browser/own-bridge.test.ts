@@ -1,18 +1,17 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
-import { type Answer, type FromChrome, fromOvis, HEARD, fromChrome, type FromOvis, type Hello, offerIn, proofOf, written } from "../../../../packages/browser/bridge.ts";
+import { type FromChrome, fromOvis, HEARD, fromChrome, type FromOvis, type Hello, offerIn, proofOf, written } from "../../../../packages/browser/bridge.ts";
 import { Line } from "../../../../packages/browser/line.ts";
-import { EXTENSION_PATH } from "../../../../packages/protocol/browser-control.ts";
-import { channelBinding, openClientSecureChannel, type SecureChannel, type Transport } from "../../../../packages/mux/relay-e2ee.ts";
+import { channelBinding } from "../../../../packages/mux/relay-e2ee.ts";
 import type { WAITS } from "../../../browser-extension/ovis.ts";
 import { CALL_WAIT_MS, type Message } from "./chrome-cdp.ts";
 import { Bridge, type BRIDGE_WAITS, BridgedChrome, FarGate, type KeptBridged, OFFER_MS } from "./own-bridge.ts";
-import { AT, extension, identity, keys, SITE, VERSION, wayTo } from "./own-bridge.test-helpers.ts";
+import { AT, extension, hello, identity, keys, SITE, stranger, VERSION, wayTo } from "./own-bridge.test-helpers.ts";
 import { until } from "./own-computer.test-helpers.ts";
 
 const HERE: Partial<typeof BRIDGE_WAITS> = { asks: 20, rarely: 40, hears: 60, back: 80, rests: 20, closes: 200, gives: 60_000 };
 
 /** An Ovis, whose people may offer it, and the Chromes that are connected to it. After a restart it is the next one with what was `kept`. */
-function ovis(its = identity(), kept: KeptBridged[] = [], waits: Partial<typeof BRIDGE_WAITS> = {}) {
+function ovis(its = identity(), kept: KeptBridged[] = [], waits: Partial<typeof BRIDGE_WAITS> = {}, name = "home-pc") {
   const chromes = new Map<string, BridgedChrome>(), ended: (number | undefined)[] = [], is = { awaited: false }, states: string[] = [], told: string[] = [];
   const adds = (given: KeptBridged): BridgedChrome => {
     // the one that was connected before by that key, as own-chromes.ts has it
@@ -22,10 +21,9 @@ function ovis(its = identity(), kept: KeptBridged[] = [], waits: Partial<typeof 
     return chrome;
   };
   for (const one of kept) adds(one);
-  const bridge = new Bridge({ identity: () => its, name: () => "home-pc", adds, heard: (key) => { told.push(key); }, knows: (key) => [...chromes.values()].find((chrome) => chrome.key === key) });
+  const bridge = new Bridge({ identity: () => its, name: () => name, adds, tells: (key) => () => { told.push(key); }, knows: (key) => [...chromes.values()].find((chrome) => chrome.key === key) });
   return { its, bridge, chromes, ended, is, states, /** the keys of those that have heard that nobody knows them here */ told, one: () => [...chromes.values()][0]!, kept: () => [...chromes.values()].map((chrome) => chrome.kept()), way: wayTo(() => bridge.comes(chromes.size > 0)) };
 }
-type Its = ReturnType<typeof ovis>;
 
 /** Both, connected as their person connects them. */
 async function connected(waits: { here?: Partial<typeof BRIDGE_WAITS>; there?: Partial<typeof WAITS> } = {}) {
@@ -35,22 +33,6 @@ async function connected(waits: { here?: Partial<typeof BRIDGE_WAITS>; there?: P
   const quiet = { onFrame: () => undefined, exits: [] as string[] };
   return { here, there, secret, opens: async () => here.one().openPage({ onFrame: quiet.onFrame, onExit: () => { quiet.exits.push("over"); } }), exits: quiet.exits };
 }
-
-/** Somebody who comes with a channel of their own, and says what they like. */
-async function stranger({ way, its }: Its, given: { key?: string; hello?: (channel: Uint8Array) => Promise<string | ArrayBuffer>; } = {}) {
-  const socket = way.dials(`ws://home-pc:7317${EXTENSION_PATH}`), heard: (string | ArrayBuffer)[] = [], over = Promise.withResolvers<number>(), open = Promise.withResolvers<void>();
-  const transport: Transport = { onmessage: null, onclose: null, onerror: null, send: (data) => { socket.send(data); }, close: (code, reason) => { socket.close(code, reason); } };
-  socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => { transport.onmessage?.({ data, isBinary: typeof data !== "string" }); };
-  socket.onclose = ({ code, reason }) => { transport.onclose?.(code, reason); over.resolve(code); };
-  await new Promise((opens) => { socket.onopen = opens; });
-  const channel: SecureChannel = await openClientSecureChannel(transport, { daemonPublicKeyB64: given.key ?? its.public_key, hybrid: true, events: { onopen: open.resolve, onmessage: (data) => { heard.push(data); }, onclose: (code) => { over.resolve(code ?? 0); } } });
-  await Promise.race([open.promise, over.promise]);
-  const says = async (what: string | ArrayBuffer): Promise<void> => { await channel.send(what).catch(() => undefined); };
-  if (given.hello) await says(await given.hello(channelBinding(channel)!));
-  return { channel, says, heard, over: over.promise, answers: () => heard.map((one) => typeof one === "string" ? JSON.parse(one) as Answer : one) };
-}
-/** What an extension with that key says first of all. */
-const hello = (pair: Awaited<ReturnType<typeof keys>>, more: Partial<Hello> = {}) => async (channel: Uint8Array): Promise<string> => JSON.stringify({ type: "hello", speaks: [1], key: pair.key, proof: await proofOf(pair.own, channel), name: "Chrome", ...VERSION, ...more });
 
 afterEach(() => { jest.useRealTimers(); });
 
@@ -132,6 +114,11 @@ describe("who is let in", () => {
     expect([here.kept(), here.one().is, exits]).toEqual([[{ id, name: "Mina's MacBook", extension: there.pair.key, mac: true }], "ready", ["over"]]);
     // the offer is used
     expect(here.bridge.withdraws(id)).toBe(false);
+  });
+
+  test("a PC of any name is one that it can be connected to", async () => {
+    const here = ovis(undefined, [], {}, "p".repeat(61)), there = await extension(here), offer = offerIn(`${AT}/${(await here.bridge.offers()).hash}`) as { secret: string; name: string };
+    expect([await there.ovis.begins(offer.secret), offer.name, there.ovis.known.name]).toEqual(["welcome", "p".repeat(60), "p".repeat(60)]);
   });
 
   test("two hellos at once let nobody in", async () => {
@@ -374,7 +361,7 @@ async function brokenInto() {
     },
     hears: (_: unknown, piece: Uint8Array) => { now?.line.takes(piece); }, cut: () => { now?.line.cut(); },
   } as unknown as BridgedChrome;
-  const way = wayTo(() => new Bridge({ identity: () => its, name: () => "home-pc", knows: () => chrome, adds: () => chrome, heard: () => undefined }).comes(true)), there = await extension({ way, its });
+  const way = wayTo(() => new Bridge({ identity: () => its, name: () => "home-pc", knows: () => chrome, adds: () => chrome, tells: () => () => undefined }).comes(true)), there = await extension({ way, its });
   expect(await there.ovis.begins("S".repeat(22))).toBe("welcome");
   return {
     way, there, hellos, is,

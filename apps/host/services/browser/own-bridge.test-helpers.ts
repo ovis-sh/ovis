@@ -2,9 +2,11 @@
  * Ovis's own extension in a Chrome of somebody's, for tests of what this PC does with one (own-bridge.ts). The extension's way to Ovis and
  * its gate are the real ones; what stands for something else is the network between the two, and Chrome.
  */
+import { type Answer, type Hello, proofOf } from "../../../../packages/browser/bridge.ts";
 import { Gate } from "../../../../packages/browser/gate.ts";
 import { toBase64Url } from "../../../../packages/crypto/base64url.ts";
-import { exportPublicKey, exportSecretKey, generateKeyPair } from "../../../../packages/mux/relay-e2ee.ts";
+import { channelBinding, exportPublicKey, exportSecretKey, generateKeyPair, openClientSecureChannel, type SecureChannel, type Transport } from "../../../../packages/mux/relay-e2ee.ts";
+import { EXTENSION_PATH } from "../../../../packages/protocol/browser-control.ts";
 import { Ovis, type OvisOptions, type WAITS } from "../../../browser-extension/ovis.ts";
 import type { RelayIdentity } from "../../relay/identity.ts";
 import { Cdp, type Message } from "./chrome-cdp.ts";
@@ -135,3 +137,19 @@ export async function extension({ way, its: { public_key: key } }: { readonly wa
   } satisfies OvisOptions);
   return { ovis, own, pair, is };
 }
+
+/** Somebody who comes with a channel of their own, and says what they like. */
+export async function stranger({ way, its }: { readonly way: Pick<ReturnType<typeof wayTo>, "dials">; readonly its: Pick<RelayIdentity, "public_key"> }, given: { key?: string; hello?: (channel: Uint8Array) => Promise<string | ArrayBuffer>; } = {}) {
+  const socket = way.dials(`ws://home-pc:7317${EXTENSION_PATH}`), heard: (string | ArrayBuffer)[] = [], over = Promise.withResolvers<number>(), open = Promise.withResolvers<void>();
+  const transport: Transport = { onmessage: null, onclose: null, onerror: null, send: (data) => { socket.send(data); }, close: (code, reason) => { socket.close(code, reason); } };
+  socket.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) => { transport.onmessage?.({ data, isBinary: typeof data !== "string" }); };
+  socket.onclose = ({ code, reason }) => { transport.onclose?.(code, reason); over.resolve(code); };
+  await new Promise((opens) => { socket.onopen = opens; });
+  const channel: SecureChannel = await openClientSecureChannel(transport, { daemonPublicKeyB64: given.key ?? its.public_key, hybrid: true, events: { onopen: open.resolve, onmessage: (data) => { heard.push(data); }, onclose: (code) => { over.resolve(code ?? 0); } } });
+  await Promise.race([open.promise, over.promise]);
+  const says = async (what: string | ArrayBuffer): Promise<void> => { await channel.send(what).catch(() => undefined); };
+  if (given.hello) await says(await given.hello(channelBinding(channel)!));
+  return { channel, says, heard, over: over.promise, answers: () => heard.map((one) => typeof one === "string" ? JSON.parse(one) as Answer : one) };
+}
+/** What an extension with that key says first of all. */
+export const hello = (pair: Awaited<ReturnType<typeof keys>>, more: Partial<Hello> = {}) => async (channel: Uint8Array): Promise<string> => JSON.stringify({ type: "hello", speaks: [1], key: pair.key, proof: await proofOf(pair.own, channel), name: "Chrome", ...VERSION, ...more });

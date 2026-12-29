@@ -304,8 +304,8 @@ export interface BridgeOptions {
   readonly name: () => string;
   /** the one that is connected by that key */
   readonly knows: (key: string) => BridgedChrome | undefined;
-  /** the one with that key has heard that it is not known here */
-  readonly heard: (key: string) => void;
+  /** the one with that key is told that it is not known here: what this answers is called once it has heard that */
+  readonly tells: (key: string) => () => void;
   /** connects another one, which has come by the offer of that `id`, in place of the one that was by that key */
   readonly adds: (kept: KeptBridged) => BridgedChrome;
 }
@@ -326,10 +326,12 @@ export class Bridge {
   private stopped = false;
 
   constructor(private readonly options: BridgeOptions) {}
+  /** This PC's, as long as one may be there (bridge.ts). */
+  private name(): string { return this.options.name().slice(0, 60); }
 
   /** Offers this Ovis to a Chrome that its person connects now, for a while. Another one before this is over with that. */
   async offers(): Promise<{ readonly id: string; readonly hash: string; readonly code: string }> {
-    const { identity, name } = this.options, id = crypto.randomUUID(), secret = toBase64Url(crypto.getRandomValues(new Uint8Array(16))), offer: Offer = { v: 1, key: identity().public_key, secret, name: name().slice(0, 60) };
+    const id = crypto.randomUUID(), secret = toBase64Url(crypto.getRandomValues(new Uint8Array(16))), offer: Offer = { v: 1, key: this.options.identity().public_key, secret, name: this.name() };
     this.withdraws();
     this.offer = { id, secret, over: setTimeout(() => { this.withdraws(id); }, OFFER_MS) };
     this.offer.over.unref();
@@ -354,7 +356,7 @@ export class Bridge {
     if (this.stopped || !(known || this.offer)) return undefined;
     // whoever has waited for longest gives way
     if (this.coming.size >= MOST_COMING) for (const leaves of [...this.coming].slice(0, 1)) leaves();
-    let channel: SecureChannel | undefined, chrome: BridgedChrome | undefined, /** one that hears that it is not known */ unknown: string | undefined, ends: (code?: number, reason?: string) => void = () => { /* it is not there yet */ }, greeted = false;
+    let channel: SecureChannel | undefined, chrome: BridgedChrome | undefined, /** it is told that it is not known, and says that it has heard so */ hasHeard: (() => void) | undefined, ends: (code?: number, reason?: string) => void = () => { /* it is not there yet */ }, greeted = false;
     const early: (string | ArrayBuffer)[] = [], transport: Transport = { onmessage: null, onclose: null, onerror: null, send() { /* it is not there yet */ }, close: (code, reason) => { ends(code, reason); } };
     const leaves = (): void => {
       this.coming.delete(leaves);
@@ -370,8 +372,8 @@ export class Bridge {
     };
     const hears = (data: string | ArrayBuffer): void => {
       if (!channel) return void early.push(data);
-      if (data === HEARD && unknown !== undefined) {
-        this.options.heard(unknown);
+      if (data === HEARD && hasHeard) {
+        hasHeard();
         return leaves();
       }
       if (chrome) return typeof data !== "string" ? chrome.hears(carrier, new Uint8Array(data)) : data === HEARD ? chrome.knows(carrier) : undefined;
@@ -384,13 +386,13 @@ export class Bridge {
         if (!its) return leaves();
         if ("why" in its) {
           // it is waited for until it has heard that, as long as for one that says nothing
-          if (its.why === "unknown") unknown = its.key;
-          return void carrier.answers({ type: "refused", why: its.why }).then(() => { if (unknown === undefined) leaves(); });
+          if (its.why === "unknown") hasHeard = this.options.tells(its.key);
+          return void carrier.answers({ type: "refused", why: its.why }).then(() => { if (!hasHeard) leaves(); });
         }
         this.coming.delete(leaves);
         clearTimeout(late);
         chrome = its.chrome;
-        chrome.comes(its.hello, carrier, its.speaks, this.options.name());
+        chrome.comes(its.hello, carrier, its.speaks, this.name());
       });
     };
     this.coming.add(leaves);

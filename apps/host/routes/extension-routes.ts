@@ -1,6 +1,7 @@
 import { EXTENSION_PATH } from "../../../packages/protocol/browser-control.ts";
 import { connectionData } from "../core/index.ts";
 import { jsonResponse, setRequestRoute } from "../platform/http.ts";
+import { comesFromNear } from "../services/access/access.ts";
 import { NO_ROUTE, type RouteAnswer, type RouteRequest } from "./route-request.ts";
 
 /** A page of the web says of itself which site it is of, and can say nothing else. */
@@ -14,7 +15,7 @@ const EXTENSION = /^chrome-extension:\/\/[a-p]{32}$/;
 export function extensionRoutes({ request, pathname, ctx, relayPeer, funnel }: RouteRequest): RouteAnswer {
   if (pathname !== EXTENSION_PATH) return NO_ROUTE;
   setRequestRoute(EXTENSION_PATH);
-  const isNear = relayPeer === undefined && !funnel, relay = isNear && EXTENSION.test(request.headers.get("origin") ?? "") ? ctx.services.chromes?.comes() : undefined;
+  const isNear = relayPeer === undefined && !funnel && comesFromNear(ctx.requestIP(request)?.address, request.headers), relay = isNear && EXTENSION.test(request.headers.get("origin") ?? "") ? ctx.services.chromes?.comes() : undefined;
   if (relay && ctx.upgrade(request, { data: connectionData({ relay, deviceId: undefined, readOnly: true }) })) return undefined;
   relay?.close();
   return jsonResponse({ error: { code: "not_found", message: `unknown endpoint ${pathname}` } }, 404);

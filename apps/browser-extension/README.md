@@ -44,6 +44,7 @@ Behind a proxy that has a private address, every site counts as one of a private
 | `activeTab` | To read, as the person presses the button, the address of that one page: Ovis offers itself there. |
 | `storage` | Which Ovis this Chrome is connected to, and under which name. |
 | `alarms` | To connect again after the PC was off or Chrome was asleep. |
+| `system.network` | To know which networks this computer is in: agents get no page from there, by whatever address. |
 
 It asks for no access to websites, and it counts and reports nothing. The key by which an Ovis knows this Chrome is made here
 and cannot be read, not even by the extension.
