@@ -186,12 +186,23 @@ export const MOVE_WAYS: Ways = {
     const { tabs, panes } = checkout();
     pc.put({ ...checkout(), tabs: [], panes: [] }, { ...pc.entities.get("workspace:refund") as ReturnType<typeof checkout>, tabs: [...(pc.entities.get("workspace:refund") as ReturnType<typeof checkout>).tabs, ...tabs], panes: [...(pc.entities.get("workspace:refund") as ReturnType<typeof checkout>).panes, ...panes] });
     await gone(undo);
+    // nor where somebody took it on before it was seen where it went
+    const refund = (pc.entities.get("workspace:refund") as ReturnType<typeof checkout>).tabs[0]!;
+    pc.onChange = (change) => { const made = does(change); if (change.do === "put") does({ do: "put", pane: "export", beside: "refund", side: "right", from: change.in, in: refund }); return made; };
+    await draws(page, head(page, "export"), pane(page, "retry"), .5, .06);
+    await page.mouse.up();
+    await see(line(page).getByRole("button", { name: "Go there" }));
+    await page.waitForTimeout(600);
+    equal(await undo.count(), 0);
+    does({ do: "put", pane: "export", beside: "pay", side: "right", from: refund, in: "pay-tab" });
+    await see(pane(page, "export"));
+    const before = moves(pc).length;
     // nor is there one to what another run did, where the same ids are other panes
     const answers = Promise.withResolvers<void>();
     pc.onChange = async (change) => { const made = does(change); await answers.promise; return made; };
     await draws(page, head(page, "export"), pane(page, "pay"), .1, .5);
     await page.mouse.up();
-    await until(() => moves(pc).length === 4);
+    await until(() => moves(pc).length === before + 1);
     pc.put({ ...pc.entities.get("pc") as Pc, run: "second" });
     await settles(page);
     answers.resolve();
@@ -224,6 +235,20 @@ export const MOVE_WAYS: Ways = {
     await until(() => (pc.preferences["pinnedTabs"] as string[]).length === 0);
     await line(page).getByRole("button", { name: "Undo" }).click();
     await see(page.locator("[data-tab='pay-tab'][data-pinned]"));
+    // also where the PC that keeps the pins is slow to take it away
+    Object.assign(pc.preferences, { pinnedTabs: ["local||term_export"] });
+    pc.put({ ...pc.entities.get("pc") as Pc, settings: projectNextSettings(pc.preferences) });
+    const writes = (): number => pc.parts.filter((path) => path.includes("preferences")).length, had = writes(), done = pc.preferencesPuts.length, answers = pc.hold(/preferences/);
+    await draws(page, head(page, "export"), page.locator("[data-tab^='made']"), .5, .5);
+    await page.mouse.up();
+    await until(() => writes() === had + 1);
+    await line(page).getByRole("button", { name: "Undo" }).click();
+    await until(() => shape(pc, "pay-tab").includes("export"));
+    await page.waitForTimeout(600);
+    equal(writes(), had + 1);
+    answers();
+    await until(() => pc.preferencesPuts.length === done + 2);
+    ok((pc.preferences["pinnedTabs"] as string[]).includes("local||term_export"));
   } },
 
   "into a workspace of the list goes a pane by its head and an agent by its row, with where it works on; and nothing goes to another PC": { ...DESK, async walk({ page, pc, open }) {

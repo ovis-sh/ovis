@@ -1,4 +1,4 @@
-import type { Change } from "../../protocol/v1.ts";
+import type { Change, Tab, Workspace } from "../../protocol/v1.ts";
 import { go } from "../go.ts";
 import { change, type Outcome } from "../layout.ts";
 import type { PcView } from "../pc.ts";
@@ -10,8 +10,10 @@ import { words } from "./move-words.ts";
 import { screenNow, short } from "./show.ts";
 import { type Back, type Held, tabWith } from "./targets.ts";
 
-/** What went along with a tab that joined another one: its name, `tabName`, and `names` where its pane is called so now, and its pin, which is gone. `before`: how its tab and its place stood, as the PC may tell of the move before it answers. */
-export interface After { before: string; tabName: string | undefined; names: string | undefined; pinned: boolean }
+/** What went along with a tab that joined another one: its name, `tabName`, and `names` where its pane is called so now, and its pin, which is gone once `unpinned` is over. `before`: how its tab and its place stood, as the PC may tell of the move before it answers. */
+export interface After { before: string; tabName: string | undefined; names: string | undefined; unpinned: Promise<void> | undefined }
+/** Whether it is where a change was to bring it: elsewhere somebody else has taken it on. */
+const isAt = (asks: Change | Back, { tab, workspace }: { tab: Tab; workspace: Workspace }): boolean => asks.do === "put" ? tab.id === asks.in : asks.do !== "own_tab" || workspace.id === asks.workspace && (asks.all === true || "pane" in tab.shape);
 /** So long the line stands, and so often it is looked whether Undo still leads back to what was. A PC tells of a move a moment after it answered. */
 const STANDS_MS = 10_000, LOOKS_MS = 250, TELLS_MS = 5_000;
 /** How the tab that it came from stands, and the one that it is in. */
@@ -20,7 +22,7 @@ export const standOf = (pc: PcView, from: string, pane: string): string => JSON.
 let ends = (): void => {};
 
 /** What became of a move, at the head of the screen, where it covers nothing that is typed: where that program is now, with the way back as long as nothing in those tabs stands otherwise, and the way there where it is not seen. */
-export function tellMoved(now: () => readonly PcView[], { pc: held, workspace, tab, pane }: Held, outcome: Outcome, back: Back | null, { before, tabName, names, pinned }: After): void {
+export function tellMoved(now: () => readonly PcView[], { pc: held, workspace, tab, pane }: Held, asks: Change, outcome: Outcome, back: Back | null, { before, tabName, names, unpinned }: After): void {
   ends();
   const stop = new AbortController(), { signal } = stop, { address } = held, run = runOf(held);
   const line = document.body.appendChild(document.createElement("div")), text = document.createElement("span");
@@ -65,7 +67,7 @@ export function tellMoved(now: () => readonly PcView[], { pc: held, workspace, t
       // not told yet: what stands there is what was
       if (stands === before && waited <= TELLS_MS) { waited += LOOKS_MS; return; }
       stood = stands;
-      if (back && leads(pc)) line.insertBefore(undo = button(words.undo, () => void goBack(back)), away);
+      if (back && isAt(asks, it) && leads(pc)) line.insertBefore(undo = button(words.undo, () => void goBack(back)), away);
     } else if (stands !== stood || !leads(pc)) { undo?.remove(); undo = undefined; }
     if (!seen && !there) line.insertBefore(there = button(words.there, () => { over(); go(linkTo(pc, pane.id)); }), away); else if (seen) { there?.remove(); there = undefined; }
     says(it.workspace.id === workspace.id && seen ? words.moved(short(one.title)) : words.isIn(short(one.title), nameOf(it.workspace)));
@@ -80,14 +82,16 @@ export function tellMoved(now: () => readonly PcView[], { pc: held, workspace, t
     const asks: Change = back.do === "swap" ? back : { ...back, from, ...run !== undefined && { run } }, outcome = await change(address, asks);
     if (!("pane" in outcome)) { there?.remove(); if (!signal.aborted) { failed(outcome); setTimeout(over, STANDS_MS); } return; }
     over();
-    if (tabName === undefined && !pinned) return;
+    if (tabName === undefined && !unpinned) return;
     // it has its tab again, which has the name and the pin that it had. What somebody has called it since stays
     for (let left = TELLS_MS; left > 0; left -= LOOKS_MS) {
-      const pc = pcNow(), it = pc && tabWith(pc, pane.id)?.tab;
+      const pc = pcNow(), at = pc && tabWith(pc, pane.id), it = at?.tab;
       if (pc && it && it.id !== from) {
+        if (!isAt(back, at)) return;
         const called = (): boolean => { const pc = pcNow(); return pc !== undefined && names !== undefined && paneOf(pc, pane.id)?.title === names; };
         if (tabName !== undefined && it.name === null && (names === undefined || called()) && "pane" in await change(address, { do: "name_tab", tab: it.id, name: tabName }) && called()) await change(address, { do: "name", pane: pane.id, name: "" });
-        if (pinned) await import("../tab-pins-edit.ts").then(({ pinTab }) => pinTab(ownOf(now()), pc, it, true));
+        await unpinned;
+        if (unpinned) await import("../tab-pins-edit.ts").then(({ pinTab }) => pinTab(ownOf(now()), pc, it, true));
         return;
       }
       await new Promise((go) => { setTimeout(go, LOOKS_MS); });

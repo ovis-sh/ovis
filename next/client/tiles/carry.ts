@@ -90,8 +90,8 @@ export function carry(now: () => readonly PcView[], what: () => Held | undefined
       const pcNow = now().find(({ address }) => address === pc.address);
       if (pcNow && paneOf(pcNow, pane.id)?.named || !("pane" in await change(pc.address, { do: "name", pane: pane.id, name: names }))) names = undefined;
     }
-    if (done && pins.length > 0) void import("../tab-pins-edit.ts").then(({ forget }) => forget(own, pins), () => {});
-    tellMoved(now, one, outcome, back, { before, tabName, names, pinned: pins.length > 0 } satisfies After);
+    const unpinned = done && pins.length > 0 ? import("../tab-pins-edit.ts").then(async ({ forget }) => void await forget(own, pins)).catch(() => {}) : undefined;
+    tellMoved(now, one, asks, outcome, back, { before, tabName, names, unpinned } satisfies After);
   };
   const lets = (what: Move, one: Held, lit?: Element, mark: [string, string] = ["data-onto", ""]): void => {
     light.waits();
