@@ -300,7 +300,11 @@ export class BrowserControls implements PanelPages {
     const roster = unseen.length > 0 ? await this.options.localSnapshot?.().catch(() => undefined) : undefined;
     if (!roster) return;
     // another agent may go on in it since, which this one does not have to know
-    for (const { control, agent } of unseen) if (control.agent === agent && !roster.panes.some((pane) => sameAgent(agent, agentIn(pane)))) control.rosterSeen = true;
+    for (const { control, agent } of unseen) if (control.agent === agent && !roster.panes.some((pane) => sameAgent(agent, agentIn(pane)))) {
+      control.rosterSeen = true;
+      // one that a person has stays, and is `left` from now on
+      this.changed(control.panelId);
+    }
     this.observe();
   }
 

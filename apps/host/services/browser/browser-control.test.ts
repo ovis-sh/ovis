@@ -399,6 +399,22 @@ describe("a stale address", () => {
     } finally { jest.useRealTimers(); }
   }));
 
+  it("a page that a person has stays as its agent goes that the kept roster never showed, and whoever lists those that are left hears of it", () => withTempDir("ovis-control-", async (dir) => {
+    jest.useFakeTimers();
+    try {
+      let now = [...TWO_TABS, NEW];
+      const fake = pages(), { controls, panelId, tick } = await setup(dir, fake.open, async () => roster(now));
+      await controls.start(panelId, "w1:p4");
+      controls.take(panelId);
+      expect(controls.left()).toEqual([]);
+      const told = new Promise<string[]>((resolve) => { controls.listen(() => { if (controls.left().length > 0) resolve(controls.left().map(({ pane }) => pane)); }); });
+      now = TWO_TABS;
+      tick(60_000);
+      jest.advanceTimersByTime(60_000);
+      expect([await told, fake.opened[0]!.closed]).toEqual([["w1:p4"], false]);
+    } finally { jest.useRealTimers(); }
+  }));
+
   it("a page that a person gives back stays, too, though the kept roster has long not shown the agent that goes on in it", () => withTempDir("ovis-control-", async (dir) => {
     jest.useFakeTimers();
     try {
