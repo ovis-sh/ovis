@@ -7915,15 +7915,20 @@ export const WAYS: Ways = {
         await page.evaluate(`puts("${id}")`);
         await page.keyboard.press("ControlOrMeta+a");
         await page.keyboard.press("ControlOrMeta+v");
-        await until(async () => await page.evaluate<string>(`document.querySelector("#${id}").${id === "plain" ? "value" : "textContent"}`) !== "");
         all.push((await page.evaluate<string>(`document.querySelector("#${id}").${id === "plain" ? "value" : "textContent"}`)).replace(/\s+/g, " ").trim());
         if (id === "rich") all.push(await page.evaluate<string>("[...document.querySelectorAll('#rich *')].filter((one) => one.children.length === 0 && Number(getComputedStyle(one).fontWeight) >= 600).map((one) => one.textContent).join()"));
         await page.evaluate("{ const one = document.querySelector('#plain, #rich'); if (one.id === 'plain') one.value = ''; else one.textContent = ''; }");
       }
       return all;
     };
-    deepEqual(await copies("getSelection().selectAllChildren(document.querySelector('.says p'))"), ["Look at src/pay/index.ts now.", "Look at src/pay/index.ts now.", "now"]);
-    deepEqual((await copies("{ const words = document.querySelector('.says .file .name').firstChild; getSelection().setBaseAndExtent(words, 0, words, 5); }")).slice(0, 2), ["index", "index"]);
+    // the ways beside this one have the same clipboard, and may put something else there in between: then all of it is done anew
+    const copied = async (marks: string, wanted: readonly string[]): Promise<void> => {
+      let all = await copies(marks);
+      for (let tries = 0; tries < 12 && all.slice(0, wanted.length).join("|") !== wanted.join("|"); tries++) all = await copies(marks);
+      deepEqual(all.slice(0, wanted.length), wanted);
+    };
+    await copied("getSelection().selectAllChildren(document.querySelector('.says p'))", ["Look at src/pay/index.ts now.", "Look at src/pay/index.ts now.", "now"]);
+    await copied("{ const words = document.querySelector('.says .file .name').firstChild; getSelection().setBaseAndExtent(words, 0, words, 5); }", ["index", "index"]);
   } },
 
   "a step, the changed files, a message and the list behind an @ name a file as an answer does": { async walk({ page, pc, open }) {
