@@ -123,7 +123,7 @@ function mergeRequestCommand(options: PullRequestOptions): readonly string[] | n
   if (path !== null) return [path];
   // Workspace servers on old-desktop, HostHatch and Mac mini use the same client through
   // home-server. Tests inject `gh`, which deliberately keeps the legacy path below.
-  if (options.gh !== undefined) return null;
+  if (options.gh !== undefined || Bun.which("tailscale") === null) return null;
   return ["ssh", process.env.MERGE_COORDINATOR_HOST ?? "home-server", "merge-request"];
 }
 
@@ -392,7 +392,7 @@ async function fetchPullRequestView(cwd: string, options: PullRequestOptions): P
     head_oid: headOid,
     merge_state: mergeState,
     merge_queue: mergeQueue,
-    mergeable: state === "open" && !draft && !mergeQueue && MERGEABLE_STATES.has(mergeState),
+    mergeable: state === "open" && !draft && MERGEABLE_STATES.has(mergeState) && (!mergeQueue || mergeRequestCommand(options) !== null),
     merge_method: method === "squash" || method === "rebase" ? method : "merge",
     checks: checksOf(pr["statusCheckRollup"]),
     threads: threads.slice(0, PULL_REQUEST_MAX_THREADS),

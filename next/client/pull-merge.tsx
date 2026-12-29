@@ -15,7 +15,7 @@ export interface Stands { title: string; state: "open" | "closed" | "merged"; dr
 function whyNot({ state, draft, merge_queue: queue, merge_state: how, mergeable }: Stands): string | null {
   if (mergeable) return null;
   const { not } = pw;
-  return state !== "open" ? not[state] : draft ? not.draft : queue ? not.queue : how === "blocked" || how === "behind" || how === "dirty" || how === "unknown" ? not[how] : not.other;
+  return state !== "open" ? not[state] : draft ? not.draft : how === "blocked" || how === "behind" || how === "dirty" || how === "unknown" ? not[how] : queue ? not.queue : not.other;
 }
 
 /** Whether the two are one and the same thing to merge. */
