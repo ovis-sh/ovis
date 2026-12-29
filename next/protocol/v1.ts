@@ -616,8 +616,8 @@ export const PageAct = z.object({
   across: z.optional(z.number()), down: z.optional(z.number()), front: z.optional(z.string()), document: z.optional(z.string()),
 });
 export type PageAct = z.infer<typeof PageAct>;
-/** Why a page is over that was in the person's own Chrome: `there` somebody has closed it or let go of it, that Chrome was `closed`, it was `away` for too long, or the page had come to what is `near` it and no site of the internet. */
-export const PageEnded = z.object({ chrome: z.string(), why: word(["there", "closed", "away", "near"], "there") });
+/** Why a page is over that was in the person's own Chrome: `there` somebody has closed it or let go of it, that Chrome was `closed`, it was `away` for too long, the page had come to what is `near` it and no site of the internet, or Chrome `warned` of the site and let nobody on. */
+export const PageEnded = z.object({ chrome: z.string(), why: word(["there", "closed", "away", "near", "warned"], "there") });
 export type PageEnded = z.infer<typeof PageEnded>;
 export const BrowserWord = z.discriminatedUnion("type", [
   z.object({ type: z.literal("page"), uses: z.boolean(), page: z.nullable(z.object({ url: z.optional(z.string()), title: z.optional(z.string()), pictured: z.optional(z.string()), wide: z.optional(z.number()), document: z.optional(z.string()), loading: z.boolean(), back: z.boolean(), forward: z.boolean(), taken: z.boolean(), driven: z.boolean(), other: z.optional(z.literal(true)), reason: z.optional(z.string()), shape: z.optional(z.string()), front: z.optional(z.string()), window: z.optional(z.literal(true)), dialog: z.optional(PageDialog), pick: z.optional(PagePick), file: z.optional(PageFile), note: z.optional(PageNote), blank: z.optional(z.literal(true)), chrome: z.optional(z.object({ name: z.string(), away: z.optional(z.literal(true)) })) })), ended: z.optional(PageEnded) }),
