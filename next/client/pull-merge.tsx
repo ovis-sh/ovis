@@ -49,15 +49,23 @@ export function Merge({ pc, number, repo, asks, view, anew, look }: { pc: PcView
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const endpoint = pcApi(pc, "workspace/pr/merge");
   const key = "ovis:merge:" + JSON.stringify([endpoint, repo, number, view.head_oid, view.base_ref]);
-  const [tracking, track] = useState(() => savedMerge(key));
-  const [retry, setRetry] = useState(false);
+  const current = useRef(key);
+  const [attempt, setAttempt] = useState(() => ({ key, id: savedMerge(key), retry: false }));
+  const tracking = attempt.key === key ? attempt.id : null, retry = attempt.key === key && attempt.retry;
+  // Keep the changed-head warning visible across a refresh. Only the operation belongs
+  // to the old commit. A late response can still be saved for that original target.
+  useEffect(() => {
+    if (current.current === key) return;
+    current.current = key;
+    setAttempt({ key, id: savedMerge(key), retry: false });
+    setSaid(whyNot(view) ?? pw.changed);
+  }, [key]);
   const refresh = useRef(look);
   useEffect(() => { refresh.current = look; }, [look]);
   const show = (result: MergeReply): void => {
     saveMerge(key, result);
-    if (!here.current) return;
-    track(result.pending ? result.id : null);
-    setRetry(result.retry);
+    if (!here.current || current.current !== key) return;
+    setAttempt({ key, id: result.pending ? result.id : null, retry: result.retry });
     setSaid(report(result));
     if (!result.pending) refresh.current();
   };
@@ -74,7 +82,7 @@ export function Merge({ pc, number, repo, asks, view, anew, look }: { pc: PcView
           if (!result.pending) return;
         } else if (answer.status === 404) {
           try { sessionStorage.removeItem(key); } catch { /* unavailable */ }
-          track(null);
+          setAttempt({ key, id: null, retry: false });
           setSaid(pw.verify);
           return;
         } else setSaid(pw.verifying);
@@ -123,7 +131,7 @@ export function Merge({ pc, number, repo, asks, view, anew, look }: { pc: PcView
     if (!here.current) return;
     setBusy(null);
     setSure(null);
-    if (failed) { setSaid(failed); look(); }
+    if (failed && current.current === key) { setSaid(failed); look(); }
   };
   return <div className="flex flex-col items-end gap-1.5 pt-4 sheet:items-stretch">
     {(said ?? why) !== null && <p role="status" className="text-sm text-dim wrap-anywhere">{said ?? why}{tracking && <code className="block text-xs">{tracking}</code>}</p>}
