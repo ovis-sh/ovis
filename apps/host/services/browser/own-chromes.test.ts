@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, networkInterfaces, userInfo } from "node:os";
 import { join } from "node:path";
+import { offerIn } from "../../../../packages/browser/bridge.ts";
 import { sites } from "../../../../packages/browser/sites.ts";
 import { BROWSER_CONTROL_END_REASONS, BROWSER_REFUSALS } from "../../../../packages/protocol/browser-panel.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
@@ -13,6 +14,7 @@ import { BrowserControls } from "./browser-control.ts";
 import { BrowserPanels, type PanelRefusal } from "./browser-panels.ts";
 import type { WAITS } from "./own-chrome.ts";
 import { OWN_CHROMES_FILE, OwnChromes } from "./own-chromes.ts";
+import { extension, wayTo } from "./own-bridge.test-helpers.ts";
 import { Computer, until, WARNED } from "./own-computer.test-helpers.ts";
 import { door } from "./own-extension.ts";
 import { THIS_PC } from "./own-far.ts";
@@ -1018,4 +1020,33 @@ test("a computer that this PC does not know is none to connect", () => withTempD
 
 test("each refusal says to the agent what it can do", () => {
   for (const code of ["browser_own_unsupported", "browser_own_none", "browser_own_asked", "browser_own_refused", "browser_own_away", "browser_own_address"] as const) expect(BROWSER_REFUSALS[code].message.length).toBeGreaterThan(80);
+});
+
+describe("a Chrome that has come by itself, and is disconnected here", () => {
+  /** One that is connected, and what is kept of those that have not heard of their end. */
+  async function comes(dir: string) {
+    const all = await ovis(dir, {}), way = wayTo(() => all.chromes.comes()), there = await extension({ way, its: loadRelayIdentity(dir) }), { chrome: id, hash } = await all.chromes.offers(), offer = offerIn(`http://home-pc/${hash}`);
+    if (typeof offer !== "object") throw new Error("nothing is offered");
+    expect(await there.ovis.begins(offer.secret)).toBe("welcome");
+    return { ...all, way, there, id, left: (): string[] => (JSON.parse(readFileSync(join(dir, OWN_CHROMES_FILE), "utf8")) as { left: string[] }).left };
+  }
+
+  test("nothing is kept of one that hears of it, and nobody may come any more", () => withTempDir("ovis-own-", async (dir) => {
+    const { chromes, there, id, left, stops } = await comes(dir);
+    expect(chromes.leaves(id)).toBe(true);
+    await until(() => there.is.over && left().length === 0);
+    expect(chromes.comes()).toBeUndefined();
+    await stops();
+  }));
+
+  test("one that was cut off without a word hears of it as it comes again, though it seemed to be there", () => withTempDir("ovis-own-", async (dir) => {
+    const { chromes, there, id, left, way, stops } = await comes(dir);
+    way.is.reached = false;
+    way.wires[0]!.hangs();
+    expect([chromes.shown()[0]!.is, chromes.leaves(id), left()]).toEqual(["ready", true, [there.pair.key]]);
+    way.is.reached = true;
+    await until(() => there.is.over && left().length === 0);
+    expect(chromes.comes()).toBeUndefined();
+    await stops();
+  }));
 });

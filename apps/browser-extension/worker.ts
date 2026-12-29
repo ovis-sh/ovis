@@ -14,8 +14,8 @@ import { Visit } from "./visit.ts";
 /** An Ovis that is not reached is tried again as often, also where Chrome has ended this meanwhile. */
 const WAKES = "goes", WAKES_MINUTES = 1;
 
-/** by the key of each, and the tabs that stand open here for those that have any */
-const all = new Map<string, Ovis>(), tabs = new Map<Ovis, readonly number[]>();
+/** by the key of each, and what stands open here for them, by the visit that it is of: one may be closing still as the next one opens */
+const all = new Map<string, Ovis>(), visits = new Map<object, { readonly of: Ovis; readonly tabs: readonly number[] }>();
 /** the windows behind the button that are open */
 const windows = new Set<chrome.runtime.Port>();
 /** those that are being connected anew: the one of before is over with that, and what is kept of it stays */
@@ -31,7 +31,7 @@ function only(name: string, value: unknown, does: () => Promise<unknown>): void 
 }
 
 /** The one that keeps the window is none of them. */
-const pagesOf = (ovis: Ovis): number => Math.max(0, (tabs.get(ovis)?.length ?? 0) - 1);
+const pagesOf = (ovis: Ovis): number => [...visits.values()].reduce((sum, { of, tabs }) => of === ovis ? sum + tabs.length - 1 : sum, 0);
 const shown = (): FromWorker => ({ ovises: [...all.values()].map((ovis) => ({ ...ovis.known, is: ovis.is, ...ovis.why && { why: ovis.why }, pages: pagesOf(ovis) })) });
 
 /** Something is another, that is kept or shown. Much of it changes at once. */
@@ -46,7 +46,7 @@ function tells(): void {
     only("wakes", known.length > 0, () => known.length > 0 ? chrome.alarms.create(WAKES, { periodInMinutes: WAKES_MINUTES }) : chrome.alarms.clear(WAKES));
     for (const window of windows) window.postMessage(shown());
     // a newer one of this would close the pages of an agent that is at work
-    if (updates && tabs.size === 0) chrome.runtime.reload();
+    if (updates && visits.size === 0) chrome.runtime.reload();
   });
 }
 
@@ -54,14 +54,17 @@ function made(known: Known): Ovis {
   const ovis: Ovis = new Ovis(known, {
     dials: (address) => new WebSocket(address), keys: () => keyFor(known.key),
     about: async () => ({ chrome: /Chrome\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? "", version: chrome.runtime.getManifest().version, mac: (await chrome.runtime.getPlatformInfo()).os === "mac" }),
-    visits: (options) => new Visit({
-      ...options, homes: [new URL(known.at).hostname, TAILNETS],
-      has: (its) => {
-        if (its.length > 0) tabs.set(ovis, its); else tabs.delete(ovis);
-        aside(() => has([...tabs.values()].flat()));
-        tells();
-      },
-    }),
+    visits: (options) => {
+      const its = {};
+      return new Visit({
+        ...options, homes: [new URL(known.at).hostname, TAILNETS],
+        has: (tabs) => {
+          if (tabs.length > 0) visits.set(its, { of: ovis, tabs }); else visits.delete(its);
+          aside(() => has([...visits.values()].flatMap((one) => one.tabs)));
+          tells();
+        },
+      });
+    },
     changed: tells,
     over: () => {
       if (all.get(known.key) !== ovis) return;

@@ -81,3 +81,9 @@ describe("what is said on the line", () => {
     for (const cdp of messages) expect(fromChrome(written({ cdp }))).toEqual({ cdp });
   });
 });
+
+test("an address that somebody has made up breaks nothing", () => {
+  const says = (what: unknown): string => `https://evil.test/#my-chrome=${Buffer.from(JSON.stringify(what)).toString("base64url")}`;
+  expect([{ v: { toString: 0 } }, { v: "2" }, { v: [2] }, null, 7, [], { v: 1 }].map((what) => offerIn(says(what)))).toEqual(Array.from({ length: 7 }, () => undefined));
+  expect(offerIn(says({ v: 2 }))).toBe("newer");
+});

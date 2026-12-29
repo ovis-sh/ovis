@@ -217,13 +217,15 @@ export class Ovis {
     this.options.changed();
     return visit;
   }
-  /** Closes all that stands open there for it. */
-  private async closes(): Promise<void> {
+  /** Closes all that stands open there for it. Over once all of it is closed, whoever has asked for that. */
+  private closes(): Promise<void> {
     const { visit } = this;
     clearTimeout(this.gone);
     this.visit = undefined;
-    await visit?.closes();
+    if (visit) this.closing = Promise.all([this.closing, visit.closes()]).then(() => undefined);
+    return this.closing;
   }
+  private closing: Promise<void> = Promise.resolve();
 
   /** The person ends what its agents do here. */
   async stops(): Promise<void> {

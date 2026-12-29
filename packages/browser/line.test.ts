@@ -190,6 +190,16 @@ describe("the line between Ovis and its extension", () => {
   });
 });
 
+test("a part that is shorter than it could be is none: any number of those would wait here", () => {
+  const one = end(), empty = end();
+  one.line.goes(one.sends, 0);
+  one.line.takes(Uint8Array.of(0));
+  empty.line.goes(empty.sends, 0);
+  // the last one may be of any length
+  empty.line.takes(Uint8Array.of(1));
+  expect([one.fails, empty.fails, empty.heard]).toEqual([["it says what nobody knows"], [], [{ nth: -1, holds: false, size: 0 }]]);
+});
+
 describe("whether the other end is there", () => {
   afterEach(() => { jest.useRealTimers(); });
   /** What was asked at which second, and when it was given up. `answers`: until when the other end does so. */

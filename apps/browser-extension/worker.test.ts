@@ -15,7 +15,7 @@ function event() {
 /** What this extension asks of Chrome, and what has become of it. This Chrome takes its time with who may debug it, and then lets nobody. */
 function browser(before: { local: object; session: object }) {
   const area = (all: Record<string, unknown>) => ({ all, get: async (name: string) => ({ [name]: all[name] }), set: async (what: object) => { Object.assign(all, structuredClone(what)); } });
-  const is = { closed: [] as number[], ungrouped: [] as number[], badge: "", alarms: new Set<string>(), reloads: 0, windows: 0 }, debugs = Promise.withResolvers<void>(), keys = new Map<string, unknown>(), tabs = new Set<number>();
+  const is = { closed: [] as number[], ungrouped: [] as number[], badge: "", alarms: new Set<string>(), reloads: 0, windows: 0, /** those tabs take until then to close */ closes: new Map<number, Promise<void>>() }, debugs = Promise.withResolvers<void>(), keys = new Map<string, unknown>(), tabs = new Set<number>();
   const onAlarm = event(), onUpdateAvailable = event(), onConnect = event(), onRemoved = event();
   const chrome = {
     storage: { local: area(before.local as Record<string, unknown>), session: area(before.session as Record<string, unknown>) },
@@ -25,7 +25,7 @@ function browser(before: { local: object; session: object }) {
     windows: { create: async () => { is.windows += 1; const id = 100 + is.windows; tabs.add(id); return { id: is.windows, tabs: [{ id }] }; } },
     tabs: {
       onRemoved, onCreated: event(), onUpdated: event(), group: async () => 1, query: async () => [], ungroup: async (id: number) => { is.ungrouped.push(id); },
-      create: async () => ({ id: 900 }), get: async () => ({ active: false }), remove: async (id: number) => { is.closed.push(id); if (tabs.delete(id)) onRemoved.comes(id); },
+      create: async () => ({ id: 900 }), get: async () => ({ active: false }), remove: async (id: number) => { await is.closes.get(id); is.closed.push(id); if (tabs.delete(id)) onRemoved.comes(id); },
     },
     tabGroups: { update: async () => undefined },
     debugger: { onEvent: event(), onDetach: event(), attach: async () => { await debugs.promise; throw new Error("not here"); }, detach: async () => undefined, sendCommand: async () => ({}) },
@@ -105,9 +105,19 @@ test("the worker of the extension: what an earlier one has left, who is let in, 
   chrome.runtime.onUpdateAvailable.comes();
   await until(() => told.some((one) => "ovises" in one));
   expect(is.reloads).toBe(0);
+  const [first, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()], keepers = (): number[] => (chrome.storage.session.all["tabs"] as number[]).filter((id) => id < 200);
+  is.closes.set(101, first.promise).set(102, second.promise);
   says({ do: "stop", key: home.its.public_key });
   debugs.resolve();
   expect(await page).toBe("it did not");
+  // the next one opens while that closes still: each is known until it is closed itself
+  const next = [...home.chromes.values()][0]!.openPage({ onFrame: () => undefined, onExit: () => undefined }).then(() => "it came", () => "it did not");
+  await until(() => is.windows === 2 && keepers().join() === "101,102");
+  first.resolve();
+  await until(() => keepers().join() === "102");
+  expect(is.reloads).toBe(0);
+  expect(await next).toBe("it did not");
+  second.resolve();
   await until(() => is.reloads === 1);
   expect(chrome.storage.session.all["tabs"]).toEqual([]);
 

@@ -82,7 +82,7 @@
     "message": "이미 썼거나 시간이 지났어요. Ovis에서 ‘이 Chrome 연결’을 다시 눌러 주세요."
   },
   "extension": {
-    "message": "이 확장 프로그램이 그 Ovis보다 오래됐어요. Chrome이 알아서 업데이트해요."
+    "message": "이 확장 프로그램이 그 Ovis보다 오래됐어요. chrome://extensions 화면에서 업데이트해 주세요."
   },
   "ovis": {
     "message": "그 Ovis가 이 확장 프로그램보다 오래됐어요. Ovis를 업데이트하고 다시 해 주세요."

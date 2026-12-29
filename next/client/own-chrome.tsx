@@ -55,14 +55,14 @@ const IN_CHROME = /Chrome\/\d/.test(navigator.userAgent) && !/Android|Mobile/.te
 /** Where another computer has this page, too: none, where the PC has it for itself alone. */
 const ELSEWHERE = /^(?:localhost|127\..*|\[::1\])$/.test(location.hostname) ? null : location.origin;
 /** The Chrome that this page is in connects itself, by Ovis's own extension. That reads what is offered in the address of the page, as somebody presses its button there. */
-function Offered({ offer: { hash, code, ms }, onLate }: { offer: ChromeOffer; onLate: () => void }) {
+function Offered({ offer: { hash, code }, until, onLate }: { offer: ChromeOffer; until: number; onLate: () => void }) {
   const late = useRef(onLate);
   late.current = onLate;
   useEffect(() => {
-    const stands = (hash: string): void => history.replaceState(history.state, "", location.pathname + location.search + hash), ends = setTimeout(() => late.current(), ms);
+    const stands = (hash: string): void => history.replaceState(history.state, "", location.pathname + location.search + hash), ends = setTimeout(() => late.current(), until - Date.now());
     stands(hash);
     return () => { clearTimeout(ends); if (location.hash === hash) stands(""); };
-  }, [hash, ms]);
+  }, [hash, until]);
   return <ol className="flex flex-col gap-4">
     <Step n={1} is={0} title={t.adds}>{t.addsHow}</Step>
     <Step n={2} is={0} title={t.presses}>{t.pressesHow}</Step>
@@ -72,7 +72,7 @@ function Offered({ offer: { hash, code, ms }, onLate }: { offer: ChromeOffer; on
 
 /** The way to a Chrome of the person's own: they say which computer has it, and what is waited for there its PC tells. `begun`: one that is on its way already. */
 export function ConnectChrome({ pc, begun, onClose }: { pc: PcView; begun: OwnChrome | null; onClose: () => void }) {
-  const [found, setFound] = useState<ChromeComputers | "failed" | null>(null), [looks, setLooks] = useState(0), [mine, setMine] = useState<{ id: string; name: string; offer?: ChromeOffer } | null>(begun), [late, setLate] = useState(false), [busy, setBusy] = useState<string | null>(null), [failed, setFailed] = useState(false);
+  const [found, setFound] = useState<ChromeComputers | "failed" | null>(null), [looks, setLooks] = useState(0), [mine, setMine] = useState<{ id: string; name: string; offer?: ChromeOffer; until?: number } | null>(begun), [late, setLate] = useState(false), [busy, setBusy] = useState<string | null>(null), [failed, setFailed] = useState(false);
   const host = hostOf(pc), known = (id: string): OwnChrome | undefined => chromesIn(pcOf(pc))?.find((one) => one.id === id), one = mine && known(mine.id), stopped = one?.is === "stopped" || (late && !one), at = !one || stopped ? 0 : isConnected(one) ? STEPS.length : (STEPS as readonly string[]).indexOf(one.is);
   /** That one comes here by itself: only to the PC that this page is of, whose address the page has. */
   const comes = found !== null && found !== "failed" && found.extension === true && SERVED && pc.id === null;
@@ -93,10 +93,14 @@ export function ConnectChrome({ pc, begun, onClose }: { pc: PcView; begun: OwnCh
     const its = id === undefined ? undefined : now.current(id);
     if (id !== undefined && !(its && isConnected(its))) void ask(pc, { do: "leave", chrome: id }).catch(() => {});
   };
-  const offers = (): Promise<void> => act({ do: "offer" }, "", async (answer) => { const offer = ChromeOffer.parse(await answer.json()); if (closed.current) leave(offer.chrome); else { setLate(false); setMine({ id: offer.chrome, name: "", offer }); } });
+  const offers = (): Promise<void> => {
+    // the PC counts from when it was asked, or a little later
+    const asked = Date.now();
+    return act({ do: "offer" }, "", async (answer) => { const offer = ChromeOffer.parse(await answer.json()); if (closed.current) leave(offer.chrome); else { setLate(false); setMine({ id: offer.chrome, name: "", offer, until: asked + offer.ms }); } });
+  };
   const alert = failed && <p role="alert" className="text-xs text-blocked">{t.notDone}</p>, only = <p className="flex gap-2.5 border-t border-hair pt-4 text-xs text-dim"><LockKeyhole size={14} className="mt-px flex-none" aria-hidden /><span className="min-w-0">{(mine?.offer ? t.onlyOwn : t.only)(host)}</span></p>;
   return <Window title={!mine ? t.heading : stopped ? t.stopped : at === STEPS.length ? t.done(one?.name ?? mine.name) : mine.offer ? t.headingThis : t.heading} wide onClose={() => { closed.current = true; leave(); onClose(); }}
-    foot={stopped ? <><button type="button" className={BTN} onClick={() => { leave(); setMine(null); }}>{t.other}</button><button type="button" className={BTN_PRIMARY} disabled={busy !== null} onClick={() => void (one ? act({ do: "again", chrome: one.id }, one.id) : offers())}>{t.again}</button></> : at === STEPS.length && <button type="button" className={BTN_PRIMARY} onClick={onClose}>{t.close}</button>}>
+    foot={stopped ? <><button type="button" className={BTN} onClick={() => { leave(); setLate(false); setMine(null); }}>{t.other}</button><button type="button" className={BTN_PRIMARY} disabled={busy !== null} onClick={() => void (one ? act({ do: "again", chrome: one.id }, one.id) : offers())}>{t.again}</button></> : at === STEPS.length && <button type="button" className={BTN_PRIMARY} onClick={onClose}>{t.close}</button>}>
     <div className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-5 pt-1 pb-5">
       {!mine ? <>
         <p className="text-text">{t.lead}</p>
@@ -109,7 +113,7 @@ export function ConnectChrome({ pc, begun, onClose }: { pc: PcView; begun: OwnCh
         {alert}
         <p className="text-xs text-dim">{t.others(host)}</p>
         {only}
-      </> : stopped ? <><p role="alert" className="text-text">{t.whys(host)[one ? one.why ?? "other" : "late"]}</p>{alert}</> : mine.offer && !one ? <><Offered offer={mine.offer} onLate={() => setLate(true)} />{only}</> : at === STEPS.length ? <p className="text-text">{t.next}</p> : <>
+      </> : stopped ? <><p role="alert" className="text-text">{t.whys(host)[one ? one.why ?? "other" : "late"]}</p>{alert}</> : mine.offer && !one ? <><Offered offer={mine.offer} until={mine.until ?? 0} onLate={() => setLate(true)} />{only}</> : at === STEPS.length ? <p className="text-text">{t.next}</p> : <>
         <ol className="flex flex-col gap-4">
           <Step n={1} is={0 - at} title={t.reach(mine.name)}><Spins />{t.reaches}</Step>
           <Step n={2} is={1 - at} title={t.extension}>{t.extensionHow(mine.name)}</Step>

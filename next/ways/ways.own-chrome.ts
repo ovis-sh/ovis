@@ -86,6 +86,14 @@ export const OWN_CHROME_WAYS: Ways = {
     pc.offer = { ...pc.offer, code: "WXYZ-6789", ms: 600_000 };
     await button(failed, "Try again").click();
     await see(window(page, "Connect this Chrome").getByText("WXYZ-6789", { exact: true }));
+    // whoever goes back to choose one hears no more of the one before
+    pc.offer = { ...pc.offer, ms: 300 };
+    await window(page, "Connect this Chrome").getByRole("button", { name: "Close" }).click();
+    await button(page, "Connect").click();
+    await button(window(page, "Connect my Chrome"), "Connect this Chrome").click();
+    await button(failed, "Another computer").click();
+    await see(button(window(page, "Connect my Chrome"), "Connect this Chrome"));
+    equal(await button(page, "Try again").count(), 0);
   } },
   "whoever connects their own Chrome says which computer has it, hears what to press there, and why it was not connected": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");

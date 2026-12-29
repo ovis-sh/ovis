@@ -14,6 +14,8 @@ It is not in Chrome's store yet, and an Ovis takes one only where it is started 
 4. Go to **Settings → Browser → My Chrome → Connect → Connect this Chrome**, and press the extension's button while that page
    is open. Both show the same code.
 
+One that was loaded so does not update itself: build it again, and press the round arrow at it on `chrome://extensions`.
+
 ## What it holds back by itself
 
 The gate between an agent and the browser is in the extension, not in the server
@@ -25,7 +27,8 @@ The gate between an agent and the browser is in the extension, not in the server
   what it wants of a short list, and a script by its name: the extension runs its own text of each, and takes no code from
   anybody.
 - Pages of private networks and of Ovis itself are refused, whatever a name leads to.
-- It connects only to an Ovis that answers from the person's own network ([near.ts](near.ts)).
+- It is connected only to an Ovis that answers from the person's own network ([near.ts](near.ts)). From then on it goes by the
+  key of that Ovis: whoever else answers at its address is told nothing.
 
 What it cannot hold back: a server that somebody has broken into can still have pages opened there in which the person is
 signed in, and read them. The question whether an agent may do that is asked in Ovis, not here.

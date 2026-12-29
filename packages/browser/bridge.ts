@@ -73,9 +73,9 @@ export const offered = (offer: Offer): string => OFFERED + toBase64Url(new TextE
 export function offerIn(address: string): Offer | "newer" | undefined {
   const { hash } = URL.canParse(address) ? new URL(address) : { hash: "" };
   if (!hash.startsWith(OFFERED) || hash.length > 1_000) return undefined;
-  let given: unknown;
-  try { given = JSON.parse(new TextDecoder().decode(fromBase64Url(hash.slice(OFFERED.length)))); } catch { return undefined; }
-  return Offer.safeParse(given).data ?? (Number((given as { v?: unknown } | null)?.v) > 1 ? "newer" : undefined);
+  let given: { readonly v?: unknown } | null;
+  try { given = JSON.parse(new TextDecoder().decode(fromBase64Url(hash.slice(OFFERED.length)))) as typeof given; } catch { return undefined; }
+  return Offer.safeParse(given).data ?? (typeof given?.v === "number" && given.v > 1 ? "newer" : undefined);
 }
 
 /** What somebody sees of it in both places, to be sure that the one is of the other: a site could show an offer of its own. */

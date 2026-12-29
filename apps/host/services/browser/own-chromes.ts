@@ -106,10 +106,7 @@ export class OwnChromes {
       ...options.bridge,
       knows: (key) => {
         // it hears now that it is one no more
-        if (this.left.includes(key)) {
-          this.left = this.left.filter((one) => one !== key);
-          this.saves();
-        }
+        this.hasHeard(key);
         return [...this.all.values()].map(({ chrome }) => chrome).find((chrome): chrome is BridgedChrome => chrome instanceof BridgedChrome && chrome.key === key);
       },
       adds: (kept) => {
@@ -241,7 +238,7 @@ export class OwnChromes {
     const { chrome } = one;
     one.yes = [];
     this.all.delete(id);
-    if (chrome instanceof BridgedChrome && chrome.is !== "ready") this.left = [...left, chrome.key].slice(-MOST_LEFT);
+    if (chrome instanceof BridgedChrome) this.left = [...left, chrome.key].slice(-MOST_LEFT);
     for (const asking of [...this.asking.values()]) if (asking.chrome === id) this.drops(asking);
     this.options.over(id, BROWSER_CONTROL_END_REASONS.ownDisconnected);
     try { this.writes(); } catch (error) {
@@ -253,9 +250,15 @@ export class OwnChromes {
       }
       this.saved = "";
     }
-    const going = chrome.forgets().catch(() => undefined).finally(() => { this.going.delete(going); });
+    const going = Promise.resolve(chrome.forgets()).then((heard) => { if (heard === true && chrome instanceof BridgedChrome) this.hasHeard(chrome.key); }).catch(() => undefined).finally(() => { this.going.delete(going); });
     this.going.add(going);
     return true;
+  }
+  /** That one knows that it is connected no more, and does not come again. */
+  private hasHeard(key: string): void {
+    if (!this.left.includes(key)) return;
+    this.left = this.left.filter((one) => one !== key);
+    this.saves();
   }
   /** Takes back that the agent in that pane may work there. */
   forbids(id: string, pane: string): boolean {

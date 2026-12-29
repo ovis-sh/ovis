@@ -82,7 +82,7 @@
     "message": "すでに使われたか、期限が切れています。Ovis で「この Chrome を接続」をもう一度押してください。"
   },
   "extension": {
-    "message": "この拡張機能は、その Ovis には古すぎます。Chrome が自動で更新します。"
+    "message": "この拡張機能は、その Ovis には古すぎます。chrome://extensions の画面で更新してください。"
   },
   "ovis": {
     "message": "その Ovis は、この拡張機能には古すぎます。Ovis を更新してから、もう一度試してください。"

@@ -189,9 +189,10 @@ export class BridgedChrome {
   }
   /** Something has come by that carrier. */
   hears(carrier: Carrier, piece: Uint8Array): void { if (carrier === this.carrier) this.line?.line.takes(piece); }
-  /** That carrier is gone. The pages stand as they stood there, and wait for the next one. */
-  cut(carrier: Carrier): void {
+  /** That carrier is gone. The pages stand as they stood there, and wait for the next one. `byIt`: the extension has ended it. */
+  cut(carrier: Carrier, byIt = false): void {
     if (carrier !== this.carrier) return;
+    this.knows?.(byIt);
     this.carrier = undefined;
     this.watched();
     this.line?.line.cut();
@@ -276,12 +277,19 @@ export class BridgedChrome {
     };
     return leaving.over;
   }
-  /** The person ends it: it hears that at once, or as it comes the next time. */
-  async forgets(): Promise<void> {
+  /** The person ends it: it hears that now, or as it comes the next time. Says whether it has: it ends the way with that. */
+  async forgets(): Promise<boolean> {
     await this.lets();
-    await this.carrier?.answers({ type: "refused", why: "unknown" });
-    this.carrier?.closes();
+    const { carrier } = this;
+    if (!carrier) return false;
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    this.knows = resolve;
+    void carrier.answers({ type: "refused", why: "unknown" });
+    const heard = await inTime(promise, this.waits.closes).catch(() => false);
+    carrier.closes();
+    return heard;
   }
+  private knows: ((byIt: boolean) => void) | undefined;
 
   /** It comes by itself. */
   async connects(): Promise<void> { /* nobody goes there */ }
@@ -392,8 +400,9 @@ export class Bridge {
         ends = () => { /* it is gone */ };
         this.coming.delete(leaves);
         clearTimeout(late);
+        // before the channel hears of it, which has no word for who has ended it
+        chrome?.cut(carrier, code === 1_000);
         transport.onclose?.(code, reason);
-        chrome?.cut(carrier);
       },
     };
   }

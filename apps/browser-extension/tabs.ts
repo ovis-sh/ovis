@@ -62,6 +62,9 @@ export class Tabs {
   private readonly opening: number[] = [];
   private serial = 0;
   private readonly again = new Map<number, number>();
+  /** it is over: whatever comes still, closes */
+  private over = false;
+  private readonly holding = new Set<Promise<Held>>();
   /** the groups are changed one after the other */
   private changing: Promise<unknown> = Promise.resolve();
 
@@ -93,6 +96,9 @@ export class Tabs {
     tabs.onUpdated.removeListener(this.moves);
     chrome.debugger.onEvent.removeListener(this.hears);
     chrome.debugger.onDetach.removeListener(this.loses);
+    this.over = true;
+    // a window that a page has just opened may be on its way here
+    await Promise.allSettled(this.holding);
     const left = [...this.mine, ...this.keeper === undefined ? [] : [this.keeper]];
     this.held.clear();
     this.mine.clear();
@@ -143,7 +149,12 @@ export class Tabs {
     aside(() => this.groups(id));
   }
   /** Has Chrome let the gate at that tab, which hears of it with that. */
-  private async holds(tabId: number): Promise<Held> {
+  private holds(tabId: number): Promise<Held> {
+    const holds = this.takes(tabId).finally(() => { this.holding.delete(holds); });
+    this.holding.add(holds);
+    return holds;
+  }
+  private async takes(tabId: number): Promise<Held> {
     await chrome.debugger.attach({ tabId }, "1.3");
     const { targetInfo } = await chrome.debugger.sendCommand({ tabId }, "Target.getTargetInfo") as { targetInfo: { targetId: string; openerId?: string } };
     if (!this.mine.has(tabId)) {
@@ -153,6 +164,7 @@ export class Tabs {
       }
       this.adds(tabId);
     }
+    if (this.over) throw new Error("the window of Ovis is closed");
     const held: Held = { id: tabId, targetId: targetInfo.targetId, name: `tab ${this.serial += 1}` };
     this.held.set(tabId, held);
     this.ours.add(held.targetId);
@@ -180,8 +192,10 @@ export class Tabs {
    * which was in front in the window, also where the person has pressed a link in another program, and it came here. Of the page itself
    * Chrome says right before that it opens one, and of the tab, once it is held, which page has.
    */
-  private readonly comes = ({ id, openerTabId }: chrome.tabs.Tab): void => {
+  private readonly comes = ({ id, windowId, openerTabId }: chrome.tabs.Tab): void => {
     const { opening } = this;
+    // one that has come from another window of theirs is not even looked at
+    if (windowId !== this.window && openerTabId !== this.keeper && !this.mine.has(openerTabId ?? -1)) return;
     while (opening.length > 0 && Date.now() - opening[0]! > OPENS_MS) opening.shift();
     // those that are made here have none in front of them
     if (id !== undefined && openerTabId !== undefined && opening.length > 0) void this.holds(id).then(() => { opening.shift(); }, () => undefined);

@@ -170,7 +170,8 @@ export class Line<Message> {
       this.away -= bytes;
       return this.flows();
     }
-    if (kind !== PART && kind !== LAST) return this.options.fails("it says what nobody knows");
+    // a part that is not the last is as long as it can be: of short ones any number would wait here
+    if (kind !== LAST && (kind !== PART || piece.length !== PIECE)) return this.options.fails("it says what nobody knows");
     this.length += rest.length;
     if (this.length > this.options.longest) return this.options.fails("one of its messages is too long");
     this.parts.push(rest.slice());

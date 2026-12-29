@@ -14,8 +14,22 @@ function el<Name extends keyof HTMLElementTagNameMap>(name: Name, more: Partial<
   return made;
 }
 
-const worker = chrome.runtime.connect(), page = document.querySelector("main")!;
-const asks = (what: FromWindow): void => { worker.postMessage(what); };
+const page = document.querySelector("main")!;
+/** Chrome ends the worker after a while in which nothing was said here either, and wakes it as somebody goes to it. */
+const AGAIN_MS = 1_000;
+let worker: chrome.runtime.Port | undefined;
+function reaches(): chrome.runtime.Port {
+  if (worker) return worker;
+  const port = worker = chrome.runtime.connect();
+  port.onMessage.addListener(hears);
+  port.onDisconnect.addListener(() => {
+    worker = undefined;
+    takes?.("silent");
+    setTimeout(reaches, AGAIN_MS);
+  });
+  return port;
+}
+const asks = (what: FromWindow): void => { reaches().postMessage(what); };
 interface Offered { readonly offer: Offer; readonly at: string; readonly code: string }
 /** What the page in front offers, for as long as they have not said no to it, or why it is none that they are asked about. */
 let offered: Offered | "extension" | "public" | "silent" | undefined, connected: readonly Shown[] | undefined, isRead = false, takes: ((failed: Failed | null) => void) | undefined;
@@ -74,12 +88,13 @@ function is(all: Node[], code = ""): void {
   page.replaceChildren(...all);
 }
 
-worker.onMessage.addListener((said) => {
+function hears(said: unknown): void {
   const told = said as FromWorker;
   if ("ovises" in told) connected = told.ovises;
   else takes?.(told.connected);
   shows();
-});
+}
+reaches();
 document.documentElement.lang = chrome.i18n.getUILanguage();
 aside(async () => {
   // told of the page in front alone, as its person has pressed the button there

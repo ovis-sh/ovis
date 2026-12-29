@@ -332,7 +332,7 @@ describe("a Chrome that Ovis's extension brings", () => {
     await until(() => one.heard.length === 1);
     next.here.way.is.reached = false;
     await next.here.one().forgets();
-    expect([await one.over, one.answers().at(-1)]).toEqual([1_000, { type: "refused", why: "unknown" }]);
+    expect([await one.over, one.answers().findLast((said) => !(said instanceof ArrayBuffer))]).toEqual([1_000, { type: "refused", why: "unknown" }]);
   });
 
   test("they disconnect it there: Ovis hears of that, or it is over all the same", async () => {
@@ -368,6 +368,8 @@ async function brokenInto() {
     /** the next that the extension says, once there are so many */
     heard: async (many: number): Promise<FromChrome[]> => { await until(() => heard.length >= many); return heard.splice(0); },
     says: (cdp: Message) => { now!.line.says({ cdp }, written({ cdp }), true); },
+    /** all of it is to close */
+    closes: () => { now!.line.says({ closes: true }, written({ closes: true }), true); },
     starts: () => { now = undefined; way.wires.at(-1)!.cuts(); },
   };
 }
@@ -404,6 +406,21 @@ describe("an Ovis into which somebody has broken", () => {
     await until(() => there.own.windows.size === 1);
     says({ ...MAKES, id: 3 });
     expect([await heard(2), there.own.tabs.size, there.own.windows.size]).toMatchObject([[{ cdp: { id: 2, result: {} } }, { cdp: { id: 3, result: {} } }], 2, 1]);
+  });
+
+  test("hears that all is closed only once it is, also where the person has just ended that themselves", async () => {
+    const { there, says, closes, heard } = await brokenInto();
+    says(MAKES);
+    await heard(1);
+    there.own.slow();
+    const stops = there.ovis.stops();
+    expect(await heard(1)).toEqual([{ empties: true }]);
+    closes();
+    says({ id: 5, method: "Page.reload" });
+    expect(await heard(1)).toMatchObject([{ cdp: { id: 5 } }]);
+    there.own.does();
+    await stops;
+    expect([(await heard(2)).at(-1), there.own.windows.size]).toEqual([{ closed: true }, 0]);
   });
 
   test("a picture that nobody saw in time is not shown late", async () => {
