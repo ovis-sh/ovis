@@ -288,10 +288,17 @@ certificate is wrong: only the person gets past that.
 Before each call for such a page, and once more before its answer goes out, Ovis looks which conversation is in the agent's pane.
 After a `/clear` or a `/new` it is another one: the page closes, the call fails with `browser_control_ended`, and that conversation
 has to ask for itself. Where Ovis cannot tell an agent's conversations apart, as with OpenCode, and with Codex unless Herdr's hook
-for it is installed, their yes holds for one turn of that agent. The first call of a later turn asks them again: it waits as
-`browser.control` does, with the page as it was, and may fail with `browser_own_asked`. `browser.state` says of such a page who holds
-it, and the rest only with the `controlKey` while their yes holds. It asks nobody: `url` and `title` are empty then, as they are in the
-answer of a call that was done just as that yes ended.
+for it is installed, their yes holds for one turn of that agent. In a later turn the first call that does something on the page, reads
+it or hands it over asks them again: it waits as `browser.control` does, with the page as it was, and may fail with
+`browser_own_asked`. `browser.state` says of such a page who holds it, and the rest only with the `controlKey` while their yes holds.
+Neither that nor `browser.end` asks anybody: `url` and `title` are empty then, as they are in the answer of a call that was done just
+as that yes ended.
+
+A `/clear` or a `/new` counts from when Ovis sees it, which is not always as it is sent: with Claude Code and Pi as the new
+conversation begins, and with Codex and that hook as its first words are sent. Where conversations cannot be told apart it counts as
+it is typed in Ovis, and as the next turn begins where it came another way, as from this SDK or from Herdr's own window. A program
+that the conversation before has left running can call until then.
+
 **Take back** beside the conversation in those settings ends it at once and closes its tab, unless the person has that page: then
 it stays theirs. **Disconnect** ends it for every conversation and closes all that Ovis has open there. Tabs that are left, as that
 computer did not answer, are the person's to close. What the agent does there is done as the person: whatever a site lets them do

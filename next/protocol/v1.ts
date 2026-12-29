@@ -688,8 +688,8 @@ export const BrowserInput = z.discriminatedUnion("type", [
 ]);
 export type BrowserInput = z.input<typeof BrowserInput>;
 
-/** Why a Chrome of the person's own is not reached: its computer takes no key of this PC's (`key`), is one this PC does not know (`unknown`), does not answer (`silent`), forwards no port (`port`), or has a system Ovis cannot do this on (`system`); there is no Chrome there (`none`), nobody at its screen (`screen`), or it does not answer (`closed`); its extension was taken off (`without`), is too old (`old`) or newer than this Ovis (`newer`); the person ended it there (`refused`), or pressed nothing for long (`late`). */
-export const CHROME_WHYS = ["key", "unknown", "silent", "port", "system", "none", "screen", "closed", "without", "old", "newer", "refused", "late", "other"] as const;
+/** Why a Chrome of the person's own is not reached: its computer takes no key of this PC's (`key`), is one this PC does not know (`unknown`), does not answer (`silent`), is there but its remote login does not answer (`login`), forwards no port (`port`), or has a system Ovis cannot do this on (`system`); there is no Chrome there (`none`), nobody at its screen (`screen`), or it does not answer (`closed`); its extension was taken off (`without`), is too old (`old`) or newer than this Ovis (`newer`); the person ended it there (`refused`), or pressed nothing for long (`late`). */
+export const CHROME_WHYS = ["key", "unknown", "silent", "login", "port", "system", "none", "screen", "closed", "without", "old", "newer", "refused", "late", "other"] as const;
 /**
  * A Chrome of the person's own, on the computer `name`. While they connect it: Ovis is on its way to that computer (`reaching`), waits there for
  * Microsoft's extension (`extension`) or for the press that lets it in (`allow`), or has given up (`stopped`). Once it is connected: `ready`, or

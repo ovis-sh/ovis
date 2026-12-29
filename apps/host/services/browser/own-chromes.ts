@@ -51,6 +51,7 @@ const isUnknown = ({ conversation, named }: Who): boolean => conversation === nu
 /** Whether it is known by `now` that another one is there: by what this server has found itself, where it has, as the roster may name the one before still. `mayBe`: whoever is known there now may be that one. */
 const isOther = ({ kind, conversation, named, run }: Who, now: Omit<Who, "at">, mayBe = false): boolean => !isRun(run, now.run) || (now.kind !== undefined && now.kind !== kind)
   || (!mayBe && (now.conversation === null ? now.named !== null && now.named !== named && now.named !== conversation : now.conversation !== (conversation ?? named)));
+const idOf = (): string => `${OWN_CHROME} ${crypto.randomUUID()}`;
 const Kept = z.object({ chromes: z.array(KeptChrome) });
 
 interface One { readonly chrome: PersonsChrome; yes: Yes[] }
@@ -225,9 +226,12 @@ export class OwnChromes {
    * stays as it is, or, where that is not given, nobody is, and it is not let.
    */
   async stays(id: string, terminal: string, looks: () => Promise<InPane>, gone?: AbortSignal, about?: string): Promise<boolean> {
+    const its = (): Yes | undefined => this.all.get(id)?.yes.find((other) => other.terminal === terminal);
     for (const end = Date.now() + this.waits.tells; ;) {
-      const now = await looks().then((pane) => this.who(pane)).catch(() => undefined), one = this.all.get(id), yes = one?.yes.find((other) => other.terminal === terminal), asking = this.asking.get(terminal);
+      const had = its(), was = this.asking.get(terminal), now = await looks().then((pane) => this.who(pane)).catch(() => undefined), one = this.all.get(id), yes = its(), asking = this.asking.get(terminal);
       if (!one || gone?.aborted) return false;
+      // another one asks them by now, or has their yes: who was found may be the one before
+      if (yes && (yes !== had || asking !== was)) continue;
       // its pane may have moved, and have another one in it
       const known = now?.terminal === terminal ? now : undefined;
       if (!yes || (known && isOther(yes, known))) {
@@ -255,11 +259,14 @@ export class OwnChromes {
   private async asks(one: One, who: Who, url: string, gone?: AbortSignal): Promise<void> {
     const { terminal, conversation, named } = who, { id, name } = one.chrome;
     let asking = this.asking.get(terminal);
-    if (asking && asking.chrome === id && isStill(asking, who)) Object.assign(asking, { at: who.at, conversation: conversation ?? asking.conversation, named: named ?? asking.named });
-    else {
+    if (asking && asking.chrome === id && isStill(asking, who)) {
+      // a yes is for all of a conversation once that is known: one to what they were asked before, which is on its way still, is none
+      const question = asking.conversation === null && conversation !== null ? { ...asking.question, id: idOf() } : asking.question;
+      Object.assign(asking, { at: who.at, conversation: conversation ?? asking.conversation, named: named ?? asking.named, question });
+    } else {
       if (asking) this.drops(asking);
       const yes = { id: "yes", label: "Yes", detail: null }, no = { id: "no", label: "No", detail: null };
-      const question: Asking["question"] = { kind: "question", id: `${OWN_CHROME} ${crypto.randomUUID()}`, asked: Date.now(), text: "", about: url, topic: name, tool: OWN_CHROME, options: [yes, no], many: false, write: false };
+      const question: Asking["question"] = { kind: "question", id: idOf(), asked: Date.now(), text: "", about: url, topic: name, tool: OWN_CHROME, options: [yes, no], many: false, write: false };
       asking = { ...who, chrome: id, question, answer: Promise.withResolvers() };
       this.asking.set(terminal, asking);
     }

@@ -183,6 +183,20 @@ export const OWN_CHROME_WAYS: Ways = {
     // one whose conversations nobody can tell apart asks again, and says so
     asks(pc, { id: "own-again", anew: true });
     await see(card.getByText(/^As you are signed in there, on macbook\. .* asked again in the agent’s next turn\./));
+    // it is known by now which one asks, and a yes is for more: a press that has begun under the words before is none for these
+    const yes = card.getByRole("button", { name: /Yes$/ }), given: string[] = [];
+    page.on("request", (request) => { if (request.method() === "POST" && request.url().endsWith("/panes/pay/answer")) given.push((request.postDataJSON() as { question: string }).question); });
+    await until(() => yes.isEnabled());
+    await yes.hover();
+    await page.mouse.down();
+    asks(pc, { id: "own-again" });
+    await see(card.getByText(TERMS));
+    await page.mouse.up();
+    await until(() => yes.isEnabled());
+    deepEqual(given, []);
+    await yes.click();
+    await gone(card);
+    deepEqual(given, ["own-again"]);
   } },
 
   "a web page beside a chat: in which browser it is, another one opens it anew, and while an agent has it none does": { ...PC, async walk({ page, pc, pcs, open }) {

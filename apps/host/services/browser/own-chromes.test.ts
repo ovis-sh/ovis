@@ -142,19 +142,22 @@ describe("an agent asks for the person's own Chrome", () => {
     expect([await refusal(controls.start(panel, id, { own: true })), chromes.asked(id), there.ours()]).toEqual(["it did", undefined, ["about:blank", SHOP]]);
   }));
 
-  test("one that has just begun is known by its conversation only as it asks again: they are asked once, and what they say holds for that", run(async ({ chromes, starts, answers, roster }) => {
+  test("one that has just begun is known by its conversation only as it asks again: a yes is for all of that by then, and a press on what they were asked before is none", run(async ({ chromes, starts, answers, roster, is }) => {
     const begins = (): void => roster([PANES[0]!, { ...pane(TWO, "w1:t2", "term-b"), agent: "codex" }]);
     begins();
     expect(await refusal(starts(TWO))).toBe("browser_own_asked");
-    const { id } = chromes.asked(TWO)!;
+    const { id, anew } = chromes.asked(TWO)!;
     roster(PANES);
-    expect([await refusal(starts(TWO)), chromes.asked(TWO)!.id]).toEqual(["browser_own_asked", id]);
+    expect([anew, await refusal(starts(TWO)), chromes.asked(TWO)!.anew, chromes.answers(id, true), is()!.panes]).toEqual([true, "browser_own_asked", undefined, false, []]);
+    const now = chromes.asked(TWO)!.id;
+    // and it is asked only that once more
+    expect([await refusal(starts(TWO)), chromes.asked(TWO)!.id]).toEqual(["browser_own_asked", now]);
     await answers(TWO, false);
     begins();
     expect([await refusal(starts(TWO)), chromes.asked(TWO)]).toEqual(["browser_own_refused", undefined]);
     // another one is asked for, whoever was known before
     roster([PANES[0]!, { ...PANES[1]!, ...talks("another", "codex") }]);
-    expect([await refusal(starts(TWO)), chromes.asked(TWO)!.id === id]).toEqual(["browser_own_asked", false]);
+    expect([await refusal(starts(TWO)), chromes.asked(TWO)!.id === now]).toEqual(["browser_own_asked", false]);
   }));
 
   /** nobody knows yet in which conversation that one is */
@@ -513,6 +516,37 @@ describe("before each thing that an agent does there it is looked at who is in i
       expect([await act(), there.pressed, is()!.panes]).toEqual(["browser_control_ended", pressed, []]);
     }, {}, { looks: async ({ panes: [first, ...rest], ...more }, id) => conversation({ ...more, panes: [{ ...first!, ...talks(inIt) }, ...rest] }, id) })();
   });
+
+  for (const [what, does] of [["asked where its page is", "state"], ["gave its page up", "end"]] as const) for (const [when, first] of [["have let the next one in", true], ["are asked for the next one", false]] as const) {
+    test(`the one before ${what}, and who that was is heard only once they ${when}: that one works there by their yes`, () => {
+      const { promise: heard, resolve } = Promise.withResolvers<void>();
+      let is: "early" | "asked" | "held" | "over" = "early";
+      return run(async ({ there, chromes, controls, begins, told, starts, answers, is: shown, let: lets }) => {
+        const { panel, key } = await lets(ONE);
+        is = "asked";
+        const before = does === "state" ? told(panel, key) : Promise.resolve(controls.endByAgent(panel, key));
+        await until(() => is === "held");
+        begins(its(talks("another")));
+        const next = starts(ONE, OTHER);
+        if (first) await answers(ONE, true).then(() => next);
+        else await until(() => chromes.asked(ONE));
+        resolve();
+        await until(() => is === "over");
+        await before;
+        if (!first) await answers(ONE, true);
+        const now = await next;
+        expect([await refusal(controls.act(now.panel, now.key, types)), shown()!.panes]).toEqual(["it did", [ONE]]);
+        await until(() => there.ours().join() === ["about:blank", OTHER].join());
+      }, { answer: 5_000 }, { looks: async (...given) => {
+        const found = await conversation(...given);
+        if (is !== "asked") return found;
+        is = "held";
+        await heard;
+        is = "over";
+        return found;
+      } })();
+    });
+  }
 
   test("one that is known, and nobody can tell for a moment: the call waits for that, and they are not asked", () => {
     let blind = 0;
