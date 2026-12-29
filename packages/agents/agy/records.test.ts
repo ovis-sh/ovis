@@ -116,65 +116,24 @@ it("goes on while it waits for a word of its swarm, which is no task", async () 
   expect([work.goesOn(at - 1).background, work.goesOn(at + 1).background]).toEqual([true, undefined]);
 });
 
-/** A swarm beside a record of its own for each worker, as 1.6.5 writes both. */
-function swarm(): { own: string; add: (step: number, name: string, id: string) => Json[]; write: (id: string, ...lines: Json[]) => void } {
-  const root = mkdtempSync(join(folder, "swarm-")), at = (id: string): string => join(root, id, ".system_generated/logs/transcript_full.jsonl");
-  return {
-    own: at("own"),
-    add: (step, name, id) => [calls(step, "swarm", { action: "add", name, brief: "Do it", toolSummary: "Adding a worker" }), answers(step + 1, `${TIMES}${JSON.stringify({ status: "added", name, model: "gemini-4-neon-high", model_display_name: "Gemini Neon (High)", conversation_id: id, note: "The brief is on the board" })}`)],
-    write: (id, ...lines) => { mkdirSync(dirname(at(id)), { recursive: true }); appendFileSync(at(id), lines.map((line) => `${JSON.stringify({ created_at: new Date(Date.parse("2026-12-24T03:00:00Z") + line["step_index"] * 1_000).toISOString(), ...line })}\n`).join("")); },
-  };
-}
-const SECOND = "77777777-7777-8888-9999-000000000001", asks: Json = { step_index: 0, type: "USER_INPUT", content: "go" };
-
-it("tells the workers of a swarm, which rest and go on until they are killed, and finds what each says", async () => {
-  const { own, add, write } = swarm(), stands = async (): Promise<unknown[]> => (await records.work!(own)).tasks().map(({ title, state }) => `${title} ${state}`).sort();
-  const goesOn = async (): Promise<unknown> => (await records.work!(own)).goesOn().background;
-  write("own", asks, ...add(1, "reader", HELPER), ...add(3, "writer", SECOND), { step_index: 5, type: "PLANNER_RESPONSE", status: "DONE", content: "Both are at it." });
-  // neither has written a line yet
-  expect(await stands()).toEqual(["reader runs", "writer runs"]);
-  expect((await records.work!(own)).tasks()[0]).toMatchObject({ id: SECOND, kind: "helper", model: "Gemini Neon (High)" });
-  write(HELPER, told(6, "system", "You have just started."), calls(7, "swarm_wait"), answers(8, `${TIMES}Waiting for a message that calls on you by name, or on @all posted after #2.`));
-  write(SECOND, told(6, "system", "You have just started."), calls(7, "read_file"));
-  expect([await stands(), await goesOn()]).toEqual([["reader done", "writer runs"], true]);
-  write(SECOND, answers(8, "till"), { step_index: 9, type: "PLANNER_RESPONSE", status: "DONE", content: "Written." });
-  expect([await stands(), await goesOn()]).toEqual([["reader done", "writer done"], undefined]);
-  // a post wakes it, before it has done anything for it
-  write(HELPER, told(10, "system", "[swarm] new board message #3"));
-  expect([await stands(), await goesOn()]).toEqual([["reader runs", "writer done"], true]);
-  write("own", calls(11, "swarm", { action: "kill", name: "reader" }), answers(12, `${TIMES}{"status":"killed","name":"reader"}`), calls(13, "swarm", { action: "kill", name: "writer" }), answers(14, `${TIMES}{"status":"killed","name":"writer"}`));
-  // one that rested had done its work
-  expect(await stands()).toEqual(["reader cancelled", "writer done"]);
-  expect(await records.helper!(own, HELPER)).toEndWith(`${HELPER}/.system_generated/logs/transcript_full.jsonl`);
-});
-
-it("keeps a resting worker in mind however much ends after it, and counts what it runs or has others do as its work", async () => {
-  const { own, add, write } = swarm(), state = async (): Promise<unknown> => (await records.work!(own)).tasks().find(({ id }) => id === HELPER)?.state;
-  write("own", asks, ...add(1, "reader", HELPER));
-  write(HELPER, calls(3, "swarm_wait"), answers(4, `${TIMES}Waiting for any message posted after #1.`));
-  expect(await state()).toBe("done");
-  write("own", ...Array.from({ length: 12 }, (_, i) => [answers(5 + 2 * i, `${TIMES}Tool is running as a background task with task id: own/task-${i}`, "RUNNING"), told(6 + 2 * i, `own/task-${i}`, `Task id "own/task-${i}" finished`)]).flat());
-  expect(await state()).toBeUndefined();
-  write(HELPER, calls(40, "run_command"), answers(41, `${TIMES}Tool is running as a background task with task id: ${HELPER}/task-41`, "RUNNING"), { step_index: 42, type: "PLANNER_RESPONSE", status: "DONE", content: "It runs." });
-  expect(await state()).toBe("runs");
-  write(HELPER, told(43, `${HELPER}/task-41`, `Task id "${HELPER}/task-41" finished with result:`), ...add(44, "inner", SECOND), calls(46, "swarm_wait"), answers(47, `${TIMES}Waiting for any message posted after #4.`));
-  expect(await state()).toBe("runs");
-  write(SECOND, { step_index: 48, type: "PLANNER_RESPONSE", status: "DONE", content: "Done." });
-  expect(await state()).toBe("done");
-});
-
-it("takes a worker for lost with the program that ran it, until it goes on, and one that is only quoted for none", async () => {
-  const { own, add, write } = swarm(), work = async () => await records.work!(own), at = (step: number): number => Date.parse("2026-12-24T03:00:00Z") + step * 1_000;
-  write("own", asks, ...add(1, "reader", HELPER));
-  write(HELPER, calls(3, "read_file"));
-  expect([(await work()).tasks(at(2))[0]?.state, (await work()).tasks(at(9))[0]?.state]).toEqual(["runs", "lost"]);
-  write("own", told(5, "system", "[Notice] All your subagents and background tasks have been stopped due to server restart."));
-  expect((await work()).tasks()[0]?.state).toBe("lost");
-  write(HELPER, calls(10, "read_file"));
-  expect((await work()).tasks(at(9))[0]?.state).toBe("runs");
-  const other = swarm();
-  other.write("own", asks, calls(1, "run_command"), { ...other.add(1, "reader", HELPER)[1]! });
-  expect((await records.work!(other.own)).tasks()).toEqual([]);
+it("tells the workers of a swarm with what else goes on, and opens the conversation of each", async () => {
+  const root = mkdtempSync(join(folder, "swarm-")), at = (id: string): string => join(root, id, ".system_generated/logs/transcript_full.jsonl"), SECOND = "77777777-7777-8888-9999-000000000001";
+  const write = (id: string, ...lines: Json[]): void => { mkdirSync(dirname(at(id)), { recursive: true }); appendFileSync(at(id), lines.map((line) => `${JSON.stringify({ created_at: new Date(Date.now() - 60_000 + line["step_index"] * 1_000).toISOString(), ...line })}\n`).join("")); };
+  write("own", { step_index: 0, type: "USER_INPUT", content: "go" }, { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "They are at it." });
+  mkdirSync(join(root, "own/.system_generated/swarm"));
+  writeFileSync(join(root, "own/.system_generated/swarm/members.json"), JSON.stringify({ members: { coordinator: { conversation_id: "own", role: "coordinator" }, reader: { conversation_id: HELPER, role: "worker" }, writer: { conversation_id: SECOND, role: "worker" } } }));
+  write(HELPER, calls(2, "read_file"));
+  write(SECOND, { step_index: 3, type: "PLANNER_RESPONSE", status: "DONE", content: "Written." });
+  const work = async () => await records.work!(at("own")), stands = async (since = 0): Promise<unknown> => (await work()).tasks(since).map(({ title, state, kind }) => [title, state, kind]);
+  expect([await stands(), (await work()).goesOn().background]).toEqual([[["reader", "runs", "helper"], ["writer", "done", "helper"]], true]);
+  expect([await records.helper!(at("own"), HELPER), await records.helper!(at("own"), TASK)]).toEqual([at(HELPER), null]);
+  // the program it ran in has ended since, and with another one it goes on
+  expect([await stands(Date.now()), (await work()).goesOn(Date.now()).background]).toEqual([[["reader", "lost", "helper"], ["writer", "done", "helper"]], undefined]);
+  // or all was stopped
+  write("own", told(10, "system", "[Notice] All your subagents and background tasks have been stopped due to server restart."));
+  expect(await stands()).toEqual([["reader", "lost", "helper"], ["writer", "done", "helper"]]);
+  write(HELPER, calls(20, "read_file"));
+  expect(await stands()).toEqual([["reader", "runs", "helper"], ["writer", "done", "helper"]]);
 });
 
 it("keeps what a turn has started when a message gets in on its way, and not when the next turn begins", async () => {

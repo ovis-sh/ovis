@@ -6,7 +6,7 @@ const label = (v: unknown): string | undefined => typeof v === "string" && v.tri
 const iso = (v: unknown): string | null => typeof v === "number" && Number.isFinite(new Date(v).getTime()) ? new Date(v).toISOString() : null;
 
 export interface RecordedTaskState {
-  tasks: Map<string, { at: number; due: number | null; lives?: number; row?: OmoTask }>;
+  tasks: Map<string, { at: number; due: number | null; row?: OmoTask }>;
   ended?: Map<string, OmoTask>;
 }
 

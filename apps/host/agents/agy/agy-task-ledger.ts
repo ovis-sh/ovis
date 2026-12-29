@@ -1,11 +1,10 @@
 import type { OmoTask, OmoTaskResult } from "../../../../packages/protocol/protocol.ts";
-import type { AgyWorkerView } from "./agy-swarm.ts";
+import type { Swarm } from "../../../../packages/agents/agy/swarm.ts";
 
 type Row = Record<string, unknown>;
 const row = (value: unknown): Row | null => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Row : null;
 const label = (value: unknown): string | null => typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : null;
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const WORKER_ID = new RegExp(`^${UUID}$`, "i");
 const CREATED = new RegExp(`^Created the following subagent:\\s*\\{[\\s\\S]*?"conversationId"\\s*:\\s*"(${UUID})"`, "i");
 const SUBAGENT = new RegExp(`^Subagent (${UUID}) (has gone idle\\b|(?:was |has been )?(killed|terminated|cancelled|canceled|failed|errored)\\b)`, "i");
 const SYSTEM_MESSAGE_PREAMBLE = /^The following is a <SYSTEM_MESSAGE> not actually sent by the user\. It is provided by the system as important information to pay attention to\.\s*(?=<SYSTEM_MESSAGE>)/;
@@ -23,19 +22,16 @@ interface TaskRecord {
   startedAt: number;
   endedAt: number | null;
   due: number | null;
-  /** The name of a swarm's worker, which rests between two pieces of work; gone once it was killed. */
-  worker?: string;
-  /** When a worker was last seen at work, also in an Agy started since. */
-  lives?: number;
 }
 type Dispatch =
-  | { kind: "swarm" }
   | { kind: "invoke"; title: string; category: string; model: string | null }
   | { kind: "send"; id: string; at: number };
 export interface AgyTaskState {
-  /** What was read of each worker's own transcript (agy-swarm.ts). */
-  agyWorkers?: Map<string, AgyWorkerView>;
-  tasks: Map<string, { at: number; due: number | null; lives?: number }>;
+  /** The workers of its swarm, read from their own transcripts (packages/agents/agy/swarm.ts). */
+  agySwarm?: Swarm;
+  /** When a restart of Agy last stopped all it ran. */
+  agyStopped?: number;
+  tasks: Map<string, { at: number; due: number | null }>;
   agyHistory?: Map<string, TaskRecord>;
   agyDispatch?: Map<number, Dispatch>;
 }
@@ -52,8 +48,6 @@ function rememberDispatch(state: AgyTaskState, entry: Row, at: number): void {
       const category = label(args.TypeName), model = label(args.Model);
       (state.agyDispatch ??= new Map()).set(slot, { kind: "invoke", title: label(args.Role) ?? category ?? "Subagent",
         category: category ?? "subagent", model: model === "inherit" ? null : model });
-    } else if (call?.name === "swarm") {
-      (state.agyDispatch ??= new Map()).set(slot, { kind: "swarm" });
     } else if (call?.name === "send_message" && typeof args.Recipient === "string") {
       (state.agyDispatch ??= new Map()).set(slot, { kind: "send", id: args.Recipient, at });
     }
@@ -107,30 +101,13 @@ function finish(state: AgyTaskState, id: string, status: OmoTaskResult["status"]
  * after it is the new server's, even read before a notice that comes late, so no task ends before it began.
  */
 function restarted(state: AgyTaskState, at: number): void {
+  state.agyStopped = at;
   for (const rec of state.agyHistory?.values() ?? []) {
     if (rec.status !== "running" || rec.startedAt > at) continue;
     state.tasks.delete(rec.id);
     rec.status = "lost";
     rec.endedAt = at;
   }
-}
-
-/** What `swarm` answers of a worker: `add` starts one in a conversation of its own, `kill` ends it. */
-function swarmAnswer(state: AgyTaskState, content: string, at: number): TaskRecord | undefined {
-  let told: Row | null;
-  try { told = row(JSON.parse(content.replace(/^(?:(?:Created|Completed) At:[^\n]*\n)+/, ""))); } catch { return undefined; }
-  const name = label(told?.name), id = told?.conversation_id;
-  if (name === null) return undefined;
-  if (told?.status === "added" && typeof id === "string" && WORKER_ID.test(id)) {
-    return { id, title: name, category: "worker", model: label(told.model), status: "running", startedAt: at, endedAt: null, due: null, worker: name };
-  }
-  if (told?.status === "killed") for (const rec of state.agyHistory?.values() ?? []) {
-    if (rec.worker !== name) continue;
-    delete rec.worker;
-    // one that rested had done its work
-    if (rec.status === "running") finish(state, rec.id, "cancelled", at);
-  }
-  return undefined;
 }
 
 /** Both the incremental task poll and the visible chat ledger read the same confirmed transitions. */
@@ -186,8 +163,6 @@ export function readAgyTask(state: AgyTaskState, entry: Row): OmoTaskResult | nu
       if (old && old.status !== "running" && Number.isFinite(call.at) && (old.endedAt === null || old.endedAt <= call.at)) {
         rec = { ...old, startedAt: call.at, endedAt: null, status: "running" };
       }
-    } else if (call?.kind === "swarm") {
-      rec = swarmAnswer(state, content, at);
     } else {
       const checked = /^(?:Created At:[^\n]*\n)?Task: ([\w-]+\/task-\d+)\s+Status: (\w+)/.exec(content);
       if (checked?.[1] && checked[2] && checked[2] !== "RUNNING") {
