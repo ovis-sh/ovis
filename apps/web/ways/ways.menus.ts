@@ -934,7 +934,7 @@ export const MENU_WAYS: Ways = {
     pc.onChange = () => null;
     besidePay(pc);
     await open("/pane/pay/terminal");
-    await menuOf(page, row(page, "agent", "|retry"));
+    deepEqual(await menuOf(page, row(page, "agent", "|retry")), ["Mute alerts", "New tab with agent…", "Rename pane", "Rename tab", "Close pane", "Close tab (2 panes)"]);
     await entry(page, "Close pane").click();
     // it works: that ends with it
     await see(asks(page).getByText("Close 재시도 테스트?"));
@@ -1593,8 +1593,7 @@ export const MENU_WAYS: Ways = {
 
   "a new name that is being written in the head of a pane goes to none of another PC that has the same number": { ...PC, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
-    pc.put({ kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "retry" } }, alone: null }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "retry", "export"], tabs: ["pay-tab", "export-tab"] });
-    pc.gone("tab:retry-tab");
+    besidePay(pc);
     const mini = pcs.get("mini")!, field = page.getByRole("textbox", { name: "Rename pane" });
     mini.put(...["pane:pay", "pane:export", "pane:retry", "tab:pay-tab", "tab:export-tab", "workspace:checkout"].map((key) => pc.entities.get(key)!), { ...mini.entities.get("pc") as Pc, workspaces: ["cli", "checkout"] });
     await open("/pane/pay/chat");
@@ -2217,8 +2216,7 @@ export const MENU_WAYS: Ways = {
   } },
 
   "the Enter that ends a syllable saves no name that is written in its place": { ...PC, async walk({ page, pc, open }) {
-    pc.put({ kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "retry" } }, alone: null }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "retry", "export"], tabs: ["pay-tab", "export-tab"] });
-    pc.gone("tab:retry-tab");
+    besidePay(pc);
     pc.onChange = () => null;
     await open("/pane/pay");
     const places = [[row(page, "tab", "pay-tab"), "Rename tab"], [row(page, "workspace", "|checkout"), "Rename workspace"], [row(page, "pc", "/pc/mini|"), "Rename…"], [page.locator('[data-menu="pane:pay"] header').first(), "Rename pane"]] as const;
