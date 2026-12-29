@@ -1,10 +1,11 @@
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
-import { panesIn, shareAt } from "../protocol/shape.ts";
-import type { Change, Tab, Workspace } from "../protocol/v1.ts";
+import { isBeside, panesIn, shareAt } from "../protocol/shape.ts";
+import type { Change, Shape, Tab, Workspace } from "../protocol/v1.ts";
 import { closedFolder, Refusal } from "./ask.ts";
-import { checkoutOf, isOwn, OTHER, ownDocument, ownId, splitAt, swapped, withPanes } from "./core-layout.ts";
+import { checkoutOf, isOwn, OTHER, ownDocument, ownId, putAt, splitAt, swapped, tabId, withPanes } from "./core-layout.ts";
+import { MOVED, PART } from "./herdr-put.ts";
 import { folderName, type Reading } from "./runtime.ts";
 import { add, open, type Opens, remove } from "./worktrees.ts";
 
@@ -140,6 +141,16 @@ export async function changeCore(
     return made;
   };
 
+  /** Labels all of a part, which takes them out of the tab `from`. Where not all of them went, what became of it is said as it is. */
+  const goes = async (panes: readonly string[], from: string, labels: Record<string, string>): Promise<void> => {
+    try { await label(panes, labels); } catch (error) {
+      const now = await look().catch(() => { throw new Refusal("The terminals did not answer, and it may have been done", "unsure"); });
+      const left = panes.filter((id) => now.tabs.some((tab) => tab.id === from && panesIn(tab.shape).includes(id)));
+      if (left.length === panes.length) throw error;
+      if (left.length > 0) throw new Error(PART, { cause: error });
+    }
+  };
+
   switch (change.do) {
     case "new_workspace":
       mayChange(seen);
@@ -197,6 +208,45 @@ export async function changeCore(
       try { await beside(tab, change.pane, change.beside, "right"); } catch (error) {
         throw new Error(`It came into the tab, but not where it was wanted: ${why(error)}`, { cause: error });
       }
+      break;
+    }
+    case "put": {
+      const { pane, all, beside: by, side, share = 0.5, from, in: wanted } = change, source = tabOf(seen, { pane }), target = tabOf(seen, { pane: by }), part: Shape = all ? source.shape : { pane }, panes = panesIn(part);
+      if (panes.includes(by)) throw new Error("It is in that tab already");
+      mayArrange(seen, target.id);
+      const stands = (now: Seen): boolean => { const { id, shape } = tabOf(now, { pane: by }); return id === wanted && isBeside(shape, panes, by, side); };
+      if (stands(seen)) break;
+      if (source.id !== from || target.id !== wanted) throw new Error(MOVED);
+      const place = (now: Seen): Promise<void> => arrange(wanted, ({ shape }) => {
+        const rest = panesIn(shape).filter((id) => !panes.includes(id));
+        if (!rest.includes(by)) throw new Error(MOVED);
+        return { shape: putAt(withPanes(shape, rest), by, part, side, share), alone: null };
+      }, now);
+      // the document first: nobody sees a pane there as long as its label says another tab
+      await place(seen);
+      if (source === target) break;
+      const now = await look();
+      if (!panes.every((id) => tabOf(now, { pane: id }).id === from) || tabOf(now, { pane: by }).id !== wanted) throw new Error(MOVED);
+      await goes(panes, from, into(target));
+      const after = await look();
+      if (stands(after)) break;
+      // somebody wrote the document in between
+      try { await place(after); if (!stands(await look())) throw new Error(MOVED); } catch (error) {
+        throw new Error(`It came into the tab, but not where it was wanted: ${why(error)}`, { cause: error });
+      }
+      break;
+    }
+    case "own_tab": {
+      mayChange(seen);
+      const { pane, all, before, from } = change, source = tabOf(seen, { pane }), home = spaceOf(change.workspace), whole = all === true || "pane" in source.shape;
+      if (home.id === OTHER) throw new Error("These terminals belong to no workspace");
+      if (source.id !== from) throw new Error(MOVED);
+      if (whole && home.tabs.includes(source.id)) { if (before !== source.id) await arrange(source.id, () => ({}), seen, before); break; }
+      const shape: Shape = whole ? source.shape : { pane }, own = `ovis-${crypto.randomUUID()}`, tab: Tab = { kind: "tab", name: source.name, id: tabId(home.id, own), shape, alone: null };
+      await write((workspaces) => workspaces.map((one) => one.id === home.id ? { ...one, tabs: placed([...one.tabs, tab], tab.id, before) } : one), seen);
+      const now = await look();
+      if (!panesIn(shape).every((id) => tabOf(now, { pane: id }).id === from)) throw new Error(MOVED);
+      await goes(panesIn(shape), from, { "ovis.worktree": "", ...shared(home), "ovis.tab": whole && source.name || "", "herdr.space": home.id, "herdr.tab": own });
       break;
     }
     case "swap": await arrange(tabOf(seen, change).id, ({ shape }) => {
