@@ -28,8 +28,9 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
     context.on("request", (request) => { if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== h.origin) beside.push(request.url()); });
     context.on("response", (response) => { if (response.request().resourceType() !== "document" || !response.url().startsWith(h.origin)) return;
       const { pathname } = new URL(response.url()), is = response.headers()["content-security-policy"] ?? "";
-      // a real PDF goes to the browser's own viewer, which tells here of who may frame it alone: what came with it is looked at where it is opened
-      if (/^\/s\/[^/]+\/~\//.test(pathname) && response.headers()["content-type"] === "application/pdf" && is === "frame-ancestors 'self'") return;
+      // a real PDF goes to the browser's own viewer: of what the worker gave it only who may frame it is told here, and then the viewer's own document, by no worker and with no header.
+      // That the host of the shell was not asked for it, and what came with it, is looked at where it is opened
+      if (/^\/s\/[^/]+\/~\//.test(pathname) && response.url().includes("plan.pdf") && (response.fromServiceWorker() ? is === "frame-ancestors 'self'" : Object.keys(response.headers()).length === 0)) return;
       // a file of a PC has the worker's own
       if (/^\/s\/[^/]+\/~\//.test(pathname) ? !is.includes("default-src 'none'; script-src 'none'; ") : is !== (/(?:~render|\/render)$/.test(pathname) ? policies.render : policies.page)) bare.push(`${response.url()}: ${is || "none"}`);
     });
@@ -210,6 +211,7 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
       assert.ok(papers.every(({ status, type }) => status < 300 && type.startsWith("application/pdf")), JSON.stringify(papers));
       const guards = await page.evaluate(async (url) => (await fetch(url)).headers.get("content-security-policy"), inPdf()!.url());
       assert.match(guards ?? "", /default-src 'none'; script-src 'none'; /, "a PDF came without the worker's policy");
+      assert.deepEqual(h.hostHeard.filter((said) => said.includes("plan.pdf")), [], "the host of the shell was asked for the PDF, and told its name");
       console.log("A PDF comes over the relay, under the worker's policy.");
 
       // a sound is begun and wound on without all before it, which takes a part of the file over the relay
