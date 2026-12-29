@@ -933,11 +933,12 @@ export const MENU_WAYS: Ways = {
   "the pane of an agent in a split tab is closed from its row, and the one beside it stays": { ...PC, async walk({ page, pc, open }) {
     pc.onChange = () => null;
     besidePay(pc);
+    pc.change("retry", { title: "Retry tests" });
     await open("/pane/pay/terminal");
     deepEqual(await menuOf(page, row(page, "agent", "|retry")), ["Mute alerts", "New tab with agent…", "Rename pane", "Rename tab", "Close pane", "Close tab (2 panes)"]);
     await entry(page, "Close pane").click();
     // it works: that ends with it
-    await see(asks(page).getByText("Close 재시도 테스트?"));
+    await see(asks(page).getByText("Close Retry tests?"));
     await asks(page).getByRole("button", { name: "Close pane" }).click();
     await until(() => pc.layouts.length === 1);
     deepEqual(pc.layouts, [{ do: "close", pane: "retry" }]);
@@ -947,12 +948,13 @@ export const MENU_WAYS: Ways = {
   "the pane of an agent in a split tab gets a name from its row, and loses it when that is left empty": { ...PC, async walk({ page, pc, open }) {
     pc.onChange = () => null;
     besidePay(pc);
+    pc.change("retry", { title: "Retry tests" });
     await open("/pane/pay/terminal");
     const agent = row(page, "agent", "|retry"), name = page.getByRole("dialog").getByRole("textbox", { name: "Pane name" });
     for (const given of ["Backoff", ""]) {
       await menuOf(page, agent);
       await entry(page, "Rename pane").click();
-      equal(await name.inputValue(), "재시도 테스트");
+      equal(await name.inputValue(), "Retry tests");
       await name.fill(given);
       await page.keyboard.press("Enter");
       await gone(name);
