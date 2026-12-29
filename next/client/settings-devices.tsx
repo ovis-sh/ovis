@@ -415,7 +415,7 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
         })}
       </>}
 
-      {watchOnly ? <p className="px-4 py-3 text-xs text-dim">{dw.devices.onPc}</p> : <Found text={[dw.devices.addConnection, dw.devices.connectPhone]}><div className="flex flex-col gap-2 px-4 py-3"><button type="button" className={`${BTN_PRIMARY} w-full`} disabled={!ownLive} onClick={() => connect("any")}><Plus size={15} aria-hidden="true" />{dw.devices.addConnection}</button>
+      {watchOnly ? <p className="px-4 py-3 text-xs text-dim">{dw.devices.onPc}</p> : <Found text={[dw.devices.addConnection, dw.devices.tabCode, dw.devices.tabAddress, dw.devices.connectPhone]}><div className="flex flex-col gap-2 px-4 py-3"><button type="button" className={`${BTN_PRIMARY} w-full`} disabled={!ownLive} onClick={() => connect("any")}><Plus size={15} aria-hidden="true" />{dw.devices.addConnection}</button>
         <button type="button" className={`${BTN} w-full touch:hidden`} disabled={!ownLive} onClick={() => connect("phone")}><Smartphone size={15} aria-hidden="true" />{dw.devices.connectPhone}</button></div></Found>}
     </Card>
 
