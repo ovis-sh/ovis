@@ -27,14 +27,14 @@ const SOON: Partial<typeof WAITS> = { looks: 2, opens: 300, comes: 200, rests: 2
 const PANES: HerdrPane[] = [{ ...pane(ONE, "w1:t1", "term-a"), ...talks("one") }, { ...pane(TWO, "w1:t2", "term-b"), ...talks("two", "codex") }];
 const its = (more: Partial<HerdrPane>): HerdrPane[] => [{ ...PANES[0]!, ...more }, PANES[1]!];
 
-interface Given { there?: Computer; waits?: Partial<typeof WAITS>; /** what a server confirms itself of who is in a pane */ looks?: typeof conversation; /** it is asked for those that there are */ computers?: () => Promise<void> }
+interface Given { there?: Computer; waits?: Partial<typeof WAITS>; /** what a server confirms itself of who is in a pane */ looks?: typeof conversation; /** it is asked for those that there are */ computers?: () => Promise<void>; /** one may come by itself */ extension?: boolean }
 /** An Ovis as its server has it, whose agents may ask for a Chrome of the person's own. The next one of the same folder is that after a restart. */
-async function ovis(dir: string, { there = new Computer(), waits = {}, looks = conversation, computers }: Given = {}) {
+async function ovis(dir: string, { there = new Computer(), waits = {}, looks = conversation, computers, extension: isOpen = true }: Given = {}) {
   let machines = [pc(PANES)], now = machines, controls: BrowserControls;
   const panels = new BrowserPanels({ stateDir: dir, machines: () => machines });
   const chromes = new OwnChromes({
     stateDir: dir, machines: () => machines, computers: async () => { await computers?.(); return [{ at: AT, name: "MacBook", detail: null }]; }, far: there.far, door, sites, waits: { ...SOON, ...waits },
-    bridge: { identity: () => loadRelayIdentity(dir), name: () => "home-pc" },
+    ...isOpen && { bridge: { identity: () => loadRelayIdentity(dir), name: () => "home-pc" } },
     over: (...ends) => { controls.endsOwn(...ends); },
   });
   controls = new BrowserControls({ panels, own: chromes, machines: () => machines, openPage: async () => { throw new Error("nothing opens in Ovis's own browser"); }, localSnapshot: async () => now[0]!.snapshot!, conversation: looks, cdp: true });
@@ -1048,5 +1048,20 @@ describe("a Chrome that has come by itself, and is disconnected here", () => {
     await until(() => there.is.over && left().length === 0);
     expect(chromes.comes()).toBeUndefined();
     await stops();
+  }));
+
+  test("while none may come by itself it is kept, and is no Chrome to choose: an agent gets the one over SSH", () => withTempDir("ovis-own-", async (dir) => {
+    const first = await comes(dir);
+    await first.stops();
+    const { chromes, connects, let: lets, controls, there, stops } = await ovis(dir, { extension: false });
+    expect(chromes.shown()).toEqual([]);
+    const id = await connects(), { panel, key } = await lets(ONE);
+    expect([chromes.shown().map((one) => one.id), there.ours().includes(SHOP), (await controls.state(panel, undefined, undefined, true, key)).control?.profile]).toEqual([[id], true, "own"]);
+    expect((JSON.parse(readFileSync(join(dir, OWN_CHROMES_FILE), "utf8")) as { bridged: { id: string }[] }).bridged.map((one) => one.id)).toEqual([first.id]);
+    await stops();
+    // and is there again as they may
+    const next = await ovis(dir);
+    expect(next.chromes.shown().map((one) => one.id).toSorted()).toEqual([first.id, id].toSorted());
+    await next.stops();
   }));
 });

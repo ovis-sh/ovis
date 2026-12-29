@@ -5,16 +5,18 @@
 import * as z from "zod/mini";
 import { toBase64Url } from "../../packages/crypto/base64url.ts";
 import type { Known } from "./ovis.ts";
+import type { Standing } from "./tabs.ts";
 
 const Kept = z.array(z.object({ at: z.string(), key: z.string(), name: z.string(), as: z.string() }));
+const Tabs = z.array(z.object({ id: z.number(), group: z.optional(z.number()), keeps: z.optional(z.literal(true)) }));
 const OVISES = "ovises", TABS = "tabs", KEYS = "keys";
 
 export async function ovises(): Promise<Known[]> { return Kept.safeParse((await chrome.storage.local.get(OVISES))[OVISES]).data ?? []; }
 export const keeps = (all: readonly Known[]): Promise<void> => chrome.storage.local.set({ [OVISES]: all });
 
 /** The tabs of Ovis's that are open by now, and those that an earlier worker has left. */
-export const has = (tabs: readonly number[]): Promise<void> => chrome.storage.session.set({ [TABS]: tabs });
-export async function left(): Promise<number[]> { return z.array(z.number()).safeParse((await chrome.storage.session.get(TABS))[TABS]).data ?? []; }
+export const has = (tabs: readonly Standing[]): Promise<void> => chrome.storage.session.set({ [TABS]: tabs });
+export async function left(): Promise<Standing[]> { return Tabs.safeParse((await chrome.storage.session.get(TABS))[TABS]).data ?? []; }
 
 const over = <T>(asks: IDBRequest<T>): Promise<T> => new Promise((is, fails) => {
   asks.onsuccess = () => { is(asks.result); };

@@ -14,21 +14,21 @@ function event() {
 }
 /** What this extension asks of Chrome, and what has become of it. This Chrome takes its time with who may debug it, and then lets nobody. */
 function browser(before: { local: object; session: object }) {
-  const area = (all: Record<string, unknown>) => ({ all, get: async (name: string) => ({ [name]: all[name] }), set: async (what: object) => { Object.assign(all, structuredClone(what)); } });
-  const is = { closed: [] as number[], ungrouped: [] as number[], badge: "", alarms: new Set<string>(), reloads: 0, windows: 0, /** those tabs take until then to close */ closes: new Map<number, Promise<void>>() }, debugs = Promise.withResolvers<void>(), keys = new Map<string, unknown>(), tabs = new Set<number>();
+  const isFull = (): boolean => is.full, area = (all: Record<string, unknown>) => ({ all, get: async (name: string) => ({ [name]: all[name] }), set: async (what: object) => { if (isFull()) throw new Error("no space left"); Object.assign(all, structuredClone(what)); } });
+  const is = { closed: [] as number[], ungrouped: [] as number[], badge: "", alarms: new Set<string>(), reloads: 0, windows: 0, /** those tabs take until then to close */ closes: new Map<number, Promise<void>>(), /** a window takes until then to open */ opens: Promise.resolve(), /** the disk takes nothing */ full: false }, debugs = Promise.withResolvers<void>(), keys = new Map<string, unknown>(), tabs = new Set<number>();
   const onAlarm = event(), onUpdateAvailable = event(), onConnect = event(), onRemoved = event();
   const chrome = {
     storage: { local: area(before.local as Record<string, unknown>), session: area(before.session as Record<string, unknown>) },
     alarms: { onAlarm, create: async (name: string) => { is.alarms.add(name); }, clear: async (name: string) => is.alarms.delete(name) },
     action: { setBadgeText: async ({ text }: { text: string }) => { is.badge = text; }, setBadgeBackgroundColor: async () => undefined },
     runtime: { onConnect, onUpdateAvailable, onInstalled: event(), onStartup: event(), getManifest: () => ({ version: "0.1.0" }), getPlatformInfo: async () => ({ os: "mac" }), reload: () => { is.reloads += 1; } },
-    windows: { create: async () => { is.windows += 1; const id = 100 + is.windows; tabs.add(id); return { id: is.windows, tabs: [{ id }] }; } },
+    windows: { create: async () => { is.windows += 1; await is.opens; const id = 100 + is.windows; tabs.add(id); return { id: is.windows, tabs: [{ id }] }; } },
     tabs: {
       onRemoved, onCreated: event(), onUpdated: event(), group: async () => 1, query: async () => [], ungroup: async (id: number) => { is.ungrouped.push(id); },
-      create: async () => ({ id: 900 }), get: async () => ({ active: false }), remove: async (id: number) => { await is.closes.get(id); is.closed.push(id); if (tabs.delete(id)) onRemoved.comes(id); },
+      create: async () => ({ id: 900 }), get: async (id: number) => ({ active: false, groupId: id === 13 ? -1 : id < 100 ? 3 : 1 }), remove: async (id: number) => { await is.closes.get(id); is.closed.push(id); if (tabs.delete(id)) onRemoved.comes(id); },
     },
     tabGroups: { update: async () => undefined },
-    debugger: { onEvent: event(), onDetach: event(), attach: async () => { await debugs.promise; throw new Error("not here"); }, detach: async () => undefined, sendCommand: async () => ({}) },
+    debugger: { onEvent: event(), onDetach: event(), /** but at the empty tabs, of which it says that they are that */ attach: async ({ tabId }: { tabId: number }) => { if (tabId < 200) return; await debugs.promise; throw new Error("not here"); }, detach: async () => undefined, sendCommand: async () => ({ targetInfo: { url: "about:blank" } }) },
   };
   const done = <T>(result: T): object => { const asks: { result: T; onsuccess?: () => void } = { result }; queueMicrotask(() => asks.onsuccess?.()); return asks; };
   const store = { get: (name: string) => done(keys.get(name)), put: (key: unknown, name: string) => done(keys.set(name, key)), delete: (name: string) => done(keys.delete(name)) };
@@ -53,7 +53,7 @@ afterAll(() => { Object.assign(globals, were); });
 
 test("the worker of the extension: what an earlier one has left, who is let in, what is kept of them, and a newer one of itself", async () => {
   const home = ovis("http://home-pc:7317"), old = ovis("http://192.168.0.5:7317", true), all = [home, old], evil = "https://evil.example";
-  const known: Known = { at: old.at, key: old.its.public_key, name: "old-pc", as: "Mac" }, its = browser({ local: { ovises: [known] }, session: { tabs: [11, 12] } });
+  const known: Known = { at: old.at, key: old.its.public_key, name: "old-pc", as: "Mac" }, its = browser({ local: { ovises: [known] }, session: { tabs: [{ id: 11, group: 3 }, { id: 12, group: 3, keeps: true }, { id: 13, group: 3 }] } });
   let answers = "local";
   Object.assign(globals, {
     chrome: its.chrome, indexedDB: its.indexedDB,
@@ -63,7 +63,7 @@ test("the worker of the extension: what an earlier one has left, who is let in, 
   await import("./worker.ts");
   const { is, chrome, keys, debugs } = its, kept = (): unknown => chrome.storage.local.all["ovises"];
 
-  // tabs of before are closed, and their group with them. The one that is known is gone to, and does not know this Chrome: so it is over
+  // tabs of before are closed, and their group with them, but for one that its person has taken out of it. The one that is known is gone to, and does not know this Chrome: so it is over
   await until(() => is.closed.length === 2);
   expect([is.closed, is.ungrouped, chrome.storage.session.all["tabs"]]).toEqual([[11, 12], [11, 12], []]);
   const told: FromWorker[] = [], fromWindow = event(), closes = event();
@@ -93,19 +93,35 @@ test("the worker of the extension: what an earlier one has left, who is let in, 
   expect([shown(), kept(), keys.size, [...is.alarms]]).toEqual([[{ ...mine, is: "here", pages: 0 }], [mine], 1, ["goes"]]);
   expect([...home.chromes.values()].map((one) => one.kept())).toMatchObject([{ name: "Mina's MacBook", mac: true }]);
 
-  // connected once more, it is the same one, by the same key
+  // connected once more, it is the same one, by the same key. Where that could not be written down it is as soon as it can be
   const [key] = keys.values();
+  chrome.storage.local.all["ovises"] = [];
+  is.full = true;
+  says({ do: "connect", as: "Another name", offer: await home.offers(), at: home.at });
+  await until(() => shown()[0]?.as === "Another name");
+  is.full = false;
   expect(await connects({ offer: await home.offers(), at: home.at })).toBeNull();
+  await until(() => (kept() as unknown[]).length === 1);
   expect(home.chromes.size).toBe(1);
   expect([shown().length, [...keys.values()][0] === key, kept()]).toEqual([1, true, [mine]]);
 
   // a page is wanted: its window opens, and as long as that is there this one of it goes on
+  const opened = Promise.withResolvers<void>();
+  is.opens = opened.promise;
   const page = [...home.chromes.values()][0]!.openPage({ onFrame: () => undefined, onExit: () => undefined }).then(() => "it came", () => "it did not");
-  await until(() => is.windows === 1 && (chrome.storage.session.all["tabs"] as number[]).length > 0);
+  await until(() => is.windows === 1);
+  told.length = 0;
+  chrome.runtime.onUpdateAvailable.comes();
+  await until(() => told.some((one) => "ovises" in one));
+  // its window is only on its way
+  expect([is.reloads, chrome.storage.session.all["tabs"]]).toEqual([0, []]);
+  opened.resolve();
+  await until(() => (chrome.storage.session.all["tabs"] as unknown[]).length > 0);
+  told.length = 0;
   chrome.runtime.onUpdateAvailable.comes();
   await until(() => told.some((one) => "ovises" in one));
   expect(is.reloads).toBe(0);
-  const [first, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()], keepers = (): number[] => (chrome.storage.session.all["tabs"] as number[]).filter((id) => id < 200);
+  const [first, second] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()], keepers = (): number[] => (chrome.storage.session.all["tabs"] as { id: number }[]).map(({ id }) => id).filter((id) => id < 200);
   is.closes.set(101, first.promise).set(102, second.promise);
   says({ do: "stop", key: home.its.public_key });
   debugs.resolve();

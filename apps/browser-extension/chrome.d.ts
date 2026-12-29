@@ -14,7 +14,7 @@ declare namespace chrome {
     function update(id: number, what: { active: true }): Promise<unknown>;
     const onCreated: ChromeEvent<(tab: Tab) => void>;
     const onRemoved: ChromeEvent<(id: number) => void>;
-    const onUpdated: ChromeEvent<(id: number, change: { readonly groupId?: number }) => void>;
+    const onUpdated: ChromeEvent<(id: number, change: { readonly groupId?: number; readonly status?: string }) => void>;
   }
   export namespace tabGroups { function update(id: number, what: { title: string; color: "blue" }): Promise<unknown> }
   export namespace windows { function create(what: { url: string; focused: boolean }): Promise<{ readonly id?: number; readonly tabs?: tabs.Tab[] } | undefined> }

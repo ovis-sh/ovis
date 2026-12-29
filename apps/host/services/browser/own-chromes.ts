@@ -185,8 +185,10 @@ export class OwnChromes {
     return { terminal, kind, conversation, named, at: Date.now(), run: this.roster()?.herdr_lifetime };
   }
 
+  /** Those that can be reached at all. One that comes by itself is kept, and is nothing here, while none may come. */
+  private *usable(): Generator<One> { for (const one of this.all.values()) if (this.bridge || !(one.chrome instanceof BridgedChrome)) yield one; }
   shown(): OwnChrome[] {
-    return [...this.all.values()].map(({ chrome, chrome: { id, name, is, why, called }, yes }) => ({ id, name, is, ...why && { why }, ...called !== undefined && { profile: called }, ...chrome instanceof BridgedChrome && { comes: true }, panes: yes.flatMap(({ terminal }) => this.paneOf(terminal) ?? []) }));
+    return [...this.usable()].map(({ chrome, chrome: { id, name, is, why, called }, yes }) => ({ id, name, is, ...why && { why }, ...called !== undefined && { profile: called }, ...chrome instanceof BridgedChrome && { comes: true }, panes: yes.flatMap(({ terminal }) => this.paneOf(terminal) ?? []) }));
   }
   /** What whoever shows or drives a page of it is to know. */
   of(id: string): { readonly name: string; readonly mac: boolean; readonly away: boolean } | undefined {
@@ -274,7 +276,7 @@ export class OwnChromes {
 
   /** The Chrome that an agent may work in, once its person has said so. It fails with what the agent is to know. `gone`: that one waits no longer. */
   async lets(pane: InPane, url: string, gone?: AbortSignal): Promise<string> {
-    const one = [...this.all.values()].find(({ chrome }) => chrome.connected);
+    const one = [...this.usable()].find(({ chrome }) => chrome.connected);
     if (!one) throw new BrowserPanelRefused("browser_own_none");
     const who = this.who(pane), asking = this.asking.get(who.terminal), yes = one.yes.find((its) => isAgent(its, who));
     if (!this.options.sites({ resolve: async () => [], networks: () => [] }).named(url)) throw new BrowserPanelRefused("browser_own_address");

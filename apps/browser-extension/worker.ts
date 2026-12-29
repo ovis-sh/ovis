@@ -8,14 +8,14 @@ import { forgetsKey, has, keeps, keyFor, left, ovises } from "./keep.ts";
 import { TAILNETS, whereIs } from "./near.ts";
 import { type Known, Ovis } from "./ovis.ts";
 import type { Failed, FromWindow, FromWorker } from "./said.ts";
-import { clears } from "./tabs.ts";
+import { clears, type Standing } from "./tabs.ts";
 import { Visit } from "./visit.ts";
 
 /** An Ovis that is not reached is tried again as often, also where Chrome has ended this meanwhile. */
 const WAKES = "goes", WAKES_MINUTES = 1;
 
 /** by the key of each, and what stands open here for them, by the visit that it is of: one may be closing still as the next one opens */
-const all = new Map<string, Ovis>(), visits = new Map<object, { readonly of: Ovis; readonly tabs: readonly number[] }>();
+const all = new Map<string, Ovis>(), visits = new Map<object, { readonly of: Ovis; readonly tabs: readonly Standing[] }>();
 /** the windows behind the button that are open */
 const windows = new Set<chrome.runtime.Port>();
 /** those that are being connected anew: the one of before is over with that, and what is kept of it stays */
@@ -27,11 +27,15 @@ function only(name: string, value: unknown, does: () => Promise<unknown>): void 
   const now = JSON.stringify(value);
   if (told.get(name) === now) return;
   told.set(name, now);
-  aside(does);
+  aside(() => does().catch((error: unknown) => {
+    // it is told again with whatever is next
+    if (told.get(name) === now) told.delete(name);
+    throw error;
+  }));
 }
 
 /** The one that keeps the window is none of them. */
-const pagesOf = (ovis: Ovis): number => [...visits.values()].reduce((sum, { of, tabs }) => of === ovis ? sum + tabs.length - 1 : sum, 0);
+const pagesOf = (ovis: Ovis): number => [...visits.values()].flatMap(({ of, tabs }) => of === ovis ? tabs.filter(({ keeps }) => !keeps) : []).length;
 const shown = (): FromWorker => ({ ovises: [...all.values()].map((ovis) => ({ ...ovis.known, is: ovis.is, ...ovis.why && { why: ovis.why }, pages: pagesOf(ovis) })) });
 
 /** Something is another, that is kept or shown. Much of it changes at once. */
@@ -56,6 +60,8 @@ function made(known: Known): Ovis {
     about: async () => ({ chrome: /Chrome\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? "", version: chrome.runtime.getManifest().version, mac: (await chrome.runtime.getPlatformInfo()).os === "mac" }),
     visits: (options) => {
       const its = {};
+      // from its first moment on, though it has no window yet
+      visits.set(its, { of: ovis, tabs: [] });
       return new Visit({
         ...options, homes: [new URL(known.at).hostname, TAILNETS],
         has: (tabs) => {
