@@ -5374,6 +5374,55 @@ export const WAYS: Ways = {
     deepEqual(pc.told.flatMap(({ used }) => used ?? []), []);
   } },
 
+  "the ring of a phone's message box says how much room is left at a tap, keeps the keyboard where it is, and goes as somebody writes on": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.runs.set("pay", { ...pc.runs.get("pay")!, context: { used: 124_000, window: 200_000 } });
+    await open();
+    const ring = page.locator(".composer").getByRole("button", { name: /^Context 38% left/ }), told = page.getByText("Context 38% left · 124k of 200k tokens", { exact: true });
+    await box(page).tap();
+    await ring.tap();
+    await see(told);
+    const { x, width } = (await told.boundingBox())!;
+    ok(x >= 0 && x + width <= page.viewportSize()!.width, "it goes past the edge");
+    ok(await box(page).evaluate((field) => field === document.activeElement), "the box has lost the keyboard");
+    await page.keyboard.type("on");
+    await gone(told);
+    equal(await box(page).inputValue(), "on");
+    await ring.tap();
+    await see(told);
+    const at = page.url();
+    await page.goBack();
+    await gone(told);
+    equal(page.url(), at);
+  } },
+
+  "what somebody has sent and the answer over it stand still as the record takes its place, at the end of a long chat": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.chats.set("pay", talk(...Array.from({ length: 40 }, (_, i) => ({ type: i % 5 === 0 ? "user" as const : "text" as const, text: `Line ${i}. ${"More words of it. ".repeat(i % 9)}` }))));
+    await open();
+    await see(page.getByText("Line 39."));
+    // where both stand in each picture, from the first one that has the message on
+    await page.evaluate(`{
+      globalThis.stood = [];
+      const next = () => { const box = document.querySelector(".chat .scroller").getBoundingClientRect(), mine = [...document.querySelectorAll(".mine")].filter((one) => one.textContent.includes("Go on with it")), over = [...document.querySelectorAll("[role=log] p")].filter((one) => one.textContent.startsWith("Line 39.")).at(-1);
+        if (mine.length > 0 && over) stood.push([mine.length, Math.round(box.bottom - mine.at(-1).getBoundingClientRect().top), Math.round(mine.at(-1).getBoundingClientRect().top - over.getBoundingClientRect().bottom)]);
+        requestAnimationFrame(next); };
+      requestAnimationFrame(next);
+    }`);
+    await write(page, "Go on with it");
+    await until(() => pc.typed.length === 1);
+    await until(async () => await page.evaluate<number>("stood.length") > 5);
+    pc.another("pay", [...pc.chats.get("pay")!, ...talk({ type: "user", text: "Go on with it" })]);
+    await page.waitForTimeout(1_200);
+    const stood = await page.evaluate<[number, number, number][]>("stood"), all = JSON.stringify([...new Set(stood.map((one) => one.join("/")))]);
+    ok(stood.every(([many]) => many === 1), `it stood there twice: ${all}`);
+    // it may come up from below for its first moments; from then on neither moves
+    const [, high, apart] = stood.at(-1)!, since = stood.slice(Math.min(20, stood.length - 1));
+    ok(since.every(([, now, between]) => Math.abs(now - high) <= 2 && Math.abs(between - apart) <= 2), `they moved: ${all}`);
+  } },
+
   "the model at the message box keeps all of its words where the letters become larger meanwhile": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     await open("/pane/pay");
