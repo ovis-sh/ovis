@@ -184,6 +184,7 @@ html[data-theme="night"] .shot-dark { display: block; }
 .live:not(.narrow) #anywhere .lead { max-width: 31vw; }
 .live #anytime .lead { max-width: 19em; }
 .live .act { scroll-margin-top: -96px; }
+.live:not(.narrow) .card { width: clamp(340px, 31vw, 452px); }
 .live .card { position: absolute; left: 0; top: 0; margin: 0; visibility: hidden; will-change: transform; }
 
 /* taller than it is wide: the words above, the meadow under them */
@@ -261,6 +262,7 @@ html[data-theme="night"] .sewn { --ground: #35437f; background: #2b3873 url("woo
 .end .rest { width: min(300px, 60vw); margin: 40px auto 0; }
 .live .end { min-height: 118vh; overflow: clip; background: none; color: var(--tone, var(--ink)); }
 .live .end .rest { display: none; }
+.live[data-tone="cream"] .end { --raised: #1b2444; --ink: #f8efe3; --paper: #111831; --button: #fdf3e6; --on-button: #1b2444; }
 footer { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 24px 40px; padding: 44px var(--gut) 52px; background: var(--navy); color: var(--cream); font-size: 16px; }
 html[data-theme="night"] footer { background: #0a0f22; }
 footer img { width: 113px; height: 40px; }
@@ -321,7 +323,10 @@ footer a[aria-current="true"] { text-decoration: underline; text-decoration-colo
 @media (max-height: 760px) { .narrow .cue { display: none; } }
 @media (max-width: 760px) and (max-height: 640px) {
   .live .clock { display: none; }
-  .card button { min-height: 46px; }
+  .live .card { padding: 6px; }
+  .live .card h3 { padding: 5px 8px 7px; }
+  .live .card code { padding: 8px 12px; }
+  .live .card button { min-height: 44px; padding-block: 5px; }
 }
 @media (max-height: 700px) and (min-width: 761px) {
   .live .pin, .live .hero { padding-top: 88px; }

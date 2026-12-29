@@ -28,6 +28,11 @@ void main() {
   vec2 q = (turn.yz + vec2(d.x * c - d.y * s, d.x * s + d.y * c)) / view * 2. - 1.;
   gl_Position = vec4(q.x, -q.y, 0., 1.);
 }`;
+/** The evening falls where the words are first: shade is from, to (pixels), across (1) or down (0) the view, how deep. */
+const DUSK = [.50, .46, .66], SHADE = `
+uniform vec4 shade;
+vec3 shaded(vec2 px) { return mix(vec3(1.), vec3(${DUSK}), shade.w * (1. - smoothstep(shade.x, shade.y, mix(px.y, px.x, shade.z)))); }
+`;
 const LIGHT = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
@@ -39,7 +44,7 @@ vec3 lamps(vec3 a, vec3 b) {
 // never brighter than white: Safari draws a premultiplied colour above its alpha as another colour
 vec3 screen(vec3 c) { c = mix(c, haze, fog); return min(pow(c / (1. + c * .09), vec3(1. / 2.2)), 1.); }
 `;
-const RIDGE = `${LIGHT}
+const RIDGE = `${LIGHT}${SHADE}
 uniform vec4 box; uniform vec3 wool; uniform float scale, cam, high; uniform vec4 blob[${SHADOWS}]; uniform int blobs;
 void main() {
   vec2 px = box.xy + uv * box.zw;
@@ -50,7 +55,7 @@ void main() {
   vec3 light = lamps(a, b);
   for (int i = 0; i < blobs; i++) { vec2 d = (px - blob[i].xy) / vec2(blob[i].z, blob[i].z * .42); light *= 1. - blob[i].w * exp(-dot(d, d)); }
   float cover = smoothstep(.12, .82, b.g);
-  o = vec4(screen(wool * light) * cover, cover);
+  o = vec4(screen(wool * light) * shaded(px) * cover, cover);
 }`;
 const SPRITE = `${LIGHT}
 uniform vec3 wool; uniform float alpha;
@@ -82,7 +87,7 @@ void main() {
 const SKY = `#version 300 es
 precision highp float;
 in vec2 uv; out vec4 o;
-uniform vec3 top, middle, low, glow; uniform vec2 view, lamp; uniform float stars, time, horizon; uniform vec2 quiet;
+${SHADE}uniform vec3 top, middle, low, glow; uniform vec2 view, lamp; uniform float stars, time, horizon; uniform vec2 quiet;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 void main() {
   vec2 px = uv * view;
@@ -90,6 +95,7 @@ void main() {
   vec3 c = mix(mix(low, middle, smoothstep(0., .55, y)), top, smoothstep(.35, 1., y));
   float d = distance(px, lamp) / max(view.y, view.x * .6);
   c += glow * (exp(-d * 7.) * .5 + exp(-d * 2.2) * .35);
+  c *= shaded(px);
   if (stars > 0.) { // small cross stitches
     vec2 g = px / 58., id = floor(g), f = fract(g) - .5; float r = hash(id);
     if (r > .6) {
@@ -230,34 +236,39 @@ export async function meadow(back, front) {
   if (painters.includes(null)) return null;
   for (const bitmap of bitmaps) bitmap.close();
 
-  let width = 1, height = 1, now = HOUR.morning, ridges = {};
+  let width = 1, height = 1, now = HOUR.morning, ridges = {}, shade = [0, 1, 1, 0];
   const lampsFor = (gain, strength = {}) => Object.fromEntries(["L", "T", "R", "B", "A"].map((k) => [k, now[k].map((v) => v / gain[k] * (strength[k] ?? 1))]));
   const haze = () => now.low.map(linear);
+  const dim = (x, y) => { // of a thing at x, y, as a strength of its lamps
+    const [from, to, across, deep] = shade, t = clamp(((across ? x : y) - from) / (to - from));
+    return 1 - deep * (1 - t * t * (3 - 2 * t)) * .62;
+  };
+  const under = (lamps, x, y) => Object.fromEntries(Object.entries(lamps).map(([k, v]) => [k, v.map((n) => n * dim(x, y))]));
 
   return {
     size(w, h, ratio) { width = w; height = h; painters.forEach((p, i) => p.size(w, h, i ? ratio : Math.min(ratio, 1.6))); },
     lost: () => painters.some((p) => p.gl.isContextLost()),
-    /** The hour and where each ridge stands: `scale` pixels a unit, `cam` units along, `top` pixels down. */
-    set(at, places) { now = at; ridges = places; for (const p of painters) p.clear(); },
+    /** The hour, where each ridge stands (`scale` pixels a unit, `cam` units along, `top` pixels down) and the words' shade. */
+    set(at, places, words) { now = at; ridges = places; shade = words; for (const p of painters) p.clear(); },
     /** How far down the page a ridge's wool starts at `x`. */
     ground(name, x) {
       const { edge } = data.ridges[name], { scale, cam, top } = ridges[name];
       const at = ((((x / scale + cam) / REPEAT) % 1) + 1) % 1 * edge.length, i = Math.floor(at);
       return top + lerp(edge[i % edge.length], edge[(i + 1) % edge.length], at - i) * scale;
     },
-    sky(time, horizon, lamp, quiet) { painters[0].draw("sky", { box: [0, 0, width, height], turn: [0, 0, 0], top: now.top, middle: now.middle, low: now.low, glow: now.glow, lamp: [lamp[0] * width, lamp[1] * height], stars: now.stars, time, horizon, quiet }); },
+    sky(time, horizon, lamp, quiet) { painters[0].draw("sky", { box: [0, 0, width, height], turn: [0, 0, 0], top: now.top, middle: now.middle, low: now.low, glow: now.glow, shade, lamp: [lamp[0] * width, lamp[1] * height], stars: now.stars, time, horizon, quiet }); },
     ridge(name, fog, shadows = []) {
       const { high, gain } = data.ridges[name], { scale, cam, top } = ridges[name], next = { far: "mid", mid: "near", near: "front" }[name];
       // no further down than the ridge in front of it leaves to be seen
       const until = next ? Math.min(height, ridges[next].top + Math.max(...data.ridges[next].edge) * ridges[next].scale + 12) : height, far = name === "far" ? 1 : name === "mid" ? .6 : name === "near" ? .25 : 0;
       const blob = new Float32Array(SHADOWS * 4);
       shadows.slice(0, SHADOWS).forEach((s, i) => blob.set(s, i * 4));
-      painters[name === "front" ? 1 : 0].draw("ridge", { ...lampsFor(gain), haze: haze(), fog, box: [0, top, width, Math.max(1, until - top)], turn: [0, 0, 0], wool: now.hill.map((v, i) => lerp(v, now.back[i], far)), scale, cam: ((cam % REPEAT) + REPEAT) % REPEAT, high, blob, blobs: Math.min(SHADOWS, shadows.length) }, name);
+      painters[name === "front" ? 1 : 0].draw("ridge", { ...lampsFor(gain), haze: haze(), fog, shade, box: [0, top, width, Math.max(1, until - top)], turn: [0, 0, 0], wool: now.hill.map((v, i) => lerp(v, now.back[i], far)), scale, cam: ((cam % REPEAT) + REPEAT) % REPEAT, high, blob, blobs: Math.min(SHADOWS, shadows.length) }, name);
     },
     /** A sheep standing at x, y: `size` is its square's side, `squash` under 1 is flat and wide. */
     sheep(where, coat, { x, y, size, tilt = 0, squash = 1, eyes = 0, gaze = [0, 0], fog = 0, alpha = 1 }) {
       const w = size * (2 - squash) ** .7, h = size * squash, { wool, face, ear, ink } = coat === "ovis" ? now : HERD[coat];
-      painters[where].draw("sheep", { ...lampsFor(data.gain.sheep, { L: 1.15, T: 1.5 + now.stars, R: 1.15, B: 1.4, A: 1.05 + now.stars * .55 }), haze: haze(), fog, alpha, box: [x - w / 2, y - h * BASE, w, h], turn: [tilt, x, y - h * .4], wool, face, ear, eyes: clamp(eyes), ink: coat === "ovis" ? ink.map((v, i) => v * (1 + now.stars * [2.6, 1.6, .15][i])) : ink, gaze: [gaze[0] / MARKS.w, gaze[1] / MARKS.h] }, "sheep");
+      painters[where].draw("sheep", { ...under(lampsFor(data.gain.sheep, { L: 1.15, T: 1.5 + now.stars, R: 1.15, B: 1.4, A: 1.05 + now.stars * .55 }), x, y), haze: haze(), fog, alpha, box: [x - w / 2, y - h * BASE, w, h], turn: [tilt, x, y - h * .4], wool, face, ear, eyes: clamp(eyes), ink: coat === "ovis" ? ink.map((v, i) => v * (1 + now.stars * [2.6, 1.6, .15][i])) : ink, gaze: [gaze[0] / MARKS.w, gaze[1] / MARKS.h] }, "sheep");
     },
     /** A cloud, the fence, or, with a light of its `own`, the sun and the moon. */
     sprite(where, name, colour, { x, y, w, h = w, tilt = 0, fog = 0, alpha = 1, light, own }) {

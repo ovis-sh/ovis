@@ -36,9 +36,10 @@ scene; `assets/world.js` draws it on two WebGL canvases, with the app's windows 
   new agent is a line there and no picture. The eyes and the muzzle are the owner's outlines.
 - An agent in the list (`.names` in `index.html`) needs its dye in `HERD`, under its `data-agent`.
 - `<html class="live">`, set in the head, is what pins the acts. Without WebGL or JavaScript, with
-  reduced motion, or where drawing cannot keep up, the class is off and the acts are plain sections
-  with the same text, screens and card. Check both when you change one. A machine without a graphics
-  card gets the plain page too (`failIfMajorPerformanceCaveat`), which includes most headless browsers.
+  reduced motion, in a view lower than 540 px, or where drawing cannot keep up, the class is off
+  and the acts are plain sections with the same text, screens and card. Check both when you change
+  one. A machine without a graphics card gets the plain page too (`failIfMajorPerformanceCaveat`),
+  and so do most headless browsers.
 - `assets/sheep-day.webp`, `sheep-night.webp`, `wool-day.webp` and `wool-night.webp` are stills of
   the same scene, for the plain page, the 404 page and the label.
 
