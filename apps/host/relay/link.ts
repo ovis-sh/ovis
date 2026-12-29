@@ -103,7 +103,7 @@ interface DataConnection {
   session?: RelaySession;
   /** What becomes of the client's first word: a session of a device, or else a Chrome of the person's own. */
   begins?: (first: string | ArrayBuffer) => void;
-  /** A Chrome of the person's own (services/browser/own-bridge.ts). Once it is let in it holds a place as a device does. */
+  /** A Chrome of the person's own (services/browser/own-bridge.ts). Once it is let in it holds a place of this link as a device does, and none of those that the PC has for devices (admissions.ts). */
   chrome?: Talk | undefined;
   stays?: true;
   cancelKeepalive?: () => void;

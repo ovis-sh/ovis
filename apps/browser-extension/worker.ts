@@ -132,22 +132,23 @@ const begun = (): Promise<void> => beginning ??= begins().catch((error: unknown)
   beginning = undefined;
   throw error;
 });
-const goes = (): void => {
+const each = (does: (ovis: Ovis) => void): void => {
   aside(async () => {
     await begun();
-    for (const ovis of all.values()) ovis.goes();
+    for (const ovis of all.values()) does(ovis);
     // and what could not be written down may be by now
     tells();
   });
 };
+const goes = (): void => { each((ovis) => { ovis.goes(); }); };
 goes();
 
 // with each of these Chrome wakes this, and has it go on
 chrome.runtime.onStartup.addListener(goes);
 chrome.runtime.onInstalled.addListener(goes);
 chrome.alarms.onAlarm.addListener(goes);
-// it is in a network again
-addEventListener("online", () => { aside(async () => { await begun(); for (const ovis of all.values()) ovis.moves(); }); });
+// it is in a network again, which may be another one
+addEventListener("online", () => { each((ovis) => { ovis.moves(); }); });
 chrome.runtime.onUpdateAvailable.addListener(() => {
   updates = true;
   aside(async () => { await begun(); tells(); });
