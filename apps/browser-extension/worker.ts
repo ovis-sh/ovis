@@ -1,0 +1,141 @@
+/**
+ * This extension, for as long as Chrome has it awake: every Ovis that this Chrome is connected to, with what each has open here. Chrome
+ * ends it after 30 s in which it hears of nothing, and wakes it for whatever it listens to.
+ */
+import "./jitless.ts";
+import { aside } from "../../packages/browser/cdp.ts";
+import { forgetsKey, has, keeps, keyFor, left, ovises } from "./keep.ts";
+import { TAILNETS, whereIs } from "./near.ts";
+import { type Known, Ovis } from "./ovis.ts";
+import type { Failed, FromWindow, FromWorker } from "./said.ts";
+import { clears } from "./tabs.ts";
+import { Visit } from "./visit.ts";
+
+/** An Ovis that is not reached is tried again as often, also where Chrome has ended this meanwhile. */
+const WAKES = "goes", WAKES_MINUTES = 1;
+
+/** by the key of each, and the tabs that stand open here for those that have any */
+const all = new Map<string, Ovis>(), tabs = new Map<Ovis, readonly number[]>();
+/** the windows behind the button that are open */
+const windows = new Set<chrome.runtime.Port>();
+/** those that are being connected anew: the one of before is over with that, and what is kept of it stays */
+const coming = new Set<string>();
+let updates = false, telling = false;
+/** What Chrome was told last by each of these names: it is told again only of what is another by now. */
+const told = new Map<string, string>();
+function only(name: string, value: unknown, does: () => Promise<unknown>): void {
+  const now = JSON.stringify(value);
+  if (told.get(name) === now) return;
+  told.set(name, now);
+  aside(does);
+}
+
+/** The one that keeps the window is none of them. */
+const pagesOf = (ovis: Ovis): number => Math.max(0, (tabs.get(ovis)?.length ?? 0) - 1);
+const shown = (): FromWorker => ({ ovises: [...all.values()].map((ovis) => ({ ...ovis.known, is: ovis.is, ...ovis.why && { why: ovis.why }, pages: pagesOf(ovis) })) });
+
+/** Something is another, that is kept or shown. Much of it changes at once. */
+function tells(): void {
+  if (telling) return;
+  telling = true;
+  queueMicrotask(() => {
+    telling = false;
+    const pages = [...all.values()].reduce((sum, ovis) => sum + pagesOf(ovis), 0), known = [...all.values()].map((ovis) => ovis.known);
+    only("known", known, () => keeps(known));
+    only("pages", pages, () => chrome.action.setBadgeText({ text: pages > 0 ? String(pages) : "" }));
+    only("wakes", known.length > 0, () => known.length > 0 ? chrome.alarms.create(WAKES, { periodInMinutes: WAKES_MINUTES }) : chrome.alarms.clear(WAKES));
+    for (const window of windows) window.postMessage(shown());
+    // a newer one of this would close the pages of an agent that is at work
+    if (updates && tabs.size === 0) chrome.runtime.reload();
+  });
+}
+
+function made(known: Known): Ovis {
+  const ovis: Ovis = new Ovis(known, {
+    dials: (address) => new WebSocket(address), keys: () => keyFor(known.key),
+    about: async () => ({ chrome: /Chrome\/([\d.]+)/.exec(navigator.userAgent)?.[1] ?? "", version: chrome.runtime.getManifest().version, mac: (await chrome.runtime.getPlatformInfo()).os === "mac" }),
+    visits: (options) => new Visit({
+      ...options, homes: [new URL(known.at).hostname, TAILNETS],
+      has: (its) => {
+        if (its.length > 0) tabs.set(ovis, its); else tabs.delete(ovis);
+        aside(() => has([...tabs.values()].flat()));
+        tells();
+      },
+    }),
+    changed: tells,
+    over: () => {
+      if (all.get(known.key) !== ovis) return;
+      all.delete(known.key);
+      if (!coming.has(known.key)) aside(() => forgetsKey(known.key));
+      tells();
+    },
+  });
+  return ovis;
+}
+
+/** The person connects the Ovis that was offered at that address. A site of the internet cannot have itself connected. */
+async function connects({ offer: { key, secret, name }, at, as }: FromWindow & { do: "connect" }): Promise<Failed | null> {
+  const where = await whereIs(at);
+  if (where !== "near") return where;
+  if (coming.has(key)) return "late";
+  coming.add(key);
+  try {
+    const ovis = made({ at, key, name, as }), said = await ovis.begins(secret);
+    if (said !== "welcome") return said;
+    const before = all.get(key);
+    all.set(key, ovis);
+    before?.ends();
+    tells();
+    return null;
+  } finally {
+    coming.delete(key);
+    if (!all.has(key)) aside(() => forgetsKey(key));
+  }
+}
+
+/** What is known from before: whatever was open for it is over, and each is gone to. */
+const begun = (async () => {
+  aside(() => chrome.action.setBadgeBackgroundColor({ color: "#8c5000" }));
+  await clears(await left());
+  await has([]);
+  for (const known of await ovises()) all.set(known.key, made(known));
+  for (const ovis of all.values()) ovis.goes();
+  tells();
+})();
+begun.catch((error: unknown) => { console.error("What this extension knew could not be read", error); });
+const goes = (): void => { aside(async () => { await begun; for (const ovis of all.values()) ovis.goes(); }); };
+
+// with each of these Chrome wakes this, and has it go on
+chrome.runtime.onStartup.addListener(goes);
+chrome.runtime.onInstalled.addListener(goes);
+chrome.alarms.onAlarm.addListener(goes);
+// it is in a network again
+addEventListener("online", goes);
+chrome.runtime.onUpdateAvailable.addListener(() => {
+  updates = true;
+  aside(async () => { await begun; tells(); });
+});
+chrome.runtime.onConnect.addListener((window) => {
+  windows.add(window);
+  window.onDisconnect.addListener(() => { windows.delete(window); });
+  window.onMessage.addListener((said) => {
+    const wanted = said as FromWindow;
+    aside(async () => {
+      await begun;
+      if (wanted.do !== "connect") {
+        const ovis = all.get(wanted.key);
+        return wanted.do === "stop" ? ovis?.stops() : ovis?.leaves();
+      }
+      const connected = await connects(wanted).catch((error: unknown): Failed => {
+        console.error(error);
+        return "silent";
+      });
+      if (windows.has(window)) window.postMessage({ connected } satisfies FromWorker);
+    });
+  });
+  aside(async () => {
+    await begun;
+    if (windows.has(window)) window.postMessage(shown());
+  });
+  goes();
+});

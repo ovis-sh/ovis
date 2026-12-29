@@ -1,0 +1,125 @@
+import { afterAll, expect, test } from "bun:test";
+import { offerIn } from "../../packages/browser/bridge.ts";
+import { Bridge, BridgedChrome, type KeptBridged } from "../host/services/browser/own-bridge.ts";
+import { identity, wayTo } from "../host/services/browser/own-bridge.test-helpers.ts";
+import { until } from "../host/services/browser/own-computer.test-helpers.ts";
+import type { Known } from "./ovis.ts";
+import type { FromWindow, FromWorker, Shown } from "./said.ts";
+
+type Listener = (...given: never[]) => void;
+/** An event of Chrome's, which this has come. */
+function event() {
+  const all = new Set<Listener>();
+  return { addListener: (one: Listener) => { all.add(one); }, removeListener: (one: Listener) => { all.delete(one); }, comes: (...given: unknown[]) => { for (const one of all) one(...given as never[]); } };
+}
+/** What this extension asks of Chrome, and what has become of it. This Chrome takes its time with who may debug it, and then lets nobody. */
+function browser(before: { local: object; session: object }) {
+  const area = (all: Record<string, unknown>) => ({ all, get: async (name: string) => ({ [name]: all[name] }), set: async (what: object) => { Object.assign(all, structuredClone(what)); } });
+  const is = { closed: [] as number[], ungrouped: [] as number[], badge: "", alarms: new Set<string>(), reloads: 0, windows: 0 }, debugs = Promise.withResolvers<void>(), keys = new Map<string, unknown>(), tabs = new Set<number>();
+  const onAlarm = event(), onUpdateAvailable = event(), onConnect = event(), onRemoved = event();
+  const chrome = {
+    storage: { local: area(before.local as Record<string, unknown>), session: area(before.session as Record<string, unknown>) },
+    alarms: { onAlarm, create: async (name: string) => { is.alarms.add(name); }, clear: async (name: string) => is.alarms.delete(name) },
+    action: { setBadgeText: async ({ text }: { text: string }) => { is.badge = text; }, setBadgeBackgroundColor: async () => undefined },
+    runtime: { onConnect, onUpdateAvailable, onInstalled: event(), onStartup: event(), getManifest: () => ({ version: "0.1.0" }), getPlatformInfo: async () => ({ os: "mac" }), reload: () => { is.reloads += 1; } },
+    windows: { create: async () => { is.windows += 1; const id = 100 + is.windows; tabs.add(id); return { id: is.windows, tabs: [{ id }] }; } },
+    tabs: {
+      onRemoved, onCreated: event(), onUpdated: event(), group: async () => 1, query: async () => [], ungroup: async (id: number) => { is.ungrouped.push(id); },
+      create: async () => ({ id: 900 }), get: async () => ({ active: false }), remove: async (id: number) => { is.closed.push(id); if (tabs.delete(id)) onRemoved.comes(id); },
+    },
+    tabGroups: { update: async () => undefined },
+    debugger: { onEvent: event(), onDetach: event(), attach: async () => { await debugs.promise; throw new Error("not here"); }, detach: async () => undefined, sendCommand: async () => ({}) },
+  };
+  const done = <T>(result: T): object => { const asks: { result: T; onsuccess?: () => void } = { result }; queueMicrotask(() => asks.onsuccess?.()); return asks; };
+  const store = { get: (name: string) => done(keys.get(name)), put: (key: unknown, name: string) => done(keys.set(name, key)), delete: (name: string) => done(keys.delete(name)) };
+  return { is, chrome, keys, debugs, indexedDB: { open: () => done({ createObjectStore: () => undefined, transaction: () => ({ objectStore: () => store }), close: () => undefined }) } };
+}
+
+/** An Ovis at that address, whose person may offer it. `left`: one that it was connected to is to hear that it is so no more. */
+function ovis(at: string, left = false) {
+  const its = identity(), chromes = new Map<string, BridgedChrome>(), adds = (given: KeptBridged): BridgedChrome => {
+    // the one of before by that key, as own-chromes.ts has it
+    for (const [id, one] of chromes) if (one.key === given.extension && chromes.delete(id)) void one.forgets();
+    const chrome = new BridgedChrome(given, { changed: () => undefined, ended: () => undefined, awaited: () => false, waits: { closes: 100 }, leaves: () => { chromes.delete(given.id); void chrome.forgets(); } });
+    chromes.set(given.id, chrome);
+    return chrome;
+  };
+  const bridge = new Bridge({ identity: () => its, name: () => "home-pc", adds, knows: (key) => [...chromes.values()].find((chrome) => chrome.key === key) });
+  return { at, its, chromes, bridge, way: wayTo(() => bridge.comes(left || chromes.size > 0)), offers: async () => { const { hash } = await bridge.offers(), offer = offerIn(`${at}/settings${hash}`); if (typeof offer !== "object") throw new Error("nothing is offered there"); return offer; } };
+}
+
+const globals = globalThis as Record<string, unknown>, were = Object.fromEntries(["chrome", "indexedDB", "WebSocket", "fetch"].map((name) => [name, globals[name]]));
+afterAll(() => { Object.assign(globals, were); });
+
+test("the worker of the extension: what an earlier one has left, who is let in, what is kept of them, and a newer one of itself", async () => {
+  const home = ovis("http://home-pc:7317"), old = ovis("http://192.168.0.5:7317", true), all = [home, old], evil = "https://evil.example";
+  const known: Known = { at: old.at, key: old.its.public_key, name: "old-pc", as: "Mac" }, its = browser({ local: { ovises: [known] }, session: { tabs: [11, 12] } });
+  let answers = "local";
+  Object.assign(globals, {
+    chrome: its.chrome, indexedDB: its.indexedDB,
+    WebSocket: function dials(address: string) { return all.find(({ at }) => address.startsWith(at.replace("http", "ws")))!.way.dials(address); },
+    fetch: async (address: URL, how: RequestInit) => { if ((how as { targetAddressSpace?: string }).targetAddressSpace !== (address.origin === evil ? "public" : answers)) throw new TypeError("Failed to fetch"); },
+  });
+  await import("./worker.ts");
+  const { is, chrome, keys, debugs } = its, kept = (): unknown => chrome.storage.local.all["ovises"];
+
+  // tabs of before are closed, and their group with them. The one that is known is gone to, and does not know this Chrome: so it is over
+  await until(() => is.closed.length === 2);
+  expect([is.closed, is.ungrouped, chrome.storage.session.all["tabs"]]).toEqual([[11, 12], [11, 12], []]);
+  const told: FromWorker[] = [], fromWindow = event(), closes = event();
+  chrome.runtime.onConnect.comes({ postMessage: (what: FromWorker) => { told.push(structuredClone(what)); }, onMessage: fromWindow, onDisconnect: closes });
+  const says = (what: FromWindow): void => { fromWindow.comes(what); }, shown = (): readonly Shown[] => told.findLast((one) => "ovises" in one)!.ovises, connects = async (what: Omit<FromWindow & { do: "connect" }, "do" | "as">): Promise<unknown> => {
+    told.length = 0;
+    says({ do: "connect", as: "Mina's MacBook", ...what });
+    return (await until(() => told.find((one) => "connected" in one))).connected;
+  };
+  await until(() => told.length > 0 && shown().length === 0);
+  expect([kept(), keys.size, [...is.alarms]]).toEqual([[], 0, []]);
+
+  // a site of the internet is not gone to at all, nor is one that does not answer
+  const offer = await home.offers();
+  expect([await connects({ offer, at: evil }), home.way.wires.length]).toEqual(["public", 0]);
+  answers = "nowhere";
+  expect([await connects({ offer, at: home.at }), home.way.wires.length]).toEqual(["silent", 0]);
+  answers = "local";
+  // one that says no is not kept, nor a key for it
+  expect(await connects({ offer: { ...offer, secret: "A".repeat(22) }, at: home.at })).toBe("late");
+  await until(() => keys.size === 0);
+  expect([kept(), shown()]).toEqual([[], []]);
+
+  expect(await connects({ offer, at: home.at })).toBeNull();
+  const mine = { at: home.at, key: home.its.public_key, name: "home-pc", as: "Mina's MacBook" };
+  await until(() => shown().length === 1);
+  expect([shown(), kept(), keys.size, [...is.alarms]]).toEqual([[{ ...mine, is: "here", pages: 0 }], [mine], 1, ["goes"]]);
+  expect([...home.chromes.values()].map((one) => one.kept())).toMatchObject([{ name: "Mina's MacBook", mac: true }]);
+
+  // connected once more, it is the same one, by the same key
+  const [key] = keys.values();
+  expect(await connects({ offer: await home.offers(), at: home.at })).toBeNull();
+  expect(home.chromes.size).toBe(1);
+  expect([shown().length, [...keys.values()][0] === key, kept()]).toEqual([1, true, [mine]]);
+
+  // a page is wanted: its window opens, and as long as that is there this one of it goes on
+  const page = [...home.chromes.values()][0]!.openPage({ onFrame: () => undefined, onExit: () => undefined }).then(() => "it came", () => "it did not");
+  await until(() => is.windows === 1 && (chrome.storage.session.all["tabs"] as number[]).length > 0);
+  chrome.runtime.onUpdateAvailable.comes();
+  await until(() => told.some((one) => "ovises" in one));
+  expect(is.reloads).toBe(0);
+  says({ do: "stop", key: home.its.public_key });
+  debugs.resolve();
+  expect(await page).toBe("it did not");
+  await until(() => is.reloads === 1);
+  expect(chrome.storage.session.all["tabs"]).toEqual([]);
+
+  // disconnected there it is forgotten on both sides
+  says({ do: "leave", key: home.its.public_key });
+  await until(() => shown().length === 0 && home.chromes.size === 0);
+  await until(() => keys.size === 0 && is.alarms.size === 0);
+  expect([kept(), is.badge]).toEqual([[], ""]);
+  // nobody is told anything once that window is closed
+  closes.comes();
+  const { length } = told;
+  expect((await home.offers()).name).toBe("home-pc");
+  chrome.alarms.onAlarm.comes();
+  expect(told.length).toBe(length);
+});
