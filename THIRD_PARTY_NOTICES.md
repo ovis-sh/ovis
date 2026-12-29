@@ -1709,11 +1709,14 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-## Geist
+## Google Sans Flex and Resource Han Rounded
 
-`ovis-site/assets/fonts/geist-latin-wght-normal.woff2` and `geist-latin-ext-wght-normal.woff2` are
-Geist Variable from [Geist](https://github.com/vercel/geist-font) (`@fontsource-variable/geist`
-5.3.0), under the SIL Open Font License 1.1. The full license is `ovis-site/assets/fonts/LICENSE`.
+`ovis-site/assets/fonts/ovis-round-latin.woff2` is a modified version of
+[Google Sans Flex](https://github.com/googlefonts/googlesans-flex), and `ovis-round-ko.woff2`,
+`ovis-round-ja.woff2` and `ovis-round-zh.woff2` of
+[Resource Han Rounded](https://github.com/CyanoHao/Resource-Han-Rounded) 0.990, all under the SIL Open
+Font License 1.1 and under another name: "Ovis Round". `scripts/site/fonts.py` cuts them. The full
+license is `ovis-site/assets/fonts/LICENSE`.
 
 ## Pretendard
 

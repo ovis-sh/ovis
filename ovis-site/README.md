@@ -6,20 +6,41 @@ for, and the beta page (`/beta/`) that links the iPhone app on the App Store and
 Google Play, and offers the iPhone TestFlight test for upcoming builds.
 It is plain HTML with no build, so edit the files and the next deploy serves them.
 
-- The home page (`index.html`) carries its own styles and scripts. It is English as written;
-  Simplified Chinese, Japanese and Korean come from the `#i18n-data` JSON in the same file, keyed
-  by the English HTML of each text block, and the visitor picks one in the header (`?lang=zh`,
-  `ja` or `ko` opens it directly; the choice is kept in `localStorage`). `/ko/` redirects to
-  `/?lang=ko`. Change English text and its entry together, or the block stays English. Its links
-  to `/beta/` (and `/beta/#…`) are pointed at `/zh/beta/`, `/ja/beta/` or `/ko/beta/` in the
-  other languages, and those to `/privacy/` and `/support/` at `/ko/…` in Korean.
+- The home page is `index.html` with `assets/home.css`, `assets/home.js`, `assets/i18n.js` and
+  `assets/world.js`. It is English as written; Simplified Chinese, Japanese and Korean come from
+  the `#i18n-data` JSON in the same file, keyed by the English HTML of each text block, and the
+  visitor picks one in the header (`?lang=zh`, `ja` or `ko` opens it directly; the choice is kept
+  in `localStorage`). `/ko/` redirects to `/?lang=ko`. Change English text and its entry together:
+  the test names what is missing and what is left over. Its links to `/beta/` (and `/beta/#…`) are
+  pointed at `/zh/beta/`, `/ja/beta/` or `/ko/beta/` in the other languages, and those to
+  `/privacy/` and `/support/` at `/ko/…` in Korean.
 - It has a day and a night look (`data-theme` on `<html>`, the visitor's choice or the system
-  setting); every screenshot has a `-light` and a `-dark` file, swapped by `data-light` /
-  `data-dark`, and the mascot and logo have `-night` versions.
+  setting); every screenshot has a `-light` and a `-dark` file, shown by `.shot-light` and
+  `.shot-dark`, and the logo and the still mascot have a day and a night file.
 - The privacy, support, beta and 404 pages use `style.css`, in English at the root and Korean under
   `/ko/`. The beta page also has Simplified Chinese (`/zh/beta/`) and Japanese (`/ja/beta/`), with
   a language picker like the home page's; `_redirects` serves those two before its `/zh/*` and
   `/ja/*` rules, since Cloudflare follows a rule even where a file matches.
+
+## The meadow
+
+The home page's three acts, one for each word of the slogan, play over a wool meadow: the herd is
+counted over a fence (Anyharness), the app stands behind the hill (Anywhere), and an agent asks a
+question at night that the visitor answers (Anytime). `assets/home.js` turns the scroll into the
+scene; `assets/world.js` draws it on two WebGL canvases, with the app's windows between them.
+
+- Nothing in it is lit in advance. `scripts/site/wool.py` renders each picture in Blender once per
+  lamp, `scripts/site/pack.py` puts those lights in the colour channels of `assets/world/*.avif`,
+  and the page mixes them in the colours of the hour (`HOURS` in `world.js`) and the dye of the
+  wool (`HERD`). So one picture of a sheep is every sheep, at any time of day, and a new hour or a
+  new agent is a line there and no picture. The eyes and the muzzle are the owner's outlines.
+- An agent in the list (`.names` in `index.html`) needs its dye in `HERD`, under its `data-agent`.
+- `<html class="live">`, set in the head, is what pins the acts. Without WebGL or JavaScript, with
+  reduced motion, or where drawing cannot keep up, the class is off and the acts are plain sections
+  with the same text, screens and card. Check both when you change one. A machine without a graphics
+  card gets the plain page too (`failIfMajorPerformanceCaveat`), which includes most headless browsers.
+- `assets/sheep-day.webp`, `sheep-night.webp`, `wool-day.webp` and `wool-night.webp` are stills of
+  the same scene, for the plain page, the 404 page and the label.
 
 ## Deploy
 
@@ -64,7 +85,7 @@ A preview deploy serves it too, so a pull request can check `/demo/` on its prev
   `/changelog`, `/faq`) to the guide, the README's install section, the changelog and the FAQ,
   and `/ja/` and `/zh/` to the home page in that language, so none of them ends on the 404 page.
 - `scripts/ovis-site.test.ts` (Fast checks) keeps all of this true: canonicals, hreflang pairs,
-  the sitemap, title and description lengths, the JSON-LD against the FAQ, the translations,
+  the sitemap, title and description lengths, the JSON-LD against the FAQ, the translations, the fonts,
   llms.txt's links and the noindex rules. Each failure says what to change.
 
 ## Keep in step with the app
@@ -108,15 +129,18 @@ A preview deploy serves it too, so a pull request can check `/demo/` on its prev
   of marketing.
 - The support page names app labels (**Scan QR code**, **Forget**, **Change PC**) and Ovis server
   settings (**Settings → PCs & devices**, **Settings → About**); keep them matching the app.
-- The screenshots in `assets/demo/` came from the earlier client fixture,
-  never from a real session: English, light and dark theme, desktop at 1440×900 and phone at
-  390×844, both at 2× (`chat`: the checkout-api chat, `approve`: the Codex approval, `terminal`:
-  the release shell, `plan`: the plan panel, `workspaces`: the phone's workspace list).
-  `approve-card-*` is the approval card cut out of the phone shot and `approve-base-*` the same
-  shot without it, for the card's arrival in the hero.
+- The screenshots in `assets/demo/` are the demo of the newest release (0.5.19), never a real
+  session: English, light and dark theme, desktop at 1120×720 and phone at 390×844, both at 2×
+  (`chat`: the checkout-api chat, `approve`: the Codex approval, `approved` and `refused`: after an
+  answer to it, `terminal`: the release shell, `plan`: the plan panel, `workspaces`: the workspace
+  list). They show what a visitor downloads: take them again when a release changes the screens.
+- The card in the third act is that approval as HTML, with the app's words and colours (`--app-*`
+  in `assets/home.css`); the option names are Codex's own, in English everywhere.
 - The quotes under "Loved by developers" are public posts on X, linked to each post, with the
   author's avatar saved in `assets/x/`.
 - `assets/og-icon.png` is the link preview every page names (1200×630 PNG: the app icon, large, above
   the name, like an app's store page, so it still reads at a phone's card size). Remake it when the hero or the screenshots change.
-- The Geist font in `assets/fonts/` is under the SIL Open Font License (`assets/fonts/LICENSE`).
+- The fonts in `assets/fonts/` are under the SIL Open Font License (`assets/fonts/LICENSE`).
+  `scripts/site/fonts.py` cuts them. Korean, Japanese and Chinese hold only the letters of the
+  headings, so a changed heading can need a new cut; the test says when.
 - The icon and logo are the app's (`apps/desktop/assets/`, `apps/mobile/web/ovis-logo.png`).

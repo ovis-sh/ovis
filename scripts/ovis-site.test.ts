@@ -1,7 +1,10 @@
 import { describe, it } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { brotliDecompressSync } from "node:zlib";
+import { Window } from "happy-dom";
 import { BETA_LINKS } from "../ovis-site/assets/beta.js";
+import { blocksOf, labelsOf } from "../ovis-site/assets/i18n.js";
 import { INSTALLERS } from "../ovis-site/assets/platform.js";
 import { fail, files, read, repo } from "./source-scan.ts";
 
@@ -58,6 +61,12 @@ describe("ovis.sh pages", () => {
       return !noindex(file) && canonicals[0] !== urlOf(file) ? [`${file}: names ${canonicals[0]}, not ${urlOf(file)}`] : [];
     });
     fail(offenders, `Give each page exactly one <link rel="canonical" href="…"> in <head>, an absolute ${ORIGIN}/ address; an indexable page names its own address (privacy/index.html is ${ORIGIN}/privacy/).`);
+  });
+
+  it("link within the home page only to sections it has", () => {
+    const ids = new Set([...html(HOME).matchAll(/\bid="([^"]+)"/g)].map(([, id]) => id!));
+    fail([...new Set([...html(HOME).matchAll(/href="#([^"]+)"/g)].map(([, id]) => id!))].filter((id) => !ids.has(id)).map((id) => `#${id}`),
+      `Give ${HOME} an element with each of these ids, or change the links:`);
   });
 
   it("keep 404.html out of search", () => {
@@ -269,7 +278,51 @@ describe("ovis.sh translations", () => {
     }));
     fail(offenders, `The page script swaps document.title and the meta description through #i18n-data, keyed by their English text with whitespace collapsed. In ${HOME}, give each of these an entry with a real translation (replace the entry of the old English text):`);
   });
+
+  it("translate every text the page says, and nothing it no longer says", () => {
+    const page = new Window().document;
+    page.write(html(HOME));
+    const dict = JSON.parse(raw) as Record<string, Record<string, string>>;
+    const said = (blocksOf(page) as { en: string }[]).map(({ en }) => norm(en)), labels = (labelsOf(page) as { en: string }[]).map(({ en }) => norm(en));
+    fail([...new Set(said)].flatMap((en) => ["zh", "ja", "ko"].filter((lang) => !dict[en]?.[lang]).map((lang) => `${lang} for ${en.slice(0, 90)}`)),
+      `The page script finds each translation by the English HTML of its block, so these stay English in the other languages. Give them an entry in #i18n-data in ${HOME}, or data-no-i18n if they are the same everywhere:`);
+    const scripts = ["platform", "home", "i18n"].map((name) => read(`ovis-site/assets/${name}.js`)).join("\n");
+    const known = new Set([...said, ...labels, title(HOME), meta(HOME, "description")]);
+    fail(Object.keys(dict).filter((en) => !known.has(en) && !scripts.includes(en) && !/^Download for Linux \((x64|arm64)\)$/.test(en)).map((en) => en.slice(0, 90)),
+      `Nothing on the page says these any more: take their entries out of #i18n-data in ${HOME}:`);
+  });
+
+  it("have every letter of their headings in the page's own fonts", () => {
+    const dict = JSON.parse(raw) as Record<string, Record<string, string>>;
+    const headings = [...html(HOME).matchAll(/<(h[1-3]|dt)\b[^>]*>([\s\S]*?)<\/\1>/g)].map(([, , text]) => dict[norm(text!)]);
+    fail(["ko", "ja", "zh"].flatMap((lang) => {
+      const held = lettersOf(`ovis-site/assets/fonts/ovis-round-${lang}.woff2`);
+      const missing = new Set(headings.flatMap((entry) => Array.from(visible(entry?.[lang] ?? ""))).filter((letter) => letter.codePointAt(0)! > 0x2e7f && !held.has(letter.codePointAt(0)!)));
+      return missing.size ? [`${lang}: ${[...missing].join("")}`] : [];
+    }), "The Korean, Japanese and Chinese fonts of the home page hold only the letters its headings use, and these would show in another font. Cut them again as the top of scripts/site/fonts.py says:");
+  });
 });
+
+/** The letters a woff2 file holds: its cmap, which the format keeps as it is (https://www.w3.org/TR/WOFF2/). */
+function lettersOf(file: string): Set<number> {
+  const font = readFileSync(join(repo, file));
+  let at = 48, offset = 0, start = -1;
+  const long = (): number => { let value = 0, byte: number; do { byte = font[at++]!; value = value * 128 + (byte & 127); } while (byte & 128); return value; };
+  for (let left = font.readUInt16BE(12); left > 0; left--) {
+    const flags = font[at++]!, tag = flags & 63, version = flags >> 6;
+    if (tag === 63) at += 4;
+    const plain = long(), changed = (tag === 10 || tag === 11) ? version !== 3 : version !== 0;
+    if (tag === 0) start = offset;
+    offset += changed ? long() : plain;
+  }
+  const table = brotliDecompressSync(font.subarray(at, at + font.readUInt32BE(20))).subarray(start), letters = new Set<number>();
+  for (let i = 0; i < table.readUInt16BE(2); i++) {
+    const map = table.subarray(table.readUInt32BE(8 + i * 8)), format = map.readUInt16BE(0);
+    if (format === 12) for (let g = 0; g < map.readUInt32BE(12); g++) for (let c = map.readUInt32BE(16 + g * 12); c <= map.readUInt32BE(20 + g * 12); c++) letters.add(c);
+    if (format === 4) for (let g = 0, n = map.readUInt16BE(6); g < n; g += 2) for (let c = map.readUInt16BE(16 + n + g); c <= map.readUInt16BE(14 + g) && c < 0xffff; c++) letters.add(c);
+  }
+  return letters;
+}
 
 describe("ovis-site/llms.txt", () => {
   const llms = read("ovis-site/llms.txt");
