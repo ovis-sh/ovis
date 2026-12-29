@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { Records, Running } from "../agent.ts";
 import { homedir } from "../homes.ts";
 import { type Json, jsonlRecords, type Named, planOf, type Told } from "../jsonl.ts";
+import type { Work } from "../work.ts";
 import { ownedLock } from "./presence.ts";
 
 const homeDir = (): string => process.env["ANTIGRAVITY_APP_DATA_DIR"] || join(homedir(), ".gemini", "antigravity-cli");
@@ -121,7 +122,7 @@ function tell(line: Json): Told[] {
       ...((line["tool_calls"] ?? []) as Json[]).flatMap((call) => changedBy(call, at)),
     ];
     // a command that goes on in the background is RUNNING, and has answered all the same
-    case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: timeless(words) || (line["error"] ?? ""), background: startedBy(line["status"], words), makes: CREATED.test(timeless(words)), ...WAITS.test(timeless(words)) && { waits: true }, ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }, ...over(stoppedBy(words, at))];
+    case "GENERIC": return [...line["status"] === "DONE" ? swarmed(String(step), timeless(words), at) : [], { type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: timeless(words) || (line["error"] ?? ""), background: startedBy(line["status"], words), makes: CREATED.test(timeless(words)), ...WAITS.test(timeless(words)) && { waits: true }, ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }, ...over(stoppedBy(words, at))];
     case "SYSTEM_MESSAGE": return over(endedBy(words, at));
     // a block by the provider stands in its content alone
     case "ERROR_MESSAGE": return failed(line["error"]?.trim() ? line["error"] : words);
@@ -144,8 +145,19 @@ const startsBy = (name: string, { IsDaemon, CronExpression, DurationSeconds }: J
 const CREATED = /^Created the following subagent:/;
 /** A command or a timer, or a helper, also one that goes on by a message: only its first words say so, a file it read may hold the same. */
 const startedBy = (status: string, words: string): string | undefined => (status === "RUNNING" ? /^Tool is running as a background task with task id: (\S+\/task-\d+)/ : /^(?:Created the following subagent:\s*\{[^]*?"conversationId"\s*:\s*|Message sent to )"([\da-f-]{36})"/).exec(timeless(words))?.[1];
-/** It has stopped for the word of the others in its swarm. */
-const WAITS = /^Waiting for a message that calls on you\b/;
+/** It has stopped for the word of the others in its swarm: for one that names it, or for any. */
+const WAITS = /^Waiting for (?:a message that calls on you\b|any message posted after #\d)/;
+/** What an answer of `swarm` tells of its workers: one that was added, or is out. */
+function swarmed(call: string, words: string, at: number | null): Told[] {
+  if (!/^\{"status":"(?:added|killed)"/.test(words)) return [];
+  let told: Json;
+  try { told = JSON.parse(words) as Json; } catch { return []; }
+  const { status, name, conversation_id: id, model_display_name: model } = told, by = { call, name: "swarm" };
+  if (typeof name !== "string" || !name) return [];
+  if (status === "killed") return [{ type: "dismissed", at, worker: name, by }];
+  return typeof id === "string" && ID.test(id) ? [{ type: "began", at, by, tasks: [{ id, title: name, worker: true, kind: "helper", ...typeof model === "string" && model && { model } }] }] : [];
+}
+const ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 /** What it stopped itself, or asked after and found ended. */
 function stoppedBy(words: string, at: number | null): End | undefined {
   const [, stopped, asked, status = ""] = /^(?:Task "(\S+\/task-\d+)" cancell?ed|Task: (\S+\/task-\d+)\s+Status: (?!RUNNING)(\w+))/.exec(timeless(words)) ?? [], background = stopped ?? asked;
@@ -195,11 +207,24 @@ const kept = jsonlRecords({
   // going back to an earlier message counts on from its step
   place: (line) => ({ id: String(line["step_index"]), parent: line["step_index"] > 0 ? String(line["step_index"] - 1) : null, prompt: line["type"] === "USER_INPUT" }),
 });
+/** The record of another conversation, as all lie side by side. */
+const recordOf = (record: string, id: string): string => join(record, "../../../..", id, LOG);
+/** So deep the workers of workers are asked after. */
+const DEEP = 3;
+/** The conversation only names the workers of its swarm: whether one is at work or rests, its own record tells, as Antigravity's board has it. */
+async function workOf(record: string, far = false, deep = 0): Promise<Work> {
+  const work = await kept.work(record, far);
+  if (deep < DEEP) await Promise.all([...work.workers.keys()].map(async (id) => {
+    const own = await workOf(recordOf(record, id), false, deep + 1).catch(() => null);
+    if (own) work.worker(id, own.stands);
+  }));
+  return work;
+}
 export const records: Records = {
-  ...kept, anywhere: true, holds: true, own: ownRecord,
+  ...kept, anywhere: true, holds: true, own: ownRecord, work: workOf,
   async helper(record, task) {
     // the conversations of everybody lie side by side, and a helper writes to who made it, as that one writes to the helper
-    const isIts = (await kept.work!(record, true)).made.has(task), path = join(record, "../../../..", task, LOG);
+    const isIts = (await kept.work(record, true)).made.has(task), path = recordOf(record, task);
     return isIts && await stat(path).then(() => true, () => false) ? path : null;
   },
 };

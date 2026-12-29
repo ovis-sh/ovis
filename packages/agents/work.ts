@@ -38,6 +38,8 @@ export class Work {
   #waiting = 0;
   /** The helpers it made, also those that ended long ago. */
   readonly made = new Set<string>();
+  /** The name of each worker that was not dismissed, by its id: also of one that rests, however much has ended since. */
+  readonly workers = new Map<string, string>();
   /** Latest foreground report, and the person's last message even if it has scrolled out of the chat page. */
   activity?: Extract<Told, { type: "activity" }> & { prompt: number | null };
   #prompt: number | null = null;
@@ -53,6 +55,8 @@ export class Work {
   readonly #schedules = new Map<string, number | null>();
   /** It has stopped for a word of others, since then. */
   #waits: Pick<Task, "began"> | null = null;
+  /** The same, but only until such a word has come, whether or not it has done anything for it yet. */
+  #parked = false;
   /** The turn is over, and the next message begins one. */
   #over: boolean;
   /** It has said its last word. */
@@ -81,7 +85,7 @@ export class Work {
         this.#replyFailed = item.failed === true;
         if (this.#lifecycle && !item.working) return;
       }
-      if (item.wake) { this.#replyFailed = false; this.#promptText = ""; }
+      if (item.wake) { this.#replyFailed = false; this.#promptText = ""; this.#parked = false; }
       const previous = this.activity;
       // A lifecycle snapshot supplies a fresh count. Individual tool and model steps do not.
       const count = item.count ?? previous?.count;
@@ -93,13 +97,14 @@ export class Work {
       return;
     }
     if (item.type === "over") this.#rests = true; else if (item.type === "asked" || item.type === "call" || item.type === "text" || item.type === "thinking" || beginsTurn(item)) this.#rests = false;
-    if (item.type === "call" || item.type === "over" || item.type === "user" || (item.type === "ended" && item.background === null)) this.#waits = null;
+    if (item.type === "call" || item.type === "over" || item.type === "user" || (item.type === "ended" && item.background === null)) { this.#waits = null; this.#parked = false; }
     if (item.type === "call") {
       this.#over = false;
       this.#calls.set(item.call, { title: summaryOf(item), at: item.at, name: item.name, apart: item.apart, until: item.until });
     } else if (item.type === "over") this.#over = true;
     else if (item.type === "answer") this.#answered(item);
-    else if (item.type === "began") { if (!item.by || this.#calls.get(item.by.call)?.name === item.by.name) for (const { id, title, ...kind } of item.tasks) this.#began(id, title, item.at, kind); }
+    else if (item.type === "began") { if (!item.by || this.#calls.get(item.by.call)?.name === item.by.name) for (const { id, title, worker, ...kind } of item.tasks) { if (worker) { this.made.add(id); this.workers.set(id, title); } this.#began(id, title, item.at, kind); } }
+    else if (item.type === "dismissed") { if (this.#calls.get(item.by.call)?.name === item.by.name) for (const [id, name] of [...this.workers]) if (name === item.worker) { this.workers.delete(id); this.#ended(id, { how: "cancelled", at: item.at }); } }
     else if (item.type === "ended") for (const id of item.background === null ? [...this.#tasks.keys()] : [item.background]) this.#ended(id, item);
     else if (item.type === "goal") this.goal = typeof item.goal !== "string" ? item.goal ?? undefined : this.goal && { ...this.goal, state: item.goal };
     else if (item.type === "wakes") { this.#wakes = item.at; this.#rings = item.at ?? 0; }
@@ -153,7 +158,7 @@ export class Work {
   #answered({ call, background, makes, waits }: Extract<Told, { type: "answer" }>): void {
     const { title, at = null, name = "", ...kind } = this.#calls.get(call) ?? {};
     this.#calls.delete(call);
-    if (waits) this.#waits = { began: at };
+    if (waits) { this.#waits = { began: at }; this.#parked = true; }
     if (background && makes) this.made.add(background);
     if (background) this.#began(background, title ?? background, at, { ...kind, ...kindOf(name) });
   }
@@ -166,7 +171,7 @@ export class Work {
     this.#tasks.set(id, { ...known?.kind && { kind: known.kind }, ...known?.model && { model: known.model }, id, title: known?.title ?? title.slice(0, 300), state: "runs", began: known?.state === "runs" ? known.began : at, ended: null, turn: this.#turn, ...kind });
   }
 
-  #ended(id: string, { how = "done", at = null, rang }: Extract<Told, { type: "ended" }>): void {
+  #ended(id: string, { how = "done", at = null, rang }: Pick<Extract<Told, { type: "ended" }>, "how" | "at" | "rang">): void {
     const task = this.#tasks.get(id);
     if (task?.state !== "runs" || (rang && task.apart)) return;
     this.#tasks.delete(id);
@@ -180,6 +185,24 @@ export class Work {
   lives(id: string, at: number): void {
     const task = this.#tasks.get(id);
     if (task) task.lives = at;
+  }
+
+  /**
+   * Whether it is at work itself, by the last that is told of it, and since when that is so. A command or a helper it waits for is
+   * work of its own; a server or a timer is none.
+   */
+  get stands(): { works: boolean; at: number | null; failed: boolean } {
+    const goesOn = [...this.#tasks.values()].some((task) => task.kind !== undefined && !task.apart && runs(task));
+    return { works: goesOn || (!this.#parked && this.activity?.working !== false), at: this.activity?.at ?? null, failed: this.activity?.failed === true };
+  }
+
+  /** How a worker stands, as its own record tells: one that rests has done what it was asked, and may be asked again. */
+  worker(id: string, { works, at, failed }: Work["stands"]): void {
+    const title = this.workers.get(id), task = this.#tasks.get(id);
+    if (title === undefined || at === null) return;
+    if (!works) { if (task?.state === "runs" && at >= (task.began ?? 0)) this.#ended(id, { how: failed ? "failed" : "done", at }); return; }
+    if (task?.state !== "runs" && at > (task?.ended ?? 0)) this.#began(id, title, at, { kind: "helper" });
+    this.lives(id, at);
   }
 
   /** One step of a plan that is told step by step. After the last one is done a new one begins another plan. */

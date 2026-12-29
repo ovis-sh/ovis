@@ -36,7 +36,7 @@ function grokNoticeChunk(state: SessionTasks, index: number | null, text: string
 }
 
 export function readTaskLine(agent: Exclude<TaskAgent, "pi">, state: SessionTasks, line: string): void {
-  if (agent === "agy" ? !state.agyDispatch?.size && !/USER_INPUT|SYSTEM_MESSAGE|\/task-\d|"invoke_subagent"|"send_message"/.test(line)
+  if (agent === "agy" ? !state.agyDispatch?.size && !/USER_INPUT|SYSTEM_MESSAGE|\/task-\d|"invoke_subagent"|"send_message"|"swarm"/.test(line)
     : !/"(?:background_tasks|user_message_chunk|rewind_marker)"/.test(line)
       && (!state.grokReminder || !/"(?:agent_message_chunk|agent_thought_chunk|tool_call|turn_completed)"/.test(line))) return;
   let entry: Row | null;
@@ -98,7 +98,7 @@ export function agyTasks(state: SessionTasks, started: number | null, now: numbe
     let status = rec.status;
     let endedAt = rec.endedAt;
     if (status === "running") {
-      if (started !== null && rec.startedAt < started - slack) status = "lost";
+      if (started !== null && (rec.lives ?? rec.startedAt) < started - slack) status = "lost";
       else if (rec.due !== null && now >= rec.due + DUE_GRACE_MS) { status = "completed"; endedAt = rec.due; }
     }
     const task: OmoTask = {
@@ -126,7 +126,7 @@ export function agyTasks(state: SessionTasks, started: number | null, now: numbe
 }
 
 export function taskCount(state: SessionTasks, started: number | null, now: number, slack = START_SLACK_MS): TaskCount {
-  const live = [...state.tasks.values()].filter((task) => (started === null || task.at >= started - slack) && (task.due === null || now < task.due + DUE_GRACE_MS));
+  const live = [...state.tasks.values()].filter((task) => (started === null || (task.lives ?? task.at) >= started - slack) && (task.due === null || now < task.due + DUE_GRACE_MS));
   const turn = live.filter((task) => state.promptAt === null || task.at >= state.promptAt);
   // a timer surely resumes the turn when it is due, whatever runs beside it; commands alone are held to the limit
   return { running: live.length, turnRunning: turn.length, promptAt: state.promptAt, capped: !turn.some((task) => task.due !== null) };

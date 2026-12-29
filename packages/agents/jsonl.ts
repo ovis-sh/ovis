@@ -33,8 +33,13 @@ export type Told =
    * as the part of a script that is a patch: where there is none it answers nothing, and no page goes back for it.
    */
   | { type: "answer"; call: string; /** When it came, where the clock is to go on from there: a person was asked. */ at?: number | null; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; makes?: boolean; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined; maybe?: true }
-  /** It started these too. `by`: only where this call is one of that name, as the same is told of others that start nothing. */
-  | { type: "began"; at: number | null; tasks: ({ id: string; title: string } & Pick<Task, "kind" | "model">)[]; by?: { call: string; name: string } }
+  /**
+   * It started these too. `by`: only where this call is one of that name, as the same is told of others that start nothing.
+   * `worker`: a helper that rests between two pieces of work, until it is dismissed: only its own record says which of the two it does.
+   */
+  | { type: "began"; at: number | null; tasks: ({ id: string; title: string; worker?: true } & Pick<Task, "kind" | "model">)[]; by?: { call: string; name: string } }
+  /** It needs the worker of this name no more. `by`: as above. */
+  | { type: "dismissed"; at: number | null; worker: string; by: { call: string; name: string } }
   | { type: "edited"; edits: unknown[] }
   /** Something of this call went wrong, or of the last one that is open, whatever its answer says of itself. */
   | { type: "failed"; what: string }
@@ -349,7 +354,7 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
       if (item.type === "over" && words) words.ends = true;
       if (item.type === "queued" && item.text) if (item.out) leaves(item.text); else waits.push(item.text);
       if (item.type === "failed") { const asked = open.get(item.what) ?? [...open.values()].at(-1); if (asked) asked.failed = true; continue; }
-      if (item.type === "activity" || item.type === "over" || item.type === "asked" || item.type === "edited" || item.type === "ended" || item.type === "wakes" || item.type === "schedule" || item.type === "queued" || item.type === "began" || item.type === "plan" || item.type === "step" || item.type === "goal") continue;
+      if (item.type === "activity" || item.type === "over" || item.type === "asked" || item.type === "edited" || item.type === "ended" || item.type === "dismissed" || item.type === "wakes" || item.type === "schedule" || item.type === "queued" || item.type === "began" || item.type === "plan" || item.type === "step" || item.type === "goal") continue;
       // its place is there before its words are
       if (item.type === "text" && !item.text.trim() && !item.pictures) continue;
       if (item.type === "answer") {

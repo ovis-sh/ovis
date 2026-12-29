@@ -6,6 +6,7 @@ export { agyTasks, readTaskLine, taskCount, type SessionTasks, type TaskCount } 
 import { piRunLive, piSubagentTasks, readPiRuns, sessionRuns, type PiRun } from "../agents/pi/pi-subagents.ts";
 import { recordedRows } from "../agents/common/recorded-task-ledger.ts";
 import type { AgyStore } from "../agents/agy/agy-store.ts";
+import { followAgyWorkers } from "../agents/agy/agy-swarm.ts";
 import { isTaskAgent, type TaskAgent } from "../../../packages/protocol/task-agents.ts";
 
 /**
@@ -23,7 +24,8 @@ import { isTaskAgent, type TaskAgent } from "../../../packages/protocol/task-age
  *   A `SYSTEM_MESSAGE` from `sender=<id>` or saying "Subagent <uuid> has gone idle" ends it, as
  *   does a status check answering "Task: <id>" with a `Status:` other than RUNNING or a
  *   confirmed kill notice. A successful `send_message` to `<uuid>` wakes that subagent again. A
- *   `USER_INPUT` step is the person's prompt.
+ *   `USER_INPUT` step is the person's prompt. `swarm` adds and kills workers, whose own transcripts
+ *   tell whether they work or rest (apps/host/agents/agy/agy-swarm.ts).
  * - grok (`updates.jsonl`): each `background_tasks` update lists every task with its status, so the
  *   newest one is the truth; a `user_message_chunk` that is no `<system-reminder>` notice is the
  *   person's prompt.
@@ -85,6 +87,7 @@ function readOn(tracked: Tracked, now: number): void {
       delete tracked.grokReminder;
       delete tracked.agyHistory;
       delete tracked.agyDispatch;
+      delete tracked.agyWorkers;
       delete tracked.ended;
       Object.assign(tracked, { ino, offset: 0, told: null, running: 0, decoder: new StringDecoder("utf8"), partial: "", promptAt: null, tasks: new Map() });
     }
@@ -260,6 +263,7 @@ export class AgentTaskStatus {
     for (const [paneId, tracked] of this.panes) {
       if (only !== undefined && paneId !== only) continue;
       readOn(tracked, this.now());
+      if (tracked.agent === "agy") followAgyWorkers(tracked, tracked.path);
       const count = taskCount(tracked, tracked.started, this.now(), tracked.agent === "agy" || tracked.agent === "pi" ? START_SLACK_MS : 0);
       // a timer is held past the hold's limit only while its process lasts: no event tells that of a pane at rest.
       // Nor does any bring the lookup after one that failed, which keeps what the pane holds or lets it go
