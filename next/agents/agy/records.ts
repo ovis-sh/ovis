@@ -105,18 +105,14 @@ function about(record: string): Named | null {
 function tell(line: Json): Told[] {
   const at = Date.parse(line["created_at"]) || null, step: number = line["step_index"];
   const words: string = line["content"] ?? "";
-  const failed = (error: unknown, content: unknown = null): Told[] => {
-    const text = typeof error === "string" && error.trim() ? error : content;
-    if (typeof text !== "string" || !text.trim()) return [];
-    const title = /\bblocked by content safety filters\b/i.test(text.split("\n", 1)[0]!) ? "Blocked by content safety filters" : undefined;
-    return [{ type: "note", at, text: text.trim(), failed: true, ...title && { title } }];
-  };
+  const note = (text: unknown): Told[] => typeof text === "string" && text.trim() ? [{ type: "note", at, text: text.trim() }] : [];
+  const failed = (error: unknown): Told[] => note(error).map((told) => ({ ...told, failed: true }));
   switch (line["type"]) {
     case "USER_INPUT": {
       const text = (/^<USER_REQUEST>([^]*)<\/USER_REQUEST>/.exec(words)?.[1] ?? words).trim();
       return text ? [{ type: "user", at, text, files: [] }] : [];
     }
-    case "PLANNER_RESPONSE": return line["status"] === "ERROR" ? [...failed(line["error"], words), { type: "over" }] : [
+    case "PLANNER_RESPONSE": return [
       ...line["thinking"]?.trim() ? [{ type: "thinking" as const, at, text: line["thinking"].trim() }] : [],
       ...words.trim() ? [{ type: "text" as const, at, text: words.trim() }] : [],
       ...((line["tool_calls"] ?? []) as Json[]).map((call, index): Told => ({ type: "call", at, call: String(step + 1 + index), name: call["name"], input: inputOf(call["args"] ?? {}), ...startsBy(call["name"], call["args"] ?? {}, at), ...EDITS.test(call["name"]) && { edits: [call["args"]?.Path] } })),
@@ -127,7 +123,8 @@ function tell(line: Json): Told[] {
     // a command that goes on in the background is RUNNING, and has answered all the same
     case "GENERIC": return [{ type: "answer", call: String(step), ok: line["status"] === "RUNNING" ? null : line["status"] === "DONE" && !line["exit_code"], text: timeless(words) || (line["error"] ?? ""), background: startedBy(line["status"], words), makes: CREATED.test(timeless(words)), ...WAITS.test(timeless(words)) && { waits: true }, ...line["status"] === "DONE" && /^Created file\.$/m.test(words) && { edits: "added" as const } }, ...over(stoppedBy(words, at))];
     case "SYSTEM_MESSAGE": return over(endedBy(words, at));
-    case "ERROR_MESSAGE": return failed(line["error"], words);
+    // a block by the provider stands in its content alone
+    case "ERROR_MESSAGE": return failed(line["error"]?.trim() ? line["error"] : words);
     default: return [];
   }
 }

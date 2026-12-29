@@ -307,14 +307,16 @@ it("keeps Antigravity's provider safety failures where the request stopped", asy
     { step_index: 0, type: "USER_INPUT", content: "Check the notes." },
     { step_index: 1, type: "ERROR_MESSAGE", status: "DONE", content: blocked },
     { step_index: 2, type: "USER_INPUT", content: "Check again." },
-    { step_index: 3, type: "PLANNER_RESPONSE", status: "ERROR", error: "The provider is temporarily unavailable." },
+    { step_index: 3, type: "PLANNER_RESPONSE", status: "ERROR", content: "Half an answer", tool_calls: [{ name: "run_command", args: { CommandLine: "ls" } }], error: "The provider is temporarily unavailable." },
   ];
   writeFileSync(file, steps.map((line) => `${JSON.stringify(line)}\n`).join(""));
   expect((await records.read(file))?.entries).toMatchObject([
     { type: "user", text: "Check the notes." },
-    { type: "note", text: blocked, failed: true, title: "Blocked by content safety filters" },
+    { type: "note", text: blocked, failed: true },
     { type: "user", text: "Check again." },
+    // what it had said and done until then stays
+    { type: "text", text: "Half an answer" },
+    { type: "tool", summary: "ls" },
     { type: "note", text: "The provider is temporarily unavailable.", failed: true },
   ]);
-  expect((await records.read(file))?.entries.at(-1)).not.toHaveProperty("title");
 });
