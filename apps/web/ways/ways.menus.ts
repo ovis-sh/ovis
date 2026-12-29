@@ -30,6 +30,12 @@ const asks = (page: Page): Locator => page.getByRole("alertdialog");
 /** What is pressed goes there. */
 const has = async (on: Locator): Promise<void> => { await see(on); await until(() => on.evaluate((on) => on.contains(document.activeElement))); };
 
+/** `retry` stands beside `pay` in one tab. */
+function besidePay(pc: ScriptedPc): void {
+  pc.put({ kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "retry" } }, alone: null }, { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "retry", "export"], tabs: ["pay-tab", "export-tab"] });
+  pc.gone("tab:retry-tab");
+}
+
 /** The Enter with which an input method ends the syllable that somebody writes there: to the field it is none. */
 async function endsSyllable(field: Locator): Promise<void> {
   equal(await enters(field, { isComposing: true, keyCode: 229 }), false);
@@ -922,6 +928,38 @@ export const MENU_WAYS: Ways = {
     deepEqual(pc.layouts, [{ do: "name_tab", tab: "export-tab", name: "Export" }, { do: "close_tab", tab: "export-tab" }]);
     ok(page.url().endsWith("/pane/pay/terminal"));
     equal(pc.terminal("pay").typed, "");
+  } },
+
+  "the pane of an agent in a split tab is closed from its row, and the one beside it stays": { ...PC, async walk({ page, pc, open }) {
+    pc.onChange = () => null;
+    besidePay(pc);
+    await open("/pane/pay/terminal");
+    await menuOf(page, row(page, "agent", "|retry"));
+    await entry(page, "Close pane").click();
+    // it works: that ends with it
+    await see(asks(page).getByText("Close 재시도 테스트?"));
+    await asks(page).getByRole("button", { name: "Close pane" }).click();
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "close", pane: "retry" }]);
+    ok(page.url().endsWith("/pane/pay/terminal"));
+  } },
+
+  "the pane of an agent in a split tab gets a name from its row, and loses it when that is left empty": { ...PC, async walk({ page, pc, open }) {
+    pc.onChange = () => null;
+    besidePay(pc);
+    await open("/pane/pay/terminal");
+    const agent = row(page, "agent", "|retry"), name = page.getByRole("dialog").getByRole("textbox", { name: "Pane name" });
+    for (const given of ["Backoff", ""]) {
+      await menuOf(page, agent);
+      await entry(page, "Rename pane").click();
+      equal(await name.inputValue(), "재시도 테스트");
+      await name.fill(given);
+      await page.keyboard.press("Enter");
+      await gone(name);
+    }
+    await until(() => pc.layouts.length === 2);
+    deepEqual(pc.layouts, [{ do: "name", pane: "retry", name: "Backoff" }, { do: "name", pane: "retry", name: "" }]);
+    ok(page.url().endsWith("/pane/pay/terminal"));
   } },
 
   "a workspace is renamed, a tab goes one place on, a pane loses the name it was given, and the middle button closes a tab": { ...PC, async walk({ page, pc, open }) {
