@@ -18,6 +18,15 @@ export async function inTime<T>(given: Promise<T>, ms: number): Promise<T> {
   try { return await Promise.race([given, late]); } finally { clearTimeout(timer); }
 }
 
+/** Chrome changes nothing about its tabs while somebody drags one of them, and says so. It is asked for that again until they have let go of it, which nobody waits for longer than for an answer. */
+const DRAGS = /^Tabs cannot be edited right now/, DRAGS_MS = 25_000, ASKS_AGAIN_MS = 500;
+export async function onceDropped<T>(asks: () => Promise<T>): Promise<T> {
+  for (const until = Date.now() + DRAGS_MS; ;) {
+    try { return await asks(); } catch (error) { if (Date.now() > until || !(error instanceof Error && DRAGS.test(error.message))) throw error; }
+    await new Promise((goes) => { setTimeout(goes, ASKS_AGAIN_MS); });
+  }
+}
+
 /** Does what nobody waits for. A server ends of a failure that nobody hears of: one of these is said, and it goes on. */
 export function aside(does: () => unknown): void {
   (async () => does())().catch((error: unknown) => { console.warn(`Something of a page failed that nobody waits for: ${error instanceof Error ? error.message : String(error)}`); });

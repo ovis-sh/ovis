@@ -66,8 +66,8 @@ test("the worker of the extension: what an earlier one has left, who is let in, 
   // tabs of before are closed, and their group with them, but for one that its person has taken out of it. The one that is known is gone to, and does not know this Chrome: so it is over
   await until(() => is.closed.length === 2);
   expect([is.closed, is.ungrouped, chrome.storage.session.all["tabs"]]).toEqual([[11, 12], [11, 12], []]);
-  const told: FromWorker[] = [], fromWindow = event(), closes = event();
-  chrome.runtime.onConnect.comes({ postMessage: (what: FromWorker) => { told.push(structuredClone(what)); }, onMessage: fromWindow, onDisconnect: closes });
+  const told: FromWorker[] = [], /** so many pages were shown, one time or another */ pages = new Set<number>(), fromWindow = event(), closes = event();
+  chrome.runtime.onConnect.comes({ postMessage: (what: FromWorker) => { told.push(structuredClone(what)); if ("ovises" in what) for (const one of what.ovises) pages.add(one.pages); }, onMessage: fromWindow, onDisconnect: closes });
   const says = (what: FromWindow): void => { fromWindow.comes(what); }, shown = (): readonly Shown[] => told.findLast((one) => "ovises" in one)!.ovises, connects = async (what: Omit<FromWindow & { do: "connect" }, "do" | "as">): Promise<unknown> => {
     told.length = 0;
     says({ do: "connect", as: "Mina's MacBook", ...what });
@@ -100,10 +100,12 @@ test("the worker of the extension: what an earlier one has left, who is let in, 
   says({ do: "connect", as: "Another name", offer: await home.offers(), at: home.at });
   await until(() => shown()[0]?.as === "Another name");
   is.full = false;
-  expect(await connects({ offer: await home.offers(), at: home.at })).toBeNull();
-  await until(() => (kept() as unknown[]).length === 1);
+  // whatever is another then: the way there is cut for a moment
+  home.way.wires.at(-1)!.cuts();
+  await until(() => shown()[0]?.is === "away");
+  await until(() => shown()[0]?.is === "here" && (kept() as unknown[]).length === 1);
   expect(home.chromes.size).toBe(1);
-  expect([shown().length, [...keys.values()][0] === key, kept()]).toEqual([1, true, [mine]]);
+  expect([shown().length, [...keys.values()][0] === key, kept()]).toEqual([1, true, [{ ...mine, as: "Another name" }]]);
 
   // a page is wanted: its window opens, and as long as that is there this one of it goes on
   const opened = Promise.withResolvers<void>();
@@ -136,6 +138,8 @@ test("the worker of the extension: what an earlier one has left, who is let in, 
   second.resolve();
   await until(() => is.reloads === 1);
   expect(chrome.storage.session.all["tabs"]).toEqual([]);
+  // one was there of each of the two, and the empty tabs are none
+  expect(pages).toEqual(new Set([0, 1, 2]));
 
   // disconnected there it is forgotten on both sides
   says({ do: "leave", key: home.its.public_key });

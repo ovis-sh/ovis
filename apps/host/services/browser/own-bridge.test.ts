@@ -332,7 +332,8 @@ describe("a Chrome that Ovis's extension brings", () => {
     const { here, there, opens } = await connected(), chrome = here.one();
     await opens();
     here.chromes.clear();
-    await chrome.forgets();
+    // it says that it has heard so: no more has to be known of it here
+    expect(await chrome.forgets()).toBe(true);
     await until(() => there.is.over);
     expect([there.own.windows.size, there.own.tabs.size]).toEqual([0, 0]);
     // whatever wakes it
@@ -453,23 +454,27 @@ describe("an Ovis into which somebody has broken", () => {
 });
 
 test("that all is closed is heard of what was asked last, and not of what took too long before", async () => {
-  const { here, there } = await connected({ here: { closes: 30, hears: 10_000 } }), chrome = here.one(), asked: number[] = [];
+  const { here, there } = await connected({ here: { closes: 400, hears: 10_000 } }), chrome = here.one(), asked: number[] = [];
   // an extension that says itself when it has closed what
   here.way.is.reached = false;
   const by = await (async () => { here.way.is.reached = true; const one = await stranger(here, { hello: hello(there.pair) }); here.way.is.reached = false; return one; })();
   await until(() => by.heard.length > 0);
-  let serial = 0;
+  let serial = 0, told = 0;
+  const tells = (said: FromChrome): void => {
+    told += 1;
+    line.says(said, written(said), true);
+  };
   const line: Line<FromChrome> = new Line({
     longest: 1_000_000, most: 1_000_000, lost: () => undefined, fails: () => undefined,
     hears: (text) => {
       const said = fromOvis(text)!;
       if ("closes" in said) return void asked.push(said.closes);
       const { id, method } = said.cdp, result = method === "Target.createTarget" ? { targetId: `page-${serial += 1}`, sessionId: `on ${serial}` } : {};
-      if (id !== undefined) line.says({ cdp: { id, result } }, written({ cdp: { id, result } }), true);
+      if (id !== undefined) tells({ cdp: { id, result } });
     },
   });
   line.goes((piece) => { void by.says(piece.buffer); }, 0);
-  const pieces = setInterval(() => { for (const one of by.heard.splice(0)) if (typeof one !== "string") line.takes(new Uint8Array(one)); }, 1), says = (closed: number): void => { line.says({ closed }, written({ closed }), true); };
+  const pieces = setInterval(() => { for (const one of by.heard.splice(0)) if (typeof one !== "string") line.takes(new Uint8Array(one)); }, 1);
   try {
     const opens = (): Promise<unknown> => chrome.openPage({ onFrame: () => undefined, onExit: () => undefined });
     await opens();
@@ -478,14 +483,13 @@ test("that all is closed is heard of what was asked last, and not of what took t
     let isOver = false;
     const second = chrome.lets().then(() => { isOver = true; });
     await until(() => asked.length === 2);
-    says(asked[0]!);
-    // that has come there with what follows it
-    line.says({ cdp: { method: "Page.loadEventFired", params: {} } }, written({ cdp: { method: "Page.loadEventFired", params: {} } }), true);
-    const heard = line.heard;
+    tells({ closed: asked[0]! });
+    // until that is heard there
+    line.asks();
+    await until(() => !line.fits(told - 1));
     expect([isOver, asked[0] === asked[1]]).toEqual([false, false]);
-    says(asked[1]!);
+    tells({ closed: asked[1]! });
     await second;
-    expect(line.heard).toBeGreaterThanOrEqual(heard);
   } finally { clearInterval(pieces); }
 });
 

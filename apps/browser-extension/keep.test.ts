@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { forgetsKey, keyFor } from "./keep.ts";
+import { forgetsKey, has, keyFor, left } from "./keep.ts";
 
-const globals = globalThis as Record<string, unknown>, before = globals["indexedDB"];
-afterEach(() => { globals["indexedDB"] = before; });
+const globals = globalThis as Record<string, unknown>, before = ["indexedDB", "chrome"].map((name) => [name, globals[name]] as const);
+afterEach(() => { for (const [name, was] of before) globals[name] = was; });
 
 /** What stands on the disk, where `is.full` keeps nothing that was asked in the end. */
 function disk() {
@@ -41,4 +41,15 @@ test("a key is one that is kept: where that came to nothing there is none, and t
   is.full = false;
   await forgetsKey("home");
   expect([kept.size, (await keyFor("home")).key === one.key]).toEqual([0, false]);
+});
+
+test("the next worker reads of each tab what the one before knew of it, and nothing of what nobody has written so", async () => {
+  const all: Record<string, unknown> = {};
+  globals["chrome"] = { storage: { session: { get: async (name: string) => ({ [name]: all[name] }), set: async (what: object) => { Object.assign(all, structuredClone(what)); } } } };
+  expect(await left()).toEqual([]);
+  const tabs = [{ id: 1, group: 5 }, { id: 2 }, { id: 3, group: 5, keeps: true as const }];
+  await has(tabs);
+  expect(await left()).toEqual(tabs);
+  all["tabs"] = [1, 2];
+  expect(await left()).toEqual([]);
 });

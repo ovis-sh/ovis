@@ -11,7 +11,7 @@
  * has really answered. Where that may not be its tab is closed, and nobody hears any more of it.
  */
 import * as z from "zod/mini";
-import { aside, begins, type Cdp, type CdpEvent, type CdpReply, inTime, type Message } from "./cdp.ts";
+import { aside, begins, type Cdp, type CdpEvent, type CdpReply, inTime, type Message, onceDropped } from "./cdp.ts";
 import { isScript, WORLD } from "./page-scripts.ts";
 import { isKept, KEPT, type Sites } from "./sites.ts";
 
@@ -21,8 +21,6 @@ type Params = Record<string, unknown>;
 const LET_GO = /^Detached while/, LET_GO_BEFORE = /^(?:Debugger is not attached|No tab found)/;
 /** Or where it shows a warning of its own in place of the page, as of a wrong certificate: only whoever sits there gets past that. */
 const WARNS = /^Cannot attach to this target/;
-/** And why it closes no tab just then: somebody moves one. */
-const MOVES = /^Tabs cannot be edited right now/;
 
 /** Why nobody may work in a tab any more: what stands there is of their networks, or Chrome warns of it. */
 export type Barred = "near" | "warned";
@@ -250,15 +248,8 @@ export class Gate {
   }
   /** Its own window is there. */
   private keeps(): boolean { return this.others.has(this.standing.keeper ?? ""); }
-  /** Closes a tab there. Chrome does that to none while somebody moves one: then it is asked again, for a minute at most. */
-  private async drops(targetId: string): Promise<void> {
-    for (const deadline = Date.now() + 60 * AGAIN_MS; ;) {
-      const error = await this.chrome.call("Target.closeTarget", { targetId }).then(() => undefined, (error: Error) => error);
-      if (!error) return;
-      if (Date.now() > deadline || !MOVES.test(error.message)) throw error;
-      await new Promise((goes) => { setTimeout(goes, AGAIN_MS); });
-    }
-  }
+  /** Closes a tab there. */
+  private async drops(targetId: string): Promise<void> { await onceDropped(() => this.chrome.call("Target.closeTarget", { targetId })); }
   /** Closes the last tab of all. */
   private async last(targetId: string): Promise<void> {
     const { chrome, others } = this, real = others.get(targetId)?.real, out = real === undefined ? undefined : this.out?.();

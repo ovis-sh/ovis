@@ -6,6 +6,7 @@ declare namespace chrome {
   export namespace tabs {
     interface Tab { readonly id?: number; readonly windowId: number; readonly groupId: number; readonly active: boolean; readonly openerTabId?: number; readonly url?: string }
     function create(what: { windowId: number; url: string; active: boolean }): Promise<Tab>;
+    function discard(id: number): Promise<Tab | undefined>;
     function get(id: number): Promise<Tab>;
     function group(what: { tabIds: [number]; groupId: number } | { tabIds: [number]; createProperties: { windowId: number } }): Promise<number>;
     function query(which: { groupId: number } | { active: true; currentWindow: true }): Promise<Tab[]>;
