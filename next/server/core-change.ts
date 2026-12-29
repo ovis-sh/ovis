@@ -141,15 +141,22 @@ export async function changeCore(
     return made;
   };
 
+  /** The tab of each pane of a part that still runs. */
+  const tabsWith = (now: Seen, panes: readonly string[]): string[] => now.tabs.flatMap(({ id, shape }) => panesIn(shape).filter((pane) => panes.includes(pane)).map(() => id));
+  /** All of a part that still runs is in that tab, or it is said what became of it. */
+  const arrived = (now: Seen, panes: readonly string[], to: string, cause?: unknown): void => {
+    const there = tabsWith(now, panes);
+    if (there.length === 0) throw new Error(GONE, { cause });
+    if (!there.every((id) => id === to)) throw new Error(there.includes(to) ? PART : MOVED, { cause });
+  };
   /** Labels all of a part, which takes them out of the tab `from` into `to`. Where that failed, what became of them is said as it is. */
   const goes = async (panes: readonly string[], from: string, to: string, labels: Record<string, string>): Promise<void> => {
     try { await label(panes, labels); } catch (error) {
       const now = await look().catch(() => { throw new Refusal("The terminals did not answer, and it may have been done", "unsure"); });
-      const there = now.tabs.flatMap(({ id, shape }) => panesIn(shape).filter((pane) => panes.includes(pane)).map(() => id));
-      if (there.length === 0) throw new Error(GONE, { cause: error });
-      if (there.every((id) => id === from)) throw error;
+      const there = tabsWith(now, panes);
+      if (there.length > 0 && there.every((id) => id === from)) throw error;
       // its answer alone was lost, or one of them ended
-      if (!there.every((id) => id === to)) throw new Error(there.includes(to) ? PART : MOVED, { cause: error });
+      arrived(now, panes, to, error);
     }
   };
 
@@ -231,9 +238,9 @@ export async function changeCore(
       if (!panes.every((id) => tabOf(now, { pane: id }).id === from) || tabOf(now, { pane: by }).id !== wanted) throw new Error(MOVED);
       await goes(panes, from, wanted, into(target));
       const after = await look();
-      if (stands(after)) break;
+      if (stands(after, share)) break;
       // somebody wrote the document in between
-      try { await place(after); if (!stands(await look())) throw new Error(MOVED); } catch (error) {
+      try { await place(after); if (!stands(await look(), share)) throw new Error(MOVED); } catch (error) {
         throw new Error(`It came into the tab, but not where it was wanted: ${why(error)}`, { cause: error });
       }
       break;
@@ -243,7 +250,7 @@ export async function changeCore(
       const { pane, all, before, from } = change, source = tabOf(seen, { pane }), home = spaceOf(change.workspace), whole = all === true || "pane" in source.shape;
       if (home.id === OTHER) throw new Error("These terminals belong to no workspace");
       if (source.id !== from) throw new Error(MOVED);
-      if (whole && before === source.id) break;
+      if (whole && before === source.id && home.tabs.includes(source.id)) break;
       // a terminal that is in no tab gets one, also where it is
       if (whole && home.tabs.includes(source.id) && !source.fixed) { await arrange(source.id, () => ({}), seen, before); break; }
       const shape: Shape = whole ? source.shape : { pane }, own = `ovis-${crypto.randomUUID()}`, tab: Tab = { kind: "tab", name: source.name, id: tabId(home.id, own), shape, alone: null };
@@ -252,6 +259,7 @@ export async function changeCore(
       if (!panesIn(shape).every((id) => tabOf(now, { pane: id }).id === from)) throw new Error(MOVED);
       await goes(panesIn(shape), from, tab.id, { "ovis.worktree": "", ...shared(home), "ovis.tab": whole && source.name || "", "herdr.space": home.id, "herdr.tab": own });
       const after = await look(), order = after.workspaces.find(({ id }) => id === home.id)?.tabs ?? [], stood = after.tabs.find(({ id }) => id === tab.id);
+      arrived(after, panesIn(shape), tab.id);
       // whoever wrote the document in between has left out a tab that nothing was in yet
       if (stood && ((order[order.indexOf(tab.id) + 1] ?? null) !== before && (before === null || order.includes(before)) || JSON.stringify(stood.shape) !== JSON.stringify(withPanes(shape, panesIn(stood.shape))))) {
         try { await arrange(tab.id, (now) => ({ shape: withPanes(shape, panesIn(now.shape)), alone: null }), after, before); } catch (error) { throw new Error(`It has a tab of its own, but not where it was wanted: ${why(error)}`, { cause: error }); }

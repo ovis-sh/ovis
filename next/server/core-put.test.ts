@@ -11,7 +11,7 @@ import { GONE, MOVED, PART } from "./herdr-put.ts";
 function pc() {
   const labels = (space: string, tab: string) => ({ "ovis.workspace": space, "herdr.space": space, "herdr.tab": tab });
   const terminals = Object.entries({ a: labels("shop", "1"), b: labels("shop", "1"), c: labels("till", "2"), d: {} }).map(([address, labels]) => ({ address, state: "live", cwd: "/", labels: labels as Record<string, string>, records: {} }));
-  const it = { document: { value: undefined as unknown, version: 0 }, refuses: [] as string[], ends: [] as string[], /** Called before the next write, and before the next label. */ meanwhile: undefined as (() => void) | undefined, labels: undefined as (() => void) | undefined };
+  const it = { document: { value: undefined as unknown, version: 0 }, refuses: [] as string[], ends: [] as string[], /** Called before the next write, and before the next label. */ meanwhile: undefined as (() => void) | undefined, labels: undefined as (() => void) | undefined, /** Called with each terminal that has its label. */ after: undefined as ((terminal: string) => void) | undefined };
   const look = async (): Promise<Seen> => { return { ...arrange(structuredClone(terminals), null, ownLayout(it.document.value)), terminals: structuredClone(terminals), byApp: false, document: it.document }; };
   const tell = (pane: string, space: string, tab: string): void => { Object.assign(terminals.find(({ address }) => address === pane)!.labels, labels(space, tab)); it.document = { ...it.document, version: it.document.version + 1 }; };
   const ask = async (method: string, params: object): Promise<unknown> => {
@@ -19,7 +19,7 @@ function pc() {
     if (method === "doc.set") { it.meanwhile?.(); it.meanwhile = undefined; if ((params as { version: number }).version !== it.document.version) throw new Refusal("somebody wrote it", "conflict"); }
     if (method === "terminal.label") { it.labels?.(); it.labels = undefined; }
     if (method === "doc.set") it.document = { value, version: it.document.version + 1 };
-    if (method === "terminal.label") { if (it.ends.includes(terminal)) terminals.splice(terminals.findIndex(({ address }) => address === terminal), 1); if (it.ends.includes(terminal) || it.refuses.includes(terminal)) throw new Error("refused"); Object.assign(terminals.find(({ address }) => address === terminal)!.labels, labels); }
+    if (method === "terminal.label") { if (it.ends.includes(terminal)) terminals.splice(terminals.findIndex(({ address }) => address === terminal), 1); if (it.ends.includes(terminal) || it.refuses.includes(terminal)) throw new Error("refused"); Object.assign(terminals.find(({ address }) => address === terminal)!.labels, labels); it.after?.(terminal); }
     return {};
   };
   const tabOf = async (pane: string) => (await look()).tabs.find(({ shape }) => panesIn(shape).includes(pane))!;
@@ -58,6 +58,21 @@ it("does nothing with a pane that somebody took away since, wherever that is see
   other.labels = () => { other.tell("c", "third", "9"); };
   expect(await other.change({ do: "own_tab", pane: "c", workspace: "shop", before: null, from: (await other.tabOf("c")).id })).toBe(MOVED);
   expect(await at(other, "c")).toBe("third");
+});
+
+it("says of one that somebody took on once it was there that only a part went, and gives a share again that somebody else wrote over", async () => {
+  const here = pc();
+  here.after = (terminal) => { if (terminal === "b") here.tell("a", "third", "9"); };
+  expect(await here.change({ do: "own_tab", pane: "a", all: true, workspace: "till", before: null, from: (await here.tabOf("a")).id })).toBe(PART);
+  const other = pc(), tab = (await other.tabOf("a")).id;
+  other.after = () => { other.document = { value: JSON.parse(JSON.stringify(other.document.value).replace(":0.3", ":0.6")) as unknown, version: other.document.version + 1 }; };
+  expect(await other.change({ do: "put", pane: "c", beside: "a", side: "left", share: .3, from: (await other.tabOf("c")).id, in: tab })).toBeNull();
+  expect(JSON.stringify((await other.tabOf("a")).shape)).toContain('"share":0.3');
+});
+
+it("does not say that a tab went to another workspace where it was to stand before itself", async () => {
+  const here = pc(), from = (await here.tabOf("a")).id;
+  expect(await here.change({ do: "own_tab", pane: "a", all: true, workspace: "till", before: from, from })).toBe("There is no such tab any more");
 });
 
 it("gives a tab its place also where somebody wrote the document before anything was in it, and a pane that stands there another share", async () => {

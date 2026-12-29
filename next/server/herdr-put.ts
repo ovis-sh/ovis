@@ -115,18 +115,22 @@ class Mover {
   /** Out to a tab of its own, which it answers. */
   async out(pane: string, workspace_id: string, label: string | null): Promise<string> {
     const from = this.tabOf(pane);
-    for (let left = 2; ; left--) try {
-      await this.#unzoom(from);
-      const { created_tab } = await this.#move(pane, { type: "new_tab", workspace_id, label });
-      await this.look();
-      return created_tab?.tab_id ?? this.tabOf(pane)!;
-    } catch (error) {
-      if (!(error instanceof Heard)) await this.look();
+    for (let left = 2; ; left--) {
+      let made: string | undefined, cause: unknown;
+      try {
+        await this.#unzoom(from);
+        made = (await this.#move(pane, { type: "new_tab", workspace_id, label })).created_tab?.tab_id;
+        await this.look();
+      } catch (error) {
+        cause = error;
+        if (!(error instanceof Heard)) await this.look();
+      }
       const now = this.#at(pane);
-      if (!now) throw new Error(GONE, { cause: error });
-      // a tab of its own in that workspace is what was asked for; anywhere else somebody has put it
-      if (now.tab_id !== from) { if (now.workspace_id === workspace_id && "pane" in this.#shape(now.tab_id)!) return now.tab_id; throw new Error(MOVED, { cause: error }); }
-      if (left === 1) throw error;
+      if (!now) throw new Error(GONE, { cause });
+      // the tab that was made, or one of its own in that workspace, is what was asked for; anywhere else somebody has put it
+      if (now.tab_id !== from && now.workspace_id === workspace_id && (now.tab_id === made || "pane" in this.#shape(now.tab_id)!)) return now.tab_id;
+      if (now.tab_id !== from || cause === undefined) throw new Error(MOVED, { cause });
+      if (left === 1) throw cause;
     }
   }
 
@@ -154,15 +158,18 @@ class Mover {
   /** It has come right of or under that one, and is to stand before it. */
   async #before(pane: string, beside: string, side: Edge, tab: string, tries = 2): Promise<void> {
     // it may have another id by now, and somebody may have chosen another pane
-    const { focused_pane_id: front } = await this.look();
+    const { focused_pane_id: front } = await this.look(), now = this.#shape(tab) ?? { pane: "" }, after = side === "left" ? "right" : "down";
+    // somebody has brought it there, or elsewhere
+    if (isBeside(now, [pane], beside, side)) return;
+    if (!isBeside(now, [pane], beside, after)) throw new Error(this.#at(pane) ? MOVED : GONE);
     // herdr's focus goes to the one that is named first: to the one that has it, so that what is typed in its own window goes nowhere else
     const [one, other] = front === beside ? [beside, pane] : [pane, beside];
     try { await this.#act((first) => this.herdr.ask("pane.swap", { source_pane_id: one, target_pane_id: other }, first), [one]); this.#ours = new Set([one]); } catch (error) {
       if (!(error instanceof Heard)) await this.look();
+      if (tries > 1) return await this.#before(pane, beside, side, tab, tries - 1);
       const shape = this.#shape(tab) ?? { pane: "" };
       if (isBeside(shape, [pane], beside, side)) return;
-      if (!isBeside(shape, [pane], beside, side === "left" ? "right" : "down")) throw new Error(MOVED, { cause: error });
-      if (tries > 1) return await this.#before(pane, beside, side, tab, tries - 1);
+      if (!isBeside(shape, [pane], beside, after)) throw new Error(MOVED, { cause: error });
       throw new Error(`It went ${side === "left" ? "right of" : "under"} it, not ${side === "left" ? "left of" : "above"}`, { cause: error });
     }
   }

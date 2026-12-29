@@ -118,6 +118,37 @@ it("takes no other pane along to where somebody else has put the first one of it
   expect([model.at("a")![0].id, model.at("b")![0].id]).toEqual(["w3", "w1"]);
 });
 
+it("does not change two back that somebody else has set right before it asks again", async () => {
+  const model = new Model();
+  model.space(row("a", "b"), leaf("c"));
+  model.fault = (_, method) => method === "pane.swap" ? "never" : null;
+  let looks = 0;
+  model.meanwhile = (_, method) => {
+    if (method !== "session.snapshot" || !model.calls.includes("pane.swap") || ++looks !== 2) return;
+    model.fault = () => null;
+    model.tabs()[0]!.shape = JSON.parse(JSON.stringify(model.tabs()[0]!.shape).replace(/"[ac]"/g, (one) => one === '"a"' ? '"c"' : '"a"')) as Shape;
+  };
+  await put(model, { do: "put", pane: "c", beside: "a", side: "left", from: "w1:t2", in: "w1:t1" });
+  expect(isBeside(model.tabs()[0]!.shape, ["c"], "a", "left")).toBe(true);
+  expect(model.calls.filter((call) => call === "pane.swap")).toHaveLength(1);
+});
+
+it("does not say that one has a tab of its own which ended or was taken on before that was seen", async () => {
+  for (const [ends, says] of [[true, GONE], [false, MOVED]] as const) {
+    const model = new Model();
+    model.space(row("a", "b"));
+    model.space(leaf("c"));
+    model.space(leaf("d"));
+    model.meanwhile = (_, method) => {
+      if (method !== "session.snapshot" || !model.calls.includes("pane.move") || model.at("a")?.[0].id !== "w2") return;
+      const [space, tab] = model.at("a")!;
+      space.tabs.splice(space.tabs.indexOf(tab), 1);
+      if (!ends) model.tab(model.spaces[2]!, leaf("a"));
+    };
+    expect(await ownTab(model, { do: "own_tab", pane: "a", workspace: "w2", before: null, from: "w1:t1" }, () => null).then(() => null, (error: Error) => error.message)).toBe(says);
+  }
+});
+
 it("takes what somebody chose for theirs, also where herdr refused the call that would have chosen it", async () => {
   const model = new Model();
   model.space(row("a", "b"), leaf("c"));
