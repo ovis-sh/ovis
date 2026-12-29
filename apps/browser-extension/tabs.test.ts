@@ -12,12 +12,12 @@ afterEach(() => { (globalThis as Record<string, unknown>)["chrome"] = before; })
 
 /** A Chrome with a window of its person's (1), and in it their tab 7. `openers`: which target Chrome calls the opener of a tab, once it is asked of it. */
 function browser() {
-  const tabs = new Map<number, number>([[7, 1]]), attached: number[] = [], openers = new Map<number, string>(), asks = new Map<number, Promise<void>>(), onCreated = event(), onRemoved = event(), onEvent = event();
+  const tabs = new Map<number, number>([[7, 1]]), out = new Set<number>(), onUpdated = event(), attached: number[] = [], openers = new Map<number, string>(), asks = new Map<number, Promise<void>>(), onCreated = event(), onRemoved = event(), onEvent = event();
   let made = 100, groups = 0;
   const chrome = {
     windows: { create: async () => { const id = made += 1; tabs.set(id, 2); return { id: 2, tabs: [{ id }] }; } },
     tabs: {
-      onCreated, onRemoved, onUpdated: event(), get: async (id: number) => ({ id, active: false, groupId: 1, windowId: tabs.get(id) }), query: async () => [], update: async () => undefined, group: async () => groups += 1, ungroup: async () => undefined,
+      onCreated, onRemoved, onUpdated, get: async (id: number) => ({ id, active: false, groupId: out.has(id) ? -1 : 1, windowId: tabs.get(id) }), query: async () => [], update: async () => undefined, group: async () => groups += 1, ungroup: async () => undefined,
       create: async ({ windowId }: { windowId: number }) => { const id = made += 1; tabs.set(id, windowId); return { id }; },
       remove: async (id: number) => { if (tabs.delete(id)) onRemoved.comes(id); },
     },
@@ -30,6 +30,8 @@ function browser() {
   Object.assign(globalThis, { chrome });
   return {
     tabs, attached, openers, asks,
+    /** somebody takes a tab out of its group */
+    takesOut: (id: number): void => { out.add(id); onUpdated.comes(id, { groupId: -1 }); },
     /** a page says that it opens a window, and a tab comes: in that window, and beside that one, which was in front there */
     opens: (by: number, id: number, windowId: number, openerTabId: number): void => { onEvent.comes({ tabId: by }, "Page.windowOpen", {}); tabs.set(id, windowId); onCreated.comes({ id, windowId, groupId: -1, active: true, openerTabId }); },
   };
@@ -70,4 +72,27 @@ test("one that is on its way as the window of Ovis closes is closed with it", as
   says.resolve();
   await ends;
   expect([[...tabs.keys()], known()]).toEqual([[7], []]);
+});
+
+test("one that the person takes out of the group is theirs, also while Chrome is still letting the gate at it", async () => {
+  const { opens, openers, asks, takesOut, tabs, attached, known, page, target, all } = await open(), says = Promise.withResolvers<void>();
+  // a window that a page has opened, and a page that an agent has asked for
+  openers.set(202, target);
+  asks.set(202, says.promise);
+  opens(page, 202, 2, page);
+  await until(() => attached.includes(202));
+  const next = Math.max(...tabs.keys(), 101) < 200 ? 0 : Math.max(...[...tabs.keys()].filter((id) => id < 200)) + 1;
+  asks.set(next, says.promise);
+  const made = all.cdp.call("Target.createTarget").then(() => "it came", () => "it did not");
+  await until(() => attached.includes(next));
+  takesOut(next);
+  await until(() => !known()!.includes(next));
+  says.resolve();
+  expect(await made).toBe("it did not");
+  await until(() => known()!.includes(202));
+  takesOut(202);
+  await until(() => !known()!.includes(202));
+  await all.ends();
+  // both stand there still
+  expect([...tabs.keys()].toSorted((one, other) => one - other)).toEqual([7, next, 202]);
 });

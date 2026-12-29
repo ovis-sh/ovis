@@ -104,11 +104,8 @@ export class OwnChromes {
     this.waits = { ...WAITS, ...options.waits };
     this.bridge = options.bridge && new Bridge({
       ...options.bridge,
-      knows: (key) => {
-        // it hears now that it is one no more
-        this.hasHeard(key);
-        return [...this.all.values()].map(({ chrome }) => chrome).find((chrome): chrome is BridgedChrome => chrome instanceof BridgedChrome && chrome.key === key);
-      },
+      heard: (key) => { this.hasHeard(key); },
+      knows: (key) => [...this.all.values()].map(({ chrome }) => chrome).find((chrome): chrome is BridgedChrome => chrome instanceof BridgedChrome && chrome.key === key),
       adds: (kept) => {
         for (const [id, { chrome }] of [...this.all]) if (chrome instanceof BridgedChrome && chrome.key === kept.extension) this.leaves(id);
         const chrome = this.bridges(kept);

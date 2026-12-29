@@ -91,6 +91,13 @@ export const OWN_CHROME_WAYS: Ways = {
     await window(page, "Connect this Chrome").getByRole("button", { name: "Close" }).click();
     await button(page, "Connect").click();
     await button(window(page, "Connect my Chrome"), "Connect this Chrome").click();
+    // one who has asked anew waits for that, and does not go back in the middle of it
+    const anew = pc.hold(/^\/v1\/chromes offer$/);
+    await button(failed, "Try again").click();
+    await until(async () => await button(failed, "Another computer").isDisabled());
+    anew();
+    await see(window(page, "Connect this Chrome"));
+    await see(failed);
     await button(failed, "Another computer").click();
     await see(button(window(page, "Connect my Chrome"), "Connect this Chrome"));
     equal(await button(page, "Try again").count(), 0);

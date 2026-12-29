@@ -32,7 +32,7 @@ function browser(before: { local: object; session: object }) {
   };
   const done = <T>(result: T): object => { const asks: { result: T; onsuccess?: () => void } = { result }; queueMicrotask(() => asks.onsuccess?.()); return asks; };
   const store = { get: (name: string) => done(keys.get(name)), put: (key: unknown, name: string) => done(keys.set(name, key)), delete: (name: string) => done(keys.delete(name)) };
-  return { is, chrome, keys, debugs, indexedDB: { open: () => done({ createObjectStore: () => undefined, transaction: () => ({ objectStore: () => store }), close: () => undefined }) } };
+  return { is, chrome, keys, debugs, indexedDB: { open: () => done({ createObjectStore: () => undefined, close: () => undefined, transaction: () => { const one: { objectStore: () => object; oncomplete?: () => void } = { objectStore: () => store }; setImmediate(() => { one.oncomplete?.(); }); return one; } }) } };
 }
 
 /** An Ovis at that address, whose person may offer it. `left`: one that it was connected to is to hear that it is so no more. */
@@ -44,7 +44,7 @@ function ovis(at: string, left = false) {
     chromes.set(given.id, chrome);
     return chrome;
   };
-  const bridge = new Bridge({ identity: () => its, name: () => "home-pc", adds, knows: (key) => [...chromes.values()].find((chrome) => chrome.key === key) });
+  const bridge = new Bridge({ identity: () => its, name: () => "home-pc", adds, heard: () => undefined, knows: (key) => [...chromes.values()].find((chrome) => chrome.key === key) });
   return { at, its, chromes, bridge, way: wayTo(() => bridge.comes(left || chromes.size > 0)), offers: async () => { const { hash } = await bridge.offers(), offer = offerIn(`${at}/settings${hash}`); if (typeof offer !== "object") throw new Error("nothing is offered there"); return offer; } };
 }
 

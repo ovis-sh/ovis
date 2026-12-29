@@ -3,7 +3,7 @@
  * connected: that Ovis need not reach this computer, nor know where it is. What its agents ask goes to a visit (visit.ts), which stands
  * through a cut for a while, and so does the line to it.
  */
-import { Answer, type FromChrome, fromOvis, type Hello, proofOf, SPEAKS, written } from "../../packages/browser/bridge.ts";
+import { Answer, type FromChrome, fromOvis, HEARD, type Hello, proofOf, SPEAKS, written } from "../../packages/browser/bridge.ts";
 import { aside, inTime } from "../../packages/browser/cdp.ts";
 import { Line, watches } from "../../packages/browser/line.ts";
 import { channelBinding, openClientSecureChannel, type SecureChannel, type Transport } from "../../packages/mux/relay-e2ee.ts";
@@ -42,7 +42,7 @@ export const WAITS = {
 const LONGEST = 16 * 1024 * 1024, MOST = 64 * 1024 * 1024;
 
 /** One way by which it is reached just now. */
-interface Carrier { readonly sends: (piece: Uint8Array<ArrayBuffer>) => void; readonly closes: () => void }
+interface Carrier { readonly sends: (piece: Uint8Array<ArrayBuffer>) => void; readonly closes: () => void; /** says that it has heard that it is known there no more, and closes */ readonly goes: () => void }
 
 export class Ovis {
   is: "reaching" | "here" | "away" = "reaching";
@@ -104,6 +104,7 @@ export class Ovis {
     const carrier: Carrier = {
       sends: (piece) => { channel!.send(piece.buffer).catch(carrier.closes); },
       closes: () => { if (channel) channel.close(); else socket?.close(); this.cut(carrier); said.resolve("silent"); },
+      goes: () => { void channel!.send(HEARD).catch(() => undefined).then(carrier.closes); },
     };
     const late = setTimeout(carrier.closes, this.waits.answers);
     try {
@@ -160,10 +161,18 @@ export class Ovis {
     this.options.changed();
   }
   private refused(carrier: Carrier, why: Refused): void {
-    if (why === "unknown") this.ends();
-    else this.tells("away", why);
-    // it is not the one of this yet
-    carrier.closes();
+    if (why !== "unknown") {
+      this.tells("away", why);
+      return carrier.closes();
+    }
+    // it is no way to it from now on, and closes by itself
+    if (carrier === this.carrier) {
+      this.carrier = undefined;
+      this.watched();
+      this.line?.line.cut();
+    }
+    this.ends();
+    carrier.goes();
   }
   private cut(carrier: Carrier): void {
     if (carrier !== this.carrier) return;
@@ -197,7 +206,7 @@ export class Ovis {
   private heard(text: string): void {
     const said = fromOvis(text);
     if (!said) return;
-    if ("closes" in said) return aside(() => this.closes().then(() => { this.says({ closed: true }); }));
+    if ("closes" in said) return aside(() => this.closes().then(() => { this.says({ closed: said.closes }); }));
     const { cdp } = said;
     // nothing but a page that is wanted opens a window here
     if (!this.visit && cdp.method !== "Target.createTarget") return cdp.id === undefined ? undefined : this.says({ cdp: { id: cdp.id, error: { message: "no page is open there" } } });

@@ -100,7 +100,7 @@ export function ConnectChrome({ pc, begun, onClose }: { pc: PcView; begun: OwnCh
   };
   const alert = failed && <p role="alert" className="text-xs text-blocked">{t.notDone}</p>, only = <p className="flex gap-2.5 border-t border-hair pt-4 text-xs text-dim"><LockKeyhole size={14} className="mt-px flex-none" aria-hidden /><span className="min-w-0">{(mine?.offer ? t.onlyOwn : t.only)(host)}</span></p>;
   return <Window title={!mine ? t.heading : stopped ? t.stopped : at === STEPS.length ? t.done(one?.name ?? mine.name) : mine.offer ? t.headingThis : t.heading} wide onClose={() => { closed.current = true; leave(); onClose(); }}
-    foot={stopped ? <><button type="button" className={BTN} onClick={() => { leave(); setLate(false); setMine(null); }}>{t.other}</button><button type="button" className={BTN_PRIMARY} disabled={busy !== null} onClick={() => void (one ? act({ do: "again", chrome: one.id }, one.id) : offers())}>{t.again}</button></> : at === STEPS.length && <button type="button" className={BTN_PRIMARY} onClick={onClose}>{t.close}</button>}>
+    foot={stopped ? <><button type="button" className={BTN} disabled={busy !== null} onClick={() => { leave(); setLate(false); setMine(null); }}>{t.other}</button><button type="button" className={BTN_PRIMARY} disabled={busy !== null} onClick={() => void (one ? act({ do: "again", chrome: one.id }, one.id) : offers())}>{t.again}</button></> : at === STEPS.length && <button type="button" className={BTN_PRIMARY} onClick={onClose}>{t.close}</button>}>
     <div className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-5 pt-1 pb-5">
       {!mine ? <>
         <p className="text-text">{t.lead}</p>

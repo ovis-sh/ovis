@@ -43,6 +43,9 @@ const Refused = z.object({ type: z.literal("refused"), why: z.enum(["unknown", "
 export const Answer = z.discriminatedUnion("type", [Welcome, Refused]);
 export type Answer = z.infer<typeof Answer>;
 
+/** What the extension says to that before it goes: it does not come again, and nobody has to wait for it. */
+export const HEARD = JSON.stringify({ type: "heard" });
+
 /** The version that both know, or which of them is too old. */
 export function agreed(speaks: readonly number[], known = SPEAKS): number | "extension" | "ovis" {
   return known.find((one) => speaks.includes(one)) ?? (Math.max(...speaks) < Math.max(...known) ? "extension" : "ovis");
@@ -84,11 +87,11 @@ export const codeOf = ({ key, secret }: Offer): Promise<string> => pairFingerpri
 const Params = z.record(z.string(), z.unknown());
 const Cdp = z.object({ id: z.optional(z.int()), method: z.optional(z.string()), params: z.optional(Params), result: z.optional(Params), error: z.optional(z.object({ code: z.optional(z.number()), message: z.string(), data: z.optional(z.unknown()) })), sessionId: z.optional(z.string()) });
 /** What Ovis says on the line: something for the gate (gate.ts), or that all that stands open there is to close. */
-const FromOvis = z.union([z.object({ cdp: Cdp }), z.object({ closes: z.literal(true) })]);
-export type FromOvis = { readonly cdp: Message } | { readonly closes: true };
+const FromOvis = z.union([z.object({ cdp: Cdp }), z.object({ closes: z.int() })]);
+export type FromOvis = { readonly cdp: Message } | { readonly closes: number };
 /** What the extension says: something of the gate's; that no page is left there, and whether the person has ended that; that all is closed, as Ovis has said; or that the person disconnects it. */
-const FromChrome = z.union([z.object({ cdp: Cdp }), z.object({ empties: z.boolean() }), z.object({ closed: z.literal(true) }), z.object({ leaves: z.literal(true) })]);
-export type FromChrome = { readonly cdp: Message } | { readonly empties: boolean } | { readonly closed: true } | { readonly leaves: true };
+const FromChrome = z.union([z.object({ cdp: Cdp }), z.object({ empties: z.boolean() }), z.object({ closed: z.int() }), z.object({ leaves: z.literal(true) })]);
+export type FromChrome = { readonly cdp: Message } | { readonly empties: boolean } | { readonly closed: number } | { readonly leaves: true };
 
 /** A script goes by its name and what it is given: the extension has its own text of each, and takes none from anybody. */
 export const written = (said: FromOvis | FromChrome): string => JSON.stringify(said, (_, value: unknown) => isScript(value) ? value.called : value);

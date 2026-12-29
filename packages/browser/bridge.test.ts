@@ -72,8 +72,8 @@ describe("what is said on the line", () => {
     for (const no of ["alert(1)", { text: "alert(1)" }, ["alert(1)"]]) expect(isScript(heard(no))).toBe(false);
   });
   test("is what this version knows, and nothing else", () => {
-    expect([fromOvis(`{"closes":true}`), fromChrome(`{"empties":true}`), fromChrome(`{"leaves":true}`), fromChrome(`{"closed":true}`)]).toEqual([{ closes: true }, { empties: true }, { leaves: true }, { closed: true }]);
-    for (const no of ["{}", "null", "[]", "1", `{"closes":false}`, `{"cdp":1}`, `{"cdp":{"id":"1"}}`, `{"cdp":{"method":1}}`, `{"cdp":{"params":[]}}`, `{"opens":true}`]) expect([no, fromOvis(no), fromChrome(no)]).toEqual([no, undefined, undefined]);
+    expect([fromOvis(`{"closes":7}`), fromChrome(`{"empties":true}`), fromChrome(`{"leaves":true}`), fromChrome(`{"closed":7}`)]).toEqual([{ closes: 7 }, { empties: true }, { leaves: true }, { closed: 7 }]);
+    for (const no of ["{}", "null", "[]", "1", `{"closes":false}`, `{"closes":true}`, `{"closed":1.5}`, `{"cdp":1}`, `{"cdp":{"id":"1"}}`, `{"cdp":{"method":1}}`, `{"cdp":{"params":[]}}`, `{"opens":true}`]) expect([no, fromOvis(no), fromChrome(no)]).toEqual([no, undefined, undefined]);
     expect(() => fromOvis("{")).toThrow();
   });
   test("comes as it was said", () => {

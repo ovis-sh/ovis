@@ -23,8 +23,13 @@ const over = <T>(asks: IDBRequest<T>): Promise<T> => new Promise((is, fails) => 
 async function stored<T>(mode: IDBTransactionMode, does: (keys: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const opens = indexedDB.open("ovis", 1);
   opens.onupgradeneeded = () => { opens.result.createObjectStore(KEYS); };
-  const all = await over(opens);
-  try { return await over(does(all.transaction(KEYS, mode).objectStore(KEYS))); } finally { all.close(); }
+  const all = await over(opens), one = all.transaction(KEYS, mode);
+  // it is there once all of it is over: what was asked may have been done, and still not be kept
+  const kept = new Promise<void>((is, fails) => {
+    one.oncomplete = () => { is(); };
+    one.onabort = () => { fails(one.error ?? new Error("Chrome keeps no keys")); };
+  });
+  try { return (await Promise.all([over(does(one.objectStore(KEYS))), kept]))[0]; } finally { all.close(); }
 }
 export interface Key { readonly own: CryptoKey; /** the half that the other side knows */ readonly key: string }
 /** Each is made and read once at a time: two that asked together would have two. */

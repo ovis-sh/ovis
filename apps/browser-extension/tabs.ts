@@ -57,6 +57,8 @@ export class Tabs {
   private readonly frames = new Map<string, Held>();
   /** all that were made here or opened by one of them, and that nobody has taken away */
   private readonly mine = new Set<number>();
+  /** those that the person has taken out of the group: nothing here holds them any more, nor closes them */
+  private readonly theirs = new Set<number>();
   /** the targets of those, also once they are closed, and when each has said that it opens a window which is not there yet */
   private readonly ours = new Set<string>();
   private readonly opening: number[] = [];
@@ -134,7 +136,7 @@ export class Tabs {
     this.adds(id);
     aside(() => this.shows(id));
     try { return await this.holds(id); } catch (error) {
-      await chrome.tabs.remove(id).catch(() => undefined);
+      if (!this.theirs.has(id)) await chrome.tabs.remove(id).catch(() => undefined);
       throw error;
     }
   }
@@ -158,7 +160,7 @@ export class Tabs {
     await chrome.debugger.attach({ tabId }, "1.3");
     const { targetInfo } = await chrome.debugger.sendCommand({ tabId }, "Target.getTargetInfo") as { targetInfo: { targetId: string; openerId?: string } };
     if (!this.mine.has(tabId)) {
-      if (!this.ours.has(targetInfo.openerId ?? "")) {
+      if (this.theirs.has(tabId) || !this.ours.has(targetInfo.openerId ?? "")) {
         await chrome.debugger.detach({ tabId }).catch(() => undefined);
         throw new Error("that tab is no window of a page of Ovis's");
       }
@@ -258,15 +260,16 @@ export class Tabs {
   }
   /** They have taken a tab out of the group: it is theirs from now on. */
   private readonly moves = (id: number, { groupId }: { readonly groupId?: number }): void => {
-    if (groupId === undefined || !this.held.has(id)) return;
+    if (groupId === undefined || !this.mine.has(id)) return;
     aside(async () => {
       // Chrome takes each tab of a group that moves to another window out of it, and puts it back there
       await this.changing;
       const now = await chrome.tabs.get(id).catch(() => undefined), held = this.held.get(id);
-      if (!now || now.groupId === this.group || !held) return;
-      this.mine.delete(id);
-      this.ours.delete(held.targetId);
+      if (!now || now.groupId === this.group || !this.mine.delete(id)) return;
+      this.theirs.add(id);
+      if (held) this.ours.delete(held.targetId);
       this.tells();
+      // also one that is only on its way here: it finds that it is theirs
       await chrome.debugger.detach({ tabId: id }).catch(() => undefined);
       this.lets(id);
     });
