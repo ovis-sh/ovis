@@ -479,11 +479,11 @@ export const PAGE_WAYS: Ways = {
 
   "a site beside a chat takes the keyboard from nobody who types, and has it once somebody presses in it": { size: { width: 1400, height: 860 }, device: { platform: "MacIntel", touch: 0 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    await page.context().route("http://localhost:4173/", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Shop</title><input id=own style='position:fixed;inset:0;width:100%'>" }));
+    using site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("<!doctype html><title>Shop</title><input id=own style='position:fixed;inset:0;width:100%'>", { headers: { "content-type": "text/html" } }) });
     pc.change("pay", { status: "idle" });
-    pc.writes("pay", "See http://localhost:4173/ for it.");
+    pc.writes("pay", `See http://localhost:${site.port}/ for it.`);
     await open();
-    await page.getByRole("link", { name: "localhost:4173" }).click();
+    await page.getByRole("link", { name: `localhost:${site.port}` }).click();
     const field = box(page), own = page.frameLocator(".box iframe").locator("#own"), grabs = (): Promise<void> => page.evaluate("document.querySelector('.box iframe').focus()");
     await see(own);
     await field.click();

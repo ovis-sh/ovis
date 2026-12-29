@@ -22,8 +22,8 @@ export function givesBack(field: HTMLElement, frame: HTMLElement | null = null):
   let since = Infinity;
   const gives = (): void => {
     const now = performance.now(), has = document.activeElement;
-    // somebody has gone elsewhere, or it holds
-    if (!field.isConnected || now - from > SAYS_MS || (has === field && now - since > HOLDS_MS) || (has !== field && has !== document.body && has !== frame) || (frame && !document.hasFocus())) return;
+    // somebody has gone elsewhere, or it holds. Where the page has it once more, by a script or a press, `guards` hears of that anew
+    if (!field.isConnected || now - from > SAYS_MS || (has === field && now - since > HOLDS_MS) || (has !== field && has !== document.body && !(has === frame && since === Infinity)) || (frame && !document.hasFocus())) return;
     if (has !== field) {
       since = now;
       window.focus();
