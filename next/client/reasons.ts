@@ -105,6 +105,8 @@ const SENTENCES: readonly (readonly [RegExp, string, string, string])[] = [
     "タブの一部だけが移動しました。残りは元の場所にあります。", "只移动了标签页的一部分，其余仍在原处。"],
   [/^The terminals did not answer, and it is where it was$/, "터미널이 대답하지 않았어요. 옮기지 않고 그대로 두었어요.",
     "ターミナルが応答しませんでした。移動せず、元の場所にあります。", "终端没有响应。它仍在原处。"],
+  [/^The terminals did not answer$/, "터미널이 대답하지 않았어요.",
+    "ターミナルが応答しませんでした。", "终端没有响应。"],
   [/^It went right of it, not left of$/, "왼쪽이 아니라 오른쪽에 놓였어요.",
     "左ではなく右に置かれました。", "它被放在了右侧，而不是左侧。"],
   [/^It went under it, not above$/, "위가 아니라 아래에 놓였어요.",

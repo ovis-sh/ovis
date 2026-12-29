@@ -24,8 +24,8 @@ it("has every sentence with which this PC refuses a change of its workspaces", a
 });
 
 it("has every sentence with which herdr's panes are not moved", async () => {
-  const text = await Bun.file(join(import.meta.dirname, SERVER, "herdr-put.ts")).text(), said = [...[...text.matchAll(/export const ([A-Z]+ = "[^"]+"(?:, )?)+/g)].flatMap(([all]) => [...all.matchAll(/"([^"]+)"/g)].map(([, one]) => one!)), "The terminals did not answer, and it is where it was", "It went right of it, not left of", "It went under it, not above"];
-  expect(said.length).toBe(9);
+  const text = await Bun.file(join(import.meta.dirname, SERVER, "herdr-put.ts")).text(), said = [...[...text.matchAll(/export const ([A-Z]+ = "[^"]+"(?:, )?)+/g)].flatMap(([all]) => [...all.matchAll(/"([^"]+)"/g)].map(([, one]) => one!)), "The terminals did not answer", "The terminals did not answer, and it is where it was", "It went right of it, not left of", "It went under it, not above"];
+  expect(said.length).toBe(10);
   for (const language of ["ko", "ja", "zh"] as const) expect(said.filter((one) => translated(one, language) === one)).toEqual([]);
 });
 

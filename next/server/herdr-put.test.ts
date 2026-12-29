@@ -118,6 +118,30 @@ it("takes no other pane along to where somebody else has put the first one of it
   expect([model.at("a")![0].id, model.at("b")![0].id]).toEqual(["w3", "w1"]);
 });
 
+it("does not take it for done where somebody else gave it another share", async () => {
+  const model = new Model();
+  model.space(row("a", "b"), leaf("c"));
+  model.fault = (_, method) => method === "pane.move" ? "never" : null;
+  model.meanwhile = (_, method) => { if (method === "pane.move" && model.tabs().length > 1) { model.tabs()[0]!.shape = putAt(model.tabs()[0]!.shape, "a", leaf("c"), "right", .7); model.spaces[0]!.tabs.pop(); } };
+  expect(await put(model, { do: "put", pane: "c", beside: "a", side: "right", share: .3, from: "w1:t2", in: "w1:t1" }).then(() => null, (error: Error) => error.message)).toBe(MOVED);
+});
+
+it("says that only a part of a tab went where somebody took one on right after the last came", async () => {
+  for (const wanted of ["put", "own_tab"] as const) {
+    const model = new Model();
+    model.space(row("a", "b"));
+    model.space(leaf("c"));
+    const third = model.space(leaf("d"));
+    model.meanwhile = (_, method) => {
+      if (method !== "session.snapshot" || model.at("a")![0].id !== "w2" || model.at("b")![0].id !== "w2") return;
+      model.at("a")![1].shape = without(model.at("a")![1].shape, "a")!;
+      model.tab(third, leaf("a"));
+    };
+    const done = wanted === "put" ? put(model, { do: "put", pane: "a", all: true, beside: "c", side: "right", from: "w1:t1", in: "w2:t2" }) : ownTab(model, { do: "own_tab", pane: "a", all: true, workspace: "w2", before: null, from: "w1:t1" }, () => null);
+    expect(await done.then(() => null, (error: Error) => error.message)).toBe(PART);
+  }
+});
+
 it("does not change two back that somebody else has set right before it asks again", async () => {
   const model = new Model();
   model.space(row("a", "b"), leaf("c"));

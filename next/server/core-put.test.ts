@@ -70,17 +70,23 @@ it("says of one that somebody took on once it was there that only a part went, a
   expect(JSON.stringify((await other.tabOf("a")).shape)).toContain('"share":0.3');
 });
 
+it("looks once more who is there after it has put the order right", async () => {
+  const here = pc();
+  here.labels = () => { here.document = { value: undefined, version: here.document.version + 1 }; here.meanwhile = () => { here.tell("a", "third", "9"); }; };
+  expect(await here.change({ do: "own_tab", pane: "a", all: true, workspace: "till", before: null, from: (await here.tabOf("a")).id })).toBe(PART);
+});
+
 it("does not say that a tab went to another workspace where it was to stand before itself", async () => {
   const here = pc(), from = (await here.tabOf("a")).id;
   expect(await here.change({ do: "own_tab", pane: "a", all: true, workspace: "till", before: from, from })).toBe("There is no such tab any more");
 });
 
 it("gives a tab its place also where somebody wrote the document before anything was in it, and a pane that stands there another share", async () => {
-  const here = pc(), before = (await here.tabOf("c")).id, tab = (await here.tabOf("a")).id;
+  const here = pc(), tab = (await here.tabOf("a")).id;
   here.labels = () => { here.document = { value: undefined, version: here.document.version + 1 }; };
-  expect(await here.change({ do: "own_tab", pane: "b", all: true, workspace: "till", before, from: tab })).toBeNull();
+  expect(await here.change({ do: "own_tab", pane: "b", all: true, workspace: "till", before: null, from: tab })).toBeNull();
   const { workspaces, tabs } = await here.look();
-  expect(workspaces.find(({ id }) => id === "till")!.tabs.map((id) => panesIn(tabs.find((one) => one.id === id)!.shape).join("|"))).toEqual(["a|b", "c"]);
+  expect(workspaces.find(({ id }) => id === "till")!.tabs.map((id) => panesIn(tabs.find((one) => one.id === id)!.shape).join("|"))).toEqual(["c", "a|b"]);
   const now = (await here.tabOf("a")).id;
   expect(await here.change({ do: "put", pane: "b", beside: "a", side: "right", share: .3, from: now, in: now })).toBeNull();
   expect((await here.tabOf("a")).shape).toMatchObject({ split: "right", share: .7 });

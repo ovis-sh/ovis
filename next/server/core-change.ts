@@ -263,6 +263,7 @@ export async function changeCore(
       // whoever wrote the document in between has left out a tab that nothing was in yet
       if (stood && ((order[order.indexOf(tab.id) + 1] ?? null) !== before && (before === null || order.includes(before)) || JSON.stringify(stood.shape) !== JSON.stringify(withPanes(shape, panesIn(stood.shape))))) {
         try { await arrange(tab.id, (now) => ({ shape: withPanes(shape, panesIn(now.shape)), alone: null }), after, before); } catch (error) { throw new Error(`It has a tab of its own, but not where it was wanted: ${why(error)}`, { cause: error }); }
+        arrived(await look(), panesIn(shape), tab.id);
       }
       break;
     }

@@ -108,7 +108,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
     last = answer.catch(() => {});
     return answer;
   };
-  const snapshot = async () => ids.of(Snapshot.parse(await ask("session.snapshot")).snapshot);
+  const snapshot = async (still?: () => void) => ids.of(Snapshot.parse(await ask("session.snapshot", undefined, undefined, still)).snapshot);
   const info = async (pane_id: string) => Info.parse(await ask("pane.get", { pane_id })).pane;
   const text = async (pane_id: string, how: object): Promise<string> => Read.parse(await ask("pane.read", { pane_id, ...how })).read.text.replaceAll("\r\n", "\n");
   /** The pane's own program first, then what that runs. */
@@ -256,7 +256,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
       return z.object({ worktrees: z.array(Listed) }).parse(await ask("worktree.list", { workspace_id })).worktrees.map(({ path, branch, is_detached, is_prunable, open_workspace_id: open }) =>
         ({ path, branch: branch ?? null, ...is_detached && { detached: true as const }, ...is_prunable && { gone: true as const }, ...open && { open } }));
     },
-    async change(change, access) {
+    async change(change, access, isIt) {
       /** Not one after the other: git may take a while, and herdr answers others meanwhile. */
       const byGit = async (method: string, params: object): Promise<unknown> => { access?.throwIfAborted(); return await askOne(socket, method, { workspace_id: "workspace" in change && change.workspace, ...params }, GIT_MS); };
       const act = (method: string, params: object): Promise<unknown> => ask(method, params, access);
@@ -296,7 +296,7 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
           done(moved);
           return { created_tab: moved.created_tab, source_layout: moved.source_layout && { focused_pane_id: runtime.told!(moved.source_layout.focused_pane_id) ?? moved.source_layout.focused_pane_id } };
         },
-        async look() { const now = await snapshot(); return { ...now, layouts: now.layouts.map((layout) => ({ ...layout, shape: shapeOf(layout) })) }; },
+        async look(first) { const now = await snapshot(first ? isIt : undefined); return { ...now, layouts: now.layouts.map((layout) => ({ ...layout, shape: shapeOf(layout) })) }; },
       };
       /** herdr's own focus is elsewhere for a moment, and nobody is told where. */
       const lends = async (work: Promise<void>): Promise<void> => { borrows++; try { await work; } finally { borrows--; } };

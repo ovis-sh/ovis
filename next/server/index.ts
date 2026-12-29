@@ -343,7 +343,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     if ((wanted.do === "new_worktree" || wanted.do === "new_tab") && wanted.base) return fromBase(wanted, wanted.base, access);
     if (wanted.do === "new_worktree") return runtime.change(wanted, access);
     if (wanted.do === "delete_worktree") return mayEnd(wanted, list).then(() => runtime.change(wanted, access));
-    const done = changing.then(async () => { if (access?.aborted) throw revoked(); if (gone?.aborted) throw new Refusal("Whoever asked for it has gone", GIVEN_UP); mayBe(wanted); await mayClose(wanted, runtime, list, chats, turns); await mayEnd(wanted, list); return runtime.change(wanted, access); });
+    const done = changing.then(async () => { if (access?.aborted) throw revoked(); if (gone?.aborted) throw new Refusal("Whoever asked for it has gone", GIVEN_UP); mayBe(wanted); await mayClose(wanted, runtime, list, chats, turns); await mayEnd(wanted, list); return runtime.change(wanted, access, () => mayBe(wanted)); });
     changing = done.catch(() => {});
     return done;
   };
