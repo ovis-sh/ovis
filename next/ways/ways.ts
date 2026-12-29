@@ -5446,21 +5446,23 @@ export const WAYS: Ways = {
     // where both stand in each picture, from the first one that has the message on
     await page.evaluate(`{
       globalThis.stood = [];
-      const next = () => { const box = document.querySelector(".chat .scroller").getBoundingClientRect(), mine = [...document.querySelectorAll(".mine")].filter((one) => one.textContent.includes("Go on with it")), over = [...document.querySelectorAll("[role=log] p")].filter((one) => one.textContent.startsWith("Line 39.")).at(-1);
-        if (mine.length > 0 && over) stood.push([mine.length, Math.round(box.bottom - mine.at(-1).getBoundingClientRect().top), Math.round(mine.at(-1).getBoundingClientRect().top - over.getBoundingClientRect().bottom)]);
+      const next = () => { const box = document.querySelector(".chat .scroller").getBoundingClientRect(), mine = [...document.querySelectorAll(".mine, .me")].filter((one) => one.textContent.includes("Go on with it") && !one.parentElement.closest(".mine, .me")), over = [...document.querySelectorAll("[role=log] p")].filter((one) => one.textContent.startsWith("Line 39.")).at(-1);
+        if (mine.length > 0 && over) stood.push([mine.length, mine.at(-1).matches(".mine") ? 0 : 1, Math.round(box.bottom - mine.at(-1).getBoundingClientRect().top), Math.round(mine.at(-1).getBoundingClientRect().top - over.getBoundingClientRect().bottom)]);
         requestAnimationFrame(next); };
       requestAnimationFrame(next);
     }`);
     await write(page, "Go on with it");
     await until(() => pc.typed.length === 1);
     await until(async () => await page.evaluate<number>("stood.length") > 5);
-    pc.another("pay", [...pc.chats.get("pay")!, ...talk({ type: "user", text: "Go on with it" })]);
-    await page.waitForTimeout(1_200);
-    const stood = await page.evaluate<[number, number, number][]>("stood"), all = JSON.stringify([...new Set(stood.map((one) => one.join("/")))]);
+    pc.say("pay", { type: "user", id: "recorded", at: Date.now(), text: "Go on with it", files: [] });
+    // both are seen: what was sent, and for a while the record that has taken its place
+    await until(async () => await page.evaluate<number>("stood.filter(([, isRecorded]) => isRecorded).length") > 40);
+    const stood = await page.evaluate<[number, number, number, number][]>("stood"), all = JSON.stringify([...new Set(stood.map((one) => one.join("/")))]);
     ok(stood.every(([many]) => many === 1), `it stood there twice: ${all}`);
-    // it may come up from below for its first moments; from then on neither moves
-    const [, high, apart] = stood.at(-1)!, since = stood.slice(Math.min(20, stood.length - 1));
-    ok(since.every(([, now, between]) => Math.abs(now - high) <= 2 && Math.abs(between - apart) <= 2), `they moved: ${all}`);
+    // from right before the record on neither moves
+    const from = stood.findIndex(([, isRecorded]) => isRecorded), [, , high, apart] = stood.at(-1)!, since = stood.slice(Math.max(0, from - 5));
+    ok(from >= 5, `it was seen as sent for ${from} pictures alone`);
+    ok(since.every(([, , now, between]) => Math.abs(now - high) <= 2 && Math.abs(between - apart) <= 2), `they moved: ${all}`);
   } },
 
   "the model at the message box keeps all of its words where the letters become larger meanwhile": { async walk({ page, pc, open }) {

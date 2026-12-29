@@ -189,7 +189,11 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
 
       // a large picture comes whole
       await page.goto(`${at}/file/large.bmp`);
-      await until("the large picture was not drawn", () => page.locator('img[alt="large.bmp"]').evaluate((one) => (one as HTMLImageElement).complete && (one as HTMLImageElement).naturalWidth === 2_000));
+      await until("the large picture was not drawn", () => page.locator('img[alt="large.bmp"]').evaluate((one) => (one as HTMLImageElement).complete && (one as HTMLImageElement).naturalWidth === 2_000 && (one as HTMLImageElement).naturalHeight === 2_000));
+      // and each part of it is as it was made: its lines stand there from the last to the first, in blue, green and red
+      const points = [[0, 0], [1_999, 0], [777, 1_000], [0, 1_999], [1_999, 1_999]] as const;
+      assert.deepEqual(await page.locator('img[alt="large.bmp"]').evaluate((one, points) => { const pen = Object.assign(document.createElement("canvas"), { width: 2_000, height: 2_000 }).getContext("2d")!; pen.drawImage(one as HTMLImageElement, 0, 0); return points.map(([x, y]) => [...pen.getImageData(x, y, 1, 1).data.slice(0, 3)]); }, points),
+        points.map(([x, y]) => { const at = 54 + ((side - 1 - y) * side + x) * 3; return [bits[at + 2], bits[at + 1], bits[at]]; }), "the picture has other colours than its file");
       console.log("A picture of 12 MB comes over the relay.");
 
       // a sound is begun and wound on without all before it, which takes a part of the file over the relay
