@@ -125,7 +125,13 @@ test("the worker of the extension: what an earlier one has left, who is let in, 
   await until(() => told.some((one) => "ovises" in one));
   // its window is only on its way
   expect([is.reloads, chrome.storage.session.all["tabs"]]).toEqual([0, []]);
+  // that cannot be written down just then, and is as soon as anything wakes this
+  is.full = true;
   opened.resolve();
+  await until(() => shown()?.[0]?.pages === 1);
+  expect(chrome.storage.session.all["tabs"]).toEqual([]);
+  is.full = false;
+  chrome.alarms.onAlarm.comes();
   await until(() => (chrome.storage.session.all["tabs"] as unknown[]).length > 0);
   told.length = 0;
   chrome.runtime.onUpdateAvailable.comes();

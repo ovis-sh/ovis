@@ -17,10 +17,10 @@ interface Tab { window: number; group: number; url: string; /** which target Chr
 
 /** A Chrome with what this extension asks of it, and what its person does there. Tab 7 is their own, in their own window. */
 function browser() {
-  const tabs = new Map<number, Tab>([[7, { window: 1, group: -1, url: "https://mail.test/" }]]), /** the tab that is in front in each window */ front = new Map([[1, 7]]), debugged = new Set<number>(), /** each that the debugger was ever let at */ looked: number[] = [];
+  const tabs = new Map<number, Tab>([[7, { window: 1, group: -1, url: "https://mail.test/" }]]), /** the tab that is in front in each window */ front = new Map([[1, 7]]), debugged = new Set<number>(), /** each that the debugger was ever let at */ looked: number[] = [], /** and each that it asked something */ heard: number[] = [];
   const onCreated = event(), onRemoved = event(), onUpdated = event(), onEvent = event(), onDetach = event();
   /** `dragged`: they drag a tab, and Chrome edits none. `saved`: groups that Chrome has kept in their bookmarks, as the last tab of one closed. `raised`: windows that came before what they look at */
-  const is = { dragged: false, refused: 0, saved: 0, raised: 0, /** those that were put into a group */ joined: [] as number[], /** Chrome opens no window */ shut: false, /** a tab says nothing of where it goes */ mute: false, /** nor has it a group for a tab */ unfit: false }, /** Chrome takes until then to do that with a tab */ slow = new Map<"make" | `${"attach" | "ask" | "close"} ${number}`, Promise<void>>();
+  const is = { dragged: false, refused: 0, saved: 0, raised: 0, /** those that were put into a group */ joined: [] as number[], /** Chrome opens no window */ shut: false, /** a tab says nothing of where it goes */ mute: false, /** nor has it a group for a tab */ unfit: false }, /** Chrome takes until then to do that with a tab */ slow = new Map<"make" | `${"attach" | "ask" | "say" | "close"} ${number}`, Promise<void>>();
   let serial = 100, groups = 4;
   const its = (id: number): Tab => {
     const tab = tabs.get(id);
@@ -99,6 +99,8 @@ function browser() {
       sendCommand: async ({ tabId }: { tabId: number }, method: string, params = {}) => {
         if (method === "Target.getTargetInfo") await slow.get(`ask ${tabId}`);
         if (!debugged.has(tabId)) throw new Error("Debugger is not attached");
+        heard.push(tabId);
+        await slow.get(`say ${tabId}`);
         const tab = its(tabId);
         if (method === "Page.handleJavaScriptDialog") tab.asks = false;
         await asked(tabId, method, params);
@@ -108,7 +110,7 @@ function browser() {
   };
   Object.assign(globalThis, { chrome });
   return {
-    tabs, front, debugged, looked, slow, is, stands, goes, goesTo, sites,
+    tabs, front, debugged, looked, heard, slow, is, stands, goes, goesTo, sites,
     /** Chrome lets go of one: as they have pressed "Cancel" in its bar, or for a moment */
     letsGo: (tabId: number, reason: string): void => { debugged.delete(tabId); onDetach.comes({ tabId }, reason); },
     /** A tab comes into that window, beside the one that is in front there. */
@@ -314,6 +316,36 @@ test("where Chrome opens no window it is over as it ends", async () => {
   await expect(all.opens()).rejects.toThrow("no window");
   await all.ends();
   expect([kept, all.stands]).toEqual([[[]], false]);
+});
+
+test("a page that they take just as Chrome lets the debugger at it again is asked nothing", async () => {
+  const { letsGo, stands, slow, looked, heard, debugged, left, known, page, all } = await open(), lets = Promise.withResolvers<void>();
+  slow.set(`attach ${page}`, lets.promise);
+  letsGo(page, "target_closed");
+  await until(() => looked.includes(page));
+  stands(page, -1);
+  await until(() => !known().includes(page));
+  heard.length = 0;
+  lets.resolve();
+  await until(() => looked.length === 1 && !debugged.has(page));
+  await all.ends();
+  expect([heard.includes(page), left()]).toEqual([false, [7, page]]);
+});
+
+test("nor is one the gate's whose answer was on its way as they took it", async () => {
+  const { letsGo, stands, slow, heard, left, known, page, all } = await open(), says = Promise.withResolvers<void>(), came: unknown[] = [];
+  all.cdp.on("Target.attachedToTarget", ({ targetInfo }) => { came.push(targetInfo); });
+  slow.set(`say ${page}`, says.promise);
+  heard.length = 0;
+  letsGo(page, "target_closed");
+  await until(() => heard.includes(page));
+  stands(page, -1);
+  await until(() => !known().includes(page));
+  says.resolve();
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  expect(came).toEqual([]);
+  await all.ends();
+  expect(left()).toEqual([7, page]);
 });
 
 test("a window of a page that they have taken out is theirs, also where Chrome had let go of that page for a moment", async () => {

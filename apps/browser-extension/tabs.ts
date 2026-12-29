@@ -207,13 +207,16 @@ export class Tabs {
     return holds;
   }
   private async takes(tabId: number, known?: Its): Promise<Its> {
-    await chrome.debugger.attach({ tabId }, "1.3");
-    const { targetInfo } = await chrome.debugger.sendCommand({ tabId }, "Target.getTargetInfo") as { targetInfo: { targetId: string; openerId?: string } };
-    const its = known ?? (this.ours.has(targetInfo.openerId ?? "") ? this.adds(tabId) : undefined);
-    if (!its || this.all.get(tabId) !== its) {
+    const lets = async (): Promise<never> => {
       await chrome.debugger.detach({ tabId }).catch(() => undefined);
       throw new Error("that tab is no page of Ovis's");
-    }
+    };
+    await chrome.debugger.attach({ tabId }, "1.3");
+    // they have taken it as Chrome let the gate at it: it is asked nothing
+    if (known && this.all.get(tabId) !== known) return lets();
+    const { targetInfo } = await chrome.debugger.sendCommand({ tabId }, "Target.getTargetInfo") as { targetInfo: { targetId: string; openerId?: string } };
+    const its = known ?? (this.ours.has(targetInfo.openerId ?? "") ? this.adds(tabId) : undefined);
+    if (!its || this.all.get(tabId) !== its) return lets();
     if (this.over) throw new Error(OVER);
     Object.assign(its, { target: targetInfo.targetId, name: `tab ${this.serial += 1}` });
     this.ours.add(targetInfo.targetId);

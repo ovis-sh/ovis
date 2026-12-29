@@ -83,28 +83,33 @@ export const OWN_CHROME_WAYS: Ways = {
   } },
   "nobody has pressed the extension in this Chrome for long: that is said, and it is offered anew": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.offer = { chrome: "mac", hash: "#my-chrome=abc", code: "ABCD-2345", ms: 300 };
+    pc.offer = { chrome: "mac", hash: "#my-chrome=abc", code: "ABCD-2345", ms: 600_000 };
     chrome(pc);
     if (!isChrome(page)) return;
+    await page.clock.install();
     await open(SETTINGS);
     await button(page, "Connect").click();
     await button(window(page, "Connect my Chrome"), "Connect this Chrome").click();
-    const failed = window(page, "Not connected");
+    const failed = window(page, "Not connected"), offered = window(page, "Connect this Chrome");
+    await see(offered.getByText("ABCD-2345", { exact: true }));
+    await page.clock.fastForward(600_000);
     await see(failed.getByText("Nobody pressed anything there for ten minutes."));
-    pc.offer = { ...pc.offer, code: "WXYZ-6789", ms: 600_000 };
+    pc.offer = { ...pc.offer, code: "WXYZ-6789" };
     await button(failed, "Try again").click();
-    await see(window(page, "Connect this Chrome").getByText("WXYZ-6789", { exact: true }));
+    await see(offered.getByText("WXYZ-6789", { exact: true }));
     // whoever goes back to choose one hears no more of the one before
-    pc.offer = { ...pc.offer, ms: 300 };
-    await window(page, "Connect this Chrome").getByRole("button", { name: "Close" }).click();
+    await offered.getByRole("button", { name: "Close" }).click();
     await button(page, "Connect").click();
     await button(window(page, "Connect my Chrome"), "Connect this Chrome").click();
+    await see(offered);
+    await page.clock.fastForward(600_000);
     // one who has asked anew waits for that, and does not go back in the middle of it
     const anew = pc.hold(/^\/v1\/chromes offer$/);
     await button(failed, "Try again").click();
     await until(async () => await button(failed, "Another computer").isDisabled());
     anew();
-    await see(window(page, "Connect this Chrome"));
+    await see(offered);
+    await page.clock.fastForward(600_000);
     await see(failed);
     await button(failed, "Another computer").click();
     await see(button(window(page, "Connect my Chrome"), "Connect this Chrome"));

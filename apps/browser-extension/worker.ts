@@ -44,8 +44,9 @@ function tells(): void {
   telling = true;
   queueMicrotask(() => {
     telling = false;
-    const pages = [...all.values()].reduce((sum, ovis) => sum + pagesOf(ovis), 0), known = [...all.values()].map((ovis) => ovis.known);
+    const pages = [...all.values()].reduce((sum, ovis) => sum + pagesOf(ovis), 0), known = [...all.values()].map((ovis) => ovis.known), tabs = [...visits.values()].flatMap((one) => one.tabs);
     only("known", known, () => keeps(known));
+    only("tabs", tabs, () => has(tabs));
     only("pages", pages, () => chrome.action.setBadgeText({ text: pages > 0 ? String(pages) : "" }));
     only("wakes", known.length > 0, () => known.length > 0 ? chrome.alarms.create(WAKES, { periodInMinutes: WAKES_MINUTES }) : chrome.alarms.clear(WAKES));
     for (const window of windows) window.postMessage(shown());
@@ -68,7 +69,6 @@ function made(known: Known): Ovis {
         ...options, homes: [new URL(known.at).hostname, TAILNETS],
         has: (tabs) => {
           if (tabs.length > 0) visits.set(its, { of: ovis, tabs }); else visits.delete(its);
-          aside(() => has([...visits.values()].flatMap((one) => one.tabs)));
           tells();
         },
       });
@@ -125,7 +125,14 @@ const begun = (): Promise<void> => beginning ??= begins().catch((error: unknown)
   beginning = undefined;
   throw error;
 });
-const goes = (): void => { aside(async () => { await begun(); for (const ovis of all.values()) ovis.goes(); }); };
+const goes = (): void => {
+  aside(async () => {
+    await begun();
+    for (const ovis of all.values()) ovis.goes();
+    // and what could not be written down may be by now
+    tells();
+  });
+};
 goes();
 
 // with each of these Chrome wakes this, and has it go on

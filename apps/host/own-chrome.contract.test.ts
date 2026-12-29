@@ -40,7 +40,10 @@ it("has no door for a Chrome that comes by itself where that is not switched on"
   expect([(await asks({ do: "offer" })).status, await comes({ origin: ITS }), (await fetch(`${base}${EXTENSION_PATH}`)).status]).toEqual([404, "refused", 404]);
 });
 
-it("opens that door for an extension alone, once a person has offered this PC, and shuts it with that", async () => {
+/** an Ovis on Windows has no Chrome of its person's */
+const itOffers = it.skipIf(process.platform === "win32");
+
+itOffers("opens that door for an extension alone, once a person has offered this PC, and shuts it with that", async () => {
   const { asks, comes, base, person } = server();
   expect(await comes({ origin: ITS })).toBe("refused");
   // neither an agent of this PC nor somebody without a sign-in offers it
@@ -57,7 +60,7 @@ it("opens that door for an extension alone, once a person has offered this PC, a
   expect(await comes({ origin: ITS })).toBe("refused");
 });
 
-it("lets in the Chrome that takes the offer, which has nothing else of this PC, and lets go of it", async () => {
+itOffers("lets in the Chrome that takes the offer, which has nothing else of this PC, and lets go of it", async () => {
   const { asks, comes, base, stateDir, person } = server(), { chrome, hash, code } = ChromeOffer.parse(await (await asks({ do: "offer" })).json()), offer = offerIn(`${base}/${hash}`);
   if (offer === undefined || offer === "newer") throw new Error("there is no offer in that address");
   const its = loadRelayIdentity(stateDir), dials = (address: string): WebSocket => new WebSocket(address, { headers: { origin: ITS } } as unknown as string[]);
