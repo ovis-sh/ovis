@@ -2664,7 +2664,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
     pc.another("pay", talk({ type: "user", text: "Which?" }, { type: "text", text: "**Two** orders." }));
-    await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: undefined }); globalThis.taken = []; addEventListener('copy', () => { taken.push(document.activeElement.value ?? null); })");
+    await page.addInitScript("Object.defineProperty(navigator, 'clipboard', { value: undefined }); globalThis.taken = []; addEventListener('copy', ({ clipboardData }) => { taken.push(clipboardData.getData('text/plain')); })");
     await open();
     await box(page).fill("half a thought");
     await page.getByText("orders.").tap();
@@ -2678,7 +2678,7 @@ export const WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
     pc.another("pay", talk({ type: "user", text: "Which?" }, { type: "text", text: "**Two** orders." }));
-    await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => new Promise((_, no) => { globalThis.refuse = () => no(new Error('not allowed')); }) } }); addEventListener('copy', () => { taken.push(document.activeElement.value ?? null); })");
+    await page.addInitScript("globalThis.taken = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => new Promise((_, no) => { globalThis.refuse = () => no(new Error('not allowed')); }) } }); addEventListener('copy', ({ clipboardData }) => { taken.push(clipboardData.getData('text/plain')); })");
     await open();
     await page.getByText("orders.").tap();
     const button = page.getByRole("button", { name: "Copy as markdown" });
