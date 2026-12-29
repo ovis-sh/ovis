@@ -1,3 +1,4 @@
+import { qwenTranscriptForProcess, type QwenDiscoverOperation } from "../../agents/qwen/qwen-store.ts";
 import { fstatSync, readSync } from "node:fs";
 
 import { agyCatalogRows, agyPendingSteps, type AgyCatalogOperation, type AgyPendingOperation } from "../../agents/agy/agy.ts";
@@ -48,7 +49,7 @@ const CLAUDE_TASKS_READ_MS = 10_000;
 
 type Operations =
   | InfoOperation | NamedOperation | WithinOperation | DescribeOperation | WalkOperation | DocumentsOperation
-  | AgyCatalogOperation | GrokHistoryOperation | RecordTailOperation | AgyPendingOperation | HermesPendingOperation
+  | QwenDiscoverOperation | AgyCatalogOperation | GrokHistoryOperation | RecordTailOperation | AgyPendingOperation | HermesPendingOperation
   | ClaudeTasksOperation | CommandsOperation | RenderOperation | OpenOperation | TextReadOperation
   | VerifiedStatOperation | VerifiedOpenOperation | ReadWinHandleOperation | WindowsFileUsersOperation
   | WindowsLockedFilesOperation;
@@ -84,6 +85,7 @@ const handlers: FileTaskHandlers = {
   "grok-history": (task) => grokUnifiedHistory(task.path, task.page, task.historyId),
   "agy-catalog": (task) => agyCatalogRows(task.path),
   "record-tail": (task) => recordTail(task.path),
+  "qwen-discover": ({ pid, cwd, parentPid }) => qwenTranscriptForProcess(pid, cwd, parentPid),
   "agy-pending": (task) => agyPendingSteps(task.path),
   "hermes-pending": (task) => hermesPendingMessages(task.path, task.session),
   "claude-tasks": (task) => wholeClaudeSubagents(task.path, task.live, Date.now(), task.since, Date.now() + CLAUDE_TASKS_READ_MS, Date.now, task.history ?? null),
