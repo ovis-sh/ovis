@@ -22,7 +22,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -542,12 +542,33 @@ export function ensureTlaTsInstalled(): { readonly indexPath: string; readonly c
   // package name resolvable from model files and their temporary mutant copies.
   const linkTlaPackage = (): void => {
     const link = join(repo, "node_modules", "tla");
-    if (existsSync(link)) return;
+    const target = join(toolsDir, "node_modules", "tla");
     mkdirSync(join(repo, "node_modules"), { recursive: true });
+    const pointsToTarget = (): boolean => {
+      try {
+        return realpathSync(link) === realpathSync(target);
+      } catch {
+        return false;
+      }
+    };
+    if (pointsToTarget()) return;
     try {
-      symlinkSync(join(toolsDir, "node_modules", "tla"), link, process.platform === "win32" ? "junction" : "dir");
+      const existing = lstatSync(link);
+      if (!existing.isSymbolicLink()) {
+        throw new Error(`Cannot install isolated tla: ${link} already exists and is not a link to ${target}.`);
+      }
+      // A dangling or stale link is safe to replace. A real directory or file is
+      // left untouched so a user's unrelated installation cannot be deleted.
+      rmSync(link, { recursive: true, force: true });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    try {
+      symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !pointsToTarget()) {
+        throw new Error(`Cannot install isolated tla package link at ${link}.`, { cause: error });
+      }
     }
   };
 
