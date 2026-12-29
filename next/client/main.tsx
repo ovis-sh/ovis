@@ -32,6 +32,7 @@ import { besideOf, canBegin, faceOf, hasBegun, inNeed, isAway, isOn, lastLooked,
 import { ReadMarks } from "./read.ts";
 import { useArrange } from "./screens/agents.tsx";
 import { nameOf, placed } from "./box/first.ts";
+import { SHOWN, useOpen } from "./box/open.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { fileIn, FileScreen } from "./screens/file.tsx";
 import { List, useListMenu, useNotice, useUsage } from "./screens/list.tsx";
@@ -224,6 +225,8 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
   const beside = placeAt(pcs, place), looked = here && set === undefined ? chosen : undefined, sees = looked && isIn, waiting = waitingAfter(pcs, sees, beside ? faceOf(beside.pc, beside.pane.id) : at["face"])[0];
   useFollow(looked === undefined ? undefined : of, at["pane"], drafts);
   const news = useNews();
+  // also as something is shown or taken away, which nobody has to be in for that
+  useOpen(SHOWN);
   useEffect(() => { looks = sees; news?.look(sees, looked); });
   const needs = inNeed(views), title = here && of && (at["path"] !== undefined && at["pane"] === undefined ? nameOf(placed(fileIn(path.slice(of.address.length + 1))).path) : at["pane"] !== undefined && paneOf(of, at["pane"])?.title);
   useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);

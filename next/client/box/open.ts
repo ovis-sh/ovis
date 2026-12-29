@@ -52,7 +52,10 @@ export function written(key: string, by?: "sessionStorage"): Map<string, readonl
 }
 const now = written(KEPT), last = written(KEPT_SHOWN);
 // where no page of today has written, what the one before it showed last beside a workspace
-now.set(SHOWN, written(KEPT_SHOWN, "sessionStorage").get(SHOWN) ?? last.get(SHOWN) ?? [...last.values()].at(-1) ?? NONE);
+const begins = written(KEPT_SHOWN, "sessionStorage").get(SHOWN) ?? last.get(SHOWN) ?? [...last.values()].at(-1) ?? NONE;
+now.set(SHOWN, begins);
+// what it begins with is this window's own from here on, whatever another one shows until it is loaded again
+try { sessionStorage.setItem(KEPT_SHOWN, JSON.stringify([[SHOWN, begins]])); } catch { /* until the page is loaded again */ }
 
 /** The boxes of a workspace, or with `SHOWN` what is only shown. To change them is for change.ts, which comes later: it writes them down too. */
 export const boxesOf = (workspace: string): readonly Open[] => now.get(workspace) ?? NONE;

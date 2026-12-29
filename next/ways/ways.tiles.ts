@@ -471,6 +471,24 @@ export const TILES_WAYS: Ways = {
     equal(status("retry"), "done");
   } },
 
+  "the note of work that has ended goes as that is shown beside the tab, though nobody is in it": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("count", { status: "working" });
+    await page.addInitScript(() => { localStorage.setItem("ovis:settings", JSON.stringify({ alertsOn: true })); localStorage.setItem("ovis:alert-filters", JSON.stringify({ permission: true, question: true, error: true, done: "always" })); });
+    await open("/pane/pay/chat");
+    await come(page);
+    const note = page.getByRole("region", { name: "News from other panes" });
+    pc.change("count", { status: "done", since: Date.now() });
+    await see(note.getByText("재고 세기"));
+    await menuOf(page, page.locator("[data-menu='agent:|count']").first());
+    await entry(page, "Open beside").click();
+    await see(shown(page, "|count"));
+    // by that, and not as something else is drawn anew
+    await page.waitForTimeout(500);
+    equal(await note.getByText("재고 세기").count(), 0);
+    await isIn(page, "|pay");
+  } },
+
   "what is shown stands beside the chat of a Collie too, and the list turns to that and back from wherever one is": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("count", { status: "working" });

@@ -12,7 +12,8 @@ export function change(workspace: string, how: (all: readonly Open[]) => readonl
   kept.delete(workspace);
   // that nothing is shown is said too, or what an older page showed would come again
   if (isShown || after.length > 0) kept.set(workspace, after);
-  remember(key, JSON.stringify([...kept].slice(-MOST)));
+  // those beside what is shown are an older page's own, which keeps no more than so many itself
+  remember(key, JSON.stringify(isShown ? [...kept] : [...kept].slice(-MOST)));
   if (isShown) try { sessionStorage.setItem(key, JSON.stringify([[SHOWN, after]])); } catch { /* until the page is loaded again */ }
   put(workspace, after);
 }

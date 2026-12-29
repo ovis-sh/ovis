@@ -109,6 +109,11 @@ test("each window has its own, also when it is loaded again, and a new one begin
     expect((await page(first)).now()).toEqual(["|a"]);
     expect((await page(second)).now()).toEqual(["|a", "|b"]);
     expect((await page(new Map())).now()).toEqual(["|a", "|b"]);
+    // also one that has changed nothing yet
+    const third = new Map<string, string>();
+    expect((await page(third)).now()).toEqual(["|a", "|b"]);
+    two.show((all) => add(all, "|c"));
+    expect((await page(third)).now()).toEqual(["|a", "|b"]);
     // nothing is what was shown last too
     two.show((all) => all.reduce((left, { id }) => without1(left, id), all));
     expect([(await page(second)).now(), (await page(new Map())).now(), (await page(first)).now()]).toEqual([[], [], ["|a"]]);
@@ -128,6 +133,11 @@ test("what an earlier page wrote down by workspace is shown once, and stands the
     // what the earlier page writes later is its own
     local.set(AGENTS, JSON.stringify([...(JSON.parse(local.get(AGENTS)!) as [string, unknown][]).filter(([key]) => key !== "|x"), ["|x", [box("agent/%7Cq", 1)]]]));
     expect((await page(new Map())).now()).toHaveLength(1);
+    // however many there are
+    const many = Array.from({ length: 50 }, (_, i) => [`|w${i}`, [box("agent/%7Ca", 1)]]);
+    local.set(AGENTS, JSON.stringify(many));
+    show((all) => add(all, "|c"));
+    expect((JSON.parse(local.get(AGENTS)!) as unknown[]).slice(0, 50)).toEqual(many);
     // and nothing of it comes again once nothing is shown any more
     show(() => []);
     expect((await page(new Map())).now()).toEqual([]);

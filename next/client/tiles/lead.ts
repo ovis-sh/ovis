@@ -40,6 +40,7 @@ export function Leads({ front, place, ...given }: Now & { front: string; place: 
     addEventListener("focusin", comes(true), held);
     /** A page in a box says nothing of a press in it, but the window has no keyboard then. That nobody has it Firefox says first, and who does a moment later. */
     const framed = (looks: number): void => {
+      if (stop.signal.aborted) return;
       const { activeElement: on } = document, to = placeOf(on);
       if (to !== undefined && on instanceof HTMLIFrameElement) enter(to, true); else if (on === document.body && looks > 0) setTimeout(framed, 20, looks - 1);
     };
