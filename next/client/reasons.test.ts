@@ -1,5 +1,6 @@
 import { expect, it } from "bun:test";
 import { join } from "node:path";
+import * as move from "../server/herdr-put.ts";
 import { translated } from "./reasons.ts";
 
 const korean = (why: string): string => translated(why, "ko");
@@ -21,6 +22,12 @@ it("has every sentence with which this PC refuses a change of its workspaces", a
   expect(said.filter((one) => !/[가-힣]/.test(korean(one)))).toEqual([]);
   expect(said.filter((one) => !/[ぁ-ん]/.test(translated(one, "ja")))).toEqual([]);
   expect(said.filter((one) => !/[一-龠]/.test(translated(one, "zh")) || /[ぁ-ん가-힣]/.test(translated(one, "zh")))).toEqual([]);
+});
+
+it("has every sentence with which herdr's panes are not moved", () => {
+  const said = [...Object.values(move).filter((one) => typeof one === "string"), "The terminals did not answer, and it is where it was", "It went right of it, not left of", "It went under it, not above"];
+  expect(said.length).toBe(9);
+  for (const language of ["ko", "ja", "zh"] as const) expect(said.filter((one) => translated(one, language) === one)).toEqual([]);
 });
 
 it("names what the sentence names, and gives the reason behind it in Korean too", () => {
