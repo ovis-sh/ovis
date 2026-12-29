@@ -14,14 +14,16 @@ const TYPED = "textarea, input, [contenteditable]";
 /**
  * The keyboard goes back to `field`, and stays. Not at once: while the page is just taking it, Chromium and Safari give the
  * field the caret, and the page the letters. And a moment after it was given Firefox may say once more that nobody has it.
+ * Who has gone to another window by then, or to anything but the `frame` it is taken from, stays there. Without a `frame`
+ * that is gone, so nothing is waited for; and as it goes Chromium says that the window has no keyboard at all.
  */
-export function givesBack(field: HTMLElement): void {
+export function givesBack(field: HTMLElement, frame: HTMLElement | null = null): void {
   const from = performance.now();
   let since = Infinity;
   const gives = (): void => {
     const now = performance.now(), has = document.activeElement;
     // somebody has gone elsewhere, or it holds
-    if (!field.isConnected || now - from > SAYS_MS || (has === field && now - since > HOLDS_MS) || (has !== field && has !== document.body && !(has instanceof HTMLIFrameElement))) return;
+    if (!field.isConnected || now - from > SAYS_MS || (has === field && now - since > HOLDS_MS) || (has !== field && has !== document.body && has !== frame) || (frame && !document.hasFocus())) return;
     if (has !== field) {
       since = now;
       window.focus();
@@ -29,7 +31,7 @@ export function givesBack(field: HTMLElement): void {
     }
     setTimeout(gives, 4);
   };
-  setTimeout(gives);
+  if (frame) setTimeout(gives); else gives();
 }
 
 /**
@@ -38,9 +40,9 @@ export function givesBack(field: HTMLElement): void {
  * that is `pressed`'s to say. Where nobody has, it `takes` it: from the field that the keyboard is to go back to.
  * In doubt the page has it: honest ones would be many, and those that set out to take letters are few.
  */
-export function guards(frame: RefObject<HTMLIFrameElement | null>, { pressed, takes }: { pressed: (answer: (pressed: boolean) => void, at: number) => void; takes: (field: HTMLElement) => void }, signal: AbortSignal): void {
-  let last = document.activeElement, tabbed = -Infinity, over = false, away = false, later: ReturnType<typeof setTimeout> | undefined;
-  document.addEventListener("pointerover", ({ target }) => { over = target === frame.current; }, { signal });
+export function guards(frame: RefObject<HTMLIFrameElement | null>, { pressed, takes }: { pressed: (answer: (pressed: boolean) => void, at: number, came: number) => void; takes: (field: HTMLElement) => void }, signal: AbortSignal): void {
+  let last = document.activeElement, tabbed = -Infinity, over = false, came = -Infinity, away = false, later: ReturnType<typeof setTimeout> | undefined;
+  document.addEventListener("pointerover", ({ target }) => { over = target === frame.current; if (over) came = performance.now(); }, { signal });
   document.addEventListener("focusin", ({ target }) => { if (target !== frame.current) last = target as Element; }, { signal });
   // who left the field for nothing types nowhere
   document.addEventListener("focusout", () => { setTimeout(() => { if (document.activeElement === document.body) last = null; }); }, { signal });
@@ -56,7 +58,7 @@ export function guards(frame: RefObject<HTMLIFrameElement | null>, { pressed, ta
     last = null;
     if (away || !(field instanceof HTMLElement) || !field.matches(TYPED) || at - tabbed < TAB_MS) return;
     if (!over && navigator.maxTouchPoints === 0) return takes(field);
-    pressed((isPressed) => { if (!isPressed && isIn()) takes(field); }, at);
+    pressed((isPressed) => { if (!isPressed && isIn()) takes(field); }, at, came);
   };
   window.addEventListener("blur", () => {
     const field = last, at = performance.now();
@@ -73,8 +75,10 @@ export function useGuarded(): RefObject<HTMLIFrameElement | null> {
   useLayoutEffect(() => {
     const gone = new AbortController(), { signal } = gone;
     let typed = -Infinity;
-    window.addEventListener("keydown", () => { typed = performance.now(); }, { signal, capture: true });
-    guards(frame, { pressed: (answer, at) => answer(at - typed > HAND_MS), takes: givesBack }, signal);
+    // what is dictated comes without a key
+    for (const kind of ["keydown", "input"]) window.addEventListener(kind, () => { typed = performance.now(); }, { signal, capture: true });
+    // a mouse that came to it after the last key came to press
+    guards(frame, { pressed: (answer, at, came) => answer(came > typed || at - typed > HAND_MS), takes: (field) => givesBack(field, frame.current) }, signal);
     return () => gone.abort();
   }, []);
   return frame;
