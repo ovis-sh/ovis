@@ -146,6 +146,11 @@ test("what a page there draws comes for whoever looks at it, and for nobody else
     page.looked(true, 1_000);
     expect((await draws(1))[0]).toBe(1);
     expect(await draws(1)).toEqual([0, 0]);
+    // nor does the end of that one end what this one has
+    page.looked(true);
+    page.looked(true, 20_000);
+    page.looked(false);
+    expect((await draws(1))[0]).toBe(1);
     page.close();
   } finally { jest.useRealTimers(); }
 });
@@ -212,4 +217,31 @@ test("what is done in a page there waits until something of it is drawn, as Chro
     expect(their.heard(PRESSES)).toHaveLength(3);
     page.close();
   } finally { jest.useRealTimers(); }
+});
+
+test("what waits for that is not sent, and says so, once it would go to another page, a dialog is open, or whoever meant it has the page no more", async () => {
+  const their = theirs({ dots: 1 }), ends = new AbortController();
+  const navigates = (loaderId: string): void => { their.says("Page.frameNavigated", { frame: { id: "page-1", loaderId, url: SITE } }); }, draws = (loaderId: string): void => { their.says("Page.lifecycleEvent", { name: "firstPaint", frameId: "page-1", loaderId }); };
+  await their.begins();
+  const page = await their.openPage({ onFrame: () => undefined, onExit: () => undefined });
+  /** It is pressed as that one has just come, and then something else happens: what was said of that at once, and how many presses went there, also once something is drawn. */
+  const presses = async (loaderId: string, happens: () => void, drawn = loaderId): Promise<[said: string | undefined, went: number]> => {
+    navigates(loaderId);
+    await settles();
+    their.heard("");
+    let said: string | undefined;
+    page.input(clicked(100, 200), undefined, ends.signal).then(() => { said = "done"; }, ({ message }: Error) => { said = message; });
+    await settles();
+    happens();
+    await settles();
+    const at = said;
+    draws(drawn);
+    await settles();
+    return [at, their.heard(PRESSES).length];
+  };
+  expect(await presses("first", () => navigates("second"), "second")).toEqual(["another page came first", 0]);
+  expect(await presses("third", () => their.says("Page.javascriptDialogOpening", { type: "confirm", url: SITE, message: "Sure?" }))).toEqual(["a dialog of the page is open", 0]);
+  their.says("Page.javascriptDialogClosed", {});
+  expect(await presses("fourth", () => ends.abort(new Error("they have it now")))).toEqual(["they have it now", 0]);
+  page.close();
 });

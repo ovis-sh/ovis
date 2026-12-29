@@ -58,7 +58,7 @@ export async function does(action: AgentAction, its: Doing): Promise<ActionResul
   };
   /** sent whole */
   const send = (...calls: InputCall[]): Promise<void> => asks(() => {
-    const sent = page.input(calls, TAKES_MS);
+    const sent = page.input(calls, TAKES_MS, signal);
     its.sends(sent.catch(() => undefined));
     return sent;
   });

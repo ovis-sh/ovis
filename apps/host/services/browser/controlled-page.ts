@@ -71,9 +71,10 @@ export interface PageWindow {
    * Input to it, all sent at once and in this order: nothing comes between, and it waits for nothing, not for a page on its
    * way either. Over once Chrome has handed it to the page, or once another page has come, a dialog has opened or this one is
    * closed: Chrome says nothing of some that was under way then. It fails after `waitMs`, though the page may still take it;
-   * without, it is waited for however long that takes.
+   * without, it is waited for however long that takes. A page in the person's own Chrome that has just come gets it once something of that
+   * is drawn: where one of those three comes first, or `given` ends it, nothing is sent, and it fails.
    */
-  input(calls: readonly InputCall[], waitMs?: number): Promise<void>;
+  input(calls: readonly InputCall[], waitMs?: number, given?: AbortSignal): Promise<void>;
   /** has it go where a person wants it; over as `input` is, and not only once that page is there in whole */
   go(to: { readonly url: string } | "back" | "forward" | "reload"): Promise<void>;
   /** waits for the page's load, unless `signal` ends the wait first (the person took the page) */
@@ -485,6 +486,16 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
     };
   };
   offs.push(() => drew());
+  /** What was meant for this page waits for that here, and fails where it is not to go there any more. */
+  const untilDrawn = async (given?: AbortSignal): Promise<void> => {
+    const its = document, { promise, resolve } = Promise.withResolvers<void>(), over = (): void => { resolve(); };
+    under.set(over, sessionId);
+    given?.addEventListener("abort", over, { once: true });
+    try { await Promise.race([undrawn, promise]); } finally { under.delete(over); }
+    given?.throwIfAborted();
+    if (dialogs.first()) throw new DialogOpen();
+    if (document !== its) throw new Error("another page came first");
+  };
   let last = "";
   /** its newest picture, in front or not, where it was then, and the document it is of */
   let drawn: ControlFrame | undefined, at = "", of = "";
@@ -734,10 +745,10 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
       cdp.leave(sessionId);
       return over;
     },
-    async input(calls, waitMs) {
+    async input(calls, waitMs, given) {
       if (dialogs.first()) throw new DialogOpen();
-      for (const given of calls) if (files.passes(...given)) onAct();
-      await undrawn;
+      if (undrawn) await untilDrawn(given);
+      for (const one of calls) if (files.passes(...one)) onAct();
       await Promise.all(calls.map(([method, params]) => does(method, inDots(method, params, dots), waitMs)));
     },
     async go(to) {
@@ -815,9 +826,9 @@ export async function openTab(browser: Browser, { onFrame, onChange, onWindow, o
       for (const window of pages.values()) window.stands(open);
       onChange?.();
     });
-    /** until when somebody looks at it */
-    let looks = browser.far ? 0 : Infinity;
-    const isLooked = (): boolean => Date.now() < looks, common: Common = { screen: made.screen, dialogs, mac: browser.mac, ...browser.far && { far: browser.far }, isLooked };
+    /** somebody looks at it, or one does who asks for it now and then, until that moment */
+    let looks = !browser.far, until = 0;
+    const isLooked = (): boolean => looks || Date.now() < until, common: Common = { screen: made.screen, dialogs, mac: browser.mac, ...browser.far && { far: browser.far }, isLooked };
     /** how large the one in front is to be */
     let view = OWN_VIEW;
     /** the files that it began to save since somebody did something there */
@@ -891,11 +902,10 @@ export async function openTab(browser: Browser, { onFrame, onChange, onWindow, o
       isSaving: () => browser.downloads.saves(tab),
       note: () => notes.last(),
       reads: (note) => notes.reads(note),
-      looked(is, ms = Infinity) {
+      looked(is, ms) {
         if (!browser.far) return;
         const did = isLooked();
-        // one who looks on does so though another one asked for a moment
-        looks = is ? Math.max(looks, Date.now() + ms) : looks === Infinity ? 0 : looks;
+        if (ms === undefined) looks = is; else until = Date.now() + ms;
         if (!did && isLooked()) shown.looks();
       },
       view(given) {
