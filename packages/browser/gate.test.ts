@@ -550,7 +550,7 @@ describe("nobody can ask where a name leads, as in an extension", () => {
   const PRIVATE = "https://nas.test/";
   /** Chrome alone says by which address a site answers, and `asked` has who was asked for by itself. */
   const alone = async (answers: Record<string, string>): Promise<{ stand: Stand; asked: string[] }> => {
-    const asked: string[] = [], stand = new Stand(sites({ answers: async (origin) => { asked.push(origin); return answers[`${origin}/`]; }, networks: async () => ["192.168.0.7/24"] }));
+    const asked: string[] = [], stand = new Stand(sites({ answers: async (origin) => { asked.push(origin); return answers[`${origin}/`]; } }));
     return { stand: await stand.begins(), asked };
   };
   const calls = (stand: Stand, of: RegExp, real: string): unknown[] => stand.asked.flatMap(({ method = "", params, sessionId }) => sessionId === real && of.test(method) ? [[method, params]] : []);

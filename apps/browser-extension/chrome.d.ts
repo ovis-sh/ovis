@@ -38,7 +38,6 @@ declare namespace chrome {
     const local: Area;
     const session: Area;
   }
-  export namespace system { export namespace network { function getNetworkInterfaces(): Promise<{ readonly address: string; readonly prefixLength: number }[]> } }
   export namespace alarms {
     function create(name: string, when: { periodInMinutes: number }): Promise<void>;
     function clear(name: string): Promise<boolean>;

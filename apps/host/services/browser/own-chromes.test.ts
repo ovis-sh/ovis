@@ -1025,7 +1025,7 @@ test("each refusal says to the agent what it can do", () => {
 describe("a Chrome that has come by itself, and is disconnected here", () => {
   /** One that is connected, and what is kept of those that have not heard of their end. */
   async function comes(dir: string) {
-    const all = await ovis(dir, {}), way = wayTo(() => all.chromes.comes()), there = await extension({ way, its: loadRelayIdentity(dir) }), { chrome: id, hash } = await all.chromes.offers(), offer = offerIn(`http://home-pc/${hash}`);
+    const all = await ovis(dir, {}), way = wayTo(() => all.chromes.comes("192.168.0.9")), there = await extension({ way, its: loadRelayIdentity(dir) }), { chrome: id, hash } = await all.chromes.offers(), offer = offerIn(`http://home-pc/${hash}`);
     if (typeof offer !== "object") throw new Error("nothing is offered");
     expect(await there.ovis.begins(offer.secret)).toBe("welcome");
     return { ...all, way, there, id, left: (): string[] => (JSON.parse(readFileSync(join(dir, OWN_CHROMES_FILE), "utf8")) as { left: string[] }).left };
@@ -1035,7 +1035,7 @@ describe("a Chrome that has come by itself, and is disconnected here", () => {
     const { chromes, there, id, left, stops } = await comes(dir);
     expect(chromes.leaves(id)).toBe(true);
     await until(() => there.is.over && left().length === 0);
-    expect(chromes.comes()).toBeUndefined();
+    expect(chromes.comes("192.168.0.9")).toBeUndefined();
     await stops();
   }));
 
@@ -1046,7 +1046,7 @@ describe("a Chrome that has come by itself, and is disconnected here", () => {
     expect([chromes.shown()[0]!.is, chromes.leaves(id), left()]).toEqual(["ready", true, [there.pair.key]]);
     way.is.reached = true;
     await until(() => there.is.over && left().length === 0);
-    expect(chromes.comes()).toBeUndefined();
+    expect(chromes.comes("192.168.0.9")).toBeUndefined();
     await stops();
   }));
 
@@ -1066,7 +1066,7 @@ describe("a Chrome that has come by itself, and is disconnected here", () => {
     expect([chromes.leaves(next), left()]).toEqual([true, [there.pair.key]]);
     await one.says(HEARD);
     await one.over;
-    expect([left(), chromes.comes() === undefined]).toEqual([[there.pair.key], false]);
+    expect([left(), chromes.comes("192.168.0.9") === undefined]).toEqual([[there.pair.key], false]);
     // now it does
     const last = await again();
     await until(() => last.heard.length > 0);

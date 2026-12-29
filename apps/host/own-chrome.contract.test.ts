@@ -52,7 +52,8 @@ it("opens that door for an extension alone, once a person has offered this PC, a
   for (const headers of [{}, { origin: base }, { origin: "https://evil.test" }, { origin: "null" }, { origin: "chrome-extension://short" }, { origin: ITS, "tailscale-funnel-request": "?1" }, { origin: ITS, "x-forwarded-for": "203.0.113.9" }, { origin: ITS, "x-forwarded-host": "ovis.example.com" }]) expect([headers, await comes(headers as Record<string, string>)]).toEqual([headers, "refused"]);
   const plain = await fetch(`${base}${EXTENSION_PATH}`, { headers: { origin: ITS } });
   expect([plain.status, await plain.json()]).toEqual([404, { error: { code: "not_found", message: `unknown endpoint ${EXTENSION_PATH}` } }]);
-  expect((await asks({ do: "leave", chrome: offer.chrome })).status).toBe(204);
+  expect([(await asks({ do: "leave", chrome: offer.chrome })).status, await comes({ origin: ITS })]).toEqual([404, "opens"]);
+  expect([(await asks({ do: "withdraw", chrome: offer.chrome })).status, (await asks({ do: "withdraw", chrome: offer.chrome })).status]).toEqual([204, 404]);
   expect(await comes({ origin: ITS })).toBe("refused");
 });
 

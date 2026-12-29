@@ -55,8 +55,16 @@ export const OWN_CHROME_WAYS: Ways = {
     // whoever closes that has offered nothing any more, and the address is as it was
     await offered.getByRole("button", { name: "Close" }).click();
     await gone(offered);
-    await until(() => pc.chromed.at(-1)?.do === "leave");
+    await until(() => pc.chromed.at(-1)?.do === "withdraw");
     equal(address(), place);
+    // nor does it stand there for whoever leaves this page meanwhile and comes back
+    await button(page, "Connect").click();
+    await button(connects, "Connect this Chrome").click();
+    await until(() => address() === place + OFFER.hash);
+    await page.goBack();
+    await page.goForward();
+    await see(button(page, "Connect"));
+    await until(() => address() === place);
     await button(page, "Connect").click();
     await button(connects, "Connect this Chrome").click();
     await until(() => address() === place + OFFER.hash);
@@ -65,7 +73,7 @@ export const OWN_CHROME_WAYS: Ways = {
     equal(address(), place);
     await done.locator("footer").getByRole("button", { name: "Close" }).click();
     await gone(done);
-    deepEqual(pc.chromed.map(({ do: does }) => does), ["offer", "leave", "offer"]);
+    deepEqual(pc.chromed.map(({ do: does }) => does), ["offer", "withdraw", "offer", "offer"]);
     // it comes back by itself: nobody has to try that
     chrome(pc, "away", { name: "Mina's Mac", comes: true });
     await see(page.getByText("Not here now. It comes back by itself once that Chrome is open."));

@@ -8,10 +8,9 @@
  * have its name lead somewhere else a moment later. With https nobody answers there but who has a certificate for that name. With
  * plain http anybody does, so there it goes by the address that Chrome has really reached, too.
  *
- * An extension cannot ask where a name leads. There it goes by the address that Chrome has reached for every document.
- *
- * What stands at home has addresses of the internet as well, by IPv6 each of them. So it goes by the networks that this computer is in,
- * too, and by nothing where those are not known.
+ * An extension cannot ask where a name leads. There it goes by the address that Chrome has reached for every document. Nor is it told in
+ * which networks that computer is, and by IPv6 what stands at home has addresses of the internet as well. So what has come by one of those
+ * counts only with https: whoever answers then has a certificate for a name of the internet, as no router or printer has.
  */
 import { inTime } from "./cdp.ts";
 
@@ -46,12 +45,6 @@ const SITES = "2000::/3", FOURS = "64:ff9b::/96";
 export const KEPT = "net::ERR_ACCESS_DENIED";
 export const isKept = (error: unknown): boolean => error instanceof Error && error.message === KEPT;
 
-/** Whether that is an address of the internet, where the sites are, and of none of the networks in `own`. */
-function isSite(its: Numbers | undefined, own: readonly string[] | undefined): boolean {
-  if (!its || !own) return false;
-  if (isOf(its, FOURS)) return isSite([32, BigInt.asUintN(32, its[1])], own);
-  return (its[0] === 32 || isOf(its, SITES)) && ![...NO_SITE, ...own].some((network) => isOf(its, network));
-}
 
 /** Ovis itself, and whatever stands below that. */
 const OVIS = "ovis.sh";
@@ -74,8 +67,8 @@ export interface Sites {
 
 /** How that computer finds a name, and the networks that it is in as of the last one that it was asked for, each as an address and its bits. An address in numbers leads to itself, and is asked for all the same. */
 export interface Place { readonly resolve: (host: string) => Promise<readonly string[]>; readonly networks: () => readonly string[] }
-/** Or by Chrome alone, which says by which address a site answers. It is asked for the networks as well, anew for each document. */
-export interface Asked { readonly answers: (origin: string) => Promise<string | undefined>; readonly networks: () => Promise<readonly string[]> }
+/** Or by Chrome alone, which says by which address a site answers. */
+export interface Asked { readonly answers: (origin: string) => Promise<string | undefined> }
 
 export interface SitesOptions {
   /** names that stand for the PC of the agents: whoever comes there from their own Chrome has all of it */
@@ -86,11 +79,14 @@ export interface SitesOptions {
 
 export function sites(place: Place | Asked, { homes = [], allows = [] }: SitesOptions = {}): Sites {
   const known = new Set(allows), closed = [OVIS, "localhost", ...homes].map((one) => one.toLowerCase());
+  const { resolve, networks } = "resolve" in place ? place : { resolve: undefined, networks: undefined };
   const bare = (host: string): string => host.replace(/^\[|\]$/g, ""), hostOf = (url: URL): string => bare(url.hostname).replace(/\.+$/, "");
-  /** the networks as Chrome has said them last */
-  let said: readonly string[] | undefined;
-  const own = (): readonly string[] | undefined => "resolve" in place ? place.networks() : said;
-  const looks = async (): Promise<boolean> => "resolve" in place || (said = await inTime(place.networks(), LOOKS_MS).catch(() => undefined)) !== undefined;
+  /** `isPlain`: with http, by which anybody may answer. */
+  const isSite = (its: Numbers | undefined, isPlain: boolean, own = networks?.() ?? []): boolean => {
+    if (!its) return false;
+    if (isOf(its, FOURS)) return isSite([32, BigInt.asUintN(32, its[1])], isPlain, own);
+    return (its[0] === 32 || (isOf(its, SITES) && (networks !== undefined || !isPlain))) && ![...NO_SITE, ...own].some((network) => isOf(its, network));
+  };
   function named(given: string, inPage = false): boolean {
     if (!URL.canParse(given)) return false;
     const url = new URL(given), { protocol, pathname } = url;
@@ -101,26 +97,25 @@ export function sites(place: Place | Asked, { homes = [], allows = [] }: SitesOp
     const host = hostOf(url), its = numbersOf(host);
     if (known.has(host)) return true;
     // a name of one word is one of a network's own
-    return its ? isSite(its, own() ?? []) : host.includes(".") && !closed.some((name) => host === name || host.endsWith(`.${name}`));
+    return its ? isSite(its, protocol === "http:") : host.includes(".") && !closed.some((name) => host === name || host.endsWith(`.${name}`));
   }
   return {
     named,
     async leads(given) {
-      const url = new URL(given), host = hostOf(url);
-      if ((url.protocol !== "https:" && url.protocol !== "http:") || known.has(host)) return true;
-      if (!("resolve" in place)) return await looks() && (!numbersOf(host) || isSite(numbersOf(host), own()));
-      const addresses = await inTime(place.resolve(host), LOOKS_MS).catch(() => []);
-      return addresses.length > 0 && addresses.every((address) => isSite(numbersOf(address), own()));
+      const url = new URL(given), host = hostOf(url), isPlain = url.protocol === "http:";
+      if (!resolve || (url.protocol !== "https:" && !isPlain) || known.has(host)) return true;
+      const addresses = await inTime(resolve(host), LOOKS_MS).catch(() => []);
+      return addresses.length > 0 && addresses.every((address) => isSite(numbersOf(address), isPlain));
     },
     came(given, address = "", at) {
       if (!URL.canParse(given)) return false;
-      const url = new URL(given), { protocol, port } = url, its = (): boolean => isSite(numbersOf(bare(address)), own());
+      const url = new URL(given), { protocol, port } = url, its = numbersOf(bare(address));
       if (known.has(hostOf(url))) return true;
-      return protocol === "http:" ? at === Number(port || 80) && its() : protocol !== "https:" || "resolve" in place || its();
+      return protocol === "http:" ? at === Number(port || 80) && isSite(its, true) : protocol !== "https:" || resolve !== undefined || isSite(its, false);
     },
     asks: "answers" in place ? async (given) => {
       const { protocol, origin } = new URL(given);
-      return protocol === "https:" && await looks() && isSite(numbersOf(bare(await inTime(place.answers(origin), LOOKS_MS) ?? "")), own());
+      return protocol === "https:" && isSite(numbersOf(bare(await inTime(place.answers(origin), LOOKS_MS) ?? "")), false);
     } : undefined,
   };
 }

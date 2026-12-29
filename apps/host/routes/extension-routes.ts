@@ -12,10 +12,10 @@ const EXTENSION = /^chrome-extension:\/\/[a-p]{32}$/;
  * is told or asked of it here: which one it is, and whether it is let in, is said in a channel that only this PC can open. It is let
  * near only on the person's own networks, and while one is connected here or offered this PC. For all others there is nothing here.
  */
-export function extensionRoutes({ request, pathname, ctx, relayPeer, funnel }: RouteRequest): RouteAnswer {
+export function extensionRoutes({ request, pathname, ctx, relayPeer, funnel, client }: RouteRequest): RouteAnswer {
   if (pathname !== EXTENSION_PATH) return NO_ROUTE;
   setRequestRoute(EXTENSION_PATH);
-  const isNear = relayPeer === undefined && !funnel && comesFromNear(ctx.requestIP(request)?.address, request.headers), relay = isNear && EXTENSION.test(request.headers.get("origin") ?? "") ? ctx.services.chromes?.comes() : undefined;
+  const isNear = relayPeer === undefined && !funnel && comesFromNear(ctx.requestIP(request)?.address, request.headers), relay = isNear && EXTENSION.test(request.headers.get("origin") ?? "") ? ctx.services.chromes?.comes(client ?? "") : undefined;
   if (relay && ctx.upgrade(request, { data: connectionData({ relay, deviceId: undefined, readOnly: true }) })) return undefined;
   relay?.close();
   return jsonResponse({ error: { code: "not_found", message: `unknown endpoint ${pathname}` } }, 404);

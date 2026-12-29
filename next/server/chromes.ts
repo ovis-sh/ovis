@@ -10,6 +10,8 @@ export interface Chromes {
   /** One may come by itself, by Ovis's own extension, once this PC is offered to it. */
   readonly extension: boolean;
   offers(): Promise<ChromeOffer>;
+  /** False where that one is not offered any more, as where a Chrome has come by it. */
+  withdraws(id: string): boolean;
   /** Each says whether there was such a one. The end of one throws where its key could not be forgotten for good: it is connected still. */
   again(id: string): boolean;
   leaves(id: string): boolean;
@@ -42,7 +44,7 @@ export async function chromesOf(chromes: Chromes, request: Request, types: boole
     return access.aborted ? null : Response.json(offer satisfies ChromeOffer, { headers: { "cache-control": "no-store" } });
   }
   try {
-    const done = wanted.do === "forbid" ? chromes.forbids(wanted.chrome, wanted.pane) : wanted.do === "again" ? chromes.again(wanted.chrome) : chromes.leaves(wanted.chrome);
+    const done = wanted.do === "forbid" ? chromes.forbids(wanted.chrome, wanted.pane) : wanted.do === "again" ? chromes.again(wanted.chrome) : wanted.do === "withdraw" ? chromes.withdraws(wanted.chrome) : chromes.leaves(wanted.chrome);
     return done ? new Response(null, { status: 204 }) : refused(404, "not_found", "There is no such Chrome");
   } catch (error) { return refused(500, "failed", error instanceof Error ? error.message : String(error)); }
 }

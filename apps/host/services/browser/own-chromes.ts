@@ -218,8 +218,10 @@ export class OwnChromes {
     const { id: chrome, ...offer } = await this.bridge.offers();
     return { chrome, ...offer, ms: OFFER_MS };
   }
-  /** Somebody has come to where Ovis's own extension does: what is to have their socket, if anybody may come now. */
-  comes(): Comer | undefined { return this.bridge?.comes(this.left.size > 0 || [...this.all.values()].some(({ chrome }) => chrome instanceof BridgedChrome)); }
+  /** Somebody has come from that address to where Ovis's own extension does: what is to have their socket, if anybody may come now. */
+  comes(from: string): Comer | undefined { return this.bridge?.comes(this.left.size > 0 || [...this.all.values()].some(({ chrome }) => chrome instanceof BridgedChrome), from); }
+  /** That offer is over, if nobody has come by it. */
+  withdraws(id: string): boolean { return this.bridge?.withdraws(id) ?? false; }
 
   /** Goes on with one that was given up, or looks whether one is reached by now. */
   again(id: string): boolean {
@@ -233,7 +235,7 @@ export class OwnChromes {
    */
   leaves(id: string): boolean {
     const one = this.all.get(id), { left } = this;
-    if (!one) return this.bridge?.withdraws(id) ?? false;
+    if (!one) return false;
     const { chrome } = one;
     one.yes = [];
     this.all.delete(id);

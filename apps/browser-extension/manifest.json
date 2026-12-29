@@ -28,7 +28,6 @@
     "alarms",
     "debugger",
     "storage",
-    "system.network",
     "tabGroups"
   ],
   "incognito": "not_allowed",

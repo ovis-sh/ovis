@@ -45,7 +45,7 @@ function ovis(at: string, left = false) {
     return chrome;
   };
   const bridge = new Bridge({ identity: () => its, name: () => "home-pc", adds, tells: () => () => undefined, knows: (key) => [...chromes.values()].find((chrome) => chrome.key === key) });
-  return { at, its, chromes, bridge, way: wayTo(() => bridge.comes(left || chromes.size > 0)), offers: async () => { const { hash } = await bridge.offers(), offer = offerIn(`${at}/settings${hash}`); if (typeof offer !== "object") throw new Error("nothing is offered there"); return offer; } };
+  return { at, its, chromes, bridge, way: wayTo(() => bridge.comes(left || chromes.size > 0, at)), offers: async () => { const { hash } = await bridge.offers(), offer = offerIn(`${at}/settings${hash}`); if (typeof offer !== "object") throw new Error("nothing is offered there"); return offer; } };
 }
 
 const globals = globalThis as Record<string, unknown>, were = Object.fromEntries(["chrome", "indexedDB", "WebSocket", "fetch"].map((name) => [name, globals[name]]));

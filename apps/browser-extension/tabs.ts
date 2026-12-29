@@ -378,7 +378,7 @@ export class Tabs {
   answers(origin: string): Promise<string | undefined> {
     const before = this.asked.get(origin);
     if (before && Date.now() - before.at < ANSWERS_MS) return before.from;
-    const from = this.asking.then(() => inTime(this.looks(`${origin}/favicon.ico`), ANSWERS_MS)).catch(() => undefined);
+    const from = this.asking.then(() => this.looks(`${origin}/favicon.ico`)).catch(() => undefined);
     this.asking = from;
     this.asked.set(origin, { at: Date.now(), from });
     return from;
@@ -420,7 +420,7 @@ export class Tabs {
     };
     await chrome.debugger.attach({ tabId }, "1.3");
     this.askedIn = its;
-    try {
+    const goes = async (): Promise<string | undefined> => {
       await Promise.all([
         asks("Network.enable"), asks("Network.setCacheDisabled", { cacheDisabled: true }), asks("Network.setBypassServiceWorker", { bypass: true }),
         asks("Fetch.enable", { patterns: ["Request", "Response"].map((requestStage) => ({ urlPattern: "*", requestStage })) }),
@@ -428,9 +428,12 @@ export class Tabs {
       // they may have gone somewhere in it by now
       if (await addressOf(tabId) !== EMPTY) return undefined;
       await asks("Page.navigate", { url: icon });
-      return await inTime(said.promise, TELLS_MS);
-    } finally {
+      return inTime(said.promise, TELLS_MS);
+    };
+    try { return await inTime(goes(), ANSWERS_MS); } finally {
       this.said = () => { /* nothing is asked */ };
+      // one that has not answered yet would come into it once nobody holds that any more
+      await asks("Page.stopLoading").catch(() => undefined);
       // or in that time
       its.went ||= await addressOf(tabId).catch(() => undefined) !== EMPTY;
       this.askedIn = undefined;

@@ -205,7 +205,7 @@ for (const [network, bits] of [["127.0.0.0", 8], ["10.0.0.0", 8], ["172.16.0.0",
 for (const [network, bits] of [["::1", 128], ["fc00::", 7], ["fe80::", 10]] as const) near.addSubnet(network, bits, "ipv6");
 /** An address that nobody has on the internet: of this PC itself, of a private network or of a tailnet. */
 function isNear(address: string): boolean {
-  const plain = address.trim().replace(/^::ffff:(?=\d)/i, "").replace(/%.*$/, ""), kind = isIP(plain);
+  const plain = address.trim().replace(/%.*$/, ""), kind = isIP(plain);
   return kind !== 0 && near.check(plain, kind === 4 ? "ipv4" : "ipv6");
 }
 /**
@@ -213,7 +213,8 @@ function isNear(address: string): boolean {
  * One that names nobody may have it from anywhere. A forged header only ever costs whoever sends it.
  */
 export function comesFromNear(peer: string | null | undefined, headers: Headers): boolean {
-  const named = ["x-forwarded-for", "x-real-ip"].flatMap((name) => headers.get(name)?.split(",") ?? []);
+  // what `forwarded` says is not read here, so it is no address that is near
+  const named = ["forwarded", "x-forwarded-for", "x-real-ip"].flatMap((name) => headers.get(name)?.split(",") ?? []);
   return (named.length > 0 || !forwardingHeaders(headers)) && [peer ?? "", ...named].every(isNear);
 }
 

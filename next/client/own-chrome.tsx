@@ -54,14 +54,20 @@ function Computers({ all, press }: { all: readonly Computer[]; press: (one: Comp
 const IN_CHROME = /Chrome\/\d/.test(navigator.userAgent) && !/Android|Mobile/.test(navigator.userAgent);
 /** Where another computer has this page, too: none, where the PC has it for itself alone. */
 const ELSEWHERE = /^(?:localhost|127\..*|\[::1\])$/.test(location.hostname) ? null : location.origin;
+/** What stands in the address of this page while it is offered. A place in the history that they come back to, or a page that is loaded again, may have it still, and nothing is offered there any more. */
+const OFFERED = /^#my-chrome=/;
+let offered = "";
+const stands = (hash: string): void => history.replaceState(history.state, "", location.pathname + location.search + hash), clears = (): void => { if (OFFERED.test(location.hash) && location.hash !== offered) stands(""); };
+clears();
+addEventListener("popstate", clears);
 /** The Chrome that this page is in connects itself, by Ovis's own extension. That reads what is offered in the address of the page, as somebody presses its button there. */
 function Offered({ offer: { hash, code }, until, onLate }: { offer: ChromeOffer; until: number; onLate: () => void }) {
   const late = useRef(onLate);
   late.current = onLate;
   useEffect(() => {
-    const stands = (hash: string): void => history.replaceState(history.state, "", location.pathname + location.search + hash), ends = setTimeout(() => late.current(), until - Date.now());
-    stands(hash);
-    return () => { clearTimeout(ends); if (location.hash === hash) stands(""); };
+    const ends = setTimeout(() => late.current(), until - Date.now());
+    stands(offered = hash);
+    return () => { clearTimeout(ends); offered = ""; clears(); };
   }, [hash, until]);
   return <ol className="flex flex-col gap-4">
     <Step n={1} is={0} title={t.adds}>{t.addsHow}</Step>
@@ -88,15 +94,15 @@ export function ConnectChrome({ pc, begun, onClose }: { pc: PcView; begun: OwnCh
   }, [mine, pc.address, looks]);
   const closed = useRef(false), now = useRef(known);
   now.current = known;
-  /** What is not connected yet ends with its window, also where the PC's list does not have it so far. By that list as it is now: this may have waited for the PC. */
-  const leave = (id = mine?.id): void => {
+  /** What is not connected yet ends with its window, also where the PC's list does not have it so far. By that list as it is now: this may have waited for the PC. What was offered is withdrawn: a Chrome may have come by it that the list does not have. */
+  const leave = (id = mine?.id, isOffer = mine?.offer !== undefined): void => {
     const its = id === undefined ? undefined : now.current(id);
-    if (id !== undefined && !(its && isConnected(its))) void ask(pc, { do: "leave", chrome: id }).catch(() => {});
+    if (id !== undefined && !(its && isConnected(its))) void ask(pc, { do: isOffer ? "withdraw" : "leave", chrome: id }).catch(() => {});
   };
   const offers = (): Promise<void> => {
     // the PC counts from when it was asked, or a little later
     const asked = Date.now();
-    return act({ do: "offer" }, "", async (answer) => { const offer = ChromeOffer.parse(await answer.json()); if (closed.current) leave(offer.chrome); else { setLate(false); setMine({ id: offer.chrome, name: "", offer, until: asked + offer.ms }); } });
+    return act({ do: "offer" }, "", async (answer) => { const offer = ChromeOffer.parse(await answer.json()); if (closed.current) leave(offer.chrome, true); else { setLate(false); setMine({ id: offer.chrome, name: "", offer, until: asked + offer.ms }); } });
   };
   const alert = failed && <p role="alert" className="text-xs text-blocked">{t.notDone}</p>, only = <p className="flex gap-2.5 border-t border-hair pt-4 text-xs text-dim"><LockKeyhole size={14} className="mt-px flex-none" aria-hidden /><span className="min-w-0">{(mine?.offer ? t.onlyOwn : t.only)(host)}</span></p>;
   return <Window title={!mine ? t.heading : stopped ? t.stopped : at === STEPS.length ? t.done(one?.name ?? mine.name) : mine.offer ? t.headingThis : t.heading} wide onClose={() => { closed.current = true; leave(); onClose(); }}

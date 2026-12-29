@@ -733,9 +733,9 @@ export type ChromeComputers = z.infer<typeof ChromeComputers>;
  * POST /v1/chromes, of whoever may use this PC: `begin` connects the Chrome of the computer `at` and answers with its `ChromeBegun`; what is
  * waited for there `Pc.chromes` tells. `again` goes on with one that was given up. `leave` ends one, and closes every tab that Ovis opened
  * there; `forbid` takes from the agent of a pane that it may use it. `offer` answers with a `ChromeOffer`: for a while the Chrome in which a
- * person has this PC's own page open may connect itself, and `leave` of it ends that before it is used.
+ * person has this PC's own page open may connect itself. `withdraw` of it ends that before it is used, and ends no Chrome that has come by it.
  */
-export const ChromeChange = z.discriminatedUnion("do", [z.object({ do: z.literal("begin"), at: z.string().check(z.minLength(1), z.maxLength(300)) }), z.object({ do: z.enum(["again", "leave"]), chrome: id }), z.object({ do: z.literal("forbid"), chrome: id, pane: id }), z.object({ do: z.literal("offer") })]);
+export const ChromeChange = z.discriminatedUnion("do", [z.object({ do: z.literal("begin"), at: z.string().check(z.minLength(1), z.maxLength(300)) }), z.object({ do: z.enum(["again", "leave", "withdraw"]), chrome: id }), z.object({ do: z.literal("forbid"), chrome: id, pane: id }), z.object({ do: z.literal("offer") })]);
 export type ChromeChange = z.infer<typeof ChromeChange>;
 export const ChromeBegun = z.object({ chrome: id });
 export type ChromeBegun = z.infer<typeof ChromeBegun>;

@@ -20,7 +20,7 @@ function browser() {
   const tabs = new Map<number, Tab>([[7, { window: 1, group: -1, url: "https://mail.test/" }]]), /** the tab that is in front in each window */ front = new Map([[1, 7]]), debugged = new Set<number>(), /** each that the debugger was ever let at */ looked: number[] = [];
   const onCreated = event(), onRemoved = event(), onUpdated = event(), onEvent = event(), onDetach = event();
   /** `dragged`: they drag a tab, and Chrome edits none. `saved`: groups that Chrome has kept in their bookmarks, as the last tab of one closed. `raised`: windows that came before what they look at */
-  const is = { dragged: false, refused: 0, saved: 0, raised: 0, /** those that were put into a group */ joined: [] as number[], /** Chrome opens no window */ shut: false, /** nor has it a group for a tab */ unfit: false }, /** Chrome takes until then to do that with a tab */ slow = new Map<"make" | `${"attach" | "ask" | "close"} ${number}`, Promise<void>>();
+  const is = { dragged: false, refused: 0, saved: 0, raised: 0, /** those that were put into a group */ joined: [] as number[], /** Chrome opens no window */ shut: false, /** a tab says nothing of where it goes */ mute: false, /** nor has it a group for a tab */ unfit: false }, /** Chrome takes until then to do that with a tab */ slow = new Map<"make" | `${"attach" | "ask" | "close"} ${number}`, Promise<void>>();
   let serial = 100, groups = 4;
   const its = (id: number): Tab => {
     const tab = tabs.get(id);
@@ -58,6 +58,7 @@ function browser() {
   const holds = (tabId: number, requestId: string, more: object): void => { queueMicrotask(() => { onEvent.comes({ tabId }, "Fetch.requestPaused", { requestId, networkId: "its", request: { url: out.url }, ...more }); }); };
   const asked = (tabId: number, method: string, { url, requestId, responseCode }: { url?: string; requestId?: string; responseCode?: number }): Promise<void> | undefined => {
     const site = sites.get(new URL(out.url || "https://nobody.test").origin), says = (event: string, name: string): void => { onEvent.comes({ tabId }, event, { [name]: { url: out.url, remoteIPAddress: site?.address } }); };
+    if (method === "Page.navigate" && is.mute) return new Promise(() => { /* it never says it */ });
     if (method === "Page.navigate") {
       its(tabId).url = "about:blank";
       out.url = url!;
@@ -384,6 +385,23 @@ test("by which address a site answers is asked in the empty tab, and nothing of 
   next.goesTo(next.keeper, "about:blank");
   await next.all.ends();
   expect([next.looked, next.left()]).toEqual([[next.keeper], [7]]);
+});
+
+test("a site that never answers is waited for a while, and the next one is asked in the same tab", async () => {
+  const { all, is, sites, debugged, left, keeper } = await open(), turns = async (): Promise<void> => { for (let turn = 0; turn < 60; turn += 1) await Promise.resolve(); };
+  sites.set("https://shop.test", { address: "93.184.216.34" });
+  is.mute = true;
+  jest.useFakeTimers();
+  const said = all.answers("https://slow.test");
+  await turns();
+  expect(debugged.has(keeper)).toBe(true);
+  jest.advanceTimersByTime(4_000);
+  expect(await said).toBeUndefined();
+  jest.useRealTimers();
+  is.mute = false;
+  expect([debugged.has(keeper), await all.answers("https://shop.test")]).toEqual([false, "93.184.216.34"]);
+  await all.ends();
+  expect(left()).toEqual([7]);
 });
 
 test("where the empty tab is closed, or theirs, that is asked in another one, and theirs is left alone", async () => {

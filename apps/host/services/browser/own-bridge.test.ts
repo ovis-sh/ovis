@@ -22,7 +22,7 @@ function ovis(its = identity(), kept: KeptBridged[] = [], waits: Partial<typeof 
   };
   for (const one of kept) adds(one);
   const bridge = new Bridge({ identity: () => its, name: () => name, adds, tells: (key) => () => { told.push(key); }, knows: (key) => [...chromes.values()].find((chrome) => chrome.key === key) });
-  return { its, bridge, chromes, ended, is, states, /** the keys of those that have heard that nobody knows them here */ told, one: () => [...chromes.values()][0]!, kept: () => [...chromes.values()].map((chrome) => chrome.kept()), way: wayTo(() => bridge.comes(chromes.size > 0)) };
+  return { its, bridge, chromes, ended, is, states, /** the keys of those that have heard that nobody knows them here */ told, one: () => [...chromes.values()][0]!, kept: () => [...chromes.values()].map((chrome) => chrome.kept()), way: wayTo(() => bridge.comes(chromes.size > 0, AT)) };
 }
 
 /** Both, connected as their person connects them. */
@@ -39,12 +39,12 @@ afterEach(() => { jest.useRealTimers(); });
 describe("who is let in", () => {
   test("nobody may come at all where nobody is expected", async () => {
     const { bridge } = ovis();
-    expect(bridge.comes(false)).toBeUndefined();
+    expect(bridge.comes(false, AT)).toBeUndefined();
     const { id } = await bridge.offers();
-    expect(bridge.comes(false)).toBeDefined();
-    expect([bridge.withdraws("another"), bridge.withdraws(id), bridge.comes(false)]).toEqual([false, true, undefined]);
+    expect(bridge.comes(false, AT)).toBeDefined();
+    expect([bridge.withdraws("another"), bridge.withdraws(id), bridge.comes(false, AT)]).toEqual([false, true, undefined]);
     bridge.stops();
-    expect(bridge.comes(true)).toBeUndefined();
+    expect(bridge.comes(true, AT)).toBeUndefined();
   });
 
   test("whoever does not show its own key hears nothing", async () => {
@@ -155,22 +155,37 @@ describe("who is let in", () => {
     const { bridge } = ovis();
     await bridge.offers();
     jest.advanceTimersByTime(OFFER_MS - 1);
-    expect(bridge.comes(false)).toBeDefined();
+    expect(bridge.comes(false, AT)).toBeDefined();
     jest.advanceTimersByTime(1);
-    expect(bridge.comes(false)).toBeUndefined();
+    expect(bridge.comes(false, AT)).toBeUndefined();
   });
 
   test("one that says nothing is not waited for, and of too many the one that has waited for longest goes", () => {
     jest.useFakeTimers();
     const { bridge } = ovis(), closed: number[] = [];
-    const comes = (nth: number): void => { bridge.comes(true)!.bind({ send: () => 1, close: () => { closed.push(nth); } }); };
+    const comes = (nth: number, from = `10.0.0.${nth}`): void => { bridge.comes(true, from)!.bind({ send: () => 1, close: () => { closed.push(nth); } }); };
     for (let nth = 0; nth < 8; nth += 1) comes(nth);
     expect(closed).toEqual([]);
     comes(8);
     comes(9);
     expect(closed).toEqual([0, 1]);
+    // of one address three wait at most: nobody else gives way for the fourth
+    for (let nth = 10; nth < 14; nth += 1) comes(nth, "10.0.0.7");
+    expect(closed).toEqual([0, 1, 2, 3, 7, 10]);
     jest.advanceTimersByTime(10_000);
-    expect(closed).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(closed.toSorted((one, other) => one - other)).toEqual(Array.from({ length: 14 }, (_, nth) => nth));
+  });
+
+  test("one that had to give way before its socket was there is closed as that comes", async () => {
+    const { bridge } = ovis(), closed: (number | undefined)[] = [], first = bridge.comes(true, AT)!;
+    for (let nth = 0; nth < 3; nth += 1) bridge.comes(true, AT);
+    first.bind({ send: () => 1, close: (code) => { closed.push(code); } });
+    expect(closed).toEqual([1_008]);
+    // and as this server stops
+    const last = bridge.comes(true, AT)!;
+    bridge.stops();
+    last.bind({ send: () => 1, close: (code) => { closed.push(code); } });
+    expect(closed).toEqual([1_008, 1_008]);
   });
 
   test("one that is too old, or too new, is told which of the two it is", async () => {
@@ -186,7 +201,7 @@ describe("who is let in", () => {
     const here = ovis(), fake = ovis(), heard: (string | Buffer)[] = [];
     await fake.bridge.offers();
     const there = await extension({ its: here.its, way: wayTo(() => {
-      const owner = fake.bridge.comes(true)!;
+      const owner = fake.bridge.comes(true, AT)!;
       return { ...owner, message: (raw) => { heard.push(raw); owner.message(raw); } };
     }) }, undefined, undefined, { answers: 60 });
     expect(await there.ovis.begins("S".repeat(22))).toBe("silent");
@@ -361,7 +376,7 @@ async function brokenInto() {
     },
     hears: (_: unknown, piece: Uint8Array) => { now?.line.takes(piece); }, cut: () => { now?.line.cut(); },
   } as unknown as BridgedChrome;
-  const way = wayTo(() => new Bridge({ identity: () => its, name: () => "home-pc", knows: () => chrome, adds: () => chrome, tells: () => () => undefined }).comes(true)), there = await extension({ way, its });
+  const way = wayTo(() => new Bridge({ identity: () => its, name: () => "home-pc", knows: () => chrome, adds: () => chrome, tells: () => () => undefined }).comes(true, AT)), there = await extension({ way, its });
   expect(await there.ovis.begins("S".repeat(22))).toBe("welcome");
   return {
     way, there, hellos, is,

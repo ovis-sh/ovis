@@ -20,7 +20,7 @@ import { type OwnBrowser, ownBrowser } from "./own-browser.ts";
 import { type ChromeOptions, NoChrome, WAITS, type Why } from "./own-chrome.ts";
 
 /** One that comes has so long to say who it is, and so many may be about to at a time. */
-const PROVES_MS = 10_000, MOST_COMING = 8;
+const PROVES_MS = 10_000, MOST_COMING = 8, MOST_FROM_ONE = 3;
 /** An offer is good for so long. */
 export const OFFER_MS = 10 * 60_000;
 export const BRIDGE_WAITS = {
@@ -321,8 +321,8 @@ export interface Comer {
 /** Whoever comes, and what is offered to them. */
 export class Bridge {
   private offer: { readonly id: string; readonly secret: string; readonly over: ReturnType<typeof setTimeout> } | undefined;
-  /** those that have not said yet who they are, the first one first */
-  private readonly coming = new Set<() => void>();
+  /** those that have not said yet who they are, the first one first, each with the address that it comes from */
+  private readonly coming = new Map<() => void, string>();
   private stopped = false;
 
   constructor(private readonly options: BridgeOptions) {}
@@ -348,17 +348,20 @@ export class Bridge {
   stops(): void {
     this.stopped = true;
     this.withdraws();
-    for (const leaves of [...this.coming]) leaves();
+    for (const leaves of [...this.coming.keys()]) leaves();
   }
 
-  /** Whoever has just come: what the server's socket is to go to. `known`: somebody may be about to come at all. */
-  comes(known: boolean): Comer | undefined {
+  /** Whoever has just come, from that address: what the server's socket is to go to. `known`: somebody may be about to come at all. */
+  comes(known: boolean, from: string): Comer | undefined {
     if (this.stopped || !(known || this.offer)) return undefined;
-    // whoever has waited for longest gives way
-    if (this.coming.size >= MOST_COMING) for (const leaves of [...this.coming].slice(0, 1)) leaves();
+    // whoever has waited for longest gives way: of one address, so that nobody takes the place of the others, and of all
+    const all = [...this.coming.keys()], same = all.filter((one) => this.coming.get(one) === from), [first] = same.length >= MOST_FROM_ONE ? same : all.length >= MOST_COMING ? all : [];
+    first?.();
+    let isOver = false;
     let channel: SecureChannel | undefined, chrome: BridgedChrome | undefined, /** it is told that it is not known, and says that it has heard so */ hasHeard: (() => void) | undefined, ends: (code?: number, reason?: string) => void = () => { /* it is not there yet */ }, greeted = false;
     const early: (string | ArrayBuffer)[] = [], transport: Transport = { onmessage: null, onclose: null, onerror: null, send() { /* it is not there yet */ }, close: (code, reason) => { ends(code, reason); } };
     const leaves = (): void => {
+      isOver = true;
       this.coming.delete(leaves);
       clearTimeout(late);
       if (channel?.isOpen()) channel.close(1008, "not let in");
@@ -395,11 +398,13 @@ export class Bridge {
         chrome.comes(its.hello, carrier, its.speaks, this.name());
       });
     };
-    this.coming.add(leaves);
+    this.coming.set(leaves, from);
     return {
       stranger: true,
       bind: (client) => {
         ends = (code, reason) => { client.close(code, reason); };
+        // it had to give way before it was here
+        if (isOver) return ends(1008, "not let in");
         transport.send = (data) => { if (client.send(typeof data === "string" ? data : new Uint8Array(data)) === 0) ends(1011, "it does not go through"); };
         // a key that cannot be read lets nobody in, and is no end of this server
         const opens = async (): Promise<void> => {

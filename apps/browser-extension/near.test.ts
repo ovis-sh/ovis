@@ -1,8 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
-import { networks, whereIs } from "./near.ts";
-
-const globals = globalThis as Record<string, unknown>, before = globals["chrome"];
-afterEach(() => { globals["chrome"] = before; });
+import { expect, test } from "bun:test";
+import { whereIs } from "./near.ts";
 
 /** A network in which each address answers from somewhere, as Chrome sees that: it goes only to where it is asked to go. */
 const network = (from: Record<string, "local" | "loopback" | "public">) => {
@@ -32,9 +29,4 @@ test("a name of the internet that leads here for now is none that is near: the n
 });
 test("one that does not answer is said to be so", async () => {
   expect(await whereIs("http://192.168.0.7:7317", network({}).fetches)).toBe("silent");
-});
-test("the networks that this computer is in are those of its addresses, and one that is all of them is none", async () => {
-  const all = [{ address: "192.168.0.7", prefixLength: 24 }, { address: "2001:db8:1:2::7", prefixLength: 64 }, { address: "100.100.1.2", prefixLength: 32 }, { address: "10.8.0.2", prefixLength: 0 }, { address: "fd00::2", prefixLength: 0 }];
-  globals["chrome"] = { system: { network: { getNetworkInterfaces: async () => all } } };
-  expect(await networks()).toEqual(["192.168.0.7/24", "2001:db8:1:2::7/64", "100.100.1.2/32", "10.8.0.2/32", "fd00::2/128"]);
 });

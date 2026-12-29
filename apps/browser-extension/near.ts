@@ -1,6 +1,6 @@
 /**
- * What is in a network of the person's own. A Chrome is connected to an Ovis there, and to no other: whoever it is connected to may open
- * pages in it, signed in as its person is, and any site of the internet could say that it is one. And no agent goes there.
+ * Whether an address is in a network of the person's own. A Chrome is connected to no other: whoever it is connected to may open pages
+ * in it, signed in as its person is, and any site of the internet could say that it is an Ovis.
  */
 import { sites } from "../../packages/browser/sites.ts";
 import { EXTENSION_PATH } from "../../packages/protocol/browser-control.ts";
@@ -21,10 +21,5 @@ export async function whereIs(at: string, fetches: (address: URL, how: RequestIn
   const [local, loopback, open] = await Promise.all([answers("local"), answers("loopback"), answers("public")]);
   if (open) return "public";
   if (!local && !loopback) return "silent";
-  return new URL(at).protocol === "http:" && sites({ answers: async () => undefined, networks }, { homes: OWN_NAMES }).named(at) ? "public" : "near";
-}
-
-/** The networks that this computer is in by now, each as its own address there and the bits that they share. One that says that it is all of them, as a VPN may, is taken for that address alone. */
-export async function networks(): Promise<string[]> {
-  return (await chrome.system.network.getNetworkInterfaces()).map(({ address, prefixLength }) => `${address}/${prefixLength || (address.includes(":") ? 128 : 32)}`);
+  return new URL(at).protocol === "http:" && sites({ answers: async () => undefined }, { homes: OWN_NAMES }).named(at) ? "public" : "near";
 }
