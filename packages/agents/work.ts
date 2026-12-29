@@ -41,6 +41,8 @@ export class Work {
   readonly made = new Set<string>();
   /** Who else works for it, as they stood when it was last asked for. Each says itself when it goes on, so none stands in what this record tells. */
   workers: readonly Worker[] = [];
+  /** Not all that they wrote could be read just now, so that nobody can say that none is at work. */
+  unread = false;
   /** When all that it had started was stopped last. */
   #stopped = 0;
   /** Latest foreground report, and the person's last message even if it has scrolled out of the chat page. */
@@ -202,7 +204,7 @@ export class Work {
 
   /** `since`: when the program that runs now began. What the one before it had started ended with that, which no record tells. */
   goesOn(since = 0): GoesOn {
-    const background = (this.#waits !== null && !isLost(this.#waits, since)) || this.workers.some((worker) => this.#works(worker, since)) || [...this.#tasks.values()].some((task) => task.turn === this.#turn && !task.apart && runs(task) && !isLost(task, since)) || (this.begins ? undefined : "unknown");
+    const background = (this.#waits !== null && !isLost(this.#waits, since)) || this.workers.some((worker) => this.#works(worker, since)) || [...this.#tasks.values()].some((task) => task.turn === this.#turn && !task.apart && runs(task) && !isLost(task, since)) || (this.begins && !this.unread ? undefined : "unknown");
     return { ...background && { background }, ...this.#rests && { over: true as const }, ...this.#wakes !== undefined && { wakes: this.#wakes } };
   }
 

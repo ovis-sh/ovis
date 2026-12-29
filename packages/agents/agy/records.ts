@@ -199,8 +199,8 @@ const kept = jsonlRecords({
 export const records: Records = {
   ...kept, anywhere: true, holds: true, own: ownRecord,
   async work(record, far) {
-    const work = await kept.work(record, far);
-    work.workers = swarmOf(record).workers;
+    const work = await kept.work(record, far), { workers, complete } = swarmOf(record);
+    Object.assign(work, { workers, unread: !complete });
     return work;
   },
   async helper(record, task) {

@@ -57,6 +57,9 @@ it("ends a turn by the rule of Antigravity's own board", () => {
   expect(states(calls(1, "read_file"), answer(2, "Waiting for any message posted after #3."))).toBe("reader runs");
   // a card for the screen wakes nobody
   expect(states(...rests(1), step(3, "SYSTEM_MESSAGE", "", { source: "SYSTEM_SDK" }))).toBe("reader done");
+  // somebody stopped it, or said no
+  expect(states(calls(1, "run_command", "read_file"), answer(2, "", "CANCELED"), answer(3))).toBe("reader done");
+  expect(states(calls(1, "run_command"), { ...answer(2, "", "ERROR"), error: "run_command: user denied permission" })).toBe("reader done");
   // it tries again after most errors, and one that stands last for a minute has stopped it
   expect(states(calls(1, "read_file"), step(595, "ERROR_MESSAGE", "", { error: "Overloaded" }))).toBe("reader runs");
   expect(states(calls(1, "read_file"), step(3, "ERROR_MESSAGE", "", { error: "Overloaded" }))).toBe("reader failed");
@@ -85,8 +88,31 @@ it("does not call it all read while a line is being written, and finds a command
   expect([state(), look().complete]).toEqual(["reader done", true]);
   raw(READER, wakes.slice(0, 50));
   expect([state(), look().complete]).toEqual(["reader done", false]);
-  raw(READER, `${wakes.slice(50)}\n`);
+  raw(READER, `\n${"y".repeat(5_000_000)}\n`);
+  // what stood there may have woken it
+  expect(look().complete).toBe(false);
+  write(READER, says(8));
+  expect(look().complete).toBe(true);
+  raw(READER, `${wakes}\n`);
   expect([state(), look().complete]).toEqual(["reader runs", true]);
+});
+
+it("keeps to the roster it knew while that is being written, and says that it could not read it", () => {
+  const { write, state, look, part } = swarm(), path = join(part(OWN, "swarm"), "members.json");
+  write(READER, calls(1, "read_file"));
+  expect([state(), look().complete]).toEqual(["reader runs", true]);
+  for (const text of ["", '{"members": {"rea']) { writeFileSync(path, text); expect([state(), look().complete]).toEqual(["reader runs", false]); }
+  rmSync(path);
+  expect(look()).toEqual({ workers: [], complete: true });
+});
+
+it("says of nobody that it rests before it was read to its end", () => {
+  const { roster, write, state, look } = swarm();
+  roster({ reader: { conversation_id: READER, role: "worker", wake_mode: "mentions" } });
+  for (let i = 1; i < 40; i += 2) write(READER, calls(i, "read_file"), answer(i + 1, "x".repeat(1_000_000)));
+  write(READER, ...rests(41));
+  expect([state(), look().complete]).toEqual(["reader runs", true]);
+  expect(state()).toBe("reader done");
 });
 
 it("goes by the roster where a worker has no record, and follows no link out of the folder of the conversations", () => {

@@ -5,7 +5,7 @@
  * with a `swarm_wait` that was taken, unless a command of its own still runs. All is told from the files as they are now, so
  * that it does not matter who looked when. Both the pages and the host's list of tasks ask here.
  */
-import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Worker } from "../worker.ts";
 
@@ -26,11 +26,15 @@ interface View {
   began: number | null; at: number | null;
   /** The newest calls, by the step their answers have, and how many have come. */
   calls: Map<number, Json>; answers: number; waited: boolean;
+  /** Somebody stopped it in the midst of them, or refused what it asked for. */
+  cut: boolean;
+  /** A line since its newest calls could not be read. */
+  torn: boolean;
   /** Its commands in the background. */
   runs: Set<string>;
 }
 
-const NOTHING: View = { file: "", end: 0, whole: false, idle: false, failed: false, began: null, at: null, calls: new Map(), answers: 0, waited: false, runs: new Set() };
+const NOTHING: View = { file: "", end: 0, whole: false, idle: false, failed: false, began: null, at: null, calls: new Map(), answers: 0, waited: false, cut: false, torn: false, runs: new Set() };
 
 const LOG = join(".system_generated", "logs", "transcript_full.jsonl"), ROSTER = join(".system_generated", "swarm", "members.json");
 const ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -80,10 +84,10 @@ function stop(runs: Set<string>, sender: string, words: string): void {
 
 function take(view: View, line: string): void {
   let step: Json;
-  try { step = JSON.parse(line) as Json; } catch { return; }
+  try { step = Object(JSON.parse(line)) as Json; } catch { view.torn = true; return; }
   const { type, status, content, step_index: index } = step, at = Date.parse(step["created_at"]), words = typeof content === "string" ? content : "";
   // a card for the screen alone, which wakes nobody
-  if (type === "SYSTEM_MESSAGE" && !words && !step["error"]) return;
+  if (type === "SYSTEM_MESSAGE" && step["source"] === "SYSTEM_SDK" && !words && !step["error"]) return;
   if (type !== "PLANNER_RESPONSE" && type !== "GENERIC" && type !== "SYSTEM_MESSAGE" && type !== "USER_INPUT" && type !== "ERROR_MESSAGE") return;
   const rested = view.idle || view.at === null;
   view.failed = false;
@@ -91,14 +95,15 @@ function take(view: View, line: string): void {
     const calls = Array.isArray(step["tool_calls"]) ? step["tool_calls"] as Json[] : [];
     view.calls = new Map(calls.map((call, i) => [index + 1 + i, call]));
     view.answers = 0;
-    view.waited = false;
+    view.waited = view.cut = view.torn = false;
     view.idle = calls.length === 0 || status === "CANCELED";
     view.failed = status === "ERROR";
   } else if (type === "GENERIC") {
     const { name, args } = Object(view.calls.get(index)) as Json, waits = [...view.calls.values()].some((call) => call?.["name"] === "swarm_wait");
     view.answers += 1;
     if (name === "swarm_wait" && status === "DONE") view.waited = true;
-    view.idle = waits && view.waited && view.answers >= view.calls.size;
+    if (status === "CANCELED" || (status === "ERROR" && /: user denied permission\b/.test(String(step["error"])))) view.cut = true;
+    view.idle = view.cut || waits && view.waited && view.answers >= view.calls.size;
     if (name === "run_command" && status === "RUNNING" && args?.["IsDaemon"] !== true) { const id = /background task with task id: (\S+)/.exec(words)?.[1]; if (id) view.runs.add(id); }
     if (name === "manage_task" && status === "DONE") {
       const ended = args?.["Action"] === "kill" ? String(args["TaskId"]) : /^Task: (\S+)\s+Status: (?!RUNNING)\w/m.exec(words)?.[1];
@@ -135,9 +140,10 @@ function follow(path: string, left: { bytes: number }, killed: boolean, now: num
       // a line that is still being written is read again; one that is longer than all that is read at once is passed over
       if (last === 0 && (part.length === 0 || view.end + part.length >= size)) break;
       if (last > 0) for (const line of part.toString("utf8", 0, last).split("\n")) if (line) take(view, line);
+      if (last === 0) view.torn = true;
       view.end += last || part.length;
     }
-    view.whole = view.end === size;
+    view.whole = view.end === size && !view.torn;
     return { view, changed };
   });
 }
@@ -147,7 +153,7 @@ function goesOn({ runs }: View, folder: string): boolean {
   if (runs.size === 0) return false;
   const open = new Set(runs), messages = join(folder, ".system_generated", "messages");
   let waiting: string[] = [];
-  try { waiting = readdirSync(join(messages, "undelivered")).slice(0, 100); } catch { /* nothing was held back */ }
+  try { waiting = readdirSync(join(messages, "undelivered")); } catch { /* nothing was held back */ }
   for (const id of waiting) if (/^[\w-]+$/.test(id)) {
     const told = reading(join(messages, `${id}.json`), (fd, _file, size) => size > SMALL ? null : JSON.parse(bytes(fd, 0, size).toString()) as Json);
     if (typeof told?.["sender"] === "string" && typeof told["content"] === "string") stop(open, told["sender"], told["content"]);
@@ -157,24 +163,33 @@ function goesOn({ runs }: View, folder: string): boolean {
 
 /** By its record, which stands in the folder of the conversation. */
 const folderOf = (record: string): string => join(record, "../../..");
+interface Roster { members: [string, Json][]; changed: number; complete: boolean }
+/** As each was read last: one that is being written cannot be read for a moment. */
+const rosters = new Map<string, Roster>();
 /** Everybody on the roster but who coordinates it. */
-function rosterOf(record: string): { members: [string, Json][]; changed: number } {
-  const own = basename(folderOf(record));
-  return reading(join(folderOf(record), ROSTER), (fd, _file, size, changed) => {
-    const all = size > SMALL ? {} : Object((JSON.parse(bytes(fd, 0, size).toString()) as Json)["members"]) as Record<string, Json>;
-    return { changed, members: Object.entries(all).filter(([, member]) => ID.test(String(member?.["conversation_id"])) && member["conversation_id"] !== own && member["role"] !== "coordinator") };
-  }) ?? { members: [], changed: 0 };
+function rosterOf(record: string): Roster {
+  const own = basename(folderOf(record)), path = join(folderOf(record), ROSTER);
+  if (!existsSync(path)) return { members: [], changed: 0, complete: true };
+  const roster = reading(path, (fd, _file, size, changed): Roster => {
+    const all = (JSON.parse(bytes(fd, 0, size).toString()) as Json)["members"] as Record<string, Json>;
+    return { changed, complete: true, members: Object.entries(all).filter(([, member]) => ID.test(String(member?.["conversation_id"])) && member["conversation_id"] !== own && member["role"] !== "coordinator") };
+  });
+  if (!roster) return { ...rosters.get(path) ?? { members: [], changed: 0 }, complete: false };
+  rosters.delete(path);
+  rosters.set(path, roster);
+  if (rosters.size > FOLLOWED) rosters.delete(rosters.keys().next().value!);
+  return roster;
 }
 
 /** Whether that is a worker of the swarm this record coordinates. */
 export const isWorker = (record: string, id: string): boolean => rosterOf(record).members.some(([, member]) => member["conversation_id"] === id);
 
 export function swarmOf(record: string, now = Date.now()): Swarm {
-  const { members, changed: noted } = rosterOf(record), brain = join(folderOf(record), ".."), left = { bytes: BUDGET };
+  const { members, changed: noted, complete: listed } = rosterOf(record), brain = join(folderOf(record), ".."), left = { bytes: BUDGET };
   const workers: Worker[] = [], over: Worker[] = [];
-  let complete = true;
+  let complete = listed;
   // those at work first: nothing of a killed one is worth a wait
-  for (const [title, member] of members.sort(([, a], [, b]) => Number(a["killed"] === true) - Number(b["killed"] === true))) {
+  for (const [title, member] of [...members].sort(([, a], [, b]) => Number(a["killed"] === true) - Number(b["killed"] === true))) {
     const id = member["conversation_id"] as string, path = join(brain, id, LOG), killed = member["killed"] === true, known = killed ? ends.get(path) : undefined;
     if (known) { over.push(known); continue; }
     const found = follow(path, left, killed, now), view = found?.view, model = member["model"];
@@ -187,9 +202,9 @@ export function swarmOf(record: string, now = Date.now()): Swarm {
       continue;
     }
     complete &&= view?.whole === true;
-    if (!view || view.at === null) {
-      // not a line yet: the roster knows whether it waits
-      const rests = member["wake_mode"] === "mentions" || member["wake_mode"] === "anything";
+    if (!view || view.at === null || (!view.whole && left.bytes <= 0)) {
+      // not a line yet: the roster knows whether it waits. Of one that is not read to its end yet nobody says that it does
+      const rests = left.bytes > 0 && ( member["wake_mode"] === "mentions" || member["wake_mode"] === "anything");
       workers.push({ ...about, state: rests ? "done" : "runs", began: noted, at: noted, ended: rests ? noted : null });
       continue;
     }

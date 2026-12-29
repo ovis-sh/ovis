@@ -134,6 +134,11 @@ it("tells the workers of a swarm with what else goes on, and opens the conversat
   expect(await stands()).toEqual([["reader", "lost", "helper"], ["writer", "done", "helper"]]);
   write(HELPER, calls(20, "read_file"));
   expect(await stands()).toEqual([["reader", "runs", "helper"], ["writer", "done", "helper"]]);
+  write(HELPER, { step_index: 21, type: "PLANNER_RESPONSE", status: "DONE", content: "Read." });
+  expect((await work()).goesOn().background).toBeUndefined();
+  // nobody knows what a line says that is still being written
+  appendFileSync(at(HELPER), '{"step_index":22,');
+  expect((await work()).goesOn().background).toBe("unknown");
 });
 
 it("keeps what a turn has started when a message gets in on its way, and not when the next turn begins", async () => {
