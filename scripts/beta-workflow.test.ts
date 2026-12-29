@@ -108,6 +108,10 @@ test("a beta is named after the next patch, or after the release that .github/ne
   expect(await named("0.6.0", [...out, "v0.6.0"])).toBe("beta/v0.5.20-beta.1");
   expect(await named("0.5.3", out)).toBe("beta/v0.5.20-beta.1");
   expect(await named("0.6", out)).toBe("beta/v0.5.20-beta.1");
+  expect(await named("0.06.0", out)).toBe("beta/v0.5.20-beta.1");
+  // the updater takes the newest beta: one that went below the last would reach nobody
+  for (const taken of [null, "0.5.30"]) expect(await named(taken, [...out, "beta/v0.6.0-beta.1"])).toBe("beta/v0.6.0-beta.2");
+  expect(await named(null, [...out, "beta/v0.6.0-beta.1", "v0.6.0"])).toBe("beta/v0.5.20-beta.1");
 });
 
 test("every script of the workflow is one the rules can read", () => {
