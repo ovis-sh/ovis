@@ -142,6 +142,16 @@ it("says that only a part of a tab went where somebody took one on right after t
   }
 });
 
+it("shows the pane alone again that did so, also where the other one only came back", async () => {
+  const model = new Model();
+  model.space(row("a", "b"));
+  Object.assign(model.tabs()[0]!, { zoomed: true, focused: "a" });
+  model.fault = (_, method) => { const moves = model.calls.filter((call) => call === "pane.move").length; return method === "pane.move" && (moves === 2 || moves === 3) ? "never" : null; };
+  expect(await put(model, { do: "put", pane: "b", beside: "a", side: "left", from: "w1:t1", in: "w1:t1" }).then(() => null, (error: Error) => error.message)).toBe(BACK);
+  expect(model.tabs()).toHaveLength(1);
+  expect(model.tabs()[0]).toMatchObject({ zoomed: true, focused: "a" });
+});
+
 it("does not change two back that somebody else has set right before it asks again", async () => {
   const model = new Model();
   model.space(row("a", "b"), leaf("c"));

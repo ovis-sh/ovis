@@ -13,8 +13,7 @@ export interface Herdr {
   /** One call that changes something. `first`: nothing has been changed yet, so that it may still be refused to a device that lost its right. Half way is no place to stop. */
   ask(method: string, params: object, first: boolean): Promise<unknown>;
   move(params: object, first: boolean): Promise<Moved>;
-  /** `first`: that this is the herdr that somebody saw is asked as it hears this. */
-  look(first?: boolean): Promise<Places>;
+  look(): Promise<Places>;
 }
 interface One { pane: string; beside: string; side: Edge; share: number; /** It stands there only with that share. */ exact?: boolean; from: string; in: string }
 
@@ -46,7 +45,7 @@ class Mover {
   #shape(tab: string): Shape | undefined { return this.#now.layouts.find(({ tab_id }) => tab_id === tab)?.shape; }
 
   async look(): Promise<Places> {
-    for (let left = LOOKS; ; left--) try { this.#now = await this.herdr.look(this.#terminals === undefined); break; } catch (error) {
+    for (let left = LOOKS; ; left--) try { this.#now = await this.herdr.look(); break; } catch (error) {
       if (!isLost(error)) throw error;
       if (!this.#begun) throw new Error(`${SILENT}, and it is where it was`, { cause: error });
       if (left === 1) throw new Refusal(`${SILENT}, and it may have been done`, "unsure");
@@ -202,6 +201,8 @@ class Mover {
   async over(first: string, from: string): Promise<void> {
     if (!this.#begun) return;
     try {
+      // it may just have come back there
+      if (this.#alone.size > 0) await this.look();
       if (this.tabOf(first) === from) for (const [pane, tab] of this.#alone) if (this.tabOf(pane) === tab) await this.#zoom(pane, "on").catch(() => {});
       // once more where that call never came there
       for (let left = 2; left > 0; left--) {

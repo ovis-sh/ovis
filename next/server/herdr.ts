@@ -284,19 +284,19 @@ export function herdr(socket: string, command: readonly string[] = [process.env[
         for (const { zoomed, focused_pane_id: pane_id } of tabs) if (zoomed) await act("pane.zoom", { pane_id, mode: "off" });
         done(z.object({ move_result: Done }).parse(await act("pane.move", { pane_id: panes[0], destination: to(...tabs), focus: false })).move_result);
       });
-      /** For what is brought to its end once it has begun, whether the device may still ask for it or not. */
+      /** For what is brought to its end once it has begun, whether the device may still ask for it or not. Each word goes only to the herdr that somebody saw: another one gives the same ids to other panes. */
       const mover: Herdr = {
         ask: async (method, params, first) => {
-          const answer = await ask(method, params, first ? access : undefined);
+          const answer = await ask(method, params, first ? access : undefined, isIt);
           if (method === "pane.swap") done(z.object({ swap: Done }).parse(answer).swap);
           return answer;
         },
         async move(params, first) {
-          const { move_result: moved } = Moved.parse(await ask("pane.move", params, first ? access : undefined));
+          const { move_result: moved } = Moved.parse(await ask("pane.move", params, first ? access : undefined, isIt));
           done(moved);
           return { created_tab: moved.created_tab, source_layout: moved.source_layout && { focused_pane_id: runtime.told!(moved.source_layout.focused_pane_id) ?? moved.source_layout.focused_pane_id } };
         },
-        async look(first) { const now = await snapshot(first ? isIt : undefined); return { ...now, layouts: now.layouts.map((layout) => ({ ...layout, shape: shapeOf(layout) })) }; },
+        async look() { const now = await snapshot(isIt); return { ...now, layouts: now.layouts.map((layout) => ({ ...layout, shape: shapeOf(layout) })) }; },
       };
       /** herdr's own focus is elsewhere for a moment, and nobody is told where. */
       const lends = async (work: Promise<void>): Promise<void> => { borrows++; try { await work; } finally { borrows--; } };
