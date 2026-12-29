@@ -59,8 +59,11 @@ test("onto a tab, between two, and onto a row of the list", () => {
   expect(drop(held(pc, "b"), { on: "between", workspace: "shop", before: "ta" })).toMatchObject({ asks: { do: "own_tab", workspace: "shop", before: "ta" }, says: "A tab of its own", also: [], back: { do: "put", in: "tb" } });
   expect(drop(held(pc, "b"), { on: "row", address: "", workspace: "shop" })).toMatchObject({ asks: { do: "own_tab", before: null } });
   expect(drop(held(pc, "a"), { on: "row", address: "", workspace: "shop" })).toBeNull();
-  // that is no workspace
-  expect(drop(held(pc, "a"), { on: "row", address: "", workspace: "rest" })).toBeNull();
+  // that is no workspace: one terminal goes there, and never a tab of several
+  expect(drop(held(pc, "a"), { on: "row", address: "", workspace: "rest" })).toMatchObject({ asks: { do: "to_workspace", pane: "a", workspace: "rest" }, back: { do: "own_tab", workspace: "shop", before: "tb" } });
+  expect(drop(held(pc, "b"), { on: "row", address: "", workspace: "rest" })).toMatchObject({ asks: { do: "to_workspace", pane: "b" }, back: { do: "put", beside: "c", in: "tb" } });
+  expect(drop(held(pc, "d", true), { on: "row", address: "", workspace: "rest" })).toBeNull();
+  expect(drop(held(pc, "h"), { on: "row", address: "", workspace: "rest" })).toBeNull();
 });
 
 test("nothing goes to another PC, nor where the Herdr app arranges a tab, and an older PC or a device that watches moves none", () => {
@@ -76,7 +79,7 @@ test("no place there is ends a program", () => {
     const wheres = [...panes.flatMap((pane) => (["left", "right", "up", "down", "middle"] as const).map((at) => ({ on: "pane" as const, pane, at }))), ...["ta", "tb", "td", "tg"].map((tab) => ({ on: "tab" as const, tab })), ...["shop", "till", "rest"].flatMap((workspace) => [{ on: "row" as const, address: "", workspace }, { on: "between" as const, workspace, before: null }])];
     for (const where of wheres) { const it = drop(held(pc, id, all), where); if (it && "asks" in it) verbs.add(it.asks.do); }
   }
-  expect([...verbs].sort()).toEqual(["own_tab", "put", "swap"]);
+  expect([...verbs].sort()).toEqual(["own_tab", "put", "swap", "to_workspace"]);
 });
 
 test("the outer quarter of a pane is its side, its middle a place only where two change, and too small a half is none", () => {

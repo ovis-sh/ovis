@@ -13,7 +13,7 @@ const DESK = { size: { width: 1300, height: 860 }, device: { platform: "Linux x8
 const pane = (page: Page, id: string): Locator => page.locator(`[data-pane="${id}"]`), head = (page: Page, id: string): Locator => pane(page, id).locator("header a").first(), tab = (page: Page, id: string): Locator => page.locator(`[data-tab="${id}-tab"]`);
 const light = (page: Page): Locator => page.locator("[role=status][data-lit]"), line = (page: Page): Locator => page.locator("[data-moved]"), row = (page: Page, workspace: string): Locator => page.locator(`[data-menu="workspace:${workspace}"]`).first();
 const words = async (page: Page, ...lines: string[]): Promise<void> => { await until(async () => (await light(page).locator("p").allTextContents()).join("|") === lines.join("|")); };
-const moves = (pc: ScriptedPc): Change[] => pc.layouts.filter(({ do: what }) => what === "put" || what === "own_tab" || what === "swap");
+const moves = (pc: ScriptedPc): Change[] => pc.layouts.filter(({ do: what }) => what === "put" || what === "own_tab" || what === "swap" || what === "to_workspace");
 /** pay beside export in one tab, and retry in the next. */
 function two(pc: ScriptedPc): ReturnType<typeof movesOn> {
   pc.gone("question:q1", "tab:export-tab");
@@ -278,12 +278,28 @@ export const MOVE_WAYS: Ways = {
     await gone(page.getByText("A tab of its own in 환불 화면"));
     await page.mouse.up();
     equal(moves(pc).length, 2);
+    // to the terminals that are in no workspace one goes too, and back
+    const refund = pc.entities.get("workspace:refund") as Extract<ReturnType<typeof pc.entities.get>, { kind: "workspace" }>;
+    pc.put({ ...refund, loose: true });
+    await settles(page);
+    await draws(page, tab(page, "retry").getByRole("link"), row(page, "|refund"), .5, .5);
+    await see(row(page, "|refund").and(page.locator("[data-onto]")));
+    await page.mouse.up();
+    await until(() => moves(pc).length === 3);
+    deepEqual(moves(pc).pop(), { do: "to_workspace", pane: "retry", workspace: "refund" });
+    pc.layouts.pop();
+    await line(page).getByRole("button", { name: "Undo" }).click();
+    await until(() => (pc.entities.get("workspace:checkout") as typeof refund).panes.includes("retry"));
+    pc.layouts.pop();
+    pc.put({ ...pc.entities.get("workspace:refund") as typeof refund, loose: undefined });
+    await gone(line(page));
     // in the list one arranges the list
     await draws(page, page.locator(".agents [data-row='|retry']"), row(page, "|refund"), .5, .5);
     await see(page.getByText("A tab of its own in 환불 화면"));
+    const { id: from } = [...pc.entities.values()].find((one): one is Tab => one.kind === "tab" && JSON.stringify(one.shape) === '{"pane":"retry"}')!;
     await page.mouse.up();
     await until(() => moves(pc).length === 3);
-    deepEqual(moves(pc)[2], { do: "own_tab", pane: "retry", workspace: "refund", before: null, from: "retry-tab", run: "first" });
+    deepEqual(moves(pc)[2], { do: "own_tab", pane: "retry", workspace: "refund", before: null, from, run: "first" });
   } },
 
   "nothing is asked for where a pane is let go of on nothing, on itself or with Escape, and a press on its head is a press": { ...DESK, async walk({ page, pc, open }) {

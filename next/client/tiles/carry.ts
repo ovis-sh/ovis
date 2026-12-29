@@ -80,7 +80,7 @@ export function carry(now: () => readonly PcView[], what: () => Held | undefined
   const go = async (one: Held, { asks, back }: Move): Promise<void> => {
     const { pc, tab, pane } = one, own = ownOf(now()), whole = one.all || "pane" in tab.shape, changesTab = !(asks.do === "swap" || asks.do === "put" && asks.in === tab.id);
     // its pin was one of the tab, which goes on without it, or ends: what it joins is not pinned by that. A tab that goes elsewhere whole takes its own along
-    const pinned = isPinned(pc, tab), pins = pinned && changesTab && !(whole && asks.do === "own_tab") && (whole || pane.term !== undefined) ? pinsOf(pc, whole ? tab : { ...tab, shape: { pane: pane.id } }) : [];
+    const pinned = isPinned(pc, tab), pins = pinned && changesTab && !(whole && asks.do !== "put") && (whole || pane.term !== undefined) ? pinsOf(pc, whole ? tab : { ...tab, shape: { pane: pane.id } }) : [];
     // what somebody called the tab they called the one pane in it, unless that has a name of its own
     const tabName = "pane" in tab.shape && asks.do === "put" ? tab.name ?? undefined : undefined;
     let names = pane.named ? undefined : tabName;

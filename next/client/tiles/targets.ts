@@ -59,7 +59,9 @@ export function drop({ pc, workspace, tab, pane, all }: Held, where: Where): Mov
   }
 
   const to = workspacesOf(pc).find((one) => one.id === where.workspace);
-  if (!to || to.loose || whole && to.id === workspace.id && where.on === "row") return null;
+  if (!to || whole && to.id === workspace.id && where.on === "row") return null;
+  // what is in no workspace has no tabs that anybody arranges: one terminal goes there by itself
+  if (to.loose) return where.on === "row" && !workspace.loose && !(all && several) ? { asks: { do: "to_workspace", pane: id, workspace: to.id }, says: words.ownTabIn(nameOf(to)), also: empties(to.id), back: empties(to.id).length > 0 ? null : back } : null;
   const before = where.on === "between" ? where.before : null, isHere = to.id === workspace.id;
   if (whole && isHere) return null;
   // whoever moves an agent to another worktree may think that it works there from now on

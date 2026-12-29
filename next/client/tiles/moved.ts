@@ -13,7 +13,7 @@ import { type Back, type Held, tabWith } from "./targets.ts";
 /** What went along with a tab that joined another one: its name, `tabName`, and `names` where its pane is called so now, and its pin, which is gone once `unpinned` is over. `before`: how its tab and its place stood, as the PC may tell of the move before it answers. */
 export interface After { before: string; tabName: string | undefined; names: string | undefined; unpinned: Promise<void> | undefined }
 /** Whether it is where a change was to bring it: elsewhere somebody else has taken it on. */
-const isAt = (asks: Change | Back, { tab, workspace }: { tab: Tab; workspace: Workspace }): boolean => asks.do === "put" ? tab.id === asks.in : asks.do !== "own_tab" || workspace.id === asks.workspace && (asks.all === true || "pane" in tab.shape);
+const isAt = (asks: Change | Back, { tab, workspace }: { tab: Tab; workspace: Workspace }): boolean => asks.do === "put" ? tab.id === asks.in : asks.do !== "own_tab" ? asks.do !== "to_workspace" || workspace.id === asks.workspace : workspace.id === asks.workspace && (asks.all === true || "pane" in tab.shape);
 /** So long the line stands, and so often it is looked whether Undo still leads back to what was. A PC tells of a move a moment after it answered. */
 const STANDS_MS = 10_000, LOOKS_MS = 250, TELLS_MS = 5_000;
 /** How the tab that it came from stands, and the one that it is in. */

@@ -26,6 +26,7 @@ export function movesOn(pc: ScriptedPc): (change: Change) => string | null {
     if (gone.length > 0) pc.gone(...gone);
   };
   const does = (change: Change): string | null => {
+    if (change.do === "to_workspace") return does({ do: "own_tab", pane: change.pane, workspace: change.workspace, before: null, from: tabOf(change.pane).id });
     if (change.do === "swap") {
       const at = tabOf(change.pane), other = (shape: Shape): Shape => "pane" in shape ? { pane: shape.pane === change.pane ? change.with : shape.pane === change.with ? change.pane : shape.pane } : { ...shape, first: other(shape.first), second: other(shape.second) };
       tell(new Map([[at.id, { ...at, shape: other(at.shape) }]]), new Map());
