@@ -12,20 +12,25 @@ const PIECE_MS = 30_000, TURN_MS = 2_000;
 /** Writes a new file, and says whether it could be kept: of one that is too large nothing stays, nor of one whose sender's `access` ends before it is whole. */
 async function put(path: string, body: ReadableStream<Uint8Array> | null, access?: AbortSignal): Promise<boolean> {
   access?.throwIfAborted();
-  const file = await open(path, "wx", 0o600);
+  const file = await open(path, "wx", 0o600), parts = body?.getReader();
+  // a sender that has fallen silent is waited for no longer: what is being read ends with this
+  const stop = (): void => { void parts?.cancel().catch(() => { /* it broke by itself */ }); };
+  access?.addEventListener("abort", stop, { once: true });
   let size = 0;
   try {
-    for await (const part of body ?? []) {
+    for (let part = await parts?.read(); part && !part.done; part = await parts!.read()) {
       access?.throwIfAborted();
-      size += part.byteLength;
+      size += part.value.byteLength;
       if (size > MOST_BYTES) break;
-      await file.writeFile(part);
+      await file.writeFile(part.value);
     }
     access?.throwIfAborted();
   } catch (error) {
     size = Infinity;
     throw error;
   } finally {
+    access?.removeEventListener("abort", stop);
+    if (size > MOST_BYTES) stop();
     await file.close();
     if (size > MOST_BYTES) await unlink(path);
   }
@@ -135,24 +140,31 @@ export class Pieces {
     return this.#whole.get(of) ?? (await stat(this.#path(of, sum, size)).catch(() => null))?.size ?? 0;
   }
 
-  /** Puts a piece where it belongs, unless one before it is missing, and answers how much is there; or once it is all of it, what `keeps` answers, which is asked once for each `of`, whatever its bytes. */
-  async add(of: string, sum: string, size: number, at: number, piece: Uint8Array, keeps: (whole: ReadableStream<Uint8Array>) => Promise<string | null>): Promise<number | string | null> {
+  /** Puts a piece where it belongs, unless one before it is missing, and answers how much is there; or once it is all of it, what `keeps` answers, which is asked once for each `of`, whatever its bytes. Of a piece whose sender's `access` ends meanwhile nothing stays. */
+  async add(of: string, sum: string, size: number, at: number, piece: Uint8Array, keeps: (whole: ReadableStream<Uint8Array>) => Promise<string | null>, access?: AbortSignal): Promise<number | string | null> {
     if (this.#whole.has(of)) return this.#whole.get(of)!;
     const path = this.#path(of, sum, size);
     if (at === 0) {
       await mkdir(this.folder, { recursive: true, mode: 0o700 });
       await this.#clear();
     }
+    access?.throwIfAborted();
     const file = await open(path, constants.O_RDWR | constants.O_CREAT, 0o600);
-    let there: number;
+    let there: number, before = 0;
     try {
       ({ size: there } = await file.stat());
+      before = there;
       if (at <= there) {
         // the same bytes, where it came before
         if ((await file.write(piece, 0, piece.byteLength, at)).bytesWritten < piece.byteLength) throw new Error("There is no room for it");
         there = Math.max(there, at + piece.byteLength);
       }
+      if (access?.aborted) await file.truncate(before);
     } finally { await file.close(); }
+    if (access?.aborted) {
+      if (before === 0) await unlink(path).catch(() => {});
+      access.throwIfAborted();
+    }
     // the same piece may have come twice at once, and the other one was the last: then this one has made the file anew that was taken away
     const known = this.#whole.get(of);
     if (!known && there < size) return there;

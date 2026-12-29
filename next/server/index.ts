@@ -742,7 +742,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
           const piece = typeof turn === "number" || !searchParams.has("at") ? null : new Uint8Array(await request.arrayBuffer());
           if (at + (piece?.byteLength ?? 0) > size) return wrong();
           if (piece && access.aborted) return refusal(revoked());
-          const there = await (piece ? pieces.add(of, sum, size, at, piece, async (whole) => what === "pieces" ? keep((await runtime.running(pane)).folder, name, whole, access) : lent!.keep(name, whole, of, access)) : pieces.there(of, sum, size));
+          const there = await (piece ? pieces.add(of, sum, size, at, piece, async (whole) => what === "pieces" ? keep((await runtime.running(pane)).folder, name, whole, access) : lent!.keep(name, whole, of, access), access) : pieces.there(of, sum, size));
           if (there !== null) return Response.json((typeof there === "number" ? { there, ...waits } : { there: size, path: there }) satisfies Piece);
         } catch { /* as where it is not kept */ } finally { if (typeof turn === "function") turn(); }
         return access.aborted ? refusal(revoked()) : failure(500, "failed", "The file could not be kept"); });
