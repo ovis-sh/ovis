@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DeviceStore } from "../access/devices.ts";
@@ -253,6 +253,15 @@ describe("a failing check's log", () => {
 });
 
 describe("merging", () => {
+  it("uses the coordinator for an explicit repository without a local gh merge", async () => {
+    const command = join(scratch, "merge-request-central.sh"), calls = join(scratch, "merge-request-central.calls");
+    writeFileSync(command, `#!/bin/bash\nprintf '%s\\n' "$*" > ${JSON.stringify(calls)}\nprintf '%s\\n' '{"state":"enqueued","operation_id":"mr-20261229000000-12-${"a".repeat(12)}-1"}'\n`);
+    chmodSync(command, 0o755);
+    const result = await mergePullRequest(scratch, { number: 12, head_oid: HEAD, base_ref: "main", method: "squash", repo: "acme/widgets" }, { mergeRequest: [command] });
+    expect(result).toEqual({ state: "enqueued", operation_id: `mr-20261229000000-12-${"a".repeat(12)}-1` });
+    expect(readFileSync(calls, "utf8")).toContain(`enqueue 12 -R acme/widgets --head ${HEAD} --base main`);
+  });
+
   it("merges the head that was shown, with the method shown, and keeps the branch", async () => {
     const fake = fakeGh({ "pr view": { stdout: JSON.stringify({ baseRefName: "main", headRefOid: HEAD, url: "https://github.com/acme/widgets/pull/12" }) }, graphql: { stdout: graphqlJson() }, "pr merge": { stdout: "" } });
     await mergePullRequest(scratch, { number: 12, head_oid: HEAD, base_ref: "main", method: "rebase" }, { gh: fake.gh });
