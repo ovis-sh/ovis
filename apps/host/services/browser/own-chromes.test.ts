@@ -2,10 +2,12 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, networkInterfaces, userInfo } from "node:os";
 import { join } from "node:path";
+import { sites } from "../../../../packages/browser/sites.ts";
 import { BROWSER_CONTROL_END_REASONS, BROWSER_REFUSALS } from "../../../../packages/protocol/browser-panel.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { privateStateFs } from "../../platform/private-state.ts";
+import { loadRelayIdentity } from "../../relay/identity.ts";
 import { sshCandidates } from "../machines/ssh-candidates.ts";
 import { BrowserControls } from "./browser-control.ts";
 import { BrowserPanels, type PanelRefusal } from "./browser-panels.ts";
@@ -15,7 +17,6 @@ import { Computer, until, WARNED } from "./own-computer.test-helpers.ts";
 import { door } from "./own-extension.ts";
 import { THIS_PC } from "./own-far.ts";
 import { ownChromes } from "./own-reached.ts";
-import { sites } from "./own-sites.ts";
 import { conversation, pane, pc, talks } from "./roster.test-helpers.ts";
 
 const SHOP = "https://shop.test/", OTHER = "https://other.test/", NEAR = "https://near.test/", PLAIN = "http://plain.test/", AT = "their-mac", ONE = "w1:p1", TWO = "w1:p2";
@@ -31,6 +32,7 @@ async function ovis(dir: string, { there = new Computer(), waits = {}, looks = c
   const panels = new BrowserPanels({ stateDir: dir, machines: () => machines });
   const chromes = new OwnChromes({
     stateDir: dir, machines: () => machines, computers: async () => { await computers?.(); return [{ at: AT, name: "MacBook", detail: null }]; }, far: there.far, door, sites, waits: { ...SOON, ...waits },
+    bridge: { identity: () => loadRelayIdentity(dir), name: () => "home-pc" },
     over: (...ends) => { controls.endsOwn(...ends); },
   });
   controls = new BrowserControls({ panels, own: chromes, machines: () => machines, openPage: async () => { throw new Error("nothing opens in Ovis's own browser"); }, localSnapshot: async () => now[0]!.snapshot!, conversation: looks, cdp: true });
@@ -933,7 +935,7 @@ describe("what is kept of it", () => {
     expect(readFileSync(path, "utf8")).toContain(there.is.key);
     chromes.leaves(id);
     await stops();
-    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ chromes: [] });
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ chromes: [], bridged: [], left: [] });
   }));
 
   test("nor is the key left there where they disconnect it after a restart", () => withTempDir("ovis-own-", async (dir) => {
@@ -942,7 +944,7 @@ describe("what is kept of it", () => {
     const after = await ovis(dir, { there });
     expect([readFileSync(path, "utf8").includes(there.is.key), after.chromes.leaves(id)]).toEqual([true, true]);
     await after.stops();
-    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ chromes: [] });
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ chromes: [], bridged: [], left: [] });
   }));
 
   test("nor where the disk is full as they do that: the file goes then, and the key with it", () => withTempDir("ovis-own-", async (dir) => {
@@ -967,7 +969,7 @@ describe("what is kept of it", () => {
     rmdirSync(path);
     expect([chromes.leaves(id), chromes.shown(), await refusal(starts(ONE))]).toEqual([true, [], "browser_own_none"]);
     await stops();
-    expect([JSON.parse(readFileSync(path, "utf8")), there.ours(), there.open()]).toEqual([{ chromes: [] }, [], [0, 0]]);
+    expect([JSON.parse(readFileSync(path, "utf8")), there.ours(), there.open()]).toEqual([{ chromes: [], bridged: [], left: [] }, [], [0, 0]]);
   }));
 
   test("a file that says something else is left out, and connecting it begins anew", () => withTempDir("ovis-own-", async (dir) => {
