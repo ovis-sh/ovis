@@ -5374,6 +5374,46 @@ export const WAYS: Ways = {
     deepEqual(pc.told.flatMap(({ used }) => used ?? []), []);
   } },
 
+  "the models that somebody searches for on a phone stand over its keyboard, and one is taken there by a tap": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.models.set("pay", { keeps: true, models: Array.from({ length: 30 }, (_, i) => ({ id: `model-${i}`, name: `Model ${i}`, efforts: ["low", "high"], usual: "high" })) });
+    pc.runs.set("pay", { model: { id: "model-3", name: "Model 3" }, effort: "high" });
+    await open();
+    await page.locator(".composer").getByRole("button", { name: /Model 3/ }).tap();
+    const choice = page.getByRole("dialog", { name: "Model and reasoning" });
+    await choice.getByRole("searchbox").tap();
+    // what the keyboard of an iPhone leaves of the page
+    const high = page.viewportSize()!.height - 336;
+    await page.evaluate((high) => { Object.defineProperty(visualViewport, "height", { configurable: true, get: () => high }); visualViewport!.dispatchEvent(new Event("resize")); }, high);
+    await page.keyboard.type("Model 2");
+    const found = choice.getByRole("radio", { name: /^Model 2/ }), first = found.first();
+    await until(async () => await found.count() > 5);
+    const over = async (one: Locator): Promise<boolean> => { const { y, height } = (await one.boundingBox())!; return y >= 0 && y + height <= high; };
+    await until(async () => await over(first) && await over(choice.getByRole("searchbox")));
+    // a sheet takes no finger in its first half second, by which nobody has written a name
+    await page.waitForTimeout(600);
+    await first.tap();
+    await until(() => pc.typed.includes("pay takes model-2"));
+  } },
+
+  "the line that says that alerts could not be turned on has room on the smallest phone, with all that it offers": { size: { width: 320, height: 568 }, async walk({ page, open }) {
+    await page.addInitScript(() => {
+      Object.assign(globalThis, { Notification: class { static permission = "granted"; }, PushManager: class {} });
+      localStorage.setItem("ovis:next-alerts", "failed");
+    });
+    await open("/");
+    const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) }), again = line.getByRole("button", { name: "Turn alerts on again" });
+    await see(again);
+    for (const one of [line, again, line.getByRole("button", { name: "Dismiss" })]) {
+      const { x, y, width, height } = (await one.boundingBox())!;
+      ok(x >= 0 && x + width <= 320 && y + height <= 568, `${x} ${y} ${width} ${height}`);
+    }
+    // no word of it is cut off, and the page does not move sideways
+    equal(await line.evaluate((line) => [line, ...line.querySelectorAll("*")].some((one) => one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).overflowX !== "visible")), false);
+    ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  } },
+
   "the ring of a phone's message box says how much room is left at a tap, keeps the keyboard where it is, and goes as somebody writes on": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "idle" });
