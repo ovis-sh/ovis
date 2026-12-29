@@ -4817,6 +4817,36 @@ export const WAYS: Ways = {
     deepEqual(pc.typed, []);
   } },
 
+  "a name that is taken from a list in the middle of a text goes in there, and one is taken while a syllable is still composed without losing a letter": { on: "chromium", size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.change("pay", { status: "idle" });
+    pc.commands = [{ name: "review", about: "Look at a pull request" }, { name: "배포", about: "Bring it to the server" }];
+    await open();
+    const rows = page.getByRole("option"), where = (): Promise<number> => box(page).evaluate((field) => (field as HTMLTextAreaElement).selectionStart);
+    await box(page).fill("look at @ and tell me");
+    for (let i = 0; i < " and tell me".length; i++) await page.keyboard.press("ArrowLeft");
+    await page.keyboard.type("READ");
+    await see(rows.filter({ hasText: "README.md" }));
+    await page.keyboard.press("Tab");
+    await until(async () => await box(page).inputValue() === "look at @README.md and tell me");
+    // whoever writes on does so right behind it
+    equal(await where(), "look at @README.md ".length);
+    await page.keyboard.type("first ");
+    equal(await box(page).inputValue(), "look at @README.md first and tell me");
+    // the last syllable is still open as the row is taken
+    await box(page).fill("");
+    await box(page).focus();
+    await page.keyboard.type("/");
+    const keys = await page.context().newCDPSession(page);
+    await keys.send("Input.imeSetComposition", { text: "배", selectionStart: 1, selectionEnd: 1 });
+    await see(rows.filter({ hasText: "배포" }));
+    await rows.filter({ hasText: "배포" }).click();
+    await until(async () => (await box(page).inputValue()).startsWith("/배포"));
+    await page.keyboard.type("now");
+    equal((await box(page).inputValue()).replace(/\s+/g, " "), "/배포 now");
+    deepEqual(pc.typed, []);
+  } },
+
   "a command is found by its letters and its description, /resume opens the list here, and what one printed stands below it": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.change("pay", { status: "done" });
@@ -17278,6 +17308,31 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await page.goBack();
     await see(line.getByText("Ovis v0.6.1 is available."));
     equal(await line.getByText("Pixel").count(), 0);
+  } },
+
+  "each new device has a line of its own, one after the other, also after the line was cut, and none comes again that somebody has put away": { async walk({ page, pc, open }) {
+    const at = Date.now() - 60_000, phone = { id: "j1", name: "Pixel", at, by: "iPhone" }, tablet = { id: "j2", name: "Tablet", at: at + 1_000 };
+    pc.notices = { devices: [phone, tablet] };
+    await open("/");
+    const line = page.getByRole("status").filter({ has: page.getByRole("button", { name: "Dismiss" }) }), of = (name: string): Locator => line.getByText(new RegExp(`^A new device .+: ${name}`));
+    const away = async (name: string): Promise<void> => { while (await of(name).count() > 0) { await line.getByRole("button", { name: "Dismiss" }).tap(); await Bun.sleep(100); } };
+    await see(of("Pixel"));
+    equal(await of("Tablet").count(), 0);
+    pc.off = true;
+    pc.cut();
+    await see(page.locator(".connection"));
+    pc.off = false;
+    await gone(page.locator(".connection"));
+    await see(of("Pixel"));
+    await away("Pixel");
+    await see(of("Tablet"));
+    deepEqual(pc.notices.devices.map(({ id }) => id), ["j2"]);
+    await page.reload();
+    await see(of("Tablet"));
+    equal(await of("Pixel").count(), 0);
+    await away("Tablet");
+    await gone(line);
+    equal(pc.notices.devices.length, 0);
   } },
 
   "one line at the foot of the list tells what somebody ought to know, the weightiest first, until it is put away": { async walk({ page, pc, open }) {
