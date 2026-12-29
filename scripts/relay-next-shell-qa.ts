@@ -102,6 +102,12 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
       if (answer && new URL(request.url).searchParams.get("path")?.endsWith("talk.wav")) parts.push({ range: request.headers.get("range"), status: answer.status });
       return answer;
     };
+    // a picture of 12 MB, whose colours cannot be packed, and a real PDF of one page
+    const side = 2_000, bits = Buffer.alloc(54 + side * side * 3);
+    crypto.getRandomValues(bits.subarray(54, 54 + 65_536));
+    for (let at = 54 + 65_536; at < bits.length; at += 65_536) bits.copyWithin(at, 54, 54 + Math.min(65_536, bits.length - at));
+    bits.write("BM", 0); bits.writeUInt32LE(bits.length, 2); bits.writeUInt32LE(54, 10); bits.writeUInt32LE(40, 14); bits.writeInt32LE(side, 18); bits.writeInt32LE(side, 22); bits.writeUInt16LE(1, 26); bits.writeUInt16LE(24, 28); bits.writeUInt32LE(side * side * 3, 34);
+    writeFileSync(join(folder, "large.bmp"), bits);
     const hears = (): void => { if (window !== window.top) return; const heard: unknown[] = []; Object.assign(window, { heard }); addEventListener("message", ({ data }) => { if (typeof data === "object" && data !== null && "harm" in data) heard.push(data.harm); }); };
     await context.addInitScript(hears);
     const until = async (what: string, is: () => boolean | Promise<boolean>): Promise<void> => { const end = Date.now() + 20_000; while (!await is()) { assert.ok(Date.now() < end, what); await Bun.sleep(100); } };
@@ -180,6 +186,11 @@ await runOnOwnHerdr("the new screens over a relay", async () => {
         const db = await asked(indexedDB.open("ovis-relay"));
         try { return (await asked(db.transaction("devices").objectStore("devices").get(id)) as { private_key: CryptoKey }).private_key.extractable; } finally { db.close(); }
       }, id), false, "the key of this device can be taken out of its store");
+
+      // a large picture comes whole
+      await page.goto(`${at}/file/large.bmp`);
+      await until("the large picture was not drawn", () => page.locator('img[alt="large.bmp"]').evaluate((one) => (one as HTMLImageElement).complete && (one as HTMLImageElement).naturalWidth === 2_000));
+      console.log("A picture of 12 MB comes over the relay.");
 
       // a sound is begun and wound on without all before it, which takes a part of the file over the relay
       await page.goto(`${at}/file/talk.wav`);
