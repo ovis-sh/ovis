@@ -42,8 +42,8 @@ export function drop({ pc, workspace, tab, pane, all }: Held, where: Where): Mov
   const seen = { pane: id, ...all && several && { all: true as const }, from: tab.id, ...run !== undefined && { run } };
   // as it was: a tab of its own at its place, or at its side of the one pane it shared a split with
   const beside = whole ? null : neighbour(tab.shape, id);
-  const back: Back | null = whole ? { do: "own_tab", pane: id, ...all && several && { all: true }, workspace: workspace.id, before: order[order.findIndex((one) => one.id === tab.id) + 1]?.id ?? null } : beside && { do: "put", pane: id, ...beside, in: tab.id };
-  /** Its workspace has nothing else, and goes with it. */
+  const back: Back | null = whole ? workspace.loose ? null : { do: "own_tab", pane: id, ...all && several && { all: true }, workspace: workspace.id, before: order[order.findIndex((one) => one.id === tab.id) + 1]?.id ?? null } : beside && { do: "put", pane: id, ...beside, in: tab.id };
+  /** Its workspace has nothing else, and goes with it: there is no way back into that. */
   const empties = (to: string): string[] => whole && order.length === 1 && to !== workspace.id && !workspace.loose ? [words.empties(nameOf(workspace))] : [];
 
   if (where.on === "pane" || where.on === "tab") {
@@ -55,7 +55,7 @@ export function drop({ pc, workspace, tab, pane, all }: Held, where: Where): Mov
     if (side === "middle") return target.tab.id === tab.id ? { asks: { do: "swap", pane: id, with: at }, says: words.trades(other.title), also: [words.everywhere], back: { do: "swap", pane: id, with: at } } : null;
     if (target.tab.id === tab.id && isBeside(tab.shape, [id], at, side)) return null;
     // a tab of several that has joined another one is not told apart from it any more
-    return { asks: { do: "put", ...seen, beside: at, side, in: target.tab.id }, says: where.on === "tab" ? words.into(other.title) : words.at[side](other.title), also: [words.everywhere, ...empties(target.workspace.id)], back: whole && several ? null : back };
+    return { asks: { do: "put", ...seen, beside: at, side, in: target.tab.id }, says: where.on === "tab" ? words.into(other.title) : words.at[side](other.title), also: [words.everywhere, ...empties(target.workspace.id)], back: whole && (several || empties(target.workspace.id).length > 0) ? null : back };
   }
 
   const to = workspacesOf(pc).find((one) => one.id === where.workspace);
@@ -64,5 +64,5 @@ export function drop({ pc, workspace, tab, pane, all }: Held, where: Where): Mov
   if (whole && isHere) return null;
   // whoever moves an agent to another worktree may think that it works there from now on
   const folder = to.folder, stays = isHere || folder === undefined || pane.folder === folder || pane.folder.startsWith(`${folder}/`) ? [] : [words.keepsIn(pane.folder.split("/").findLast(Boolean) ?? pane.folder)];
-  return { asks: { do: "own_tab", ...seen, workspace: to.id, before }, says: isHere ? words.ownTab : words.ownTabIn(nameOf(to)), also: [...stays, ...empties(to.id)], back };
+  return { asks: { do: "own_tab", ...seen, workspace: to.id, before }, says: isHere ? words.ownTab : words.ownTabIn(nameOf(to)), also: [...stays, ...empties(to.id)], back: empties(to.id).length > 0 ? null : back };
 }

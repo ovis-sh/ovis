@@ -90,7 +90,13 @@ export const MOVE_WAYS: Ways = {
     await see(page.locator("[data-tab='retry-tab'][data-onto]"));
     await see(page.getByText("Right of 재시도 테스트, in this tab"));
     equal(await page.locator("[data-line]").count(), 0);
+    // what is lit waits for the PC here too
+    let answers = Promise.withResolvers<void>();
+    pc.onChange = async (change) => { await answers.promise; return does(change); };
     await page.mouse.up();
+    await until(() => moves(pc).length === 2);
+    await see(page.locator("[data-tab='retry-tab'][data-onto]"));
+    answers.resolve();
     await until(() => shape(pc, "retry-tab") === JSON.stringify({ split: "right", share: .5, first: { pane: "retry" }, second: { pane: "export" } }));
     await see(line(page).getByText("내보내기 버튼 is in checkout-api now"));
     await line(page).getByRole("button", { name: "Go there" }).click();
@@ -99,8 +105,11 @@ export const MOVE_WAYS: Ways = {
     await draws(page, head(page, "export"), tab(page, "pay"), .05, .5);
     await see(page.locator("[data-tab='pay-tab'][data-line=before]"));
     await see(page.getByText("A tab of its own", { exact: true }));
+    answers = Promise.withResolvers<void>();
     await page.mouse.up();
     await until(() => moves(pc).length === 3);
+    await see(page.locator("[data-tab='pay-tab'][data-line=before]"));
+    answers.resolve();
     deepEqual(moves(pc).at(-1), { do: "own_tab", pane: "export", workspace: "checkout", before: "pay-tab", from: "retry-tab", run: "first" });
     await see(page.locator("[data-tab^='made'] >> nth=0"));
     // who is in it goes along
@@ -151,6 +160,44 @@ export const MOVE_WAYS: Ways = {
     await until(async () => await page.locator("[data-tab]").count() === 2);
     await page.waitForTimeout(600);
     deepEqual(pc.layouts.slice(7).map(({ do: what }) => what), ["own_tab"]);
+  } },
+
+  "a pane with a name of its own keeps it, its tab has its name back, and Undo goes once the tab that it stood before is gone or another run began": { ...DESK, async walk({ page, pc, open }) {
+    const does = two(pc), checkout = (): Extract<ReturnType<typeof pc.entities.get>, { kind: "workspace" }> => pc.entities.get("workspace:checkout") as ReturnType<typeof checkout>;
+    pc.change("retry", { named: true });
+    pc.put({ kind: "tab", id: "retry-tab", name: "야간 점검", shape: { pane: "retry" }, alone: null }, { ...checkout(), tabs: ["retry-tab", "pay-tab"] });
+    await begins(page, open);
+    const joins = async (which: Locator): Promise<void> => {
+      await which.hover();
+      await page.mouse.down();
+      const to = (await pane(page, "export").boundingBox())!;
+      await page.mouse.move(to.x + to.width * .5, to.y + to.height * .06, { steps: 8 });
+      await see(light(page));
+      await page.mouse.up();
+    }, undo = line(page).getByRole("button", { name: "Undo" });
+    await joins(tab(page, "retry").getByRole("link"));
+    await undo.click();
+    await until(() => pc.layouts.length === 3);
+    deepEqual(pc.layouts.map(({ do: what }) => what), ["put", "own_tab", "name_tab"]);
+    await see(page.locator("[data-tab='made1-tab']"));
+    await joins(tab(page, "made1").getByRole("link"));
+    await see(undo);
+    // the tab that it stood before goes elsewhere, and nothing in it changes
+    const { tabs, panes } = checkout();
+    pc.put({ ...checkout(), tabs: [], panes: [] }, { ...pc.entities.get("workspace:refund") as ReturnType<typeof checkout>, tabs: [...(pc.entities.get("workspace:refund") as ReturnType<typeof checkout>).tabs, ...tabs], panes: [...(pc.entities.get("workspace:refund") as ReturnType<typeof checkout>).panes, ...panes] });
+    await gone(undo);
+    // nor is there one to what another run did, where the same ids are other panes
+    const answers = Promise.withResolvers<void>();
+    pc.onChange = async (change) => { const made = does(change); await answers.promise; return made; };
+    await draws(page, head(page, "export"), pane(page, "pay"), .1, .5);
+    await page.mouse.up();
+    await until(() => moves(pc).length === 4);
+    pc.put({ ...pc.entities.get("pc") as Pc, run: "second" });
+    await settles(page);
+    answers.resolve();
+    await gone(light(page));
+    await page.waitForTimeout(600);
+    equal(await undo.count(), 0);
   } },
 
   "a pinned tab that joins another one does not pin that, and Undo pins it again": { ...DESK, async walk({ page, pc, open }) {

@@ -1,7 +1,7 @@
 import type { Edge } from "../../protocol/v1.ts";
 import { change } from "../layout.ts";
 import type { PcView } from "../pc.ts";
-import { ownOf } from "../pcs.ts";
+import { ownOf, paneOf } from "../pcs.ts";
 import type { Onto } from "../screens/draw.ts";
 import { isPinned, pinsOf } from "../tab-pins.ts";
 import { follow, likeness } from "./likeness.ts";
@@ -10,7 +10,7 @@ import { type After, standOf, tellMoved } from "./moved.ts";
 import { lamp, screenNow } from "./show.ts";
 import { drop, type Held, type Move, tabWith, type Where } from "./targets.ts";
 
-/** Nothing is given less of the screen than that, the outer quarter of a pane is its side, and one goes over to the next side only so far past the line between them (aim.ts). */
+/** No pane is cut narrower or lower than that, the outer quarter of a pane is its side, and one goes over to the next side only so far past the line between them (aim.ts). */
 const LEAST = { width: 240, height: 120 }, BAND = 0.25, STAYS = 0.05;
 const SIDES: readonly Edge[] = ["left", "right", "up", "down"];
 /** Which side of a pane a point of it means, or its middle, where that is a place. Undefined where no half of it is large enough. */
@@ -81,17 +81,23 @@ export function carry(now: () => readonly PcView[], what: () => Held | undefined
     const { pc, tab, pane } = one, own = ownOf(now()), whole = one.all || "pane" in tab.shape, changesTab = !(asks.do === "swap" || asks.do === "put" && asks.in === tab.id);
     // its pin was one of the tab, which goes on without it, or ends: what it joins is not pinned by that. A tab that goes elsewhere whole takes its own along
     const pinned = isPinned(pc, tab), pins = pinned && changesTab && !(whole && asks.do === "own_tab") && (whole || pane.term !== undefined) ? pinsOf(pc, whole ? tab : { ...tab, shape: { pane: pane.id } }) : [];
-    // what somebody called the tab they called the one pane in it
-    const names = "pane" in tab.shape && asks.do === "put" && tab.name !== null && !pane.named ? tab.name : undefined;
+    // what somebody called the tab they called the one pane in it, unless that has a name of its own
+    const tabName = "pane" in tab.shape && asks.do === "put" ? tab.name ?? undefined : undefined;
+    let names = pane.named ? undefined : tabName;
     const before = standOf(pc, tab.id, pane.id), outcome = await change(pc.address, asks), done = "pane" in outcome;
-    if (done && names !== undefined) await change(pc.address, { do: "name", pane: pane.id, name: names });
+    if (done && names !== undefined) {
+      // or has got one meanwhile
+      const pcNow = now().find(({ address }) => address === pc.address);
+      if (pcNow && paneOf(pcNow, pane.id)?.named || !("pane" in await change(pc.address, { do: "name", pane: pane.id, name: names }))) names = undefined;
+    }
     if (done && pins.length > 0) void import("../tab-pins-edit.ts").then(({ forget }) => forget(own, pins), () => {});
-    tellMoved(now, one, outcome, back, { before, names, pinned: pins.length > 0 } satisfies After);
+    tellMoved(now, one, outcome, back, { before, tabName, names, pinned: pins.length > 0 } satisfies After);
   };
-  const lets = (what: Move, one: Held, lit?: HTMLElement): void => {
+  const lets = (what: Move, one: Held, lit?: Element, mark: [string, string] = ["data-onto", ""]): void => {
     light.waits();
-    lit?.toggleAttribute("data-onto", true);
-    void go(one, what).finally(() => { light.off(); lit?.removeAttribute("data-onto"); });
+    // the hand takes away what it lit as it lets go
+    queueMicrotask(() => lit?.setAttribute(...mark));
+    void go(one, what).finally(() => { light.off(); lit?.removeAttribute(mark[0]); });
   };
   return {
     at: (x, y) => {
@@ -112,7 +118,7 @@ export function carry(now: () => readonly PcView[], what: () => Held | undefined
       return found.where.on === "between" ? undefined : found.on;
     },
     put: (on) => { const one = held(); if (one && move && aimed) { lets(move, one, aimed.area ? undefined : on); move = undefined; } },
-    between: (before) => { const one = held(), it = one && drop(one, { on: "between", workspace: one.workspace.id, before }); if (it && "asks" in it) lets(it, one!); },
+    between: (before) => { const one = held(), it = one && drop(one, { on: "between", workspace: one.workspace.id, before }); if (it && "asks" in it) { const tabs = [...rowOf?.querySelectorAll("[data-tab]") ?? []]; lets(it, one!, before === null ? tabs.at(-1) : tabs.find((tab) => tab.getAttribute("data-tab") === before), ["data-line", before === null ? "after" : "before"]); } },
     off: () => { if (move) dark(); tell(0, 0, []); like?.remove(); },
   };
 }

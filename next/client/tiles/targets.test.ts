@@ -32,8 +32,9 @@ test("a pane goes to a side of another one, says what was seen, and knows the wa
   expect(neighbour(column(leaf("x"), leaf("y"), .3), "y")).toEqual({ beside: "x", side: "down", share: .7 });
   // one that is alone in its tab had that to itself, before the next one
   expect(drop(held(pc, "a"), { on: "pane", pane: "b", at: "right" })).toMatchObject({ back: { do: "own_tab", workspace: "shop", before: "tb" } });
-  // its workspace goes with it, and that is said before
-  expect(drop(held(pc, "g"), { on: "pane", pane: "a", at: "right" })).toMatchObject({ also: ["Moves on all your devices", "till has nothing else in it and leaves the list. Its folder stays."] });
+  // its workspace goes with it, and that is said before: nothing leads back into that
+  expect(drop(held(pc, "g"), { on: "pane", pane: "a", at: "right" })).toMatchObject({ also: ["Moves on all your devices", "till has nothing else in it and leaves the list. Its folder stays."], back: null });
+  expect(drop(held(pc, "g"), { on: "row", address: "", workspace: "shop" })).toMatchObject({ back: null });
 });
 
 test("in the middle of its own tab two change places, and what stands there already goes nowhere", () => {
