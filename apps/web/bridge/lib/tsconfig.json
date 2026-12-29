@@ -9,8 +9,8 @@
     "declaration": true,
     "emitDeclarationOnly": true,
     "rootDir": ".",
-    "outDir": "../../../../../.tsbuild/web-bridge-lib",
-    "tsBuildInfoFile": "../../../../../.tsbuild/web-bridge-lib.tsbuildinfo"
+    "outDir": "../../../../.tsbuild/web-bridge-lib",
+    "tsBuildInfoFile": "../../../../.tsbuild/web-bridge-lib.tsbuildinfo"
   },
   "references": [{ "path": "../../../../packages/crypto/vendor/paseo-e2ee" }, { "path": "../../../../packages/account/tsconfig.web.json" }, { "path": "../../../../packages/crypto/tsconfig.web.json" }, { "path": "../../../../packages/protocol/tsconfig.web.json" }, { "path": "../../../../packages/mux/tsconfig.web.json" }, { "path": "../../../../packages/sdk/tsconfig.web.json" }],
   "include": ["."],

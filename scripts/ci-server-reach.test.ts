@@ -68,7 +68,7 @@ describe("a pull request's reach into the server-side jobs", () => {
         for (const line of (step.run ?? "").split("\n")) {
           for (const word of line.split(/[\s"()]+/)) {
             const path = normalize(word.replace(/^\.\//, ""));
-            if (/^(apps\/(?:host|cli)|server|packages\/(?:protocol|crypto|mux|ghostty-wasm|terminal|hc)|scripts|next)\//.test(path) && existsSync(join(root, path))) for (const test of tests(path)) add(test, `ci.yml ${id}`);
+            if (/^(apps\/(?:host|cli)|server|packages\/(?:protocol|crypto|mux|ghostty-wasm|terminal|hc|api|agents|wire)|apps\/web\/(?:client|bridge|demo|ways)|scripts)\//.test(path) && existsSync(join(root, path))) for (const test of tests(path)) add(test, `ci.yml ${id}`);
           }
         }
       }
@@ -121,7 +121,7 @@ describe("ci.yml and the server-side jobs a change cannot reach", () => {
   it("gives bun test only paths from the repository's root, which match no file of the client's", () => {
     // bun test's bare filter (apps/host/x) also selects every test whose path has it somewhere: ./apps/host/x does not
     const bare = SERVER_JOBS.flatMap((id) => (ci.jobs[id]!.steps ?? []).flatMap((step) => (step.run ?? "").split("\n")))
-      .flatMap((line) => line.split(/[\s"()]+/)).filter((word) => /^(apps\/(?:host|cli)|server|packages\/(?:protocol|crypto|mux|ghostty-wasm|terminal|hc)|scripts|next)\//.test(word));
+      .flatMap((line) => line.split(/[\s"()]+/)).filter((word) => /^(apps\/(?:host|cli)|server|packages\/(?:protocol|crypto|mux|ghostty-wasm|terminal|hc|api|agents|wire)|apps\/web\/(?:client|bridge|demo|ways)|scripts)\//.test(word));
     expect(bare).toEqual([]);
   });
 

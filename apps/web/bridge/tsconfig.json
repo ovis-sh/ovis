@@ -9,8 +9,8 @@
     "declaration": true,
     "emitDeclarationOnly": true,
     "rootDir": ".",
-    "outDir": "../../../../.tsbuild/web-bridge",
-    "tsBuildInfoFile": "../../../../.tsbuild/web-bridge.tsbuildinfo"
+    "outDir": "../../../.tsbuild/web-bridge",
+    "tsBuildInfoFile": "../../../.tsbuild/web-bridge.tsbuildinfo"
   },
   "references": [{ "path": "../../../packages/wire/tsconfig.web.json" }, { "path": "./lib/tsconfig.json" }, { "path": "../tsconfig.web.json" }, { "path": "../../../packages/account/tsconfig.web.json" }],
   "include": ["."],

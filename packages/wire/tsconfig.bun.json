@@ -20,11 +20,5 @@
   "references": [],
   "include": [
     "**/*.ts"
-  ],
-  "exclude": [
-    "**/*.test.ts",
-    "**/*test-helpers.ts",
-    "**/*.fixture.ts",
-    "package.json"
   ]
 }
