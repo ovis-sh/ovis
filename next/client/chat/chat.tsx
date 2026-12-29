@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, LoaderCircle, MessageSquareReply, TextSearch } from "lucide-react";
 import { type ComponentProps, memo, type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
-import { COLLIE, type Entry, type Pane } from "../../protocol/v1.ts";
+import { isCollie, type Entry, type Pane } from "../../protocol/v1.ts";
 import { nameOf as lastOf } from "../box/files.ts";
 import { useBackMeanwhile } from "../back.ts";
 import type { Drafts } from "../drafts.ts";
@@ -17,7 +17,8 @@ import { chatSettings as settings } from "./settings.ts";
 import { t } from "./words.ts";
 import { Unfolded } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
-import { Carded, type Acts, Elapsed, type Live, RowView, Working } from "./entries.tsx";
+import { Carded, CollieHome, Elapsed, RowView, type Acts, type Live, Working } from "./entries.tsx";
+import { NoteRow } from "./notes.tsx";
 import type { ChatReader } from "./reader.ts";
 import type { Place, Revealed } from "./search.tsx";
 import { aboveOf, begunAt, found, GONE_MS, isAbove, isAside, isBack, isEnd, isJoined, isMissing, isPersons, isUnwritten, lastTold, MANY, printedBy, type Row, rowsOf, shown, spent, steady } from "./rows.ts";
@@ -194,7 +195,7 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
     const waits = !known || view?.from !== "record" || (rested && !view.waits) ? null : begins && !(resting && view.waits) ? 1 : 0;
     const printed = view ? [...printedBy(sent, view, has!)] : [], above = view && new Map([...aboveOf(sent, view, has!), ...printed.flatMap(([request, entry]) => entry === null ? [] : [[request, entry] as const])]);
     const silent = new Set(resting ? printed.flatMap(([request, entry]) => entry === null ? [request] : []) : []);
-    return steady(rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: above ?? undefined, queue: view?.queue, has, back, now: known && heard && !failed ? view?.now === true : null }), reader.names).map((row) => row.kind === "sent" && silent.has(row.id) ? { ...row, silent: true } : row);
+    return steady(rowsOf(entries, shown(sent, view, resting).filter(({ what }) => what.kind !== "answer" || what.question.id !== carded), { resting: isDone && view?.from === "record", thinking, begun, waits, above: above ?? undefined, clears: view?.clears, queue: view?.queue, has, back, now: known && heard && !failed ? view?.now === true : null }), reader.names).map((row) => row.kind === "sent" && silent.has(row.id) ? { ...row, silent: true } : row);
   }, [entries, record, sent, view, has, back, resting, rested, over, writing, begun, carded, thinking, known, heard, failed]);
   // one that the record goes on without is told, once that was read again. One at a time. Where nobody knows whether the agent rests, only if it came to a later one
   const lost = view && rested && known ? sent.find((item, at) => isMissing(item, view, sent, has!) && (pane.status !== "unknown" || sent.some(({ entry }, i) => i > at && entry !== undefined))) : undefined, all = useRef(sent);
@@ -305,7 +306,7 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
   useEffect(() => putsKeyboardAway(scroller.current!), []);
   const find = useCallback((): void => { left.current = document.activeElement; setSearching((asked) => asked + 1); }, []);
   useBackMeanwhile(() => setSearching(0), searching > 0 && !search);
-  useKey("find", offer && front ? find : undefined);
+  useKey("find", front ? find : undefined);
   // a page less two lines, to read on from
   const turnPage = (by: -1 | 1) => (): void => { const box = scroller.current; box?.scrollBy({ top: by * Math.max(box.clientHeight - 48, box.clientHeight / 2), behavior: "instant" }); };
   useKey("up", front ? turnPage(-1) : undefined);
@@ -352,7 +353,7 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
     }
     over.abort();
   }, []);
-  useKey("mine", offer && front ? () => void toMine() : undefined);
+  useKey("mine", front ? () => void toMine() : undefined);
   useEffect(() => {
     if (!offer || !pane.agent) return;
     offer([{ id: "find", icon: TextSearch, label: t.findInChat, keys: front ? written("find") : undefined, act: find }, { icon: ArrowUp, label: t.toMine, keys: front ? written("mine") : undefined, act: () => void toMine() }]);
@@ -430,7 +431,7 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
   // the line that says so: the work it does now, or what led to its question
   const liveAt = live?.status === "blocked" ? stand.findLastIndex((row) => row.kind === "work" || (isMine(row) && !isUnread(row) && !isHeld(row))) : newestAt;
   // it waits for the first word of who may say it. A question of its own comes first
-  const empty = view && rows.length === 0, begins = empty && status !== "blocked" && drafts ? pane.agent : null, isCollie = pane.id === COLLIE;
+  const empty = view && rows.length === 0, begins = empty && status !== "blocked" && drafts ? pane.agent : null, ofCollie = isCollie(pane.id);
   const who = pane.agent && <p data-who className="mb-2 flex h-4.5 items-center gap-2 pl-1 text-xs font-medium tracking-tight text-dim"><Mark agent={pane.agent} size={13} tint="text-text" />{shortOf(pane.agent)}</p>;
   const note = "py-2 text-center text-sm text-dim", last = key === null ? undefined : seen.get(key), news = (newest !== undefined && newest.id !== last?.newest && nameOf(newest) !== last?.newest) || wrong.some((id) => !last?.wrong.includes(id));
   const down = useRef<HTMLDivElement>(null), [fits, setFits] = useState(true);
@@ -457,8 +458,8 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
           {!view && !failed && <p className={note}>{known ? t.loading : cut ?? t.connection[connection]}</p>}
           {failed && <p className={`${note} text-blocked`} role="alert">{t.chatFailed} <button type="button" className="min-h-11 px-2 font-medium text-accent" onClick={() => void reader.read()}>{t.tryAgain}</button></p>}
           {empty && !begins && <p className={note}>{t.empty}</p>}
-          {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{isCollie ? t.asksCollie : t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{isCollie ? t.collieMay : `${pc.name} · ${pane.folder}`}</p></div>}
-          <div ref={content} onClickCapture={({ target }) => press(target as Element)} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setNear(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
+          {begins && <div className="py-6 text-center text-balance"><p className="text-[calc(1.375rem*var(--ui))]/tight font-semibold tracking-tight text-strong">{ofCollie ? t.asksCollie : t.begins(shortOf(begins), lastOf(pane.folder))}</p><p className="mt-2 text-sm wrap-anywhere text-dim">{ofCollie ? t.collieMay : `${pc.name} · ${pane.folder}`}</p></div>}
+          <CollieHome.Provider value={ofCollie ? pane.folder : null}><div ref={content} onClickCapture={({ target }) => press(target as Element)} onPointerOver={point} onPointerLeave={() => { if (!touch.matches) setNear(null); }} onPointerDown={() => { selecting.current = getSelection()?.isCollapsed === false; }} onClick={tap}>
             {lines.map(({ row, within, out }, i) => {
               // whether the oldest one here begins its part is not known while there are older ones
               if (row.kind === "gap") return i >= from && <div key="gap" data-gap className="my-4 flex items-center gap-3 before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line"><button ref={gap} type="button" className="min-h-11 text-sm text-accent" disabled={reading === "between"} onClick={() => goOn(readBetween)}>{reading === "between" ? t.loading : t.between}</button></div>;
@@ -477,7 +478,8 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
             {/* where a row of work has it, which may stand here next. An agent can be done a moment before its answer is there: that finds its name and its room, until nobody waits for one any more */}
             {isTold ? <div className="mt-3">{(isMine(newestRow) || isOutside(newestRow) || unnamed) && who}<p className={`${SAYS} pr-1 pl-[calc(13px+.75rem)]`}><Working since={live.since} says={live.says} /></p></div>
               : ((isKept && !inFoot) || (cut && view && !live)) && <div className="mt-3">{isKept && isAsked(newestRow) && <div className={rested ? "invisible" : ""}>{who}</div>}<p className={`${SAYS} px-1`} role="status">{cut}</p></div>}
-          </div>
+            {view?.from === "record" && view.runs?.recap && !live && !isTold && <div className="mt-3"><NoteRow note={{ type: "note", id: "recap", at: null, of: "recap", text: view.runs.recap }} /></div>}
+          </div></CollieHome.Provider>
           {/* in the room below the rows: nothing moves for it. Without the PC, or where the chat could not be read, that is said already */}
           {isSeen && connected && !failed && view && <Late reader={reader} />}
         </div>

@@ -38,6 +38,8 @@ export interface Sent {
   /** Its files are there and its words went after them, maybe from another tab: from then on nobody can take it back. */
   went?: true;
   why?: Extract<Receipt, { result: "refused" }>["why"];
+  /** The PC stopped before Enter, so the draft must be restored without retrying it. */
+  noEnter?: true | undefined;
   /** The words that stood in that line, where a message can take their place. */
   draft?: string | undefined;
   /** Of a message: its conversation and the entry it was there, once the record had it. Somebody may take it back there later. */
@@ -212,11 +214,13 @@ export class Outbox {
   isLoose(request: string): boolean { return this.#writing.has(request) || this.#loose.has(request); }
   /** The same, also of one that is never written down: what this page knows of it is all there is. */
   #isAlone(sent: Sent): boolean { return this.isLoose(sent.request) || !isKept(sent); }
-  /** Takes one back for good. `goes` puts it elsewhere, at once, and says false where it is too late for that. Where another tab was first, or a store that gives no answer has it, it is not asked, and all stays as it is. */
-  async take(request: string, goes: () => boolean): Promise<void> {
+  /** Takes one back for good. `goes` puts it elsewhere, at once, and says false where it is too late for that. Where another tab was first, or a store that gives no answer has it, it is not asked, and all stays as it is. `ended`: also one of which its PC has said what became of it. */
+  async take(request: string, goes: () => boolean, ended = false): Promise<void> {
     // it stands there before it is gone from here: the page may end between the two
     const taken = (): boolean => {
       if (!goes()) return false;
+      // whatever still waits to be written of it finds nothing
+      this.#forgotten.add(request);
       this.#items = this.#items.filter((sent) => sent.request !== request);
       this.#tell();
       return true;
@@ -224,7 +228,7 @@ export class Outbox {
     // no other tab has one that only this page has: it waits for no answer
     if (!this.isLoose(request)) await atOnce([`sent:${request}`, `${TRY}${request}|`], (now) => {
       const kept = now.get(`sent:${request}`) as Sent | undefined;
-      return new Map(kept && isOpen(kept) && taken() ? [...now.keys()].map((key) => [key, undefined]) : []);
+      return new Map(kept && (ended || isOpen(kept)) && taken() ? [...now.keys()].map((key) => [key, undefined]) : []);
     });
     else if (taken()) await this.#erase(request);
   }
@@ -330,7 +334,13 @@ export class Outbox {
       const receipt = await ask(sent, open, gone, () => { never = true; }, far, () => this.#goes(sent, note), async () => this.#own.has(request) ? stopOf(`${sent.address}|${sent.pane}`) : sent.stop).catch(() => null);
       // it was not done now, but another try may have been
       if (receipt?.result === "refused" && receipt.why === "failed" && await this.#never(sent, note)) return this.#settle(request, { state: "unclear" });
-      if (receipt) return this.#settle(request, { state: receipt.result, ...receipt.result === "refused" ? { why: receipt.why, draft: receipt.draft } : receipt.result === "delivered" ? { opened: receipt.opened } : {}, ..."place" in receipt && receipt.place && what.kind === "message" && { what: { ...what, ...receipt.place } } });
+      if (receipt) return this.#settle(request, {
+        state: receipt.result,
+        ...receipt.result === "refused" && { why: receipt.why, draft: receipt.draft },
+        ...receipt.result === "delivered" && { opened: receipt.opened },
+        ...receipt.result === "unclear" && receipt.noEnter && { noEnter: true },
+        ..."place" in receipt && receipt.place && what.kind === "message" && { what: { ...what, ...receipt.place } },
+      });
       // a note that is new to this page may be of a try that another tab has on its way right now, of which that one will tell
       const unsure = !never || (await this.#never(sent, note) && this.#open(request)?.unsure);
       if (!open()) return;

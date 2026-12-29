@@ -5,17 +5,19 @@ import { isAbsolute, join } from "node:path";
 import type { Context } from "../protocol/context.ts";
 import { NO_CONNECTION, PAGE_HOST, PAGE_POLICY } from "../protocol/page.ts";
 import { Find, type Found, type Lined, Lines } from "../protocol/old-lines.ts";
-import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, ConversationChange, AsideQuestion, type Begun, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type HeldPages, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, type Pane, type Pc, type Piece, type Pin, PinChange, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../protocol/v1.ts";
+import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, COLLIE, CollieAbout, ConversationChange, AsideQuestion, type Begun, type Branches, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Event, type Failure, type Finds, type Handed, type HeldPages, isCollie, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, NewCollie, type Models, MOST_BYTES, Mute, type NamedFiles, Now, type OtherPc, OWN_CHROME, type Pane, type Pc, type Piece, type Pin, PinChange, type PutAway, type PutAways, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, TakeBack, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../protocol/v1.ts";
 import { carried } from "./carried.ts";
-import { changes, patch, type Compared } from "./changes.ts";
+import { branches, changes, patch, type Compared } from "./changes.ts";
 import { cutsOf, mayClose, mayEnd, refusesEnd, UNREAD } from "./closing.ts";
 import { agentOf } from "../agents/index.ts";
+import { agentsHere, speaksOf } from "./speaks-all.ts";
 import { Alerts, type Source } from "./alerts.ts";
 import { Asides } from "./aside.ts";
 import { Browsers, type Pages } from "./browser.ts";
 import { Refusal } from "./ask.ts";
 import { Chats } from "./chats.ts";
-import type { Collie } from "./collie.ts";
+import { type Chromes, chromesOf } from "./chromes.ts";
+import type { Collies } from "./collie.ts";
 import { type Begins, BY_CHANGE, type Counts, delivered, isPressed } from "./counts.ts";
 import { Far } from "./far.ts";
 import { Files, MOST_EDITED, Refused, revoked } from "./files.ts";
@@ -35,6 +37,7 @@ import type { Runtime } from "./runtime.ts";
 import { Talk } from "./talk.ts";
 import { Terminals, type Wired } from "./terminals.ts";
 import { Turns } from "./turns.ts";
+import { Passed } from "./passed.ts";
 import { AgentUpdatesService, type DetectedAgent } from "./updates.ts";
 import { keep, Lent, Pieces } from "./upload.ts";
 import { baseOf, PULLED, standsAt } from "./worktrees.ts";
@@ -45,8 +48,8 @@ import { FarWriting, type Source as Writes, telling, Writing } from "./writing.t
 export type Until = (end: () => void) => () => void;
 
 export interface Next {
-  /** Answers a request that was already let in, or null when its path is none of these. `owner`: who asks, as the host knows them; null for the person at this PC. `types`: it may type, not only look, which it is told; what it asks for is let in or refused before. */
-  fetch(request: Request, until?: Until, owner?: string | null, types?: boolean): Promise<Response | null>;
+  /** Answers a request that was already let in, or null when its path is none of these. `owner`: who asks, as the host knows them; null for the person at this PC. `types`: it may type, not only look, which it is told; what it asks for is let in or refused before. `person`: a person asks for sure, and no agent. */
+  fetch(request: Request, until?: Until, owner?: string | null, types?: boolean, person?: boolean): Promise<Response | null>;
   /** Who is to be handed the WebSocket that asks for `url`, or null when there is none there. `owner`: as for `fetch`. */
   socket(url: URL, types: boolean, until?: Until, owner?: string | null): Wired | null;
   /** Has who looks at the terminal of a pane here let go of it, for another program that wants it: `Terminals.giveWay`. */
@@ -79,6 +82,8 @@ export interface Host {
   kept: readonly string[];
   /** What the owner of a device may do now. */
   access(owner: string | null): Access;
+  /** Has `end` called once what the owner may do is over, at once where it is already. Answers how to stop waiting for that. */
+  accessEnds?(owner: string | null, end: () => void): () => void;
   /** Nobody wants to hear of this pane, on this PC or on another one. */
   muted(pane: string, pc?: string): boolean;
   /** Keeps whether that is so, by the id today's Ovis has for the pane. When it cannot, the error says why. */
@@ -93,6 +98,8 @@ export interface Host {
   finish(pane: string): Pane["finish"];
   /** The pane whose agent had this one opened for a task, which the runtime does not know. */
   starter?(pane: string): string | undefined;
+  /** What the agent of a pane handed to those of others, or was handed. `takeBack` takes back one that it gave away: false where there is none. */
+  tasks?: { of(pane: string): Handed[]; takeBack(pane: string, task: string): Promise<boolean> };
   /** How full the memory of its agent's conversation is, where that and its size are known. It is asked for each pane at each reading of the list: whoever answers has it at hand. */
   context?(pane: string): Context | undefined;
   /** How far its agent is with its plan, where it has one. As for `context`, it is at hand. */
@@ -103,6 +110,8 @@ export interface Host {
   handed?(pane: string): Pane["handed"];
   /** The pages beside the panes, where this PC has a browser for them. */
   pages?: Pages | undefined;
+  /** The Chromes of the person's own, where one can be connected. */
+  chromes?: Chromes | undefined;
   typed(pane: string): void;
   seen(pane: string): void;
   /** What tells one run of the runtime from the next, where it is known now. */
@@ -114,19 +123,21 @@ export interface Host {
   ask(pc: string, path: string, signal: AbortSignal, waits: boolean): Promise<Response>;
   /** Says of each that is reached again that it is. */
   onBack?(listener: (pc: string) => void): void;
+  /** Says of each pane whose program ended by itself that it did, by the id today's Ovis has for it, and not of one that somebody closed, nor where all ended at once. */
+  onEnded?(listener: (pane: string) => void): void;
   counts?: Counts;
   /** Whether this agent, which does everything without asking by itself, is to ask. Where nobody says so it is. */
   asks?(agent: string): boolean;
   /** The agents a restart ended. Today's Ovis keeps that record, and which of them were started again since: both offer the same ones, and none is started twice. */
-  stopped?: { offers(): Stopped | undefined; again(asked: Again): Promise<Begun> };
+  stopped?: { offers(): Stopped | undefined; /** Starts none any more once `access` has ended. */ again(asked: Again, access?: AbortSignal): Promise<Begun> };
   /** Installed agent binaries and versions the host already detected, reused by agent update checks. */
   installedAgents?: () => Promise<readonly DetectedAgent[]>;
   /** The alerts of the earlier screens. They know every device, and tell it what these do not know of. `told`: one was told there of the question that the pane asks now; `tell`: it was here. `busy`: somebody uses those screens. */
   alerts?: { subscribed(device: AlertDevice, owner: string | null): void; unsubscribed(endpoint: string): void; told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void; busy(): boolean };
 }
 
-const failure = (status: number, code: string, message: string): Response =>
-  Response.json({ error: { code, message } } satisfies Failure, { status });
+const failure = (status: number, code: string, message: string, more: Pick<Failure["error"], "pane"> = {}): Response =>
+  Response.json({ error: { code, message, ...more } } satisfies Failure, { status });
 
 /** So long after a device said that somebody uses Ovis there, nothing calls. It says so again every 30 seconds. */
 const HERE_MS = 45_000;
@@ -147,6 +158,12 @@ function refusal(error: unknown): Response {
   return failure(500, "failed", "This could not be read or written");
 }
 
+/** Does what somebody asked for, and tells it when their right to that ends. */
+async function whileMay(until: Until | undefined, act: (access: AbortSignal) => Promise<Response>): Promise<Response> {
+  const access = new AbortController(), over = until?.(() => access.abort());
+  try { return await act(access.signal); } finally { over?.(); }
+}
+
 /** What everybody may know of the pages that a person has though their pane is gone: that they are there. */
 const held = (pages: Pages): Pc["pages"] => { const left = pages.left(); return left.length > 0 ? left.map(({ id, pane }) => ({ id, pane })) : undefined; };
 
@@ -159,13 +176,16 @@ const BY_GIT = [["no_commits", /invalid reference: HEAD$/m], ["bad_branch", /is 
 const HOSTS = { "content-type": "text/html; charset=utf-8", "content-security-policy": PAGE_POLICY, [NO_CONNECTION[0]]: NO_CONNECTION[1], "cache-control": "no-cache", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin" };
 /** What is read or written on this PC's own disk. */
 const DISK = /^\/v1\/(?:worktrees|files|load|limits|updates|panes\/[^/]+\/(?:files|pieces|changes|commands|model))$/;
-const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|allows|conversation|stop|now|later|files|pieces|seen|terminal|browser(?:\/pieces)?|find|lines|commands|changes|model|aside|writing|work|view)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
+const COLLIES = /^\/v1\/collies(?:\/([^/]+)(\/gone)?)?$/;
+/** Between two looks whether what a new agent asked is answered. */
+const ASKED_MS = 1_000;
+const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|allows|conversation|stop|now|later|files|pieces|seen|terminal|browser(?:\/pieces)?|find|lines|commands|changes|model|aside|writing|work|handed|view)|chat(?:\/([^/]+)(?:\/(\d+))?)?)$/;
 
 /**
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`. `collie`: whose `runtime`, `chats` and `questions` those given are, where there is one.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), context: host.context?.(pane), plan: host.plan?.(pane), page: host.page?.(pane), handed: host.handed?.(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), only_marks: host.onlyMarks?.() || undefined, pins: host.pins?.all(), ...host.pages && { browses: true, pages: held(host.pages) } }) : undefined, () => host?.pulls?.() ?? true, new Locks(folder && join(folder, "next-locks"), () => host?.locked?.() ?? [])), collie: Collie | null = null): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), context: host.context?.(pane), plan: host.plan?.(pane), page: host.page?.(pane), handed: host.handed?.(pane), asks: host.chromes?.asked(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), only_marks: host.onlyMarks?.() || undefined, pins: host.pins?.all(), chromes: host.chromes?.shown(), ...host.pages && { browses: true, pages: held(host.pages), glances: true } }) : undefined, () => host?.pulls?.() ?? true, new Locks(folder && join(folder, "next-locks"), () => host?.locked?.() ?? [])), collie: Collies | null = null): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]), there = runtime.exec && new FilesThere(runtime.exec);
   const lent = host?.pages && folder ? new Lent(join(folder, "next-page-files")) : null;
   const browsers = host?.pages && new Browsers(host.pages, async (pane, path) => {
@@ -183,11 +203,19 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   const firstsIn = folder && join(folder, "next-first");
   if (firstsIn) sweepFirsts(firstsIn);
   const receipts = new Receipts(folder && join(folder, "next-requests.jsonl")), typed = [runtime, questions, chats, receipts, turns, (pane: string) => host?.typed(pane), () => host?.run()] as const, talk = collie ? collie.talk(...typed) : new Talk(...typed);
-  const later = new Later(chats, talk, receipts, turns, folder && join(folder, "next-later.json"), (owner) => !host || host.access(owner) === "all");
+  const later = new Later(chats, talk, receipts, turns, folder && join(folder, "next-later.json"), (owner) => !host || host.access(owner) === "all", (owner, end) => host?.accessEnds?.(owner, end) ?? (() => {}));
   const agentUpdates = new AgentUpdatesService(host?.installedAgents ? { detect: host.installedAgents } : {});
   /** What types: each checks its body, and answers with a receipt. */
-  const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request, owner: string | null) => Promise<Receipt> | null> = {
-    answer: (pane, body, access) => { const given = Answer.safeParse(body); return given.success ? talk.answer(pane, given.data, access, given.data.back ? undefined : answered(pane)) : null; },
+  const acts: Record<string, (pane: string, body: unknown, access: AbortSignal, request: Request, owner: string | null, person: boolean) => Promise<Receipt> | null> = {
+    answer(pane, body, access, _request, _owner, person) {
+      const given = Answer.safeParse(body).data;
+      if (!given?.question.startsWith(OWN_CHROME)) return given ? talk.answer(pane, given, access, given.back ? undefined : answered(pane)) : null;
+      const { request, question, options: [option, ...more], text, back } = given;
+      if ((option !== "yes" && option !== "no") || more.length > 0 || text || back) return null;
+      // an agent would let itself in
+      if (!person) return Promise.resolve({ request, result: "refused", why: "failed" });
+      return receipts.once(request, async () => access.aborted ? { result: "refused", why: "failed" } : host?.chromes?.answers(question, option === "yes") ? { result: "delivered" } : { result: "gone", now: null });
+    },
     message: (pane, body, access, request) => { const given = Message.safeParse(body); return given.success ? talk.message(pane, given.data, access, spoken(pane, delivered(counts, request, ["chat_send"]))) : null; },
     model: (pane, body, access, request) => { const given = ModelChange.safeParse(body); return given.success ? talk.model(pane, given.data, access, delivered(counts, request, ["model_change"])) : null; },
     allows: (pane, body, access) => { const given = AllowsChange.safeParse(body); return given.success ? talk.allow(pane, given.data, access) : null; },
@@ -265,12 +293,13 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     } catch (error) { return refusal(error); } finally { done?.(); }
   }
 
-  const comparedIn = (asked: URLSearchParams): Compared => { const of = asked.get("of"); return of === "branch" || of === "staged" ? of : of === "commits" ? { base: asked.get("base") ?? "", head: asked.get("head") ?? "" } : "files"; };
+  const comparedIn = (asked: URLSearchParams): Compared => { const of = asked.get("of"); return of === "branch" && asked.get("base") ? { branch: asked.get("base")! } : of === "branch" || of === "staged" ? of : of === "commits" ? { base: asked.get("base") ?? "", head: asked.get("head") ?? "" } : "files"; };
   /** What changed in the pane's repository, or in one file of it. */
   async function changed(pane: string, asked: URLSearchParams): Promise<Response> {
     try {
       const { folder } = await runtime.running(pane), path = asked.get("path");
       if (host?.git?.() === false) return failure(409, "git_unavailable", "git is not installed on this PC");
+      if (asked.has("branches")) return Response.json({ branches: await branches(folder, files) } satisfies Branches, { headers: { "cache-control": "no-store" } });
       if (path === null) return Response.json(await changes(folder, comparedIn(asked), files, (branch, root) => intoOf(list.all().entities, branch, root)) satisfies Changes, { headers: { "cache-control": "no-store" } });
       return new Response(await patch(folder, asked.get("from") ?? "", path, asked.get("was"), files, asked.get("to")), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
     } catch (error) { return refusal(error); }
@@ -310,10 +339,49 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     changing = done.catch(() => {});
     return done;
   } };
+  const passed = new Passed();
+  let isOver = false;
+  collie?.hands(async ({ name, agent, folder: place, text }) => {
+    const never = new AbortController().signal, first = { request: crypto.randomUUID(), text };
+    const went: Parameters<Tells["went"]>[1][] = [];
+    // in the next one its pane and its terminal may be another agent's
+    const before = host?.run();
+    const pane = await begin(inOrder, { do: "new_workspace", folder: place, name, start: { agent, first } }, turns, never, asking(folder, (one) => host?.asks?.(one) ?? true), { place: firstsIn, went: (_, how) => void went.push(how) });
+    void list.news();
+    if (!pane) throw new Error("No terminal was opened for it.");
+    const run = host?.run() ?? before;
+    /** The terminal in the pane, null where that is gone and undefined where it cannot be seen now. */
+    const termNow = (): Promise<string | null | undefined> => runtime.read().then(({ panes }) => panes.find(({ id }) => id === pane)?.term ?? null, () => undefined);
+    let term = await termNow();
+    for (let look = 0; look < 5 && term === undefined && !isOver; look += 1) { await Bun.sleep(ASKED_MS); term = await termNow(); }
+    // started anew while it was being opened: nobody knows in which of the two it is
+    if (before !== undefined && run !== before) term = null;
+    const opened = { pane, ...term && { term }, ...run !== undefined && { run } };
+    if (went.includes("told")) { talk.begun(first.request, true); return { ...opened, told: true }; }
+    /** What it asks first, as whether to trust the folder, is the person's to answer: it is told once that is gone. */
+    const tell = async (request: string): Promise<boolean> => {
+      if (!term) return false;
+      const receipt = await talk.first(pane, { request, text, files: [], agent, term, run }, never);
+      if (receipt.result !== "refused") return true;
+      if (receipt.why !== "question") return false;
+      for (; !isOver; await Bun.sleep(ASKED_MS)) {
+        const now = await termNow();
+        if (now === undefined) continue;
+        // the id of a pane can be given to another one, which is not to be told this
+        if (now !== term) return false;
+        const look = await questions.look(pane).catch(() => undefined);
+        if (look === null) return false;
+        if (look && !look.question) return tell(crypto.randomUUID());
+      }
+      return false;
+    };
+    return { ...opened, told: tell(first.request) };
+  }, () => host?.run());
   async function change(request: Request, until: Until | undefined): Promise<Response> {
     const access = new AbortController(), over = until?.(() => access.abort());
     // the workspace or the tab is there, also where no agent could be started in it
-    const counted: Runtime = { ...inOrder, async change(wanted, signal) { const pane = await inOrder.change(wanted, signal), use = BY_CHANGE[wanted.do]; if (use) counts?.used(request, [use]); return pane; } };
+    let made: string | null = null;
+    const counted: Runtime = { ...inOrder, async change(wanted, signal) { const pane = made = await inOrder.change(wanted, signal), use = BY_CHANGE[wanted.do]; if (use) counts?.used(request, [use]); return pane; } };
     try {
       const wanted = Change.safeParse(await request.json().catch(() => null));
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
@@ -336,7 +404,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const cuts = error instanceof Refusal ? cutsOf(error.kind) : undefined;
       if (cuts) return failure(409, cuts, (error as Refusal).message);
       const why = (error instanceof Error ? error.message : String(error)).replace(/^worktree\.\w+: /, ""), kind = error instanceof Refusal ? error.kind : undefined;
-      return failure(409, BY_GIT.find(([, words]) => words.test(why) || (kind && words.test(kind)))?.[0] ?? "not_done", why);
+      return failure(409, BY_GIT.find(([, words]) => words.test(why) || (kind && words.test(kind)))?.[0] ?? "not_done", why, made === null ? {} : { pane: made });
     } finally {
       over?.();
       // what is being read since before the change does not have it
@@ -351,11 +419,12 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   /** Starts agents again that a restart ended, or lets them be. */
-  async function again(request: Request): Promise<Response> {
+  async function again(request: Request, access: AbortSignal): Promise<Response> {
     const asked = Again.safeParse(await request.json().catch(() => null));
     if (!asked.success) return failure(400, "invalid", "This names no agents to start again");
     if (!host?.stopped) return failure(404, "not_found", "Nobody here knows what a restart ended");
-    const done = await host.stopped.again(asked.data);
+    if (access.aborted) return refusal(revoked());
+    const done = await host.stopped.again(asked.data, access);
     if (!asked.data.counted && done.panes.some(({ result }) => result === "started")) counts?.used(request, ["stopped_restore"]);
     void list.refresh();
     return Response.json(done satisfies Begun);
@@ -398,6 +467,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     lists.set(id + usage, known);
     return known;
   };
+  host?.onEnded?.((pane) => { list.ended(pane); });
   host?.onBack?.((pc) => { for (const usage of ["", "?usage"]) lists.get(pc + usage)?.wake(); });
 
   /** Whether somebody wants to hear of a pane, which everybody is told at once. */
@@ -482,6 +552,35 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return new Response(null, { status: 204 });
   }
 
+  const isAgent = (id: string | undefined): boolean => id === undefined || speaksOf(id) !== undefined;
+  /** The Collies: one more, another name for one, one less, and those that were put away. */
+  async function dogs(request: Request, id: string | undefined, goes: boolean, drives: boolean): Promise<Response> {
+    if (!collie) return failure(404, "not_found", "There is no Collie here");
+    if (request.method === "GET" && id === undefined) return Response.json({ away: collie.away, agents: await agentsHere() } satisfies PutAways, { headers: { "cache-control": "no-store" } });
+    if (request.method !== "POST") return failure(405, "method_not_allowed", "Use POST");
+    if (!drives) return failure(403, "read_only", "This device can only watch");
+    const body = goes ? null : await request.json().catch(() => null);
+    try {
+      if (id === undefined) {
+        const given = NewCollie.safeParse(body);
+        if (!given.success || !isAgent(given.data.agent)) return failure(400, "invalid", "A Collie needs a name of one line, up to 40 signs, a purpose of up to 500, and an agent that it can be");
+        const made = await collie.make(given.data);
+        return made === "working" ? failure(409, "working", "Another Collie is at work") : Response.json(made satisfies Changed);
+      }
+      if (goes && id === COLLIE) return failure(400, "invalid", "The first Collie stays");
+      if (goes) {
+        if (!collie.has(id) && !collie.away.some((one) => one.id === id)) return failure(404, "gone", "This Collie is not there any more");
+        const went = await collie.putAway(id);
+        return typeof went === "string" ? failure(409, went, went === "working" ? "It is still working" : "It waits for an answer") : Response.json(went satisfies PutAway);
+      }
+      if (!collie.has(id)) return failure(404, "gone", "This Collie is not there any more");
+      const given = CollieAbout.safeParse(body);
+      if (!given.success || !isAgent(given.data.agent)) return failure(400, "invalid", "A Collie needs a name of one line, up to 40 signs, a purpose of up to 500, and an agent that it can be");
+      const busy = await collie.change(id, given.data);
+      return busy ? failure(409, busy, busy === "working" ? "It is still working" : "It waits for an answer") : Response.json({ pane: id } satisfies Changed);
+    } catch (error) { return failure(500, "failed", error instanceof Error ? error.message : String(error)); } finally { void list.refresh(); }
+  }
+
   /** What a page went on without, for who looks into the log. */
   async function late(request: Request, drives: boolean): Promise<Response> {
     const given = Late.safeParse(await request.json().catch(() => null)).data;
@@ -525,7 +624,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
 
   return {
     alerts: { has: (endpoint) => push?.has(endpoint) ?? false, tells: (...asked) => alerts?.tells(...asked) ?? false, wish(endpoint, wishes) { push?.wish(endpoint, wishes); }, drop(endpoint) { push?.drop(endpoint); alerts?.follow(); } },
-    async stop() { talk.end(); const left = collie?.stop(); alerts?.end(); terminals.stop(); later.stop(); agentUpdates.stop(); await Promise.all([left, asides.stop()]); },
+    async stop() { isOver = true; talk.end(); const left = collie?.stop(); alerts?.end(); terminals.stop(); later.stop(); agentUpdates.stop(); await Promise.all([left, asides.stop()]); },
     giveWay: (own) => terminals.giveWay(own),
     refusesEnd: (look) => refusesEnd(look, list),
     socket({ pathname, searchParams }, types, until, owner = null) {
@@ -534,19 +633,29 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       return what === "terminal" ? terminals.connect(decodeURIComponent(pane!), searchParams, types, until)
         : what === "browser" ? browsers?.connect(decodeURIComponent(pane!), searchParams, types, until) ?? null : null;
     },
-    async fetch(request, until, owner = null, types = true) {
-      const { pathname, searchParams } = new URL(request.url);
+    async fetch(request, ends, owner = null, types = true, person = false) {
+      const { pathname, searchParams } = new URL(request.url), until = passed.until(ends, owner, searchParams.get("access"));
       if (!pathname.startsWith("/v1/")) return null;
       const use = (method: string): Response | null => request.method === method ? null : failure(405, "method_not_allowed", `Use ${method}`);
       if (pathname === "/v1/events") return use("GET") ?? news(searchParams, until, owner, types);
       if (pathname === "/v1/mute") return use("POST") ?? mute(request);
       if (pathname === "/v1/lock") return use("POST") ?? lock(request);
       if (pathname === "/v1/pin") return use("POST") ?? pin(request);
+      if (pathname === "/v1/access/ended") return use("POST") ?? (passed.ended(owner, searchParams.get("access") ?? "") ? new Response(null, { status: 204 }) : failure(400, "invalid", "Say with `access` whose"));
       if (pathname === "/v1/look") return use("POST") ?? look(request, owner);
       if (pathname === "/v1/pages") return use("POST") ?? Response.json({ pages: host?.pages?.left().map(({ id, url, title }) => ({ id, url, title })) ?? [] } satisfies HeldPages, { headers: { "cache-control": "no-store" } });
+      if (pathname === "/v1/chromes") {
+        if (!host?.chromes) return failure(404, "not_found", "No Chrome can be connected to this PC");
+        const access = new AbortController(), done = until?.(() => access.abort());
+        try {
+          const answer = await chromesOf(host.chromes, request, types, person, access.signal);
+          if (request.method === "POST") void list.news();
+          return answer ?? refusal(revoked());
+        } finally { done?.(); }
+      }
       if (runtime.elsewhere && DISK.test(pathname) && !(there && pathname === "/v1/files" && request.method === "GET")) return failure(404, "elsewhere", "The files of that machine are not on this PC");
       if (pathname === "/v1/layout") return use("POST") ?? change(request, until);
-      if (pathname === "/v1/stopped") return use("POST") ?? again(request);
+      if (pathname === "/v1/stopped") return use("POST") ?? whileMay(until, (access) => again(request, access));
       if (pathname === "/v1/limits") return use("GET") ?? list.readLimits().then(() => new Response(null, { status: 204 }));
       if (pathname === "/v1/load") return use("GET") ?? Response.json(await load() satisfies Load, { headers: { "cache-control": "no-store" } });
       if (pathname === "/v1/updates") {
@@ -585,18 +694,21 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
         host?.here?.(here());
         return new Response(null, { status: 204 });
       }
+      const ofCollies = COLLIES.exec(pathname);
+      if (ofCollies) return dogs(request, ofCollies[1], ofCollies[2] !== undefined, types);
       const [found, id, what, entry, n] = PANE.exec(pathname) ?? [];
       if (!found) return failure(404, "not_found", `There is no ${pathname}`);
       if (what === "browser" && !browsers || what === "browser/pieces" && !lent) return failure(404, "not_found", "No web pages are shown on this PC");
       if (what === "terminal" || what === "browser") return failure(426, "upgrade_required", "This is a WebSocket, whose address says who looks and with what room");
       const pane = decodeURIComponent(id!);
+      if (isCollie(pane) && !collie?.has(pane)) return failure(404, "gone", "This Collie is not there any more");
       if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (n !== undefined) return use("GET") ?? picture(request, pane, entry!, Number(n), searchParams);
       if (entry === "search") return use("GET") ?? search(pane, searchParams);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
       if (what === "view") return use("GET") ?? talk.views(pane).then((views) => views === null ? failure(404, "not_found", `Nobody knows where the agent in ${pane} has its line`) : Response.json(views satisfies Viewing), () => failure(503, "not_told", `What stands in ${pane} cannot be seen just now`));
-      if (what === "work") return use("GET") ?? chats.work(pane, { pages: searchParams.has("pages"), steps: searchParams.has("steps") }).then((work) => Response.json(work satisfies Work), () => failure(500, "failed", `What the agent of ${pane} works on cannot be read now`));
+      if (what === "work") return use("GET") ?? chats.work(pane, { pages: searchParams.has("pages"), steps: searchParams.has("steps"), sides: searchParams.has("sides") }).then((work) => { const handed = searchParams.has("handed") ? host?.tasks?.of(pane) ?? [] : []; return Response.json({ ...work, ...handed.length > 0 && { handed } } satisfies Work); }, () => failure(500, "failed", `What the agent of ${pane} works on cannot be read now`));
       if (what === "writing") return use("GET") ?? streamed(until, ({ tell, atEnd }) => atEnd(follow(writing, pane, undefined, tell)));
       if (what === "model" && request.method === "GET") return models(pane, searchParams.get("program"));
       if (what === "files" && request.method === "GET") {
@@ -614,23 +726,26 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const refused = use("POST");
       if (refused) return refused;
       if (what === "files") {
-        const path = await runtime.running(pane).then(({ folder }) => keep(folder, searchParams.get("name") ?? "", request.body)).catch(() => undefined);
-        return path ? Response.json({ path } satisfies Uploaded)
-          : path === null ? failure(413, "too_large", "A file may have 32 MB") : failure(500, "failed", "The file could not be kept");
+        return whileMay(until, async (access) => {
+          const path = await runtime.running(pane).then(({ folder }) => keep(folder, searchParams.get("name") ?? "", request.body, access)).catch(() => undefined);
+          return path ? Response.json({ path } satisfies Uploaded)
+            : path === null ? failure(413, "too_large", "A file may have 32 MB") : access.aborted ? refusal(revoked()) : failure(500, "failed", "The file could not be kept");
+        });
       }
       if (what === "pieces" || what === "browser/pieces") {
         const [name, of, by, sum] = ["name", "of", "by", "sum"].map((key) => searchParams.get(key) ?? "") as [string, string, string, string], at = Number(searchParams.get("at")), size = Number(searchParams.get("size")), wrong = (): Response => failure(400, "invalid", "This is no piece of a file");
         if (size > MOST_BYTES) return failure(413, "too_large", "A file may have 32 MB");
         if (!/^[\w-]{8,100}$/.test(of) || !/^\w{0,20}$/.test(sum) || !Number.isInteger(size) || !Number.isInteger(at) || at < 0) return wrong();
         if (what === "browser/pieces") lent!.stays(of);
-        const ends = pieces.begins(of, by), waits = typeof ends === "number" ? { waits: ends } : {};
-        try {
-          const piece = typeof ends === "number" || !searchParams.has("at") ? null : new Uint8Array(await request.arrayBuffer());
+        const turn = pieces.begins(of, by), waits = typeof turn === "number" ? { waits: turn } : {};
+        return whileMay(until, async (access) => { try {
+          const piece = typeof turn === "number" || !searchParams.has("at") ? null : new Uint8Array(await request.arrayBuffer());
           if (at + (piece?.byteLength ?? 0) > size) return wrong();
-          const there = await (piece ? pieces.add(of, sum, size, at, piece, async (whole) => what === "pieces" ? keep((await runtime.running(pane)).folder, name, whole) : lent!.keep(name, whole, of)) : pieces.there(of, sum, size));
+          if (piece && access.aborted) return refusal(revoked());
+          const there = await (piece ? pieces.add(of, sum, size, at, piece, async (whole) => what === "pieces" ? keep((await runtime.running(pane)).folder, name, whole, access) : lent!.keep(name, whole, of, access), access) : pieces.there(of, sum, size));
           if (there !== null) return Response.json((typeof there === "number" ? { there, ...waits } : { there: size, path: there }) satisfies Piece);
-        } catch { /* as where it is not kept */ } finally { if (typeof ends === "function") ends(); }
-        return failure(500, "failed", "The file could not be kept");
+        } catch { /* as where it is not kept */ } finally { if (typeof turn === "function") turn(); }
+        return access.aborted ? refusal(revoked()) : failure(500, "failed", "The file could not be kept"); });
       }
       if (what === "seen") {
         const given = Seen.safeParse(await request.json().catch(() => null));
@@ -640,6 +755,15 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       }
       if (what === "find" || what === "lines") return old(what, pane, request, until);
       const access = new AbortController(), done = until?.(() => access.abort());
+      if (what === "handed") {
+        try {
+          const given = TakeBack.safeParse(await request.json().catch(() => null));
+          if (access.signal.aborted) return refusal(revoked());
+          if (!given.success) return failure(400, "invalid", "This is no task");
+          const taken = await host?.tasks?.takeBack(pane, given.data.task).catch(() => false);
+          return taken ? new Response(null, { status: 204 }) : failure(404, "not_found", `The agent of ${pane} gave away no such task`);
+        } finally { done?.(); }
+      }
       if (what === "aside") {
         const given = AsideQuestion.safeParse(await request.json().catch(() => null));
         if (given.success) return asides.ask(pane, given.data, access, done);
@@ -649,7 +773,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       // it may answer before the receipt is there
       writing.expect(pane);
       try {
-        const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request, owner);
+        const receipt = await acts[what]!(pane, await request.json().catch(() => null), access.signal, request, owner, person);
         if (!receipt) return failure(400, "invalid", `This is no ${what}`);
         if (what === "message" && receipt.result !== "refused") list.expect(pane);
         writing.expect(pane);

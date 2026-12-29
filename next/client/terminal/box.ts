@@ -218,7 +218,7 @@ export class TerminalBox {
   constructor(private readonly box: HTMLElement, private readonly host: HTMLElement, private readonly opened: Opened) {
     this.view = openTerminal(host, {
       font: settings.font, size: this.#size, lineHeight: settings.lineHeight, colors: colorsNow(), wheelSpeed: settings.wheelSpeed, pictures: settings.pictures ?? opened.keeps, touch,
-      pc: opened.pc, pane: opened.pane, agent: opened.agent, whole: opened.whole, asks: opened.asks, copiesMarks: opened.copies, lines: this.#lines, marksItself: this.#marksItself,
+      pc: opened.pc, pane: opened.pane, agent: opened.agent, isConsole: () => this.line?.isConsole() ?? false, whole: opened.whole, asks: opened.asks, copiesMarks: opened.copies, lines: this.#lines, marksItself: this.#marksItself,
       key: () => true,
       held: () => this.#shown.latch.held,
       used: () => this.pressed(),
@@ -232,8 +232,6 @@ export class TerminalBox {
       copies: (text) => { if (settings.copies) void (async () => navigator.clipboard.writeText(text))().catch(() => this.#show({ copy: { text } })); },
       secret: (question) => this.#show({ question }),
       roundTrip: () => this.line.roundTrip(),
-      // the first key may come before the line is there
-      predicts: { mode: () => settings.predicts, underline: () => settings.underlines, allowed: () => this.line?.byItself() ?? false },
       drawn: () => {
         // before a key can come: without the mark Ctrl+C is the program's
         queueMicrotask(() => this.#long?.drawn());
@@ -253,8 +251,6 @@ export class TerminalBox {
     if (opened.keeps && read && read.run === opened.run) this.#reads = read.reads;
     this.line = new TerminalConnection(opened.url, { show: this.#screen, print: (bytes) => this.view.write(bytes), resized: () => this.view.resized() }, this.#room, opened.keeps ? HISTORY_LINES : 0, settings.wide === "fit" && !(shares() && !isHere()) ? "always" : "alone", { hasAgent: () => opened.agent() !== null, hides: () => this.view.asks(), question: opened.question }, before?.at);
 
-    // what is drawn ahead goes with the line that was to answer it, and as somebody else comes
-    this.#off.push(this.line.subscribe(() => { if (!this.line.byItself()) this.view.unguess(); }));
     this.#finder = new Finder(this.view, opened.keeps, opened.finds, { count: (found) => this.#show({ found }), behind: this.#behind });
     this.#place = touch ? null : new Place(host);
     this.#long = opened.keeps || touch ? null : new LongMark(host, this.view, opened.lines, (event) => this.view.holds(event) && this.line.line().types && (event.shiftKey || event.altKey || !this.#marksItself()), this.#behind, () => this.#place?.now());
@@ -288,12 +284,7 @@ export class TerminalBox {
       this.#forget();
     };
     box.addEventListener("mousedown", pressed, true);
-    let ahead = `${settings.predicts} ${settings.underlines}`;
     const follow = subscribeSettings(() => {
-      // what is drawn ahead was so as chosen before. Else it stays: it begins again only with the next line
-      const now = `${settings.predicts} ${settings.underlines}`;
-      if (now !== ahead) this.view.unguess();
-      ahead = now;
       const { wide } = settings, isOther = wide !== this.#wide, wasLent = this.#lent;
       this.#wanted = settings.size;
       // whatever else was chosen, the size somebody gave this one stays
@@ -401,10 +392,12 @@ export class TerminalBox {
     const finds = this.#finder.drop();
     if (this.#moves) return this.#return();
     if (finds || this.#jumped) return void this.#finder.toEnd();
-    const { left, top, width, height } = this.box.getBoundingClientRect(), at = { clientX: left + width / 2, clientY: top + height / 2 };
-    for (let left = this.#up; left > 0; left--) this.view.wheel(1, at);
+    const { left, top, width, height } = this.box.getBoundingClientRect(), at = { clientX: left + width / 2, clientY: top + height / 2 }, turned = this.#up;
+    for (let left = turned; left > 0; left--) this.view.wheel(1, at);
     this.#up = 0;
     this.#look();
+    // a program that reads the wheel is back by that. Where the runtime has moved its own lines, those that came since lie further down
+    if (turned > 0 && !this.opened.keeps) void this.#finder.toEnd();
   }
   /** Shows the page before or after this one, two lines of which stay in sight. Where no old lines are kept, that is the program's to do. */
   turnPage(by: -1 | 1): void {
@@ -436,7 +429,9 @@ export class TerminalBox {
       }
       const by = this.#by;
       this.#by = 0;
-      const said = await askLines(this.opened.lines, { by }, within(LINES_MS));
+      const step = askLines(this.opened.lines, { by }, within(LINES_MS));
+      this.#finder.after(step);
+      const said = await step;
       // a step that was on its way as somebody went back has moved the lines all the same
       if (this.#returns) continue;
       // what was turned while nobody answered is not made up for later
@@ -449,7 +444,11 @@ export class TerminalBox {
     this.#returns = this.#moves;
   }
   /** Goes to the next place of `text`, up from what shows or from the last one, or down. */
-  find(text: string, to: "up" | "down"): void { void this.#finder.go(text, to); }
+  find(text: string, to: "up" | "down"): void {
+    // what was turned before and is not asked for yet would lead away from there
+    this.#by = 0;
+    void this.#finder.go(text, to);
+  }
   unfind(): void { this.#finder.end(); }
   /** The size of letters somebody chose, whatever it takes to show a larger terminal whole. */
   get size(): number { return this.#wanted; }
@@ -597,6 +596,8 @@ export class TerminalBox {
     else if (this.#shown.marked && this.opened.copies()) this.#moved ??= setTimeout(() => this.#forget(), MOVED_MS);
     if (!this.line.type(bytes, this.#shown.question !== null, whole)) return;
     const [, turned, page] = this.opened.keeps ? [] : WHEEL.exec(said) ?? [];
+    // whoever turns again is not at the end that was asked for before: its answer would say so
+    if (turned || page) this.#finder.drop();
     if (turned || page) this.#up = Math.max(0, this.#up + (turned === "4" || page === "5" ? 1 : -1) * (page ? Math.ceil(this.view.rows / (this.view.oneRow ? 1 : HERDR_MOUSE_SCROLL_LINES)) : 1));
     // who types is taken to the newest line by the runtime too
     else if (bytes[0] !== 0x1b) { this.#up = 0; this.#jumped = false; this.#return(); }

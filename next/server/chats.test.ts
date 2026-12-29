@@ -732,8 +732,9 @@ it("tells with the end of a record in a long turn when a person wrote last, whic
 });
 
 it("looks at which record a Codex pane is in without a page of each that may be its own: of one that grew it reads what that got", async () => {
-  const home = mkdtempSync(join(tmpdir(), "chats-")), before = process.env["CODEX_HOME"], list = new Database(join(home, "state_5.sqlite"));
-  process.env["CODEX_HOME"] = home;
+  const home = mkdtempSync(join(tmpdir(), "chats-")), NAMES = ["HOME", "USERPROFILE", "CODEX_HOME"], before = NAMES.map((name) => process.env[name]), list = new Database(join(home, "state_5.sqlite"));
+  // the person's own folder too: their real rollouts would be read as well
+  for (const name of NAMES) process.env[name] = home;
   try {
     list.run("CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, source TEXT, archived INTEGER, updated_at INTEGER)");
     const idOf = (name: string): string => `01a2a9bf-0000-7000-8000-00000000000${name}`, at = (name: string): string => join(home, `rollout-${idOf(name)}.jsonl`), line = (payload: object): string => `${JSON.stringify({ type: "response_item", payload })}\n`;
@@ -758,7 +759,7 @@ it("looks at which record a Codex pane is in without a page of each that may be 
     expect([first, await look()]).toEqual([[true, 23], [true, 2]]);
   } finally {
     list.close();
-    if (before === undefined) delete process.env["CODEX_HOME"]; else process.env["CODEX_HOME"] = before;
+    for (const [at, name] of NAMES.entries()) if (before[at] === undefined) delete process.env[name]; else process.env[name] = before[at];
     rmSync(home, { recursive: true, force: true });
   }
 });
@@ -793,7 +794,7 @@ it("tells the end of a pane's record and what goes on after it, both anew once i
     expect([(await chats.work("p")).pages, (await chats.work("p", { pages: true })).pages?.map(({ title }) => title)]).toEqual([undefined, ["plan.html"]]);
     // a helper has a record of its own
     appendFileSync(file, line("assistant", [{ type: "tool_use", id: "t2", name: "Agent", input: { description: "Read the till" } }]) + line("user", [{ type: "tool_result", tool_use_id: "t2", content: "" }], { toolUseResult: { status: "async_launched", agentId: "a1" } }));
-    expect((await chats.work("p", { steps: true })).tasks[0]).toEqual({ id: "a1", title: "Read the till", state: "runs", began: expect.any(Number), ended: null });
+    expect((await chats.work("p", { steps: true })).tasks[0]).toEqual({ id: "a1", title: "Read the till", state: "runs", began: expect.any(Number), ended: null, kind: "helper" });
     expect(await chats.helper("p", "a1", {})).toBeNull();
     const its = join(home, "projects/-shop/a/subagents/agent-a1.jsonl"), reads = (id: string, path: string): string => line("assistant", [{ type: "tool_use", id, name: "Read", input: { file_path: path } }], { isSidechain: true });
     mkdirSync(join(its, ".."), { recursive: true });
@@ -804,6 +805,8 @@ it("tells the end of a pane's record and what goes on after it, both anew once i
     expect([entries.map(({ type }) => type), task?.title, task?.state]).toEqual([["user", "tool"], "Read the till", "runs"]);
     appendFileSync(its, reads("r2", "/shop/tax.ts"));
     expect(await step(true)).toEqual([true, "/shop/tax.ts"]);
+    appendFileSync(its, line("assistant", null, { isSidechain: true, message: { model: "claude-opus-5-6", usage: { input_tokens: 200, cache_read_input_tokens: 41_000 }, content: [] } }));
+    expect((await chats.work("p", { steps: true })).tasks[0]).toMatchObject({ model: "Opus 5.6", tokens: 41_200, step: "/shop/tax.ts" });
     const more = (await chats.helper("p", "a1", { conversation: conversation!, after: after! }))!, tool = more.entries.at(-1)!;
     expect([more.fresh, tool]).toEqual([false, expect.objectContaining({ type: "tool", summary: "/shop/tax.ts" })]);
     // it is no entry of the pane's own conversation, and no way to another file

@@ -8,7 +8,7 @@ import type { Grid, Terminal } from "./terminal.ts";
  * makes its title. `terminal` is another one where a pane's id was given again, and where its agent was started
  * anew or went to another conversation, as far as the runtime tells.
  */
-export type Found = Omit<Pane, "title" | "topic"> & { given: string | null; titled: string | null; terminal: string; /** When its terminal was made, where the runtime may give `term` out again. */ made?: number | undefined };
+export type Found = Omit<Pane, "title" | "topic"> & { given: string | null; titled: string | null; /** What its agent told the runtime that it calls the conversation: that and nothing else. */ reported?: string; terminal: string; /** When its terminal was made, where the runtime may give `term` out again. */ made?: number | undefined; /** Where its shell stays while what it runs is in `folder`. */ shellIn?: string | undefined };
 
 /** What a runtime shows now: its workspaces, and their panes, in the order to show them. */
 export interface Reading {
@@ -61,6 +61,8 @@ export interface Runtime {
   readonly kind: Pc["runtime"];
   /** It hands on what a program says of its work in the background. For one that says nothing its record tells that, and where this does not its screen too. */
   readonly tellsBackground?: true;
+  /** Its terminals are consoles of Windows, held without a word of which keys a program asks for: a Ctrl+Enter is written as that console has it. */
+  readonly console?: true;
   /** The name of the other machine its programs run on: no folder, no record and no process it names is one of this PC. */
   readonly elsewhere?: string;
   /** Runs a program on that machine, as its person, and answers how it ended and what it said, `cut` where that was too much. */

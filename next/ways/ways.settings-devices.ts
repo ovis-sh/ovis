@@ -2,7 +2,7 @@ import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
 import type { Pc } from "../protocol/v1.ts";
 import type { ScriptedPc } from "./server.ts";
-import { gone, see, until, type Ways } from "./ways.ts";
+import { blocks, gone, letsGo, see, until, type Ways } from "./ways.ts";
 
 const DESKTOP = { size: { width: 1280, height: 860 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
 const PHONE = { size: { width: 390, height: 844 } } as const;
@@ -70,6 +70,41 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(page.locator(".pane"));
     ok(page.url().endsWith("/pane/count"));
     equal(pc.dev.devices.length, 1);
+  } },
+
+  "a code or a token in a place of the history from before the update lets a browser in as somebody goes back to it, and leaves the address": { ...PHONE, async walk({ page, pc, open }) {
+    for (const [from, to] of [["/next/pane/pay?pair=123456", "/pane/pay"], [`/next/#auth=${encodeURIComponent(pc.dev.token)}`, "/"]] as const) {
+      pc.dev.signedOut = true;
+      shows(pc, "123456");
+      await open("/pane/count");
+      await see(page.getByRole("button", { name: "Open Ovis" }).or(page.getByText("Have an access token instead?")).first());
+      await page.evaluate((from) => { history.replaceState(null, "", from); history.pushState(null, "", "/pane/count"); }, from);
+      await page.goBack();
+      await until(() => !pc.dev.signedOut);
+      await until(() => { const { pathname, search, hash } = new URL(page.url()); return pathname + search + hash === to; }).catch(() => equal(page.url(), to, from));
+    }
+  } },
+
+  "a code that somebody goes back to while the page still starts lets the browser in too": { ...PHONE, async walk({ page, pc, open }) {
+    pc.dev.signedOut = true;
+    shows(pc, "123456");
+    await open("/pane/count");
+    const door = page.getByText("Have an access token instead?");
+    await see(door);
+    await page.evaluate(() => { history.replaceState(null, "", "/next/pane/pay?pair=123456"); history.pushState(null, "", "/pane/count"); });
+    // what this device keeps is slow to come, and the door waits for it
+    const other = await page.context().newPage();
+    await blocks(other);
+    await page.addInitScript("{ const add = window.addEventListener; window.addEventListener = function (kind, ...how) { if (kind === 'popstate') window.hears = true; return add.call(window, kind, ...how); }; }");
+    await page.reload({ waitUntil: "commit" });
+    await until(() => page.evaluate<boolean>("window.hears === true"));
+    equal(await door.count(), 0);
+    await page.evaluate("history.back()");
+    await until(() => new URL(page.url()).pathname === "/pane/pay");
+    equal(await door.count(), 0);
+    await letsGo(other);
+    await until(() => !pc.dev.signedOut);
+    await until(() => !page.url().includes("pair"));
   } },
 
   "the code of a QR code and the token of a bookmark let a browser in at once, and stay out of the address": { ...PHONE, async walk({ page, pc, open }) {
@@ -150,14 +185,18 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
 
   "a window whose door is still on its way as another one lets the browser in waits for a press too": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    // what the worker of the page fetches goes past a route in WebKit
+    await page.addInitScript("delete Navigator.prototype.serviceWorker");
     await open("/pane/count");
     await see(page.locator(".pane"));
-    let come = (): void => {};
+    let come = (): void => {}, asked = 0;
     const held = new Promise<void>((done) => { come = done; });
-    await page.context().route(/\/next\/assets\/door-[^/]*\.js/, async (route) => { await held; await route.continue(); });
+    await page.context().route(/\/next\/assets\/door-[^/]*\.js/, async (route) => { asked += 1; await held; await route.continue(); });
     pc.dev.signedOut = true;
     pc.cut();
     await gone(page.locator(".pane"));
+    // the door is on its way, and held
+    await until(() => asked > 0);
     shows(pc, "123456");
     ok(await page.evaluate(() => fetch("/api/devices/pair", { method: "POST", headers: { "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ code: "123456" }) }).then((answer) => answer.ok)));
     const enters = page.getByRole("button", { name: "Open Ovis" });
@@ -736,7 +775,7 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(asked);
     await isSheet(asked);
     await until(() => asked.getByRole("button", { name: "Cancel" }).evaluate((no) => no === no.ownerDocument.activeElement));
-    // beside it is no as well
+    // beside it is no as well, however soon, where the finger had not pressed before
     await page.touchscreen.tap(size.width / 2, 100);
     await gone(asked);
     await see(settings.getByText("My Phone"));
@@ -747,9 +786,12 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     bare(pc);
     pc.tailscale = "missing";
     pc.dev.relayWaits = true;
-    await open("/");
+    await open("/settings/devices");
     const sheet = page.getByRole("dialog", { name: "Add a connection" }), qr = sheet.getByRole("img", { name: "QR code that pairs a phone through the relay" }), turnOn = sheet.getByRole("button", { name: "Turn on" });
-    await page.getByRole("link", { name: "Connect your phone" }).click();
+    const search = page.getByRole("searchbox", { name: "Search settings" }), starts = page.getByRole("button", { name: "Connect your phone" });
+    for (const sought of ["phone connect", "add pc", "pair code"]) { await search.fill(sought); await see(starts); }
+    await search.fill("");
+    await starts.click();
     // what it is for, what it closes and what it may cost stand there before anything is on
     await see(sheet.getByText("Reach this PC from anywhere."));
     await see(sheet.getByText("New browsers will then need a code."));
@@ -786,8 +828,8 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     // on already, it takes no other press; and the page loaded anew asks the PC for nothing
     pc.dev.pendingCode = null;
     await page.goto("about:blank");
-    await open("/");
-    await page.getByRole("link", { name: "Connect your phone" }).click();
+    await open("/settings/devices");
+    await page.getByRole("button", { name: "Connect your phone" }).click();
     await see(qr);
     equal(await warning.count(), 0);
     const made = pc.dev.pairCounter;
@@ -800,8 +842,8 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
   "an address that Tailscale has for this PC comes first for a phone, and the relay after it": { ...DESKTOP, async walk({ page, pc, open }) {
     bare(pc);
     pc.servingUrl = "https://workstation.tail1234.ts.net";
-    await open("/");
-    await page.getByRole("link", { name: "Connect your phone" }).click();
+    await open("/settings/devices");
+    await page.getByRole("button", { name: "Connect your phone" }).click();
     const sheet = page.getByRole("dialog", { name: "Add a connection" }), qr = sheet.getByRole("img", { name: "QR code that pairs a device with this PC" });
     await see(qr);
     await see(sheet.getByText("https://workstation.tail1234.ts.net"));
@@ -822,8 +864,8 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
   "whoever wants a phone here without the relay is led through each step of Tailscale, down to a QR code": { ...DESKTOP, async walk({ page, pc, open }) {
     bare(pc);
     pc.tailscale = "missing";
-    await open("/");
-    await page.getByRole("link", { name: "Connect your phone" }).click();
+    await open("/settings/devices");
+    await page.getByRole("button", { name: "Connect your phone" }).click();
     const sheet = page.getByRole("dialog", { name: "Add a connection" });
     await sheet.getByRole("button", { name: "Use Tailscale or Wi-Fi instead" }).click();
     equal(await sheet.getByRole("link", { name: "Get Tailscale" }).getAttribute("href"), "https://tailscale.com/download/linux");
@@ -853,8 +895,8 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     pc.tailscale = "missing";
     const sheet = page.getByRole("dialog", { name: "Add a connection" }), start = async (): Promise<void> => {
       await page.goto("about:blank");
-      await open("/");
-      await page.getByRole("link", { name: "Connect your phone" }).click();
+      await open("/settings/devices");
+      await page.getByRole("button", { name: "Connect your phone" }).click();
       await see(sheet);
     };
     const code = sheet.getByRole("button", { name: "Get a pairing code" });
@@ -896,24 +938,6 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await open("/settings/devices");
     await see(page.getByText("Open Ovis on the PC itself to add a connection."));
     equal(await page.getByRole("button", { name: "Add a connection" }).count(), 0);
-  } },
-
-  "a press for a phone while this PC is away for a moment opens the window as it is back": { ...DESKTOP, async walk({ page, pc, open }) {
-    bare(pc);
-    // the settings were open before: a PC that is away gives no part of them either
-    await open("/settings/devices");
-    const link = page.getByRole("link", { name: "Connect your phone" }), sheet = page.getByRole("dialog", { name: "Add a connection" }), add = page.getByRole("button", { name: "Add a connection" });
-    await see(add);
-    await page.getByRole("button", { name: "Close settings" }).click();
-    await gone(add);
-    pc.off = true;
-    pc.cut();
-    await link.click();
-    await see(add);
-    await until(() => add.isDisabled());
-    equal(await sheet.count(), 0);
-    pc.off = false;
-    await see(sheet.getByText("Reach this PC from anywhere."));
   } },
 
   "a browser that is let in only while no device is paired stays in as the relay is turned on for a phone": { ...DESKTOP, async walk({ page, pc, open }) {
@@ -1396,5 +1420,27 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     await see(says);
     equal(await sheet.getByRole("alert").count(), 1);
     equal(await sheet.getByRole("img").count() + await sheet.locator("output").count(), 0);
+  } },
+
+  "a name that is typed for a device is there again after an alert closed the settings": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    pc.dev.devices = [
+      { id: "0000000000000001", label: "Chrome (Mac)", role: "drive", created_at: "2026-12-20T00:00:00Z", last_seen_at: new Date().toISOString(), current: true },
+      { id: "0000000000000002", label: "Ovis app (iPhone)", role: "drive", created_at: "2026-12-21T00:00:00Z", last_seen_at: new Date().toISOString(), current: false },
+    ];
+    await open("/settings/devices");
+    await page.getByRole("button", { name: "Rename Ovis app (iPhone)" }).click();
+    const field = page.getByRole("textbox", { name: "Device name" }), goes = (path: string): Promise<unknown> => page.evaluate((path) => { history.pushState(null, "", path); dispatchEvent(new PopStateEvent("popstate")); }, path);
+    await field.fill("Work iPh");
+    await goes("/pane/pay");
+    await gone(field);
+    await goes("/settings/devices");
+    await until(async () => await field.inputValue() === "Work iPh");
+    // and not once it was let go of
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await goes("/pane/pay");
+    await goes("/settings/devices");
+    await see(page.getByRole("button", { name: "Rename Ovis app (iPhone)" }));
+    equal(await field.count(), 0);
   } },
 };

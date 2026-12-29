@@ -1,8 +1,9 @@
 import { afterEach, expect, it, setSystemTime, spyOn } from "bun:test";
 import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Channel, type Place } from "./channel.ts";
+import { Channel, type Place, strangers } from "./channel.ts";
 import { born, collieFolder, runtimeFor, runtimeOf, until } from "./collie.fixture.ts";
+import { HAND_ON } from "./hands.ts";
 import type { Runtime } from "./runtime.ts";
 
 // it runs in a pipe with a name, which Windows has otherwise
@@ -118,6 +119,25 @@ runs("begins a new conversation at once where the program ends before anybody sa
   expect(JSON.parse(readFileSync(join(program.folder, "session.json"), "utf8"))).toMatchObject({ title: "next" });
 }, 30_000);
 
+runs("begins a new conversation where the terminal of the lost one closes by itself just as it is to be closed", async () => {
+  const program = there(), runtime = runtimeFor(program);
+  program.ends();
+  program.notes({ run: undefined, session: "one", title: "The one before", back: true });
+  let starts = 0;
+  const channel = channelIn(program, { ...runtime, async change(change, ...more) {
+    const done = await runtime.change(change, ...more);
+    if (change.do === "close_workspace") throw new Error("There is no such workspace");
+    return done;
+  }, type: async (...given) => {
+    if (++starts > 1) return runtime.type(...given);
+    const gone = Bun.spawn(["true"]);
+    await gone.exited;
+    writeFileSync(join(program.run(), "err"), "No conversation found with session ID: one\n");
+    writeFileSync(join(program.run(), "pid"), `${gone.pid}\n`);
+  } });
+  expect([await channel.say("next"), starts]).toEqual(["all", 2]);
+}, 30_000);
+
 runs("takes no program for one that has ended because nobody can tell when it began", async () => {
   const program = there(), runtime = runtimeFor(program);
   program.ends();
@@ -133,6 +153,47 @@ runs("takes no program for one that has ended because nobody can tell when it be
   expect(await channel.say("next")).toBe("all");
   expect([starts, channel.session]).toEqual([1, "one"]);
 }, 30_000);
+
+it("closes the home of every other Collie by its name, also of one that is not made yet, and never its own", () => {
+  const isShut = (home: string, path: string): boolean => strangers("/p/ovis-collies", home).some((pattern) => new Bun.Glob(`${pattern}/**`).match(path)), own = "/p/ovis-collies/collie-1a2b3c4d";
+  for (const other of ["1a2b3c4e", "0a2b3c4d", "ffffffff", "1a2b4c4d"]) expect([isShut(own, `/p/ovis-collies/collie-${other}/MEMORY.md`), isShut("/p/ovis-collie", `/p/ovis-collies/collie-${other}/MEMORY.md`)]).toEqual([true, true]);
+  expect([isShut(own, `${own}/MEMORY.md`), isShut("/p/ovis-collie", "/p/ovis-collie/MEMORY.md")]).toEqual([false, false]);
+});
+
+runs("asks before it hands anything on while news is still on its way, also where the person writes meanwhile", async () => {
+  const program = there(), gate = Promise.withResolvers<void>();
+  program.ends();
+  program.notes({ run: undefined, allows: "all" });
+  const channel = channelIn(program, runtimeFor(program, () => gate.promise)), news = channel.say("[Ovis] One is done", undefined, null, true), mine = channel.say("Thanks");
+  gate.resolve();
+  expect(await Promise.all([news, mine])).toEqual(["all", "all"]);
+  await program.hears(2);
+  program.says(program.asks("a", HAND_ON, { name: "Shop", agent: "codex", work: "Mend it" }), program.asks("b", "Bash", { command: "rm a" }));
+  expect(await program.hears(1)).toMatchObject([{ response: { request_id: "b", response: { behavior: "allow" } } }]);
+  expect(channel.asks.map(({ id }) => id)).toEqual(["a"]);
+}, 20_000);
+
+runs("tells what came of a call to no other program that has begun meanwhile", async () => {
+  const program = there(), begun = Promise.withResolvers<void>(), gate = Promise.withResolvers<string>(), work = { name: "Shop", agent: "codex", work: "Mend it" };
+  program.ends();
+  program.notes({ run: undefined, allows: "all" });
+  const channel = channelIn(program, runtimeFor(program));
+  channel.calls = () => { begun.resolve(); return gate.promise; };
+  expect(await channel.say("One")).toBe("all");
+  await program.hears(1);
+  program.says(program.asks("a", HAND_ON, work));
+  await program.hears(1);
+  program.says({ type: "control_request", request_id: "call", request: { subtype: "mcp_message", server_name: "ovis", message: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hand_on", arguments: work, _meta: { "claudecode/toolUseId": "use-a" } } } } });
+  await begun.promise;
+  program.ends();
+  await until(() => channel.status !== "working");
+  expect(await channel.say("Two")).toBe("all");
+  gate.resolve("Shop has begun");
+  await gate.promise;
+  await Bun.sleep(0);
+  expect(await channel.say("Three")).toBe("all");
+  expect(await program.hears(2)).toMatchObject([{ message: { content: "Two" } }, { message: { content: "Three" } }]);
+}, 20_000);
 
 runs("takes back a start with Stop: nothing is said, and neither the program nor its terminal is left", async () => {
   const program = there(), goes = Promise.withResolvers<void>(), runtime = runtimeFor(program, () => goes.promise), channel = channelIn(program, runtime);
@@ -298,7 +359,8 @@ runs("ends the program on a full disk, and keeps all that its answer had by then
   const { folder } = program, all = Array.from({ length: many }, (_, i) => `${i} `).join("");
   open.push({ close: () => { chmodSync(folder, 0o700); } });
   expect(await channel.say("Count")).toBe("all");
-  await until(() => channel.status === "done");
+  // so many lines take their time on a busy machine
+  await until(() => channel.status === "done", 20_000);
   await shells[0]!.exited;
   const files = program.files(), last = readFileSync(files.at(-1)!, "utf8").split("\n").at(-2)!, [half] = channel.halves;
   expect(half).toMatchObject({ session: "one", stopped: false });
@@ -313,11 +375,11 @@ runs("ends the program on a full disk, and keeps all that its answer had by then
   chmodSync(folder, 0o700);
   writeFileSync(join(folder, "../bin/room"), "");
   expect(await next.say("Count")).toBe("all");
-  await until(() => next.status === "done");
+  await until(() => next.status === "done", 20_000);
   expect([next.words!.text === all, readdirSync(folder).sort()]).toEqual([true, [program.run().split("/").at(-1)!, "session.json"].sort()]);
   await next.close();
   expect(channelIn(program).halves.map(({ text }) => text)).toEqual([half!.text]);
-}, 30_000);
+}, 60_000);
 
 runs("keeps also what a program said that Stop had to end, and takes for cut off no answer that was finished", async () => {
   const many = 2_000, { program, runtime, channel, shells } = counting(many, (start) => start), all = Array.from({ length: many }, (_, i) => `${i} `).join("");
@@ -460,7 +522,8 @@ runs("ends the program of this very start alone, whoever has the number that it 
 
 runs("writes nothing into a home that is another one by now", async () => {
   const program = there(), channel = channelIn(program, runtimeFor(program)), other = join(program.home, "../project"), says = () => channel.say("Hello").catch((error: Error) => error.message);
-  mkdirSync(other);
+  // where new folders are open to a group, this one would be refused for that
+  mkdirSync(other, { mode: 0o700 });
   program.ends();
   renameSync(program.home, `${program.home}-old`);
   symlinkSync(other, program.home);

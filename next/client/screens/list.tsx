@@ -1,8 +1,8 @@
-import { ChevronDown, ChevronRight, Download, GitBranch, Monitor, PanelLeft, Pin, Plus, Settings, Smartphone, Undo2 } from "lucide-react";
+import { ChevronDown, ChevronRight, GitBranch, Monitor, PanelLeft, Pin, Plus, Settings, Undo2 } from "lucide-react";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { COLLIE, type Pane, type Status, type Workspace } from "../../protocol/v1-first.ts";
+import { COLLIE, isCollie, type Pane, type Status, type Workspace } from "../../protocol/v1-first.ts";
 import { Edge, useSize } from "../edge.tsx";
-import { go } from "../go.ts";
+import { enter, go, isShown, lead } from "../go.ts";
 import { composes, useKey, written } from "../keys.ts";
 import { later } from "../later.ts";
 import type { ScreenProps } from "../main.tsx";
@@ -10,9 +10,8 @@ import { type Choice, More } from "../more.tsx";
 import { joins } from "../moves.ts";
 import { Clear, Mark, SEARCH, SettingsLink, TOOL, useNarrow, useSigns } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { canBegin, halts, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, panesOf as panesNow, pcAt, pcOf, pinsIn, shownOf, tabOf, todays, workspacesOf } from "../pcs.ts";
+import { canBegin, halts, isAway, isOn, lastLooked, linkTo, ownOf, dogsOf, paneOf, panesOf as panesNow, pcAt, pcOf, pinsIn, shownOf, tabOf, todays, workspacesOf } from "../pcs.ts";
 import { placings } from "../placing.ts";
-import { askForPhone } from "../phone-asked.ts";
 import { PullMark } from "../pull.tsx";
 import { standOf } from "../read.ts";
 import { oldName, recall, remember } from "../remember.ts";
@@ -20,12 +19,14 @@ import { Restarted } from "../restarted.tsx";
 import { saved, touch } from "../settings.ts";
 import sheep from "../sheep.svg?no-inline";
 import { use, used } from "../used.ts";
-import { choosePc, devicesAt, DOOR, HOME, isOwn, PAGE, today } from "../way.ts";
+import { choosePc, devicesAt, DOOR, HOME, isOwn, PAGE, whyAt } from "../way.ts";
 import { useAway } from "../why.tsx";
 import { t } from "../words.ts";
 import { type Branch, branchNote, nameOf, onOf, pinnedFirst, treeOf, viewed } from "../workspaces.ts";
 import { type Given, groupIn } from "./agent-row.tsx";
 import { Agents, Arrange, useOrder } from "./agents.tsx";
+import { useEarlyMenu } from "../early.ts";
+import { countOf } from "../run.ts";
 import type { Written } from "./list-menu.tsx";
 import { useHold } from "./hold.ts";
 import { Asks, Behind, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, TREE, troubleIn } from "./rows.tsx";
@@ -43,8 +44,8 @@ const useCollie = later(() => import("./collie.tsx"));
 /** A row that opens something, and is lit while that is open. */
 const OPENS = "hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong";
 
-/** The workspaces of every PC with their worktrees, and below them every agent. `chosen` is the pane shown beside it, and `hide` folds the list away. */
-export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide, newSpace }: ScreenProps & { chosen?: string | undefined; hide?: (() => void) | undefined; newSpace: NewSpace }) {
+/** The workspaces of every PC with their worktrees, and below them every agent. `chosen` is the one beside it that somebody is in, `front` that of the address, and `hide` folds the list away. */
+export function List({ pcs: all, outbox, drafts, read, chosen, front, covered, hide, newSpace }: ScreenProps & { chosen?: string | undefined; front?: string | undefined; hide?: (() => void) | undefined; newSpace: NewSpace }) {
   const pcs = shownOf(all), own = ownOf(all);
   // nobody knows what an agent does on a PC that is off
   const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, since: undefined, context: undefined, plan: undefined } : pane);
@@ -54,6 +55,8 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide, ne
   /** What is looked for; null while nobody looks for anything. */
   const [wanted, setWanted] = useState<string | null>(null);
   const [isOpen, fold] = useFolds(), menu = useListMenu(false), /** The workspace or PC whose name is written in its row now. */ [writes, write] = useState<Written | null>(null), usage = useUsage(), why = useAway();
+  // its name has the address of its PC already
+  useEarlyMenu(menu !== null, useListMenu.get, (name) => { const pc = all.find(({ address }) => name.slice(name.indexOf(":") + 1).startsWith(`${address}|`)); return `${pc && countOf(pc)}`; }, "pc", "workspace", "agent");
   const tree = useSyncExternalStore(onTree, treeNow), [order, reorder] = useOrder();
   /** Whether what stands under a workspace shows: until somebody folds it here, as they did on the old client's list. */
   const isUnfolded = (pc: PcView, { id, repo }: Workspace): boolean => {
@@ -78,16 +81,16 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide, ne
   const word = wanted?.trim().toLowerCase() ?? "";
   const collies = pcs.filter((pc) => paneOf(pc, COLLIE)), collie = useCollie(collies.length > 0);
   /** Which half somebody turned to since the pane beside the list was opened: that has it turned to its own. What is looked for is in Work. */
-  const [half, turnTo] = useState<{ at: string | undefined; collie: boolean } | null>(null), isCollies = collies.length > 0 && collie !== null && !word && (half && half.at === chosen ? half.collie : chosen?.endsWith(`|${COLLIE}`) === true);
-  /** Beside the list stands what the half has that somebody turns to, as they left it. A phone has the list alone. */
+  const [half, turnTo] = useState<{ at: string | undefined; collie: boolean } | null>(null), isCollies = collies.length > 0 && collie !== null && !word && (half && half.at === chosen ? half.collie : chosen !== undefined && isCollie(chosen.slice(chosen.lastIndexOf("|") + 1)));
+  /** Beside the list stands what the half has that somebody turns to, as they left it, and around that what is only shown there. A phone has the list alone. */
   const turn = (collie: boolean): void => {
     // what is looked for is in Work
     if (collie) setWanted(null);
     if (narrow) return turnTo({ at: chosen, collie });
-    const last = viewed().find((key) => collies.some((pc) => key === `${pc.address}|${COLLIE}`)), to = collie ? linkTo(pcAt(collies, last) ?? collies[0]!, COLLIE) : lastLooked(all, false);
+    const last = viewed().find((key) => collies.some((pc) => dogsOf(pc).some(({ id }) => key === `${pc.address}|${id}`))), to = collie ? last ? linkTo(pcAt(collies, last)!, last.slice(last.lastIndexOf("|") + 1)) : linkTo(collies[0]!, COLLIE) : lastLooked(all, false, true, isShown);
     // the half is that of what stands there then, also for whoever goes back
     turnTo(to ? null : { at: chosen, collie });
-    if (to) go(to);
+    if (to) { enter(""); go(to); }
   };
   // what is found is read from the top
   useLayoutEffect(() => { if (word) for (const half of list.current?.querySelectorAll(".scrolls") ?? []) half.scrollTop = 0; }, [word, list]);
@@ -182,12 +185,12 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide, ne
   const on = pcAt(all, chosen) ?? own, keys = written("search")?.replaceAll("+", " ").replace("Shift", "⇧");
   const plus = isOn(on) && canBegin(all, on) && <button type="button" className={`${BUTTON} text-dim disabled:opacity-50`} disabled={newSpace.busy(on)} aria-label={t.newSpace} title={t.newSpace} onClick={() => newSpace.start(on)}><Plus size={16} /></button>;
   const hides = hide && <button type="button" {...use("sidebar_by_button")} className={`${BUTTON} text-dim`} aria-label={t.hideList} title={written("list", t.hideList)} onClick={hide}><PanelLeft size={16} /></button>;
-  if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-2">{hides && <div className="flex justify-end">{hides}</div>}<p className="p-6">{t.signIn} <a className="text-accent" href={today()}>{t.openOvis}</a></p></section>;
+  if (own.connection === "signed_out") return <section className="list h-full bg-chrome p-2">{hides && <div className="flex justify-end">{hides}</div>}<p className="p-6">{t.signIn} <a className="text-accent" href={whyAt("")}>{t.openOvis}</a></p></section>;
   return (
-    <section ref={list} tabIndex={-1} className="list flex h-full min-h-0 flex-col border-hair bg-chrome pl-safe text-sm outline-none max-wide:border-r touch:text-base" aria-label={t.workspaces}>
+    <section ref={list} /* what is taken before the part is here that draws it (early.ts): a browser would draw the link itself */ onPointerDown={touch ? undefined : useListMenu.want} onDragStart={menu ? undefined : (event) => event.preventDefault()} tabIndex={-1} className="list flex h-full min-h-0 flex-col border-hair bg-chrome pl-safe text-sm outline-none max-wide:border-r touch:text-base" aria-label={t.workspaces}>
       {narrow && <Restarted pcs={all} inList />}
       {newSpace.said}
-      {menu && <menu.ListMenu {...{ pcs: all, list, drafts, fold }} chosen={covered ? undefined : chosen} isOpen={word ? undefined : isUnfolded} tree={tree} write={narrow ? undefined : write} />}
+      {menu && <menu.ListMenu {...{ pcs: all, list, drafts, fold }} chosen={covered ? undefined : front} isOpen={word ? undefined : isUnfolded} tree={tree} write={narrow ? undefined : write} />}
       <div className="flex flex-none items-center gap-1 px-2 py-2 touch:pt-2.5">
         <label className="flex h-7.5 min-w-0 flex-1 cursor-text items-center gap-2 rounded-md bg-row-hover px-2 text-faint outline-accent has-[input:focus]:outline-1 touch:h-11">
           <img src={sheep} alt="" width={16} height={16} className="flex-none" />
@@ -196,7 +199,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide, ne
             onKeyDown={({ key, nativeEvent, currentTarget }) => {
               if (composes(nativeEvent)) return;
               const found = everyone[0] ?? places[0], opens = key === "Enter" && word !== "" && found;
-              if (opens) go(linkTo(found.pc, found.pane.id));
+              if (opens) lead(linkTo(found.pc, found.pane.id));
               if (opens || key === "Escape") setWanted(null);
               if (opens || (key === "Escape" && narrow)) currentTarget.blur();
             }}
@@ -213,9 +216,7 @@ export function List({ pcs: all, outbox, drafts, read, chosen, covered, hide, ne
       {collie && isCollies && <collie.Collies {...{ pcs: all, collies, sent, statusOf, chosen }} />}
       <div ref={part} {...tree && over} hidden={isCollies} className="flex min-h-0 flex-1 basis-0 flex-col" style={height && agents && tree !== "alone" ? { flex: `0 1 ${height}px` } : undefined}>
         <div className={`scrolls min-h-0 flex-1 pb-2 pl-2 ${tree && held ? "[overflow-anchor:none]" : ""}`}>
-          {(word || !many) && nothing && !pcs.some(holds) && pcs.some((pc) => pc.seen !== null && (word || !isOn(pc) || !pcOf(pc)?.problem)) && <p className="p-2 text-dim">{word ? t.nothingFound : t.nothingOpen}</p>}
-          {/* all that a first start needs */}
-          {!word && !many && nothing && plus && ([[Plus, t.newWork, "new"], [Download, t.installAgent, "settings/agents"], [Smartphone, t.connectPhone, "settings/devices"]] as const).map(([Icon, text, to]) => <a key={to} className={`${ROW} ${OPENS} min-h-7 touch:min-h-11 ${Icon === Smartphone ? "touch:hidden" : ""}`} href={`${HOME}/${to}`} onClick={Icon === Smartphone ? ({ metaKey, ctrlKey, shiftKey, altKey }) => { if (!metaKey && !ctrlKey && !shiftKey && !altKey) askForPhone(); } : undefined}><span className={SIGN}><Icon size={16} className="text-dim" /></span>{text}</a>)}
+          {word && nothing && !pcs.some(holds) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-dim">{t.nothingFound}</p>}
           {trees.map(({ pc, branches: there }) => {
             const as = tree && heldIn(pc, there), branches = standing(pc, there, as);
             // as it was folded in the old client, until somebody turns it here

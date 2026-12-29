@@ -2,6 +2,7 @@ import type { Handed, Way } from "../client/way.ts";
 import type { Pc } from "../protocol/v1.ts";
 import type { PhonePcs } from "./pcs.ts";
 import { ITSELF, looks, says, Shown, until } from "./shown.ts";
+import { alertSwitch } from "./switch.ts";
 import type { reach } from "./way.ts";
 
 /**
@@ -65,7 +66,10 @@ async function seek(): Promise<void> {
 }
 if (!returns) {
   // one of last time is asked for at once, and brings it; to look for others comes after what somebody came to see
-  setTimeout(() => { seek().catch(warn); }, 1_000);
+  setTimeout(() => {
+    seek().catch(warn);
+    import("./lib/account/leftovers.ts").then(({ tidyUp }) => tidyUp()).catch(failed);
+  }, 1_000);
   // somebody signs in on today's page, and comes back
   document.addEventListener("visibilitychange", () => { seek().catch(warn); });
 }
@@ -74,7 +78,7 @@ if (!returns) {
 (globalThis as { ovisWay?: Handed }).ovisWay ??= (near) => ({
   ...near,
   pcs: shown,
-  ...app ? { shows: (now) => { shows(now); app.then(({ appHears }) => { appHears(now); }).catch(failed); }, troubled: async () => (await app).troubledHere(), choosePc: () => { app.then(({ chooseAnotherPc }) => chooseAnotherPc()).catch(failed); } } : { shows },
+  ...app ? { shows: (now) => { shows(now); app.then(({ appHears }) => { appHears(now); }).catch(failed); }, troubled: async () => (await app).troubledHere(), alerts: alertSwitch(true, async () => (await app).pcHere(), async () => (await app).stayAnew()), choosePc: () => { app.then(({ chooseAnotherPc }) => chooseAnotherPc()).catch(failed); } } : { shows },
   fetch: async (url, init = {}) => {
     if (!isItself(url)) return await near.fetch(url, init);
     if (!far && !looks(init)) return says(503, "machine_offline");

@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, cells, joined, linesOf, numbered, paragraphs, parted, placed, type Row, showsText, unsaidUnder } from "../screen.ts";
+import { asProse, type Cell, cells, joined, linesOf, numbered, paragraphs, parted, placed, type Row, showsText, unsaidUnder } from "../screen.ts";
 
 /**
  * Codex puts a dialog in the place of its input line: a title out of a few, what it is about, numbered answers with `›`
@@ -23,6 +23,8 @@ const TITLE = /^ {2}(?:Would you like to |Do you want to approve |Implement this
 const KEYS = /^(?:press enter to confirm or esc to cancel|enter to submit [|]? ?esc to cancel|enter (?:select|continue|default|confirm|session|apply) · .*|tab to add notes [|]? ?enter to submit .*|tab or esc to clear notes [|]? ?enter to submit (?:answer|all)(?: [|]? ?←\/→ to navigate questions)?)$/i;
 /** `[… 76 lines] ^a view all` under the part of a long command that is shown. */
 const CUT = /^\s*\[… \d+ lines\]/;
+/** Under its input line, which stays on the screen, while a program that Ctrl+G opened has the terminal: whatever is typed goes to that one. It begins to write right behind these words. */
+const EDITOR = /^ {2}Save and close external\b/;
 /** Right over its input line, while it goes on with its work: questions that wait for no answer. It takes them away after half a minute, with the end of the turn and with the next message. */
 const ASIDE = /^ {2}\? (\d+) questions?(?: · \S+)?$/;
 
@@ -105,9 +107,22 @@ function columns(rows: readonly Row[], pane: number): Asked["options"] | null {
 export const question = (screen: Screen): Asked | null | false =>
   dialogOn(screen)?.asked ?? (asides(screen) ? false : null);
 
+const DOTS = /[\u2801-\u28ff]/g;
+/** Under its name Codex 0.180 lets dots of Braille drift over a new conversation for a quarter of a minute, also through its input line, which takes words all the while. */
+function withoutDots(screen: Screen): Screen {
+  // they are grey, or of a colour of their own on no background; what somebody wrote is neither
+  const isDrift = ({ dim, color, back }: Cell): boolean => dim || (color !== "" && back === ""), styled = screen.includes("\x1b[");
+  const plain = screen.split("\n").map((row) => {
+    if (!styled || row.search(DOTS) < 0) return row.replace(DOTS, " ");
+    const drifts = cells(row).flatMap((cell) => cell.char.match(DOTS)?.map(() => isDrift(cell)) ?? []);
+    return row.replace(DOTS, (dot) => drifts.shift() ? " " : dot);
+  }).join("\n");
+  return /^ *>_ OpenAI Codex \(v\d[^)\n]*\)\s*$/m.test(Bun.stripANSI(plain)) ? plain : screen;
+}
+
 /** Those that wait beside its work: the same words further up are somebody's. */
-export function asides(screen: Screen): number | null {
-  const lines = linesOf(screen), at = dialogOn(screen) || input(screen) === null ? undefined : composer(lines)?.[0];
+export function asides(given: Screen): number | null {
+  const screen = withoutDots(given), lines = linesOf(screen), at = dialogOn(screen) || input(screen) === null ? undefined : composer(lines)?.[0];
   if (at === undefined) return null;
   const over = lines.slice(0, at).filter((line, row) => line && !(row === at - 1 && /^─+$/.test(line)));
   // its key stands under them, where there is one
@@ -139,9 +154,9 @@ export function press(screen: Screen, { options, text, over }: Choice): Press | 
  * The composer stands over the line with the model and the folder, between two rules, or on a background of its own
  * where the terminal has told Codex its colours. Its own words in it are grey; without colours nobody can tell.
  */
-export function input(screen: Screen): "empty" | "draft" | null {
-  const raw = screen.split(/\r?\n/), lines = linesOf(screen), [at] = composer(lines) ?? [];
-  if (at === undefined) return null;
+export function input(given: Screen): "empty" | "draft" | null {
+  const screen = withoutDots(given), raw = screen.split(/\r?\n/), lines = linesOf(screen), [at, end] = composer(lines) ?? [];
+  if (at === undefined || lines.slice(end).some((line) => EDITOR.test(line))) return null;
   const [mark, ...typed] = cells(raw[at]!).filter(({ char }) => char.trim());
   if (mark!.char === "!") return "draft";
   // blanks somebody typed stand in the place of its grey words
@@ -150,18 +165,27 @@ export function input(screen: Screen): "empty" | "draft" | null {
 }
 
 export function written(screen: Screen): string | null {
-  const lines = linesOf(screen), at = composer(lines);
+  const lines = linesOf(withoutDots(screen)), at = composer(lines);
   return at && lines.slice(...at).join("\n").replace(/^[^!]/, "").trim();
 }
 
 /** Whether a recognised list or view covers part of the screen and takes the first Esc. */
-export function covers(screen: Screen): boolean {
-  const raw = screen.split(/\r?\n/), lines = linesOf(screen), at = composer(lines);
+export function covers(given: Screen): boolean {
+  const screen = withoutDots(given), raw = screen.split(/\r?\n/), lines = linesOf(screen), at = composer(lines);
   if (!at) return /\b(?:esc|q) (?:to )?(?:back|cancel|close|exit|dismiss|skip)\b/i.test(joined(lines.filter(Boolean).slice(-3)));
   const rule = at[0] - 1;
   if (!/^─+$/.test(lines[rule] ?? "")) return false;
   const from = lines.slice(0, rule).findLastIndex((line) => !line) + 1, styled = screen.includes("\x1b[");
   return lines.slice(from, rule).some((line, i) => /^› /.test(line) && (!styled || cells(raw[from + i]!).some(({ inverse }) => inverse)));
+}
+
+/** What it wrote for whoever comes back stands right over its line for messages, and in no record: `  ↳ Recap: …`, each further line set in under its words. */
+export function recap(terminal: string): string | null {
+  const lines = linesOf(terminal), [at] = composer(lines) ?? [];
+  if (at === undefined || dialogOn(terminal)) return null;
+  const over = lines.slice(0, at).join("\n").replace(/\n─+$/, "").trimEnd();
+  const [, first, more = ""] = /(?:^|\n) {2}↳ Recap: (\S.*)((?:\n {11}\S.*)*)$/.exec(over) ?? [];
+  return first === undefined ? null : joined([first, ...more.split("\n")].filter(Boolean));
 }
 
 /** Where the composer begins and ends. */
@@ -174,6 +198,12 @@ function composer(lines: readonly string[]): [from: number, to: number] | null {
   // a list of Codex's has its keys there
   if (under.length === 0 || under.length > 5 || under.some((line) => /\b(?:esc|q) (?:to )?(?:back|cancel|close|exit|dismiss|skip)\b|│/.test(line))) return null;
   return [at, end];
+}
+
+/** What stands between "Queued follow-up inputs" and its line for messages. */
+export function waiting(screen: Screen): string[] {
+  const lines = linesOf(withoutDots(screen)), at = composer(lines)?.[0] ?? 0, head = lines.slice(0, at).lastIndexOf("• Queued follow-up inputs");
+  return head < 0 ? [] : lines.slice(head + 1, at).flatMap((line) => /^ {2}↳ (\S.*)/.exec(line)?.[1] ?? []);
 }
 
 /** What went wrong at its start is to be read, but not how much of the allowance is left, nor that there is something to look at. */

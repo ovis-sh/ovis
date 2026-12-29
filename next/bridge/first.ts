@@ -7,18 +7,24 @@ import { type AccountSession, indexedAccountStore, type PendingPairing } from ".
 import { addressLabel } from "../../packages/protocol/pc-address.ts";
 import { type Blocked, type Entrance, FAILURES, type Refused, showFirst } from "../client/first.tsx";
 import { nextAddress, nextHome, setReady, takeBlocked } from "./lib/nextShell.ts";
-import { account } from "./account.ts";
+import { account, refusal } from "./account.ts";
 import { answerRings } from "./alerts.ts";
-import { forgetPairing, pairHere, type RelayOffer, takePendingKey } from "./lib/account/first.ts";
+import { forgetHere, forgetPairing, pairHere, type RelayOffer, takePendingKey } from "./lib/account/first.ts";
 import { signInFor } from "./lib/account/heldSignIn.ts";
 import { linkOf } from "./lib/account/links.ts";
 import { trySignInKey } from "./lib/account/signInKey.ts";
+import { addEnds } from "./lib/account/ways.ts";
+import { appShell, STORE_PAGES } from "./lib/appShell.ts";
+import { nameTails } from "./lib/pcNames.ts";
 import { callNative, hasNativeMethod, hasNativePlugin, inNativeApp } from "./lib/nativeApp.ts";
 import { thisDeviceLabel } from "./lib/phone.ts";
+import { nativeDirectSocket } from "./lib/relay/directSocket.ts";
 import { clearPcRefusal } from "./lib/relay/pcRefusals.ts";
 import { firstTabVisit, markTabVisited } from "./lib/relay/shellRoute.ts";
-import { shellEntry, signInEntry } from "./lib/relay/shellState.ts";
+import { iosBrowserTab, keyIdOf, shellEntry, signInEntry } from "./lib/relay/shellState.ts";
 import { asOf } from "./joins.ts";
+import { lasts } from "./lasting.ts";
+import { tidyUp } from "./lib/account/leftovers.ts";
 import { PhonePcs } from "./pcs.ts";
 import { Shown, until } from "./shown.ts";
 import { sleep } from "./ready.ts";
@@ -41,8 +47,10 @@ const SCANNER = "CapacitorBarcodeScanner", SHELL = "HerdrShell";
 const go = (place: string): void => { location.replace(place); };
 const warn = (what: string, error: unknown): void => { console.warn(`Ovis: ${what}`, error instanceof Error ? error.name : ""); };
 
+/** Where a newer one of this app is had. */
+const platform = appShell()?.platform;
 /** What somebody is asked about: a PC by the relay, or the page of one by its address, which takes the code there by itself. */
-let asked: PendingPairing | URL | null = null, ended: Entrance["ended"];
+let asked: PendingPairing | URL | null = null, ended: Entrance["ended"], manages = false, notAdded: Entrance["notAdded"] = null;
 const { serverId, offer, damaged } = shellEntry(entered);
 if (offer) asked = { offer, at: Date.now() };
 
@@ -52,8 +60,15 @@ async function comesBack(signal: AbortSignal): Promise<void> {
   const pending = await takePendingSignIn(indexedAccountStore, returned.state);
   if (pending?.pairing) asked = pending.pairing;
   try {
-    // to add a way of signing in is the earlier screens' to end, which began it
-    if (pending?.link) throw new Error("not begun here");
+    if (pending?.link) {
+      // another way to sign in to the same account
+      const made = await addEnds(indexedAccountService, indexedAccountStore, pending, returned);
+      await trySignInKey(indexedAccountStore, indexedAccountService, made, thisDeviceLabel(), signal);
+      signal.throwIfAborted();
+      if (pending.pc) { go(`${nextHome(pending.pc)}/settings/account`); await new Promise(() => {}); }
+      manages = true;
+      return;
+    }
     // whoever is signed in is renewed, and nobody else takes their place
     const made = await signInFor(indexedAccountStore, await indexedAccountStore.get("session"), (held) => redeemSignIn(pending, returned, { store: held }), signal);
     if (made === "other") { ended = "other"; return; }
@@ -64,6 +79,12 @@ async function comesBack(signal: AbortSignal): Promise<void> {
   } catch (error) {
     if (signal.aborted) return;
     warn("the sign-in did not finish", error);
+    // the service may have added it all the same: the account says which there are
+    if (pending?.link) {
+      notAdded = { why: refusal(error), as: asOf(pending.link) };
+      manages = true;
+      return;
+    }
     ended = (error as { code?: unknown } | null)?.code === "denied" ? "denied" : (error as { code?: unknown } | null)?.code === "expired" ? "expired" : "failed";
   }
 }
@@ -106,6 +127,19 @@ async function visit(id: string, signal: AbortSignal, again = false): Promise<Re
   // paired anew on another page meanwhile
   await pcs.look();
   return visit(id, signal, true);
+}
+
+/** Its word at the handshake, before anybody signs in there: a PC that lets this device in no more is on as well. */
+async function isOn(id: string, signal: AbortSignal): Promise<boolean | null> {
+  const pc = await until(pcs.find(id), signal);
+  if (!pc) return null;
+  const { server_id, name, relay, browser, saved } = pc.candidate, key = browser?.serverPublicKey ?? saved?.serverPublicKey, direct = nativeDirectSocket();
+  // one whose key is not the one that its id names is nobody to ask
+  if (key === undefined || keyIdOf(key) !== server_id) return null;
+  const { checkPc } = await import("./lib/relay/pcStatus.ts");
+  const found = await checkPc({ server_id, server_public_key: key, relay, ...name !== null && { name }, ...saved?.direct && { direct: saved.direct } }, { signal, relay: (url) => new WebSocket(url), ...direct && { direct } });
+  // without a relay that answered nobody knows, nor where one says that it is there and it only did not answer in time
+  return found.kind === "answered" ? true : found.reason === "pc" && !found.pcOnline ? false : null;
 }
 
 const who = async (): Promise<AccountSession | null> => await indexedAccountService.session() ?? null;
@@ -173,15 +207,26 @@ async function start(): Promise<void> {
   await showFirst({
     blocked,
     account: account((act) => pcs.each(act), () => asked instanceof URL ? undefined : asked ?? undefined).catch(() => null),
-    begins: provider, ended, damaged,
+    begins: provider, ended, damaged, manages, notAdded,
+    cleared: lasts().catch((error: unknown) => { warn("what this browser saved could not be read", error); return false; }),
+    mayClear: iosBrowserTab({ userAgent: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints, standalone: "standalone" in navigator && navigator.standalone === true }),
     here: serverId === null ? last !== undefined && await pcs.find(last) ? last : null : !asked && !damaged && (blocked || mayVisit(serverId)) ? serverId : null,
     asked: () => asked instanceof URL ? { name: addressLabel(asked), id: null, wantsAccount: false } : asked && { name: nameOf(asked.offer), id: asked.offer.server_id, wantsAccount: asked.offer.admission === 1 },
     drop: () => { asked = null; },
-    pcs: () => shown.list().flatMap(({ server, name }) => server ? [{ id: server, name: name || server.slice(0, 8) }] : []),
-    follow: (changed) => { shown.follow(changed); },
-    visit, pair, open,
+    pcs: () => {
+      const all = shown.list().flatMap(({ server, name }) => server ? [{ key: server, serverId: server, name: name || server.slice(0, 8) }] : []), tails = nameTails(all);
+      return all.map(({ serverId, name }) => {
+        const saved = pcs.pairing(serverId);
+        return { id: serverId, name, tail: tails.get(serverId), ...saved && { forget: async () => { const isGone = await forgetHere(serverId, saved); await pcs.look(); return isGone; } } };
+      });
+    },
+    // the list may be last time's, before it is known which of them this device was paired with
+    follow: (changed) => { shown.follow(changed); pcs.followPairings(changed); },
+    isOn, visit, pair, open,
+    ...platform && { store: STORE_PAGES[platform] },
     ...hasNativePlugin(SCANNER) && { scan },
   });
 }
 start().catch((error: unknown) => { warn("the first page did not start", error); });
+tidyUp().catch((error: unknown) => { warn("what is left of a deleted account was not taken away", error); });
 answerRings((id) => { go(`${nextHome(id)}/`); });

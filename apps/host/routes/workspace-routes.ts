@@ -11,13 +11,13 @@ import { MAX_LABEL_CHARS } from "../../../packages/protocol/labels.ts";
 import { MAX_INVENTORY_WORKSPACES, type WorktreeInventoryEntry } from "../../../packages/protocol/workspace-lifecycle.ts";
 import { hasNoControlCharacters, firstMessageFault } from "../../../packages/protocol/launch-rules.ts";
 import type { DirectoryCreated, TabMoved, TabMovedToWorkspace, WorkspaceMoved } from "../../../packages/protocol/protocol.ts";
-import { type CollieCall, CollieExists, FirstMessageInterrupted, type AgentLaunch } from "../core/index.ts";
+import { FirstMessageInterrupted, type AgentLaunch } from "../core/index.ts";
 import type { MoveReceipt } from "../platform/order-sequence.ts";
 import { agentFault, type AgentPayload } from "../panes/agent-launch.ts";
 import { chosenDirectory, createDirectory, expandedDirectory, listDirectories } from "../services/files/directories.ts";
 import { scopeToPolicy, type FileSafetyScope } from "../services/files/file-view.ts";
 import { FileSafetyError } from "../services/files/fs-safety.ts";
-import { HerdrError, paneClose, sessionSnapshot, tabCreate, tabMove, tabRename, workspaceCreate, workspaceMove, workspaceRename, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
+import { HerdrError, paneClose, sessionSnapshot, tabCreate, tabMove, tabRename, workspaceCreate, workspaceMove, workspaceRename, wholeSnapshot, worktreeCreate, worktreeList, worktreeOpen, worktreeRemove } from "../herdr/client.ts";
 import { badRequest, conflictResponse, isJsonObject, jsonResponse, readJsonObject, setRequestRoute } from "../platform/http.ts";
 import { errorResponse, wordedHeaders } from "../herdr/worded-errors.ts";
 import { paneContext } from "../agents/common/pane-context.ts";
@@ -28,6 +28,22 @@ import { GITHUB_SIGN_IN_COMMAND, type GitHubSignInStarted } from "../../../packa
 import { inputController, ovisWriter } from "../terminal/input-ledger.ts";
 import { repoDiffResponse } from "../services/files/repo-diff.ts";
 import { repoLogResponse } from "../services/files/repo-log.ts";
+import { leavesNobody } from "../../../next/server/worktrees.ts";
+
+/**
+ * herdr deletes a worktree though somebody in another workspace is in it, as an agent that was moved there; the screens
+ * refuse that by the same function. Of all there are: Collie, whom sessionSnapshot leaves out, may be in it as well.
+ */
+async function refuseWhileInUse(workspaceId: string): Promise<void> {
+  const { workspaces, panes } = await wholeSnapshot();
+  const checkout = workspaces.find(({ workspace_id }) => workspace_id === workspaceId)?.worktree?.checkout_path;
+  // one that is no worktree herdr refuses in its own words
+  if (!checkout) return;
+  await leavesNobody(workspaceId, checkout, {
+    workspaces: workspaces.map(({ workspace_id: id, label: name, worktree }) => ({ id, name, folder: worktree?.checkout_path, panes: panes.flatMap((pane) => pane.workspace_id === id ? [pane.pane_id] : []) })),
+    panes: panes.map((pane) => ({ id: pane.pane_id, folder: pane.foreground_cwd || pane.cwd || "", shellIn: pane.cwd ?? undefined, given: pane.label || null, titled: pane.title || pane.terminal_title || null, agent: pane.agent ? { name: pane.display_agent || pane.agent } : null })),
+  }).catch((error: Error) => { throw new HerdrError("worktree_in_use", error.message, true); });
+}
 
 async function routeFolder(paneId: string | null, directory: string): Promise<string | Response> {
   if (!paneId && directory === "") return badRequest("missing_directory", "pane_id or directory query parameter is required");
@@ -100,7 +116,7 @@ async function readOpenWorkspaces(readConversation?: SessionConversationReader):
 }
 
 export async function handleWorkspaceRequest(request: Request, url: URL, pathname: string, bunServer: Pick<ServerContext, "timeout">,
-  { sessions, agents, collies, broadcastAll, queueFirstMessage, askFirstMessage }: Pick<ServerContext["services"]["core"], "sessions" | "agents" | "collies" | "broadcastAll" | "queueFirstMessage" | "askFirstMessage">,
+  { sessions, agents, broadcastAll, queueFirstMessage, askFirstMessage }: Pick<ServerContext["services"]["core"], "sessions" | "agents" | "broadcastAll" | "queueFirstMessage" | "askFirstMessage">,
   workspaceMoved: () => MoveReceipt,
   /** false: the folders are another machine's, which hc checks as it starts the shell there */
   localFolders = true,
@@ -329,7 +345,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     setRequestRoute(pathname);
     const inWorkspace = pathname === "/api/tab/create";
     if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
-    const payload = await readJsonObject<{ workspace_id?: unknown; cwd?: unknown; label?: unknown; agent?: { kind?: unknown; name?: unknown; args?: unknown } | null; first_message?: unknown; first_message_connection?: unknown; env?: unknown; collie?: unknown }>(request);
+    const payload = await readJsonObject<{ workspace_id?: unknown; cwd?: unknown; label?: unknown; agent?: { kind?: unknown; name?: unknown; args?: unknown } | null; first_message?: unknown; first_message_connection?: unknown; env?: unknown }>(request);
     if (payload instanceof Response) return payload;
     if (inWorkspace && (typeof payload.workspace_id !== "string" || payload.workspace_id.trim() === "")) {
       return badRequest("missing_workspace_id", "workspace_id is required");
@@ -367,17 +383,9 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       return badRequest("invalid_first_message", "first_message_connection must be the id of this page's connection");
     }
     const agent = asAsked(payload.agent as AgentLaunch | undefined);
-    const collie = inWorkspace && payload.collie === true;
-    if (collie && !agent) return badRequest("invalid_collie", "collie needs an agent");
-    if (collie && !collies) return badRequest("invalid_collie", "a Collie is called only on the PC that runs Ovis");
     // agent.start can legitimately take a minute; Bun's default idle timeout is shorter.
     if (payload.agent) bunServer.timeout(request, 75);
-    let call: CollieCall | undefined;
     try {
-      if (collie && collies && agent) {
-        call = await collies.call(payload.workspace_id as string);
-        agents.onStart(agent, call.started);
-      }
       const result = await agents.open({
         ...(inWorkspace ? { workspaceId: payload.workspace_id as string } : {}),
         ...(cwd === undefined || cwd === null ? {} : { cwd }),
@@ -390,13 +398,10 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       broadcastAll({ type: "session-changed" });
       return payload.agent ? jsonResponse(result, 200, wordedHeaders()) : jsonResponse(result);
     } catch (error) {
-      if (error instanceof CollieExists) return conflictResponse(error.code, error.message);
       if (error instanceof FirstMessageInterrupted) {
         return jsonResponse({ error: { code: error.code, message: error.message }, first_message: error.receipt }, 409, wordedHeaders());
       }
       return errorResponse(error);
-    } finally {
-      call?.end();
     }
   }
 
@@ -487,6 +492,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       }
       const confirmed = { ...(expected_checkout === undefined ? {} : { expected_checkout }), ...(expected_git_id === undefined ? {} : { expected_git_id }) };
       await sessions.mayEnd({ workspaceId: payload.workspace_id, group: false });
+      await refuseWhileInUse(payload.workspace_id);
       const removed = await worktreeRemove(payload.workspace_id, payload.force === true, undefined, Object.keys(confirmed).length === 0 ? undefined : confirmed);
       broadcastAll({ type: "session-changed" });
       return jsonResponse({ ok: true, path: removed.path, forced: removed.forced });

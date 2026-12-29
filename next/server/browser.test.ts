@@ -1,8 +1,8 @@
-import { expect, it, jest } from "bun:test";
+import { expect, it, jest, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { BrowserInput, BrowserWord, Piece } from "../protocol/v1.ts";
+import type { BrowserInput, BrowserWord, PageEnded, Piece } from "../protocol/v1.ts";
 import { type Beside, Browsers, type Deed, type Pages, type Room } from "./browser.ts";
 import { createNext, type Host } from "./index.ts";
 import type { Runtime } from "./runtime.ts";
@@ -21,6 +21,7 @@ type Done = [pane: string, deed: Deed, within?: string];
 function host(first: Partial<Beside> | null = {}) {
   let now: Beside | null = first && { id: "one", held: false, page: PAGE, picture: null, ...first }, changed = (): void => {}, waiting: (() => void)[] | undefined;
   const sizes: [string, Room | null][] = [], deeds: Done[] = [], hands: object[] = [], taken = (): Promise<void> | undefined => waiting && new Promise((done) => { waiting!.push(done); });
+  let over: PageEnded | undefined;
   const files = { has: true, waits: undefined as Promise<boolean> | undefined, given: [] as [string, string, readonly string[]][], gone: [] as string[], over: (): void => {} };
   const pages: Pages = {
     of: (pane) => pane === "p" || pane === "before" ? now : null,
@@ -29,6 +30,7 @@ function host(first: Partial<Beside> | null = {}) {
     does: async (pane, deed, by, within) => { hands.push(by); deeds.push(within === undefined ? [pane, deed] : [pane, deed, within]); await taken(); return deed.type === "open" ? { type: "failed", why: "address" } : deed.type === "copy" ? { type: "copied", n: deed.n, text: "marked" } : undefined; },
     gives: async (pane, file, paths, over) => { files.given.push([pane, file, paths]); files.over = over; return files.waits ?? files.has; },
     left: () => [],
+    ended: (pane) => pane === "p" ? over : undefined,
   };
   const handed = async (pane: string, path: string): Promise<Handed> => { if (path.includes("secret")) throw new Error("Nobody is given that"); return { path: `${pane}:${path}`, gone: () => { files.gone.push(path); } }; };
   return {
@@ -38,6 +40,8 @@ function host(first: Partial<Beside> | null = {}) {
     /** Its browser takes nothing any more, but for so many as it `takes` then, the oldest first. */
     stops: (): void => { waiting = []; },
     takes: async (count = Infinity): Promise<void> => { for (const done of waiting!.splice(0, count)) done(); await answered(); },
+    /** The last one there is over, for that reason. */
+    ends: async (why: PageEnded): Promise<void> => { now = null; over = why; changed(); await Promise.resolve(); },
     /** The page is another one now, and whoever listens has heard of it. */
     is: async (next: Partial<Beside> | null): Promise<void> => { now = next && { id: "one", held: false, page: PAGE, picture: null, ...now, ...next }; changed(); await Promise.resolve(); },
   };
@@ -74,7 +78,19 @@ it("tells what the page is now, at first and whenever it is another one, and tha
   expect(open(browsers, "b", { pane: "another" }).words).toEqual([{ type: "page", uses: true, page: null }]);
 });
 
+it("says beside an empty panel why the last page is over that was in the person's own Chrome, to whoever may use it, until there is another one", async () => {
+  const { browsers, is, ends } = host(), one = open(browsers, "a"), watches = open(browsers, "b", { may: false }), why = { chrome: "macbook", why: "closed" } as const;
+  await ends(why);
+  const later = open(browsers, "c"), beside = open(browsers, "d", { pane: "another" });
+  await is({});
+  expect(one.words).toEqual([{ type: "page", uses: true, page: PAGE }, { type: "page", uses: true, page: null, ended: why }, { type: "page", uses: true, page: PAGE }]);
+  expect([later.words[0], beside.words[0]]).toEqual([{ type: "page", uses: true, page: null, ended: why }, { type: "page", uses: true, page: null }]);
+  expect(watches.words).toEqual([{ type: "page", uses: false, page: PAGE }, { type: "page", uses: false, page: null }, { type: "page", uses: false, page: PAGE }]);
+});
+
 it("sends whoever reads slowly the newest picture, and never more than two that are not shown yet", async () => {
+  // each is answered at once: on a far line there would be more
+  using _clock = spyOn(performance, "now").mockImplementation(() => 0);
   const { browsers, is } = host({ picture: picture(1) }), one = open(browsers, "a"), sizes = () => one.pictures.map(({ length }) => length);
   for (const size of [2, 3, 4, 5]) await is({ picture: picture(size) });
   expect(sizes()).toEqual([1, 2]);
@@ -94,6 +110,7 @@ it("sends whoever reads slowly the newest picture, and never more than two that 
 });
 
 it("has no large picture wait behind another one, for which the host would close the connection", async () => {
+  using _clock = spyOn(performance, "now").mockImplementation(() => 0);
   const { browsers, is } = host({ picture: picture(400_000) }), one = open(browsers, "a");
   await is({ picture: picture(300_000) });
   expect(one.pictures).toHaveLength(1);
@@ -212,6 +229,20 @@ it("names the field that got none of its files, and knows still what another one
   // pressed twice
   await gives("2", "b.pdf");
   expect([files.given.map(([, file]) => file), one.words.slice(1), files.gone]).toEqual([["1", "2"], [{ type: "failed", why: "file", file: "1" }], ["a.pdf"]]);
+});
+
+it("shows a page to who gives no room for it, and leaves that the size it has", async () => {
+  const { browsers, sizes, is } = host(), picture = new Uint8Array([1]);
+  await is({ picture });
+  const glance = (query: string) => {
+    const pictures: unknown[] = [], wired = browsers.connect("p", new URLSearchParams(query), true);
+    wired?.bind({ send: (message: string | Uint8Array) => { if (typeof message !== "string") pictures.push(message); }, close: () => {} });
+    return wired && pictures;
+  };
+  expect(glance("viewer=phone")).toEqual([picture]);
+  open(browsers, "window");
+  glance("viewer=another");
+  expect([sizes, glance("viewer=half&width=700")]).toEqual([[["one", room(700)]], null]);
 });
 
 it("gives a page a file of somebody's own device, sent as one for a message is, and one of the folder of its pane, but no key", async () => {
@@ -363,6 +394,18 @@ it("sends no picture of what a window has come in front of since", async () => {
   expect(one.pictures.map(({ length }) => length)).toEqual([1, 3]);
 });
 
+it("sends no picture of a page that has gone on to whoever comes only then, and those who are there whatever is drawn", async () => {
+  const before = { ...PAGE, document: "a" }, next = { ...before, url: "https://example.com/next", pictured: PAGE.url }, { browsers, is } = host({ picture: picture(1), page: before }), one = open(browsers, "a");
+  await is({ page: next, past: true });
+  const two = open(browsers, "b"), sent = () => [one, two].map(({ pictures }) => pictures.map(({ length }) => length));
+  // of the page before, as far as anybody knows
+  await is({ picture: picture(2) });
+  expect([sent(), two.words]).toEqual([[[1, 2], []], [{ type: "page", uses: true, page: next }]]);
+  one.says({ type: "seen", frames: 2 });
+  await is({ picture: picture(3), past: undefined, page: { ...PAGE, url: next.url, document: "b" } });
+  expect(sent()).toEqual([[1, 2, 3], [3]]);
+});
+
 it("says that what is in front has drawn nothing yet, and sends the picture of before once more when that is there again", async () => {
   const before = picture(3), { browsers, is } = host({ picture: before }), one = open(browsers, "a"), watches = open(browsers, "b", { may: false }), window = { ...PAGE, window: true as const };
   await is({ picture: null, page: { ...window, blank: true } });
@@ -373,7 +416,7 @@ it("says that what is in front has drawn nothing yet, and sends the picture of b
 });
 
 it("lets a device that only watches hear of the page, with no picture of it, and not where it is while a person has it", async () => {
-  const { browsers, sizes, deeds, files, is } = host({ picture: picture() });
+  const { browsers, sizes, deeds, files, is } = host({ picture: picture(), page: { ...PAGE, wide: 700 } });
   for (const [viewer, watching] of [["a", { may: false }], ["b", { watches: "1" }]] as const) {
     const { words, pictures, says } = open(browsers, viewer, watching);
     says({ type: "take" });

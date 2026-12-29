@@ -5,7 +5,7 @@ import type { PcView } from "./pc.ts";
 // it belongs to a browser: what it reads of one while it loads
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })), localStorage: globalThis.localStorage ?? { getItem: () => null, setItem: () => {}, removeItem: () => {} }, location: globalThis.location ?? new URL("http://localhost/next/"), innerWidth: 1280 });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
-const { besideOf, inNeed, Pcs, waitingAfter } = await import("./pcs.ts");
+const { besideOf, inNeed, lastLooked, Pcs, waitingAfter } = await import("./pcs.ts");
 await (await import("./words.ts")).learn();
 
 /** Each workspace with its tabs, and each tab with its panes side by side: `{ shop: ["a b", "c"] }`. An agent runs in each. */
@@ -32,6 +32,13 @@ it("leads from a pane that ended to the one beside it, else to the next tab, els
   expect(beside("a", { other: ["x"] })).toBeUndefined();
 });
 
+it("goes on with one that does not stand on the screen already where nothing was looked at before, and with that only where there is no other", () => {
+  const next = (all: Record<string, string[]>): string | undefined => lastLooked([pc("", null, all, { t: { agent: null } })], true, true, (key) => key === "|b");
+  expect(next({ shop: ["b", "c"] })).toMatch(/\/pane\/c(\/|$)/);
+  expect(next({ shop: ["b", "t"] })).toMatch(/\/pane\/t(\/|$)/);
+  expect(next({ shop: ["b"] })).toMatch(/\/pane\/b(\/|$)/);
+});
+
 it("goes round the agents that wait from where somebody is, and past those that nobody is to answer", () => {
   const asks = { status: "blocked" as const }, own = pc("", null, { shop: ["a b", "c"] }, { a: asks, b: { status: "idle", asks: 1 }, c: { ...asks, agent: null } }), far = pc("/pc/far", "far", { yard: ["y", "z"] }, { y: asks }), all = [own, far];
   const after = (place: string | undefined, of = all): string[] => waitingAfter(of, place).map((link) => /pane\/([^/]+)/.exec(link)![1]!);
@@ -41,6 +48,17 @@ it("goes round the agents that wait from where somebody is, and past those that 
   expect(after("/pc/far|z")).toEqual(["a", "b", "y"]);
   // a PC that does not answer asks nobody now
   expect(after(undefined, [own, { ...far, connection: "lost" }])).toEqual(["a", "b"]);
+});
+
+it("leads to the chat where Ovis itself asks something for an agent, and there from the terminal of that very pane too, before all others", () => {
+  const { entities, ...own } = pc("", null, { shop: ["a", "b"], other: ["c"] }, { a: { status: "blocked" }, b: { status: "blocked" }, c: { status: "blocked" } });
+  const asks = (pane: string, tool: string): [string, Entity] => [`question:${pane}`, { kind: "question", id: pane, pane, asked: 1, text: "", about: null, options: [], many: false, write: false, tool }], all = [{ ...own, entities: new Map([...entities, asks("b", "my Chrome"), asks("c", "Bash")]) }];
+  const after = (pane: string, face: string): string[] => waitingAfter(all, `|${pane}`, face).map((link) => link.replace(/^.*\/pane\//, ""));
+  expect(after("a", "terminal")).toEqual(["b", "c/terminal"]);
+  expect(after("b", "terminal")).toEqual(["b", "c/terminal", "a/terminal"]);
+  expect(after("b", "")).toEqual(["c/terminal", "a/terminal"]);
+  // what a program asks stands on its screen
+  expect(after("c", "terminal")).toEqual(["a/terminal", "b"]);
 });
 
 it("leads to those whose turn failed after all that ask, and as often as the title counts them", () => {

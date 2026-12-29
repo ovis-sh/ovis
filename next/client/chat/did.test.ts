@@ -1,6 +1,6 @@
 import { expect, it } from "bun:test";
 import type { Entry } from "../../protocol/v1.ts";
-import { type Did, didOf, kindOf, ownName, pathsOf, serverOf, workOf } from "./did.ts";
+import { didOf, isNoted, kindOf, ownName, pathsOf, serverOf, type Did, workOf } from "./did.ts";
 
 type Tool = Extract<Entry, { type: "tool" }>;
 const step = (name: string, summary = name, ok: boolean | null = true): Tool => ({ type: "tool", id: summary, at: 1, name, summary, ok, detail: true });
@@ -44,7 +44,7 @@ it("tells the others by their names, and all of a server by that of it", () => {
   // what it read is no file that one could count
   expect(did(["mcp__shop__read_order", "42"], ["Read", "/shop/a.ts"], ["skill_view"])).toEqual({ read: 1, others: [["shop", 1], ["skill_view", 1]] });
   // whoever helps is counted apart, and a server that is called so is no helper
-  expect(did(["Agent", "Find the total"], ["Task", "Find the coupon"], ["mcp__agent__read_order", "42"], ["mcp__shop__Task", "7"])).toEqual({ helped: 2, others: [["agent", 1], ["shop", 1]] });
+  expect(did(["Agent", "Find the total"], ["Task", "Find the coupon"], ["mcp__agent__read_order", "42"], ["mcp__shop__Task", "7"], ["mcp__ovis__hand_on", "Homepage"])).toEqual({ helped: 3, others: [["agent", 1], ["shop", 1]] });
   expect(did(["TaskUpdate"], ["TaskUpdate"], ["AskUserQuestion", "Which store?"])).toEqual({ asked: true, planned: true });
 });
 
@@ -57,4 +57,10 @@ it("finds the files of a step, and none in what it looks for or says it is for",
 it("names the server of a tool as a person knows it, also one that a plugin or an account brought along", () => {
   expect(["mcp__linear__create_issue", "mcp__plugin_playwright_playwright__browser_click", "mcp__plugin_shop_orders__read", "mcp__claude_ai_Gmail__search", "Read"].map(serverOf)).toEqual(["linear", "playwright", "shop_orders", "Gmail", null]);
   expect(["mcp__custom-tools__a__b", "mcp__linear__create_issue", "Read"].map(ownName)).toEqual(["a__b", "create_issue", "Read"]);
+});
+
+it("takes for a note of a Collie what went into its own memory alone", () => {
+  const at = (name: string, path: string, ok: boolean | null = true): boolean => isNoted(step(name, path, ok), "/home/me/collie");
+  expect([at("Edit", "/home/me/collie/MEMORY.md"), at("write", "MEMORY.md")]).toEqual([true, true]);
+  expect([at("Read", "/home/me/collie/MEMORY.md"), at("Edit", "/home/me/shop/MEMORY.md"), at("Edit", "/home/me/collie/MEMORY.md", false), at("Edit", "/home/me/collie/MEMORY.md", null)]).toEqual([false, false, false, false]);
 });

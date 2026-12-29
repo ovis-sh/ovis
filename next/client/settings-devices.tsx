@@ -1,24 +1,27 @@
 import { Check, Copy, Laptop, LoaderCircle, Pencil, Plug, Plus, RefreshCw, Shield, Smartphone, Trash2, Unplug, UserRound, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import qrcode from "qrcode-generator";
-import { stayOn, without } from "./alerts.ts";
+import { stayOn } from "./alerts.ts";
+import { without } from "./alerts-out.ts";
 import { copy } from "./copy.ts";
 import { drawn, go, removed } from "./go.ts";
+import { useStands } from "./later.ts";
 import { SMALL, TOOL, useNow } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { isAway, isOn, ownOf, pcOf } from "./pcs.ts";
-import { phoneAsked } from "./phone-asked.ts";
 import { LAST, recall, remember } from "./remember.ts";
 import { Rename } from "./rename.tsx";
 import { AccountCard } from "./settings-account.tsx";
 import { isStep, phoneAddress, type RelayStatus, relayText, RelayWay, TailscaleStep, useAccess } from "./settings-connect.tsx";
 import { dw } from "./settings-devices-words.ts";
-import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Fold, formatBytes, formatCountdown, INPUT, pcApi, readError, Row, Sought, Toggle, Unreached } from "./settings-parts.tsx";
+import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Fold, formatBytes, formatCountdown, Found, INPUT, pcApi, readError, Row, Sought, Toggle, Unreached } from "./settings-parts.tsx";
 import { hideOnly, onHidden, settings } from "./settings.ts";
 import { Sure } from "./sure.tsx";
-import { ACCOUNT, fetch, HOME, isReached, letOut } from "./way.ts";
+import { letOut } from "./let-out.ts";
+import { ACCOUNT, fetch, HOME, isReached } from "./way.ts";
 import { Window } from "./window.tsx";
-import { language, lasted, since, t } from "./words.ts";
+import { lasted, since } from "./times.ts";
+import { language, t } from "./words.ts";
 
 interface HealthAuth { required?: boolean; authenticated: boolean; via?: string; role?: "drive" | "watch"; bearer?: true; own_window?: true }
 interface BridgeHealth { auth?: HealthAuth; security?: { token_configured: boolean; pairing_gate: string; bind_scope?: string; observed_ingress?: string }; relay?: RelayStatus }
@@ -61,6 +64,10 @@ function deviceLine(d: PairedDevice, watching: boolean, now: number): string {
   return dw.devices.lastSeen(when);
 }
 
+interface Renaming { id: string; label: string; busy: boolean; error: string | null }
+/** The name that was being typed for a device as the settings were closed. */
+let typed: Renaming | null = null;
+
 /** Settings → PCs & devices (with Account card at top, matching today's SettingsDevicesPage order). */
 interface AccountOf { kind: "loading" | "ok" | "error" | "watches"; data?: AccountStatus; error?: string }
 /** The account's row as it looks then. */
@@ -94,9 +101,13 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
   /** Whether this device may do more than watch: as the PC has said since the page was opened, or the last time where it is off. */
   const [heard, setHeard] = useState<string | null>(null), isKnown = heard === own.address || (!own.brief && (own.connection === "off" || own.connection === "lost") && own.seen !== null);
   useEffect(() => { if (own.connection === "live") setHeard(own.address); }, [own.connection, own.address]);
+  // whoever may only watch is told nothing of the account, and where the PC is away nobody may be
+  useStands(ofAccount && (watchOnly || (own.connection !== "live" && own.connection !== "connecting")));
   const [devices, setDevices] = useState<PairedDevice[] | null>(null), [revokeAllLocal, setRevokeAllLocal] = useState(false);
   const [devError, setDevError] = useState<string | null>(null), [checking, setChecking] = useState(false), [pairedNote, setPairedNote] = useState<string | null>(null), [pairingSelf, setPairingSelf] = useState(false);
-  const [renamingDev, setRenamingDev] = useState<{ id: string; label: string; busy: boolean; error: string | null } | null>(null);
+  const [renamingDev, setRenamingDev] = useState<Renaming | null>(() => typed);
+  // an alert that is tapped closes the settings: whoever comes back finds the name as they left it
+  useEffect(() => { typed = renamingDev && { ...renamingDev, busy: false }; }, [renamingDev]);
   const [renamingPc, setRenamingPc] = useState<PcView | null>(null), [pcBusy, setPcBusy] = useState<string | null>(null), [pcError, setPcError] = useState<Retryable | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null), [connectOpen, setConnectOpen] = useState<"any" | "phone" | null>(null);
   const [revokedAllNote, setRevokedAllNote] = useState(false), [signedOutNote, setSignedOutNote] = useState(false);
@@ -171,10 +182,6 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
   // what was open to change something goes, and a code in it with it. To sign out is for whoever watches as well
   useEffect(() => { if (watchOnly) { setConnectOpen(null); setRenamingDev(null); setRenamingPc(null); setPcError(null); setRelayError(null); setConfirm((c) => c?.kind === "signOut" ? c : null); } }, [watchOnly]);
   const connect = useCallback((what: "any" | "phone") => { setPairedNote(null); setConnectOpen(what); }, []);
-  /** Somebody came for a phone, and this PC does not answer yet. */
-  const comes = useRef(false);
-  // the settings may be here still, on their way out, as somebody comes back for it
-  useEffect(() => { if (phoneAsked()) comes.current = true; if (comes.current && ownLive && !watchOnly) { comes.current = false; connect("phone"); } });
   /** The PC answers before its relay is there, and one that is lost comes back by itself. */
   const asksRelay = !ownLive || !relay || relay.blocked !== null ? 0 : relay.phase === "connecting" ? 1500 : relay.phase === "error" ? 5000 : 0;
   useEffect(() => {
@@ -408,7 +415,8 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
         })}
       </>}
 
-      {watchOnly ? <p className="px-4 py-3 text-xs text-dim">{dw.devices.onPc}</p> : <div className="px-4 py-3"><button type="button" className={`${BTN_PRIMARY} w-full`} disabled={!ownLive} onClick={() => connect("any")}><Plus size={15} aria-hidden="true" />{dw.devices.addConnection}</button></div>}
+      {watchOnly ? <p className="px-4 py-3 text-xs text-dim">{dw.devices.onPc}</p> : <Found text={[dw.devices.addConnection, dw.devices.tabCode, dw.devices.tabAddress, dw.devices.connectPhone]}><div className="flex flex-col gap-2 px-4 py-3"><button type="button" className={`${BTN_PRIMARY} w-full`} disabled={!ownLive} onClick={() => connect("any")}><Plus size={15} aria-hidden="true" />{dw.devices.addConnection}</button>
+        <button type="button" className={`${BTN} w-full touch:hidden`} disabled={!ownLive} onClick={() => connect("phone")}><Smartphone size={15} aria-hidden="true" />{dw.devices.connectPhone}</button></div></Found>}
     </Card>
 
     <Fold title={dw.devices.moreSettings}>

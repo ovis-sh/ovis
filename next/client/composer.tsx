@@ -1,18 +1,19 @@
 import { ArrowUp, ChevronsRight, File as FileIcon, LoaderCircle, Plus, Square, X } from "lucide-react";
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { COLLIE, Commands, NamedFiles, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
+import { isCollie, Commands, NamedFiles, type Pane, type Question, type Receipt } from "../protocol/v1.ts";
 import { nameOf } from "./box/files.ts";
 import { askedIn, useMeant } from "./card.tsx";
-import { cardOf } from "./chat/card.tsx";
+import { cardOf, nameOf as nameOfOption, shownName } from "./chat/card.tsx";
 import { goWith, MOST, useComments, usePassage, went, withComments } from "./chat/comments.ts";
 import { isPicture } from "./chat/rows.ts";
 import { attach as come, drop, isReading, pass, sendOnceRead, useComing } from "./coming.ts";
 import { askUnsent, type Drafts, isSame, useLeft } from "./drafts.ts";
-import { cameAlone, go } from "./go.ts";
+import { go, isFree } from "./go.ts";
 import { composes, useKey } from "./keys.ts";
 import { onceWhole } from "./once-whole.ts";
 import { Kind } from "./kind.tsx";
-import { freeIn, labelled, labelOf, labelsIn, NO_PICTURES, numberedBeside, type Pictures, samePictures, standing } from "./labels.ts";
+import { labelled } from "./labels-files.ts";
+import { freeIn, labelOf, labelsIn, NO_PICTURES, numberedBeside, type Pictures, samePictures, standing } from "./labels.ts";
 import { between, brokenBy, changeOf, follow, Steps, untouched } from "./labels-edit.ts";
 import { keep, kept, onKept } from "./kept.ts";
 import { later } from "./later.ts";
@@ -101,10 +102,16 @@ export type Back = NonNullable<Extract<Receipt, { result: "delivered" }>["back"]
 /** The question above the box, which then takes its answer: a number, or words where the question takes some. */
 interface Asked { question: Question; answered: Sent | undefined; answer: (options: string[], text: string | null) => void }
 
-/** The options that `text` names by their numbers, or null when it is something else. */
-function numbered({ options, many }: Question, text: string): string[] | null {
-  const picked = text.trim().split(/[\s,]+/).map((word) => /^\d+$/.test(word) ? options[Number(word) - 1]?.id : undefined);
-  return picked.length > 0 && picked.every((id) => id !== undefined) && (many || picked.length === 1) ? [...new Set(picked)] as string[] : null;
+/** As two names are compared. */
+const plainly = (name: string): string => name.normalize("NFKC").replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
+/** The options that `text` names, by their numbers or else by the whole name of one as the card shows it, or null when it is something else. A name that several have is none. */
+function numbered(question: Question, text: string): string[] | null {
+  const { options, many } = question, picked = text.trim().split(/[\s,]+/).map((word) => /^\d+$/.test(word) ? options[Number(word) - 1]?.id : undefined);
+  if (picked.length > 0 && picked.every((id) => id !== undefined) && (many || picked.length === 1)) return [...new Set(picked)] as string[];
+  // one may show its "(Recommended)" as a part of its name, and of another it stands beside that
+  const bare = (name: string): string => plainly(nameOfOption(name.trim()).name), like = (as: (name: string) => string): string[] => options.flatMap((option) => as(shownName(question, option)) === as(text) ? [option.id] : []);
+  const whole = like(plainly), named = whole.length > 0 ? whole : like(bare);
+  return named.length === 1 ? named : null;
 }
 
 /** On a phone the end of the chat runs on under the box, `--over` deep, which lets it through like frosted glass; not with anything between them. */
@@ -112,12 +119,13 @@ const OVER = "over max-wide:-mt-(--over,0px) max-wide:bg-[linear-gradient(transp
 const GLASS = "max-wide:bg-raised/80 max-wide:backdrop-blur-[20px] max-wide:backdrop-saturate-180 max-wide:contrast-more:bg-raised max-wide:contrast-more:backdrop-filter-none";
 
 /** Where a message is written. What stands in the box belongs to the browser: a script that sets it breaks Korean and Japanese input. */
-export function Composer({ address, pane, front, seen, live, unsaid, earlier, drafts, draftKey, model, asked, lacks, lost, conversation, send, holds: holdsIn, returned }: { address: string; pane: Pane; front: boolean; /** Its chat is on the screen. */ seen: boolean; /** Its PC is there. */ live: boolean; /** Where the earlier conversations of its folder are listed; null where that list has none of its program. */ earlier: (() => Promise<string | null>) | undefined; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; /** Why what is in the box again did not go. */ lacks: string | null; /** What did not go, and comes back into the box. */ lost: Back; conversation: () => string | null; send: (text: string, files: readonly File[], pictures: Pictures, mark?: string) => Promise<void>; /** What keeps a message in this conversation, as it is now, until somebody sends it from the chat; false where it could not. */ holds: () => (text: string, files: readonly File[], pictures: Pictures) => Promise<boolean>; /** Takes that, and what a stop gave back. */ returned: (messages: Back) => void }) {
+export function Composer({ address, pane, front, seen, live, unsaid, earlier, drafts, draftKey, model, asked, lacks, lost, conversation, send, holds: holdsIn, recovers, returned }: { address: string; pane: Pane; front: boolean; /** Its chat is on the screen. */ seen: boolean; /** Its PC is there. */ live: boolean; /** Where the earlier conversations of its folder are listed; null where that list has none of its program. */ earlier: (() => Promise<string | null>) | undefined; /** Nobody has said anything in this chat yet. */ unsaid: boolean; drafts: Drafts; draftKey: string; model: ModelControl; asked: Asked | undefined; /** Why what is in the box again did not go. */ lacks: string | null; /** The requests of what did not go, and comes back into the box by `recovers`. */ lost: readonly string[]; recovers: (requests: readonly string[], puts: (then: () => void) => void) => Promise<void>; conversation: () => string | null; send: (text: string, files: readonly File[], pictures: Pictures, mark?: string) => Promise<void>; /** What keeps a message in this conversation, as it is now, until somebody sends it from the chat; false where it could not. */ holds: () => (text: string, files: readonly File[], pictures: Pictures) => Promise<boolean>; /** Takes that, and what a stop gave back. */ returned: (messages: Back) => void }) {
   const box = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const given = useSyncExternalStore(drafts.subscribe, drafts.given);
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.of(draftKey));
   useKey("write", front ? () => box.current?.focus({ preventScroll: true }) : undefined);
-  const [marked, setMarked] = useState(0), [moved, setMoved] = useState(false);
+  /** The row of the menu that somebody moved to, by its words: the PC may answer with other rows meanwhile. */
+  const [marked, setMarked] = useState<string | null>(null);
   const [closed, setClosed] = useState("");
   const [dragged, setDragged] = useState(false);
   /** Why what was typed to a question went nowhere. */
@@ -130,7 +138,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   const at = `${address}/v1/panes/${encodeURIComponent(pane.id)}`;
   const many = useSyncExternalStore(drafts.subscribe, () => leftIn(draftKey)), old = useLeft(many > 0);
 
-  useEffect(() => { if (front && typing.matches && !cameAlone()) box.current!.focus(); }, [front]);
+  useEffect(() => { if (front && typing.matches && isFree()) box.current!.focus(); }, [front]);
   const [commands, setCommands] = useState<readonly Command[]>([]);
   const [caret, setCaret] = useState(0), signs = !asked && /(?:^|\s)[/$](?!\d)/.test(draft.text);
   const aside = useAside(!asked && draft.text.trimStart().startsWith("/"));
@@ -155,7 +163,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   const menu: readonly Offer[] = !word ? [] : meant !== null ? files.map((path) => ({ words: `@${path}`, name: nameOf(path), about: path.slice(0, -nameOf(path).length), file: path }))
     : matching(commands, word).map(([command, rank]) => ({ words: written(command), name: written(command), about: command.about, ...rank > 1 && { guess: true as const } }));
   // of mere guesses none is chosen until somebody moves to it, for Enter sends what was typed
-  const chosen = menu[0]?.guess && !moved ? -1 : Math.min(marked, menu.length - 1);
+  const own = menu.findIndex(({ words }) => words === marked), chosen = own >= 0 ? own : menu.length === 0 || menu[0]!.guess ? -1 : 0;
   // a path is no command, and `/btw` is Ovis's own
   const unknown = word?.from === 0 && menu.length === 0 && commands.length > 0 && /^\/[\p{L}\p{N}_:-]+$/u.test(word.typed) && !"/btw".startsWith(word.typed);
 
@@ -163,12 +171,13 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
   /** What the box held, for the labels in it; where files that are still read were chosen; and the pictures of what a change is about to bring. */
   const steps = useRef(new Steps()), places = useRef(new Set<{ at: number }>()), brings = useRef(NO_PICTURES), making = useRef(false), last = useRef(0), held = useRef<{ from: number; to: number } | null>(null);
   // what came from elsewhere is put into the box; what was typed there already stands in it, and what is being composed wins
-  useLayoutEffect(() => {
+  const follows = (): void => {
     const { text, pictures = NO_PICTURES } = drafts.of(draftKey), field = box.current!;
     if (composing.current && field.value !== text) return;
     if (field.value !== text) field.value = text;
     if (steps.current.now?.text !== text || !samePictures(steps.current.now.pictures, pictures)) steps.current.begin(text, pictures);
-  }, [given, drafts, draftKey]);
+  };
+  useLayoutEffect(follows, [given, drafts, draftKey]);
   // grows with its words where the browser does not do so by itself
   useLayoutEffect(() => {
     if (CSS.supports("field-sizing", "content")) return;
@@ -182,7 +191,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
 
   /** When the one button turned under a finger that may come down again, or was pressed to send. By what somebody does elsewhere in the box it does not: they look for it anew. */
   const mine = useRef(false), turned = useRef(-Infinity), came = useRef(-Infinity), pressed = useRef(-Infinity), byHand = (): void => { mine.current = true; turned.current = came.current = pressed.current = -Infinity; setTimeout(() => { mine.current = false; }); };
-  const write = (text: string, files = drafts.of(draftKey).files, pictures = drafts.of(draftKey).pictures): void => { if (!making.current) { setMarked(0); setMoved(false); setClosed(""); setRefused(null); if (model.trouble) model.look(null); } if (steps.current.now?.text !== text) steps.current.begin(text, standing(text, pictures)); drafts.write(draftKey, { text, files, pictures, to: !text.trim() ? undefined : draft.text.trim() ? draft.to : asked?.question.id }); };
+  const write = (text: string, files = drafts.of(draftKey).files, pictures = drafts.of(draftKey).pictures): void => { if (!making.current) { setMarked(null); setClosed(""); setRefused(null); if (model.trouble) model.look(null); } if (steps.current.now?.text !== text) steps.current.begin(text, standing(text, pictures)); drafts.write(draftKey, { text, files, pictures, to: !text.trim() ? undefined : draft.text.trim() ? draft.to : asked?.question.id }); };
   /** What somebody, or `change`, did in the box. A label and its picture come and go together, and nothing of a label stays alone. */
   const edited = (how = ""): void => {
     const { value: text, selectionStart: caret } = box.current!, { text: before, pictures: had } = steps.current.now!, by = how === "historyUndo" ? -1 : how === "historyRedo" ? 1 : null, isDrop = how === "insertFromDrop", change = changeOf(before, text, caret, isDrop ? { from: caret, to: caret } : held.current), dropped = isDrop ? moving : NO_PICTURES, stay = untouched(before, had, change);
@@ -308,7 +317,12 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     then();
     field.focus();
   };
-  useEffect(() => { if (lost.length > 0) composed(() => returned(lost)); }, [lost.map(({ request }) => request).join()]);
+  useEffect(() => {
+    if (lost.length === 0) return;
+    // in each window, also one that is not the first and may hear of it late: a syllable that goes on would write what stood here before over what came back
+    composed(follows);
+    void recovers(lost, composed);
+  }, [lost.join()]);
   // words on the card of a question that is gone go into the box, as in today's Ovis
   const card = cardOf(draftKey), begunFor = useSyncExternalStore(drafts.subscribe, () => drafts.of(card).to);
   useEffect(() => {
@@ -438,7 +452,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     const receipt = await answer, back = receipt?.result === "delivered" && receipt.back;
     if (back) composed(() => { turned.current = came.current = performance.now(); returned(back); });
     // it may come when what was to end is over, and another has begun
-    if (turn.current === of) setStopped(!receipt ? t.notStopped : receipt.result === "delivered" ? null : pane.id === COLLIE ? t.stopUnheard : t.stopUnclear);
+    if (turn.current === of) setStopped(!receipt ? t.notStopped : receipt.result === "delivered" ? null : isCollie(pane.id) ? t.stopUnheard : t.stopUnclear);
   };
 
   const did = useRef(does);
@@ -477,7 +491,7 @@ export function Composer({ address, pane, front, seen, live, unsaid, earlier, dr
     if (menu.length > 0) {
       const picks = (event.key === "Tab" && !event.shiftKey) || (event.key === "Enter" && !event.shiftKey && chosen >= 0 && menu[chosen]!.words !== draft.text.slice(word!.from, word!.to));
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-      if (step) { setMarked((Math.max(chosen, step < 0 ? 0 : -1) + step + menu.length) % menu.length); setMoved(true); }
+      if (step) setMarked(menu[(Math.max(chosen, step < 0 ? 0 : -1) + step + menu.length) % menu.length]!.words);
       else if (picks) choose(menu[Math.max(chosen, 0)]!);
       else if (event.key === "Tab") setClosed(draft.text);
       if (step || picks) return event.preventDefault();

@@ -170,8 +170,11 @@ export const AGENT_WAYS: Ways = {
     pc.gone("question:q1");
     pc.change("retry", { background: true });
     pc.change("count", { failed: true });
+    pc.put({ kind: "pane", id: "sh", title: "sh", folder: "/home/me/shop", agent: null, status: "idle", since: 1, failed: false },
+      { kind: "workspace", id: "checkout", name: "checkout-api", panes: ["pay", "sh", "export", "retry"], tabs: ["pay-tab", "export-tab", "retry-tab"] },
+      { kind: "tab", id: "pay-tab", name: null, shape: { split: "right", share: 0.5, first: { pane: "pay" }, second: { pane: "sh" } }, alone: null });
     await open("/pane/pay");
-    const agents = page.locator(".agents section").first().locator("xpath=.."), tabs = page.getByRole("navigation", { name: "checkout-api" }), head = page.locator("header").filter({ hasText: "결제 중복 막기" }).last();
+    const agents = page.locator(".agents section").first().locator("xpath=.."), tabs = page.getByRole("navigation", { name: "checkout-api" }), head = page.locator("[data-pane='pay'] header");
     // who needs somebody, of whom one has stopped; what is done; who works, one of them with only a command left
     const looks = {
       classic: { blocked: "?", failed: "icon", done: "icon", working: "turns", background: "ring behind" }, earlier: { blocked: "?", failed: "icon", done: "icon", working: "breathes", background: "ring behind" }, dots: { blocked: "●", failed: "!", done: "●", working: "●", background: "●" },
@@ -346,6 +349,12 @@ export const AGENT_WAYS: Ways = {
     await draws(pay, ["Question: !"]);
     await sheet(page).getByRole("radio", { name: SIGNS.symbols, exact: true }).click();
     await draws(pay, ["Question: ×"]);
+    // and the page tells itself that texts have left their panes, as the terminals of the PC are started anew
+    await page.evaluate("for (const type of ['storage', 'ovis:texts-moved']) addEventListener(type, ({ storageArea }) => { if (!storageArea) globalThis.moved = true; })");
+    pc.put({ ...pc.entities.get("pc") as Pc, run: "second" });
+    await until(() => page.evaluate<boolean>("globalThis.moved === true"));
+    await draws(pay, ["Question: ×"]);
+    equal(await sheet(page).getByRole("radio", { name: SIGNS.symbols, exact: true }).getAttribute("aria-checked"), "true");
   } },
 
   "the signs of the Herdr app stay when today's Ovis writes its settings down, and go once somebody chooses others there": { ...DESK, async walk({ page, pc, open }) {
@@ -667,11 +676,30 @@ export const AGENT_WAYS: Ways = {
     pc.gone("question:q1");
     shares(pc, GROUPS);
     let refused = 0;
+    // what the worker of the page fetches goes past a route in WebKit, and on a slow day it has the page before the PC says anything
+    await page.addInitScript("delete Navigator.prototype.serviceWorker");
     await page.context().route(/\/taken[^/]*\.js/, (route) => { if (refused >= 2) return route.continue(); refused += 1; return route.abort(); });
     await open("/");
     // the PC says nothing more
     await stand(page, "Tasks: 환불 단추 만들기", "No group: 결제 중복 막기, 내보내기 버튼, --retry 옵션, 재시도 테스트, 재고 세기, 첫 화면 문구");
     ok(refused > 0, "the part has another name now, so nothing is shown");
+  } },
+
+  "the groups that the PC tells of between the first picture of the list and its first effect are there": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    shares(pc, GROUPS);
+    // a picture is made in steps, each begun by a message to itself: as on a busy machine none goes on, from where the list has read its groups until the settings were taken in
+    await page.addInitScript(`{ const { postMessage } = MessagePort.prototype, { getItem } = Storage.prototype, held = []; let taken = false;
+      Storage.prototype.getItem = function (key) { if (key === "ovis:agent-group-folds" && !taken) globalThis.holds = true; return getItem.call(this, key); };
+      MessagePort.prototype.postMessage = function (...all) { if (!globalThis.holds || taken) return postMessage.apply(this, all); held.push(() => postMessage.apply(this, all)); };
+      addEventListener("ovis:took", () => { taken = true; for (const goes of held.splice(0)) goes(); }); }`);
+    await page.addInitScript("delete Navigator.prototype.serviceWorker");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    await page.route(/\/taken-[^/]*\.js/, async (route) => { await promise; await route.continue(); });
+    await open("/");
+    await until(() => page.evaluate<boolean>("globalThis.holds === true"));
+    resolve();
+    await stand(page, "Tasks: 환불 단추 만들기", "No group: 결제 중복 막기, 내보내기 버튼, --retry 옵션, 재시도 테스트, 재고 세기, 첫 화면 문구");
   } },
 
   "a phone has the groups as well, and moves an agent by a finger that rests on it": { async walk({ page, pc, open }) {

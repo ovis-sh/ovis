@@ -36,7 +36,7 @@ export interface InvokeSurfaceOptions {
 
 /** Structural client interface accepted by `invokeSurface` (satisfied by `OvisClient`). */
 export interface OvisSurfaceClient extends Pick<NativeClient,
-  "sessions" | "exec" | "asks" | "tasks" | "jobs" | "terminals" | "workspaces" | "files" | "usage" | "browser"> {
+  "sessions" | "exec" | "tasks" | "jobs" | "terminals" | "workspaces" | "files" | "usage" | "browser"> {
   readonly transport?: OvisTransport;
   readonly machines: MachinesApi;
   machine(id: string): MachineClient;
@@ -357,12 +357,6 @@ export async function invokeSurface(
     case "jobs.cancel":
       return target.jobs.get(args.id).cancel({ signal });
 
-    case "asks.create":
-      return target.asks.create({ from: args.from, key: args.key, question: args.question, why: args.why, choices: args.choices, signal });
-    case "asks.list":
-      return target.asks.list({ id: args.id, from: args.from, signal });
-    case "asks.withdraw":
-      return target.asks.withdraw(args.id, { by: args.by, signal });
 
     case "tasks.start":
     case "tasks.assign": {
@@ -590,6 +584,7 @@ export async function invokeSurface(
     case "browser.control": {
       const { control, driver, lastPress } = await target.browser.control(args.panelId, args.paneId, {
         fresh: args.fresh,
+        own: args.own,
         signal,
       });
       // the key once, as controlKey: the DevTools Protocol's address names the header it goes in
@@ -602,7 +597,7 @@ export async function invokeSurface(
       };
     }
     case "browser.state":
-      return target.browser.controlState(args.panelId, { after: args.after, signal });
+      return args.controlKey === undefined ? target.browser.controlState(args.panelId, { after: args.after, signal }) : target.browser.driver(args.panelId, args.controlKey).state({ after: args.after, signal });
     case "browser.navigate":
     case "browser.read":
     case "browser.click":

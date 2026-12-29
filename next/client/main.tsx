@@ -2,7 +2,6 @@ import "./old.ts";
 import "./typed-whole.ts";
 import { arrivalOf, leaving } from "./arrival.ts";
 import { tapped } from "./tapped.ts";
-import { Plus, SquareTerminal } from "lucide-react";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { alertsNow, alertTrouble, stayOn, TURNED } from "./alerts.ts";
@@ -10,14 +9,15 @@ import { Beside } from "./beside.tsx";
 import { BTN_PRIMARY } from "./buttons.ts";
 import { askAhead } from "./chat/ahead.ts";
 import { Drafts } from "./drafts.ts";
-import { cameAlone, drawn, go, isLeaving, led, onNavigate, removed } from "./go.ts";
+import { cameAlone, drawn, go, isLeaving, isShown, lead, led, onNavigate, placeNow, removed } from "./go.ts";
+import "./app-offer.ts";
 import { ON_HOME } from "./home.ts";
 import { Broke, Held, useBroken } from "./held.tsx";
 import { arrive, isHere, tellHere } from "./here.ts";
 import { takeKey } from "./key.ts";
 import { keptUnder, STORE_MS } from "./kept.ts";
 import { keysNow, onKey, useKey } from "./keys.ts";
-import { type Later, later } from "./later.ts";
+import { firstThat, type Later, later } from "./later.ts";
 import { letters } from "./letters.ts";
 import { useFollow } from "./follow-focus.ts";
 import { follow } from "./linked.ts";
@@ -27,12 +27,13 @@ import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useMarks, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
 import { PullsHere } from "./pull.tsx";
-import { besideOf, canBegin, hasBegun, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
+import { besideOf, faceOf, hasBegun, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, placeAt, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { useArrange } from "./screens/agents.tsx";
 import { nameOf, placed } from "./box/first.ts";
+import { SHOWN, useOpen } from "./box/open.ts";
 import { BoxScreen } from "./screens/box.tsx";
-import { fileIn, FilePage } from "./screens/file-page.tsx";
+import { fileIn, FileScreen } from "./screens/file.tsx";
 import { List, useListMenu, useNotice, useUsage } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
@@ -53,12 +54,12 @@ import { view } from "./workspaces.ts";
 import "./style.css";
 
 /** What every screen is given: the PCs as they are known now, what its path names (`/pane/:pane` gives `pane`, and `pc` is the address of its PC), and what this device keeps. */
-export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; /** Its own path after HOME, which is not the address while it is `covered`. */ path: string; outbox: Outbox; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean; /** On a PC, the list beside the screen is folded to its strip of marks. */ folded: boolean }
+export interface ScreenProps { pcs: readonly PcView[]; at: Record<string, string>; /** Its own path after HOME, which is not the address while it is `covered`. */ path: string; outbox: Outbox; drafts: Drafts; read: ReadMarks; /** The list lies over it: nobody looks at it now. */ covered: boolean; /** On a PC, the list beside the screen is folded to its strip of marks. */ folded: boolean; /** What somebody is in that is only shown around the tab, by `address|pane`; "" for the tab. */ place: string }
 
 /** Every screen beside the list and the path it stands at, after the address of its PC. A new one is its file and its line; any other path is the list alone. */
 const SCREENS: readonly (readonly [path: string, screen: ComponentType<ScreenProps>])[] = [
   ["/pane/:pane/file/:path", BoxScreen], ["/pane/:pane/web/:page", BoxScreen], ["/pane/:pane/helper/:task", BoxScreen], ["/pane/:pane/changes", BoxScreen], ["/pane/:pane", PaneScreen], ["/pane/:pane/:face", PaneScreen],
-  ["/file/:path", FilePage],
+  ["/file/:path", FileScreen],
 ];
 /** Where new work begins, which lies over the screen as the settings do. */
 const NEW = ["/new", "/new/:workspace", "/new/:workspace/:for"];
@@ -72,11 +73,12 @@ function match(pattern: string, path: string): Record<string, string> | null {
 
 const useSheet = later(() => import("./sheet.tsx"));
 /** Comes after the first picture, or with the first thing it has to tell. */
-const useNote = later(() => import("./note.tsx"));
-const useSpoken = later(() => import("./spoken.tsx"));
+const useNote = later(() => import("./note.tsx"), "first");
+const useSpoken = later(() => import("./spoken.tsx"), "first");
 const useLinks = later(() => import("./link-menu.tsx"));
 const useTip = later(() => import("./link-tip.tsx"));
-const useAsksCard = later(() => import("./asks-card.tsx"));
+const useAsksCard = later(() => import("./asks-card.tsx"), "first");
+const useHerdrKeys = later(() => import("./herdr-keys.ts"));
 /** Neither the WebView of the Android app nor the app of an iPhone's home screen has a menu of its own for a link that a finger rests on. */
 const NO_LINK_MENU = ON_HOME || "Capacitor" in window && /Android/.test(navigator.userAgent);
 /** Loaded only where somebody wants it, and at once: the first press on the page lets it sound. */
@@ -109,13 +111,18 @@ const standing = new Promise<void>((resolve) => { stands = resolve; });
 function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; useNews: Later<News>; workspaceLink: boolean } & Pick<ScreenProps, "outbox" | "drafts" | "read">) {
   const views = useSyncExternalStore(all.subscribe, all.views);
   // `set`: the address of what lies over the screen at `path`, the settings or new work
-  const [path, set] = useSyncExternalStore(onNavigate, () => [...new Set([drawn(), screenAt(location.href)])].map((at) => at.slice(HOME.length)).join(" ")).split(" ") as [string, string?];
+  const [screens, place] = useSyncExternalStore(onNavigate, () => `${[...new Set([drawn(), screenAt(location.href)])].map((at) => at.slice(HOME.length)).join(" ")}\n${placeNow()}`).split("\n") as [string, string], [path, set] = screens.split(" ") as [string, string?];
   // the names of the buttons have their keys beside them
   useSyncExternalStore(subscribeSettings, keysNow);
+  const byHerdr = useSyncExternalStore(subscribeSettings, () => settings.herdrKeys), herdrKeys = useHerdrKeys(byHerdr);
+  useEffect(() => byHerdr ? herdrKeys?.begin() : undefined, [byHerdr, herdrKeys]);
   const narrow = useNarrow();
   const find = (path: string) => SCREENS.flatMap(([pattern, Screen]) => { const at = match(pattern, path); return at ? [{ Screen, at, path }] : []; })[0];
-  const here = find(path), begins = set === undefined ? null : NEW.reduce<Record<string, string> | null>((at, pattern) => at ?? match(pattern, set), null);
-  const shown = here ?? (narrow ? find(recall(LAST) ?? "") : undefined);
+  /** The address names a PC that the list does not have, or not yet: nothing of another one comes in its place. */
+  const unlisted = pcIn(path) !== "" && !views.some(({ address }) => address === pcIn(path));
+  // that of the PC alone says so as that of a pane there does, once the list is here
+  const here = find(path) ?? (unlisted && ownOf(views).seen !== null ? find(`${pcIn(path)}/pane/-`) : undefined), begins = set === undefined ? null : NEW.reduce<Record<string, string> | null>((at, pattern) => at ?? match(pattern, set), null);
+  const shown = here ?? (narrow && !unlisted ? find(recall(LAST) ?? "") : undefined);
 
   // whoever looks at a pane when it ends goes to the one beside it, or to the next if that ends before they are there. The browser may take a moment, in which the pane is drawn as it was whatever else is told: or all that stands around it would be taken away and made anew
   const stood = useRef<{ key: string; views: readonly PcView[]; pc: PcView; pane: string; /** Where it leads, once it does, and whether that is somebody's own doing. */ next?: string; mine?: boolean }>(undefined), [, again] = useState(0);
@@ -134,7 +141,7 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
   useLayoutEffect(() => {
     if (finding.current && here && pc?.connection === "live" && !pcOf(pc)?.problem && paneOf(pc, here.at["pane"]!)) finding.current = false;
   });
-  const seeks = !finding.current && (narrow ? isFresh : !shown || (came && (missing || isAway(views, pc!))));
+  const seeks = !finding.current && !unlisted && (narrow ? isFresh : !shown || (came && (missing || isAway(views, pc!))));
   const [waited, setWaited] = useState(false);
   const last = seeks ? lastLooked(views, narrow || !waited, !narrow) : undefined;
   const waits = seeks && !narrow && last === undefined && !waited && lastLooked(views, false) !== undefined;
@@ -180,24 +187,27 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
       else if (was?.next !== undefined) stood.current = there || was.key === key ? { key, views: was.views, pc: was.pc, pane: was.pane } : undefined;
       return;
     }
-    const beside = besideOf(gone.pc, pc!, gone.pane), next = beside === undefined ? "/" : linkTo(pc!, beside).slice(HOME.length);
+    // where nothing is beside it a wide window goes on with what was looked at before that, in one step: what is only shown around the tab stays as it is
+    const beside = besideOf(gone.pc, pc!, gone.pane), before = beside === undefined && !narrow ? lastLooked(views, true, true, isShown) : undefined, next = (beside === undefined ? before ?? `${HOME}/` : linkTo(pc!, beside)).slice(HOME.length);
     // under the list of a phone it is only another one that waits there
     if (!here || beside === undefined) remember(LAST, beside === undefined ? null : next);
     if (!here) { stood.current = undefined; return again((n) => n + 1); }
     const mine = gone.mine ?? (ended !== undefined && ended.box === document.activeElement && performance.now() - ended.at < ENDS_MS);
     if (mine) led.at = performance.now();
     stood.current = { ...gone, key, next: beside === undefined ? "" : `${pc!.address}|${beside}`, mine };
+    opened.current = before;
     // where that has to wait it leads on only from here: somebody may have pressed a link before
     go(HOME + next, true, !mine, () => drawn() === HOME + path);
   });
   useEffect(() => { if (here && !gone && pc) remember(LAST, path); });
   const FOLDED = "ovis:next-list-folded", [folded, setFolded] = useState(() => recall(FOLDED) === "1"), fold = (now: boolean) => (): void => { setFolded(now); remember(FOLDED, now ? "1" : ""); };
-  const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here, folded };
+  const at = shown?.at ?? {}, given = { pcs, at, path: shown?.path ?? "", outbox, drafts, read, covered: !here, folded, place };
   // a pane opened by its address comes first; the list behind it is made ready once it stands
   const [ready, setReady] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setReady(true), 1_000); return () => clearTimeout(timer); }, []);
-  const address = at["pc"] ?? "", chosen = at["pane"] === undefined ? undefined : `${address}|${at["pane"]}`;
-  useEffect(() => { if (here && chosen !== undefined) view(chosen); });
+  const address = at["pc"] ?? "", chosen = at["pane"] === undefined ? undefined : `${address}|${at["pane"]}`, /** What the list has lit, and leads. */ isIn = place || chosen;
+  // of a PC that is not in the list nothing was looked at
+  useEffect(() => { if (here && pc && chosen !== undefined) view(chosen); });
   // today's Ovis and its alerts have herdr's own id of a pane that went to another workspace: the address is made that of the pane. Once it has shown a pane it is that one's, also when that is closed
   const [had] = useState(() => new Set<string>()), of = pcs.find((pc) => pc.address === address), asked = here && of && at["pane"];
   useLayoutEffect(() => {
@@ -207,14 +217,16 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
     // what was kept from an earlier visit may know another one by that id
     else if (told && of.connection === "live" && !had.has(chosen)) go(HOME + path.replace(/\/pane\/[^/]+/, `/pane/${encodeURIComponent(told)}`), true);
   });
-  const looked = here && set === undefined ? chosen : undefined, waiting = waitingAfter(pcs, looked)[0];
+  const beside = placeAt(pcs, place), looked = here && set === undefined ? chosen : undefined, sees = looked && isIn, waiting = waitingAfter(pcs, sees, beside ? faceOf(beside.pc, beside.pane.id) : at["face"])[0];
   useFollow(looked === undefined ? undefined : of, at["pane"], drafts);
   const news = useNews();
-  useEffect(() => { looks = looked; news?.look(looked); });
+  // also as something is shown or taken away, which nobody has to be in for that
+  useOpen(SHOWN);
+  useEffect(() => { looks = sees; news?.look(sees, looked); });
   const needs = inNeed(views), title = here && of && (at["path"] !== undefined && at["pane"] === undefined ? nameOf(placed(fileIn(path.slice(of.address.length + 1))).path) : at["pane"] !== undefined && paneOf(of, at["pane"])?.title);
   useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);
   useEffect(stands, []);
-  useKey("waiting", waiting === undefined ? undefined : () => go(waiting));
+  useKey("waiting", waiting === undefined ? undefined : () => lead(waiting));
   // another choice of what panes open in puts the one under the settings on it too
   const opensIn = useSyncExternalStore(subscribeSettings, () => settings.opensWith), [openedIn, setOpenedIn] = useState(opensIn), turns = openedIn !== opensIn && set !== undefined && here?.Screen === PaneScreen;
   useLayoutEffect(() => {
@@ -223,15 +235,15 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
     if (turns && of) go(linkTo(of, at["pane"]!), true);
   });
   // before the list is drawn, whose link to this pane leads to the face one sees
-  if (!turns && shown?.Screen === PaneScreen && !(of && at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
-  const newSpace = usePlus(pcs, chosen);
-  const list = (hide?: () => void) => <Held as="list"><PullsHere pcs={pcs}><List {...given} chosen={chosen} hide={hide} newSpace={newSpace} /></PullsHere></Held>;
-  const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><PullsHere pcs={pcs}><shown.Screen {...given} /></PullsHere></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
+  if (!turns && of && shown?.Screen === PaneScreen && !(at["face"] !== "terminal" && paneOf(of, at["pane"]!)?.agent === null)) seenWith(address, at["pane"]!, at["face"] ?? "");
+  const newSpace = usePlus(pcs, isIn);
+  const list = (hide?: () => void) => <Held as="list"><PullsHere pcs={pcs} drafts={drafts}><List {...given} chosen={isIn} front={chosen} hide={hide} newSpace={newSpace} /></PullsHere></Held>;
+  const screen = shown ? <Held of={`${!here} ${shown.path}`} as="screen"><PullsHere pcs={pcs} drafts={drafts}><shown.Screen {...given} /></PullsHere></Held> : <main className="pane flex h-full bg-panel"><p className="m-auto p-8 text-center text-dim"><Nothing pcs={pcs} /></p></main>;
   // under the open list of a phone it waits: the list itself tells who asks
   const top = useNote(useSyncExternalStore(news?.subscribe ?? never, () => (news?.items().length ?? 0) > 0)), note = news && top && (here || !narrow) && <top.Note pcs={pcs} news={news} outbox={outbox} />;
   const spoken = useSpoken(), links = useLinks(NO_LINK_MENU), tip = useTip(), asks = useAsksCard();
   // the screen stands at the same place in both, so that a phone that is turned loses nothing that was begun on it
-  return <>{spoken && <spoken.Spoken />}{links && <links.LinkMenu />}{tip && <tip.LinkTip />}{asks && <asks.AsksCard pcs={views} />}{newSpace.part}<Left all={all} pcs={views} /><Beside {...{ pcs, read, chosen, folded, fold, newSpace, list: narrow ? null : list }} under={set !== undefined} toList={() => { if (here) go(`${HOME}/`); else if (shown) go(`${HOME}${shown.path}`); }}><div className="relative flex h-full min-w-0 flex-col">
+  return <>{spoken && <spoken.Spoken />}{links && <links.LinkMenu />}{tip && <tip.LinkTip />}{asks && <asks.AsksCard pcs={views} />}{newSpace.part}<Left all={all} pcs={views} /><Beside {...{ pcs, read, folded, fold, newSpace, list: narrow ? null : list }} chosen={isIn} under={set !== undefined} toList={() => { if (here) go(`${HOME}/`); else if (shown) go(`${HOME}${shown.path}`); }}><div className="relative flex h-full min-w-0 flex-col">
     {/* the uppermost of both leaves the room for what lies over the top of the page */ !narrow && shown?.Screen !== PaneScreen && <div className="peer bg-chrome pt-safe empty:hidden"><Restarted pcs={pcs} /></div>}
     {shown || !narrow ? <div className="min-h-0 flex-1 peer-[:not(:empty)]:[--top:0px]">{screen}</div> : <header className="flex h-[calc(3.25rem+var(--top))] items-center border-b border-hair bg-chrome px-safe-3 pt-safe"><Logo height={24} /></header>}
     {narrow && (ready || !here) && <Over open={!here} under={set !== undefined} onClose={shown && (() => go(`${HOME}${shown.path}`))}>{list()}</Over>}{note}
@@ -252,8 +264,7 @@ function Nothing({ pcs }: { pcs: readonly PcView[] }) {
   const own = ownOf(pcs);
   if (shownOf(pcs).some((pc) => !isAway(pcs, pc) && workspacesOf(pc).length > 0)) return t.pick;
   if (!isOn(own) || pcOf(own)?.problem) return <None pcs={pcs} pc={own} />;
-  return <><SquareTerminal size={20} aria-hidden className="mx-auto mb-3" /><b className="block font-semibold text-strong">{own.name}</b>{t.noneOpen}
-    {canBegin(pcs, own) && <a className="mx-auto mt-4 flex min-h-9 w-max items-center gap-2 rounded-md border border-hair-strong bg-raised px-3.5 text-sm font-medium text-strong hover:bg-hover touch:min-h-11" href={`${HOME}${own.address}/new`}><Plus size={16} />{t.newWork}</a>}</>;
+  return null;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();
@@ -340,7 +351,7 @@ function followKeyboard(): void {
   fit();
 }
 
-const useDoor = later(() => import("./door.tsx"));
+const useDoor = later(() => import("./door.tsx"), "first");
 /** Before all else stands the door of the PC that has served the page, while it does not let this device in: until it does, also where the line breaks meanwhile. */
 function Inside({ all, children }: { all: Pcs; children: ReactNode }) {
   // that alone: a chat tells of itself many times a second
@@ -380,9 +391,11 @@ function Inside({ all, children }: { all: Pcs; children: ReactNode }) {
     addEventListener(OUT, shuts);
     window.addEventListener("storage", told);
     window.addEventListener("hashchange", brought);
+    // one that somebody went back to before this stood here (arrival.ts)
+    brought();
     return () => { ended(); removeEventListener(OUT, shuts); window.removeEventListener("storage", told); window.removeEventListener("hashchange", brought); };
   }, [all]);
-  return !shut ? children : part && !fresh ? <part.Door key={tried} open={open} asked={asked} wake={() => all.wake(true)} enters={() => setOut(false)} /> 
+  return !shut ? children : part && !fresh ? <part.Door key={tried} open={open} asked={asked} wake={() => all.wake(true)} enters={() => setOut(false)} />
     // the door is on its way still, or does not come: nobody is led in by that either
     : open && !fresh ? <p className="p-8"><button type="button" className={BTN_PRIMARY} onClick={() => setOut(false)}>{t.openOvis}</button></p>
     : <p className="p-8 text-dim">{t.connection.connecting}</p>;
@@ -475,7 +488,7 @@ async function start(): Promise<void> {
       leaving = true;
       // nothing more can be begun here, and what was typed into a terminal goes into its line
       root.render(<p className="p-8 text-dim">{t.connection.connecting}</p>);
-      withOld().then(({ leave }) => leave(outbox, drafts)).catch(() => { location.replace("/"); });
+      withOld().then(({ leave }) => leave(outbox, drafts)).then((left) => { if (!left) throw new Error("This PC hands out these screens, and what they ask it for does not arrive (/v1)."); }).catch((error: unknown) => { console.error(error); root.render(<Broke as="page" error={error} />); });
     }
     // the icon of the installed app says the same. Other windows write it too: one that has no list yet does not
     if (waiting !== onIcon && (now || onIcon !== undefined)) {
@@ -508,7 +521,7 @@ async function start(): Promise<void> {
     heard();
     document.removeEventListener("visibilitychange", forget);
     return new News(all, outbox, (item, where) => { useSpoken.get().then(({ tell }) => tell(item, where), () => {}); }, sounds, told, looks);
-  });
+  }, "first");
   const look = (): void => { if (alertsNow() === "page") Promise.all([import("./alone.ts"), useNews.get()]).then(([{ begin }, news]) => { begin(news, all); }).catch(warn); };
   for (const type of ["storage", TURNED]) window.addEventListener(type, look);
   look();
@@ -524,21 +537,26 @@ const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const at = screenAt(location.href).slice(HOME.length), opened = match("/pane/:pane", at);
 // opened at a chat, as from an alert: what is said in it comes beside what draws it
 if (opened) askAhead(opened["pc"]!, opened["pane"]!);
+/** Opened at the settings: they come first, and all that lies under them after. */
+const settingsFirst = /^\/settings(?:\/|$)/.test(at) && !leaving ? firstThat() : undefined;
 /** What draws the chat or the terminal that was opened has the line to itself, for so long at most: all that nobody waits for comes after it, and never on a page that begins nothing (arrival.ts). */
 const first = leaving ? new Promise<never>(() => {}) : learned.then(() => {
   const drawn = opened ? useChat.get() : match("/pane/:pane/terminal", at) && useTerminal.get().then(({ engine }) => engine);
-  return drawn && Promise.race([drawn.catch(() => {}), wait(10_000)]);
+  return drawn ? Promise.race([drawn.catch(() => {}), wait(10_000)]) : settingsFirst?.stood;
 });
 if (!leaving) start().catch(async (error: unknown) => { console.error(error); await learned; root.render(<Broke as="page" error={error} />); });
+/** What the settings need as well comes beside them. */
+const beside = settingsFirst ? learned : first;
 // they come beside a chat. Until they are here, or without a connection, the browser draws them with the device's own
-const typed = (opened ? learned : first).then(letters).catch(() => {});
+const typed = (opened ? learned : beside).then(letters).catch(() => {});
 // a font somebody chose may be on the PC alone; until it is here the words are drawn as on a device without it
 const { uiFont, chatFont } = settings;
-if (uiFont || chatFont) void first.then(() => import("./pc-fonts.ts")).then(({ fontsOfPc }) => fontsOfPc([uiFont, chatFont].filter(Boolean).join())).catch(() => {});
+if (uiFont || chatFont) void beside.then(() => import("./pc-fonts.ts")).then(({ fontsOfPc }) => fontsOfPc([uiFont, chatFont].filter(Boolean).join())).catch(() => {});
 const { userAgent, maxTouchPoints } = navigator;
-if (/Macintosh/.test(userAgent) && /Version\/[\d.]+ Safari\//.test(userAgent) && !/Chrom|Edg|OPR/.test(userAgent) && maxTouchPoints === 0) void first.then(() => import("./lost-press.ts")).catch(() => {});
+if (/Macintosh/.test(userAgent) && /Version\/[\d.]+ Safari\//.test(userAgent) && !/Chrom|Edg|OPR/.test(userAgent) && maxTouchPoints === 0) void beside.then(() => import("./lost-press.ts")).catch(() => {});
 // these come one after the other, for whoever opens something meanwhile needs the line too, and at the first visit once what is read has come
 void first.then(async () => {
+  await settingsFirst?.came;
   await withOld().catch(() => {});
   if (!navigator.serviceWorker?.controller) await wait(3_000);
   await later(() => import("./count.tsx")).get().catch(() => {});

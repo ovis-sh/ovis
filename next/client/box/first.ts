@@ -42,6 +42,8 @@ const straight = (path: string): string => {
 };
 /** A way to write a path that all of them have in common, and of one in the person's own folder from there on, as far as its place tells that. */
 const common = (path: string, windows: boolean): string => straight(windows ? path.replace(/\\/g, "/").toLowerCase() : path).replace(/^(?:\/(?:home|Users)\/[^/]+|\/root|[a-z]:\/users\/[^/]+)(?=\/|$)/, "~");
+/** The same for every way to write one path, as somebody may in a pane that stands in `folder`: a `~/` does not tell by itself that it is one of Windows. */
+export const oneWay = (path: string, folder = ""): string => common(path, isWindows(path) || isWindows(folder));
 /** Whether `path` is in this `folder`, or is that itself. */
 export function isIn(folder: string, path: string): boolean {
   const windows = isWindows(folder) || isWindows(path);
@@ -62,10 +64,17 @@ export const lostBy = (pc: PcView, error?: unknown): "connection" | "failed" => 
 /** The same as it is told later: that the connection is gone may be known only after the request has failed. `why` is empty where nobody knows more. */
 export const lostNow = (pc: PcView, why: string): string => (why === "" || why === "failed") && pc.connection !== "live" ? "connection" : why;
 
+/** Why the PC refused it. Throws where that is no word of the PC, which is not there: what was read stands until it is back. A 504 with a reason is its own. */
+export async function refusedBy(answer: Response): Promise<string> {
+  const { code } = await refusalOf(answer);
+  if (answer.status === 502 || answer.status === 503 || (answer.status === 504 && !code)) throw new Error("connection");
+  return code ?? "failed";
+}
+
 /** `of`: what is compared, as the address says it; empty for the files with the last commit. */
 export async function changesOf(pc: string, pane: string, of: string, signal: AbortSignal): Promise<Changes | { why: string }> {
   const answer = await fetch(`${pc}/v1/panes/${encodeURIComponent(pane)}/changes${of && `?${of}`}`, { signal });
-  if (!answer.ok) return { why: await whyOf(answer) };
+  if (!answer.ok) return { why: await refusedBy(answer) };
   const changes = await answer.json() as Changes;
   // an older PC knows nothing of these, and answers with the files as they are
   return /^of=(?:staged|commits)/.test(of) && changes.to === undefined ? { why: "older" } : changes;

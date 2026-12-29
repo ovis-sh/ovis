@@ -1,16 +1,19 @@
-import { ArrowUpDown, BookOpen, Bot, Box, CalendarClock, Check, ChevronDown, Gauge, Hand, History, Lock, type LucideIcon, MessageSquare, Monitor, MousePointer2, RotateCw, ShieldOff, SignalHigh, SquareTerminal, Tags } from "lucide-react";
+import { ArrowUpDown, BookOpen, Bot, Box, CalendarClock, Check, ChevronDown, Gauge, Hand, History, Lock, type LucideIcon, MessageSquare, MessagesSquare, Monitor, MousePointer2, RotateCw, ShieldOff, SignalHigh, SquareTerminal, Tags } from "lucide-react";
 import { type ComponentProps, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { UPDATE_HEADER } from "../protocol/preferences.ts";
+import type { MovePlanResponse } from "../protocol/runtime-move.ts";
 import { AGENT_PERMISSIONS, agentDisplayName, ALL_USAGE_MACHINES, CLAUDE_LAUNCH_MODES, CODEX_LAUNCH_MODES, MIN_HC_VERSION, MODEL_ALIASES, MODEL_NAME, modelCapability, PERMISSION_ON, skipPermission, SUPPORTED_AGENT_KINDS, supportedHcVersion, type AgentCatalogResponse, type AgentCatalogRow, type AgentIntegration, type AgentModelsResponse, type AgentSkillsChange, type AgentSkillsResponse, type RuntimeHealth, type RuntimeName, type StatuslineState } from "../protocol/settings-agents.ts";
 import type { Limit } from "../protocol/v1.ts";
 import { Awaited } from "./awaited.tsx";
+import { chatSettings } from "./chat/settings.ts";
 import { copy } from "./copy.ts";
 import { agentRuns, InstallButton, InstallTile, NotInstalled, useInstalls } from "./install.tsx";
-import { later } from "./later.ts";
+import { later, useStands } from "./later.ts";
 import { within } from "./outbox.ts";
-import { Mark, matching, settingsLink } from "./parts.tsx";
+import { Mark, matching } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { isOn, pcOf } from "./pcs.ts";
+import { OwnChromes } from "./own-chrome.tsx";
 import { pending, set, settings } from "./settings.ts";
 import { BTN, BTN_GHOST, Card, Choice, Fold, Found, INPUT, pcApi, Row, says, Segmented, Sought, SwitchRow, Toggle, Unreached } from "./settings-parts.tsx";
 import { GroupNames } from "./settings-groups.tsx";
@@ -22,9 +25,10 @@ import { language, t } from "./words.ts";
 import type { AgentsSettingsWords } from "./words/settings/agents-en.ts";
 import type { SettingsWords } from "./words/settings/en.ts";
 
-export type AgentSettingsPageId = "agents" | "permissions" | "models" | "usage" | "runtime" | "experimental";
-const useSignIn = later(() => import("./signin.tsx")), useAccounts = later(() => import("./settings-accounts.tsx"));
-const useWords = later(async () => (language === "ko" ? await import("./words/settings/agents-ko.ts") : language === "ja" ? await import("./words/settings/agents-ja.ts") : language === "zh" ? await import("./words/settings/agents-zh.ts") : await import("./words/settings/agents-en.ts")).agentsWords);
+export type AgentSettingsPageId = "agents" | "permissions" | "models" | "usage" | "browser" | "runtime" | "experimental";
+const useMove = later(async () => ({ ...await import("./move.tsx"), say: (await import("./move-words.ts")).say }), "first");
+const useSignIn = later(() => import("./signin.tsx"), "first"), useAccounts = later(() => import("./settings-accounts.tsx"), "first");
+const useWords = later(async () => (language === "ko" ? await import("./words/settings/agents-ko.ts") : language === "ja" ? await import("./words/settings/agents-ja.ts") : language === "zh" ? await import("./words/settings/agents-zh.ts") : await import("./words/settings/agents-en.ts")).agentsWords, "first");
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v), rawText = (v: unknown): string => typeof v === "string" ? v : JSON.stringify(v);
 const barePc = (id: string): string => id.replace(/^(?:account|shell-pc)-(?=[0-9a-f]{32}$)/, "");
 /** What a PC says of the models of an agent; null where it has no list of them. */
@@ -231,8 +235,20 @@ function PermissionsPage({ own, watchOnly, w }: { own: PcView; watchOnly: boolea
       })}
       {failed && <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs text-blocked" role="alert"><span>{w.agents.catalogFailed}</span><button type="button" className={BTN} onClick={recheck}>{w.tryAgain}</button></div>}
     </Card>
-    {pcOf(own)?.browses && <Card title={w.permissions.pages}><SwitchRow icon={Hand} label={w.permissions.pressLast} note={w.permissions.pressLastNote} help={w.permissions.pressLastDesc} usual checked={sharedValue("pressLastMyself") !== false} disabled={disabled} onChange={(v) => set("pressLastMyself", v, own)} /></Card>}
     {confirming && <Sure title={w.permissions.skipAll} text={w.permissions.skipAllBody} yes={w.apply} act={() => { skipAll(); setConfirming(false); }} onClose={() => setConfirming(false)} />}
+  </>;
+}
+
+/** What belongs to web pages: a Chrome of the person's own, and what an agent does on one. */
+function BrowserPage({ own, watchOnly, said, w }: { own: PcView; watchOnly: boolean; said: SettingsWords; w: AgentsSettingsWords }) {
+  const { agentMoves } = said.rows, p = w.browser;
+  return <>
+    <Unreached pc={own} gone={w.pcOffline} itself={w.runtime.itself} />
+    <OwnChromes pc={own} watchOnly={watchOnly} />
+    <Card group="web-pages" title={p.pages}>
+      {pcOf(own)?.browses && <SwitchRow icon={Hand} label={p.pressLast} note={p.pressLastNote} help={p.pressLastDesc} usual checked={sharedValue("pressLastMyself") !== false} disabled={watchOnly || own.connection !== "live"} onChange={(v) => set("pressLastMyself", v, own)} />}
+      <Row icon={MousePointer2} label={agentMoves.label} help={agentMoves.help} wide undo={settings.agentMoves !== "full" && (() => set("agentMoves", "full", own))}><Segmented label={agentMoves.label} value={settings.agentMoves} onChange={(v) => set("agentMoves", v, own)} options={(["full", "quiet", "off"] as const).map((value) => ({ value, label: agentMoves.options[value] }))} /></Row>
+    </Card>
   </>;
 }
 
@@ -352,7 +368,7 @@ function UsagePage({ pcs, own, watchOnly, said, w }: { pcs: readonly PcView[]; o
   </>;
 }
 
-function RuntimePage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; own: PcView; watchOnly: boolean; on: boolean; w: AgentsSettingsWords }) {
+function RuntimePage({ pcs, own, watchOnly, w }: { pcs: readonly PcView[]; own: PcView; watchOnly: boolean; w: AgentsSettingsWords }) {
   const pc = pcOf(own), pcName = own.name || w.runtime.itself, disabled = watchOnly || own.connection !== "live";
   const [health, setHealth] = useState<RuntimeHealth | null>(null), [confirming, setConfirming] = useState<RuntimeName | null>(null), [restarting, setRestarting] = useState<RuntimeName | null>(null), [switching, setSwitching] = useState(false), [switchErr, setSwitchErr] = useState<string | null>(null);
   useEffect(() => {
@@ -375,13 +391,41 @@ function RuntimePage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; o
   const onCore = served === "herdr-core", target = !watchOnly ? facts?.switch_to ?? null : null, coreVer = core?.version ?? (onCore ? health?.herdr?.version ?? pc?.version ?? null : null), tuiVer = !onCore ? health?.herdr?.version ?? pc?.version ?? null : null;
   const hint = !onCore && coreVer !== null && !supportedHcVersion(coreVer) ? w.runtime.outdatedCore(MIN_HC_VERSION) : facts?.fallback === "no_herdr_core" ? w.runtime.fallbackNoCore : facts?.fallback === "herdr_core_failed" ? w.runtime.fallbackFailed : facts?.locked === "env" ? w.runtime.lockedEnv : null;
   // herdr-core's row offers to take the open terminals along, before the plain switch
-  const [move, setMove] = useState<{ available: boolean; install?: { version: string } } | null>(null), asksMove = !onCore && !watchOnly && health !== null, moves = asksMove && move !== null && (move.available || move.install !== undefined);
+  const [move, setMove] = useState<MovePlanResponse | null>(null), [showsMove, setShowsMove] = useState(false), [installs, setInstalls] = useState(false), [looked, setLooked] = useState(false), asksMove = !onCore && !watchOnly && health !== null, part = useMove(asksMove), moves = asksMove && looked && move !== null && (move.available || move.install !== undefined), isShown = useRef(false);
+  isShown.current = showsMove;
   useEffect(() => {
     if (!asksMove || own.connection !== "live") return;
     const abort = new AbortController();
-    void fetch(pcApi(own, "runtime/move"), { cache: "no-store", signal: within(REQ_MS, abort.signal) }).then(async (r) => { if (r.ok && !abort.signal.aborted) setMove(await r.json() as typeof move); }).catch(() => {});
-    return () => abort.abort();
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const look = async (): Promise<void> => {
+      try {
+        const r = await fetch(pcApi(own, "runtime/move"), { cache: "no-store", signal: within(REQ_MS, abort.signal) });
+        // one from before there was a move knows nothing of it: that is an answer too
+        if (r.ok || r.status === 404) {
+          const said = r.ok ? await r.json() as MovePlanResponse : null;
+          if (abort.signal.aborted) return;
+          // the window asks by itself, and stays as it is
+          if (said || !isShown.current) setMove(said);
+          return setLooked(true);
+        }
+      } catch { /* once more, as below */ }
+      // that it could not be asked does not say that nothing can be moved
+      if (!abort.signal.aborted) again = setTimeout(() => void look(), AGAIN_MS);
+    };
+    void look();
+    // what it said counts no more from when it is away, for all that is offered in this card
+    return () => { abort.abort(); clearTimeout(again); setLooked(false); };
   }, [own.address, own.connection, asksMove]);
+  const install = async (): Promise<void> => {
+    setInstalls(true); setSwitchErr(null);
+    try { const next = await part!.install(own); setMove(next); if (next.available) setShowsMove(true); } catch (reason) { setSwitchErr(part!.whyNot(reason)); }
+    setInstalls(false);
+  };
+  const unfinished = move?.status?.state === "rolled_back" || move?.status?.state === "interrupted", earlier = move?.available ? move.previous : undefined;
+  const moveButton = !part ? <button type="button" className={BTN} disabled aria-busy="true">{w.runtime.move}</button>
+    : move && !move.available ? <button type="button" className={BTN} disabled={disabled || installs} onClick={() => void install()}>{part.say(installs ? "Installing…" : "Install and move…")}</button>
+    : earlier && !unfinished ? <button type="button" className={BTN} disabled>{part.say("Move…")}</button>
+    : <button type="button" className={BTN} disabled={disabled} onClick={() => setShowsMove(true)}>{part.say(earlier ? "See the last move…" : move?.status?.state === "waiting" ? "Waiting…" : move?.status?.state === "moving" ? "Moving…" : "Move…")}</button>;
   const doSwitch = async (to: RuntimeName): Promise<void> => {
     setSwitchErr(null); setSwitching(true);
     try {
@@ -398,10 +442,11 @@ function RuntimePage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; o
         {(["herdr-core", "herdr"] as const).map((rt) => {
           const parts = [rt === facts?.default_runtime ? w.default : null, rt === served ? w.runtime.inUse : null, rt === "herdr-core" ? coreVer : tuiVer].filter(Boolean).join(" · ");
           const tuiOff = rt === "herdr" && !onCore && facts?.tui.running === false;
-          return <Row key={rt} icon={rt === "herdr-core" ? Box : SquareTerminal} label={rt === "herdr" ? "herdr TUI" : rt} help={rt === "herdr-core" ? w.runtime.coreDesc : w.runtime.tuiDesc} state={tuiOff ? <span className="text-dim">{w.runtime.tuiNotRunning}</span> : moves && rt === "herdr-core" && move.install && !move.available && <span className="text-dim">{w.runtime.installAndMoveDesc(move.install.version)}</span>}>
-            {parts && <span className="text-sm text-strong tabular-nums">{parts}</span>}{moves && rt === "herdr-core" ? <a className={BTN} {...settingsLink(on, "runtime", "runtime")}>{move.available ? w.runtime.move : w.runtime.installAndMove}</a> : rt === target && <button type="button" className={BTN} disabled={disabled} onClick={() => setConfirming(rt)}>{w.runtime.useThis}</button>}
+          return <Row key={rt} icon={rt === "herdr-core" ? Box : SquareTerminal} label={rt === "herdr" ? "herdr TUI" : rt} help={rt === "herdr-core" ? w.runtime.coreDesc : w.runtime.tuiDesc} state={tuiOff ? <span className="text-dim">{w.runtime.tuiNotRunning}</span> : moves && rt === "herdr-core" && !move.available && move.install && <span className="text-dim">{w.runtime.installAndMoveDesc(move.install.version)}</span>}>
+            {parts && <span className="text-sm text-strong tabular-nums">{parts}</span>}{moves && rt === "herdr-core" ? moveButton : rt === target && (rt === "herdr-core" && asksMove && !looked ? <button type="button" className={BTN} disabled aria-busy="true">{w.runtime.move}</button> : <button type="button" className={BTN} disabled={disabled} onClick={() => setConfirming(rt)}>{w.runtime.useThis}</button>)}
           </Row>;
         })}
+        {part && looked && earlier && !showsMove && <part.Earlier own={own} previous={earlier} hears={setMove} />}
         {onCore && health?.herdr?.restore_screen && <SwitchRow icon={History} label={w.runtime.keepLastScreen} help={w.runtime.keepLastScreenDesc} usual={false} checked={sharedValue("restoreLostScreen") === true} disabled={disabled} onChange={(v) => set("restoreLostScreen", v, own)} />}
         {onCore && core?.login_env_missing && <p className="px-4 py-2.5 text-xs text-dim">{w.runtime.loginEnvMissing}</p>}
         {hint && <p className="px-4 py-2.5 text-xs text-dim">{hint}</p>}
@@ -409,6 +454,7 @@ function RuntimePage({ pcs, own, watchOnly, on, w }: { pcs: readonly PcView[]; o
       </>}
     </Card>
     {others.length > 0 && <Card title={w.runtime.otherPcs}>{others.map((p) => { const info = pcOf(p); return <Row key={p.address} icon={Monitor} label={p.name || p.address}><span className="text-sm text-dim tabular-nums">{p.connection !== "live" ? w.offline : [info?.runtime, info?.version].filter(Boolean).join(" ") || "—"}</span></Row>; })}</Card>}
+    {part && move && showsMove && <part.Move own={own} answer={move} hears={setMove} moved={() => { if (!onCore) setRestarting("herdr-core"); }} onSwitch={() => { setShowsMove(false); setConfirming("herdr-core"); }} onClose={() => setShowsMove(false)} />}
     {confirming && <Sure title={confirming === "herdr-core" ? w.runtime.switchToCoreTitle : w.runtime.switchToTuiTitle} text={`${confirming === "herdr-core" ? w.runtime.switchToCoreBody : w.runtime.switchToTuiBody}${confirming === "herdr" && facts?.tui.running === false ? ` ${w.runtime.switchTuiOff}` : ""}`} yes={w.runtime.switchAndRestart} busy={switching} act={() => void doSwitch(confirming)} onClose={() => setConfirming(null)} />}
   </>;
 }
@@ -425,20 +471,23 @@ function ExperimentalPage({ own, watchOnly, said, w }: { own: PcView; watchOnly:
       <SwitchRow icon={MousePointer2} label={said.terminal.codexDrag} help={said.help.codexDrag} usual={false} checked={terminalSettings.codexDrag} onChange={(v) => set("codexDrag", v, own)} />
     </Card>
     <Card group="experimental-agents" title={said.groups.agents}>
+      <SwitchRow icon={MessagesSquare} label={e.ompSides} help={e.ompSidesDesc} usual={false} checked={chatSettings.sides} onChange={(v) => set("composerBtw", v, own)} />
       {shared(Bot, e.opencodeParentEnds, e.opencodeParentEndsDesc, "opencodeParentEnds")}
       {shared(MessageSquare, e.ompHeldFiles, e.ompHeldFilesDesc, "ompHeldFiles")}
     </Card>
   </>;
 }
 
-export function AgentSettingsPages({ page, pcs, own, watchOnly, on, said }: { page: AgentSettingsPageId; pcs: readonly PcView[]; own: PcView; watchOnly: boolean; on: boolean; said: SettingsWords }) {
+export function AgentSettingsPages({ page, pcs, own, watchOnly, said }: { page: AgentSettingsPageId; pcs: readonly PcView[]; own: PcView; watchOnly: boolean; said: SettingsWords }) {
   const w = useWords();
+  useStands(w !== null);
   if (!w) return <p className="px-4 py-3 text-xs text-dim" role="status">…</p>;
   if (page === "agents") return <AgentsPage pcs={pcs} own={own} watchOnly={watchOnly} w={w} />;
   if (page === "permissions") return <PermissionsPage own={own} watchOnly={watchOnly} w={w} />;
   if (page === "models") return <ModelsPage own={own} watchOnly={watchOnly} w={w} />;
   if (page === "usage") return <UsagePage pcs={pcs} own={own} watchOnly={watchOnly} said={said} w={w} />;
-  if (page === "runtime") return <RuntimePage pcs={pcs} own={own} watchOnly={watchOnly} on={on} w={w} />;
+  if (page === "browser") return <BrowserPage own={own} watchOnly={watchOnly} said={said} w={w} />;
+  if (page === "runtime") return <RuntimePage pcs={pcs} own={own} watchOnly={watchOnly} w={w} />;
   return <ExperimentalPage own={own} watchOnly={watchOnly} said={said} w={w} />;
 }
 

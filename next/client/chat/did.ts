@@ -8,8 +8,8 @@ export type Kind = "edit" | "read" | "search" | "web" | "command" | "plan" | "as
 export const ownName = (name: string): string => /^mcp__.+?__(.+)$/.exec(name)?.[1] ?? name.split("__").at(-1)!;
 export const serverOf = (name: string): string | null => /^mcp__(.+?)__/.exec(name)?.[1]!.replace(/^claude_ai_(?=.)/, "").replace(/^plugin_(.+)$/, (_, own: string) => /^(.+)_\1$/.exec(own)?.[1] ?? own) ?? null;
 
-/** It hands work to a helper, by the names Claude Code, Oh My Pi and OpenCode give that. */
-export const HELPS = /^(?:agent|task)$/i;
+/** It hands work to a helper, by the names Claude Code, Oh My Pi and OpenCode give that; and the tool that Collie has for it. */
+export const HELPS = /^(?:agent|task|mcp__ovis__hand_on)$/i;
 /** It lists a folder. */
 export const LISTS = /^(?:ls|list(?:_dir|_directory|_files)?)$/i;
 /** With these an agent goes on with a command that runs: it types into it, or waits for what it prints. */
@@ -66,3 +66,5 @@ export function didOf(tools: readonly Tool[]): Did {
   }
   return { edited: filesIn(files.edit), read: filesIn(files.read), searched: many.search, looked: many.web, ran: many.command || Number(waited), asked: many.ask > 0, planned: many.plan > 0, helped, others: [...others] };
 }
+/** Whether it wrote into the memory of the Collie whose home is `folder`. One that failed kept nothing. */
+export const isNoted = (tool: Tool, folder: string): boolean => tool.ok === true && kindOf(tool.name) === "edit" && pathsOf(tool).length === 1 && ["MEMORY.md", "./MEMORY.md", `${folder}/MEMORY.md`, `${folder}\\MEMORY.md`].includes(pathsOf(tool)[0]!);

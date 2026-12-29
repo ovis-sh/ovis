@@ -1,8 +1,9 @@
 import type * as z from "zod/mini";
-import { BrowserInput, BrowserQuery, type BrowserWord, type PageAct } from "../protocol/v1.ts";
+import { BrowserInput, BrowserQuery, type BrowserWord, type PageAct, type PageEnded } from "../protocol/v1.ts";
 import type { Until } from "./index.ts";
 import type { Wire, Wired } from "./terminals.ts";
 import type { Handed } from "./upload.ts";
+import { OnTheirWay } from "./on-their-way.ts";
 
 /** The room a window has for a page. */
 export interface Room { width: number; height: number; sharpness: number }
@@ -18,6 +19,8 @@ export interface Beside {
   picture: Uint8Array | null;
   /** What it was drawn in: what stands in front, by the name that `page` has for that, or what did before. */
   drawnIn?: string | undefined;
+  /** The page has gone on since that was drawn. */
+  past?: true | undefined;
   /** What its agent has done there, the oldest first: each another object once more is known of it, and then so is the list. */
   acts?: readonly PageAct[] | undefined;
 }
@@ -33,6 +36,8 @@ export type Answer = Exclude<BrowserWord, { type: "page" | "act" | "acts" }>;
  */
 export interface Pages {
   of(pane: string): Beside | null;
+  /** Why there is none any more, where that is to be told. */
+  ended?(pane: string): PageEnded | undefined;
   /** Those that a person has though their pane is gone: `of` finds each by its own id too. */
   left(): { id: string; pane: string; url: string; title: string }[];
   /** Hears of each change of any of them. */
@@ -49,8 +54,6 @@ export interface Pages {
 const LOST_MS = 15_000;
 /** What a connection is closed with that another one of the same viewer has followed. */
 const DONE = 1000;
-/** So many pictures are on their way to a viewer at most, and where there are two, so much of them: the host closes a connection that 1 MiB waits on. */
-const MOST = 2, MOST_BYTES = 512 * 1024;
 /** So many words wait for the browser of a page at most, and so many letters. What waits counts, and not how fast somebody types: all that they typed while their connection stood still for half a minute comes at once, and is less. */
 const MOST_WORDS = 2_000, MOST_LETTERS = 1_000_000;
 /** So long the next move waits at most for the one before it. */
@@ -124,13 +127,14 @@ interface Viewer {
   pane: string;
   wire: Wire | null;
   uses: boolean;
-  room: Room;
-  /** What it was told last on this connection, and which picture. `waits`: how large those are that it has not said to have shown, and `seen` how many came before. */
+  /** null for one that only looks on. */
+  room: Room | null;
+  /** What it was told last on this connection, and which picture. `waits`: those that it has not said to have shown, and `seen` how many came before. */
   told: string;
   shown: Uint8Array | null;
   /** What it was told that the agent has done there; undefined before the first word of that. */
   acts?: readonly PageAct[] | undefined;
-  waits: number[];
+  waits: OnTheirWay;
   seen: number;
   /** What it has begun in the page and not ended, each by its name (`nameOf`), and in which window: the buttons and the keys that are down, and the word that an input method writes. */
   begun: Map<number | string, string | undefined>;
@@ -170,7 +174,7 @@ export class Browsers {
   connect(pane: string, query: URLSearchParams, may: boolean, until?: Until): Wired | null {
     const asked = BrowserQuery.safeParse(Object.fromEntries(query));
     if (!asked.success) return null;
-    const { viewer: name, watches, ...room } = asked.data, uses = may && !watches, key = `${uses} ${pane} ${name}`;
+    const { viewer: name, watches, width, height, sharpness } = asked.data, room = width && height && sharpness ? { width, height, sharpness } : null, uses = may && !watches, key = `${uses} ${pane} ${name}`;
     let mine: Wire | undefined, over: (() => void) | undefined;
     /** Whether no other connection of the same viewer has followed this one. */
     const is = (): boolean => mine !== undefined && this.#viewers.get(key)?.wire === mine;
@@ -180,7 +184,7 @@ export class Browsers {
         mine = wire;
         if (before) this.#letGo(before);
         // it takes the place that it had, with what it has begun there, and is told all of it anew
-        const viewer: Viewer = { pane, wire, uses, room, told: "", shown: null, waits: [], seen: 0, begun: before?.begun ?? new Map() };
+        const viewer: Viewer = { pane, wire, uses, room, told: "", shown: null, waits: new OnTheirWay(), seen: 0, begun: before?.begun ?? new Map() };
         this.#viewers.set(key, viewer);
         clearTimeout(before?.leaving);
         before?.wire?.close(DONE);
@@ -213,8 +217,8 @@ export class Browsers {
     try { said = JSON.parse(message); } catch { return; }
     const word = BrowserInput.safeParse(said).data;
     if (word?.type === "there") this.#tell(viewer, true);
-    if (word?.type === "seen" && word.frames > viewer.seen && word.frames <= viewer.seen + viewer.waits.length) {
-      viewer.waits.splice(0, word.frames - viewer.seen);
+    if (word?.type === "seen" && word.frames > viewer.seen && word.frames <= viewer.seen + viewer.waits.count) {
+      viewer.waits.seen(word.frames - viewer.seen, word.stood);
       viewer.seen = word.frames;
       this.#tell(viewer);
     }
@@ -309,7 +313,7 @@ export class Browsers {
   #size(): void {
     const rooms = new Map([...this.#viewers.values()].flatMap(({ pane, uses, room }) => {
       const page = uses ? this.pages.of(pane)?.id : undefined;
-      return page === undefined ? [] : [[page, room] as const];
+      return page === undefined || !room ? [] : [[page, room] as const];
     }));
     for (const page of new Set([...this.#sized.keys(), ...rooms.keys()])) {
       const room = rooms.get(page);
@@ -337,17 +341,17 @@ export class Browsers {
     // a word that was not written to its end as they gave it back is over
     if (!beside?.page.taken) viewer.begun.delete(WORD);
     // who only watches is not told either what becomes of it meanwhile, as that a window opened there
-    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, document: undefined, front: undefined, blank: undefined, dialog: undefined, pick: undefined, file: undefined, note: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined, window: undefined, loading: false, back: false, forward: false } });
-    const told = JSON.stringify({ type: "page", uses, page } satisfies BrowserWord);
+    const page = beside && (uses ? beside.page : { ...beside.page, pictured: undefined, wide: undefined, document: undefined, front: undefined, blank: undefined, dialog: undefined, pick: undefined, file: undefined, note: undefined, ...beside.held && { url: undefined, title: undefined, shape: undefined, window: undefined, loading: false, back: false, forward: false } });
+    const told = JSON.stringify({ type: "page", uses, page, ended: uses && !page ? this.pages.ended?.(viewer.pane) : undefined } satisfies BrowserWord);
     if (again || told !== viewer.told) wire.send(told);
     viewer.told = told;
     if (uses) this.#acts(viewer, beside);
     // the one before may come again
     if (!picture) viewer.shown = null;
-    // nor is one shown under the name of a window that has come in front of it since
-    if (!uses || !picture || picture === viewer.shown || beside.drawnIn !== beside.page.front || waits.length === MOST || (waits.length && waits.reduce((sum, size) => sum + size, picture.length) > MOST_BYTES)) return;
+    // nor is one shown under the name of a window that has come in front of it since, nor one of a page that has gone on to whoever comes only now. Those who are there get that one too: it may be the first of the next page, taken for the last of this
+    if (!uses || !picture || picture === viewer.shown || beside.drawnIn !== beside.page.front || (beside.past && !viewer.shown) || !waits.takes(picture.length)) return;
     viewer.shown = picture;
-    waits.push(picture.length);
+    waits.goes(picture.length);
     wire.send(picture);
   }
 }

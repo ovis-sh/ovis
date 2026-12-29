@@ -18,13 +18,15 @@ import { all } from "../settings.ts";
 import { used } from "../used.ts";
 import { isOwn, isReached, isRelayed } from "../way.ts";
 import { t } from "../words.ts";
-import { closesAlone, nameOf, onOf, treeOf } from "../workspaces.ts";
+import { nameOf, onOf, treeOf } from "../workspaces.ts";
+import { closesAlone } from "./closes-alone.ts";
 import { CloseWorkspace } from "./close.tsx";
 import { DeleteWorktree } from "./delete-worktree.tsx";
 import { words } from "./menu-words.ts";
 import { toWorkspace } from "./moves.tsx";
 import { ordersRows } from "./order-rows.ts";
 import { usePicked } from "./picked.tsx";
+import { besideOf, ontoOf } from "./from-list.ts";
 import { usePcChoices } from "./pc-choices.tsx";
 import { Failed, type Naming, useLayout } from "./tabs.tsx";
 import type { treeNow } from "./tree.tsx";
@@ -55,7 +57,7 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree, write 
   const [ofPc, tell, asksOfPc] = usePcChoices(pcs, layout, write), picked = usePicked(pcs, list, chosen, drafts);
   const pins = pinsIn(pcs).filter(({ on }) => on === pc), under = pc && workspace ? treeOf(workspacesOf(pc)).find((branch) => branch.workspace === workspace)?.under ?? [] : [], open = pc && workspace && isOpen?.(pc, workspace);
 
-  const [failed, setFailed] = useState<string | null>(null), given = useRef<{ peers: Parameters<typeof ordersRows>[1]; put: Parameters<typeof ordersRows>[2] }>(undefined), searching = isOpen === undefined;
+  const [failed, setFailed] = useState<string | null>(null), given = useRef<{ peers: Parameters<typeof ordersRows>[1]; put: Parameters<typeof ordersRows>[2]; pcs: typeof pcs }>(undefined), searching = isOpen === undefined;
   const placeOf = (menu: string): [pc: PcView, id: string] | null => { const [, address, id] = /^workspace:([^|]*)\|(.*)$/s.exec(menu) ?? [], on = pcs.find((one) => one.address === address); return on ? [on, id!] : null; };
   /** Those a workspace goes among: none for a worktree that stands by what its agent does. */
   const among = (on: PcView, id: string): string[] => tree === "alone" && isOrdered() && orderNow().by !== "workspace" && treeOf(workspacesOf(on)).some(({ under }) => under.some((one) => one.id === id)) && !pinsIn(pcs).some((pin) => pin.on === on && pin.kind === "workspace" && pin.id === id) ? [] : peersOf(pcs, on, id);
@@ -64,11 +66,12 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree, write 
     return putRow(pcs, on, id, before).then((outcome) => { if (outcome && !("pane" in outcome)) setFailed("unsure" in outcome ? t.maybeDone : `${t.notDone} ${outcome.failed}`); });
   };
   given.current = {
-    peers: (menu) => { const at = placeOf(menu); return at ? among(...at).map((id) => `workspace:${at[0].address}|${id}`) : []; },
+    pcs,
+    // what is found stands as it was found
+    peers: (menu) => { const at = searching ? null : placeOf(menu); return at ? among(...at).map((id) => `workspace:${at[0].address}|${id}`) : []; },
     put: async (menu, before) => { const at = placeOf(menu); if (at) await putAt(...at, before === null ? null : placeOf(before)![1]); },
   };
-  // what is found stands as it was found
-  useEffect(() => searching ? undefined : ordersRows(list.current!, (menu) => given.current!.peers(menu), (menu, before) => given.current!.put(menu, before)), [searching, list]);
+  useEffect(() => ordersRows(list.current!, (menu) => given.current!.peers(menu), (menu, before) => given.current!.put(menu, before), (line, finger) => ontoOf(() => given.current!.pcs, line, finger)), [list]);
 
   // also from the form of new work, which is gone by then, and of what failed while there was no list
   useEffect(() => {
@@ -90,7 +93,7 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree, write 
   };
   const subject = (): Subject | null => {
     if (!pc) return null;
-    if (kind === "pc") return { title: pc.name, stands: standsAt(pc), choices: ofPc(pc) };
+    if (kind === "pc") return { title: pc.name, stands: standsAt(pc), choices: ofPc(pc, searching) };
     // nor is it that of another one once its agent is gone
     if (!workspace || (agent !== undefined && !(pane && workspace.panes.includes(agent)))) return null;
     /** The PC the page belongs to keeps the pins of all of them, as for today's page. */
@@ -132,7 +135,7 @@ export function ListMenu({ pcs, list, drafts, chosen, isOpen, fold, tree, write 
     const itself = isReached(pc.address), locked = isLocked(pc, pane), isPinned = pins.some((one) => one.kind === "pane" && one.id === todays(pane)), own = pane.agent ? [...pinned("pane", todays(pane), words.pinAgent, words.unpinAgent),
       ...layout.may && (locked || (isPinned && all["agentLocks"] === true)) ? [{ id: "lock", icon: locked ? LockOpen : Lock, label: locked ? words.unlockAgent : words.lockAgent, ...!locked && !keepsLocks(pc) && { off: true, hint: words.olderOvis }, act: () => layout.lock(pane, !locked) }] : [], ...moves, { id: "quiet", icon: pane.quiet ? Bell : BellOff, label: pane.quiet ? words.unmute : words.mute, act: () => void tell(`${itself ? pc.address : ""}/v1/mute`, "POST", { pane: todays(pane), on: !pane.quiet, ...!itself && { pc: pc.id! } } satisfies Mute) }] : [];
     const ofTab: Choice[] = tab ? [
-      ...pane.agent ? picked.beside(`${pc.address}|${pane.id}`) : [],
+      ...pane.agent ? besideOf(pcs, `${pc.address}|${pane.id}`) : [],
       ...toWorkspace(pc, layout, workspace, tab, pane.title),
       // the row of a worktree or a workspace leaves that to its tabs
       ...kind === "agent" ? [{ icon: Bot, label: t.newAgentTab, href: linkToNew(pc, workspace.id) }] : [],

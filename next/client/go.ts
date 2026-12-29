@@ -142,8 +142,34 @@ export function exit(href: string, replace = overlays() > 0): void {
 /** Whether the screen shown came by itself, to somebody who may type elsewhere: it takes no keyboard. */
 export const cameAlone = (): boolean => alone;
 let alone = false;
+/** What had the keyboard as this screen was asked for, and whether something was pressed since that does something: its menu may be on its way, and Safari gives a button no keyboard. */
+let asker: Element | null = null, isPressed = false;
+const asks = (): void => { asker = document.activeElement; isPressed = false; };
+const DOES = "a, button, input, textarea, select, [contenteditable], [role=dialog], [role=alertdialog], [role=menu]", pressed = ({ button, target }: MouseEvent): void => { if (button === 2 || (target instanceof Element && target.closest(DOES))) isPressed = true; };
+addEventListener("pointerdown", pressed, true);
+addEventListener("popstate", asks);
+/** Whether what comes to this screen may take the keyboard: nobody has it for something else that they opened, pressed or write in since they asked for the screen. */
+export const isFree = (): boolean => { const has = document.activeElement; return !alone && !isPressed && (has === null || has === document.body || has === asker); };
 /** When somebody was led on together with their keyboard, whose next keys may be meant for where they were. */
 export const led = { at: -Infinity };
+
+/** In what of the screen somebody is: in the tab in front (""), or in what is only shown around it, by `address|pane`. It is no address, and nothing to go back to. */
+let into = "";
+export const placeNow = (): string => into;
+/** Whether that one is shown around the tab now. */
+export const isShown = (key: string): boolean => document.querySelector(`[data-agent-box="${CSS.escape(key)}"]`) !== null;
+/** Somebody is in that one now. `byItself`: what they were in is gone, and nothing here takes the keyboard for that. `anew`: they were in it, and it has another face now. */
+export function enter(place: string, byItself = false, anew = false): void {
+  if (place === into && !anew) return;
+  into = place;
+  alone = byItself;
+  asks();
+  changed();
+}
+/** While something is only shown around the tab: whether a link to a pane, or a key that leads to one, has led the place that somebody is in, and the address stays (tiles/lead.ts). */
+export const leads: { now?: ((href: string, link?: Element) => boolean) | undefined } = {};
+/** Goes to a pane that somebody chose by its name or with a key. */
+export const lead = (href: string, replace = false): void => { if (!leads.now?.(href)) go(href, replace); };
 
 /** Goes to a screen; with `replace` it is another face of the same place. `byItself`: nobody asked for it. `still`: whether it is to go there yet once a step that is on its way has been waited for. `out`: it is asked for by what lies over the screen, and that goes with it. */
 export function go(href: string, replace = false, byItself = false, still = (): boolean => true, out = false): void {
@@ -164,6 +190,7 @@ export function go(href: string, replace = false, byItself = false, still = (): 
     return;
   }
   alone = byItself;
+  asks();
   if (opens && !set) { since = undefined; opener = document.activeElement; openedAt = areSettings(screen) ? SETTINGS : screen; }
   const next = { from: here, ...opens && { under: set ? under : here, deep: set ? deep + 1 : 1, is: since?.is } };
   if (screen === cameFrom()) return back(1, () => { if (screenAt(location.href) !== screen) history.pushState(next, "", href); });
@@ -181,7 +208,7 @@ addEventListener("click", (event: MouseEvent) => {
   const link = (event.target as Element).closest?.<HTMLAnchorElement>("a[href]"), leadsOut = !leadsIn(link?.getAttribute("href") ?? "");
   if (!link || (leadsOut && (!overlays() || !link.matches("[href^='/']:not([target], [download])"))) || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  if (leadsOut) exit(link.href); else go(link.href, link.dataset["replace"] !== undefined, false, undefined, true);
+  if (leadsOut) exit(link.href); else if (!leads.now?.(link.href, link)) go(link.href, link.dataset["replace"] !== undefined, false, undefined, true);
 });
 /** Tells of each new address, for whoever draws the screens. */
 export function onNavigate(tell: () => void): () => void {

@@ -33,6 +33,9 @@ const STILL_MS = 10_000;
 /** Between two looks this close together hardly anybody ends a turn, goes to another conversation and has it at work. */
 const CLOSE_MS = 3_000;
 
+/** Whether a command waits in the agent's own queue that has it begin a new conversation. */
+export const clearing = (agent: Agent | undefined, screen: string): boolean => agent?.waiting?.(screen).some((words) => agent.clears?.(words)) === true;
+
 /**
  * The conversations in the panes. Which one a pane is in, its terminal says, each time anew: so the chat follows
  * `/clear`, `/resume` and whatever else moves a program on to another record, without knowing any of them.
@@ -51,7 +54,7 @@ export class Chats {
   /** By pane, the end of its record as it was read last. */
   #ends = new Map<string, { mark: string; entries: Entry[]; wrote?: number | null | undefined }>();
   /** By the record of a helper. */
-  #steps = new Map<string, { mark: string; step: string | undefined }>();
+  #steps = new Map<string, { mark: string; does: Pick<Task, "step" | "model" | "tokens"> }>();
   #starts = new Map<string, { pids: string; at: number }>();
   #watched: string[] = [];
   /** By its record, the text that an agent is writing and that is not there yet, where the agent tells it. */
@@ -188,7 +191,7 @@ export class Chats {
     // nothing is said where a limit that it met since then lasts longer
     const waits = later && chat?.conversation === later.conversation && ((await limitOf(chat, later.entry))?.opens ?? Infinity) < later.at;
     const beside = {
-      ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(end) && { waits: true as const }, ...chat && await this.#queueOf(pane, end, agent, found.processes, chat),
+      ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(end) && { waits: true as const }, ...clearing(agent, end) && { clears: true as const }, ...chat && await this.#queueOf(pane, end, agent, found.processes, chat),
       ...agent?.staysPut?.(end) ? { later: null } : waits && { later: later.at },
     };
     if (unsaid) return { from: "record", conversation: begun ?? null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...beside };
@@ -253,6 +256,32 @@ export class Chats {
     // What names a conversation goes only where something says that this one is open: its proof, its words, or, where
     // several account for the screen, that the lowest lines are its own.
     return (selected ?? likely) !== conversation || (current?.sure === true && this.selection(pane) !== conversation);
+  }
+
+  /** Two short turns can leave the same terminal and the same status. In a record proven by the
+   * program, remember where it ends before Enter. Only a new user entry there can confirm the send. */
+  async confirmation(pane: string, conversation: string, words: string, prior: readonly string[]): Promise<(() => Promise<boolean>) | undefined> {
+    const before = this.#known.get(pane);
+    if (!before?.record || before.pid === undefined || !before.sure || before.proven === undefined || this.selection(pane) !== conversation) return;
+    const { agent, pid, record } = before, records = agentOf(agent)?.records;
+    if (!records) return;
+    const still = (): boolean => {
+      const now = this.#known.get(pane);
+      return now?.sure === true && now.proven !== undefined && now.pid === pid && now.agent === agent && now.record === record && this.selection(pane) === conversation;
+    };
+    const known = (await records.read(record))?.entries ?? [], last = known.at(-1);
+    if (!last || !still()) return;
+    // A late entry from the previous send must not count for this one.
+    const earlier = prior.length ? known.flatMap((entry) => entry.type === "user" ? [entry.text] : []).slice(-prior.length) : [];
+    if (earlier.length !== prior.length || earlier.some((text, i) => text !== prior[i])) return;
+    return async () => {
+      if (!still() || await this.hasLeft(pane, conversation) || !still()) return false;
+      const entries = (await records.read(record))?.entries ?? [];
+      const at = entries.findIndex((entry) => entry.id === last.id && entry.type === last.type);
+      if (at < 0 || !still() || await this.hasLeft(pane, conversation) || !still()) return false;
+      const users = entries.slice(at + 1).filter((entry) => entry.type === "user");
+      return users.length === 1 && users[0]!.text === words.trim();
+    };
   }
 
   /** The model that its record says it runs, and which conversation that is; null where it is not certain that this is its own. */
@@ -339,17 +368,18 @@ export class Chats {
     return queue.length === 0 ? {} : { queue, ...sure && agent!.readsNow!(end, [...told!.calls.values()]) && { now: true as const } };
   }
 
-  /** What its agent has beside its answer, by its record; with `pages` also those it put on the web, and with `steps` what its helpers do now. What ended a day ago nobody asks for. */
-  async work(pane: string, { pages: wanted = false, steps = false } = {}): Promise<Work> {
+  /** What its agent has beside its answer, by its record; with `pages` also those it put on the web, and with `steps` what its helpers run and do now. What ended a day ago nobody asks for. */
+  async work(pane: string, { pages: wanted = false, steps = false, sides: asked = false } = {}): Promise<Work> {
     const { processes, chat } = await this.find(pane), told = chat?.sure && await chat.records.work?.(chat.record, true), now = Date.now();
     if (!chat || !told) return { tasks: [], plan: [] };
     const tasks = (await this.#tasksOf(pane, processes, chat)).filter(({ state, ended }) => state === "runs" || (ended ?? now) > now - RECENT_MS);
-    const pages = wanted ? await chat.records.pages?.(chat.record) ?? [] : [];
-    return { ...pages.length > 0 && { pages }, plan: told.plan, tasks: await Promise.all(tasks.map(async (task): Promise<Task> => {
+    const pages = wanted ? await chat.records.pages?.(chat.record) ?? [] : [], bytes = await chat.records.size?.(chat.record);
+    const sides = asked ? await chat.records.sides?.(chat.record) : undefined;
+    return { ...pages.length > 0 && { pages }, ...sides && (sides.sides.length > 0 || sides.more) && { sides }, ...told.goal && { goal: told.goal }, ...(bytes !== undefined || told.worked > 0) && { spent: { worked: told.worked, whole: told.whole, ...bytes !== undefined && { bytes } } }, plan: told.plan, tasks: await Promise.all(tasks.map(async (task): Promise<Task> => {
       const { records } = chat, record = await records.helper?.(chat.record, task.id);
       if (!record) return task;
-      const step = steps && task.state === "runs" ? await this.#stepOf(records, record).catch(() => undefined) : undefined;
-      return { ...task, talks: true, ...step !== undefined && { step } };
+      const { step, ...runs } = steps ? await this.#does(records, record).catch(() => ({ step: undefined })) : { step: undefined };
+      return { ...task, talks: true, ...runs, ...step !== undefined && task.state === "runs" && { step } };
     })) };
   }
 
@@ -358,14 +388,15 @@ export class Chats {
     return told?.tasks(told.tasks().some(({ state }) => state === "runs") ? await this.#startOf(pane, processes) : 0) ?? [];
   }
 
-  /** The tool that was called last in a record, read again only once that has changed. */
-  async #stepOf(records: Records, record: string): Promise<string | undefined> {
+  /** The tool that was called last in the record of a helper, and what runs there, read again only once that has changed. */
+  async #does(records: Records, record: string): Promise<Pick<Task, "step" | "model" | "tokens">> {
     const mark = await records.mark(record), kept = this.#steps.get(record);
-    if (kept?.mark === mark) return kept.step;
-    const tool = (await records.read(record))?.entries.findLast((entry) => entry.type === "tool"), step = tool && (tool.summary || tool.name);
+    if (kept?.mark === mark) return kept.does;
+    const { entries = [], runs } = await records.read(record) ?? {}, tool = entries.findLast((entry) => entry.type === "tool"), step = tool && (tool.summary || tool.name), used = runs?.context?.used;
+    const does = { ...await records.ran?.(record), ...step && { step }, ...runs?.model && { model: runs.model.name }, ...used !== undefined && { tokens: used } };
     if (this.#steps.size > 200) this.#steps.clear();
-    this.#steps.set(record, { mark, step });
-    return step;
+    this.#steps.set(record, { mark, does });
+    return does;
   }
 
   /** When the first of the pane's programs began, asked once for each: what goes on in the background ends with it. 0 where nobody tells. */
@@ -415,7 +446,7 @@ export class Chats {
       const mark = await this.find(pane).then(async ({ terminal, agent, program, begun, chat, disputed, held }) => {
         // Even a motionless terminal needs an update when the grace period ends.
         if (held && this.#pages.get(pane)?.conversation === held) return `held.${held}`;
-        return chat && !disputed ? [chat.conversation, await chat.records.mark(chat.record), this.later.get(pane)?.at, agent?.staysPut?.(endOf(terminal)), agent?.readsNow?.(endOf(terminal), ["Bash"]), ...agent?.models ? [program, JSON.stringify(ran(agent, terminal))] : []].join(".") : [Bun.hash(terminal).toString(36), ...begun === undefined ? [] : [begun], ...agent?.models ? [program] : []].join(".");
+        return chat && !disputed ? [chat.conversation, await chat.records.mark(chat.record), this.later.get(pane)?.at, agent?.staysPut?.(endOf(terminal)), agent?.readsNow?.(endOf(terminal), ["Bash"]), clearing(agent, endOf(terminal)), ...agent?.models ? [program, JSON.stringify(ran(agent, terminal))] : []].join(".") : [Bun.hash(terminal).toString(36), ...begun === undefined ? [] : [begun], ...agent?.models ? [program] : []].join(".");
       }).catch(() => null);
       return mark === null ? [] : [[pane, mark] as const];
     }));

@@ -1,5 +1,5 @@
 import { ArrowDown, Maximize2, Minimize2, MoveHorizontal, Quote, Search, WrapText } from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { addressIn } from "../address.ts";
 import { fetchEngine, looksLikeKey, NO_MODIFIER_LATCH, setSentHistoryRecording } from "../../../packages/terminal/index.ts";
@@ -12,9 +12,9 @@ import { draftBehind, isCommand, MOST } from "../chat/comments.ts";
 import { GONE_MS } from "../chat/rows.ts";
 import { useShown } from "../chat/task.tsx";
 import { copyTold } from "../copy.ts";
-import { cameAlone, go, overlays } from "../go.ts";
+import { cameAlone, lead, overlays } from "../go.ts";
 import { useHanded } from "../handed.ts";
-import { press, useKey, written } from "../keys.ts";
+import { useKey, written } from "../keys.ts";
 import { type Attached, openedIn } from "../outbox.ts";
 import { useNow } from "../parts.tsx";
 import { isOn, linkTo, pcOf, questionIn } from "../pcs.ts";
@@ -28,11 +28,11 @@ import { carry, fitting } from "../upload.ts";
 import { afresh, whole } from "../whole.ts";
 import { type Use, used } from "../used.ts";
 import { brought, useViewEnds } from "../view.ts";
-import { fetch } from "../way.ts";
+import { APP, fetch } from "../way.ts";
 import { t } from "./words.ts";
 import { KeyBar, NoKeys } from "./bar.tsx";
 import { fontsReady, type Opened, type Shown, TerminalBox } from "./box.ts";
-import { asText, type Line } from "./connection.ts";
+import { asText, type Line, SAY_MS } from "./connection.ts";
 import { FindBar } from "./find.tsx";
 import { keyboardIsUp, toggleKeyboard, useKeyboardHeld } from "./keyboard.ts";
 import { HiddenLine, InputLine, type Line as TypedLine } from "./lines.tsx";
@@ -70,7 +70,7 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, behind: cov
   useViewEnds(`${address}/v1/panes/${encodeURIComponent(id)}`, opened?.request, front && pc.connection === "live" && isShown, (request, written) => {
     // who was brought here for it goes back to what they were at; who came by themselves stays, and who has begun something here
     const field = document.activeElement, writes = written || (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && field.value.trim() !== "";
-    if (brought.by === request && !writes && overlays() === 0) go(linkTo(pc, id, ""), true); else outbox.forget(request);
+    if (brought.by === request && !writes && overlays() === 0) lead(linkTo(pc, id, ""), true); else outbox.forget(request);
   });
   useEffect(() => front && opened ? () => outbox.forget(opened.request) : undefined, [front, opened?.request, outbox]);
   const agent = useRef(pane.agent?.id ?? null), question = useRef<Opened["question"]>(() => undefined), whole = useRef(pane.whole ?? false), waits = useRef(false), copies = useRef(true), watch = useRef(pc.watch);
@@ -92,16 +92,17 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, behind: cov
     return () => ends(null);
   }, [ends, atNewest]);
   const input = line.unsure !== null ? t.checkInput : line.held !== null ? t.inputHeld : line.confirming ? t.confirmInput : "";
-  const opening = line.state === "opening" || line.state === "live" && (!ready || !line.caught);
-  const status = broken ? t.notDrawn : input || (line.state === "lost" ? t.comesBack
-    : line.state === "opening" || line.state === "live" ? "" : t[line.state]);
+  const status = broken ? t.notDrawn : input || (line.state === "opening" || line.state === "live" || line.state === "lost" ? "" : t[line.state]);
+  /** What is said once it lasts. A terminal that stood here already is not being opened. */
+  const wait = status || (line.state === "live" && ready && line.caught) ? "" : ready ? t.comesBack : t.opensTerminal;
   useLayoutEffect(() => {
     if (!front || !terminalStatus) return;
-    const later = !status && opening ? setTimeout(() => terminalStatus(t.opensTerminal), SAY_MS) : undefined;
+    const later = wait ? setTimeout(() => terminalStatus(wait), SAY_MS) : undefined;
     terminalStatus(status);
     return () => { clearTimeout(later); terminalStatus(""); };
-  }, [front, terminalStatus, status, opening]);
-  useKey("find", box && offer && finds ? () => find((asked) => asked + 1) : undefined);
+  }, [front, terminalStatus, status, wait]);
+  const search = useCallback((): void => find((asked) => asked + 1), []);
+  useKey("find", box && front && finds ? search : undefined);
   useKey("up", box && front ? () => box.turnPage(-1) : undefined);
   useKey("down", box && front ? () => box.turnPage(1) : undefined);
   const keys = useSyncExternalStore(onKeysShown, () => keysShown.matches), bar = box && finding > 0 && <FindBar box={box} over={keys} asked={finding} close={() => find(0)} />;
@@ -163,7 +164,7 @@ export function TerminalFace({ pcs, pc, pane, outbox, drafts, front, behind: cov
   return (
     <section className="terminal relative flex min-h-0 flex-1 flex-col px-safe-0" style={{ background: colorsNow().background }}>
       <div ref={room} data-finding={(finding > 0 && !keys) || undefined} className="pane-canvas group/canvas relative min-h-0 flex-1 overflow-hidden"><div className="pane-frame h-full"><div ref={host} className="pane-terminal h-full" /></div>
-        {box && <Over box={box} at={noticeAt && covered ? null : noticeAt} quote={quote} again={() => anew(round + 1)} trouble={troubleAt(pcs, pc)}>{notices}</Over>}{!keys && bar}{box && offer && <Offers box={box} offer={offer} finds={finds} />}</div>
+        {box && <Over box={box} at={noticeAt && covered ? null : noticeAt} quote={quote} again={() => anew(round + 1)} trouble={troubleAt(pcs, pc)}>{notices}</Over>}{!keys && bar}{box && offer && <Offers box={box} offer={offer} find={finds ? search : null} front={front} />}</div>
       <div className={`relative flex-none ${keys && bar ? "min-h-13" : ""}`}><Under box={box} at={`${address}/v1/panes/${encodeURIComponent(id)}`} pc={machine} drafts={drafts} draftKey={draftKey} room={room} keys={keys} front={front} finding={finding > 0} quote={quote} tellsPastes={keeps || pane.agent !== null} />{keys && bar}</div>
     </section>
   );
@@ -176,16 +177,16 @@ const never = () => () => {};
 const useBox = (box: TerminalBox | null): [Shown, Line] => [useSyncExternalStore(box?.subscribe ?? never, box?.shown ?? (() => NOTHING)), useSyncExternalStore(box?.line.subscribe ?? never, box?.line.line ?? (() => NO_LINE))];
 
 /** What the pane's menu has for its terminal: on a phone the size and the wrapping too, as there is no room over the screen for a button of each. */
-function Offers({ box, offer, finds }: { box: TerminalBox; offer: NonNullable<FaceProps["offer"]>; finds: boolean }) {
+function Offers({ box, offer, find, front }: { box: TerminalBox; offer: NonNullable<FaceProps["offer"]>; find: (() => void) | null; front: boolean }) {
   const [{ foreign, theirs, asked, wraps }, { types }] = useBox(box);
   useEffect(() => {
     offer([
-      ...finds ? [{ id: "find", icon: Search, label: t.findInTerminal, keys: written("find"), act: () => press("find") }] : [],
+      ...find ? [{ id: "find", icon: Search, label: t.findInTerminal, keys: front ? written("find") : undefined, act: find }] : [],
       ...touch && types && !theirs && (foreign || asked) ? [asked ? { icon: Minimize2, label: t.ownSize, act: () => box.ownSize() } : { icon: Maximize2, label: t.fitHere, hint: t.forAll, act: () => box.fitHere() }] : [],
       ...touch && foreign ? [{ icon: wraps ? MoveHorizontal : WrapText, label: wraps ? t.ownWidth : t.wraps, act: () => box.wrap(!wraps) }] : [],
     ]);
     return () => offer([]);
-  }, [box, offer, finds, foreign, theirs, asked, wraps, types]);
+  }, [box, offer, find, front, foreign, theirs, asked, wraps, types]);
   return null;
 }
 
@@ -203,8 +204,9 @@ function Over({ box, at, quote, again, trouble, children }: { box: TerminalBox; 
       {marked && quote && <button type="button" className="pointer-events-auto flex min-h-8.5 items-center gap-2 self-center rounded-lg border border-hair-strong bg-raised px-3 text-sm font-medium text-strong shadow-card" onMouseDown={(event) => event.preventDefault()} onClick={() => quote(marked)}><Quote size={16} />{t.quote}</button>}</Notices>
     {note !== null && <p className="pointer-events-none absolute inset-x-0 bottom-3 z-10 mx-auto w-max max-w-[90%] rounded-2xl border border-hair-strong bg-raised px-3 py-1.5 text-center text-sm shadow-card [overflow-wrap:anywhere]" role="status">{note}</p>}
     {above && <button type="button" className={ROUND} aria-label={t.toEnd} title={t.toEnd} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}
-      // a glide that a finger stops takes the click with it in Chromium. One from a keyboard has none of the pointer's
-      onPointerUp={() => box.toEnd()} onClick={({ detail }) => { if (detail === 0) box.toEnd(); }}><ArrowDown size={18} /></button>}
+      // a glide that a finger stops takes the click with it in Chromium. One from a keyboard has none of the pointer's.
+      // The button goes at once: the click of a finger would come to what stands under it
+      onPointerUp={({ pointerType }) => { if (pointerType !== "touch") box.toEnd(); }} onTouchEnd={(event) => { event.preventDefault(); box.toEnd(); }} onClick={({ detail }) => { if (detail === 0) box.toEnd(); }}><ArrowDown size={18} /></button>}
     {!touch && line.types && !theirs && !above && (foreign || asked) && <button type="button" className={ROUND} aria-label={asked ? t.ownSize : t.fitHere} title={asked ? t.ownSize : t.fitHere} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (asked) box.ownSize(); else box.fitHere(); }}>
       {asked ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>}
   </>;
@@ -213,8 +215,7 @@ function Over({ box, at, quote, again, trouble, children }: { box: TerminalBox; 
 const Said = ({ children }: { children: ReactNode }) =>
   <div className="pointer-events-auto flex flex-wrap items-center gap-x-1 gap-y-1 rounded-lg border border-hair-strong bg-raised py-1.5 pr-1.5 pl-3 text-sm shadow-card in-data-notice:min-w-0 in-data-notice:flex-1 in-data-notice:flex-nowrap in-data-notice:border-0 in-data-notice:bg-transparent in-data-notice:p-0 in-data-notice:pl-1 in-data-notice:text-strong in-data-notice:shadow-none" role="status">{children}</div>;
 
-/** A short cut is over before anybody could read of it. */
-const SAY_MS = 1_500, DIM_MS = 4_000;
+const DIM_MS = 4_000;
 
 /** What stands between a person and the terminal, over its first lines, one under another: nothing here moves it. `notes` and what is wrong with the line stand `at` another place where there is one. */
 function Notices({ at, notes, children, ...given }: Parameters<typeof said>[0] & { at: HTMLElement | null | undefined; notes: ReactNode; children: ReactNode }) {
@@ -265,6 +266,12 @@ function said({ box, line: { state, since, held, secret, unsure, caught, confirm
 }
 
 const CONTROL = /\p{Cc}/u;
+
+/** Whether the browser keeps the clipboard from this page and will not ask about it again: only its settings change that. Firefox and Safari do not tell, and an app has no such settings. */
+const isShut = async (): Promise<boolean> => {
+  // an older browser has no permissions, and some that have them do not know this one, which one of them says before it answers
+  try { return !APP && (await navigator.permissions.query({ name: "clipboard-read" as PermissionName })).state === "denied"; } catch { return false; }
+};
 
 /** What the clipboard has: pictures only where there is no text, as one from a page brings its address along. */
 async function copied(): Promise<{ text: string; pictures: File[] }> {
@@ -398,7 +405,7 @@ function Under({ box, at, pc, drafts, draftKey, room, keys, front, finding, quot
   };
   const paste = async (): Promise<void> => {
     let text: string, pictures: File[];
-    try { ({ text, pictures } = await copied()); } catch { return box?.note(t.cannotPaste); }
+    try { ({ text, pictures } = await copied()); } catch { return box?.note(await isShut() ? t.clipboardShut : t.cannotPaste); }
     // as it is by now, and not before the browser had asked for its permission
     if (pictures.length > 0) void files.current(pictures, to);
     else if (text) put.current(text, to);

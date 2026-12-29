@@ -30,6 +30,8 @@ export const KEY_BAR_WAYS: Ways = {
     await sheet(other).getByRole("link", { name: "Edit key bar" }).click();
     await see(sheet(other).getByRole("heading", { name: "Key bar", exact: true }));
     await until(() => sheet(other).getByRole("link", { name: "Back to settings" }).evaluate((one) => one === document.activeElement));
+    // the editor is a part of its own, and may come a moment after its page
+    await see(preview(other));
     deepEqual(await bar(other), LEAN);
     await chip(other, "Function keys", "Home").tap();
     deepEqual(await bar(other), [...LEAN, "Home"]);
@@ -107,6 +109,29 @@ export const KEY_BAR_WAYS: Ways = {
     await until(async () => (await bar(page)).length === 11);
     ok([1, 2].includes((await bar(page)).indexOf("Enter")), (await bar(page)).join());
     await see(sheet(page));
+  } },
+
+  "what was changed of the key bar stays as the window gets as narrow as a phone and wide again, and Back leads to the settings": { ...DESKTOP, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await open("/settings/terminal");
+    await sheet(page).getByRole("link", { name: "Edit key bar" }).click();
+    await see(preview(page));
+    await chip(page, "Function keys", "Home").click();
+    await until(async () => (await bar(page)).includes("Home"));
+    const now = await bar(page);
+    for (const width of [390, 1300, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await see(preview(page));
+      deepEqual(await bar(page), now);
+      // nothing of it is cut off at the side
+      ok(await sheet(page).evaluate((all) => all.scrollWidth <= all.clientWidth + 1), `wider than the ${width} px it has`);
+    }
+    await page.goBack();
+    await see(sheet(page).getByRole("link", { name: "Edit key bar" }));
+    equal(new URL(page.url()).pathname, "/settings/terminal");
+    await sheet(page).getByRole("link", { name: "Edit key bar" }).click();
+    await see(preview(page));
+    deepEqual(await bar(page), now);
   } },
 
   "the keyboard walks along the key bar, moves its keys and takes them off": { ...DESKTOP, async walk({ page, pc, open }) {
