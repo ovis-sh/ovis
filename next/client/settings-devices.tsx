@@ -14,7 +14,7 @@ import { Rename } from "./rename.tsx";
 import { AccountCard } from "./settings-account.tsx";
 import { isStep, phoneAddress, type RelayStatus, relayText, RelayWay, TailscaleStep, useAccess } from "./settings-connect.tsx";
 import { dw } from "./settings-devices-words.ts";
-import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Fold, formatBytes, formatCountdown, INPUT, pcApi, readError, Row, Sought, Toggle, Unreached } from "./settings-parts.tsx";
+import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Fold, formatBytes, formatCountdown, Found, INPUT, pcApi, readError, Row, Sought, Toggle, Unreached } from "./settings-parts.tsx";
 import { hideOnly, onHidden, settings } from "./settings.ts";
 import { Sure } from "./sure.tsx";
 import { letOut } from "./let-out.ts";
@@ -415,8 +415,8 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
         })}
       </>}
 
-      {watchOnly ? <p className="px-4 py-3 text-xs text-dim">{dw.devices.onPc}</p> : <div className="flex flex-col gap-2 px-4 py-3"><button type="button" className={`${BTN_PRIMARY} w-full`} disabled={!ownLive} onClick={() => connect("any")}><Plus size={15} aria-hidden="true" />{dw.devices.addConnection}</button>
-        <button type="button" className={`${BTN} w-full touch:hidden`} disabled={!ownLive} onClick={() => connect("phone")}><Smartphone size={15} aria-hidden="true" />{dw.devices.connectPhone}</button></div>}
+      {watchOnly ? <p className="px-4 py-3 text-xs text-dim">{dw.devices.onPc}</p> : <Found text={[dw.devices.addConnection, dw.devices.connectPhone]}><div className="flex flex-col gap-2 px-4 py-3"><button type="button" className={`${BTN_PRIMARY} w-full`} disabled={!ownLive} onClick={() => connect("any")}><Plus size={15} aria-hidden="true" />{dw.devices.addConnection}</button>
+        <button type="button" className={`${BTN} w-full touch:hidden`} disabled={!ownLive} onClick={() => connect("phone")}><Smartphone size={15} aria-hidden="true" />{dw.devices.connectPhone}</button></div></Found>}
     </Card>
 
     <Fold title={dw.devices.moreSettings}>

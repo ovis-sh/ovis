@@ -788,7 +788,11 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     pc.dev.relayWaits = true;
     await open("/settings/devices");
     const sheet = page.getByRole("dialog", { name: "Add a connection" }), qr = sheet.getByRole("img", { name: "QR code that pairs a phone through the relay" }), turnOn = sheet.getByRole("button", { name: "Turn on" });
-    await page.getByRole("button", { name: "Connect your phone" }).click();
+    const search = page.getByRole("searchbox", { name: "Search settings" }), starts = page.getByRole("button", { name: "Connect your phone" });
+    await search.fill("phone connect");
+    await see(starts);
+    await search.fill("");
+    await starts.click();
     // what it is for, what it closes and what it may cost stand there before anything is on
     await see(sheet.getByText("Reach this PC from anywhere."));
     await see(sheet.getByText("New browsers will then need a code."));
