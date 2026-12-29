@@ -3,7 +3,7 @@
  * ends it after 30 s in which it hears of nothing, and wakes it for whatever it listens to.
  */
 import "./jitless.ts";
-import { aside } from "../../packages/browser/cdp.ts";
+import { aside, inTime } from "../../packages/browser/cdp.ts";
 import { forgetsKey, has, keeps, keyFor, left, ovises } from "./keep.ts";
 import { TAILNETS, whereIs } from "./near.ts";
 import { type Known, Ovis } from "./ovis.ts";
@@ -13,9 +13,11 @@ import { Visit } from "./visit.ts";
 
 /** An Ovis that is not reached is tried again as often, also where Chrome has ended this meanwhile. */
 const WAKES = "goes", WAKES_MINUTES = 1;
+/** What an earlier one of these has left, and does not close, keeps this one so long from what else it is there for. */
+const CLOSES_MS = 5_000;
 
 /** by the key of each, and what stands open here for them, by the visit that it is of: one may be closing still as the next one opens */
-const all = new Map<string, Ovis>(), visits = new Map<object, { readonly of: Ovis; readonly tabs: readonly Standing[] }>();
+const all = new Map<string, Ovis>(), visits = new Map<object, { /** none any more, where an earlier one of these has left it */ readonly of?: Ovis; readonly tabs: readonly Standing[] }>();
 /** the windows behind the button that are open */
 const windows = new Set<chrome.runtime.Port>();
 /** Those that are being connected: where one of before is over with that, what is kept of it stays. `left`: their person has disconnected it meanwhile. */
@@ -113,9 +115,14 @@ async function connects({ offer: { key, secret, name }, at, as }: FromWindow & {
 /** What is known from before: whatever was open for it is over, and each is gone to. */
 async function begins(): Promise<void> {
   aside(() => chrome.action.setBadgeBackgroundColor({ color: "#8c5000" }));
-  await clears(await left());
-  await has([]);
-  for (const known of await ovises()) all.set(known.key, made(known));
+  // all of it is read before anything is written: what is told from here on is what is known
+  const its = {}, [tabs, before] = await Promise.all([left(), ovises()]);
+  for (const known of before) all.set(known.key, made(known));
+  if (tabs.length > 0) visits.set(its, { tabs });
+  await inTime(clears(tabs).then(() => {
+    visits.delete(its);
+    tells();
+  }), CLOSES_MS).catch(() => undefined);
   for (const ovis of all.values()) ovis.goes();
   tells();
 }
@@ -148,10 +155,20 @@ chrome.runtime.onUpdateAvailable.addListener(() => {
 chrome.runtime.onConnect.addListener((window) => {
   windows.add(window);
   window.onDisconnect.addListener(() => { windows.delete(window); });
+  /** Where this one cannot begin it lets go of that window, which comes again a moment later, and hears so of what it has asked. */
+  const does = (what: () => unknown): void => {
+    aside(async () => {
+      await begun().catch((error: unknown) => {
+        windows.delete(window);
+        window.disconnect();
+        throw error;
+      });
+      await what();
+    });
+  };
   window.onMessage.addListener((said) => {
     const wanted = said as FromWindow;
-    aside(async () => {
-      await begun();
+    does(async () => {
       if (wanted.do !== "connect") {
         const ovis = all.get(wanted.key), its = coming.get(wanted.key);
         if (wanted.do === "stop") return ovis?.stops();
@@ -165,9 +182,6 @@ chrome.runtime.onConnect.addListener((window) => {
       if (windows.has(window)) window.postMessage({ connected } satisfies FromWorker);
     });
   });
-  aside(async () => {
-    await begun();
-    if (windows.has(window)) window.postMessage(shown());
-  });
+  does(() => { if (windows.has(window)) window.postMessage(shown()); });
   goes();
 });

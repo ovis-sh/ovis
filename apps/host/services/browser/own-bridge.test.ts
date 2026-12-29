@@ -517,6 +517,19 @@ describe("the way to Ovis", () => {
     expect(await (await extension({ way: again.here.way, its: again.here.its })).ovis.begins(secret)).toBe("late");
   });
 
+  test("a key that is not found in that time is waited for no longer, and nothing is said once it is", async () => {
+    const here = ovis(), there = await extension(here, undefined, undefined, { answers: 40 }), finds = Promise.withResolvers<void>(), { secret } = offerIn(`${AT}/${(await here.bridge.offers()).hash}`) as { secret: string };
+    there.is.finds = finds.promise;
+    expect(await there.ovis.begins(secret)).toBe("silent");
+    await here.way.wires[0]!.over;
+    finds.resolve();
+    await finds.promise;
+    expect(here.chromes.size).toBe(0);
+    // the offer is there still
+    there.is.finds = Promise.resolve();
+    expect(await there.ovis.begins(secret)).toBe("welcome");
+  });
+
   test("whatever has it tried again while its person connects it does not come between", async () => {
     const here = ovis(), there = await extension(here), { secret } = offerIn(`${AT}/${(await here.bridge.offers()).hash}`) as { secret: string };
     let moments = 0;

@@ -52,7 +52,7 @@ declare namespace chrome {
     function getUILanguage(): string;
   }
   export namespace runtime {
-    interface Port { postMessage(what: unknown): void; readonly onMessage: ChromeEvent<(what: unknown) => void>; readonly onDisconnect: ChromeEvent<() => void> }
+    interface Port { postMessage(what: unknown): void; disconnect(): void; readonly onMessage: ChromeEvent<(what: unknown) => void>; readonly onDisconnect: ChromeEvent<() => void> }
     function connect(): Port;
     function getManifest(): { readonly version: string };
     function getPlatformInfo(): Promise<{ readonly os: string }>;

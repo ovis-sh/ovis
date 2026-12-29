@@ -136,8 +136,12 @@ export class Ovis {
       await Promise.race([ready.promise, said.promise]);
       const channelled = channelBinding(channel);
       if (channelled) {
-        const [{ own, key }, its] = await Promise.all([keys(), about()]), { line } = this;
-        await channel.send(JSON.stringify({ type: "hello", speaks: [...SPEAKS], key, proof: await proofOf(own, channelled), ...secret !== undefined && { secret }, name, ...its, ...line && { line: { id: line.id, heard: line.line.heard } } } satisfies Hello));
+        const known = await Promise.race([Promise.all([keys(), about()]), said.promise]), { line } = this;
+        // or its time was up before that
+        if (typeof known !== "string") {
+          const [{ own, key }, its] = known;
+          await channel.send(JSON.stringify({ type: "hello", speaks: [...SPEAKS], key, proof: await proofOf(own, channelled), ...secret !== undefined && { secret }, name, ...its, ...line && { line: { id: line.id, heard: line.line.heard } } } satisfies Hello));
+        }
       }
     } catch { carrier.closes(); }
     return said.promise.finally(() => { clearTimeout(late); });

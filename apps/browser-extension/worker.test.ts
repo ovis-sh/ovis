@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, jest, test } from "bun:test";
 import { offerIn } from "../../packages/browser/bridge.ts";
 import { Bridge, BridgedChrome, type KeptBridged } from "../host/services/browser/own-bridge.ts";
 import { identity, wayTo } from "../host/services/browser/own-bridge.test-helpers.ts";
@@ -14,8 +14,8 @@ function event() {
 }
 /** What this extension asks of Chrome, and what has become of it. This Chrome takes its time with who may debug it, and then lets nobody. */
 function browser(before: { local: object; session: object }) {
-  const isFull = (): boolean => is.full, area = (all: Record<string, unknown>) => ({ all, get: async (name: string) => ({ [name]: all[name] }), set: async (what: object) => { if (isFull()) throw new Error("no space left"); Object.assign(all, structuredClone(what)); } });
-  const is = { closed: [] as number[], ungrouped: [] as number[], badge: "", alarms: new Set<string>(), reloads: 0, windows: 0, /** those tabs take until then to close */ closes: new Map<number, Promise<void>>(), /** a window takes until then to open */ opens: Promise.resolve(), /** Chrome takes until then to say on what it runs */ says: Promise.resolve(), /** the disk takes nothing */ full: false }, debugs = Promise.withResolvers<void>(), keys = new Map<string, unknown>(), tabs = new Set<number>();
+  const isFull = (): boolean => is.full, isDeaf = (): boolean => is.deaf, area = (all: Record<string, unknown>) => ({ all, get: async (name: string) => { if (isDeaf()) throw new Error("the disk does not answer"); return { [name]: all[name] }; }, set: async (what: object) => { if (isFull()) throw new Error("no space left"); Object.assign(all, structuredClone(what)); } });
+  const is = { closed: [] as number[], ungrouped: [] as number[], badge: "", alarms: new Set<string>(), reloads: 0, windows: 0, /** those tabs take until then to close */ closes: new Map<number, Promise<void>>(), /** a window takes until then to open */ opens: Promise.resolve(), /** Chrome takes until then to say on what it runs */ says: Promise.resolve(), /** the disk takes nothing */ full: false, /** nor says it anything */ deaf: false }, debugs = Promise.withResolvers<void>(), keys = new Map<string, unknown>(), tabs = new Set<number>();
   const onAlarm = event(), onUpdateAvailable = event(), onConnect = event(), onRemoved = event();
   const chrome = {
     storage: { local: area(before.local as Record<string, unknown>), session: area(before.session as Record<string, unknown>) },
@@ -61,18 +61,32 @@ test("the worker of the extension: what an earlier one has left, who is let in, 
     fetch: async (address: URL, how: RequestInit) => { if ((how as { targetAddressSpace?: string }).targetAddressSpace !== (address.origin === evil ? "public" : answers)) throw new TypeError("Failed to fetch"); },
   });
   const { is, chrome, keys, debugs } = its, kept = (): unknown => chrome.storage.local.all["ovises"];
-  // Chrome keeps nothing just as it begins: whatever wakes it next has it begin once more
-  is.full = true;
+  // Chrome says nothing of what it keeps just as it begins. A window that asks for something then is let go of, and comes again; whatever wakes it next has it begin once more
+  is.deaf = true;
   await import("./worker.ts");
-  await until(() => is.closed.length === 2);
+  let isLetGo = false;
+  chrome.runtime.onConnect.comes({ postMessage: () => undefined, onMessage: event(), onDisconnect: event(), disconnect: () => { isLetGo = true; } });
+  await until(() => isLetGo);
+  expect([kept(), old.way.wires.length, is.closed]).toEqual([[known], 0, []]);
+  is.deaf = false;
+  // one of the tabs of before does not close, as somebody drags it: all else goes on after a while, and until it has closed it is kept, and a newer one of this waits
+  const drags = Promise.withResolvers<void>();
+  is.closes.set(11, drags.promise);
+  jest.useFakeTimers();
   chrome.alarms.onAlarm.comes();
+  for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
+  expect([is.closed, old.way.wires.length]).toEqual([[12], 0]);
+  jest.advanceTimersByTime(5_000);
+  jest.useRealTimers();
+  await until(() => old.way.wires.length > 0);
+  chrome.runtime.onUpdateAvailable.comes();
   await new Promise((over) => { setImmediate(over); });
-  expect([kept(), old.way.wires.length]).toEqual([[known], 0]);
-  is.full = false;
-  chrome.alarms.onAlarm.comes();
+  expect([is.reloads, (chrome.storage.session.all["tabs"] as { id: number }[]).map(({ id }) => id)]).toEqual([0, [11, 12, 13]]);
+  drags.resolve();
 
   // tabs of before are closed, and their group with them, but for one that its person has taken out of it. The one that is known is gone to, and does not know this Chrome: so it is over
-  await until(() => (chrome.storage.session.all["tabs"] as unknown[]).length === 0);
+  await until(() => is.reloads === 1 && (chrome.storage.session.all["tabs"] as unknown[]).length === 0);
+  is.reloads = 0;
   expect([new Set(is.closed), new Set(is.ungrouped)]).toEqual([new Set([11, 12]), new Set([11, 12])]);
   const told: FromWorker[] = [], /** so many pages were shown, one time or another */ pages = new Set<number>(), fromWindow = event(), closes = event();
   chrome.runtime.onConnect.comes({ postMessage: (what: FromWorker) => { told.push(structuredClone(what)); if ("ovises" in what) for (const one of what.ovises) pages.add(one.pages); }, onMessage: fromWindow, onDisconnect: closes });
@@ -174,4 +188,17 @@ test("the worker of the extension: what an earlier one has left, who is let in, 
   expect((await home.offers()).name).toBe("home-pc");
   chrome.alarms.onAlarm.comes();
   expect(told.length).toBe(length);
+});
+
+test("a worker that begins anew knows the Ovis of before still, and is connected to it", async () => {
+  const home = ovis("http://192.168.0.6:7317", true), mine = { at: home.at, key: home.its.public_key, name: "home-pc", as: "Mac" }, its = browser({ local: { ovises: [mine] }, session: { tabs: [{ id: 11, group: 3 }] } });
+  Object.assign(globals, { chrome: its.chrome, indexedDB: its.indexedDB, WebSocket: function dials(address: string) { return home.way.dials(address); } });
+  const { is, chrome } = its, written: unknown[] = [], { set } = chrome.storage.local;
+  chrome.storage.local.set = async (what) => { written.push(structuredClone(what)); return set(what); };
+  // the same worker, begun once more
+  const another = "./worker.ts?anew";
+  await import(another);
+  await until(() => is.closed.length === 1 && home.way.wires.length > 0);
+  // nothing was ever written but what it knew
+  expect([chrome.storage.local.all["ovises"], written.filter((what) => "ovises" in (what as object) && JSON.stringify(what) !== JSON.stringify({ ovises: [mine] }))]).toEqual([[mine], []]);
 });

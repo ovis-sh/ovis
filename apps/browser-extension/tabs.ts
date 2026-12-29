@@ -22,6 +22,8 @@ interface Its {
   went: boolean;
   /** when Chrome has let go of it for a moment */
   again: number;
+  /** it stood out of the group a moment ago, and until this is over nobody knows whether it is theirs by that: it is asked nothing until then */
+  doubt?: Promise<unknown> | undefined;
 }
 
 /** The empty tab, as the gate knows it: it needs no debugger, which Chrome says in a bar for as long as there is one. */
@@ -36,8 +38,6 @@ const AGAIN_MS = [150, 150, 300, 300], NOT_TWICE_MS = 3_000;
 const OPENS_MS = 2_000;
 /** The site has so long to answer, and that is good for as long. Of what Chrome tells of it a part may come a moment after the other. */
 const ANSWERS_MS = 4_000, TELLS_MS = 500;
-/** What an earlier worker has left, and does not close, keeps the next one so long from what else it is there for. */
-const CLOSES_MS = 5_000;
 
 /** Chrome gives an error of the protocol as JSON, in the words of its own. */
 function errorOf(error: unknown): NonNullable<Message["error"]> {
@@ -51,12 +51,6 @@ function errorOf(error: unknown): NonNullable<Message["error"]> {
 /** A script goes to Chrome as its text. */
 const written = (params: Params): Params => Object.fromEntries(Object.entries(params).map(([name, value]) => [name, isScript(value) ? String(value) : value]));
 
-/** An empty tab in that window, which nobody sees come. */
-const made = async (windowId: number): Promise<number> => {
-  const { id } = await onceDropped(() => chrome.tabs.create({ windowId, url: EMPTY, active: false }));
-  if (id === undefined) throw new Error("Chrome opens no tab");
-  return id;
-};
 /**
  * Closes a tab of which nobody answers what its page asks. That may be whether it is to be left, which comes in front of whatever the
  * person does, and Chrome closes nothing until they have answered. A tab that is out of memory has no page that asks.
@@ -77,7 +71,7 @@ async function isEmpty(tabId: number): Promise<boolean> {
 
 /** A tab of Ovis's, as it is kept for the next one of these: the group that it stands in, if it stands in one. Out of that it is the person's. */
 export interface Standing { readonly id: number; readonly group?: number | undefined; readonly keeps?: true | undefined }
-/** Closes the tabs that an earlier one of these has left: Chrome had ended this extension's worker, and nobody drives them any more. */
+/** Closes the tabs that an earlier one of these has left: Chrome had ended this extension's worker, and nobody drives them any more. That takes as long as somebody drags a tab. */
 export async function clears(left: readonly Standing[]): Promise<void> {
   const { tabs } = chrome;
   const closes = async ({ id, group, keeps }: Standing): Promise<void> => {
@@ -92,7 +86,7 @@ export async function clears(left: readonly Standing[]): Promise<void> {
       if (!keeps || await isEmpty(id)) await drops(id);
     }, Infinity);
   };
-  await Promise.all(left.map((one) => inTime(closes(one), CLOSES_MS).catch(() => undefined)));
+  await Promise.all(left.map((one) => closes(one).catch(() => undefined)));
 }
 
 export class Tabs {
@@ -100,6 +94,7 @@ export class Tabs {
   readonly cdp: Cdp = new Cdp((message) => {
     void this.does(message).then((result) => ({ result }), (error: unknown) => ({ error: errorOf(error) })).then((reply) => { aside(() => { this.cdp.takes({ ...message.id !== undefined && { id: message.id }, ...reply }); }); });
   });
+  /** where the group stands by now: they may take all of it to another one */
   private window = -1;
   private group = -1;
   /** All of Ovis's. What does not stand here is the person's: nothing here asks it anything, nor closes it. */
@@ -156,7 +151,9 @@ export class Tabs {
 
   private async does({ method = "", params = {}, sessionId }: Message): Promise<Params> {
     if (sessionId !== undefined) {
-      const own = [...this.all.values()].find(({ name, keeps }) => name === sessionId && !keeps), its = own ?? this.frames.get(sessionId);
+      const named = (): Its | undefined => [...this.all.values()].find(({ name, keeps }) => name === sessionId && !keeps);
+      await (named() ?? this.frames.get(sessionId))?.doubt;
+      const own = named(), its = own ?? this.frames.get(sessionId);
       if (!its) throw new Error("No tab found with that name");
       return await chrome.debugger.sendCommand({ tabId: its.id, ...!own && { sessionId } }, method, written(params)) ?? {};
     }
@@ -174,9 +171,19 @@ export class Tabs {
     }
   }
 
+  /** An empty tab in the window of Ovis's, which nobody sees come. */
+  private async made(): Promise<number> {
+    const { id } = await onceDropped(async () => {
+      // they may be taking all of it to another one just now
+      for (const { doubt } of this.all.values()) await doubt;
+      return chrome.tabs.create({ windowId: this.window, url: EMPTY, active: false });
+    });
+    if (id === undefined) throw new Error("Chrome opens no tab");
+    return id;
+  }
   private async makes(): Promise<Its> {
     if (this.over) throw new Error(OVER);
-    const its = this.adds(await made(this.window));
+    const its = this.adds(await this.made());
     try {
       // they have ended all of it meanwhile
       if (this.over) throw new Error(OVER);
@@ -343,13 +350,12 @@ export class Tabs {
     if (!its) return;
     if (its.keeps && status === "loading" && its !== this.askedIn) its.went = true;
     if (groupId === undefined || !its.inGroup) return;
-    aside(async () => {
-      // Chrome takes each tab of a group that moves to another window out of it, and puts it back there
-      await this.changing;
-      const now = await chrome.tabs.get(id).catch(() => undefined);
-      // they have taken it out
-      if (now && its.inGroup && now.groupId !== this.group) await this.frees(its);
-    });
+    // Chrome takes each tab of a group that moves to another window out of it, and puts it back there. Or they have taken it out
+    its.doubt = chrome.tabs.get(id).then((now) => {
+      if (!its.inGroup) return;
+      if (now.groupId === this.group) this.window = now.windowId;
+      else aside(() => this.frees(its));
+    }, () => undefined);
   };
   /** That one is theirs from now on, and nothing of it is Ovis's any more, nor is what it opens. What is left to do for that is to let go of it. */
   private gives(its: Its): () => Promise<void> {
@@ -394,7 +400,7 @@ export class Tabs {
       return before;
     }
     if (before && whose === "nobody's") this.goes(before.id);
-    const its = this.adds(await made(this.window), { keeps: true });
+    const its = this.adds(await this.made(), { keeps: true });
     if (before && whose === "theirs") {
       // the gate has it for the one that it knows
       Object.assign(its, { target: before.target, name: before.name });

@@ -82,7 +82,8 @@ function browser() {
     windows: { create: async ({ focused }: { focused: boolean }) => { if (is.shut) throw new Error("no window"); const id = makes(2); front.set(2, id); is.raised += Number(focused); return { id: 2, tabs: [{ id }] }; } },
     tabs: {
       onCreated, onRemoved, onUpdated,
-      get: async (id: number) => ({ id, active: front.get(its(id).window) === id, groupId: its(id).group, windowId: its(id).window }),
+      // it is said as it is once Chrome hears that
+      get: async (id: number) => Promise.resolve().then(() => ({ id, active: front.get(its(id).window) === id, groupId: its(id).group, windowId: its(id).window })),
       query: async ({ groupId }: { groupId: number }) => [...tabs].filter(([, { group }]) => group === groupId).map(([id]) => ({ id })),
       update: async (id: number) => { edits(); front.set(its(id).window, id); },
       create: async ({ windowId, active }: { windowId: number; active: boolean }) => { edits(); const id = makes(windowId); is.raised += Number(active); await slow.get("make"); return { id }; },
@@ -298,6 +299,25 @@ test("a page that comes as they have pressed \"Cancel\" is let alone: no bar com
   expect([looked, is.joined.includes(first), is.joined.includes(first + 1), left()]).toEqual([[], false, false, [7, page, first]]);
 });
 
+test("where they take the whole group to another window, what comes next comes there", async () => {
+  const { stands, tabs, makes, comes, saysSo, known, left, keeper, page, all } = await open();
+  for (const id of [keeper, page]) stands(id, -1);
+  for (const id of [keeper, page]) {
+    tabs.get(id)!.window = 4;
+    stands(id, 5);
+  }
+  await until(() => known().length === 2);
+  const next = await makes();
+  expect([tabs.get(next)!.window, known()]).toEqual([4, [keeper, page, next]]);
+  // also what a page opens, though a tab of theirs is in front there
+  tabs.set(8, { window: 4, group: -1, url: "https://news.test/" });
+  saysSo(page);
+  comes(203, 4, 8, `target ${page}`);
+  await until(() => known().includes(203));
+  await all.ends();
+  expect(left()).toEqual([7, 8]);
+});
+
 test("a page that they put into a group of their own stays in it, also one that has never stood in that of Ovis", async () => {
   const { stands, is, tabs, known, opens, page, all } = await open();
   // Chrome takes this one into none, as it does with a pop-up
@@ -330,6 +350,24 @@ test("a page that they take just as Chrome lets the debugger at it again is aske
   await until(() => looked.length === 1 && !debugged.has(page));
   await all.ends();
   expect([heard.includes(page), left()]).toEqual([false, [7, page]]);
+});
+
+test("a page that they take out is asked nothing from that moment on, also while another one waits for its group", async () => {
+  const { is, slow, stands, tabs, heard, makes, left, page, all } = await open(), says = Promise.withResolvers<void>();
+  slow.set("make", says.promise);
+  const made = makes();
+  await until(() => tabs.has(page + 1));
+  is.dragged = true;
+  says.resolve();
+  await made;
+  await until(() => is.refused > 0);
+  heard.length = 0;
+  stands(page, -1);
+  await expect(all.cdp.call("Page.reload", {}, "tab 1")).rejects.toThrow("No tab found with that name");
+  expect(heard).not.toContain(page);
+  is.dragged = false;
+  await all.ends();
+  expect(left()).toEqual([7, page]);
 });
 
 test("nor is one the gate's whose answer was on its way as they took it", async () => {
@@ -395,7 +433,7 @@ test("the empty tab is theirs once they have gone somewhere in it, or have taken
     }
     if (ends === "the gate closes it") for (const id of [page, keeper]) await closes(id);
     if (ends === "they cancel") letsGo(page, "canceled_by_user");
-    await until(() => ends !== "they cancel" || tabs.get(keeper)!.group === -1);
+    await until(() => ends !== "they cancel" || [...tabs.values()].every(({ group }) => group === -1));
     await all.ends();
     expect([does, ends, left(), known()]).toEqual([does, ends, ends === "they cancel" ? [7, keeper, page] : [7, keeper], []]);
   }
