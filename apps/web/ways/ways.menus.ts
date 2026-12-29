@@ -935,7 +935,9 @@ export const MENU_WAYS: Ways = {
     besidePay(pc);
     pc.change("retry", { title: "Retry tests" });
     await open("/pane/pay/terminal");
-    deepEqual(await menuOf(page, row(page, "agent", "|retry")), ["Mute alerts", "New tab with agent…", "Rename pane", "Rename tab", "Close pane", "Close tab (2 panes)"]);
+    await menuOf(page, row(page, "agent", "|retry"));
+    // what is done to the pane stands between two lines, as in the menu of its tab on a phone
+    deepEqual(await menu(page).locator("[role=menuitem], [role=separator]").evaluateAll((all) => all.map((one) => one.textContent || "—")), ["Mute alerts", "—", "Rename pane", "Close pane", "—", "New tab with agent…", "Rename tab", "—", "Close tab (2 panes)"]);
     await entry(page, "Close pane").click();
     // it works: that ends with it
     await see(asks(page).getByText("Close Retry tests?"));

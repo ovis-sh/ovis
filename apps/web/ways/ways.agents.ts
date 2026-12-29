@@ -971,7 +971,7 @@ export const AGENT_WAYS: Ways = {
     await planted(page, true);
     await open("/pane/pay/terminal");
     const choices = await menuOf(page, page.locator('.pc [data-menu="workspace:|stock"]').first());
-    deepEqual(choices.filter((choice) => /pane|tab/.test(choice)), ["Rename pane", "Rename tab", "Close pane", "Close tab (2 panes)"]);
+    deepEqual(choices.filter((choice) => /pane|tab/.test(choice)), ["Rename pane", "Close pane", "Rename tab", "Close tab (2 panes)"]);
     await entry(page, "Close pane").click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Close pane" }).click();
     await until(() => pc.layouts.length === 1);

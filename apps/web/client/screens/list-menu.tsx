@@ -147,18 +147,17 @@ export function ListMenu({ pcs, list, drafts, chosen, searching, tree, write, on
     // a PC calls for those behind it too, and knows each pane as today's Ovis does
     const itself = isReached(pc.address), locked = isLocked(pc, pane), isPinned = pins.some((one) => one.kind === "pane" && one.id === todays(pane)), own = pane.agent ? [...pinned("pane", todays(pane), words.pinAgent, words.unpinAgent),
       ...layout.may && (locked || (isPinned && all["agentLocks"] === true)) ? [{ id: "lock", icon: locked ? LockOpen : Lock, label: locked ? words.unlockAgent : words.lockAgent, ...!locked && !keepsLocks(pc) && { off: true, hint: words.olderOvis }, act: () => layout.lock(pane, !locked) }] : [], ...moves, { id: "quiet", icon: pane.quiet ? Bell : BellOff, label: pane.quiet ? words.unmute : words.mute, act: () => void tell(`${itself ? pc.address : ""}/v1/mute`, "POST", { pane: todays(pane), on: !pane.quiet, ...!itself && { pc: pc.id! } } satisfies Mute) }] : [];
+    const ofPane: Choice[] = tab && panes > 1 ? [{ icon: Pencil, label: t.renamePane, act: () => rename(pane) }, { icon: X, label: t.closePane, ends: true, act: () => layout.close(tab, pane.id) }] : [];
     const ofTab: Choice[] = tab ? [
       ...pane.agent ? besideOf(pcs, `${pc.address}|${pane.id}`) : [],
       ...toWorkspace(pc, layout, workspace, tab, pane.title),
       // the row of a worktree or a workspace leaves that to its tabs
       ...kind === "agent" ? [{ icon: Bot, label: t.newAgentTab, href: linkToNew(pc, workspace.id) }] : [],
-      ...panes > 1 ? [{ icon: Pencil, label: t.renamePane, act: () => rename(pane) }] : [],
       { icon: Pencil, label: t.renameTab, act: () => rename(tab) },
-      ...panes > 1 ? [{ icon: X, label: t.closePane, ends: true as const, act: () => layout.close(tab, pane.id) }] : [],
       { id: "close tab", icon: X, label: panes > 1 ? words.closePanes(panes) : t.closeTab, ends: true, act: () => layout.close(tab) },
     ] : [];
-    const those = picked.choices(`${address}|${pane.id}`), rest = [...own, ...ofTab.map((choice, i) => i > 0 || own.length === 0 ? choice : { ...choice, part: "" })];
-    const choices = [...those, ...apart(rest).map((choice, i) => i > 0 || those.length === 0 ? choice : { ...choice, part: "" })];
+    const parts = [picked.choices(`${address}|${pane.id}`), own, ofPane, apart(ofTab)].filter((part) => part.length > 0);
+    const choices = parts.flatMap((part, at) => part.map((choice, i) => i > 0 || at === 0 ? choice : { ...choice, part: "" }));
     // a mouse has them all at the row
     return kind === "agent" ? { title: pane.title, place: <>{whereIs(pane, workspace, tab)}{isOn(pc) && pane.notes && <span className="block max-h-[33dvh] overflow-y-auto wide:hidden">{pane.notes.join(" · ")}</span>}</>, choices } : { title: pane.title, place, bare: true, choices: [...choices, ...ofWorkspace().map((choice, i) => i > 0 ? choice : { ...choice, part: nameOf(workspace) })] };
   };
