@@ -488,7 +488,7 @@ export async function mergePullRequest(cwd: string, input: MergeInput, options: 
   const repoSlug = input.repo ?? options.prRepo;
   // The UI supplies an explicit repository. In that case the coordinator can perform the
   // validation read itself, so this PC does not need a GitHub write-capable gh login at all.
-  if (repoSlug && mergeRequestCommand(options) !== null) {
+  if (repoSlug && input.method === "squash" && mergeRequestCommand(options) !== null) {
     const coordinator = await runMergeRequest(cwd, ["enqueue", String(input.number), "-R", repoSlug, "--head", input.head_oid, "--base", input.base_ref], options);
     const answer = parseJson(coordinator.stdout);
     const state = String(answer["state"] ?? "");
@@ -510,7 +510,7 @@ export async function mergePullRequest(cwd: string, input: MergeInput, options: 
   if (place === null) throw new PullRequestError("gh_failed", "gh answered something this view cannot read", 502);
   // Prefer the durable coordinator when it is installed. It owns the GitHub write token and the
   // merge queue, so the PC hosting this workspace never needs a local merge lock or Dori state.
-  if (place.host === "github.com" && mergeRequestCommand(options) !== null) {
+  if (place.host === "github.com" && input.method === "squash" && mergeRequestCommand(options) !== null) {
     const coordinator = await runMergeRequest(cwd, ["enqueue", String(input.number), "-R", `${place.owner}/${place.name}`, "--head", input.head_oid], options);
     const answer = parseJson(coordinator.stdout);
     const state = String(answer["state"] ?? "");
