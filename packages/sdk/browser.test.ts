@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createHostClient } from "@ovis/sdk/host";
-import { BROWSER_REFUSALS, type BrowserPanel, type BrowserRefusal } from "../protocol/browser-panel.ts";
+import { BROWSER_NAMES, BROWSER_REFUSALS, browserNotStarted, type BrowserPanel, type BrowserRefusal } from "../protocol/browser-panel.ts";
 import { KEY_HEADER, NO_REASON, type BrowserControl } from "../protocol/browser-control.ts";
 import { createNativeClient } from "./core.ts";
 import { createOvisClient } from "./index.ts";
@@ -112,6 +112,16 @@ describe("client.browser", () => {
     }
   });
 
+  it("names the browser that did not start, and none that a host adds or calls otherwise", async () => {
+    const named = Object.values(BROWSER_NAMES).map(browserNotStarted), other = browserNotStarted("a secret of the PC"), code = "browser_control_unavailable", general = BROWSER_REFUSALS[code].message;
+    const said = [...named, other, `${named[0]} a secret of the PC`, other.replace("the browser that OVIS_CHROME_PATH names", "a secret of the PC")];
+    const { sdk } = fixture(...said.map((message) => Response.json({ error: { code, message } }, { status: 501 })));
+    const heard: string[] = [];
+    for (const _ of said) heard.push(await sdk().control(PANEL.id, "w1:p1").then(() => "", (failure: OvisError) => toSafeErrorPayload(failure).message));
+    expect(heard).toEqual([...named, other, general, general]);
+    expect([named.map((one) => /open in (\w+), which did not start/.exec(one)?.[1]), other]).toEqual([["Edge", "Brave", "Chromium", "Chrome"], expect.not.stringContaining("secret")]);
+  });
+
   it("sends nothing for a call it can tell is wrong", async () => {
     const { calls, sdk } = fixture();
     const browser = sdk();
@@ -190,7 +200,7 @@ describe("client.browser control", () => {
       { path: `${at}/act`, method: "POST", body: { action: { kind: "type", text: "hi", selector: "#name", submit: true } }, key: "k-secret" },
       { path: `${at}/act`, method: "POST", body: { action: { kind: "scroll", dy: 200, dx: -10 } }, key: "k-secret" },
       { path: `${at}/act`, method: "POST", body: { action: { kind: "screenshot" } }, key: "k-secret" },
-      { path: `${at}?frame=0`, method: "GET", body: undefined, key: null },
+      { path: `${at}?frame=0`, method: "GET", body: undefined, key: "k-secret" },
       { path: at, method: "DELETE", body: undefined, key: "k-secret" },
     ]);
     expect(JSON.stringify(calls.map(({ path, body }) => ({ path, body })))).not.toContain("k-secret");
@@ -213,7 +223,7 @@ describe("client.browser control", () => {
     const held = { ...CONTROL, holder: "person", url: "", title: "", last_action: { by: "agent", kind: "hand-over", reason: "Sign in, please", at: 2 } };
     const { calls, browser, transport } = wire(
       Response.json({ control: CONTROL, key: "k-secret", last_press: "agent" }), Response.json({ control: held }), Response.json({ seq: 7, control: held, frame: null }),
-      Response.json({ control: CONTROL, key: "k-2", last_press: "person" }), Response.json({ control: CONTROL, key: "k-3", last_press: "agent" }), Response.json({ control: held }), Response.json({ seq: 9, control: CONTROL, frame: null }),
+      Response.json({ control: CONTROL, key: "k-2", last_press: "person" }), Response.json({ control: CONTROL, key: "k-3", last_press: "agent" }), Response.json({ control: held }), Response.json({ seq: 9, control: CONTROL, frame: null }), Response.json({ seq: 9, control: CONTROL, frame: null }),
     );
     const { driver, lastPress } = await browser.control(PANEL.id, "w1:p1");
     expect(lastPress).toBe("agent");
@@ -230,11 +240,12 @@ describe("client.browser control", () => {
     expect([mine, theirs].map((rule) => /The last press .* is yours/.test(rule))).toEqual([false, true]);
     expect(await invokeSurface(client, "browser.hand_over", { panelId: PANEL.id, controlKey: "k-3", reason: "Sign in, please" })).toEqual({ control: held, wait: `ovis sdk follow ${PANEL.id}` });
     expect(await invokeSurface(client, "browser.state", { panelId: PANEL.id, after: 8 })).toMatchObject({ seq: 9 });
+    expect(await invokeSurface(client, "browser.state", { panelId: PANEL.id, controlKey: "k-3" })).toMatchObject({ seq: 9 });
     await expect(invokeSurface(client, "browser.hand_over", { panelId: PANEL.id, controlKey: "k-3", reason: "Sign in" }, { readOnly: true })).rejects.toMatchObject({ code: "read_only" });
     const at = `/api/browser-panels/${PANEL.id}/control`, started = { path: at, method: "POST", body: { pane_id: "w1:p1" }, key: null };
     expect(calls).toEqual([
-      started, { path: `${at}/hand-over`, method: "POST", body: { reason: "Sign in, please" }, key: "k-secret" }, { path: `${at}?after=6&frame=0`, method: "GET", body: undefined, key: null },
-      started, started, { path: `${at}/hand-over`, method: "POST", body: { reason: "Sign in, please" }, key: "k-3" }, { path: `${at}?after=8&frame=0`, method: "GET", body: undefined, key: null },
+      started, { path: `${at}/hand-over`, method: "POST", body: { reason: "Sign in, please" }, key: "k-secret" }, { path: `${at}?after=6&frame=0`, method: "GET", body: undefined, key: "k-secret" },
+      started, started, { path: `${at}/hand-over`, method: "POST", body: { reason: "Sign in, please" }, key: "k-3" }, { path: `${at}?after=8&frame=0`, method: "GET", body: undefined, key: null }, { path: `${at}?frame=0`, method: "GET", body: undefined, key: "k-3" },
     ]);
   });
 

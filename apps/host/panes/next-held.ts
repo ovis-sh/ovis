@@ -1,7 +1,7 @@
 import { basename, dirname, join } from "node:path";
-import type { Claim } from "../../../next/agents/agent.ts";
-import { selected as opencodeRecord } from "../../../next/agents/opencode/records.ts";
-import type { Running, Runtime } from "../../../next/server/runtime.ts";
+import type { Claim } from "../../../packages/agents/agent.ts";
+import { selected as opencodeRecord } from "../../../packages/agents/opencode/records.ts";
+import type { Running, Runtime } from "../../../packages/api/runtime.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { claudeForegroundSession, defaultClaudeConfigDir, isClaudeProcess, ownedClaudeFile, processClaudeConfigDir, SESSION_ID } from "../agents/claude/claude-sessions.ts";
 import { claudeProjectDir, claudeTranscriptFile, processClaudeProjectName } from "../agents/claude/claude-store.ts";
@@ -65,7 +65,7 @@ function foreground(pane: string, { folder, processes }: Running): ProcessInfo {
 type Reader = (pane: string, running: Running, kind: Runtime["kind"], fresh: boolean) => Claim | Promise<Claim>;
 
 const readers: Readonly<Record<string, Reader>> = {
-  omo: (_, { folder, processes }) => omoHeldRecord(folder, processes),
+  omo: (_, { folder, processes }, _kind, fresh) => omoHeldRecord(folder, processes, undefined, !fresh),
   codex: (pane, running) => rollout(foreground(pane, running)),
   async claude(_, { folder, processes }) {
     const all = processes.filter(isClaudeProcess);

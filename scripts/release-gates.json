@@ -10,12 +10,12 @@
       },
       "requires": [
         {
-          "path": "next/bridge/lib/relay/transport.ts",
+          "path": "apps/web/bridge/lib/relay/transport.ts",
           "contains": "else directOnce(error);"
         },
         {
-          "path": "apps/web/src/components/RelayShellScreens.tsx",
-          "contains": "state.kind === \"offer-changed\""
+          "path": "apps/web/client/first.tsx",
+          "contains": "data-offer-changed={blocked.blocked}"
         }
       ]
     }

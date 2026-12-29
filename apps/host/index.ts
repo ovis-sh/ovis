@@ -35,6 +35,7 @@ import { driverApprovals } from "./agents/agent-driver.ts";
 import { CodexServers, codexSession } from "./approvals/codex-servers.ts";
 import { SeenStore } from "./services/notify/seen.ts";
 import { BrowserControls } from "./services/browser/browser-control.ts";
+import { ownChromes } from "./services/browser/own-reached.ts";
 import { BrowserPanels } from "./services/browser/browser-panels.ts";
 import { AGENT_BROWSER_DIR, AgentBrowser } from "./services/browser/headless-page.ts";
 import { nextPages } from "./services/browser/next-pages.ts";
@@ -87,8 +88,9 @@ import { openAccountMove } from "./account/account-move-open.ts";
 import { openPcAccountSocket } from "./account/recovery-server.ts";
 import { JoinNotices } from "./services/access/join-notices.ts";
 import { nextCounts } from "./services/next-counts.ts";
+import { nextTasks } from "./services/next-handed.ts";
 import { nextSettings } from "./services/next-settings.ts";
-import { carryPin, nextPins } from "./services/next-pins.ts";
+import { carryPin, lockedBefore, nextPins } from "./services/next-pins.ts";
 import { nextStopped } from "./services/next-stopped.ts";
 import { Telemetry } from "./services/telemetry.ts";
 import { UsageService } from "./services/usage/usage.ts";
@@ -110,7 +112,7 @@ import { defaultCodexHome } from "./agents/codex/codex-home.ts";
 import { holdOpenCodeNative } from "./panes/opencode-native.ts";
 import { holdCommandHistory } from "./agents/claude/claude-command-history.ts";
 import { holdFilePool } from "./platform/file-pool.ts";
-import { alertAccess, choicesOf, deviceOf, wishesOf } from "./routes/next-routes.ts";
+import { accessEnds, alertAccess, choicesOf, deviceOf, wishesOf } from "./routes/next-routes.ts";
 import { handleRequest, type RequestServices, type ServerContext } from "./routes/dispatch.ts";
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
@@ -571,6 +573,7 @@ export function createServer(
     resetLocalPaneBindings: () => { approvals.forgetPanes(); codexServers.forgetPanes(); },
     paneVacated: (paneId) => { approvals.forget(paneId); codexServers.forget(paneId); },
     giveWay: (paneId) => next?.giveWay(paneId) ?? Promise.resolve(false),
+    refusesEnd: (look) => next?.refusesEnd(look) ?? Promise.resolve(null),
     handedOver: (paneId) => browserControls?.askedBy(paneId)?.reason,
   }, devices, preferences, usage, usageLogin, browserSnapshot, TYPED_SETTLE_MS, KEY_SETTLE_MS, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS });
   const { machines, collector, queueFirstMessage, push } = core;
@@ -704,16 +707,20 @@ export function createServer(
   // an agent's control of a panel's page goes with its pane and the panel (BrowserControls.observe); its page is a tab
   // of the agent's browser, on the agent profile kept in this server's state folder, which the agent may also reach by
   // the DevTools Protocol on a loopback port of its own (agent-cdp-server.ts)
+  const chromes = browserPanels && machines ? ownChromes(stateDir, machines, (...ends) => { browserControls?.endsOwn(...ends); }, process.env, process.platform, () => { const { phase, relay } = ovisRelay.status(); return phase === "online" ? relay : undefined; }) : undefined;
   browserControls = browserPanels && machines
-    ? new BrowserControls({ panels: browserPanels, machines: () => machines.list(), localSnapshot: core.passiveSnapshot,
+    ? new BrowserControls({ own: chromes, panels: browserPanels, machines: () => machines.list(), localSnapshot: core.passiveSnapshot,
       conversation: (roster, pane) => askTarget(roster, pane).then((target) => target?.conversation ?? null, () => null), openPage: new AgentBrowser(join(stateDir, AGENT_BROWSER_DIR)).openPage, cdp: true,
       toolConnected: () => options.telemetry?.host.count("browser_agent_tool"),
       lastPress: () => lastPressOf(preferences.get().settings),
       asks: core.handedChanged }) : null;
   if (browserPanels) machines?.subscribe((event) => {
-    if (event.type !== "machines") return;
-    browserPanels.observe(event.machines);
-    browserControls?.observe();
+    if (event.type === "machines") {
+      browserPanels.observe(event.machines);
+      browserControls?.observe();
+    // the end of an agent's turn is told at once by such a one, and the next roster may show it at work again
+    } else if (event.type !== "machine-message" || event.machine_id !== LOCAL_MACHINE || event.message.type !== "pane-status") return;
+    chromes?.observe();
   }, { internal: true });
   // every socket hears that its panels changed: an Ovis this PC is paired with hears it on its status socket and has
   // its own windows read this PC's panels again (packages/protocol/browser-panel.ts)
@@ -722,6 +729,7 @@ export function createServer(
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
   const services: RequestServices = {
+    chromes: chromes ?? null,
     next: next = nextOvis(stateDir, {
       proving,
       usage() {
@@ -741,6 +749,7 @@ export function createServer(
         return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : [];
       },
       access: alertAccess(devices),
+      accessEnds: accessEnds(devices),
       // asked for once the runtime has answered, so the socket that is there now is that of the one which did
       run() { const identity = core.sessions.lifetime.observe(); return identity === null ? undefined : herdrLifetime(identity); },
       muted: (pane, pc = LOCAL_MACHINE) => paneAlertsMuted(preferences.get().muted_panes, pc, pane),
@@ -753,9 +762,11 @@ export function createServer(
       },
       here: core.usedTill,
       lost: core.lostAt,
+      onEnded: core.onEnded,
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
       finish: (pane) => core.workers.alertOf(pane),
       starter: (pane) => core.started.starterOf(pane),
+      tasks: nextTasks(core.delegations),
       context(pane) {
         const context = core.contextOf(pane);
         return context?.window ? { used: context.used, window: context.window } : undefined;
@@ -765,8 +776,8 @@ export function createServer(
         return total > 0 ? { done, total, ...current && { current } } : undefined;
       },
       page: (pane) => browserControls?.drivenBy(pane) ?? browserPanels?.openedByAgent(pane),
-      ...browserControls ? { pages: nextPages(browserControls), handed: (pane) => browserControls.askedBy(pane) } : {},
-      typed: core.personTyped,
+      ...browserControls ? { chromes, pages: nextPages(browserControls), handed: (pane) => browserControls.askedBy(pane) } : {},
+      typed(pane) { core.personTyped(pane); chromes?.typed(pane); },
       seen: (pane) => { core.workers.seen(pane); },
       asks,
       stopped: nextStopped(stoppedSessions),
@@ -779,6 +790,7 @@ export function createServer(
         return rows.filter((row) => row !== null);
       },
       pins: nextPins(preferences),
+      locked: () => lockedBefore(preferences),
       ...nextHost(machines),
       alerts: {
         subscribed(device, owner) { const known = push.parse({ endpoint: device.endpoint, keys: device.keys }); if (known) push.subscribe(known, choicesOf(device), deviceOf(owner)); },
@@ -896,7 +908,7 @@ export function createServer(
       // here, not in stopHost: a failed listen stops the host before the panels exist
       browserPanels?.stop();
       browserControls?.stop();
-      const stopped = stopHost(() => {
+      const left = chromes?.stop(), stopped = stopHost(() => {
         registration?.close();
         relay?.stop();
         closeCodexDaemonSources();
@@ -910,7 +922,7 @@ export function createServer(
       releaseCommandHistory();
       requestLog.close();
       auditLog.close();
-      return stopped;
+      return Promise.all([stopped, left]).then(() => undefined);
     },
   };
 }

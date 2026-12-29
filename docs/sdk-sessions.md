@@ -262,7 +262,8 @@ arguments. On a new tab, check `agent_started` and `error`. Resume leaves the or
 beside a new pane split off that pane (`"split"`), in a new tab of its workspace (`"tab"`), or beside a pane or the
 focused pane of a tab it names (`{ "paneId" }`, `{ "tabId" }`). The answer names the panel and the tab and pane it
 stands beside, in that pane's own panel. A page on a PC's `localhost` is framed by each window that shows it; any
-other site opens on this PC and is drawn by the agent browser while an agent drives it.
+other site opens on this PC and is drawn by the agent browser while an agent drives it. Where another agent drives the page at
+that address, whoever asks gets a page of its own.
 
 `browser.control` starts driving the page for an agent in a pane of this PC, from this PC itself; the panel shows
 what the agent does, and the person's input there makes the page theirs. While they hold it the agent can neither act on
@@ -272,6 +273,37 @@ that forges a window's request, on the new screens' connection to the page too, 
 browser keeps one profile in Ovis's state folder, so sign-ins last from one control to the next; `fresh` gives a control
 an empty profile of its own. It does not take over the account of the computer either, as Edge would by itself in a new
 profile. A sign-in that its site keeps only until the browser closes lasts until Ovis is started again.
+
+With `own`, `browser.control` drives the page in the person's own Chrome instead, where they are signed in: on this PC, or on
+another one that it reaches over SSH, each with macOS or Linux. They connect it once in the Browser settings of the new Ovis,
+with Microsoft's Playwright Extension from Chrome's store. Ovis then asks them whether that agent may work there, once for each
+conversation and once more after Ovis was started again; no agent can connect a Chrome. The call waits for their answer for
+about 25 seconds and then fails with `browser_own_asked`: the same call waits on. Their no is `browser_own_refused`, no Chrome
+connected `browser_own_none`, one that does not answer, as its computer sleeps, `browser_own_away`, and an Ovis on Windows,
+which cannot do this, `browser_own_unsupported`. The agent gets the tabs that Ovis opened for it in a window of its own, and
+none of theirs, no cookies, no files and no `cdp`. Only sites of the internet open there (`browser_own_address`). Of a page of
+plain `http` Chrome says where it has really come from: one from a PC or a network of theirs, through a proxy, or of which that
+is not known, closes at once, and `browser_control_ended` says so. So does a page that Chrome warns of, as one whose certificate
+is wrong: only the person gets past that.
+
+Before each call for such a page, and once more before its answer goes out, Ovis looks which conversation is in the agent's pane.
+After a `/clear` or a `/new` it is another one: the page closes, the call fails with `browser_control_ended`, and that conversation
+has to ask for itself. Where Ovis cannot tell an agent's conversations apart, as with OpenCode, and with Codex unless Herdr's hook
+for it is installed, their yes holds for one turn of that agent. In a later turn the first call that does something on the page, reads
+it or hands it over asks them again: it waits as `browser.control` does, with the page as it was, and may fail with
+`browser_own_asked`. `browser.state` says of such a page who holds it, and the rest only with the `controlKey` while their yes holds.
+Neither that nor `browser.end` asks anybody: `url` and `title` are empty then, as they are in the answer of a call that was done just
+as that yes ended.
+
+A `/clear` or a `/new` counts from when Ovis sees it, which is not always as it is sent: with Claude Code and Pi as the new
+conversation begins, and with Codex and that hook as its first words are sent. Where conversations cannot be told apart it counts as
+it is typed in Ovis, and as the next turn begins where it came another way, as from this SDK or from Herdr's own window. A program
+that the conversation before has left running can call until then.
+
+**Take back** beside the conversation in those settings ends it at once and closes its tab, unless the person has that page: then
+it stays theirs. **Disconnect** ends it for every conversation and closes all that Ovis has open there. Tabs that are left, as that
+computer did not answer, are the person's to close. What the agent does there is done as the person: whatever a site lets them do
+without asking again, it lets the agent do.
 
 `browser.end` gives up the control and closes nothing: the page stays open in its panel for the person. The agent that had it
 goes on there as it left it, with a `browser.control` in the same conversation. Where Ovis cannot tell that it is the same
@@ -284,6 +316,10 @@ panel stays, and `browser.control` opens it again at the panel's address. Sign-i
 form is gone. A page stays open for as long as a person has it or is to have it, a window of Ovis shows it, its agent works,
 asks something or waits for work of its own, or it saves a file, and hours in which the PC sleeps do not count. Each call
 begins the three hours anew.
+
+A PC keeps eight panels. One more takes the place of the one that nobody has used for the longest time, ten minutes at least: a
+panel with no page open, or a page that its agent has given up with `browser.end`. Where there is none, `browser.open` fails with
+`browser_panels_full`.
 
 A page may open windows of its own, as for a sign-in with another account. The newest stands in front of the page until it
 closes: the panel shows it, every call reads and drives it, and what the calls answer says `window: true`. Whoever has the
@@ -308,8 +344,9 @@ agent has the page again it can read what the person put into it, a file too.
 A file that a page saves goes into this PC's folder for downloads: `~/Downloads`, or on Linux the one that its desktop has
 for them. It has its own name there, or one beside it where that is taken, whoever has the page and also with `fresh`. The new
 Ovis screens say so to the person in one line, and nothing opens or runs it. A file may have 2 GB, and ten may come between
-two things that somebody does in the page. An address that leads to a file fails with `browser_leads_to_file` in
-`browser.navigate`: the file is saved, and the page stays where it was.
+two things that somebody does in the page. What a page saves in the person's own Chrome goes where that puts its files, on its
+computer. An address that leads to a file fails with `browser_leads_to_file` in `browser.navigate`: the file is saved, and the
+page stays where it was.
 
 `browser.hand_over` gives the page to the person for what is theirs to do there, with a `reason`: one line of plain text of
 up to 160 characters, without an address. The page is theirs as if they had taken it, until they give it back or close it.
@@ -321,7 +358,7 @@ there, not even that something changed.
 
 An agent is told to hand over each sign-in, code and password, and the last press that pays, sends an application, posts or
 deletes. Whoever would rather leave that last press to the agents turns off **I press the last button myself** in the
-Permissions settings of the new Ovis, for this PC: `browser.control` then answers in its `handOver` that it is the agent's.
+Browser settings of the new Ovis, for this PC: `browser.control` then answers in its `handOver` that it is the agent's.
 That is a rule the agents are told, not a lock: Ovis does not know which press pays, and stops none.
 
 ```sh
@@ -532,7 +569,7 @@ tab and follow the original ID.
 ### Run two independent reviews
 
 The [parallel reviews example](../scripts/parallel-reviews.ts) plans two independent assignments
-for the same agent kind, one for `apps/host` and one for `apps/web/src`. From the root of an
+for the same agent kind, one for `apps/host` and one for `apps/web/client`. From the root of an
 Ovis checkout, preview either plan without contacting a host or spending account usage.
 
 ```sh
@@ -607,7 +644,7 @@ Choose both machine IDs from `machines.list`, then look up each workspace on its
 The script sends instructions only. It does not copy source files or sign-in information between machines.
 
 Preview the two requests offline from an Ovis checkout. Replace the four IDs below with the
-selected destinations. The first reviewer checks `apps/host` and the second checks `apps/web/src`.
+selected destinations. The first reviewer checks `apps/host` and the second checks `apps/web/client`.
 
 ```sh
 bun scripts/remote-reviews.ts claude HOST_PC HOST_WORKSPACE WEB_PC WEB_WORKSPACE
@@ -730,7 +767,7 @@ when another program answers there. This holds for the SDK, `ovis sdk call` and 
 | Call | After a lost connection |
 | --- | --- |
 | Every read | Sent again. |
-| `tasks.start`, `tasks.assign`, `asks.create`, `jobs.start` | Sent again. Ovis writes the key down before it answers, and takes it once, also after a restart. |
+| `tasks.start`, `tasks.assign`, `jobs.start` | Sent again. Ovis writes the key down before it answers, and takes it once, also after a restart. |
 | `tasks.report` | Sent again. The same report on the same task is taken once. |
 | `sessions.delegate` | Never sent again: Ovis keeps its key in memory and forgets it when it restarts. |
 | Every other write | Never sent again. |
@@ -803,40 +840,6 @@ Cancel until it is over, once the person turned on **Settings → Chat → Show 
 the host checks the caller's access again (a device revoked or made watch only meanwhile changes nothing:
 `delegation_access`) and that the delegating pane is still open (`delegation_closed`). The host keeps tasks in memory,
 and runs nothing while there is none.
-
-## Ask the person, as a project's Collie
-
-An agent a person called as their project's Collie can ask them a question that they answer with one press, on a card in
-its Chat. Ask, then end the turn: the answer comes as the next message.
-
-```ts
-const ask = await pc.asks.create({
-    from: own.paneId, key: crypto.randomUUID(),
-    question: "Merge the parser fix?", why: "All tests pass. It changes the file format.",
-    choices: [{ label: "Merge it" }, { label: "Not yet" }],
-})
-await pc.asks.list({ from: own.paneId })
-await pc.asks.withdraw(ask.id, { by: own.paneId })
-```
-
-`choices` holds two or three, the recommended one first. Two questions of one conversation can wait at once, for seven days.
-While one waits, the Collie's row and tab show the question mark on every page of its PC that has Collies on, and the
-person's devices get the alert for questions.
-
-| Agent | Question cards |
-| --- | --- |
-| Claude Code | Work, on Herdr 1 and herdr-core |
-| Antigravity, Pi | Accepted. Nobody has tested them yet |
-| Codex | Refused (`ask_agent_unsupported`): it asks in its reply |
-| Any agent that is not a Collie | Refused (`ask_collie_only`): it asks in its reply |
-
-The answer goes only to the conversation that asked. When the terminal shows another one by then, nothing is typed, and
-the card offers the person to send it there. `state` says how it went: `open`, `sending`, `delivered`, `undelivered` (nothing
-was typed; the person can send it again), `unknown` (it may have arrived, and is never sent again), `withdrawn` or `expired`.
-A question outlives a restart of the host; an ended one stays listed for a day. Its text is kept in the state folder.
-
-Only a person's page answers, and only on the PC the Collie runs on: a machine-scoped client is refused
-(`ask_remote_unsupported`), and a device that only watches sees the question without its reason and its answers.
 
 ## Connect another tool
 

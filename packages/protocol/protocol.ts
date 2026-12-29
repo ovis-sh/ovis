@@ -149,8 +149,6 @@ export type SessionSnapshot = Omit<HerdrSnapshot, "panes" | "workspaces"> & {
    */
   order_epoch?: string;
   read_seq?: number;
-  /** The panes that run a project's Collie (apps/host/core/collies.ts), one of each project. Absent from a server that cannot call one. */
-  collies?: string[];
 };
 export type { WorkspaceMoved } from "./workspace-lifecycle.ts";
 
@@ -495,12 +493,12 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         (the last lines of that Actions job's log, timestamps and colour codes removed, asked of
  *         the pull request's host: github.com when absent; optional `pr_repo` scopes the repository
  *         for fork/explicit PRs; 400 invalid_job / invalid_host / invalid_pr_repo)
- *  POST   /api/workspace/pr/merge { pane_id?, directory?, number, head_oid, base_ref, method, repo? } -> { ok: true }
- *         (`gh pr merge --<method> --match-head-commit <head_oid>`: only the head the view showed is
- *         merged, into the base it showed (read again first: 409 pull_request_changed), the branch
- *         is kept; optional `repo` targets the selected repository with `-R`; 400 invalid_body,
- *         409 merge_queue (a base merged through a merge queue, where gh would only queue it),
- *         409 merge_refused with GitHub's reason)
+ *  POST   /api/workspace/pr/merge { pane_id?, directory?, number, head_oid, base_ref, method, repo?, retry? } -> PullRequestMergeResult
+ *         (managed repositories use the configured coordinator only. Other repositories use
+ *         a head-pinned `gh pr merge`; 400 invalid_body, 409 pull_request_changed or
+ *         merge_refused)
+ *  GET    /api/workspace/pr/merge?operation_id=&pane_id=&directory= -> PullRequestMergeResult
+ *         (recovers a coordinator operation after the caller exits; 400 invalid_operation)
  *  GET    /api/pane/prompt?pane_id=     -> PanePromptResponse
  *         (the agent's TUI question/approval menu currently on screen, parsed from the visible pane
  *         text; with no menu, the next prompt Claude Code suggests, grey in its empty input box, and
@@ -511,11 +509,9 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *  POST   /api/workspace/create { cwd?, label?, agent?: { kind, name?, args? }, env? }
  *         -> WorkspaceCreated (workspace.create, then agent.start in the root pane when `agent` is given;
  *         omo and dsh-tui, which herdr cannot start, are typed into the root pane's shell)
- *  POST   /api/tab/create { workspace_id, cwd?, label?, agent?: { kind, name?, args? }, first_message?, first_message_connection?, env?, collie? }
+ *  POST   /api/tab/create { workspace_id, cwd?, label?, agent?: { kind, name?, args? }, first_message?, first_message_connection?, env? }
  *         -> TabCreated (tab.create in that workspace, then the same agent launch in the tab's root
  *         pane; without cwd herdr uses the workspace's folder, without label the tab's number)
- *         `collie: true` (with an agent) calls the project's Collie: SessionSnapshot.collies then names its pane;
- *         409 collie_exists while the project has one or gets one.
  *         Both creates refuse a `cwd` where no folder is with 400 invalid_cwd, and one that is there or may
  *         be, but cannot be reached, with 400 permission_denied (older servers: invalid_cwd for both).
  *         Both creates trim `label`; a blank one counts as not given, one over MAX_LABEL_CHARS
@@ -552,7 +548,8 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         (worktree.open: an existing checkout as a workspace; already_open names the one it has)
  *  POST   /api/worktree/remove { workspace_id, force?, expected_checkout?, expected_git_id? } -> WorktreeRemoved
  *         (worktree.remove: deletes the checkout and closes its workspace, keeps the branch; a dirty checkout is
- *         refused without force: dirty_worktree_requires_force; a herdr-core server refuses a checkout other
+ *         refused without force: dirty_worktree_requires_force; one that somebody in another workspace is in, also with
+ *         force: worktree_in_use, whose message names them; a herdr-core server refuses a checkout other
  *         than the confirmed path and git identity: worktree_target_changed; 400 invalid_expected_checkout,
  *         invalid_expected_git_id when they are not an absolute path and a non-empty string)
  *  POST   /api/auth        { token }     -> 204 + Set-Cookie ovis_token (401 invalid_token on mismatch)

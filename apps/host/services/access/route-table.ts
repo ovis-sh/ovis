@@ -60,12 +60,6 @@ export const ROUTES = {
   "agent/rename": { pc: "api", wait: "short", local: true, watcher: "passes" },
   "agents": { pc: "api", wait: "short", local: true, watcher: "passes" },
   "agents/models": { pc: "api", wait: "short", local: true, watcher: "refused-at-admission" },
-  // a Collie's questions: another PC's are answered on that PC itself (ask-routes.ts)
-  "asks": { pc: null, local: false, watcher: "refused" },
-  "asks/answer": { pc: null, local: false, watcher: "passes" },
-  "asks/create": { pc: null, local: false, watcher: "passes" },
-  "asks/send": { pc: null, local: false, watcher: "passes" },
-  "asks/withdraw": { pc: null, local: false, watcher: "passes" },
   "audit": { pc: null, local: false, watcher: "passes" },
   "auth": { pc: null, local: false, watcher: "passes" },
   // a paired PC's own panels, read, closed and taken over by a window here (pc-browser-panels.ts)
@@ -99,6 +93,8 @@ export const ROUTES = {
   "devices/tailnet-nodes": { pc: null, local: false, watcher: "passes" },
   "devices/tailnet-nodes/answer": { pc: null, local: false, watcher: "passes" },
   "devices/tailnet-nodes/block": { pc: null, local: false, watcher: "passes" },
+  // a Chrome that a person has connected: it has no sign-in here, and another PC's goes there by itself
+  "extension": { pc: null, local: false, watcher: "passes" },
   "fonts": { pc: null, local: false, watcher: "passes" },
   "fonts/:file": { pc: null, local: false, watcher: "passes" },
   "fs/favicon": { pc: "api", wait: "short", local: false, watcher: "refused-at-admission" },
