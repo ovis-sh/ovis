@@ -964,6 +964,18 @@ export const MENU_WAYS: Ways = {
     ok(page.url().endsWith("/pane/pay/terminal"));
   } },
 
+  "a locked agent in a split tab is not closed by the Close pane of its row, which says why": { ...PC, async walk({ page, pc, open }) {
+    pc.onChange = () => null;
+    besidePay(pc);
+    pc.change("retry", { title: "Retry tests", locked: true });
+    await open("/pane/pay/terminal");
+    await menuOf(page, row(page, "agent", "|retry"));
+    await entry(page, "Close pane").click();
+    await see(page.getByRole("alert").getByText("Retry tests is locked. Unlock it in its menu first."));
+    equal(await asks(page).count(), 0);
+    deepEqual(pc.layouts, []);
+  } },
+
   "a workspace is renamed, a tab goes one place on, a pane loses the name it was given, and the middle button closes a tab": { ...PC, async walk({ page, pc, open }) {
     pc.onChange = () => null;
     pc.change("retry", { agent: null, title: "Logs", named: true });
