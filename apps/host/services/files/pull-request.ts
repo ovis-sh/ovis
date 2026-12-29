@@ -491,7 +491,7 @@ export async function mergePullRequest(cwd: string, input: MergeInput, options: 
   if (repoSlug && input.method === "squash" && mergeRequestCommand(options) !== null) {
     const coordinator = await runMergeRequest(cwd, ["enqueue", String(input.number), "-R", repoSlug, "--head", input.head_oid, "--base", input.base_ref], options);
     const answer = parseJson(coordinator.stdout);
-    const state = String(answer["state"] ?? "");
+    const state = typeof answer["state"] === "string" ? answer["state"] : "";
     if (state === "merged") {
       invalidatePullRequestRepo(pullRequestCacheIdentity(cwd, options).repoKey);
       return { state: "merged", ...(typeof answer["operation_id"] === "string" ? { operation_id: answer["operation_id"] } : {}), ...(typeof answer["merge_commit"] === "string" ? { merge_commit: answer["merge_commit"] } : {}) };
@@ -513,7 +513,7 @@ export async function mergePullRequest(cwd: string, input: MergeInput, options: 
   if (place.host === "github.com" && input.method === "squash" && mergeRequestCommand(options) !== null) {
     const coordinator = await runMergeRequest(cwd, ["enqueue", String(input.number), "-R", `${place.owner}/${place.name}`, "--head", input.head_oid], options);
     const answer = parseJson(coordinator.stdout);
-    const state = String(answer["state"] ?? "");
+    const state = typeof answer["state"] === "string" ? answer["state"] : "";
     if (state === "merged") {
       invalidatePullRequestRepo(pullRequestCacheIdentity(cwd, options).repoKey);
       return { state: "merged", ...(typeof answer["operation_id"] === "string" ? { operation_id: answer["operation_id"] } : {}), ...(typeof answer["merge_commit"] === "string" ? { merge_commit: answer["merge_commit"] } : {}) };
@@ -540,7 +540,7 @@ export async function mergeRequestStatus(cwd: string, operationId: string, optio
   }
   const run = await runMergeRequest(cwd, ["status", operationId], options);
   const answer = parseJson(run.stdout);
-  const state = String(answer["state"] ?? "");
+  const state = typeof answer["state"] === "string" ? answer["state"] : "";
   if (!["enqueued", "merged", "closed", "superseded", "failed"].includes(state)) {
     throw new PullRequestError("merge_request_failed", "The merge coordinator returned an unknown operation state", 502);
   }
