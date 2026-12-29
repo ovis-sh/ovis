@@ -249,8 +249,9 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     let directory = (url.searchParams.get("directory") ?? "").trim();
     let merge = null;
     if (mergeStatus) {
+      bunServer.timeout(request, 100);
       const operationId = url.searchParams.get("operation_id") ?? "";
-      if (operationId === "") return badRequest("method_not_allowed", "use POST");
+      if (operationId === "") return badRequest("invalid_operation", "operation_id is invalid");
       paneId = url.searchParams.get("pane_id");
       directory = (url.searchParams.get("directory") ?? "").trim();
       const cwd = paneId || directory ? await routeFolder(paneId, directory) : homedir();
@@ -263,6 +264,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
       }
     }
     if (merging) {
+      bunServer.timeout(request, 100);
       const payload = await readJsonObject<Record<string, unknown>>(request);
       if (payload instanceof Response) return payload;
       merge = mergeInputOf(payload);

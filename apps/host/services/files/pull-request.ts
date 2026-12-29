@@ -119,20 +119,29 @@ async function runGh(cwd: string, args: string[], options: PullRequestOptions, k
 
 function mergeRequestCommand(options: PullRequestOptions): readonly string[] | null {
   if (options.mergeRequest !== undefined) return options.mergeRequest.length > 0 ? options.mergeRequest : null;
+  if (options.gh !== undefined) return null;
+  if (process.env.MERGE_REQUEST_COMMAND) return [process.env.MERGE_REQUEST_COMMAND];
   const path = Bun.which("merge-request");
   if (path !== null) return [path];
-  // Workspace servers on old-desktop, HostHatch and Mac mini use the same client through
-  // home-server. Tests inject `gh`, which deliberately keeps the legacy path below.
-  if (options.gh !== undefined || Bun.which("tailscale") === null) return null;
-  return ["ssh", process.env.MERGE_COORDINATOR_HOST ?? "home-server", "merge-request"];
+  // Workspace servers on old-desktop and Mac mini use the same client through home-server
+  // when their coordinator host is configured. Tests inject `gh`, which keeps the legacy path.
+  if (Bun.which("tailscale") === null || !process.env.MERGE_COORDINATOR_HOST) return null;
+  return ["ssh", process.env.MERGE_COORDINATOR_HOST, "merge-request"];
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 async function runMergeRequest(cwd: string, args: string[], options: PullRequestOptions): Promise<GhRun & { overflow: boolean }> {
   const found = mergeRequestCommand(options);
   if (found === null) throw new PullRequestError("merge_request_missing", "The merge coordinator client is not installed on this PC", 409);
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
+  const command = found[0] === "ssh" && found.length >= 3
+    ? [...found.slice(0, 2), [...found.slice(2), ...args].map(shellQuote).join(" ")]
+    : [...found, ...args];
   try {
-    proc = Bun.spawn([...found, ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: ghEnvironment() });
+    proc = Bun.spawn(command, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: ghEnvironment() });
   } catch {
     throw new PullRequestError("merge_request_missing", "The merge coordinator client is not installed on this PC", 409);
   }
@@ -150,6 +159,20 @@ async function runMergeRequest(cwd: string, args: string[], options: PullRequest
   } finally {
     clearTimeout(timer);
   }
+}
+
+function coordinatorAnswer(run: GhRun): Record<string, unknown> {
+  let answer: Record<string, unknown>;
+  try {
+    answer = parseJson(run.stdout);
+  } catch {
+    throw new PullRequestError("merge_request_failed", firstLine(run.stderr) || "The merge coordinator returned an unreadable response", run.code === 0 ? 502 : 409);
+  }
+  if (run.code !== 0 && answer["state"] !== "failed") {
+    const message = text(answer["message"]) ?? text(answer["detail"]) ?? firstLine(run.stderr) ?? "The merge coordinator failed";
+    throw new PullRequestError("merge_request_failed", message, 409);
+  }
+  return answer;
 }
 
 const SIGNED_IN = /Logged in to (\S+) (?:account|as) ([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\b/;
@@ -490,7 +513,7 @@ export async function mergePullRequest(cwd: string, input: MergeInput, options: 
   // validation read itself, so this PC does not need a GitHub write-capable gh login at all.
   if (repoSlug && input.method === "squash" && mergeRequestCommand(options) !== null) {
     const coordinator = await runMergeRequest(cwd, ["enqueue", String(input.number), "-R", repoSlug, "--head", input.head_oid, "--base", input.base_ref], options);
-    const answer = parseJson(coordinator.stdout);
+    const answer = coordinatorAnswer(coordinator);
     const state = typeof answer["state"] === "string" ? answer["state"] : "";
     if (state === "merged") {
       invalidatePullRequestRepo(pullRequestCacheIdentity(cwd, options).repoKey);
@@ -512,7 +535,7 @@ export async function mergePullRequest(cwd: string, input: MergeInput, options: 
   // merge queue, so the PC hosting this workspace never needs a local merge lock or Dori state.
   if (place.host === "github.com" && input.method === "squash" && mergeRequestCommand(options) !== null) {
     const coordinator = await runMergeRequest(cwd, ["enqueue", String(input.number), "-R", `${place.owner}/${place.name}`, "--head", input.head_oid], options);
-    const answer = parseJson(coordinator.stdout);
+    const answer = coordinatorAnswer(coordinator);
     const state = typeof answer["state"] === "string" ? answer["state"] : "";
     if (state === "merged") {
       invalidatePullRequestRepo(pullRequestCacheIdentity(cwd, options).repoKey);
@@ -539,7 +562,7 @@ export async function mergeRequestStatus(cwd: string, operationId: string, optio
     throw new PullRequestError("invalid_operation", "operation_id is invalid", 400);
   }
   const run = await runMergeRequest(cwd, ["status", operationId], options);
-  const answer = parseJson(run.stdout);
+  const answer = coordinatorAnswer(run);
   const state = typeof answer["state"] === "string" ? answer["state"] : "";
   if (!["enqueued", "merged", "closed", "superseded", "failed"].includes(state)) {
     throw new PullRequestError("merge_request_failed", "The merge coordinator returned an unknown operation state", 502);

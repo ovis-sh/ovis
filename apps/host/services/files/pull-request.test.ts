@@ -414,6 +414,31 @@ describe("the /api/workspace/pr routes", () => {
     }
   });
 
+  it("returns the coordinator enqueue result and recovers its status over HTTP", async () => {
+    const bin = mkdtempSync(join(scratch, "merge-request-bin-")), command = join(bin, "merge-request");
+    writeFileSync(command, `#!/bin/bash
+case "$1" in
+  enqueue) printf '%s\\n' '{"state":"enqueued","operation_id":"mr-20261229000000-12-aaaaaaaaaaaa-1"}' ;;
+  status) printf '%s\\n' '{"state":"merged","operation_id":"mr-20261229000000-12-aaaaaaaaaaaa-1","merge_commit":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}' ;;
+esac
+`);
+    chmodSync(command, 0o755);
+    const oldPath = process.env.PATH;
+    const oldCommand = process.env.MERGE_REQUEST_COMMAND;
+    process.env.PATH = `${bin}:${oldPath ?? ""}`;
+    process.env.MERGE_REQUEST_COMMAND = command;
+    try {
+      const queued = await fetch(`${base}/api/workspace/pr/merge`, { method: "POST", headers: { ...owner, "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ directory: scratch, number: 12, head_oid: HEAD, base_ref: "main", method: "squash", repo: "acme/widgets" }) });
+      expect([queued.status, await queued.json()]).toEqual([200, { state: "enqueued", operation_id: "mr-20261229000000-12-aaaaaaaaaaaa-1" }]);
+      const status = await fetch(`${base}/api/workspace/pr/merge?operation_id=mr-20261229000000-12-aaaaaaaaaaaa-1`, { headers: owner });
+      expect([status.status, await status.json()]).toEqual([200, { state: "merged", operation_id: "mr-20261229000000-12-aaaaaaaaaaaa-1", merge_commit: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }]);
+    } finally {
+      process.env.PATH = oldPath;
+      if (oldCommand === undefined) delete process.env.MERGE_REQUEST_COMMAND;
+      else process.env.MERGE_REQUEST_COMMAND = oldCommand;
+    }
+  });
+
   it("validates pr_number and pr_repo query parameters on /api/workspace/pr", async () => {
     for (const bad of ["0", "-1", "abc", "12.5", "12345678901"]) {
       const response = await fetch(`${base}/api/workspace/pr?directory=${encodeURIComponent(scratch)}&pr_number=${encodeURIComponent(bad)}`, { headers: owner });
