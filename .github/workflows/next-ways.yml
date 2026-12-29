@@ -2,7 +2,7 @@ name: New client
 # The ways people use the new client (next/ways/ways.ts), at the size of a phone, on Chromium and on WebKit, the engine
 # of every browser on an iPhone. Not a required check while /next is being built; the merge queue does not run it.
 # They are walked in parts, each on a runner of its own (OVIS_WAYS_PART; next/ways/all.test.ts holds the parts to be all of
-# them), so that all are done in six to eight minutes: on one runner WebKit took nineteen, and once more than it may.
+# them), so that all are done in about ten minutes: with Chromium in two parts one of them took fifteen.
 # Getting ready costs each part about one.
 on:
   pull_request:
@@ -43,8 +43,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { browser: chromium, part: 1/2 }
-          - { browser: chromium, part: 2/2 }
+          - { browser: chromium, part: 1/4 }
+          - { browser: chromium, part: 2/4 }
+          - { browser: chromium, part: 3/4 }
+          - { browser: chromium, part: 4/4 }
           - { browser: webkit, part: 1/4 }
           - { browser: webkit, part: 2/4 }
           - { browser: webkit, part: 3/4 }
