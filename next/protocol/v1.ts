@@ -438,6 +438,12 @@ export const Conversations = z.object({ conversations: z.array(Conversation) });
 export type Conversations = z.infer<typeof Conversations>;
 
 /**
+ * POST /v1/access/ended?access=NAME, by an Ovis that passes requests on for its own devices: whoever asked for the request with
+ * `access=NAME` in its address may do nothing more here. What is still to be done for it is not done, also where it comes
+ * only after this. 404 of an Ovis that does not know it yet.
+ */
+
+/**
  * POST /v1/stopped: starts agents that `Pc.stopped` offers, each anew in its own terminal, or offers them no more. Each
  * is started once, whoever asks: `refused` says `why` and stays offered, and of one that is `unsure` nobody knows. A start
  * can take a minute, so a device asks for one after the other; `counted`: one of the same press has started already.
@@ -622,7 +628,7 @@ const PagePick = z.object({
   options: z.optional(z.array(z.object({ label: z.string(), group: z.optional(z.string()), off: z.optional(z.literal(true)) }))), more: z.optional(z.int()),
 });
 const PageFile = z.object({ id, from: z.string(), takes: z.optional(z.string()), many: z.optional(z.literal(true)), folder: z.optional(z.literal(true)) });
-const PageNote = z.object({ id, kind: word(["saving", "saved", "unsaved", "large", "many", "windows", "anew"], undefined), name: z.optional(z.string()), folder: z.optional(z.string()), most: z.optional(z.number()) });
+const PageNote = z.object({ id, kind: word(["saving", "saved", "unsaved", "large", "many", "windows", "anew", "near", "warned"], undefined), name: z.optional(z.string()), folder: z.optional(z.string()), most: z.optional(z.number()) });
 const Box = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() });
 export const PageAct = z.object({
   n: z.int(), at: z.number(), kind: word(["read", "screenshot", "click", "type", "press", "scroll", "navigate", "close-window", "answer-dialog"], undefined),
@@ -716,8 +722,12 @@ export type OwnChrome = z.infer<typeof OwnChrome>;
 /** Those of a PC, undefined where it knows of none. */
 export const chromesIn = (of: Pc | undefined): OwnChrome[] | undefined => of?.chromes && known(OwnChrome, of.chromes);
 
-/** GET /v1/chromes: the computers that this PC reaches by its own SSH, and by which `at` it does. Whether there is a Chrome is not known. */
-export const ChromeComputers = z.object({ computers: z.array(z.object({ at: z.string(), name: z.string(), detail: z.nullable(z.string()) })) });
+/**
+ * GET /v1/chromes: the computers that may have it, and by which `at` this PC gets there: itself (`here`), where it has a Chrome, and those that
+ * it reaches by its own SSH, of which that is not known. Each stands there once, with the other names it has in its `detail`, and first
+ * those that are known to be `on` now.
+ */
+export const ChromeComputers = z.object({ computers: z.array(z.object({ at: z.string(), name: z.string(), detail: z.nullable(z.string()), here: z.optional(z.boolean()), on: z.optional(z.boolean()) })) });
 export type ChromeComputers = z.infer<typeof ChromeComputers>;
 /**
  * POST /v1/chromes, of whoever may use this PC: `begin` connects the Chrome of the computer `at` and answers with its `ChromeBegun`; what is
