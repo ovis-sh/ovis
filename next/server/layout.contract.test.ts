@@ -225,7 +225,10 @@ it.skipIf(!LIVE[0].here)("herdr 1: a repository's last pane that goes to another
   await ask(socket, "worktree.create", { workspace_id: (await runtime.read()).workspaces[0]!.id, branch: "retry", path: join(root, "retry"), trust_repository: true });
   const before = await until(() => runtime.read(), ({ workspaces }) => workspaces.length === 3), tab = (id: string): string => before.tabs.find(({ shape }) => panesIn(shape).includes(id))!.id;
   await runtime.change({ do: "put", pane, beside: till, side: "left", from: tab(pane), in: tab(till) });
-  expect((await runtime.read()).panes.map(({ id }) => id).sort()).toEqual(before.panes.map(({ id }) => id).sort());
+  const after = await runtime.read(), tree = before.workspaces.find(({ panes }) => !panes.includes(pane) && !panes.includes(till))!;
+  expect(after.panes.map(({ id }) => id).sort()).toEqual(before.panes.map(({ id }) => id).sort());
+  expect(after.tabs.find(({ shape }) => panesIn(shape).includes(till))!.shape).toMatchObject({ split: "right", first: { pane }, second: { pane: till } });
+  expect(after.workspaces.map(({ id, panes }) => [id, panes])).toContainEqual([tree.id, tree.panes]);
 }, 60_000);
 
 it.skipIf(!LIVE[1].here)("herdr-core: a tab opens and a pane is divided where the folder is gone, in the nearest above it", async () => {

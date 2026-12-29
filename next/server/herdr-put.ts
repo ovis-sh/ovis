@@ -1,4 +1,4 @@
-import { isBeside, panesIn } from "../protocol/shape.ts";
+import { fair, isBeside, panesIn } from "../protocol/shape.ts";
 import type { Change, Edge, Shape } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
 
@@ -15,7 +15,7 @@ export interface Herdr {
   move(params: object, first: boolean): Promise<Moved>;
   look(): Promise<Places>;
 }
-interface One { pane: string; beside: string; side: Edge; share: number; from: string; in: string }
+interface One { pane: string; beside: string; side: Edge; share: number; /** It stands there only with that share. */ exact?: boolean; from: string; in: string }
 
 export const MOVED = "Somebody moved it meanwhile", ANEW = "The terminals began anew", GONE = "There is no such pane any more";
 export const BACK = "It is back in its tab, but not where it was let go of", WAITS = "It goes on in a tab of its own", PART = "Only a part of the tab went there. The rest is where it was";
@@ -60,13 +60,14 @@ class Mover {
 
   /** `focus`: where the call may leave herdr's focus, null for anywhere. */
   async #act<Answer>(call: (first: boolean) => Promise<Answer>, focus: readonly string[] | null): Promise<Answer> {
-    const first = !this.#begun;
+    const first = !this.#begun, had = this.#ours;
     this.#begun = true;
     this.#ours = focus && this.#ours && new Set([...this.#ours, ...focus]);
     try { return await call(first); } catch (error) {
       if (!isLost(error)) {
         // it was refused, and nothing is changed yet: the next one may be refused to the device just as well
         if (first) this.#begun = false;
+        this.#ours = had;
         throw error;
       }
       await this.look();
@@ -121,19 +122,20 @@ class Mover {
       return created_tab?.tab_id ?? this.tabOf(pane)!;
     } catch (error) {
       if (!(error instanceof Heard)) await this.look();
-      const now = this.tabOf(pane);
-      if (now === undefined) throw new Error(GONE, { cause: error });
-      if (now !== from) return now;
+      const now = this.#at(pane);
+      if (!now) throw new Error(GONE, { cause: error });
+      // a tab of its own in that workspace is what was asked for; anywhere else somebody has put it
+      if (now.tab_id !== from) { if (now.workspace_id === workspace_id && "pane" in this.#shape(now.tab_id)!) return now.tab_id; throw new Error(MOVED, { cause: error }); }
       if (left === 1) throw error;
     }
   }
 
   /** One pane beside another one. */
-  async one({ pane, beside, side, share, from, in: wanted }: One): Promise<void> {
+  async one({ pane, beside, side, share, exact, from, in: wanted }: One): Promise<void> {
     await this.look();
     const at = this.#at(pane), before = side === "left" || side === "up", split = side === "left" || side === "right" ? "right" : "down", ratio = before ? share : 1 - share, same = from === wanted;
     if (!at || !this.#at(beside) || pane === beside) throw new Error(GONE);
-    if (at.tab_id === wanted && this.tabOf(beside) === wanted && isBeside(this.#shape(wanted)!, [pane], beside, side)) return;
+    if (at.tab_id === wanted && this.tabOf(beside) === wanted && isBeside(this.#shape(wanted)!, [pane], beside, side, exact ? share : undefined)) return;
     if (at.tab_id !== from || this.tabOf(beside) !== wanted) throw new Error(MOVED);
     // herdr moves none within a tab
     const stands = same ? await this.out(pane, at.workspace_id, null) : from;
@@ -150,16 +152,18 @@ class Mover {
   }
 
   /** It has come right of or under that one, and is to stand before it. */
-  async #before(pane: string, beside: string, side: Edge, tab: string): Promise<void> {
+  async #before(pane: string, beside: string, side: Edge, tab: string, tries = 2): Promise<void> {
     // it may have another id by now, and somebody may have chosen another pane
     const { focused_pane_id: front } = await this.look();
     // herdr's focus goes to the one that is named first: to the one that has it, so that what is typed in its own window goes nowhere else
     const [one, other] = front === beside ? [beside, pane] : [pane, beside];
     try { await this.#act((first) => this.herdr.ask("pane.swap", { source_pane_id: one, target_pane_id: other }, first), [one]); this.#ours = new Set([one]); } catch (error) {
       if (!(error instanceof Heard)) await this.look();
-      const order = panesIn(this.#shape(tab) ?? { pane: "" }), [mine, theirs] = [order.indexOf(pane), order.indexOf(beside)];
-      if (mine < 0 || theirs < 0) throw new Error(MOVED, { cause: error });
-      if (mine > theirs) throw new Error(`It went ${side === "left" ? "right of" : "under"} it, not ${side === "left" ? "left of" : "above"}`, { cause: error });
+      const shape = this.#shape(tab) ?? { pane: "" };
+      if (isBeside(shape, [pane], beside, side)) return;
+      if (!isBeside(shape, [pane], beside, side === "left" ? "right" : "down")) throw new Error(MOVED, { cause: error });
+      if (tries > 1) return await this.#before(pane, beside, side, tab, tries - 1);
+      throw new Error(`It went ${side === "left" ? "right of" : "under"} it, not ${side === "left" ? "left of" : "above"}`, { cause: error });
     }
   }
 
@@ -185,10 +189,15 @@ class Mover {
     if (!this.#begun) return;
     try {
       if (this.tabOf(first) === from) for (const [pane, tab] of this.#alone) if (this.tabOf(pane) === tab) await this.#zoom(pane, "on").catch(() => {});
-      await this.look();
-      // that window stays at the tab it had in front, also where that very pane has left it
-      const to = this.#back === first && this.tabOf(first) !== from ? this.#now.layouts.find(({ tab_id }) => tab_id === from)?.focused_pane_id : this.#back;
-      if (to && to !== this.#now.focused_pane_id && this.#at(to)) await this.herdr.ask("pane.focus", { pane_id: to }, false);
+      // once more where that call never came there
+      for (let left = 2; left > 0; left--) {
+        await this.look();
+        // that window stays at the tab it had in front, also where that very pane has left it
+        const to = this.#back === first && this.tabOf(first) !== from ? this.#now.layouts.find(({ tab_id }) => tab_id === from)?.focused_pane_id : this.#back;
+        if (!to || to === this.#now.focused_pane_id || !this.#at(to)) return;
+        this.#ours = this.#ours && new Set([...this.#ours, to]);
+        try { await this.herdr.ask("pane.focus", { pane_id: to }, false); return; } catch (error) { if (!isLost(error)) throw error; }
+      }
     } catch (error) {
       // what was moved then may be another one's by now: nobody is told that it was done
       if (error instanceof Error && error.message === ANEW) throw error;
@@ -207,11 +216,11 @@ async function standsIn(mover: Mover, pane: string, from: string): Promise<{ sha
 
 type Asked<What extends Change["do"]> = Extract<Change, { do: What }>;
 /** A pane, or `all` of its tab as it stands, beside another one. */
-export async function put(herdr: Herdr, { pane, all, beside, side, share = .5, from, in: wanted }: Asked<"put">): Promise<void> {
-  const mover = new Mover(herdr);
+export async function put(herdr: Herdr, { pane, all, beside, side, share: given, from, in: wanted }: Asked<"put">): Promise<void> {
+  const mover = new Mover(herdr), share = given === undefined ? .5 : fair(given);
   let first = pane;
   try {
-    if (!all) return await mover.one({ pane, beside, side, share, from, in: wanted });
+    if (!all) return await mover.one({ pane, beside, side, share, exact: given !== undefined, from, in: wanted });
     if (from === wanted) throw new Error("It is in that tab already");
     const { shape } = await standsIn(mover, pane, from);
     first = panesIn(shape)[0]!;

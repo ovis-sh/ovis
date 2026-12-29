@@ -377,13 +377,18 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return { ...opened, told: tell(first.request) };
   }, () => host?.run());
   async function change(request: Request, until: Until | undefined): Promise<Response> {
+    // before anything is waited for: what happens to the right of the device meanwhile is not told again
+    const access = new AbortController(), over = until?.(() => access.abort());
+    try { return await numberedChange(request, access.signal, until); } finally { over?.(); }
+  }
+  async function numberedChange(request: Request, access: AbortSignal, until: Until | undefined): Promise<Response> {
     const asked: unknown = await request.json().catch(() => null), { data: numbered } = Numbered.safeParse(asked), gone = (): Response => failure(409, "not_done", "Whoever asked for it has gone");
-    if (!numbered) return await changeOnce(asked, request, until) ?? gone();
+    if (!numbered) return await changeOnce(asked, request, access, until) ?? gone();
     // one that was given up before its turn was not done, and begins now
     // another change by the same number is another change
-    const number = `${numbered.request} ${Bun.hash(JSON.stringify(asked))}`;
+    const number = `${numbered.request} ${Bun.hash(JSON.stringify(Change.safeParse(asked).data ?? asked))}`;
     for (let before; (before = numbers.get(number));) { const answer = await before; if (answer) return answer.clone(); }
-    const answer = changeOnce(asked, request, until);
+    const answer = changeOnce(asked, request, access, until);
     numbers.set(number, answer);
     const said = await answer.catch((error: unknown) => { numbers.delete(number); throw error; });
     if (said) { if (kept.push(number) > MOST_ANSWERS) numbers.delete(kept.shift()!); return said.clone(); }
@@ -391,8 +396,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return gone();
   }
   /** null: whoever asked had gone before its turn came, and nothing was done. */
-  async function changeOnce(asked: unknown, request: Request, until: Until | undefined): Promise<Response | null> {
-    const access = new AbortController(), over = until?.(() => access.abort());
+  async function changeOnce(asked: unknown, request: Request, access: AbortSignal, until: Until | undefined): Promise<Response | null> {
     // the workspace or the tab is there, also where no agent could be started in it
     let made: string | null = null;
     const counted: Runtime = { ...inOrder, async change(wanted, signal) { const pane = made = await inTurn(wanted, signal, wanted.do === "put" || wanted.do === "own_tab" ? request.signal : undefined), use = BY_CHANGE[wanted.do]; if (use) counts?.used(request, [use]); return pane; } };
@@ -400,7 +404,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const wanted = Change.safeParse(asked);
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
       const firsts: Parameters<Tells["went"]>[] = [], tells: Tells = { place: firstsIn, went: (...one) => { firsts.push(one); } };
-      const pane = await begin(counted, wanted.data, turns, access.signal, asking(folder, (agent) => host?.asks?.(agent) ?? true), tells);
+      const pane = await begin(counted, wanted.data, turns, access, asking(folder, (agent) => host?.asks?.(agent) ?? true), tells);
       for (const [first, how] of pane ? firsts : []) {
         const expect = (): void => { list.expect(pane!); writing.expect(pane!); void list.refresh(); };
         if (how !== "later") talk.begun(first.request, how === "told");
@@ -421,7 +425,6 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const why = (error instanceof Error ? error.message : String(error)).replace(/^worktree\.\w+: /, ""), kind = error instanceof Refusal ? error.kind : undefined;
       return failure(409, BY_GIT.find(([, words]) => words.test(why) || (kind && words.test(kind)))?.[0] ?? "not_done", why, made === null ? {} : { pane: made });
     } finally {
-      over?.();
       // what is being read since before the change does not have it
       void list.news();
     }

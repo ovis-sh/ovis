@@ -2,12 +2,12 @@ import type { Edge, Shape } from "./v1.ts";
 
 export const panesIn = (shape: Shape): string[] => "pane" in shape ? [shape.pane] : [...panesIn(shape.first), ...panesIn(shape.second)];
 
-/** Whether `panes`, all of one part, are the very neighbour of `beside`, on that side of it. */
-export function isBeside(shape: Shape, panes: readonly string[], beside: string, side: Edge): boolean {
+/** Whether `panes`, all of one part, are the very neighbour of `beside`, on that side of it, and where a `share` is given have that much of the room of both. */
+export function isBeside(shape: Shape, panes: readonly string[], beside: string, side: Edge, share?: number): boolean {
   if ("pane" in shape) return false;
   const { split, first, second } = shape, isFirst = side === "left" || side === "up", [mine, theirs] = isFirst ? [first, second] : [second, first], own = panesIn(mine);
-  return (split === (side === "left" || side === "right" ? "right" : "down") && "pane" in theirs && theirs.pane === beside && own.length === panes.length && own.every((pane) => panes.includes(pane)))
-    || isBeside(first, panes, beside, side) || isBeside(second, panes, beside, side);
+  return (split === (side === "left" || side === "right" ? "right" : "down") && "pane" in theirs && theirs.pane === beside && own.length === panes.length && own.every((pane) => panes.includes(pane)) && (share === undefined || Math.abs((isFirst ? shape.share : 1 - shape.share) - fair(share)) < 0.01))
+    || isBeside(first, panes, beside, side, share) || isBeside(second, panes, beside, side, share);
 }
 
 /** No pane gets so little that nothing of it is seen, and half where nothing sensible was said. */

@@ -28,7 +28,7 @@ it("puts a pane to any side of another one, in its tab or from another, and leav
     const model = world(rnd), all = model.all().sort();
     if (all.length < 2) continue;
     const pane = pick(all), beside = pick(all.filter((id) => id !== pane)), side = pick(SIDES), share = pick([.3, .5, .6]), [, home] = model.at(pane)!, [, target] = model.at(beside)!, front = model.front();
-    const old = JSON.stringify([home, target]), was = isBeside(target.shape, [pane], beside, side), wanted = was ? target.shape : putAt(without(target.shape, pane)!, beside, leaf(pane), side, share);
+    const old = JSON.stringify([home, target]), was = isBeside(target.shape, [pane], beside, side, share), wanted = was ? target.shape : putAt(without(target.shape, pane)!, beside, leaf(pane), side, share);
     // a third of them with up to three calls that fail
     let left = n % 3 === 0 ? 1 + Math.floor(rnd() * 3) : 0, failed = false;
     model.fault = (): Fault => { if (left === 0 || rnd() > .3) return null; left--; failed = true; return pick(["never", "lost", "late"]); };
@@ -93,6 +93,39 @@ it("does nothing where somebody has moved one of the two since, or ended it, or 
   const later = start();
   later.meanwhile = (call) => { if (call === 1) { later.tab(later.spaces[0]!, leaf("a")); later.tabs()[0]!.shape = leaf("b"); } };
   expect([await said(later), later.all().sort()]).toEqual([MOVED, ["a", "b", "c"]]);
+});
+
+it("asks once more for a change of places that never came there, and gives a pane that stands there another share", async () => {
+  const model = new Model();
+  model.space(row("a", "b"), leaf("c"));
+  model.fault = (_, method) => method === "pane.swap" && model.calls.filter((call) => call === method).length === 1 ? "never" : null;
+  await put(model, { do: "put", pane: "c", beside: "a", side: "left", from: "w1:t2", in: "w1:t1" });
+  expect(round(model.tabs()[0]!.shape)).toEqual(["right", 500_000, ["right", 500_000, "c", "a"], "b"]);
+  model.fault = () => null;
+  await put(model, { do: "put", pane: "c", beside: "a", side: "left", share: .3, from: "w1:t1", in: "w1:t1" });
+  expect(round(model.tabs()[0]!.shape)).toEqual(["right", 500_000, ["right", 300_000, "c", "a"], "b"]);
+});
+
+it("takes no other pane along to where somebody else has put the first one of its tab", async () => {
+  const model = new Model();
+  model.space(row("a", "b"));
+  model.space(leaf("c"));
+  model.space(leaf("d"));
+  const [, till, rest] = model.spaces;
+  model.fault = (_, method) => method === "pane.move" && model.calls.filter((call) => call === method).length === 1 ? "never" : null;
+  model.meanwhile = (_, method) => { if (method !== "pane.move" || model.at("a")![0] === rest) return; model.tabs()[0]!.shape = leaf("b"); model.tabs()[0]!.focused = "b"; model.tab(rest!, leaf("a")); };
+  expect(await ownTab(model, { do: "own_tab", pane: "a", all: true, workspace: till!.id, before: null, from: "w1:t1" }, () => null).then(() => null, (error: Error) => error.message)).toBe(MOVED);
+  expect([model.at("a")![0].id, model.at("b")![0].id]).toEqual(["w3", "w1"]);
+});
+
+it("takes what somebody chose for theirs, also where herdr refused the call that would have chosen it", async () => {
+  const model = new Model();
+  model.space(row("a", "b"), leaf("c"));
+  model.choose("a");
+  const does = model.ask.bind(model);
+  model.ask = async (method, params, first) => { if (method === "pane.swap") { model.choose("c"); throw new Error("refused"); } return does(method, params, first); };
+  await put(model, { do: "put", pane: "c", beside: "b", side: "left", from: "w1:t2", in: "w1:t1" }).catch(() => {});
+  expect(model.front()).toBe("c");
 });
 
 it("goes on no further once herdr began anew in the middle, and says so", async () => {

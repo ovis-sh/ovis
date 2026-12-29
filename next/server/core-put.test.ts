@@ -4,22 +4,26 @@ import type { Change } from "../protocol/v1.ts";
 import { arrange } from "./core.ts";
 import { changeCore, type Seen } from "./core-change.ts";
 import { ownLayout } from "./core-layout.ts";
-import { GONE, PART } from "./herdr-put.ts";
+import { Refusal } from "./ask.ts";
+import { GONE, MOVED, PART } from "./herdr-put.ts";
 
 /** herdr-core in memory: `a` and `b` in one tab of shop, `c` in till, and `d` in none. A label on one of `refuses` is not taken. */
 function pc() {
   const labels = (space: string, tab: string) => ({ "ovis.workspace": space, "herdr.space": space, "herdr.tab": tab });
   const terminals = Object.entries({ a: labels("shop", "1"), b: labels("shop", "1"), c: labels("till", "2"), d: {} }).map(([address, labels]) => ({ address, state: "live", cwd: "/", labels: labels as Record<string, string>, records: {} }));
-  const it = { document: { value: undefined as unknown, version: 0 }, refuses: [] as string[], ends: [] as string[] };
+  const it = { document: { value: undefined as unknown, version: 0 }, refuses: [] as string[], ends: [] as string[], /** Called before the next write, and before the next label. */ meanwhile: undefined as (() => void) | undefined, labels: undefined as (() => void) | undefined };
   const look = async (): Promise<Seen> => { return { ...arrange(structuredClone(terminals), null, ownLayout(it.document.value)), terminals: structuredClone(terminals), byApp: false, document: it.document }; };
+  const tell = (pane: string, space: string, tab: string): void => { Object.assign(terminals.find(({ address }) => address === pane)!.labels, labels(space, tab)); it.document = { ...it.document, version: it.document.version + 1 }; };
   const ask = async (method: string, params: object): Promise<unknown> => {
     const { terminal, labels, value } = params as { terminal: string; labels: Record<string, string>; value: unknown };
+    if (method === "doc.set") { it.meanwhile?.(); it.meanwhile = undefined; if ((params as { version: number }).version !== it.document.version) throw new Refusal("somebody wrote it", "conflict"); }
+    if (method === "terminal.label") { it.labels?.(); it.labels = undefined; }
     if (method === "doc.set") it.document = { value, version: it.document.version + 1 };
     if (method === "terminal.label") { if (it.ends.includes(terminal)) terminals.splice(terminals.findIndex(({ address }) => address === terminal), 1); if (it.ends.includes(terminal) || it.refuses.includes(terminal)) throw new Error("refused"); Object.assign(terminals.find(({ address }) => address === terminal)!.labels, labels); }
     return {};
   };
   const tabOf = async (pane: string) => (await look()).tabs.find(({ shape }) => panesIn(shape).includes(pane))!;
-  return Object.assign(it, { look, tabOf, change: (change: Change) => changeCore(ask, look, async () => ({}), change).then(() => null, (error: Error) => error.message) });
+  return Object.assign(it, { look, tabOf, tell, change: (change: Change) => changeCore(ask, look, async () => ({}), change).then(() => null, (error: Error) => error.message) });
 }
 
 it("says so where only a part of a tab went, and that nothing did where that is so", async () => {
@@ -39,6 +43,32 @@ it("does not say that one went which ended meanwhile, but does of the others of 
     here.ends = [...ends];
     expect(await here.change({ do: "own_tab", pane: "a", all: true, workspace: "till", before: null, from })).toBe(says);
   }
+});
+
+it("does nothing with a pane that somebody took away since, wherever that is seen", async () => {
+  const at = async (here: ReturnType<typeof pc>, pane: string) => (await here.look()).workspaces.find(({ panes }) => panes.includes(pane))!.id;
+  // within its tab, as the document is written
+  const here = pc(), tab = (await here.tabOf("a")).id;
+  here.meanwhile = () => { here.tell("b", "till", "2"); };
+  expect(await here.change({ do: "put", pane: "b", beside: "a", side: "left", from: tab, in: tab })).toBe(MOVED);
+  expect([(await here.tabOf("a")).shape, await at(here, "b")]).toEqual([{ pane: "a" }, "till"]);
+  // and as its label is refused
+  const other = pc();
+  other.refuses = ["c"];
+  other.labels = () => { other.tell("c", "third", "9"); };
+  expect(await other.change({ do: "own_tab", pane: "c", workspace: "shop", before: null, from: (await other.tabOf("c")).id })).toBe(MOVED);
+  expect(await at(other, "c")).toBe("third");
+});
+
+it("gives a tab its place also where somebody wrote the document before anything was in it, and a pane that stands there another share", async () => {
+  const here = pc(), before = (await here.tabOf("c")).id, tab = (await here.tabOf("a")).id;
+  here.labels = () => { here.document = { value: undefined, version: here.document.version + 1 }; };
+  expect(await here.change({ do: "own_tab", pane: "b", all: true, workspace: "till", before, from: tab })).toBeNull();
+  const { workspaces, tabs } = await here.look();
+  expect(workspaces.find(({ id }) => id === "till")!.tabs.map((id) => panesIn(tabs.find((one) => one.id === id)!.shape).join("|"))).toEqual(["a|b", "c"]);
+  const now = (await here.tabOf("a")).id;
+  expect(await here.change({ do: "put", pane: "b", beside: "a", side: "right", share: .3, from: now, in: now })).toBeNull();
+  expect((await here.tabOf("a")).shape).toMatchObject({ split: "right", share: .7 });
 });
 
 it("keeps the place of a terminal that was in no tab", async () => {

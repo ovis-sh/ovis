@@ -346,7 +346,7 @@ export type Detail = z.infer<typeof Detail>;
 /**
  * POST /v1/layout: a change to the tabs and to how their panes stand, for everybody who looks at this PC. The list then
  * tells what it made. With a number (`Numbered`) it may be sent again when no answer came: it is done once, and answered as
- * the first was. Without one it is not to be sent again: the list says whether it was done.
+ * the first was, as long as Ovis runs on and no 1,000 others were answered since. Without one it is not to be sent again: the list says whether it was done.
  *
  *   new_tab    a shell in a tab of its own, in that folder. Without one, herdr 1 starts it where it was set to
  *              (`terminal.new_cwd`: as a rule where the pane in front works), and herdr-core where the workspace works
