@@ -4,10 +4,10 @@ import { writeFile } from "node:fs/promises";
 import { type AddressInfo, createConnection, createServer } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
+import { sites } from "../../../../packages/browser/sites.ts";
 import { withTempDir } from "../../../../packages/protocol/fs-test-helpers.ts";
 import { EXTENSION } from "./own-extension.ts";
 import { far, type FarOptions, NotReached, THIS_PC } from "./own-far.ts";
-import { sites } from "./own-sites.ts";
 
 const PORT = 4_711;
 /** `ssh` as it is started here: it writes down what it was asked for, and then is that. */

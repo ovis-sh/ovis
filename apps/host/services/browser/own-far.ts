@@ -10,9 +10,9 @@
  */
 import { type AddressInfo, createConnection, createServer, isIP, type Server } from "node:net";
 import * as z from "zod/mini";
+import type { Place } from "../../../../packages/browser/sites.ts";
 import { inTime } from "./chrome-cdp.ts";
 import { EXTENSION } from "./own-extension.ts";
-import type { Place } from "./own-sites.ts";
 
 /** This PC itself among the computers: no ssh would take that for a name. */
 export const THIS_PC = "-";

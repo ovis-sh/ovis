@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { type Place, sites } from "./own-sites.ts";
+import { type Place, sites } from "./sites.ts";
 
 /** A computer in a network at home, whose names lead where the table says. */
 const placeOf = (leads: Record<string, readonly string[]> = {}, networks = ["192.168.0.7/24", "2001:4860:1:2::7/64"]): Place => ({ resolve: async (host) => { const found = leads[host]; if (!found) throw new Error("not found"); return found; }, networks: () => networks });
@@ -57,6 +57,19 @@ it("goes by where a document of plain http has come from: an address of the inte
   ] as From[]) expect([given, came(...given)]).toEqual([given, false]);
   // with https nobody answers but who has a certificate for that name, and what is no site has come from none
   for (const given of [["https://example.com/", "192.168.0.9", 443], ["https://example.com/", "127.0.0.1", 7890], ["https://example.com/"], ["about:blank"], ["chrome-error://chromewebdata/"], ["blob:http://example.com/1f"]] as From[]) expect([given, came(...given)]).toEqual([given, true]);
+});
+
+it("goes by where every document has come from where nobody can ask where a name leads, and has its site asked for one of which that was not said", async () => {
+  const asked: string[] = [], { named, leads, came, asks } = sites({ answers: async (origin) => { asked.push(origin); return origin.includes("near") ? "near" : origin.includes("site") ? "public" : undefined; } }, { allows: ["trial.example.com"] });
+  expect([named("https://example.com/"), named("http://192.168.0.1/"), named("https://app.ovis.sh/"), named("https://router/"), await leads("https://example.com/")]).toEqual([true, false, false, false, true]);
+  for (const given of [
+    ["https://example.com/", "93.184.216.34", 443], ["https://example.com/", "[2606:4700::1111]", 8443], ["http://example.com/", "93.184.216.34", 80], ["about:blank"], ["blob:https://example.com/1f"], ["https://trial.example.com/"], ["http://trial.example.com/", "127.0.0.1", 80],
+  ] as [string, string?, number?][]) expect([given, came(...given)]).toEqual([given, true]);
+  // nobody has said, or it is that computer, its networks, or another PC of theirs: with https too
+  for (const given of [["https://example.com/"], ["https://example.com/", "", 0], ["https://example.com/", "127.0.0.1", 7890], ["https://example.com/", "192.168.0.9", 443], ["https://example.com/", "[fd7a:115c:a1e0::1]", 443], ["http://example.com/", "93.184.216.34", 3128], ["http://example.com/"]] as [string, string?, number?][]) expect([given, came(...given)]).toEqual([given, false]);
+  expect(await Promise.all(["https://site.example.com:8443/a?b#c", "https://near.example.com/", "https://none.example.com/", "http://site.example.com/"].map((url) => asks!(url)))).toEqual([true, false, false, false]);
+  expect(asked).toEqual(["https://site.example.com:8443", "https://near.example.com", "https://none.example.com"]);
+  expect(sites(placeOf()).asks).toBeUndefined();
 });
 
 it("lets a trial's own site through, and nothing beside it", async () => {
