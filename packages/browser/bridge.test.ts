@@ -4,7 +4,7 @@ import { agreed, Answer, codeOf, fromChrome, fromOvis, Hello, type Offer, offere
 import type { Message } from "./cdp.ts";
 import { findElementScript, isScript, whereScript } from "./page-scripts.ts";
 
-const PAGE = "https://ovis.test:7317/settings/browser?at=own-chrome", OFFER: Offer = { v: 1, key: `${"A".repeat(43)}=`, secret: "s".repeat(22), name: "home-server" };
+const PAGE = "https://ovis.test:7317/settings/browser?at=own-chrome", OFFER: Offer = { v: 1, key: `${"A".repeat(43)}=`, secret: "s".repeat(22), name: "home-pc" };
 const keyPair = async (): Promise<{ own: CryptoKey; key: string }> => {
   const { privateKey, publicKey } = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
   return { own: privateKey, key: toBase64Url(new Uint8Array(await crypto.subtle.exportKey("spki", publicKey))) };
@@ -13,7 +13,7 @@ const at = (given: unknown): string => `${PAGE}#my-chrome=${toBase64Url(new Text
 
 describe("an offer", () => {
   test("is read where Ovis shows it, whatever the PC is called", () => {
-    for (const name of ["home-server", "하늘의 맥 미니 🌊", ""]) expect(offerIn(PAGE + offered({ ...OFFER, name }))).toEqual({ ...OFFER, name });
+    for (const name of ["home-pc", "하늘의 맥 미니 🌊", ""]) expect(offerIn(PAGE + offered({ ...OFFER, name }))).toEqual({ ...OFFER, name });
   });
   test("is none where it is not whole, too long, or of nobody", () => {
     for (const address of ["", "no address", PAGE, `${PAGE}#`, `${PAGE}#my-chrome=`, `${PAGE}#my-chrome=!!`, `${PAGE}#offer=abc`, at("{"), at("null"), at("[]"), at(1), at({}), at({ ...OFFER, key: "short" }), at({ ...OFFER, secret: `${"s".repeat(22)}x` }), at({ ...OFFER, name: "x".repeat(61) }), at({ ...OFFER, v: "1" }), at({ ...OFFER, more: "x".repeat(1_000) })]) expect(offerIn(address)).toBeUndefined();
