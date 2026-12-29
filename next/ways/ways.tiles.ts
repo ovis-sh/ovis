@@ -525,6 +525,9 @@ export const TILES_WAYS: Ways = {
     pc.put({ ...pc.entities.get("pane:retry") as Pane, id: "collie", agent: { id: "collie", name: "Collie" }, status: "idle", title: "Collie", topic: undefined });
     await open("/pane/count/terminal");
     await see(pane(page, "count").locator(".pane-canvas"));
+    // those of the other PC come above it a moment later, and a press on a row that moves is none
+    await see(page.locator(`.agents [data-row^="/pc/mini|"]`).first());
+    await settles(page);
     await agent(page, "|refund").getByRole("link").click();
     await see(pane(page, "refund"));
     await come(page);
