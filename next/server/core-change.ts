@@ -184,8 +184,9 @@ export async function changeCore(
     }
     case "to_workspace": {
       mayChange(seen);
-      const { name, shape } = tabOf(seen, change), home = spaceOf(change.workspace);
-      const place = home.id === OTHER ? { [APART]: "1", "ovis.workspace": "", "herdr.space": "", "herdr.tab": "" } : { [APART]: "", ...shared(home), "herdr.space": home.id, "herdr.tab": `ovis-${crypto.randomUUID()}` };
+      const { name, shape } = tabOf(seen, change), home = change.workspace === OTHER ? null : spaceOf(change.workspace);
+      // the other terminals are in no list while there are none
+      const place = home === null ? { [APART]: "1", "ovis.workspace": "", "herdr.space": "", "herdr.tab": "" } : { [APART]: "", ...shared(home), "herdr.space": home.id, "herdr.tab": `ovis-${crypto.randomUUID()}` };
       await label([change.pane], { "ovis.worktree": "", ...place, "ovis.tab": "pane" in shape && name || "" });
       break;
     }

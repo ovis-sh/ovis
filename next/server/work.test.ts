@@ -104,4 +104,8 @@ it("moves a terminal that another one started to the other terminals, and back",
   expect(await move("a")).toEqual(["Shop: t1 t2", "Other terminals: t3"]);
   expect(terminals[1]!.labels["ovis.other"]).toBe("");
   expect(await move("hc-other")).toEqual(["Shop: t1", "Other terminals: t2 t3"]);
+  // also where the last of them has ended since it was offered
+  await move("a");
+  terminals.pop();
+  expect(await move("hc-other")).toEqual(["Shop: t1", "Other terminals: t2"]);
 });
