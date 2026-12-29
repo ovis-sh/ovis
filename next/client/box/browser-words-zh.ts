@@ -17,6 +17,7 @@ export const zh: Words = {
     saving: ({ name }) => `正在保存 ${name}…`, saved: ({ name, folder, pc }) => `${name} 已保存到 ${pc}${folder && ` 的 ${folder}`}`, unsaved: ({ name, pc }) => `无法将 ${name} 保存到 ${pc}`,
     large: ({ name, most }) => `${name} 超过 ${most / 2 ** 30} GB，未保存`, many: ({ most }) => `页面一次最多可以保存 ${most} 个文件。要继续保存，请在页面上再按一次`,
     windows: ({ most }) => `页面最多可以打开 ${most} 个窗口。要再打开，请先关闭一个`, anew: ({ pc }) => `${pc} 的 Ovis 浏览器已重新设置。之前登录过的网站，请再登录一次`,
+    near: () => "已关闭一个窗口：在你自己的 Chrome 中只能打开互联网上的网站", warned: ({ pc }) => `已关闭一个窗口：${pc} 上的 Chrome 对该网站发出警告。如确有需要，请直接在那个 Chrome 中打开`,
   },
   act: ({ kind, ends, why, name, chars, secret, box, down = 0, across = 0 }) => {
     const what = name ? `“${name}”` : "";
@@ -31,6 +32,7 @@ export const zh: Words = {
   ended: {
     there: (pc) => `${pc} 上的 Chrome 中，标签页被关闭或有人点了“取消”，所以这个页面已结束。那里留下的 Ovis 标签页可以关闭。`, closed: (pc) => `${pc} 上的 Chrome 已关闭，这个页面也随之关闭。`,
     away: (pc) => `${pc} 很久没有响应，所以不再等待这个页面。`,
+    warned: (pc) => `${pc} 上的 Chrome 对此网站发出警告（例如证书有误），所以页面已关闭。如确有需要，请直接在那个 Chrome 中打开。`,
   },
   noPage: "这里还没有打开页面", opensOn: (pc) => `在上方输入地址，就会在 ${pc} 的浏览器中打开。`, showsToo: (agent) => `${agent} 打开的页面也会显示在这里。`,
   pageClosed: "此页面已关闭。", onlyWatches: "此设备只能查看，因此不显示页面。",

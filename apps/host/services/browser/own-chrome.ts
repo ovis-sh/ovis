@@ -1,5 +1,5 @@
 /**
- * A Chrome of the person's own, on another computer of theirs (own-far.ts), from when they have it connected until they end that.
+ * A Chrome of the person's own, on this PC or another computer of theirs (own-far.ts), from when they have it connected until they end that.
  *
  * What connecting it leaves is the key that Microsoft's extension has for whoever they said yes to (own-extension.ts). The connection
  * itself is there only while it is used: it is made as a page is wanted there, and goes with the last one. Where an agent may still
@@ -57,6 +57,8 @@ export const WAITS = {
   answer: 25_000, stands: 10 * 60_000, no: 60_000,
   /** so far may the kept roster be behind */
   lags: ROSTER_LAG_MS,
+  /** so late may it be known who is in a pane, or that a turn has begun there: it is looked again until then */
+  tells: 3_000,
 };
 
 export interface ChromeOptions {

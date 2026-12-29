@@ -6,8 +6,9 @@ Install, connect and use Ovis on your desktop and phone.
 
 ## The new screens in 0.6
 
-Open the same PC address, bookmark or home screen icon as before. A new install starts with
-**New work** and **Install an agent** in the list. On a PC you can also choose **Connect your phone**:
+Open the same PC address, bookmark or home screen icon as before. Where nothing is open the
+place beside the list is empty: **+** over the list opens a terminal. Agents are installed in
+**Settings → Agents**. On a PC, **Connect your phone** in **Settings → PCs & devices** leads a phone here:
 it shows a QR code where this PC has an address that a phone can open or its relay is on (in a
 browser on another device that is not paired yet, choose **Get a pairing code** first). Where it has
 neither, it offers to [turn on the Ovis relay](#through-the-ovis-relay), and **Use Tailscale or Wi-Fi
@@ -299,6 +300,31 @@ Where Claude Code has not read a follow-up yet, **Read now** under it has the ag
 With an empty input box, press **Stop** to stop the agent. With a draft, press **Escape**.
 
 See [Control an agent in an Ovis pane](sdk-sessions.md) for the SDK, CLI and MCP commands.
+
+### An agent in your own Chrome
+
+In the new screens an agent can work in your own Chrome, with the sites you are signed in to. That Chrome
+is on this PC, or on another computer that this PC reaches over SSH without a password. Each of them has to
+be a Mac or run Linux.
+
+1. Open **Settings → Browser → My Chrome**, press **Connect** and choose the computer. Ovis puts nothing on it.
+2. The Chrome there shows its store: add **Playwright Extension**, by Microsoft. Choose no tab in the window
+   that opens next, and press **Allow** in it.
+3. Tell an agent to do something "in my Chrome", and answer **Yes**. Ovis asks once for each conversation, or
+   once for each turn where it cannot tell the agent's conversations apart. After a restart of Ovis it asks
+   once more.
+
+The agent gets only the tabs that Ovis opened for it, in a window of their own: no other tab, no cookies, no
+files, and nothing but sites of the internet. What it does there is done as you: what a site lets you do without
+asking again, it lets the agent do. **Take over** gives you the page, and the agent sees nothing of it until you
+press **Give back**. In the settings, **Take back** ends it for one conversation and **Disconnect** for all of
+them.
+
+An agent runs as you on its PC, so all this is a rule that Ovis keeps, not a lock: a program that runs there as you
+could get at that Chrome without Ovis, on the same PC or over the same SSH.
+
+Sign in to a site in that Chrome yourself before an agent works there. A password manager that opens its menu
+beside a field makes Chrome let go of the tab, and the page ends in Ovis.
 
 ## Subscription usage
 

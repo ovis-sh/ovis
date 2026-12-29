@@ -2,7 +2,6 @@ import "./old.ts";
 import "./typed-whole.ts";
 import { arrivalOf, leaving } from "./arrival.ts";
 import { tapped } from "./tapped.ts";
-import { Plus, SquareTerminal } from "lucide-react";
 import { type ComponentType, type ReactNode, StrictMode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { alertsNow, alertTrouble, stayOn, TURNED } from "./alerts.ts";
@@ -28,7 +27,7 @@ import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useMarks, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
 import { PullsHere } from "./pull.tsx";
-import { besideOf, canBegin, faceOf, hasBegun, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, placeAt, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
+import { besideOf, faceOf, hasBegun, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, placeAt, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { useArrange } from "./screens/agents.tsx";
 import { nameOf, placed } from "./box/first.ts";
@@ -46,7 +45,6 @@ import { LAST, OUT, recall, remember } from "./remember.ts";
 import { Restarted } from "./restarted.tsx";
 import { followPc, followTheme, settings, subscribeSettings } from "./settings.ts";
 import { soon } from "./soon.ts";
-import { firstSeen, opens } from "./timings.ts";
 import { HOME, leadsIn, pcIn, screenAt, SERVED, shows } from "./way.ts";
 import { language, learn, t } from "./words.ts";
 import { worker } from "./worker.ts";
@@ -177,9 +175,6 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
     // from here on it stands there as one that somebody chose
     if (!came || missing || pc?.connection === "live") opened.current = undefined;
   });
-  useLayoutEffect(() => { opens(pane === undefined ? null : key); }, [key, pane]);
-  const reaches = views.some(({ connection }) => connection === "live") ? true : views.every(({ connection }) => connection !== "connecting") ? false : null;
-  useEffect(() => { if (reaches !== null) firstSeen(reaches); }, [reaches]);
   useLayoutEffect(() => {
     if (leads) return;
     if (!gone) {
@@ -269,8 +264,7 @@ function Nothing({ pcs }: { pcs: readonly PcView[] }) {
   const own = ownOf(pcs);
   if (shownOf(pcs).some((pc) => !isAway(pcs, pc) && workspacesOf(pc).length > 0)) return t.pick;
   if (!isOn(own) || pcOf(own)?.problem) return <None pcs={pcs} pc={own} />;
-  return <><SquareTerminal size={20} aria-hidden className="mx-auto mb-3" /><b className="block font-semibold text-strong">{own.name}</b>{t.noneOpen}
-    {canBegin(pcs, own) && <a className="mx-auto mt-4 flex min-h-9 w-max items-center gap-2 rounded-md border border-hair-strong bg-raised px-3.5 text-sm font-medium text-strong hover:bg-hover touch:min-h-11" href={`${HOME}${own.address}/new`}><Plus size={16} />{t.newWork}</a>}</>;
+  return null;
 }
 
 const focus = (box: HTMLElement | null): void => box?.focus();

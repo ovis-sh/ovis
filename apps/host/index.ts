@@ -112,7 +112,7 @@ import { defaultCodexHome } from "./agents/codex/codex-home.ts";
 import { holdOpenCodeNative } from "./panes/opencode-native.ts";
 import { holdCommandHistory } from "./agents/claude/claude-command-history.ts";
 import { holdFilePool } from "./platform/file-pool.ts";
-import { alertAccess, choicesOf, deviceOf, wishesOf } from "./routes/next-routes.ts";
+import { accessEnds, alertAccess, choicesOf, deviceOf, wishesOf } from "./routes/next-routes.ts";
 import { handleRequest, type RequestServices, type ServerContext } from "./routes/dispatch.ts";
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
@@ -715,9 +715,11 @@ export function createServer(
       lastPress: () => lastPressOf(preferences.get().settings),
       asks: core.handedChanged }) : null;
   if (browserPanels) machines?.subscribe((event) => {
-    if (event.type !== "machines") return;
-    browserPanels.observe(event.machines);
-    browserControls?.observe();
+    if (event.type === "machines") {
+      browserPanels.observe(event.machines);
+      browserControls?.observe();
+    // the end of an agent's turn is told at once by such a one, and the next roster may show it at work again
+    } else if (event.type !== "machine-message" || event.machine_id !== LOCAL_MACHINE || event.message.type !== "pane-status") return;
     chromes?.observe();
   }, { internal: true });
   // every socket hears that its panels changed: an Ovis this PC is paired with hears it on its status socket and has
@@ -746,6 +748,7 @@ export function createServer(
         return Array.isArray(saved) ? saved.filter((key): key is string => typeof key === "string") : [];
       },
       access: alertAccess(devices),
+      accessEnds: accessEnds(devices),
       // asked for once the runtime has answered, so the socket that is there now is that of the one which did
       run() { const identity = core.sessions.lifetime.observe(); return identity === null ? undefined : herdrLifetime(identity); },
       muted: (pane, pc = LOCAL_MACHINE) => paneAlertsMuted(preferences.get().muted_panes, pc, pane),

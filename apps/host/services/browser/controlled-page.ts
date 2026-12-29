@@ -15,6 +15,7 @@
  */
 import { CONTROL_VIEWPORT, type ControlFrame, type PageDialog, type PageFile } from "../../../../packages/protocol/browser-control.ts";
 import { AGENT_CALL_WAIT_MS, CALL_WAIT_MS, type Cdp, type CdpEvent, type CdpReply, inTime } from "./chrome-cdp.ts";
+import { siteOf } from "./own-gate.ts";
 import { DialogOpen, Dialogs, WindowDialogs } from "./page-dialogs.ts";
 import type { Downloads, Saves } from "./page-downloads.ts";
 import { notesLists, openField, type OpenField } from "./page-fields.ts";
@@ -115,6 +116,9 @@ export interface ControlledPage extends PageWindow {
   view(view: PageView | null): Promise<void>;
 }
 
+/** Why nobody may work any more in a page of the person's own Chrome (own-gate.ts): something came there that is `near` that and no site of the internet, or Chrome `warned` of its site. */
+export type Barred = "near" | "warned";
+
 export interface PageEvents {
   /** each frame the browser draws of the one in front, the address that this had then and the `document` it is of, or null while it has drawn none yet */
   readonly onFrame: (frame: ControlFrame | null, at?: string, document?: string) => void;
@@ -122,8 +126,8 @@ export interface PageEvents {
   readonly onChange?: (() => void) | undefined;
   /** The page opened a window. Whoever is to see it begin has it wait for that at once (waitsFor). */
   readonly onWindow?: ((window: PageWindow) => void) | undefined;
-  /** The page or its browser ended without being closed. `strayed`: it had come where none may be (own-gate.ts). */
-  readonly onExit: (strayed?: boolean) => void;
+  /** The page or its browser ended without being closed. */
+  readonly onExit: (barred?: Barred) => void;
 }
 
 export interface PageOptions {
@@ -282,11 +286,12 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac }: Common, first: Pa
   const gone = new AbortController();
   /** Chrome for it and its frames: a call fails at once where it has closed, as Chrome does not answer what comes as it closes. */
   const chrome = { on: cdp.on.bind(cdp), call: async (...given: Parameters<Cdp["call"]>) => { gone.signal.throwIfAborted(); return cdp.call(...given); } };
-  const files = new PageFiles(chrome, targetId, (params, on) => does("DOM.setFileInputFiles", params, Infinity, on), () => onChange?.());
+  const files = new PageFiles(chrome, targetId, (params, on) => does("DOM.setFileInputFiles", params, Infinity, on, true), () => onChange?.());
   const frames = new Frames(chrome, targetId, sessionId, (on) => {
     if (mac) notesLists(chrome, on);
     const heard = [
-      ...files.hears(on), cdp.on("Page.downloadWillBegin", onDownload, on),
+      // a session that has gone answers nothing any more
+      ...files.hears(on), () => { for (const [over, its] of under) if (its === on) over(false); }, cdp.on("Page.downloadWillBegin", onDownload, on),
       // the load of the page may never end, and all that it shows may stand in a frame of it
       cdp.on("Page.lifecycleEvent", ({ name, frameId }) => { if (name === "firstPaint" && (frameId === targetId || !scrolled)) paints(); }, on),
     ];
@@ -301,27 +306,31 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac }: Common, first: Pa
   let front = true;
   const changed = (): void => { if (front) onChange?.(); };
   /** what the page was asked and has not answered yet: Chrome says nothing of some that is under way as another page comes, or as this one is closed, nor while a `dialog` is open */
-  const under = new Set<(dialog: boolean) => void>();
-  /** what a person asks for, or a window: over once Chrome has taken it, however long that takes, unless it is to fail after `waitMs` */
-  const does = async (method: string, params: Record<string, unknown> = {}, waitMs = Infinity, on = sessionId): Promise<void> => {
+  const under = new Map<(dialog: boolean) => void, /** the session that it was asked on */ string>();
+  /**
+   * what a person asks for, or a window: over once Chrome has taken it, however long that takes, unless it is to fail after `waitMs`.
+   * Where another page comes meanwhile it is over as well, or `surely` only by Chrome's own answer, which is there LATE_MS after that
+   */
+  const does = async (method: string, params: Record<string, unknown> = {}, waitMs = Infinity, on = sessionId, surely = false): Promise<void> => {
     gone.signal.throwIfAborted();
-    const { promise, resolve, reject } = Promise.withResolvers<void>(), over = (): void => resolve();
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const over = (dialog: boolean): void => { if (dialog || !surely) resolve(); else setTimeout(() => reject(new Error("another page came")), LATE_MS); };
     const drop = cdp.forward(method, params, on, (reply) => { if ("error" in reply) reject(new Error(reply.error.message)); else resolve(); }, waitMs);
-    under.add(over);
+    under.set(over, on);
     return promise.finally(() => { under.delete(over); drop(); });
   };
   /** what only the page itself can say or draw */
   const said = async <T>(ask: () => Promise<T>): Promise<T> => {
     if (dialogs.first()) throw new DialogOpen();
     const { promise, reject } = Promise.withResolvers<never>(), over = (dialog: boolean): void => { if (dialog) reject(new DialogOpen()); };
-    under.add(over);
+    under.set(over, sessionId);
     try { return await Promise.race([ask(), promise]); } finally { under.delete(over); }
   };
   /** a picture, or undefined where there is none LATE_MS after another page has come */
   const answered = <T>(given: Promise<T>): Promise<T | undefined> => {
     const { promise, resolve, reject } = Promise.withResolvers<T | undefined>();
     const over = (dialog: boolean): void => { if (!dialog) setTimeout(() => resolve(undefined), LATE_MS); };
-    under.add(over);
+    under.set(over, sessionId);
     void given.then(resolve, reject).finally(() => under.delete(over));
     return promise;
   };
@@ -391,6 +400,8 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac }: Common, first: Pa
     const info = targetInfo as { targetId: string; url: string; title: string };
     if (info.targetId !== targetId || (info.url === url && info.title === title)) return;
     if (info.url !== url) soon();
+    // of the same site it may be the page that is here still, which gave itself another, or that one is here before its address is told
+    if (info.url !== url && siteOf(info.url) !== siteOf(home)) files.leaves();
     ({ url, title } = info);
     changed();
   };
@@ -425,7 +436,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac }: Common, first: Pa
     cdp.on("Page.frameNavigated", ({ frame, type }) => {
       const { id, loaderId, url: from, urlFragment = "" } = frame as { id: string; loaderId: string; url: string; urlFragment?: string };
       if (id !== targetId) return;
-      for (const over of under) over(false);
+      for (const over of under.keys()) over(false);
       [former, left, document, home, until] = [document, home, loaderId, from + urlFragment, Date.now() + STILL_MS];
       files.comes(document);
       changed();
@@ -659,7 +670,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac }: Common, first: Pa
       clearTimeout(late);
     },
     stands(still) {
-      if (still) for (const over of under) over(true);
+      if (still) for (const over of under.keys()) over(true);
       else {
         // what it had drawn before may not have been shown
         crowded = true;
@@ -669,7 +680,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac }: Common, first: Pa
     },
     ends() {
       for (const off of offs) off();
-      for (const over of under) over(false);
+      for (const over of under.keys()) over(false);
       questions.ends();
       gone.abort(new Error("the window closed"));
       const over = shut(cdp, came);
@@ -737,7 +748,7 @@ export async function openTab(browser: Browser, { onFrame, onChange, onWindow, o
   const offs: (() => void)[] = [];
   const pages = new Map<string, Driven>(), known = new Set<string>();
   let closed = false;
-  const exit = (strayed?: boolean): void => { if (!closed) onExit(strayed); };
+  const exit = (barred?: Barred): void => { if (!closed) onExit(barred); };
   const teardown = (): void => {
     if (closed) return;
     closed = true;
@@ -800,18 +811,19 @@ export async function openTab(browser: Browser, { onFrame, onChange, onWindow, o
       onChange?.();
     };
     /** A window is closed: by itself, by whoever has the page, or as it crashed. */
-    const goes = ({ targetId, strayed }: { targetId: string; strayed?: boolean }): void => {
+    const goes = ({ targetId, barred }: { targetId: string; barred?: Barred }): void => {
       const window = pages.get(targetId);
       if (window === undefined) return;
       // there is no page left to drive
-      if (window === main) return exit(strayed);
+      if (window === main) return exit(barred);
       pages.delete(targetId);
       void window.ends();
+      if (barred) notes.tells({ kind: barred });
       // what it opened last may still come
       setTimeout(() => known.delete(targetId), ASKED_MS);
       turns();
     };
-    const ended = (params: Record<string, unknown>): void => goes(params as { targetId: string; strayed?: boolean });
+    const ended = (params: Record<string, unknown>): void => goes(params as { targetId: string; barred?: Barred });
     offs.push(cdp.on("Target.targetDestroyed", ended), cdp.on("Target.targetCrashed", ended));
     browser.tabs.add(tab);
     offs.push(() => browser.tabs.delete(tab));

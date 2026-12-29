@@ -17,6 +17,7 @@ export const ja: Words = {
     saving: ({ name }) => `${name} を保存中…`, saved: ({ name, folder, pc }) => `${name} を ${pc} ${folder && `の ${folder} `}に保存しました`, unsaved: ({ name, pc }) => `${name} を ${pc} に保存できませんでした`,
     large: ({ name, most }) => `${name} は ${most / 2 ** 30} GB を超えるため保存しませんでした`, many: ({ most }) => `ページが一度に保存できるファイルは ${most} 件までです。続けて保存するには、ページでもう一度押してください`,
     windows: ({ most }) => `ページが開けるウィンドウは ${most} 個までです。さらに開くには、先に 1 つ閉じてください`, anew: ({ pc }) => `${pc} の Ovis ブラウザーを新しくしました。サインインしていたサイトには、もう一度サインインしてください`,
+    near: () => "ウィンドウを 1 つ閉じました。自分の Chrome で開けるのは、インターネット上のサイトだけです", warned: ({ pc }) => `${pc} の Chrome が警告したサイトのため、ウィンドウを 1 つ閉じました。必要な場合は、その Chrome で直接開いてください`,
   },
   act: ({ kind, ends, why, name, chars, secret, box, down = 0, across = 0 }) => {
     const what = name ? `「${name}」` : "";
@@ -31,6 +32,7 @@ export const ja: Words = {
   ended: {
     there: (pc) => `${pc} の Chrome でタブが閉じられたか、「キャンセル」が押されたため、このページは終了しました。残っている Ovis のタブは閉じてかまいません。`, closed: (pc) => `${pc} の Chrome が閉じられたため、このページも閉じました。`,
     away: (pc) => `${pc} から長い間応答がないため、このページを待つのをやめました。`,
+    warned: (pc) => `${pc} の Chrome がこのサイトを警告したため（証明書の問題など）、ページを閉じました。必要な場合は、その Chrome で直接開いてください。`,
   },
   noPage: "まだ開いているページはありません", opensOn: (pc) => `上にアドレスを入力すると、${pc} のブラウザーで開きます。`, showsToo: (agent) => `${agent} が開いたページもここに表示されます。`,
   pageClosed: "このページは閉じています。", onlyWatches: "このデバイスは閲覧のみのため、ページは表示されません。",

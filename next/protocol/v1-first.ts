@@ -69,6 +69,8 @@ export const Pc = z.object({
   stopped: z.optional(Stopped),
   /** It looks itself whether closing something cuts anything off (`Change.resting`), which an older one does not. */
   looks: z.optional(z.literal(true)),
+  /** It puts a pane to any side of another one, and into a tab of its own (`put` and `own_tab`, v1.ts), which an older one does not. */
+  puts: z.optional(z.literal(true)),
   /** Their own Chromes, none while no such thing is connected; absent where this PC knows of none. What each is `chromesIn` (v1.ts) reads, as no list shows it. */
   chromes: z.optional(z.array(z.unknown())),
   /** It keeps itself which of its agents are locked (`Pane.locked`), which an older one does not. */
@@ -268,6 +270,8 @@ export const Question = z.object({
   prose: z.optional(z.literal(true)),
   /** It asks whether the agent may use this tool of its own, by its name there. The words are Ovis's, and so are the two answers, `yes` and `no`: whoever draws it has its own for them. */
   tool: z.optional(z.string()),
+  /** A yes is for one turn of the agent alone: nobody can tell in which conversation it is, and it asks anew. */
+  anew: z.optional(z.literal(true)),
   /** Its program waits no longer than this, and then denies it by itself. */
   ends: z.optional(time),
   /** The key that leads back to the question before this one, where there is one now. */
