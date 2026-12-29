@@ -39,7 +39,7 @@ const NOTHING: View = { file: "", end: 0, whole: false, idle: false, failed: fal
 const LOG = join(".system_generated", "logs", "transcript_full.jsonl"), ROSTER = join(".system_generated", "swarm", "members.json");
 const ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 /** So much is read at once for all workers of a swarm; what is left, the next time. Of a killed one only its end counts. */
-const BUDGET = 16 * 1024 * 1024, TAIL = 256 * 1024, SMALL = 1024 * 1024;
+const BUDGET = 16 * 1024 * 1024, AT_ONCE = BUDGET / 4, TAIL = 256 * 1024, SMALL = 1024 * 1024;
 /** An error that stands last for so long has stopped it. */
 const STOPPED_MS = 60_000;
 /** Killed ones that ended longer ago are not told, nor more than this many. */
@@ -87,7 +87,7 @@ function take(view: View, line: string): void {
   try { step = Object(JSON.parse(line)) as Json; } catch { view.torn = true; return; }
   const { type, status, content, step_index: index } = step, at = Date.parse(step["created_at"]), words = typeof content === "string" ? content : "";
   // a card for the screen alone, which wakes nobody
-  if (type === "SYSTEM_MESSAGE" && step["source"] === "SYSTEM_SDK" && !words && !step["error"]) return;
+  if (type === "SYSTEM_MESSAGE" && step["source"] === "SYSTEM_SDK" && status === "DONE" && !words && !step["error"] && !step["media"]?.length) return;
   if (type !== "PLANNER_RESPONSE" && type !== "GENERIC" && type !== "SYSTEM_MESSAGE" && type !== "USER_INPUT" && type !== "ERROR_MESSAGE") return;
   const rested = view.idle || view.at === null;
   view.failed = false;
@@ -135,10 +135,10 @@ function follow(path: string, left: { bytes: number }, killed: boolean, now: num
     views.set(path, view);
     if (views.size > FOLLOWED) views.delete(views.keys().next().value!);
     while (view.end < size && left.bytes > 0) {
-      const part = bytes(fd, view.end, Math.min(size, view.end + Math.min(left.bytes, BUDGET / 4))), last = part.lastIndexOf(10) + 1;
+      const part = bytes(fd, view.end, Math.min(size, view.end + Math.min(left.bytes, AT_ONCE))), last = part.lastIndexOf(10) + 1;
       left.bytes -= part.length;
       // a line that is still being written is read again; one that is longer than all that is read at once is passed over
-      if (last === 0 && (part.length === 0 || view.end + part.length >= size)) break;
+      if (last === 0 && part.length < AT_ONCE) break;
       if (last > 0) for (const line of part.toString("utf8", 0, last).split("\n")) if (line) take(view, line);
       if (last === 0) view.torn = true;
       view.end += last || part.length;
@@ -208,7 +208,7 @@ export function swarmOf(record: string, now = Date.now()): Swarm {
       workers.push({ ...about, state: rests ? "done" : "runs", began: noted, at: noted, ended: rests ? noted : null });
       continue;
     }
-    const failed = view.failed && now - view.at > STOPPED_MS, runs = !failed && (!view.idle || goesOn(view, join(brain, id)));
+    const failed = view.failed && now - view.at > STOPPED_MS, runs = (!failed && !view.idle) || goesOn(view, join(brain, id));
     workers.push({ ...about, state: runs ? "runs" : failed ? "failed" : "done", began: view.began, at: view.at, ended: runs ? null : view.at });
   }
   return { complete, workers: [...workers, ...over.filter(({ at }) => now - at < RECENT_MS).sort((a, b) => b.at - a.at).slice(0, ENDED)] };

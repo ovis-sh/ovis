@@ -57,12 +57,15 @@ it("ends a turn by the rule of Antigravity's own board", () => {
   expect(states(calls(1, "read_file"), answer(2, "Waiting for any message posted after #3."))).toBe("reader runs");
   // a card for the screen wakes nobody
   expect(states(...rests(1), step(3, "SYSTEM_MESSAGE", "", { source: "SYSTEM_SDK" }))).toBe("reader done");
+  expect(states(...rests(1), step(3, "SYSTEM_MESSAGE", "", { source: "SYSTEM_SDK", media: [{}] }))).toBe("reader runs");
   // somebody stopped it, or said no
   expect(states(calls(1, "run_command", "read_file"), answer(2, "", "CANCELED"), answer(3))).toBe("reader done");
   expect(states(calls(1, "run_command"), { ...answer(2, "", "ERROR"), error: "run_command: user denied permission" })).toBe("reader done");
   // it tries again after most errors, and one that stands last for a minute has stopped it
   expect(states(calls(1, "read_file"), step(595, "ERROR_MESSAGE", "", { error: "Overloaded" }))).toBe("reader runs");
   expect(states(calls(1, "read_file"), step(3, "ERROR_MESSAGE", "", { error: "Overloaded" }))).toBe("reader failed");
+  // but not what it had started
+  expect(states(calls(1, "run_command"), command(2), step(3, "ERROR_MESSAGE", "", { error: "Overloaded" }))).toBe("reader runs");
 });
 
 it("counts a command of its own as work until its end, however that is told, but no server and no timer", () => {
@@ -113,6 +116,18 @@ it("says of nobody that it rests before it was read to its end", () => {
   write(READER, ...rests(41));
   expect([state(), look().complete]).toEqual(["reader runs", true]);
   expect(state()).toBe("reader done");
+});
+
+it("loses no line where what is read at once ends in its midst", () => {
+  const { roster, raw, write, state, look } = swarm(), MB = 1024 * 1024, ids = [4, 5, 6].map((n) => `${n}0000000-0000-4000-8000-000000000000`);
+  roster(Object.fromEntries([...ids, READER].map((id, i) => [`w${i}`, { conversation_id: id, role: "worker" }])));
+  const filled = (size: number, last: Json): string => { const end = `${JSON.stringify(last)}\n`, head = JSON.stringify(answer(1, "")).slice(0, -2); return `${head}${"x".repeat(size - end.length - head.length - 3)}"}\n${end}`; };
+  // 64 bytes are left of all that is read at once when the line that tells of the command begins
+  for (const [i, id] of ids.entries()) raw(id, filled(4 * MB - (i === 0 ? 64 : 0), says(2)));
+  raw(READER, filled(4 * MB - 64, calls(3, "run_command")));
+  write(READER, command(4), says(5));
+  for (let i = 0; i < 3; i++) look();
+  expect([look().complete, state().split(",").at(-1)]).toEqual([true, "w3 runs"]);
 });
 
 it("goes by the roster where a worker has no record, and follows no link out of the folder of the conversations", () => {
