@@ -171,7 +171,7 @@ function whyNot(said: string, code: number | null): Unreached {
   // where it was there, and has no such shell, the number is that shell's: ssh has one of its own for a way that is cut
   if (said.includes("Allocated port")) return code === 255 ? "silent" : "system";
   // something there has refused the connection, or has taken it and said nothing. Which one that was, behind another computer, nobody knows
-  return /^(?:ssh: connect to .*: Connection refused|\w+_exchange_identification: |Connection (?:closed by|reset by|timed out during banner) )/m.test(said) && !said.includes(" UNKNOWN port ") ? "login" : "silent";
+  return /^(?:ssh: connect to .*: Connection (?:refused|reset by peer)|\w+_exchange_identification: |Connection (?:closed by|reset by|timed out during banner) )/m.test(said) && !said.includes(" UNKNOWN port 65535") ? "login" : "silent";
 }
 
 /** A port of this PC's own 127.0.0.1 that leads to the socket, as ssh makes one on another. */
