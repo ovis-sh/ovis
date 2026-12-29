@@ -25,14 +25,14 @@ export const TOKEN_COOKIE = "ovis_token";
 /** a paired device's own credential; the same flags as the token cookie */
 export const DEVICE_COOKIE = "ovis_device";
 
-/** The token cookie a request carries. */
-export function tokenCookie(cookies: Map<string, string>): string | undefined {
-  return cookies.get(TOKEN_COOKIE);
+/** The values of the token cookie a request carries (cookieValues). */
+export function tokenCookies(request: Request): string[] {
+  return cookieValues(request, TOKEN_COOKIE);
 }
 
-/** The paired device's cookie a request carries. */
-export function deviceCookieValue(cookies: Map<string, string>): string | undefined {
-  return cookies.get(DEVICE_COOKIE);
+/** The values of the paired device's cookie a request carries (cookieValues). */
+export function deviceCookies(request: Request): string[] {
+  return cookieValues(request, DEVICE_COOKIE);
 }
 
 function clearCookie(name: string): string {
@@ -63,8 +63,8 @@ const DEVICE_PREFIX = "device ";
 const encoder = new TextEncoder();
 
 /** Malformed pairs are skipped: a junk cookie from another app must not deny the user. */
-export function parseCookies(header: string | null): Map<string, string> {
-  const cookies = new Map<string, string>();
+export function parseCookies(header: string | null): [name: string, value: string][] {
+  const cookies: [string, string][] = [];
   if (!header) return cookies;
   for (const pair of header.split(";")) {
     const separator = pair.indexOf("=");
@@ -72,13 +72,22 @@ export function parseCookies(header: string | null): Map<string, string> {
     const name = pair.slice(0, separator).trim();
     if (!name) continue;
     try {
-      cookies.set(name, decodeURIComponent(pair.slice(separator + 1).trim()));
+      cookies.push([name, decodeURIComponent(pair.slice(separator + 1).trim())]);
     } catch (error) {
       if (error instanceof URIError) continue;
       throw error;
     }
   }
   return cookies;
+}
+
+/**
+ * Every value a request carries under one cookie name. A page on another port of this host, or on a sibling subdomain,
+ * cannot read or replace this app's cookie, but it can set one of the same name with a `Domain`, and the browser sends
+ * both. One that is not ours must not hide ours, so a credential is looked for in all of them.
+ */
+export function cookieValues(request: Request, name: string): string[] {
+  return parseCookies(request.headers.get("cookie")).flatMap(([own, value]) => own === name ? [value] : []);
 }
 
 function matches(candidate: string, token: string): boolean {
@@ -89,8 +98,7 @@ function matches(candidate: string, token: string): boolean {
 
 export function isAuthenticated(request: Request, token: string): boolean {
   if (token === "") return true;
-  const cookie = tokenCookie(parseCookies(request.headers.get("cookie")));
-  if (cookie !== undefined && matches(cookie, token)) return true;
+  if (tokenCookies(request).some((cookie) => matches(cookie, token))) return true;
   return bearerMatches(request, token);
 }
 
@@ -270,7 +278,7 @@ export function presentedToken(request: Request, token: string, client: string |
   if (token === "") return "none";
   const authorization = request.headers.get("authorization") ?? "";
   const bearer = authorization.slice(0, BEARER_PREFIX.length).toLowerCase() === BEARER_PREFIX;
-  if (!bearer && tokenCookie(parseCookies(request.headers.get("cookie"))) === undefined) return "none";
+  if (!bearer && tokenCookies(request).length === 0) return "none";
   if (waitLeft("presented", client) > 0) return "held";
   if (!isAuthenticated(request, token)) return "wrong";
   admit(client);
