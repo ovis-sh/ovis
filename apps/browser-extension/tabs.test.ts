@@ -471,7 +471,7 @@ test("a page that asks whether it is to be left asks nobody once no gate is ther
 });
 
 test("of what an earlier one has left that is closed which is Ovis's still", async () => {
-  for (const theirs of ["nothing", "a page", "the empty tab"]) {
+  for (const theirs of ["nothing", "a page", "the empty tab", "a pop-up"]) {
     const { tabs, stands, goesTo, left, standing, page, keeper, opens, debugged } = await open();
     // a pop-up has a window without a bar of tabs, and stands in no group
     await opens(203, 3);
@@ -482,9 +482,11 @@ test("of what an earlier one has left that is closed which is Ovis's still", asy
     // nobody was there to hear of it
     if (theirs === "a page") tabs.get(page)!.group = -1;
     if (theirs === "the empty tab") tabs.get(keeper)!.url = "https://news.test/";
+    if (theirs === "a pop-up") tabs.get(203)!.group = 9;
     // Chrome has let go of all with the one of before
     debugged.clear();
     await clears(kept);
-    expect([theirs, left()]).toEqual([theirs, theirs === "nothing" ? [7] : [7, theirs === "a page" ? page : keeper]]);
+    if (theirs === "a pop-up") tabs.get(203)!.group = -1;
+    expect([theirs, left()]).toEqual([theirs, theirs === "nothing" ? [7] : [7, theirs === "a page" ? page : theirs === "a pop-up" ? 203 : keeper]]);
   }
 });

@@ -81,16 +81,14 @@ export interface Standing { readonly id: number; readonly group?: number | undef
 export async function clears(left: readonly Standing[]): Promise<void> {
   const { tabs } = chrome;
   const closes = async ({ id, group, keeps }: Standing): Promise<void> => {
-    let isOut = group === undefined;
+    let isOut = false;
     // each time anew: they may be dragging just this one, to have it for themselves
     await onceDropped(async () => {
-      if (!isOut) {
-        // nobody has heard of it here as they have taken it out of the group
-        if ((await tabs.get(id)).groupId !== group) return;
-        // Chrome would keep their group, for whoever wants it back
-        await tabs.ungroup(id);
-        isOut = true;
-      }
+      // nobody has heard of it here as they have taken it out of the group, or put it into one of their own
+      if (!isOut && (await tabs.get(id)).groupId !== (group ?? -1)) return;
+      // Chrome would keep their group, for whoever wants it back
+      if (!isOut && group !== undefined) await tabs.ungroup(id);
+      isOut = true;
       if (!keeps || await isEmpty(id)) await drops(id);
     }, Infinity);
   };
