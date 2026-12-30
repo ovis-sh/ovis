@@ -24,7 +24,7 @@ interface Typed { id: string; at: number; text: string }
 const keyed = ({ id, at, text }: Typed): string => `${id} ${at} ${text}`;
 /** All that people typed in a project, under the conversation that their Gemini began with, whichever it is in by now. `whole`: since when nothing is known to lack. */
 interface List { all: readonly Typed[]; whole: number }
-const MOST_TYPED = 20_000_000, lists = new Map<string, List & { mark: string }>();
+const MOST_TYPED = 20_000_000, MOST_LOST = 1_000, lists = new Map<string, List & { mark: string }>();
 async function typedIn(place: string): Promise<List> {
   const path = join(place, "logs.json"), last = lists.get(path);
   const keep = (mark: string, all: readonly Typed[], whole: number): List => {
@@ -47,7 +47,7 @@ async function typedIn(place: string): Promise<List> {
       if (!last || !first) return keep(mark, all, last ? Math.min(last.whole, Date.now()) : 0);
       // another list took its place, or two wrote it at once and one of them lost what the other had added
       const there = new Set(all.map(keyed)), lost = last.all.filter((one) => !there.has(keyed(one)));
-      return lost.includes(first) ? keep(mark, all, Date.now()) : keep(mark, lost.length > 0 ? [...lost, ...all].sort((a, b) => a.at - b.at) : all, last.whole);
+      return lost.includes(first) || lost.length > MOST_LOST ? keep(mark, all, Date.now()) : keep(mark, lost.length > 0 ? [...lost, ...all].sort((a, b) => a.at - b.at) : all, last.whole);
     } catch { /* once more */ }
   }
   return { all: last?.all ?? [], whole: Infinity };

@@ -21,7 +21,7 @@ export const gemini: Agent = {
   permissions: option("--approval-mode", "default", "auto_edit", "yolo", "plan"),
   // only a "!" that is pressed by itself in an empty line runs what follows: pasted with the words, that and each other first sign is a message
   // an Enter within 40 ms of a paste is a new line
-  shell: "", entersAfter: 100, names, question, press, input, written, unsaid, namesAtOnce: true, stop, queued, leaves, commands, records, models, runs: runsNow,
+  shell: "", entersAfter: 100, names, question, press, input, written, unsaid, stop, queued, leaves, commands, records, models, runs: runsNow,
   turn: turnOn(WORKS, /^ℹ Request cancelled\.$/, covers), steady, staysAtWork: true,
   // the title tells only what it does
   topic: () => undefined,
