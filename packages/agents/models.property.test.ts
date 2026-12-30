@@ -39,7 +39,7 @@ const WRITES: Readonly<Record<string, (path: string, all: readonly Ran[]) => { r
 };
 
 let made = 0;
-it("names for the message box what the program's own record says that it runs, after each change the new one (#543, #777, #NEW)", async () => {
+it("names for the message box what the program's own record says that it runs, after each change the new one (#543, #777, #8886)", async () => {
   const ran = fc.record({ provider: fc.constantFrom("anthropic", "openai-codex"), model: fc.constantFrom("claude-opus-5-6", "gpt-6.2-astra", "grok-4.7", "glm-5.3:free"), effort: fc.constantFrom(null, "none", "low", "high", "max") });
   await fc.assert(fc.asyncProperty(fc.constantFrom(...Object.keys(WRITES)), fc.array(ran, { minLength: 1, maxLength: 3 }), async (id, all) => {
     const agent = agentOf(id)!, { record, runs } = WRITES[id]!(join(root, `${++made}.db`), all);

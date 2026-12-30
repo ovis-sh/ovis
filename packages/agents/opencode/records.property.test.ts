@@ -129,7 +129,7 @@ it("shows all that OpenCode wrote down, by its kind and in its order, with the p
   ] });
 });
 
-it("shows a skill that somebody called as they typed it, and not as all that the model was given for it (#NEW)", async () => {
+it("shows a skill that somebody called as they typed it, and not as all that the model was given for it (#8886)", async () => {
   const part = fc.stringMatching(/^[a-z\d]{1,6}$/), folder = fc.tuple(fc.constantFrom("/tmp/a b/", "C:\\Users\\me\\"), fc.array(part, { minLength: 1, maxLength: 3 })).map(([at, name]): [string, string] => [`${at}skills${at.at(-1)}${name.join("-")}`, name.join("-")]);
   await fc.assert(fc.asyncProperty(fc.constantFrom<Version>("1", "2"), folder, words, fc.option(words, { nil: undefined }), async (version, [at, name], body, typed) => {
     using store = new Store(version);
