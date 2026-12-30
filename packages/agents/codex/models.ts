@@ -12,9 +12,14 @@ const LEVELS: Readonly<Record<string, string>> = { minimal: "Minimal", low: "Low
 export const modelOf = (id: string): NonNullable<Runs["model"]> =>
   ({ id, name: /^gpt-[\w.-]+$/.test(id) ? id.replace(/^gpt/, "GPT").replace(/-([a-z])/g, (_, letter: string) => `-${letter.toUpperCase()}`) : id });
 
-/** The line under its box says it at once, its record only with the next turn. */
+/** What it runs, at the beginning of a row. A menu says there what its keys do: `enter default · esc back`. */
+const RUNS = /^ {2}(?!enter )([^\s·][^·]*?) (default|none|minimal|low|medium|high|xhigh|max|ultra|persistent)(?: [Ff]ast)? ·/;
+/** The line under its box says it at once, its record only with the next turn. It is among the lowest rows, and goes on in the next one where it has no room. */
 export function runs(screen: Screen, recorded: Runs | null): Runs {
-  const [, name, effort] = [...Bun.stripANSI(screen).matchAll(/^ {2}(\S[^·\n]*?) (default|none|minimal|low|medium|high|xhigh|max|ultra|persistent)(?: Fast)? · /gm)].at(-1) ?? [];
+  // behind a `│` stands a side chat, which has a line of its own
+  const lines = linesOf(screen).map((line) => line.replace(/│.*/, "").trimEnd()), end = lines.findLastIndex(Boolean);
+  const rows = lines.slice(lines.slice(0, end).findLastIndex((line) => !line || /^─+$/.test(line)) + 1, end + 1);
+  const [, name, effort] = [...rows, ...rows.map((row, i) => `${row} ${rows[i + 1]?.trim()}`)].map((row) => RUNS.exec(row)).find(Boolean) ?? [];
   if (!name) return recorded ?? {};
   const id = name.toLowerCase().replaceAll(" ", "-");
   return { ...recorded, model: { id, name: modelOf(id).name === id ? name : name.replace(/^gpt/, "GPT") }, effort: effort === "default" ? null : effort! };
