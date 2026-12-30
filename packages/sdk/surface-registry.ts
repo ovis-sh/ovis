@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_GIVEN, MAX_OPTION, MAX_PATH, MAX_REASON } from "../protocol/browser-control.ts";
+import { MAX_GIVEN, MAX_OPTION, MAX_PATH, MAX_REASON, MAX_SELECTOR, MOST_COLLECTED, MOST_SCROLLS, MOST_WAIT_MS } from "../protocol/browser-control.ts";
 import { JOB_WAIT_MS } from "../protocol/machine-jobs.ts";
 import { EXEC_MAX_SECONDS } from "../protocol/machine-exec.ts";
 import { TASK_AGENTS, TASK_ARTIFACT_MAX, TASK_REPORT_MAX, TASK_WAIT_MS } from "../protocol/native-task.ts";
@@ -819,12 +819,23 @@ const SURFACE_SPECS = [
     name: "browser.control",
     category: "browser",
     access: "write",
-    description: "Start driving a browser panel's page as the agent in paneId (a pane of this PC), from this PC, in Ovis's own browser, whose profile keeps its sign-ins (with fresh, an empty one gone with the page) and has none of the person's. With own: in the person's own browser, signed in as they are, only where they ask for that ('in my Chrome', 'in my Aside'). Ovis asks them once for each conversation, or once for each turn where it cannot tell those apart, so that a later call on the page may wait too: browser_own_asked means that they have not answered yet, so make the same call again, browser_own_refused is their no, and browser_own_paused that they keep all agents out for now. Where you do not get it, say so: never go on in Ovis's own browser in its place unless they tell you to. It opens a new page at the panel's address, or goes on in the one that the person left to you or that you left with browser.end in this conversation. Returns the control, its key, cdp: the page's DevTools Protocol address on this PC's loopback, for Playwright's connectOverCDP with the key in the header cdp.header (none with own), and handOver: what stays the person's to do on this PC.",
+    description: "Start driving a browser panel's page as the agent in paneId (a pane of this PC), from this PC, in Ovis's own browser, whose profile keeps its sign-ins (with fresh, an empty one gone with the page) and has none of the person's. With own: in the person's own browser, signed in as they are: where they ask for that ('in my Chrome', 'in my Aside'), and, unless they asked for Ovis's own, where the task needs a sign-in of theirs or a site does not let Ovis's browser in. Ovis asks them once for each conversation, or once for each turn where it cannot tell those apart, until they say that it need not, so that a later call on the page may wait too: browser_own_asked means that they have not answered yet, so make the same call again, browser_own_refused is their no, and browser_own_paused that they keep all agents out for now. Where they asked for it and you do not get it, say so: never go on in Ovis's own browser in its place unless they tell you to. It opens a new page at the panel's address, or goes on in the one that the person left to you or that you left with browser.end in this conversation. Returns the control, its key, cdp: the page's DevTools Protocol address on this PC's loopback, for Playwright's connectOverCDP with the key in the header cdp.header (none with own), and handOver: what stays the person's to do on this PC.",
     schema: z.strictObject({
       panelId: PANEL_ID,
       paneId: NON_EMPTY,
       fresh: z.boolean().optional(),
       own: z.union([z.boolean(), z.enum(["chrome", "aside"])]).optional().meta({ description: "In the person's own browser, with what they are signed in to there: true, or the one they named, chrome or aside. Not with fresh." }),
+      tab: NON_EMPTY.optional().meta({ description: "With own: in a copy of that tab of theirs, by its id from browser.tabs, with what they have typed in it and their sign-in. Their own tab stays as it is." }),
+    }),
+  },
+  {
+    name: "browser.tabs",
+    category: "browser",
+    access: "write",
+    description: "List the tabs that the person has open in their own browser, those first that they looked at last: id, title, url, and active where one is in front in its window. For 'the page I am looking at' and the like. Ovis asks them first, as for browser.control with own, unless they have let you in. Only a browser that Ovis's own extension connects says it. To work there, browser.open its url and browser.control that panel with own and tab. Take only the tabs that the task is about.",
+    schema: z.strictObject({
+      paneId: NON_EMPTY,
+      own: z.union([z.literal(true), z.enum(["chrome", "aside"])]).optional().meta({ description: "The browser they named, chrome or aside. Without it, the one that is connected." }),
     }),
   },
   {
@@ -853,18 +864,47 @@ const SURFACE_SPECS = [
     name: "browser.read",
     category: "browser",
     access: "write",
-    description: "Read the controlled page: its text, compact interactive snapshot and elements with selector and @eN refs, a <select> with its options.",
+    description: "Read the controlled page and the frames in it: its text, and in snapshot one line for each control with its @eN ref, name, value, state, options and address. captcha says who asks there whether somebody is a person.",
     schema: z.strictObject({
       ...BROWSER_DRIVER_FIELDS,
       selector: NON_EMPTY.optional().meta({ description: "Read only this part of the page." }),
-      accessibility: z.boolean().optional().meta({ description: "Return the page accessibility tree with inline refs in snapshot. Omit selector." }),
+      visible: z.boolean().optional().meta({ description: "Read only what is in view now: enough after most actions, and much shorter." }),
+      elements: z.boolean().optional().meta({ description: "Add each control as an object too, with its CSS selector, whole address and every option." }),
+      accessibility: z.boolean().optional().meta({ description: "Return the page accessibility tree with inline refs in snapshot. Omit selector and visible." }),
+    }),
+  },
+  {
+    name: "browser.wait",
+    category: "browser",
+    access: "write",
+    description: "Wait until words, an element or an address is there in the controlled page, or with gone until it is not. Every action already waits for its element and for the page that it leads to: this is for what comes later by itself.",
+    schema: z.strictObject({
+      ...BROWSER_DRIVER_FIELDS,
+      text: NON_EMPTY.max(MAX_SELECTOR).optional().meta({ description: "Words that the page shows, however large they are written." }),
+      selector: NON_EMPTY.max(MAX_SELECTOR).optional().meta({ description: "An element that can be seen." }),
+      url: NON_EMPTY.max(MAX_SELECTOR).optional().meta({ description: "A part of the page's address." }),
+      gone: z.boolean().optional(),
+      ms: z.int().min(0).max(MOST_WAIT_MS).optional().meta({ description: "How long at most, 10000 by itself." }),
+    }),
+  },
+  {
+    name: "browser.collect",
+    category: "browser",
+    access: "write",
+    description: "Gather what a list of the controlled page repeats, as posts, search results or rows, scrolling on for more. One call takes the place of many reads and scrolls. Items whose fields are all the same count as one: name one that tells them apart, as a link.",
+    schema: z.strictObject({
+      ...BROWSER_DRIVER_FIELDS,
+      items: NON_EMPTY.max(MAX_SELECTOR).meta({ description: "CSS selector of an item, such as article." }),
+      fields: z.record(z.string(), z.string().max(MAX_SELECTOR)).optional().meta({ description: "Name to part of the item: a CSS selector in it, selector@attribute, or @attribute of the item itself. Without it: its text and first link." }),
+      limit: z.int().min(1).max(MOST_COLLECTED).optional().meta({ description: "How many items at most, 50 by itself." }),
+      scrolls: z.int().min(0).max(MOST_SCROLLS).optional().meta({ description: "How often to scroll at most, 10 by itself. 0 takes what is there." }),
     }),
   },
   {
     name: "browser.click",
     category: "browser",
     access: "write",
-    description: "Click an element by selector or @eN ref from the latest browser.read, or a point { x, y } from browser.screenshot. Where the answer has file, browser.give_files gives it.",
+    description: "Click an element by @eN ref from the latest browser.read or by selector, or a point { x, y } from browser.screenshot. It waits some seconds for the element to be there, seen and free, and then for the page that this leads to. loading: that is not there in whole yet. Where the answer has file, browser.give_files gives it.",
     schema: z.strictObject({
       ...BROWSER_DRIVER_FIELDS,
       selector: NON_EMPTY.optional(),
@@ -888,7 +928,7 @@ const SURFACE_SPECS = [
     name: "browser.type",
     category: "browser",
     access: "write",
-    description: "Type text into the focused element, or into the element a selector or @eN ref from browser.read names after clicking it. It goes in at the caret; clear replaces what the field has.",
+    description: "Type text into the focused element, or into the element a selector or @eN ref from browser.read names after clicking it. In a field that is named it goes after what that has already; clear replaces that. Without one it goes in at the caret, or in place of what is marked.",
     schema: z.strictObject({
       ...BROWSER_DRIVER_FIELDS,
       text: NON_EMPTY,
@@ -918,7 +958,7 @@ const SURFACE_SPECS = [
     name: "browser.press",
     category: "browser",
     access: "write",
-    description: "Press a key in the controlled page: Enter, Tab, Escape, an arrow key, ... or one character.",
+    description: "Press a key in the controlled page: Enter, Tab, Escape, an arrow key, ... or one character, also with Shift, Control, Alt, Meta or ControlOrMeta held, as Shift+Tab or ControlOrMeta+a.",
     schema: z.strictObject({
       ...BROWSER_DRIVER_FIELDS,
       key: NON_EMPTY,
@@ -953,7 +993,7 @@ const SURFACE_SPECS = [
     name: "browser.answer_dialog",
     category: "browser",
     access: "write",
-    description: "Answer the dialog that the controlled page has open (alert, confirm, prompt, or `leave`: whether the page may be left), by the dialog.id that the last answer or browser.state says. Until then the page stands still, and any call answers browser_dialog_open but browser.state, browser.close_window, browser.hand_over and browser.end. OK to what pays, sends an application, posts or deletes is a last press as any other: browser.hand_over leaves the dialog to the person.",
+    description: "Answer the dialog that the controlled page has open (alert, confirm, prompt, or `leave`: whether the page may be left), by the dialog.id that the last answer or browser.state says. Until then the page stands still, and any call answers browser_dialog_open but browser.state, browser.close_window, browser.hand_over and browser.end. OK to what pays, sends an application, posts or deletes is a last press as any other: where handOver says that this is the person's, browser.hand_over leaves the dialog to them.",
     schema: z.strictObject({
       ...BROWSER_DRIVER_FIELDS,
       dialog: NON_EMPTY.meta({ description: "The dialog's id. Another one may be open by then: that is not answered by this." }),
@@ -976,7 +1016,7 @@ const SURFACE_SPECS = [
     name: "browser.hand_over",
     category: "browser",
     access: "write",
-    description: "Give the controlled page to the person for what is theirs to do: a sign-in, a code, a password, a file that you do not have, the last press that pays, sends an application, posts or deletes. They are told on their devices. You can neither act on the page nor read it until they give it back: then wait with the shell command `ovis sdk follow PANEL_ID`, or browser.state with after.",
+    description: "Give the controlled page to the person for what is theirs to do: a sign-in, a code, a password, a file that you do not have, or the last press that pays, sends an application, posts or deletes where handOver says that it is theirs. They are told on their devices. You can neither act on the page nor read it until they give it back: then wait with the shell command `ovis sdk follow PANEL_ID`, or browser.state with after.",
     schema: z.strictObject({
       ...BROWSER_DRIVER_FIELDS,
       reason: NON_EMPTY.max(MAX_REASON).meta({ description: "What the person is to do, in their language: one line of plain text, without an address. Their alerts show it." }),

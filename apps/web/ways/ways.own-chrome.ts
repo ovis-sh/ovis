@@ -16,7 +16,7 @@ const chrome = (pc: ScriptedPc, is?: OwnChrome["is"], more: Partial<OwnChrome> =
 function asks(pc: ScriptedPc, more: object = {}): void {
   chrome(pc, "ready");
   pc.change("pay", { status: "blocked", since: Date.now() });
-  pc.put({ ...push("own"), text: "", about: MAIL, topic: "macbook", tool: "my Chrome", options: [{ id: "yes", label: "Yes", detail: null }, { id: "no", label: "No", detail: null }], ...more });
+  pc.put({ ...push("own"), text: "", about: MAIL, topic: "macbook", tool: "my Chrome", options: [{ id: "yes", label: "Yes", detail: null }, { id: "always", label: "Yes, always", detail: null }, { id: "no", label: "No", detail: null }], ...more });
 }
 /** It has the page there. */
 function works(pc: ScriptedPc, page: object = {}): ReturnType<ScriptedPc["browser"]> {
@@ -58,7 +58,7 @@ export const OWN_CHROME_WAYS: Ways = {
     await button(connects, "Connect this Chrome").click();
     await see(offered.getByText("ABCD-2345", { exact: true }));
     await offered.getByText("What the extension can do", { exact: true }).click();
-    await see(offered.getByText(/Other tabs, cookies and files it keeps back by itself, from Ovis too\..* a rule that Ovis keeps, not a lock\.$/));
+    await see(offered.getByText(/Your tabs themselves, cookies and files it keeps back by itself, from Ovis too\..* a rule that Ovis keeps, not a lock\.$/));
     equal(address(), place + OFFER.hash);
     // whoever closes that has offered nothing any more, and the address is as it was
     await offered.getByRole("button", { name: "Close" }).click();
@@ -102,7 +102,7 @@ export const OWN_CHROME_WAYS: Ways = {
     else await see(connects.getByText("Open this PC’s Ovis in desktop Chrome to connect the extension."));
     deepEqual([await button(connects, "Choose").count(), await connects.getByText("Your computer is not here?").count(), await connects.getByText(/over SSH/).count()], [0, 0, 0]);
     await connects.getByText("What the extension can do", { exact: true }).click();
-    await see(connects.getByText(/Other tabs, cookies and files it keeps back by itself, from Ovis too/));
+    await see(connects.getByText(/Your tabs themselves, cookies and files it keeps back by itself, from Ovis too/));
   } },
   "nobody has pressed the extension in this Chrome for long: that is said, and it is offered anew": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
@@ -356,10 +356,33 @@ export const OWN_CHROME_WAYS: Ways = {
     const guide = page.locator("[data-group=which-browser]");
     await see(guide.getByText("Recommended for most work", { exact: true }));
     await see(guide.getByText("Default", { exact: true }));
-    await see(guide.getByText(/only when you say “in my Chrome”/i));
+    await see(guide.getByText(/when a task needs your sign-ins · asks first/i));
     // an older PC has no other to choose
     pc.put({ ...pc.entities.get("pc") as Pc, chromes: undefined });
     await gone(guide);
+  } },
+
+  "whether each chat has to ask for their own Chrome is said beside it: without that nobody has to be let in, nor can one alone be kept out": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    chrome(pc, "ready", { panes: ["pay"], paused: false, always: false });
+    await open(SETTINGS);
+    const own = page.locator("[data-group=own-chrome]"), asksFirst = own.getByRole("switch", { name: "Ask me before a chat uses it: Chrome on macbook", exact: true }), back = button(own, "Take back from 결제 중복 막기");
+    await see(asksFirst);
+    deepEqual([await asksFirst.getAttribute("aria-checked"), await back.count()], ["true", 1]);
+    await asksFirst.click();
+    await until(() => pc.chromed.length === 1);
+    chrome(pc, "ready", { panes: ["pay"], paused: false, always: true });
+    await until(async () => await asksFirst.getAttribute("aria-checked") === "false");
+    equal(await back.count(), 0);
+    chrome(pc, "ready", { paused: false, always: true });
+    await see(own.getByText("Say “in my Chrome” in any chat. No chat asks you first."));
+    await asksFirst.click();
+    await until(() => pc.chromed.length === 2);
+    deepEqual(pc.chromed, [{ do: "always", chrome: "mac" }, { do: "asks", chrome: "mac" }]);
+    // an older PC asks each time, and has no such switch
+    chrome(pc, "ready", { paused: false });
+    await gone(asksFirst);
+    await see(own.getByText("Say “in my Chrome” in any chat. It asks you first."));
   } },
 
   "agents are kept out of their own Chrome for a while by its switch: it stays connected, and is only ended by its button": { ...PC, async walk({ page, pc, open }) {
@@ -461,6 +484,13 @@ export const OWN_CHROME_WAYS: Ways = {
     await yes.click();
     await gone(card);
     deepEqual(given, ["own-again"]);
+    // or that none asks for it any more. This one wants to see which tabs are open, and has no address
+    asks(pc, { id: "own-always", about: null });
+    await see(card.getByText("See which tabs are open in your own Chrome?"));
+    const always = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/panes/pay/answer"));
+    await card.getByRole("button", { name: /Yes, always$/ }).click();
+    deepEqual(((await always).postDataJSON() as { options: string[] }).options, ["always"]);
+    await gone(card);
   } },
 
   "a page that an agent begins to use while somebody is at its chat comes beside it by itself, once, and what they had open there stays": { ...PC, async walk({ page, pc, open }) {
@@ -698,7 +728,7 @@ export const OWN_CHROME_WAYS: Ways = {
     await see(page.locator(".opened").getByText("Using your Chrome on macbook"));
     await open(PLACE);
     await see(page.getByText("Claude Code is using it"));
-    for (const [why, says] of [["there", /^This page ended in the Chrome on macbook: .* are yours to close\.$/], ["closed", "The Chrome on macbook was closed, and this page with it."], ["near", /^In your own Chrome Ovis opens sites of the internet alone/], ["warned", /^The Chrome on macbook warns of this site/], ["away", /^macbook did not answer for a long time/]] as const) {
+    for (const [why, says] of [["there", /^This page ended in the Chrome on macbook: .* are yours to close\.$/], ["closed", "The Chrome on macbook was closed, and this page with it."], ["near", /^In your own Chrome Ovis does not open itself/], ["warned", /^The Chrome on macbook warns of this site/], ["away", /^macbook did not answer for a long time/]] as const) {
       browser.ends({ chrome: "macbook", why });
       await see(page.getByText(says));
     }

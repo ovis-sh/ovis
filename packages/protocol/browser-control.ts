@@ -72,6 +72,8 @@ export const ACT_SEGMENT = "act";
 export const INPUT_SEGMENT = "input";
 /** `<panel>/control/hand-over`: the agent gives the page to the person, `{ reason }`, with the key in KEY_HEADER. */
 export const HAND_OVER_SEGMENT = "hand-over";
+/** `/api/browser-panels/tabs`: no panel has that for its ID. */
+export const TABS_SEGMENT = "tabs";
 /** `<panel>/control/hand-back`: the person gives the page back to the agent. */
 export const HAND_BACK_SEGMENT = "hand-back";
 export const KEY_HEADER = "x-ovis-browser-key";
@@ -199,7 +201,10 @@ export interface ControlState {
  * POST `<panel>/control` asks for the agent's pane, and `fresh` for an empty profile instead of the agent profile, or `own` for the
  * person's own browser, or for that one of them; the key comes back once and is needed for every action.
  */
-export interface StartControlRequest { pane_id: string; fresh?: boolean; own?: boolean | OwnBrowserId }
+export interface StartControlRequest { pane_id: string; fresh?: boolean; own?: boolean | OwnBrowserId; /** with `own`: in a copy of that tab of theirs (OpenTab) */ tab?: string | undefined }
+/** POST `/api/browser-panels/tabs`, by an agent: which tabs the person has open in their own browser. */
+export interface OpenTabsRequest { pane_id: string; own?: true | OwnBrowserId }
+export interface OpenTabs { tabs: OpenTab[] }
 /**
  * The browsers of a person's own in which Ovis can work, each by its name. All are made of Chromium and take the same extension. Without one
  * that is named, `own` is the one that is connected, or the first of several. How each is found on a computer own-far.ts knows.
@@ -207,6 +212,16 @@ export interface StartControlRequest { pane_id: string; fresh?: boolean; own?: b
 export const OWN_BROWSERS = { chrome: "Chrome", aside: "Aside" } as const;
 export type OwnBrowserId = keyof typeof OWN_BROWSERS;
 export const isOwnBrowser = (given: unknown): given is OwnBrowserId => typeof given === "string" && Object.hasOwn(OWN_BROWSERS, given);
+/** A tab that the person has open in their own browser themselves, as an agent that they have let in hears of it. */
+export interface OpenTab {
+  readonly id: string;
+  readonly title: string;
+  readonly url: string;
+  /** it is in front in its window */
+  readonly active?: true;
+}
+/** So many of them are told of, those first that they looked at last. */
+export const MOST_OPEN_TABS = 200;
 export interface ControlStarted {
   control: BrowserControl;
   key: string;
@@ -219,7 +234,7 @@ export interface ControlStarted {
 /** What the agent is told to hand over, by who does the last press on this PC. It is a rule for the agent, and no lock. */
 export const HAND_OVER: Readonly<Record<ControlHolder, string>> = {
   person: "Hand the page to the person (browser.hand_over) for the last press that pays, sends an application, posts or deletes, also where the task asks for just that, and for each sign-in, code and password unless they told you otherwise.",
-  agent: "Hand the page to the person (browser.hand_over) for each sign-in, code and password unless they told you otherwise. The last press that pays, sends an application, posts or deletes is yours on this PC: they have set it so.",
+  agent: "The last press that pays, sends an application, posts or deletes is yours on this PC where the task asks for just that: do it to the end. Where the task leaves open whether to, or for how much, ask the person first. Hand the page to them (browser.hand_over) for each sign-in, code and password unless they told you otherwise.",
 };
 
 /** `ws://127.0.0.1:<port>/cdp/<panel>`: the page's DevTools Protocol, for the key sent in `header` (KEY_HEADER). */
@@ -241,9 +256,10 @@ export interface PageOption {
   disabled?: true;
 }
 
-/** An element a read found that can be clicked, typed into or chosen from; `selector` and `ref` name it to `click`, `type` and `select`. */
+/** An element a read found that can be clicked, typed into or chosen from; `ref` or `selector` names it to `click`, `type` and `select`. */
 export interface PageElement {
-  selector: string;
+  /** absent for one in a frame or in a shadow root, where no selector leads: its `ref` names it */
+  selector?: string;
   /** A short reference from the latest `read`, such as `@e1`. */
   ref?: string;
   tag: string;
@@ -251,6 +267,15 @@ export interface PageElement {
   name: string;
   type?: string;
   href?: string;
+  /** the site of the frame that it stands in; absent for one of the page itself */
+  frame?: string;
+  /** what stands in a field by now, cut where it is long. Of a password, a code or a card only that there is something (`filled`) */
+  value?: string;
+  filled?: true;
+  checked?: true;
+  selected?: true;
+  expanded?: boolean;
+  disabled?: true;
   /** of a `<select>`: what can be chosen there. A read of that list alone (its `selector`) tells more of a long one */
   options?: PageOption[];
   /** so many more options it has that are not told here */
@@ -266,8 +291,12 @@ export interface PageRead {
   /** the text was cut at MAX_READ_TEXT characters */
   cut: boolean;
   elements: PageElement[];
-  /** A compact list of controls, or the accessibility tree with inline refs when requested. */
+  /** so many more controls there are than are told here */
+  more_elements?: number;
+  /** One line for each of the `elements`, with all that is needed to use it, those of a frame under its site. Or the accessibility tree with inline refs when requested. */
   snapshot?: string;
+  /** Who asks there whether somebody is a person, such as `reCAPTCHA`: a person answers that. */
+  captcha?: string;
   /** Identifies the set of refs returned by this read. */
   snapshot_id?: string;
   /** The document generation in which the refs are valid. */
@@ -279,9 +308,19 @@ export interface PageRead {
 /** Names one option: by its `value`, by its label as the page shows it, or by its place among the options, from 0 on. */
 export type OptionChoice = { value: string } | { label: string } | { index: number };
 
+/** What is waited for: words, an element that can be seen, or a part of the address. */
+export type Awaited = { text: string } | { selector: string } | { url: string };
+/** What a page repeats: each item by its selector, and by `fields` the parts of it that are wanted, each as `selector`, `selector@attribute` or `@attribute`. */
+export interface Collected { items: string; fields?: Record<string, string>; limit?: number; scrolls?: number }
+
 export type AgentAction =
   | { kind: "navigate"; url: string }
-  | { kind: "read"; selector?: string; accessibility?: boolean }
+  /** `visible`: only what is in view now. */
+  | { kind: "read"; selector?: string; accessibility?: boolean; visible?: boolean }
+  /** Over once that is there, or with `gone` once it is not. It fails after `ms`. */
+  | { kind: "wait"; for: Awaited; gone?: boolean; ms?: number }
+  /** Gathers the items of a list, each once, and scrolls on for more until there are `limit` or none comes any more. */
+  | { kind: "collect" } & Collected
   | { kind: "hover"; selector: string }
   | { kind: "hover"; ref: string; snapshot_id?: string }
   /** Chooses that option of a `<select>`, and no other one with it. */
@@ -306,10 +345,12 @@ export interface AnswerDialog { kind: "answer-dialog"; dialog: string; accept: b
 
 export type ActionResult =
   | { kind: "read"; page: PageRead }
+  /** `end`: the list has no more. Else more may come: it had its `limit`, or was scrolled so often as was asked. */
+  | { kind: "collected"; url: string; rows: Record<string, string | null>[]; scrolls: number; end: boolean }
   /** `window` where it is of a window in front of the page, or led there */
   | { kind: "screenshot"; mime: "image/png"; data: string; window?: true }
-  /** `dialog`: one is open, mostly for what was done just then, as `file` is asked for */
-  | { kind: "done"; url: string; title: string; window?: true; dialog?: PageDialog; file?: PageFile };
+  /** `dialog`: one is open, mostly for what was done just then, as `file` is asked for. `loading`: the page that this led to is not there in whole yet. `captcha`: as in a read */
+  | { kind: "done"; url: string; title: string; window?: true; dialog?: PageDialog; file?: PageFile; loading?: true; captcha?: string };
 
 /** The person's input in the panel, as on a page of CONTROL_VIEWPORT. */
 export type PersonInput =
@@ -326,12 +367,27 @@ export type PersonInput =
  */
 export interface ControlInputRequest { input: PersonInput; target_id?: string }
 
+/** So long `wait` waits at most, and by itself: a call is not to be held for longer. */
+export const MOST_WAIT_MS = 25_000, WAIT_MS = 10_000;
+/** So many items `collect` gathers at most and by itself, so many parts of each, and so often it scrolls. */
+export const MOST_COLLECTED = 1_000, COLLECTS = 50, MOST_FIELDS = 20, MOST_SCROLLS = 100, SCROLLS = 10;
+
+/** Keys that are held while `press` presses another one, before that and a `+`. `ControlOrMeta` is the one that a Mac has for what others do with Control. */
+export const HELD_KEYS = ["Alt", "Control", "Meta", "Shift", "ControlOrMeta"] as const;
 /** Keys `press` sends by name; any other key is one character. */
 export const NAMED_KEYS = ["Enter", "Tab", "Space", "Backspace", "Delete", "Escape", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"] as const;
 
 /** one character: one code point, as `press` sends it */
 export const ONE_CHARACTER = /^.$/su;
-const isKey = (key: unknown): key is string => typeof key === "string" && ((NAMED_KEYS as readonly string[]).includes(key) || ONE_CHARACTER.test(key));
+/** The key of a `press`, and what is held meanwhile; null for what is no key. */
+export function keysOf(given: unknown): { readonly key: string; readonly held: readonly (typeof HELD_KEYS)[number][] } | null {
+  // a plus may be the key itself
+  const [, before = "", key = ""] = typeof given === "string" ? /^((?:[A-Za-z]+\+)*)(.+)$/su.exec(given) ?? [] : [], held = before.split("+").filter((one) => one !== "").map((one) => one === "Ctrl" ? "Control" : one === "Command" || one === "Cmd" ? "Meta" : one === "Option" ? "Alt" : one);
+  if (!(NAMED_KEYS as readonly string[]).includes(key) && !ONE_CHARACTER.test(key)) return null;
+  return held.every((one): one is (typeof HELD_KEYS)[number] => (HELD_KEYS as readonly string[]).includes(one)) && new Set(held).size === held.length ? { key, held } : null;
+}
+const isKey = (key: unknown): key is string => (NAMED_KEYS as readonly unknown[]).includes(key) || (typeof key === "string" && ONE_CHARACTER.test(key));
+const isWhole = (value: unknown, least: number, most: number): value is number => Number.isSafeInteger(value) && (value as number) >= least && (value as number) <= most;
 const isText = (value: unknown, max: number): value is string => typeof value === "string" && value.length > 0 && value.length <= max;
 const isPoint = (x: unknown, y: unknown, { width, height }: { width: number; height: number }): boolean =>
   typeof x === "number" && typeof y === "number" && Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x < width && y < height;
@@ -380,13 +436,28 @@ export function agentAction(value: unknown): AgentAction | null {
   const action = record(value);
   switch (action?.["kind"]) {
     case "navigate": return only(action, ["kind", "url"]) && typeof action["url"] === "string" && action["url"] !== "" ? { kind: "navigate", url: action["url"] } : null;
-    case "read":
-      if (action["accessibility"] !== undefined) {
-        if (!only(action, ["kind", "accessibility"]) || typeof action["accessibility"] !== "boolean") return null;
-        return { kind: "read", accessibility: action["accessibility"] };
+    case "read": {
+      const { accessibility, selector, visible } = action;
+      if (accessibility !== undefined) {
+        if (!only(action, ["kind", "accessibility"]) || typeof accessibility !== "boolean") return null;
+        return { kind: "read", accessibility };
       }
-      if (!only(action, ["kind", "selector"]) || (action["selector"] !== undefined && !isSelector(action["selector"]))) return null;
-      return action["selector"] === undefined ? { kind: "read" } : { kind: "read", selector: action["selector"] as string };
+      if (!only(action, ["kind", "selector", "visible"]) || (selector !== undefined && !isSelector(selector)) || (visible !== undefined && typeof visible !== "boolean")) return null;
+      return { kind: "read", ...selector !== undefined && { selector }, ...visible !== undefined && { visible } };
+    }
+    case "wait": {
+      const { for: given, gone, ms } = action, sought = record(given), [[name, what] = []] = Object.entries(sought ?? {});
+      if (!only(action, ["kind", "for", "gone", "ms"]) || Object.keys(sought ?? {}).length !== 1 || !["text", "selector", "url"].includes(name!) || !isSelector(what)) return null;
+      if ((gone !== undefined && typeof gone !== "boolean") || (ms !== undefined && !isWhole(ms, 0, MOST_WAIT_MS))) return null;
+      return { kind: "wait", for: { [name!]: what } as Awaited, ...gone !== undefined && { gone }, ...ms !== undefined && { ms } };
+    }
+    case "collect": {
+      const { items, fields, limit, scrolls } = action, parts = fields === undefined ? [] : Object.entries(record(fields) ?? { "": null });
+      if (!only(action, ["kind", "items", "fields", "limit", "scrolls"]) || !isSelector(items) || parts.length > MOST_FIELDS) return null;
+      if (!parts.every(([name, part]) => name !== "" && name.length <= 60 && typeof part === "string" && part.length <= MAX_SELECTOR)) return null;
+      if ((limit !== undefined && !isWhole(limit, 1, MOST_COLLECTED)) || (scrolls !== undefined && !isWhole(scrolls, 0, MOST_SCROLLS))) return null;
+      return { kind: "collect", items, ...fields !== undefined && { fields: Object.fromEntries(parts) as Record<string, string> }, ...limit !== undefined && { limit }, ...scrolls !== undefined && { scrolls } };
+    }
     case "hover":
     case "select": {
       const { kind, selector, ref, snapshot_id } = action, named = ["value", "label", "index"].filter((key) => key in action);
@@ -415,7 +486,7 @@ export function agentAction(value: unknown): AgentAction | null {
       if (!only(action, ["kind", "text", "ref", "snapshot_id", "clear", "submit"]) || !isRef(ref) || (snapshot_id !== undefined && !isSnapshotId(snapshot_id))) return null;
       return { kind: "type", text, ref, ...(snapshot_id === undefined ? {} : { snapshot_id }), ...how };
     }
-    case "press": return only(action, ["kind", "key"]) && isKey(action["key"]) ? { kind: "press", key: action["key"] } : null;
+    case "press": return only(action, ["kind", "key"]) && keysOf(action["key"]) ? { kind: "press", key: action["key"] as string } : null;
     case "scroll": {
       const { dx = 0, dy } = action;
       return only(action, ["kind", "dx", "dy"]) && isDelta(dx) && isDelta(dy) ? { kind: "scroll", dx, dy } : null;

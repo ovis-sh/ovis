@@ -1,7 +1,10 @@
+import { readdir, readlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { Claim } from "../../../packages/agents/agent.ts";
 import { agentOf } from "../../../packages/agents/index.ts";
 import { codex } from "../../../packages/agents/codex/agent.ts";
+import { isReadable as isDshReadable } from "../../../packages/agents/dsh-tui/records.ts";
+import { isReadable } from "../../../packages/agents/grok/store.ts";
 import { selected as opencodeRecord } from "../../../packages/agents/opencode/records.ts";
 import type { Running, Runtime } from "../../../packages/api/runtime.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
@@ -10,10 +13,14 @@ import { claudeProjectDir, claudeTranscriptFile, processClaudeProjectName } from
 import { resumedAgyRecord } from "../agents/agy/agy-resume-evidence.ts";
 import { defaultCodexHome, paneProcessStore } from "../agents/codex/codex-home.ts";
 import { codexProcessesOf, ownServerRollout, readHeldRollouts } from "../agents/codex/codex-processes.ts";
+import { remoteServer } from "../agents/codex/codex-remote-server.ts";
 import { reportedRollout } from "../agents/codex/codex-thread-owners.ts";
 import { authorizedTranscript, unwrittenSession } from "../agents/common/transcript-store.ts";
 import { agyStoreFromLocks, isAgyProcessName } from "../agents/agy/agy-store.ts";
 import { heldPaths } from "../agents/agy/agy-presence.ts";
+import { ConversationNotStarted } from "../agents/common/conversation-shared.ts";
+import { processStartTicks } from "../agents/common/process-memory.ts";
+import { isDshProcess, jobDsh, resolveDshTranscript } from "../agents/dsh/dsh.ts";
 import { resolveGrokSession } from "../agents/grok/grok-store.ts";
 import { verifiedAgyResume } from "../agents/agy/agy-resume-stream.ts";
 import { defaultHermesHome, hermesBreadcrumbSession, hermesDbPath, hermesTerminal, isHermesProcess, processHermesHome } from "../agents/hermes/hermes.ts";
@@ -25,8 +32,25 @@ import { viewerSelection } from "../approvals/codex-selection.ts";
 import { launchFolder } from "../approvals/codex-server-wire.ts";
 import { agentGet, type ProcessInfo } from "../herdr/client.ts";
 import { optionValue } from "../herdr-core/codex-executable.ts";
+import { processStartIdentity } from "../platform/process-start.ts";
+import { remember } from "../platform/remember.ts";
 import { codexDisplayedThread } from "./codex-history-view.ts";
 import { capabilities } from "../runtime/capabilities.ts";
+
+/** The viewers whose app server was found on this PC, with the conversations of their home. */
+const served = new Map<string, true>();
+/**
+ * They keep its address as long as they run, so one look is enough: a Mac lists
+ * every socket for it, and Codex lets go of a lock now and then for a moment.
+ */
+async function servedHere(viewers: readonly { pid: number; argv?: string[] }[], home: string): Promise<boolean> {
+  const born = viewers.map(({ pid }) => processStartIdentity(pid)), key = JSON.stringify([home, viewers.map(({ pid, argv }, at) => [pid, born[at], argv])]);
+  if (served.has(key)) return true;
+  const isHere = await remoteServer(viewers, home) === "here";
+  // a number alone may be that of another one by the next look
+  if (isHere && !born.includes(null)) remember(served, key, true, 256);
+  return isHere;
+}
 
 /**
  * Only this terminal's foreground processes. Never pass the PID of a shared app-server
@@ -53,9 +77,11 @@ async function rollout(info: ProcessInfo): Promise<Claim> {
     return path ?? (choice.fresh ? { begun: `${home}#${choice.threadId}` } : null);
   }
   const server = await ownServerRollout(list, home);
-  if (server === "unproven") return null;
-  if (server) return authorizedTranscript(server.path, home)?.identity === server.identity ? server.path : null;
-  if (remote) return null;
+  if (server && server !== "unproven") return authorizedTranscript(server.path, home)?.identity === server.identity ? server.path : null;
+  // A server that someone runs on this PC does not say which thread a viewer
+  // shows, and any number of them may be on it, as on the daemon that all of a
+  // home share: only the screen tells. One elsewhere has no records here.
+  if (server || remote) return await servedHere(list, home) ? undefined : null;
   const { open, held, complete } = await readHeldRollouts(list, home);
   if (!open.size) return;
   const files = [...open].map((file) => { const found = authorizedTranscript(file, home); return found && held.get(file) === found.identity ? found.path : null; });
@@ -67,6 +93,27 @@ async function rollout(info: ProcessInfo): Promise<Claim> {
 /** The process information the runtime already read, in the form used by the host. */
 function foreground(pane: string, { folder, processes }: Running): ProcessInfo {
   return { pane_id: pane, foreground_processes: processes.map(({ pid, argv }) => ({ pid, argv, name: basename(argv[0] ?? ""), cwd: folder })) };
+}
+
+/** By its process, the conversation that a DeepSeek Harness had open last. */
+const dshHad = new Map<string, string>();
+/** It holds the lock of a conversation while something happens in it, and lets go after a while without: then the screen tells whether it is still in that one. */
+async function dshLog(processes: Running["processes"]): Promise<Claim> {
+  const front = processes.filter(({ argv }) => isDshProcess(argv)), all = front.length > 0 ? front : (await Promise.all(processes.map(({ pid }) => jobDsh(pid)))).flat();
+  if (process.platform !== "linux" || all.length === 0) return;
+  const key = all.map(({ pid }) => `${pid}:${processStartTicks(pid)}`).join();
+  try {
+    const { path } = await resolveDshTranscript({ foreground_processes: [...all] });
+    if (dshHad.size > 200) dshHad.clear();
+    dshHad.set(key, path);
+    return await isDshReadable(path) ? path : null;
+  } catch (error) {
+    if (error instanceof ConversationNotStarted) return;
+    const open = (await Promise.all(all.map(async ({ pid }) => Promise.all((await readdir(`/proc/${pid}/fd`)).map((fd) => readlink(`/proc/${pid}/fd/${fd}`).catch(() => "")))))).flat();
+    if (open.some((path) => basename(path) === "session.lock")) return null;
+    const had = dshHad.get(key);
+    return had && await isDshReadable(had) ? { among: [had] } : undefined;
+  }
 }
 
 type Reader = (pane: string, running: Running, kind: Runtime["kind"], fresh: boolean) => Claim | Promise<Claim>;
@@ -139,9 +186,11 @@ const readers: Readonly<Record<string, Reader>> = {
   },
   async grok(pane, running) {
     const found = await resolveGrokSession({ pane_id: pane, agent: "grok", agent_session: running.report ?? null });
-    if (found) return found.grokDatabase ? null : found.path;
+    // the store of a version that writes it in another way leaves the terminal's text
+    if (found) return found.grokDatabase && !isReadable(found.path) ? null : found.path;
     return;
   },
+  "dsh-tui": (_, { processes }) => dshLog(processes),
   async opencode(pane, running) {
     // The core exposes the TUI's plugin report through the host. Its
     // "last seen" session, or just a title shared by several tabs, is a hint.

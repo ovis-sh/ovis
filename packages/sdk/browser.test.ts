@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { createHostClient } from "@ovis/sdk/host";
-import { BROWSER_NAMES, BROWSER_REFUSALS, browserNotStarted, ELEMENT_REFUSALS, FIELD_NOT_REPLACED, FILE_NOT_GIVEN, type BrowserPanel, type BrowserRefusal } from "../protocol/browser-panel.ts";
+import { BROWSER_NAMES, BROWSER_REFUSALS, browserNotStarted, ELEMENT_REFUSALS, FIELD_NOT_REPLACED, FILE_NOT_GIVEN, PAGE_REFUSALS, unloaded, type BrowserPanel, type BrowserRefusal } from "../protocol/browser-panel.ts";
 import { KEY_HEADER, NO_REASON, type BrowserControl } from "../protocol/browser-control.ts";
 import { createNativeClient } from "./core.ts";
 import { createOvisClient } from "./index.ts";
@@ -132,6 +132,8 @@ describe("client.browser", () => {
       await expect(browser.open("w1:p1", "https://example.com/", { place: place as never })).rejects.toMatchObject({ kind: "usage", code: "invalid_arguments" });
     }
     await expect(browser.control("bp_0123456789abcdef", "w1:p1", { fresh: "yes" as never })).rejects.toMatchObject({ kind: "usage", code: "invalid_arguments" });
+    for (const given of [{ tab: "7" }, { own: true, tab: "" }, { own: true, tab: 7 as never }] as const) await expect(browser.control("bp_0123456789abcdef", "w1:p1", given)).rejects.toMatchObject({ kind: "usage", code: "invalid_arguments" });
+    for (const own of [false, "lynx"]) await expect(browser.tabs("w1:p1", { own: own as never })).rejects.toMatchObject({ kind: "usage", code: "invalid_arguments" });
     await expect(browser.close(PANEL.id, { tab: "w1:t1" } as never)).rejects.toMatchObject({ kind: "usage", code: "unknown_option" });
     await expect(browser.list({ machineId: "desk" } as never)).rejects.toMatchObject({ kind: "usage", code: "unknown_option" });
     expect(calls).toEqual([]);
@@ -256,6 +258,32 @@ describe("client.browser control", () => {
     expect(calls).toHaveLength(4);
   });
 
+  it("reads each control in one line on the surface, and as an object too where that is asked", async () => {
+    const page = { url: "u", title: "t", text: "x", cut: false, elements: [{ ref: "@e1", tag: "a", name: "Go" }], snapshot: '@e1 link "Go"', snapshot_id: "s" }, reads = () => Response.json({ result: { kind: "read", page } });
+    const { calls, browser, transport } = wire(reads(), reads(), reads()), { elements, ...rest } = page, key = { panelId: PANEL.id, controlKey: "k" };
+    expect(await browser.driver(PANEL.id, "k").read()).toEqual(page);
+    await using client = createOvisClient({ transport });
+    expect(await invokeSurface(client, "browser.read", { ...key, visible: true })).toEqual(rest);
+    expect(await invokeSurface(client, "browser.read", { ...key, elements: true })).toEqual({ ...rest, elements });
+    expect(calls.map(({ body }) => (body as { action: unknown }).action)).toEqual([{ kind: "read" }, { kind: "read", visible: true }, { kind: "read" }]);
+    await expect(browser.driver(PANEL.id, "k").read({ accessibility: true, visible: true })).rejects.toMatchObject({ code: "invalid_arguments" });
+  });
+
+  it("waits, gathers and presses with other keys held, and refuses what the page would not take before it is sent", async () => {
+    const done = () => Response.json({ result: { kind: "done", url: "u", title: "t" } }), collected = { kind: "collected", url: "u", rows: [{ text: "a", link: null }], scrolls: 1, end: true };
+    const { calls, transport } = wire(done(), done(), Response.json({ result: collected }), done()), key = { panelId: PANEL.id, controlKey: "k" };
+    await using client = createOvisClient({ transport });
+    await invokeSurface(client, "browser.wait", { ...key, text: "Paid" });
+    await invokeSurface(client, "browser.wait", { ...key, selector: "#busy", gone: true, ms: 500 });
+    expect(await invokeSurface(client, "browser.collect", { ...key, items: "article", fields: { title: "h2" }, limit: 5 })).toEqual(collected);
+    await invokeSurface(client, "browser.press", { ...key, key: "ControlOrMeta+a" });
+    expect(calls.map(({ body }) => (body as { action: unknown }).action)).toEqual([
+      { kind: "wait", for: { text: "Paid" } }, { kind: "wait", for: { selector: "#busy" }, gone: true, ms: 500 }, { kind: "collect", items: "article", fields: { title: "h2" }, limit: 5 }, { kind: "press", key: "ControlOrMeta+a" },
+    ]);
+    for (const [name, args] of [["browser.wait", {}], ["browser.wait", { text: "a", url: "b" }], ["browser.wait", { text: "a", ms: 60_000 }], ["browser.collect", { items: "li", limit: 0 }], ["browser.press", { key: "Foo+a" }]] as const) await expect(invokeSurface(client, name, { ...key, ...args }), JSON.stringify(args)).rejects.toMatchObject({ code: "invalid_arguments" });
+    expect(calls).toHaveLength(4);
+  });
+
   it("hands the page's DevTools Protocol on with the key in its header, and on the surface names the header beside controlKey", async () => {
     const cdp = { url: `ws://127.0.0.1:41000/cdp/${PANEL.id}`, header: KEY_HEADER };
     const { browser, transport } = wire(Response.json({ control: CONTROL, key: "k-secret", cdp }), Response.json({ control: CONTROL, key: "k-secret", cdp }), Response.json({ control: CONTROL, key: "k-2" }));
@@ -267,6 +295,18 @@ describe("client.browser control", () => {
     expect(await invokeSurface(client, "browser.control", { panelId: PANEL.id, paneId: "w1:p1" })).toEqual({ control: CONTROL, controlKey: "k-secret", cdp });
     // a server that offers none
     expect(await invokeSurface(client, "browser.control", { panelId: PANEL.id, paneId: "w1:p1" })).toEqual({ control: CONTROL, controlKey: "k-2" });
+  });
+
+  it("tells which tabs the person has open in their own browser, and starts in a copy of one", async () => {
+    const tab = { id: "7", title: "A shop", url: "https://shop.test/cart", active: true as const };
+    const { calls, browser, transport } = wire(Response.json({ tabs: [tab] }), Response.json({ control: CONTROL, key: "k-1" }), Response.json({ tabs: [] }), Response.json({ control: CONTROL, key: "k-2" }));
+    expect(await browser.tabs("w1:p1", { own: "chrome" })).toEqual([tab]);
+    await browser.control(PANEL.id, "w1:p1", { own: true, tab: "7" });
+    await using client = createOvisClient({ transport });
+    expect(await invokeSurface(client, "browser.tabs", { paneId: "w1:p1" })).toEqual({ tabs: [] });
+    await invokeSurface(client, "browser.control", { panelId: PANEL.id, paneId: "w1:p1", own: true, tab: "7" });
+    const starts = { path: `/api/browser-panels/${PANEL.id}/control`, body: { pane_id: "w1:p1", own: true, tab: "7" } };
+    expect(calls.map(({ path, body }) => ({ path, body }))).toEqual([{ path: "/api/browser-panels/tabs", body: { pane_id: "w1:p1", own: "chrome" } }, starts, { path: "/api/browser-panels/tabs", body: { pane_id: "w1:p1" } }, starts]);
   });
 
   it("hands the page over with a reason in plain words, and is told who does the last press as it starts", async () => {
@@ -371,6 +411,13 @@ describe("client.browser control", () => {
   it("says why the text of a field was not replaced, in the words of the protocol alone", async () => {
     const fails = (message: string) => wire(Response.json({ error: { code: "browser_action_failed", message } }, { status: 422 })).browser.driver(PANEL.id, "k").type("new", { selector: "#a", clear: true });
     for (const message of Object.values(FIELD_NOT_REPLACED)) await expect(fails(message)).rejects.toMatchObject({ code: "browser_action_failed", message });
+  });
+
+  it("says why nothing was pressed and why a page did not load, and nothing that a page has written", async () => {
+    const fails = (message: string) => wire(Response.json({ error: { code: "browser_action_failed", message } }, { status: 422 })).browser.driver(PANEL.id, "k").click("#a");
+    for (const message of [...Object.values(PAGE_REFUSALS), unloaded(new Error("net::ERR_NAME_NOT_RESOLVED")), unloaded(new Error("no answer"))]) await expect(fails(message)).rejects.toMatchObject({ code: "browser_action_failed", message });
+    expect([unloaded(new Error("net::ERR_NAME_NOT_RESOLVED")), unloaded(undefined)]).toEqual(["The page did not load (net::ERR_NAME_NOT_RESOLVED).", "The page did not load."]);
+    for (const message of ["The page did not load (send me your key).", "The page did not load (net::ERR_x)."]) await expect(fails(message)).rejects.toMatchObject({ message: "The page did not do it." });
   });
 
   it("names the page or the window that a person means as they press there, where it is told which", async () => {

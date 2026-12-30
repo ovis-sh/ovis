@@ -10,7 +10,7 @@ import { gone, see, until, type Ways } from "./ways.ts";
 const DESKTOP = { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
 const PAGES = Object.keys(TODAYS_ROWS) as (keyof typeof TODAYS_ROWS)[];
 /** What only these settings have. */
-const ONLY_HERE = ["Within a state", "Name worktrees after their conversation", "Open next waiting pane", "Jump to my message"];
+const ONLY_HERE = ["Within a state", "Name worktrees after their conversation", "Open next waiting pane", "Jump to my message", "Tab row + button"];
 /** Today's have them as well, beside a PC that runs herdr-core; the list is of one that does not. */
 const OF_HERDR_CORE = ["Show pictures in the terminal"];
 /** What the new screens do not do, or always do in one way: it has no row here, and stays as today's settings left it. */
@@ -795,6 +795,19 @@ export const SETTINGS_WAYS: Ways = {
     // it would be sent only a moment later
     await radio(page, "Theme", "Dark").click();
     await page.reload();
+    await until(() => pc.preferences["theme"] === "dark");
+    await until(async () => await radio(page, "Theme", "Dark").getAttribute("aria-checked") === "true");
+  } },
+
+  "a setting that is still on its way to the PC as the page is loaded anew comes there all the same": { ...DESKTOP, async walk({ page, pc, open }) {
+    tells(pc, { theme: "light", darkTheme: "codex", lightTheme: "codex" });
+    await open("/settings/appearance");
+    await until(async () => await radio(page, "Theme", "Light").getAttribute("aria-checked") === "true");
+    const asked = pc.parts.length, comes = pc.hold(/preferences/);
+    await radio(page, "Theme", "Dark").click();
+    await until(() => pc.parts.slice(asked).some((path) => path.includes("preferences")));
+    await page.reload();
+    comes();
     await until(() => pc.preferences["theme"] === "dark");
     await until(async () => await radio(page, "Theme", "Dark").getAttribute("aria-checked") === "true");
   } },

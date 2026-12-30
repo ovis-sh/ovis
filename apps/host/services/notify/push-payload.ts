@@ -5,7 +5,9 @@
  * the keys to encrypt for it); we POST encrypted payloads there, signed with our VAPID
  * key. Both halves persist in the state dir (default ~/.config/ovis):
  * - vapid.json: every subscription is bound to this key pair. Regenerating it silently
- *   orphans every subscribed device, so a malformed file is an error, never a rotation.
+ *   orphans every subscribed device, so a malformed file is an error, never a rotation. The new
+ *   screens' alerts (packages/api/push.ts) put aside one that is no JSON, whose key is lost, and make
+ *   another: a device subscribes anew with it when Ovis is next opened there.
  * - push-subscriptions.json: survives restarts, so a reboot does not unsubscribe phones.
  *   A 404/410 from a push service means the device dropped it; the record is deleted.
  * - push-retired.json: the endpoint is also remembered, as a hash with the owner it was retired for
@@ -148,6 +150,14 @@ export const RELAY_ENDPOINT_PATH = /^\/v1\/push\/[^/]+$/;
 export const RETIRED_LIMIT = 1000;
 /** The key pairs, besides vapid.json's, that subscriptions taken over from another state dir were made for. */
 export const PUSH_EXTRA_KEYS = "push-keys.json";
+
+/** What goes to a device, which may lie there locked for others to read, as `conceals` leaves it. One that lost a secret has no buttons: nobody may allow what they have not read. */
+export function withoutSecrets(sent: PushPayload, conceals: (text: string) => string): PushPayload {
+  const title = conceals(sent.title), body = conceals(sent.body);
+  if (title === sent.title && body === sent.body && !sent.actions?.some(({ label }) => conceals(label) !== label)) return sent;
+  const { actions: _buttons, prompt_id: _prompt, ...rest } = sent;
+  return { ...rest, title, body };
+}
 
 export type VapidKeys = { publicKey: string; privateKey: string };
 export const DELIVERY_LIMIT = RETIRED_LIMIT;
@@ -322,6 +332,8 @@ export interface PushService {
 
 export interface PushServiceOptions {
   stateDir: string;
+  /** Takes the secrets out of what an alert says (packages/wire/secrets.ts, which index.ts gives): unset, as in a test, all of it is said. */
+  conceals?: ((text: string) => string) | undefined;
   subject?: string;
   localLifetime?: () => () => boolean;
   lookupPane?: (paneId: string) => Promise<{ title: string; agent_kind?: string } | undefined>;
@@ -486,7 +498,7 @@ export function alertTitle(name: string): string {
 }
 
 export function statusMessage(paneId: string, title: string, status: AgentStatus, kind: AlertKind = status === "blocked" ? "input" : "done"): PushPayload {
-  return { pane_id: paneId, title: alertTitle(title), body: kind === "permission" ? PERMISSION_NOTIFICATION_BODY : statusNotificationBody(status), tag: paneNotificationTag(paneId), kind };
+  return { pane_id: paneId, title, body: kind === "permission" ? PERMISSION_NOTIFICATION_BODY : statusNotificationBody(status), tag: paneNotificationTag(paneId), kind };
 }
 
 /**
@@ -592,11 +604,11 @@ export function promptSummary(prompt: InteractivePrompt, screen: string): string
 }
 
 export function endedMessage(paneId: string, title: string): PushPayload {
-  return { pane_id: paneId, title: alertTitle(title), body: ENDED_NOTIFICATION_BODY, tag: paneNotificationTag(paneId), kind: "ended" };
+  return { pane_id: paneId, title, body: ENDED_NOTIFICATION_BODY, tag: paneNotificationTag(paneId), kind: "ended" };
 }
 
 export function failedMessage(paneId: string, title: string): PushPayload {
-  return { pane_id: paneId, title: alertTitle(title), body: ERROR_NOTIFICATION_BODY, tag: paneNotificationTag(paneId), kind: "error" };
+  return { pane_id: paneId, title, body: ERROR_NOTIFICATION_BODY, tag: paneNotificationTag(paneId), kind: "error" };
 }
 
 /** What the question a pane asks says, and the buttons that answer it; null where it has none. */

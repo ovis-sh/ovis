@@ -1042,7 +1042,7 @@ export const BROWSER_WAYS: Ways = {
     await says({ kind: "many", name: "11.txt", most: 10 }, "A page may save 10 files at a time. For more, press there again");
     await says({ kind: "windows", most: 5 }, "A page may have 5 windows open. Close one before it opens another");
     await says({ kind: "anew" }, "The Ovis browser on 쓰래드리퍼 has a new profile. Sign in to your sites once more");
-    await says({ kind: "near" }, "A window was closed: in your own Chrome Ovis opens sites of the internet alone");
+    await says({ kind: "near" }, "A window was closed: in your own Chrome Ovis does not open itself");
     await says({ kind: "warned" }, "A window was closed: the Chrome on 쓰래드리퍼 warns of its site. Only you can go on there, in that Chrome itself");
     // what only a newer PC has words for
     browser.put({ note: { id: "9", kind: "moved" as "saved", name: "report.pdf" } });
@@ -1474,7 +1474,7 @@ export const BROWSER_WAYS: Ways = {
     equal(await opens.count(), 0);
   } },
 
-  "the last press on a web page is the person's until they say otherwise in the settings, of a PC that shows such a page": { ...PC, async walk({ page, pc, open }) {
+  "the last press on a web page is the agent's until its person keeps it for themselves in the settings, of a PC that shows such a page": { ...PC, async walk({ page, pc, open }) {
     const row = page.getByRole("switch", { name: "I press the last button myself" }), here = page.getByRole("radiogroup", { name: "Agents on a web page" });
     pc.gone("question:q1");
     await open("/settings/browser");
@@ -1482,15 +1482,15 @@ export const BROWSER_WAYS: Ways = {
     equal(await row.count(), 0);
     browses(pc);
     await see(row);
-    equal(await row.isChecked(), true);
+    equal(await row.isChecked(), false);
     // in sight at all times, and not only beside the mouse
     ok((await page.getByText("This is a rule the agents are told, not a lock.").boundingBox())!.width > 100);
     await row.click();
-    await until(() => pc.preferences["pressLastMyself"] === false);
-    equal(await row.isChecked(), false);
-    // another device turns it on again, and it stands here as it is while these settings are open
-    await fetch(new URL("/api/preferences", page.url()), { method: "PUT", body: JSON.stringify({ settings: { pressLastMyself: true } }) });
-    await until(() => row.isChecked());
+    await until(() => pc.preferences["pressLastMyself"] === true);
+    equal(await row.isChecked(), true);
+    // another device turns it off again, and it stands here as it is while these settings are open
+    await fetch(new URL("/api/preferences", page.url()), { method: "PUT", body: JSON.stringify({ settings: { pressLastMyself: false } }) });
+    await until(async () => !await row.isChecked());
     // who may only watch changes nothing
     pc.watch = true;
     await page.reload();

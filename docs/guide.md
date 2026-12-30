@@ -194,8 +194,8 @@ The chat view reads the agent's own session files wherever it knows where they a
 | **omp** | Native session file, in the store the pane's omp writes to (`~/.omp/agent`, a profile's, or its `--session-dir`; on Windows only `~/.omp` and its profiles) | ✓ approvals, questions, and the model picker of `/model` and `/switch` |
 | **omo** | Native session file | ✓ the `/model` list; other menus — use Terminal |
 | **pi** | Native session file; after `/tree`, the branch in play | ✓ its dialogs: a question, a confirmation, an answer typed in |
-| **OpenCode** | Native session in OpenCode 2's database: `~/.local/share/opencode/opencode.db` (`%USERPROFILE%\.local\share\opencode\opencode.db` on Windows), or where `XDG_DATA_HOME` or `OPENCODE_DB` puts it | ✓ on OpenCode 2, its questions and its permission requests (Allow once, Always allow or Deny); other prompts, and OpenCode 1 — use Terminal |
-| **Grok** | Native update log on Linux and macOS; Windows uses Terminal | — use Terminal |
+| **OpenCode** | Native session in OpenCode 2's database: `~/.local/share/opencode/opencode.db` (`%USERPROFILE%\.local\share\opencode\opencode.db` on Windows), or where `XDG_DATA_HOME` or `OPENCODE_DB` puts it. Its skills are missing from Chat's `/` list, as OpenCode 2 takes one only from its own `@` list: pick those in Terminal | ✓ on OpenCode 2, its questions and its permission requests (Allow once, Always allow or Deny); other prompts, and OpenCode 1 — use Terminal |
+| **Grok** | Native update log on Linux and macOS. Grok Build 2.0 keeps a database instead, which is read on Linux; of its tools Chat names only the reading of a file. Everything else uses Terminal | — use Terminal |
 | **Hermes** | Native SQLite session store | — use Terminal |
 | **Antigravity (agy)** | **Experimental; macOS untested.** Native ledger. On Windows, Chat only reads it, while the runtime or `agy --conversation <id>` names the conversation; send from Terminal | — use Terminal |
 | **Devin CLI** | Native session in its own database, found by the lock its process holds | ✓ folder trust, approvals, questions and plans |
@@ -203,7 +203,7 @@ The chat view reads the agent's own session files wherever it knows where they a
 | **Kimi Code** | Native wire log of the pane's own Kimi. On herdr, install its integration (`herdr integration install kimi`): without it a Kimi at work looks idle. On macOS a `KIMI_CODE_HOME` is found only beside `~/.kimi-code`, under a name that begins so (`~/.kimi-code-work`); elsewhere the terminal's text stands in for the chat | ✓ folder trust, approvals, questions and plans |
 | **Muse Code** | Native session log on Linux and macOS | ✓ folder trust, approvals and questions; one that has no room in a low pane — use Terminal |
 | **Gemini CLI** | Native session file. Its status comes from the title of its terminal: leave **Dynamic Window Title** on in its `/settings` | ✓ folder trust, approvals, plans, and questions with up to three answers in sight; longer lists — use Terminal |
-| **DeepSeek Harness** (`dsh-tui`) | **Linux.** Native session log. Install it from **Settings → Agents** (`npm install -g @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui`; its first start needs pnpm), and start it from **New workspace**, **New tab with agent…** or **New worktree**. macOS uses Terminal; Windows is not offered | — use Terminal |
+| **DeepSeek Harness** (`dsh-tui`) | **Linux.** Native session log. Install it from **Settings → Agents** (`npm install -g @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui`; its first start needs pnpm), and start it from **New workspace**, **New tab with agent…** or **New worktree**. macOS uses Terminal; Windows is not offered | ✓ its questions, with the answers they offer; an answer in your own words, a question too long for its screen, and other prompts — use Terminal |
 | **Anything else**, Letta Code and Prime Agent included | The terminal's text | — use Terminal |
 
 Devin CLI, Gajae Code, Kimi Code, Muse Code and Gemini CLI were not tried on Windows: there Chat knows a conversation
@@ -334,16 +334,21 @@ be a Mac or run Linux.
 1. Open **Settings → Browser → My browsers**, press **Connect**, and choose the browser and the computer. Ovis puts nothing on it.
 2. The Chrome there shows its store: add **Playwright Extension**, by Microsoft. Choose no tab in the window
    that opens next, and press **Allow** in it.
-3. Tell an agent to do something "in my Chrome" or "in my Aside", and answer **Yes**. Ovis asks once for each conversation, or
+3. Tell an agent to do something "in my Chrome" or "in my Aside", and answer **Yes**. An agent may also ask for it by
+   itself, where a task needs your sign-ins. Ovis asks once for each conversation, or
    once for each turn where it cannot tell the agent's conversations apart. After a restart of Ovis it asks
-   once more.
+   once more. Answer **Yes, always** and no agent asks for that browser again, also after a restart: turn on
+   **Ask me before a chat uses it** under **My browsers** to be asked again.
 
-The agent gets only the tabs that Ovis opened for it, in a window of their own: no other tab, no cookies, no
-files, and nothing but sites of the internet. What it does there is done as you: what a site lets you do without
-asking again, it lets the agent do. **Take over** gives you the page, and the agent sees nothing of it until you
-press **Give back**. In the settings, **Take back** ends it for one conversation, and the switch beside that
-browser keeps all agents out of it for as long as it is off: the browser stays connected, their pages stay open, and
-you can still use it. **Disconnect** ends it for good.
+The agent gets only the tabs that Ovis opened for it, in a window of their own: no cookies and no files. Where your
+Chrome is connected by Ovis's own extension, it also hears the titles and addresses of your open tabs, and can work
+in a copy of one, as for "fill in the form that I have open". Your own tab stays as it is. It gets to every site
+that your Chrome does, also in your company's or your home's network, but not to Ovis itself. What it does there is
+done as you: what a site lets you do without asking again, it lets the agent do. **Take over** gives you the page,
+and the agent sees nothing of it until you press **Give back**. In the settings, **Take back** ends it for one
+conversation while you are asked for each, and the switch beside that browser keeps all agents out of it for as
+long as it is off: the browser stays connected, their pages stay open, and you can still use it. **Disconnect**
+ends it for good.
 
 An agent runs as you on its PC, so all this is a rule that Ovis keeps, not a lock: a program that runs there as you
 could get at that Chrome without Ovis, on the same PC or over the same SSH.
@@ -544,6 +549,12 @@ An alert for an approval or a question with two short options (**Allow** / **Den
 **No**) carries them as buttons on desktop browsers and Android: a tap answers it without opening
 the app, unless the question changed or was answered elsewhere meanwhile. Other questions, and
 alerts on iOS, in the relay app and on a device paired to watch only, open the pane.
+
+An alert lies on a locked phone, where others may read it. What looks like a secret in its title or
+text shows as `•••`: the keys of well-known services, `Authorization` lines, the values of `--token`,
+`password=` and the like, a password in an address, private keys and card numbers. Such an alert has
+no buttons, as it does not show all that you would allow: open the pane for that. A secret that looks
+like any other word is not found.
 
 ### Using the app
 
@@ -1037,7 +1048,8 @@ workspace, sidebar, settings or picker action runs the same action here. The Set
 what it read; every other binding stays herdr's, and a key with no action behind it goes to the pane
 as typed, so the prefix pressed twice sends it.
 
-On a phone, use the header, the tab's ⋯ and the More menu for app actions. The terminal key bar is configured under
+On a phone, use the header, the tab's ⋯ and the More menu for app actions. On one with little height, a workspace's only
+tab takes no row: More has **New tab** and that tab's menu then. The terminal key bar is configured under
 **Settings → Terminal**. Plain PageUp/PageDown scroll the chat transcript, even while its message
 box is focused; in the terminal they belong to the running program. For an iPad keyboard without
 PageUp/PageDown, assign letters to **Scroll pane up** and **Scroll pane down**.
@@ -1132,7 +1144,7 @@ If the server can't supply a complete preview, Chat can show the visible reply a
 The preview can lose formatting or stop growing at 16 KiB. The saved answer replaces it in Chat.
 If the selected thread becomes unclear, Ovis stops the server preview.
 
-On Linux and macOS, Ovis adds `thread-id` to the built-in status line the first time you launch or resume local Codex through Ovis. When several panes share a Codex server, Chat uses the configured ID to open the active main thread directly, even if the messages are identical or have scrolled away. If Ovis cannot verify the ID during a switch, Chat shows terminal text until it can verify the new thread. Anyone who can see the terminal can see the ID, including in Codex sessions outside Ovis.
+On Linux and macOS, Ovis adds `thread-id` to the built-in status line the first time you launch or resume local Codex through Ovis. When several panes share a Codex server, Chat uses the configured ID to open the active main thread directly, even if the messages are identical or have scrolled away. While something hides the ID, such as a question or a list in the terminal, Chat stays in the conversation it showed. Once the ID names another thread, Chat leaves that conversation, and shows terminal text until it can verify the new thread. Anyone who can see the terminal can see the ID, including in Codex sessions outside Ovis.
 
 You can remove the ID in `/statusline`. Ovis respects that choice. It also leaves a disabled status line or a custom provider alone. For a shorter marker, you can [choose the Ovis Chat status line](sdk-sessions.md#identify-a-local-codex-conversation).
 

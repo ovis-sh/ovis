@@ -279,17 +279,25 @@ browser keeps one profile in Ovis's state folder, so sign-ins last from one cont
 an empty profile of its own. It does not take over the account of the computer either, as Edge would by itself in a new
 profile. A sign-in that its site keeps only until the browser closes lasts until Ovis is started again.
 
-With `own` (`true`, or the one they named: `"chrome"`, `"aside"`), `browser.control` drives the page in the person's own Chrome or Aside instead, where they are signed in: on this PC, or on
-another one that it reaches over SSH. Chrome may be there on macOS or Linux, Aside on macOS alone. They connect it once in the Browser settings of the new Ovis,
-with Microsoft's Playwright Extension from Chrome's store. Ovis then asks them whether that agent may work there, once for each
-conversation and once more after Ovis was started again; no agent can connect a Chrome. The call waits for their answer for
-about 25 seconds and then fails with `browser_own_asked`: the same call waits on. Their no is `browser_own_refused`, no Chrome
-connected `browser_own_none`, one that does not answer, as its computer sleeps, `browser_own_away`, one that they have paused for agents `browser_own_paused`, and an Ovis on Windows,
-which cannot do this, `browser_own_unsupported`. The agent gets the tabs that Ovis opened for it in a window of its own, and
-none of theirs, no cookies, no files of that computer and no `cdp`. Only sites of the internet open there (`browser_own_address`). Of a page of
-plain `http` Chrome says where it has really come from: one from a PC or a network of theirs, through a proxy, or of which that
-is not known, closes at once, and `browser_control_ended` says so. So does a page that Chrome warns of, as one whose certificate
-is wrong: only the person gets past that.
+With `own` (`true`, or the one they named: `"chrome"`, `"aside"`), `browser.control` drives the page in the person's own
+Chrome or Aside instead, where they are signed in: on this PC, or on another one that it reaches over SSH. Chrome may be
+there on macOS or Linux, Aside on macOS alone. They connect it once in the Browser settings of the new Ovis, with Microsoft's
+Playwright Extension from Chrome's store. Ovis then asks them whether that agent may work there, once for each conversation
+and once more after Ovis was started again. After their **Yes, always** no agent asks for that browser any more. No agent can
+connect a Chrome. The call waits for their answer for about 25 seconds and then fails with `browser_own_asked`: the same call
+waits on. Their no is `browser_own_refused`, no Chrome connected `browser_own_none`, one that does not answer, as its
+computer sleeps, `browser_own_away`, one that they have paused for agents `browser_own_paused`, and an Ovis on Windows, which
+cannot do this, `browser_own_unsupported`. The agent gets the tabs that Ovis opened for it in a window of its own, no
+cookies, no files of that computer and no `cdp`. Every site opens there that this Chrome gets to, also one of a private
+network, but not Ovis itself, on any PC of theirs (`browser_own_address`): an agent could say its own "yes" there. One of
+which that is seen only once it is there closes, and `browser_control_ended` says so. So does a page that Chrome warns of, as
+one whose certificate is wrong: only the person gets past that.
+
+`browser.tabs` tells which tabs the person has open there themselves, each with its `id`, `title` and `url`, those first that
+they looked at last. `browser.control` with that `id` as `tab` has the agent work in a copy of one: with what was typed
+there, its scroll, its history and the sign-in that a site keeps for one tab. Their own tab stays as it is. Only Ovis's own
+extension does this; without it both fail with `browser_own_tabs`, and with `browser_own_tab_gone` once that tab is closed.
+Who has not let the agent in yet is asked first, as for a page.
 
 Before each call for such a page, and once more before its answer goes out, Ovis looks which conversation is in the agent's pane.
 After a `/clear` or a `/new` it is another one: the page closes, the call fails with `browser_control_ended`, and that conversation
@@ -325,6 +333,20 @@ begins the three hours anew.
 A PC keeps eight panels. One more takes the place of the one that nobody has used for the longest time, ten minutes at least: a
 panel with no page open, or a page that its agent has given up with `browser.end`. Where there is none, `browser.open` fails with
 `browser_panels_full`.
+
+`browser.read` tells the page's text and, in `snapshot`, one line for each control with its `@eN` ref, name, value, state and
+address: those of the page, of its open shadow roots and of the frames that it shows, each under its site. What stands in a field
+for a password, a code or a card is never told, only that there is something (`filled`). `visible` leaves out what is not in
+view, and `elements` adds each control as an object with its CSS selector. `captcha` names who asks there whether somebody is
+a person, which Ovis neither answers nor avoids.
+
+`browser.click`, `browser.type`, `browser.hover` and `browser.select` wait up to five seconds for their element to be there,
+seen, free and of use, and fail with a sentence that says which it was not. What moves is pressed where it comes to rest. An
+action then waits for the page that it leads to, up to 15 seconds for it to come and 5 more for what belongs to it: `loading`
+says that this is not there in whole yet. `browser.wait` waits for `text`, a `selector` or a part of the `url`, or with `gone`
+until that has gone, for up to 25 seconds. `browser.collect` gathers what a list repeats by the `fields` that
+are named, and scrolls on for more until it has its `limit`, was scrolled as often as `scrolls` says, or gets no more (`end`). Two items whose
+fields are all the same are one: name a field that tells them apart, as their link, where each of them counts.
 
 `browser.select` chooses one option of a native `<select>`, named by `selector` or by `ref` with its `snapshotId`, and by
 exactly one of the option's `value`, its whole visible `label` or its `index`. No menu opens for it, so it works alike in
@@ -376,10 +398,11 @@ pane itself shows it. `ovis sdk follow PANEL_ID` waits for the page without a li
 `after`, the `seq` of the last answer, for up to 25 seconds: while the person has the page nothing is told of what they do
 there, not even that something changed.
 
-An agent is told to hand over each sign-in, code and password, and the last press that pays, sends an application, posts or
-deletes. Whoever would rather leave that last press to the agents turns off **I press the last button myself** in the
-Browser settings of the new Ovis, for this PC: `browser.control` then answers in its `handOver` that it is the agent's.
-That is a rule the agents are told, not a lock: Ovis does not know which press pays, and stops none.
+An agent is told to hand over each sign-in, code and password. The last press that pays, sends an application, posts or
+deletes is its own where the task asks for just that, and where the task leaves that open it asks first. Whoever would rather
+do that press turns on **I press the last button myself** in the Browser settings of the new Ovis, for this PC:
+`browser.control` then answers in its `handOver` that it is the person's. That is a rule the agents are told, not a lock: Ovis
+does not know which press pays, and stops none.
 
 ```sh
 ovis sdk call browser.open --input '{"paneId":"w1:p1","url":"https://example.com/","place":"split"}'
