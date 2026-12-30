@@ -10,20 +10,21 @@ interface Kind {
   navigator: { platform: string; maxTouchPoints: number; userAgent: string; standalone?: boolean };
   /** the page itself gets lower over a keyboard, and not only what is seen of it */ lowers?: boolean;
   /** the app says how much its keyboard takes */ says?: boolean;
+  /** what is told as it comes back from the background may be from before */ lags?: boolean;
   isPad?: boolean;
 }
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1", ANDROID = "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/158.0.0.0 Mobile Safari/537.36";
 const KINDS = {
-  "Safari of an iPhone": { short: 402, long: 874, bars: [124, 52], keys: [336, 230], navigator: { platform: "iPhone", maxTouchPoints: 5, userAgent: IPHONE } },
-  "the app of an iPhone's home screen": { short: 402, long: 874, bars: [62, 0], keys: [396, 292], lowers: true, navigator: { platform: "iPhone", maxTouchPoints: 5, userAgent: IPHONE, standalone: true } },
-  "an iPad": { short: 820, long: 1180, bars: [24, 24], keys: [406, 498], isPad: true, navigator: { platform: "MacIntel", maxTouchPoints: 5, userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15" } },
+  "Safari of an iPhone": { short: 402, long: 874, bars: [124, 52], keys: [336, 230], lags: true, navigator: { platform: "iPhone", maxTouchPoints: 5, userAgent: IPHONE } },
+  "the app of an iPhone's home screen": { short: 402, long: 874, bars: [62, 0], keys: [396, 292], lowers: true, lags: true, navigator: { platform: "iPhone", maxTouchPoints: 5, userAgent: IPHONE, standalone: true } },
+  "an iPad": { short: 820, long: 1180, bars: [24, 24], keys: [406, 498], lags: true, isPad: true, navigator: { platform: "MacIntel", maxTouchPoints: 5, userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15" } },
   "the app of an Android phone": { short: 412, long: 914, bars: [0, 0], keys: [334, 210], lowers: true, says: true, navigator: { platform: "Linux armv81", maxTouchPoints: 5, userAgent: ANDROID } },
   "Chrome on an Android phone": { short: 412, long: 914, bars: [120, 80], keys: [300, 200], lowers: true, navigator: { platform: "Linux armv81", maxTouchPoints: 5, userAgent: ANDROID } },
 } satisfies Record<string, Kind>;
 const NONE = 0, FRAME = 16;
 
 /** What somebody does with it. */
-const STEPS = ["writes", "leaves the field", "puts the keyboard away", "takes another keyboard", "turns it", "gives another app a half"] as const;
+const STEPS = ["writes", "leaves the field", "puts the keyboard away", "takes another keyboard", "goes away and comes back", "turns it", "gives another app a half"] as const;
 interface Step { does: (typeof STEPS)[number]; /** how long, or how much */ n: number; /** which of the ways there are */ way: number; /** and then nothing for so long */ ms: number }
 
 /** Puts these in the place of the browser's own, until what it returns is called. */
@@ -37,7 +38,7 @@ function standIn(all: Record<string, unknown>): () => void {
 class Phone {
   readonly #view = Object.assign(new EventTarget(), { width: 0, height: 0, scale: 1, offsetTop: 0 });
   readonly #page = { clientWidth: 0, clientHeight: 0, style: { setProperty: (name: string, value: string): void => { if (name === "--height") this.#heights.push(Number.parseFloat(value)); else this.#foot = value; }, removeProperty: (): void => { this.#foot = undefined; } } };
-  readonly #document = Object.assign(new EventTarget(), { documentElement: this.#page, activeElement: null as object | null });
+  readonly #document = Object.assign(new EventTarget(), { hidden: false, documentElement: this.#page, activeElement: null as object | null });
   readonly #window = Object.assign(new EventTarget(), { visualViewport: this.#view, scrollTo() {} }) as EventTarget & { __ovisNativeIme?: number };
   readonly #kind: Kind;
   readonly #keyboard: Keyboard;
@@ -49,6 +50,9 @@ class Phone {
   #isTrue = true;
   /** How much the keyboard takes is known. */
   #isKnown = true;
+  #now = 0;
+  /** Until then all that is told may be from before. */
+  #lateUntil = 0;
 
   /** `earlier`: what a keyboard left of the app of an iPhone when that was open the last time. */
   constructor(kind: Kind, earlier: number) {
@@ -56,6 +60,7 @@ class Phone {
     const kept = new Map([["ovis:next-keyboard", JSON.stringify([[kind.short, earlier]])]]), store = (all: Map<string, string>) => ({ getItem: (key: string) => all.get(key) ?? null, setItem: (key: string, value: string) => { all.set(key, value); } });
     this.#restore = standIn({
       window: this.#window, document: this.#document, navigator: kind.navigator, screen: { width: kind.short, height: kind.long }, localStorage: store(kept), sessionStorage: store(new Map()),
+      requestAnimationFrame: (run: () => void) => setTimeout(run, FRAME), cancelAnimationFrame: (id: number) => { clearTimeout(id); },
     });
     this.#say(NONE);
     this.#hold();
@@ -83,10 +88,11 @@ class Phone {
   #tell(wrong = 0, isLate = false): void {
     if (!isLate) this.#say(this.#takes);
     this.#hold(wrong);
+    this.#lateUntil = 0;
     this.#view.dispatchEvent(new Event("resize"));
     this.#say(this.#takes);
   }
-  #passes(ms: number): void { jest.advanceTimersByTime(ms); }
+  #passes(ms: number): void { jest.advanceTimersByTime(ms); this.#now += ms; }
   #turn(): void {
     this.#side = 1 - this.#side;
     this.#wasTurned = true;
@@ -96,7 +102,7 @@ class Phone {
   }
 
   does({ does, n, way, ms }: Step): void {
-    const { says, lowers, isPad, standalone } = { ...this.#kind, ...this.#kind.navigator }, writes = this.#document.activeElement !== null;
+    const { says, lags, isPad, standalone } = { ...this.#kind, ...this.#kind.navigator }, writes = this.#document.activeElement !== null;
     const focus = (on: boolean): void => { this.#document.activeElement = on ? { matches: () => true, scrollIntoView() {} } : null; };
     switch (does) {
       case "writes":
@@ -120,6 +126,22 @@ class Phone {
         this.#takes = this.#keys;
         this.#tell();
         break;
+      case "goes away and comes back": {
+        const shows = (hidden: boolean): void => { this.#document.hidden = hidden; this.#document.dispatchEvent(new Event("visibilitychange")); }, isPlain = this.#isTrue;
+        // Safari's own Back brings a page back that was put away without a word
+        const comesBack = lags && way > 3 ? (): void => { this.#window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true })); } : (shows(true), (): void => shows(false)), isTurned = way % 3 === 2;
+        if (way % 2) focus(false);
+        this.#passes(n);
+        this.#takes = NONE;
+        if (!lags) { if (isTurned) this.#turn(); if (isTurned || way > 2) { this.#tell(); comesBack(); } else { comesBack(); this.#tell(); } break; }
+        comesBack();
+        // until it tells of what is right. Nobody hears of that but where it was turned too
+        this.#lateUntil = this.#now + (this.#document.activeElement || !isPlain ? 350 : 0);
+        this.#check();
+        this.#passes(n * 3);
+        if (isTurned) { this.#turn(); this.#tell(); } else this.#hold();
+        break;
+      }
       case "turns it":
         // the app of an iPhone's home screen that is turned with its keyboard: ways.thumb.ts
         if (standalone && this.#takes) break;
@@ -128,7 +150,7 @@ class Phone {
         break;
       case "gives another app a half":
         // no iPhone does. Of Chrome nobody can tell half of the screen from a keyboard while somebody writes
-        if (this.#side || (!isPad && !lowers) || standalone || (!isPad && !says && writes)) break;
+        if (this.#side || (lags && !isPad) || (!lags && !says && writes)) break;
         this.#isHalf = !this.#isHalf;
         if (!isPad) this.#takes = NONE;
         this.#tell(0, way > 2);
@@ -141,6 +163,7 @@ class Phone {
 
   /** The page ends over the keyboard while there is one, and at the edge of the window while there is none. */
   #check(): void {
+    if (this.#now < this.#lateUntil) return;
     const high = this.#heights.at(-1)!, free = this.#free, isUp = this.#takes > (this.#kind.says ? 0 : 120);
     if (!this.#takes) this.#isKnown = true;
     if (this.#isTrue) expect(Math.abs(high - free)).toBeLessThan(1);
@@ -155,15 +178,20 @@ afterEach(() => { jest.useRealTimers(); });
 
 const step = fc.record({ does: fc.oneof({ weight: 1, arbitrary: fc.constant("writes" as const) }, { weight: 4, arbitrary: fc.constantFrom(...STEPS) }), n: fc.integer({ min: 0, max: 99 }), way: fc.integer({ min: 0, max: 5 }), ms: fc.constantFrom(0, FRAME, 60, 400) }), then = (does: Step["does"], n = 0, way = 0, ms = 400): Step => ({ does, n, way, ms });
 
-test("the page ends over the keyboard while there is one, and at the edge of the window while there is none (#6625, #8342, #8351)", () => {
+test("the page ends over the keyboard while there is one, and at the edge of the window while there is none (#6625, #7086, #8342, #8351)", () => {
   fc.assert(fc.property(fc.constantFrom(...Object.keys(KINDS) as (keyof typeof KINDS)[]), fc.integer({ min: 300, max: 500 }), fc.array(step, { minLength: 1, maxLength: 12 }), (kind, earlier, steps) => {
     jest.clearAllTimers();
     const phone = new Phone(KINDS[kind], earlier);
     try { for (const one of steps) phone.does(one); } finally { phone.gone(); }
   }), { examples: [
     ["the app of an Android phone", 416, [then("writes"), then("puts the keyboard away"), then("gives another app a half")]],
+    ["the app of an iPhone's home screen", 416, [then("writes"), then("goes away and comes back", 30)]],
+    ["Safari of an iPhone", 416, [then("writes"), then("goes away and comes back", 30, 4)]],
     // the app of an iPhone that was turned is told of the bar over the keys alone, or of less than nothing (#8342, #8351)
     ["the app of an iPhone's home screen", 416, [then("turns it"), then("turns it"), then("writes", 0, 1)]],
     ["the app of an iPhone's home screen", 416, [then("writes"), then("leaves the field"), then("turns it"), then("turns it"), then("writes", 0, 2)]],
+    // found on the way to this rule
+    ["Chrome on an Android phone", 416, [then("writes"), then("goes away and comes back", 0, 2)]],
+    ["the app of an iPhone's home screen", 416, [then("turns it"), then("turns it"), then("writes", 0, 1), then("goes away and comes back", 0, 1, 0), then("writes")]],
   ] });
 });

@@ -11,6 +11,8 @@ const KEYBOARD_PX = 120;
 const LEAST_PX = 48;
 /** What a phone tells while it is turned is over sooner: iOS 27 passes other heights for up to 0.11 s. */
 const STANDS_MS = 300;
+/** For so long after the page is back an iPhone may go on telling of what its keyboard left of it before, and then no event says what is right (WebKit bug 218983). */
+const BACK_MS = 350;
 /** What a keyboard left of the page, by the width of that. Tomorrow it may be another one: each right height that stands takes the place of the one before. */
 const KEYBOARD = "ovis:next-keyboard";
 /** The app was turned: iOS goes on with its wrong heights where the page is loaded anew, until the app is started again. */
@@ -40,10 +42,10 @@ export function followWindow(): Keyboard {
   const short = Math.min(screen.width, screen.height), long = Math.max(screen.width, screen.height);
   // an iPad has keys of its own more often, and nobody has seen it tell of a wrong height
   const inApp = (navigator as { standalone?: boolean }).standalone === true && navigator.userAgent.includes("iPhone");
-  let free = view.height, wide = page.clientWidth, turned = inApp && wasTurned(), lowest = Infinity;
+  let free = view.height, wide = page.clientWidth, turned = inApp && wasTurned(), lowest = Infinity, isBack = false;
   /** This phone's keyboard lies over the page, which stays as high as it was. */
   let liesOver = false;
-  let stands: ReturnType<typeof setTimeout> | undefined;
+  let stands: ReturnType<typeof setTimeout> | undefined, late: ReturnType<typeof setTimeout> | undefined, frame = 0;
   /** How high the window is without a keyboard, by its width, and what a keyboard left of that: since the app was started, and before, when it may have been another one. */
   const whole = new Map<number, number>(), left = new Map(keptKeyboards(() => sessionStorage.getItem(KEYBOARD))), before = new Map(keptKeyboards(() => recall(KEYBOARD)));
 
@@ -60,7 +62,9 @@ export function followWindow(): Keyboard {
     const isWrong = !isOne || (turned && writes && !isOpen && told < all);
     // of one from before and a guess the lower one: a gap over the keys, and no box behind them
     const guess = Math.min(before.get(clientWidth) ?? Infinity, turned ? Math.round(all * (isSideways ? LEFT.sideways : LEFT.upright)) : Infinity);
-    const height = !isWrong ? told : (writes ? left.get(clientWidth) ?? (guess < Infinity ? guess : undefined) : undefined) ?? (isOne ? told : clientWidth === wide ? free : clientHeight);
+    // a phone puts its keyboard away with the page, and nobody writes. In the app of an iPhone's home screen the page itself gets lower with what is seen of it
+    const full = inApp ? all : clientHeight, isPast = isBack && !writes && full - told > KEYBOARD_PX;
+    const height = isPast ? full : !isWrong ? told : (writes ? left.get(clientWidth) ?? (guess < Infinity ? guess : undefined) : undefined) ?? (isOne ? told : clientWidth === wide ? free : clientHeight);
     clearTimeout(stands);
     // at once where it is the first one or lower than that, as somebody may turn it right away. On the way of a turn it tells of higher ones: such a one has to stand first
     if (isOpen && !isWrong && told !== left.get(clientWidth)) {
@@ -85,7 +89,7 @@ export function followWindow(): Keyboard {
     keyboard.isUp = says === null ? takes > KEYBOARD_PX || (keyboard.isUp && lowest < Infinity && height < lowest + KEYBOARD_PX) : says > 0;
     keyboard.takes = keyboard.isUp ? Math.max(0, takes) : 0;
     // one that comes up slowly makes the page a little lower many times
-    if (!keyboard.isUp && !isWrong && !(writes && was !== undefined && clientHeight < was)) whole.set(clientWidth, clientHeight);
+    if (!keyboard.isUp && !isWrong && !isPast && !(inApp && isBack) && !(writes && was !== undefined && clientHeight < was)) whole.set(clientWidth, clientHeight);
     // an iPhone says that the bar at the lower edge takes its room under the keyboard too
     if (keyboard.isUp) style.setProperty("--foot", "0px"); else style.removeProperty("--foot");
     if (view.offsetTop > 0) window.scrollTo(0, 0);
@@ -97,9 +101,22 @@ export function followWindow(): Keyboard {
     for (const hear of keyboard.heard) hear();
   };
 
-  view.addEventListener("resize", fit);
-  view.addEventListener("scroll", fit);
-  window.addEventListener("ovis-native-ime", fit);
+  const told = (): void => { isBack = false; fit(); };
+  const leaves = (): void => { clearTimeout(late); cancelAnimationFrame(frame); };
+  const comesBack = (): void => {
+    leaves();
+    isBack = true;
+    keyboard.isUp = false;
+    fit();
+    frame = requestAnimationFrame(fit);
+    late = setTimeout(told, BACK_MS);
+  };
+  view.addEventListener("resize", told);
+  view.addEventListener("scroll", told);
+  window.addEventListener("ovis-native-ime", told);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) leaves(); else comesBack(); });
+  // Safari's own Back
+  window.addEventListener("pageshow", ({ persisted }) => { if (persisted) comesBack(); });
   fit();
   return keyboard;
 }
