@@ -379,7 +379,7 @@ export const records: Records = {
     if (kind !== "id" || !/^[a-f\d-]{36}$/i.test(value)) return;
     // a Claude that runs inside the pane tells of itself as well, and `/branch` of nothing: the screen has to bear it out, for which there is a record
     const files = [...new Set((await of(running)).filter((path) => basename(path, ".jsonl") === value))], [file] = files;
-    return files.length > 1 ? null : file && !await fed(file) ? { hint: file } : undefined;
+    return files.length > 1 ? null : { hint: file && !await fed(file) ? file : undefined };
   },
   async own(running, records) {
     const { processes } = running;

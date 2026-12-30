@@ -55,6 +55,8 @@ export class Chats {
   #agyPages = new Map<string, { evidence: AgyDisplay; page: Chat }>();
   /** What agreed with a pane's terminal last and the runtime's mark at that time, and how the pane was at the last look. */
   #known = new Map<string, Known>();
+  /** By pane, when its program itself or its screen bore out last what is known of it: no look at which only a hook names one renews that. */
+  #borne = new Map<string, number>();
   /** By pane, how all that tells its record stood at the last look, since when, and what was found: only where that was certain. `shows`: what may change within a turn. */
   #still = new Map<string, { stands: string; from: number; shows: string; at: number; chat: NonNullable<Found["chat"]> }>();
   /** The lines a record is known by, as long as it has not changed. */
@@ -107,7 +109,7 @@ export class Chats {
     const newest = (): boolean => (this.#known.get(pane)?.order ?? 0) < order;
     const now = { pid: pid ?? (same ? last.pid : undefined), agent: agent.id, mark, busy, rests: isAtRest, at, order };
     const several = proof != null && typeof proof === "object" && "among" in proof ? proof : undefined, among = several?.among;
-    const hint = proof != null && typeof proof === "object" && "hint" in proof ? proof.hint : undefined;
+    const word = proof != null && typeof proof === "object" && "hint" in proof ? proof : undefined, hint = word?.hint;
     if (proof != null && !(typeof proof === "object" && ("among" in proof || "hint" in proof))) {
       const record = typeof proof === "string" ? proof : "path" in proof ? proof.path : undefined;
       const as = typeof proof === "object" && "as" in proof ? nameOf(proof.as) : undefined;
@@ -116,6 +118,7 @@ export class Chats {
         if (!same || record !== known || last.as !== as) this.#pages.delete(pane);
         this.#still.delete(pane);
         this.#known.set(pane, { ...now, record, sure: !!record, proven: at, ...begun && { begun }, ...as && { as } });
+        this.#borne.set(pane, at);
       }
       return { ...here, ...begun && { begun, ...!agent.fails?.(endOf(terminal)) && { unsaid: true as const } }, chat: record ? { conversation: as ?? nameOf(record), records, record, agrees: true, sure: true } : null };
     }
@@ -182,6 +185,8 @@ export class Chats {
     const still = this.#still.get(pane), stood = still && still.stands === stands && still.at <= at ? still.from : at;
     if (isKept && last && still && still.shows === shows && at - stood >= STILL_MS && at - still.at < STILL_MS) {
       last.at = Math.max(last.at, at);
+      // the words that bore it out still stand there
+      this.#borne.set(pane, at);
       return { terminal, folder: running.folder, processes: running.processes, agent, program, chat: { ...still.chat, ...checked } };
     }
     const just = last !== undefined && at - last.at < CLOSE_MS;
@@ -237,12 +242,20 @@ export class Chats {
     }
     // The hook names one of which nothing stands there, but of another one: a program inside the pane has told of itself, or that other one is only quoted
     const against = hint !== undefined && shown !== undefined && shown !== hint && !(shown === known && last?.sure) && belongs(text(said), [lines[paths.indexOf(hint)] ?? []]).at < 0;
-    if ((found.conflict && !(among && found.lowest)) || (elsewhere && shown !== hint) || against) return disputed(shown && found.whole && !elsewhere && !awaits && !found.ahead ? nameOf(shown) : undefined);
+    // Where a hook tells of each new conversation, one that it does not name is not likely to have begun below the other: it may only be quoted there
+    const isLikely = shown !== undefined && (!word || shown === hint) && found.whole && !elsewhere && !awaits && !found.ahead;
+    if ((found.conflict && !(among && found.lowest)) || (elsewhere && shown !== hint) || against) return disputed(isLikely ? nameOf(shown) : undefined);
     const sameTurn = inTurn && !awaits && status !== "unknown" && last?.mark === mark;
-    // what only a hook names is there to be read, and stays certain where the screen bore it out just now
-    const record = shown ?? (sameTurn || (inTurn && last?.busy && just) ? known : undefined) ?? hint;
-    const agreed = shown !== undefined && !awaits && !found.ahead, sure = agreed || ((sameTurn || (just && shown === undefined && record === hint)) && record === known && last?.sure === true);
-    if (!beside && newest()) this.#known.set(pane, { ...now, record, sure, mark: awaits ? "" : mark });
+    // where nothing on the screen tells it is the one of this turn, or else what a hook names is there to be read
+    const record = shown ?? (sameTurn ? known : undefined) ?? hint ?? (inTurn && last?.busy && just ? known : undefined);
+    const agreed = shown !== undefined && !awaits && !found.ahead;
+    // and stays certain for a moment after it was borne out, which no turn that begins meanwhile makes longer. A clock that was put back ends that
+    const isBorne = !sameTurn && hint !== undefined && shown === undefined && Math.abs(at - (this.#borne.get(pane) ?? 0)) < CLOSE_MS;
+    const sure = agreed || ((sameTurn || isBorne) && record === known && last?.sure === true);
+    if (!beside && newest()) {
+      this.#known.set(pane, { ...now, record, sure, mark: awaits || isBorne ? "" : mark });
+      if (agreed) this.#borne.set(pane, at);
+    }
     if (this.#views.get(pane)?.order === order) {
       if (showed && record !== known) this.#views.set(pane, { conversation: "", order });
       if (named && sure) this.#views.set(pane, { conversation: nameOf(record!), order, shown: { ...now, record, sure } });
@@ -670,7 +683,7 @@ export const nameOf = (record: string): string => Bun.hash(record.replace(ROLLOU
 /** A host check and the program's own live selection are both stronger than
  * text. In particular, a launch argument and a session reported by a shared
  * daemon are only hints to the list of files, never a selection. */
-async function ownerOf(agent: Agent, records: Records, running: Running, fresh: boolean): Promise<Claim | { hint: string }> {
+async function ownerOf(agent: Agent, records: Records, running: Running, fresh: boolean): Promise<Claim | { hint: string | undefined }> {
   if (!records.holds) {
     const held = await running.held?.(agent.id, fresh);
     if (held !== undefined) return held;

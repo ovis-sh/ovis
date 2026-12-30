@@ -284,8 +284,8 @@ export interface Records {
    * screen. With `fresh`, any cached answer is set aside (for a check before typing).
    */
   own?(running: Running, records: readonly string[], fresh?: boolean): Promise<Claim>;
-  /** A live, pane-specific hook. A shared server's hook is never one. `hint`: the programs inside the pane have this hook as well, so its record is the pane's own only as far as the screen bears that out. */
-  reported?(running: Running, report: NonNullable<Running["report"]>): Promise<Claim | { hint: string }>;
+  /** A live, pane-specific hook. A shared server's hook is never one. `hint`: the programs inside the pane have this hook as well, so its record is the pane's own only as far as the screen bears that out; undefined where it names none that could be. */
+  reported?(running: Running, report: NonNullable<Running["report"]>): Promise<Claim | { hint: string | undefined }>;
   /** Whether a program talks there and nobody else: no terminal shows that, though it may have been started in this very one. */
   fed?(record: string): Promise<boolean>;
   /** With `holds`: words make none of its records certain here, as several conversations that quote each other are open. Asked only where `own` tells nothing. */
