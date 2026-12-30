@@ -29,6 +29,9 @@ const without = (shape: Shape, pane: string): Shape | null => {
   return first && second ? { ...shape, first, second } : first ?? second;
 };
 
+/** As apps/host/routes/client-connection-log.ts takes it. */
+interface Loss { client_id: string; target: string; events: { at: number; kind: string; visibility: string; online: boolean; elapsed_ms: number }[] }
+
 /** One PC as the client meets it over /v1, whose every word is written by a test: what it shows, what it answers, and when it is off. */
 export class ScriptedPc {
   readonly entities = new Map<string, Entity>();
@@ -240,6 +243,8 @@ export class ScriptedPc {
   /** What pages told for the counts, and from how wide a window; and what it answers to that. */
   readonly told: (Told & { width: string | null })[] = [];
   counting: Counting = { untold: false, since: 1 };
+  /** What pages told for its log of the times when they had lost it. */
+  readonly losses: Loss[] = [];
   /** How often each request came. */
   readonly asked = new Map<string, number>();
   /** The device may only look. */
@@ -684,6 +689,7 @@ export class ScriptedPc {
     if (/^\/api\/(?:machines\/address$|devices(?:\/|$)|relay\/|auth$|account\/status$)/.test(pathname)) await pcs().get("")!.part(pathname);
     const devicesAnswer = await handleDevicesApi(request, pathname, searchParams, pcs());
     if (devicesAnswer) return devicesAnswer;
+    if (pathname === "/api/connection-diagnostics") { pcs().get("")!.losses.push(await request.json() as Loss); return new Response(null, { status: 204 }); }
     if (pathname === "/api/herdr-ui") {
       const { herdrKeys } = pcs().get("")!;
       return Response.json({ copy_on_select: true, ...herdrKeys && { keys: herdrKeys } });
