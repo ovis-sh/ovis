@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { withTempDir } from "../../packages/protocol/fs-test-helpers.ts";
 import { fc } from "../../packages/protocol/property.test-helpers.ts";
 import { BUILD } from "../build-cache.ts";
 import { HOME, repo } from "../source-scan.ts";
-import { atBase, ratchetBase } from "./count-moves.ts";
+import { atBase, gitIn, ratchetBase } from "./count-moves.ts";
 import written from "./properties.json";
 import { fixesIn, gone, heldBy, idle, left, PROPERTIES, type PropertyRecord, propertyTests, subjects, testNames, textsAt, walkNames, WALKS, walks } from "./properties.ts";
 
@@ -78,6 +78,22 @@ describe("how the properties are read", () => {
       expect(fixesIn(walkNames("ways.a.ts", code))).toEqual(new Set(expected));
     }));
   });
+
+  it("reads the files of a commit whole, however long they are, and says so where git cannot show one", () => withTempDir("properties-", (root) => {
+    const git = (...args: string[]): string => gitIn(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args).stdout.trim(), file = "apps/web/ways/ways.ts";
+    const text = `export const WAYS: Ways = {\n${"  // what somebody wrote beside it\n".repeat(80_000)}  "the row stands still (#3704)": { walk: finds },\n};\n`;
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    git("init", "-q");
+    writeFileSync(join(root, file), text);
+    git("add", "-A");
+    git("commit", "-q", "-m", "a long list");
+    writeFileSync(join(root, file), text.replace(" (#3704)", ""));
+    const now = heldBy([[file, readFileSync(join(root, file), "utf8")]], walkNames);
+    expect(gone(now, heldBy(textsAt("HEAD", WALKS, root), walkNames), {}, "walk")).toEqual([`#3704: its walk stood in ${file}`]);
+    const object = git("rev-parse", `HEAD:${file}`);
+    rmSync(join(root, ".git/objects", object.slice(0, 2), object.slice(2)), { force: true });
+    expect(() => textsAt("HEAD", WALKS, root)).toThrow("git could not ");
+  }));
 
   it("finds each fix that lost its last property, and no other", () => {
     const files = fc.array(fc.uniqueArray(fc.integer({ min: 1, max: 9 }), { maxLength: 4 }), { maxLength: 4 });

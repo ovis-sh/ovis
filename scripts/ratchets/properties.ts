@@ -103,7 +103,12 @@ export function textsAt(base: string, which: RegExp = PROPERTY_TEST, root: strin
   const all = gitIn(root, "ls-tree", "-r", "-z", "--name-only", base), same = gitIn(root, "diff", "--name-only", "-z", "--no-renames", base);
   if (all.status !== 0 || same.status !== 0) throw new Error(`git could not list the properties of ${base}: ${all.stderr || same.stderr}`);
   const changed = new Set(same.stdout.split("\0"));
-  return all.stdout.split("\0").filter((file) => which.test(file)).map((file) => [file, changed.has(file) ? atBase(base, file, root) ?? "" : textOf(file, root)]);
+  return all.stdout.split("\0").filter((file) => which.test(file)).map((file) => {
+    const text = changed.has(file) ? atBase(base, file, root) : textOf(file, root);
+    // what it held would else be lost without a word
+    if (text === null) throw new Error(`git could not show ${file} at ${base}`);
+    return [file, text];
+  });
 }
 
 /** The files of the repository that `file` loads by its own words. */
