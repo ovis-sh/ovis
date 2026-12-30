@@ -124,6 +124,8 @@ class Caller {
 const Told = z.object({ pc: z.exactOptional(z.string()), pane: z.string(), mark: z.string(), to: z.array(z.string()) });
 type Told = z.infer<typeof Told>;
 const Kept = z.array(Told);
+/** Of what nobody waits for: it is said, and Ovis goes on. */
+const failed = (error: unknown): void => console.warn("alerts:", error);
 
 /**
  * Tells the devices that asked for it what waits for a person on this PC and on the others of its list, and takes it back
@@ -200,7 +202,7 @@ export class Alerts {
       const caller = new Caller((call) => this.#over(of, call));
       let gone = false, leave = (): void => { gone = true; };
       this.#callers.set(id, { of, caller, leave: () => leave() });
-      void Promise.resolve(of.listen(caller.hear)).then((end) => { if (gone) end(); else leave = end; }).catch((error: unknown) => console.warn("alerts:", error));
+      void Promise.resolve(of.listen(caller.hear)).then((end) => { if (gone) end(); else leave = end; }).catch(failed);
     }
   }
 
@@ -238,7 +240,7 @@ export class Alerts {
           if (taken && asks && caller.calls.get(call.pane.id) === call && this.#callers.get(of.id ?? "")?.caller === caller) this.#keep();
           if (taken && asks) this.before?.tell(endpoint, todays(call.pane), of.id);
           if (taken && since !== undefined) this.counts!.alert("delivered", since);
-        });
+        }).catch(failed);
       }
     }
   }
@@ -251,7 +253,7 @@ export class Alerts {
   }
 
   #takeBack(tag: string, mark: string, to: readonly string[]): void {
-    for (const { endpoint, over, language } of this.push.devices()) if (over && to.includes(endpoint)) void this.push.send(endpoint, () => ({ kind: "over", language, tag, mark }), true);
+    for (const { endpoint, over, language } of this.push.devices()) if (over && to.includes(endpoint)) void this.push.send(endpoint, () => ({ kind: "over", language, tag, mark }), true).catch(failed);
   }
 
   /** What was told before Ovis was started anew: what still waits is not told again, what does not is taken back. */

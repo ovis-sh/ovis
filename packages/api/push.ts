@@ -28,6 +28,12 @@ export type Listener = Device & { answers: boolean; since: number };
 /** What a device may do now; null: it is not let in any more. */
 export type Access = "all" | "watch" | null;
 
+/** An address as its push service hears it. A browser hands over one spelling of it, and whoever knows it may write it in others. */
+function heardAs(endpoint: string): string {
+  const { origin, pathname, search } = new URL(endpoint);
+  return origin + pathname + search;
+}
+
 /** The devices that want alerts, and the way to each. Only the device can read what it is sent. */
 export class Push {
   readonly #kept: Document<typeof Kept>;
@@ -64,9 +70,15 @@ export class Push {
     }
     return this.#devices;
   }
+  /** For who asks for it: where it cannot be written down that throws, and all is as it was. */
   #put(devices: Device[], strange = this.#strange): void {
     this.#kept.write([...devices, ...strange]);
     [this.#devices, this.#strange] = [devices, strange];
+  }
+  /** What a push service said, for which nobody waits: so it is from now on also where that cannot be written down. */
+  #heard(devices: Device[]): void {
+    this.#devices = devices;
+    this.#kept.keep([...devices, ...this.#strange]);
   }
 
   /** The devices that may be told now. */
@@ -88,7 +100,7 @@ export class Push {
     const { protocol, hostname } = URL.canParse(device.endpoint) ? new URL(device.endpoint) : { protocol: "", hostname: "" };
     if (protocol !== "https:" || isIP(hostname.replace(/^\[|\]$/g, "")) || !/\.(?!local$|localhost$|internal$)[a-z][a-z\d-]*$/i.test(hostname)) return "invalid";
     if (Buffer.from(device.keys.p256dh, "base64url").length !== 65 || Buffer.from(device.keys.auth, "base64url").length !== 16) return "invalid";
-    if (this.#all().some(({ endpoint, gone }) => gone && endpoint === device.endpoint)) return "gone";
+    if (this.#all().some(({ endpoint, gone }) => gone && URL.canParse(endpoint) && heardAs(endpoint) === heardAs(device.endpoint))) return "gone";
     const isNew = !this.has(device.endpoint);
     this.#put([...this.#all().filter(({ endpoint }) => endpoint !== device.endpoint), { ...device, owner, ...this.refused(device.endpoint, null) ? { refused: true } : {} }],
       this.#strange.filter((one) => (one as { endpoint?: unknown } | null)?.endpoint !== device.endpoint));
@@ -118,12 +130,12 @@ export class Push {
         // subscribed anew meanwhile: that one is not gone
         if (this.#all().find((one) => one.endpoint === endpoint)?.keys.auth !== device.keys.auth) continue;
         const others = this.#all().filter((one) => one.endpoint !== endpoint), gone = others.filter((one) => one.gone);
-        this.#put([...others.filter((one) => !one.gone), ...gone.slice(1 - MOST_GONE), { ...device, gone: true, refused: true }]);
+        this.#heard([...others.filter((one) => !one.gone), ...gone.slice(1 - MOST_GONE), { ...device, gone: true, refused: true }]);
         return false;
       }
       if (status !== null && status !== 429 && status < 500) {
         const refused = status >= 300;
-        if (refused !== this.refused(endpoint, null)) this.#put(this.#all().map((one) => one.endpoint === endpoint ? { ...one, refused } : one));
+        if (refused !== this.refused(endpoint, null)) this.#heard(this.#all().map((one) => one.endpoint === endpoint ? { ...one, refused } : one));
         return !refused;
       }
     }
