@@ -3,7 +3,7 @@
  * recordings of 0.179.0 and 0.180.0 beside this file have them: what was said, what its tools printed, its line for
  * messages with the status under it, and what takes the place of that line.
  */
-export type Said = { user: string } | { answer: string } | { ran: string; printed?: string } | { warns: string } | { over: true };
+export type Said = { user: string } | { answer: string } | { ran: string; printed?: string } | { warns: string } | { over: true } | { /** Somebody broke it off, and so many of its commands told only after that what they had printed. */ stopped: number };
 
 export interface Drawn {
   cols: number;
@@ -51,13 +51,15 @@ export const card = [
   "  Context window:  100% left (1.2K used / 272K)", "  Weekly limit:    [███░░░░░░░░░░░░░░░░░] 14% left (resets 10:10 on 22 Dec)", "",
 ];
 
+const STOPPED = "Conversation interrupted - tell the model what to do differently. Something went wrong? Hit `/feedback` to report the issue.";
 /** What it has drawn of a conversation, each part followed by an empty row. */
 export const talk = (said: readonly Said[], cols: number): string[] => said.flatMap((one) =>
   "user" in one ? [...one.user.split("\n").flatMap((line, at) => wrapped(line, cols, at ? "  " : "› ")), ""]
     : "answer" in one ? [...one.answer.split("\n").flatMap((line, at) => wrapped(line, cols, at ? "  " : "• ", line.startsWith("> ") ? "  > " : "  ")), ""]
       : "warns" in one ? [...wrapped(one.warns, cols, "⚠ ", "  "), ""]
         : "ran" in one ? [...wrapped(`${one.printed === undefined ? "Running" : "Ran"} ${one.ran}`, cols, "• ", "  │ "), ...one.printed?.split("\n").flatMap((line, at) => wrapped(line, cols, at ? "    " : "  └ ", "    ")) ?? [], ""]
-          : ["  Worked for 3s • 10:05 AM", ""]);
+          : "stopped" in one ? [...wrapped(STOPPED, cols, "■ ", "  "), ""]
+            : ["  Worked for 3s • 10:05 AM", ""]);
 
 /** The lowest rows: its line for messages, or what stands there in its place. */
 export function lowest({ cols, ruled, status, works, draft, asks, lists }: Drawn): string[] {
@@ -82,6 +84,7 @@ export const recorded = (said: readonly Said[], first = 0, timestamp = AT): obje
   if ("user" in one) return [event({ type: "task_started", turn_id: call }), item({ type: "message", role: "user", content: [{ type: "input_text", text: one.user }] })];
   if ("answer" in one) return [item({ type: "message", role: "assistant", content: [{ type: "output_text", text: one.answer }] })];
   if ("over" in one) return [event({ type: "task_complete" })];
+  if ("stopped" in one) return [event({ type: "turn_aborted", reason: "interrupted" }), ...Array.from({ length: one.stopped }, (_, n) => item({ type: "function_call_output", call_id: `${call}_${n}`, output: "x".repeat(30_000) }))];
   if ("warns" in one) return [];
   return [item({ type: "function_call", name: "exec_command", call_id: call, arguments: JSON.stringify({ cmd: one.ran }) }), ...one.printed === undefined ? [] : [item({ type: "function_call_output", call_id: call, output: one.printed })]];
 });
