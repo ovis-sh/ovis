@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { Records } from "../agent.ts";
@@ -163,15 +163,16 @@ function ran(event: Json, run: unknown, at: number | null): Told[] {
   }
 }
 
-const PATCH = /[\\/]sessions[\\/]\d{4}[\\/]\d\d[\\/]\d\d[\\/][\da-f-]{36}[\\/]tool-outputs[\\/](?:[\w-]+[\\/]){0,3}[\w-]+-tool_patch\.json$/, MOST_PATCH = 8 * 1024 * 1024;
+const PATCH = /^(.*[\\/]sessions[\\/]\d{4}[\\/]\d\d[\\/]\d\d[\\/]([\da-f-]{36}))[\\/]tool-outputs[\\/](?:[\w-]+[\\/]){0,3}[\w-]+-tool_patch\.json$/, MOST_PATCH = 8 * 1024 * 1024;
 /** The lines that an edit put in and took out, which stand in a small file of its own beside the record: only there each path is whole. */
-function patched({ kind, path }: Json): Told[] {
-  // the record says where, and is taken at its word only for a file of a conversation
-  if (kind !== "tool_patch" || !PATCH.test(path)) return [];
+function patched({ kind, path }: Json, conversation: unknown): Told[] {
+  // the line says where, and is taken at its word only for a file of the conversation it is of, which no link leads out of
+  const [, folder, id] = (kind === "tool_patch" && PATCH.exec(path)) || [];
+  if (!folder || id !== conversation) return [];
   let files: Json[];
   try {
-    const { size } = lstatSync(path);
-    files = size > MOST_PATCH ? [] : jsonOf(readFileSync(path, "utf8"))["files"] as Json[];
+    if (realpathSync(path) !== realpathSync(folder) + path.slice(folder.length)) return [];
+    files = statSync(path).size > MOST_PATCH ? [] : jsonOf(readFileSync(path, "utf8"))["files"] as Json[];
   } catch { return []; }
   return files.length === 0 ? [] : [{ type: "edited", edits: files.map(({ path, hunks }) => ({ [hunks.length === 1 && hunks[0].oldLines === 0 ? "added" : "changed"]: path, patch: hunks })) }];
 }
@@ -190,7 +191,7 @@ function tell(line: Json): Told[] {
       return said(blocks, at);
     }
     case "session.fork.turn": return copied(payload["turn"]);
-    case "runtime.session": return payload["kind"] === "run" ? ran(event, payload["run_id"], at) : payload["kind"] !== "task" ? [] : event.kind === "tool_output_ref" ? patched(event.output_ref) : working(event, at);
+    case "runtime.session": return payload["kind"] === "run" ? ran(event, payload["run_id"], at) : payload["kind"] !== "task" ? [] : event.kind === "tool_output_ref" ? patched(event.output_ref, line["stream"]?.id) : working(event, at);
     case "run.model.configured": return runs(record);
     case "runtime.model_reconfigure.completed": return runs(record.effective);
     case "session.goal_control.applied": return goalIn(record.goal ?? null);

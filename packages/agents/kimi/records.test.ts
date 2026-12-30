@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "bun:test";
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Running } from "../agent.ts";
@@ -145,4 +145,16 @@ it("tells of a conversation how to go on with it, and none of a helper or of one
   const away = session();
   writeFileSync(join(away.at, "state.json"), JSON.stringify({ id: away.id, cwd: shop, title: "Old", archived: true }));
   expect(await records.about!(away.log)).toBeNull();
+});
+
+it.skipIf(process.platform === "win32")("offers no conversation that ended before the program began, whose first words may be the same, but in a list of the past", async () => {
+  const folder = join(root, "again"), old = session("{}\n", folder), hour = Date.now() / 1_000 - 3_600;
+  utimesSync(old.log, hour, hour);
+  const pid = program(), young = session("{}\n", folder);
+  expect(await records.of(pane(pid, folder))).toEqual([young.log]);
+  // its own mark says that somebody went back to it
+  mark(old.at, pid);
+  await Bun.sleep(2_100);
+  expect((await records.of(pane(pid, folder)))[0]).toBe(old.log);
+  expect((await records.of({ ...pane(pid, folder), past: true })).toSorted()).toEqual([old.log, young.log].toSorted());
 });

@@ -1,7 +1,7 @@
 import { afterAll, expect, it } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { records } from "./records.ts";
 
 const recorded = (name: string): string[] => readFileSync(new URL(`recordings/${name}.jsonl`, import.meta.url), "utf8").split(/(?<=\n)/);
@@ -35,17 +35,19 @@ it("tells a message with a picture once, and finds the picture beside the record
   expect(await records.picture!(record, entries[0]!.id, 0)).toEqual({ type: "image/png", data: Buffer.from("drawn").toString("base64") });
 });
 
-it("takes the whole paths of an edit from the file beside the record, and goes on without it", async () => {
-  const lines = recorded("1.5.5-talk"), place = join(root, "sessions", "2026", "12", "30", "01a2c538-0540-79b0-b083-eb28c83605ec", "tool-outputs", "run-1"), patch = join(place, "call_1-tool_patch.json"), changed = async (path: string): Promise<unknown[]> => {
+it("takes the whole paths of an edit from the file beside the record, and from none of another conversation or behind a link", async () => {
+  const lines = recorded("1.5.5-talk"), own = String(JSON.parse(lines.find((line) => line.includes("tool_patch.json"))!).stream.id), other = "01a2c538-0540-79b0-b083-eb28c83605ec", day = join(root, "sessions", "2026", "12", "30");
+  const inside = (id: string): string => { const folder = join(day, id, "tool-outputs", "run-1"); mkdirSync(folder, { recursive: true }); return join(folder, "call_1-tool_patch.json"); };
+  const changed = async (path: string): Promise<unknown[]> => {
     const { record } = conversation(lines.map((line) => line.replace(/"path":"[^"]*-tool_patch\.json"/, `"path":${JSON.stringify(path)}`)));
     return (await records.read(record, { files: true }))!.entries.filter(({ type }) => type === "files");
   };
-  mkdirSync(place, { recursive: true }); mkdirSync(join(root, "tool-outputs"));
-  const inside = JSON.stringify({ files: [{ path: "/home/sam/bakery/price.ts", hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-export const price = 3;", "+export const price = 4;"] }] }] });
-  for (const path of [patch, join(root, "tool-outputs", "call_1-tool_patch.json")]) writeFileSync(path, inside);
-  expect(await changed(patch)).toMatchObject([{ changed: ["/home/sam/bakery/price.ts"], lines: [{ added: 1, removed: 1 }] }]);
-  // nor is one read that lies elsewhere, whatever the record says
-  for (const path of [join(place, "gone-tool_patch.json"), join(root, "tool-outputs", "call_1-tool_patch.json"), join(place, "..", "..", "..", "..", "..", "..", "..", "tool-outputs", "call_1-tool_patch.json"), `${place}/../run-1/call_1-tool_patch.json`]) expect(await changed(path)).toEqual([]);
+  const text = JSON.stringify({ files: [{ path: "/home/sam/bakery/price.ts", hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-export const price = 3;", "+export const price = 4;"] }] }] });
+  const elsewhere = join(root, "elsewhere-tool_patch.json"), link = join(dirname(inside(own)), "link-tool_patch.json");
+  for (const path of [inside(own), inside(other), elsewhere]) writeFileSync(path, text);
+  symlinkSync(elsewhere, link);
+  expect(await changed(inside(own))).toMatchObject([{ changed: ["/home/sam/bakery/price.ts"], lines: [{ added: 1, removed: 1 }] }]);
+  for (const path of [inside(other), elsewhere, link, join(dirname(inside(own)), "gone-tool_patch.json"), `${dirname(inside(own))}/../../../${other}/tool-outputs/run-1/call_1-tool_patch.json`]) expect([path, await changed(path)]).toEqual([path, []]);
 });
 
 it("keeps what was said before a side chat out of it", async () => {

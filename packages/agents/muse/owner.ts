@@ -11,10 +11,10 @@ const TAIL = 64 * 1024, HEAD = 16 * 1024 * 1024;
 const SLACK_MS = 2_000;
 
 /** When a process began; 0 where nobody tells: then nothing is known to be its own, as a lock stays when its process has ended, and the number may be another one's by now. */
-const starts = new Map<string, { at: number; began: Promise<number> }>(), KEPT_MS = 30_000;
-function startOf(pid: number, argv: readonly string[]): Promise<number> {
+const starts = new Map<string, { at: number; began: Promise<number> }>(), KEPT_MS = 5_000;
+function startOf(pid: number, argv: readonly string[], fresh: boolean): Promise<number> {
   const key = [pid, ...argv].join(" "), known = starts.get(key);
-  if (known && Date.now() - known.at < KEPT_MS) return known.began;
+  if (known && !fresh && Date.now() - known.at < KEPT_MS) return known.began;
   if (starts.size > 500) starts.clear();
   const began = process.platform === "win32" ? Promise.resolve(0) : Bun.$`ps -o etime= -p ${pid}`.env({ ...process.env, LC_ALL: "C" }).quiet().nothrow().text().then((told) => {
     const [, days = 0, hours = 0, minutes, seconds] = /^\s*(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)\s*$/.exec(told) ?? [];
@@ -93,16 +93,16 @@ const looked = new Map<string, { at: number; found: Promise<Open[]> }>(), LOOK_M
 export function openIn({ processes }: Pick<Running, "processes">, homes: readonly string[], fresh = false): Promise<Open[]> {
   const key = JSON.stringify([processes, homes]), last = looked.get(key);
   if (last && !fresh && Date.now() - last.at < LOOK_MS) return last.found;
-  const found = lookIn(processes, homes);
+  const found = lookIn(processes, homes, fresh);
   if (looked.size > 200) looked.clear();
   looked.set(key, { at: Date.now(), found });
   found.catch(() => looked.delete(key));
   return found;
 }
-async function lookIn(processes: Running["processes"], homes: readonly string[]): Promise<Open[]> {
+async function lookIn(processes: Running["processes"], homes: readonly string[], fresh: boolean): Promise<Open[]> {
   const found: Open[] = [];
   for (const { pid, argv } of processes) {
-    const since = await startOf(pid, argv);
+    const since = await startOf(pid, argv, fresh);
     if (since) for (const day = new Date(since); day.getTime() < Date.now() + DAY_MS; day.setDate(day.getDate() + 1)) for (const home of homes) {
       const place = join(home, "sessions", dayNamed(day));
       for (const name of await names(place)) {
@@ -122,7 +122,7 @@ async function lookIn(processes: Running["processes"], homes: readonly string[])
 export async function ownRecord({ processes, past }: Pick<Running, "processes" | "past">, homes: readonly string[], fresh = false): Promise<Claim> {
   if (past) return undefined;
   for (const { pid, argv } of processes) {
-    const since = await startOf(pid, argv);
+    const since = await startOf(pid, argv, fresh);
     if (since) for (const home of homes) {
       const id = await listed(home, pid, since);
       if (!id) continue;

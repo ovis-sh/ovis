@@ -89,7 +89,9 @@ const of: Records["of"] = async (running) => {
   }));
   const rank = (path: string): number => opened.includes(path) ? 2 : named.has(path) ? 1 : 0;
   const logs = await Promise.all([...new Set([...opened, ...found.flat()])].map((path) => stat(path).then(({ mtimeMs }) => [{ path, at: mtimeMs }], () => [])));
-  return logs.flat().sort((a, b) => rank(b.path) - rank(a.path) || b.at - a.at).slice(0, past ? 100 : 20).map(({ path }) => path);
+  // one that nobody wrote to since the program began is an earlier one: it marks its own only with the first message, and that may be the same as in another before
+  const began = past ? [] : [...(await processesOf(pids)).values()].map((one) => one.began), since = began.length > 0 ? Math.min(...began) - SLACK_MS : 0;
+  return logs.flat().filter(({ path, at }) => rank(path) > 0 || at >= since).sort((a, b) => rank(b.path) - rank(a.path) || b.at - a.at).slice(0, past ? 100 : 20).map(({ path }) => path);
 };
 
 const partsOf = (content: unknown): Json[] => typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content as Json[] : [];
