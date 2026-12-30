@@ -353,6 +353,9 @@ async function standsOf(helper: string): Promise<Stands | undefined> {
   return stands;
 }
 
+/** By a conversation, as long as it was then, whether a turn goes on there. */
+const turns = new Map<string, { mark: string; goesOn: boolean }>();
+
 export const records: Records = {
   ...kept, ...joined({ ...kept, known: kept.known!, picture: kept.picture! }), about, anywhere: true, helper: helperOf,
   async own(running, records) {
@@ -364,6 +367,16 @@ export const records: Records = {
     const matches = [...new Set(paths.filter((path) => basename(path).replace(/(?:_[a-f0-9-]{36})?\.jsonl$/i, "").endsWith(`-${id}`)))];
     if (matches.length > 1) return null;
     return matches[0] ?? { begun: `${(await homeOf(running.processes)).at}#${id}` };
+  },
+  async inTurn(record) {
+    const mark = await kept.mark(record), known = turns.get(record);
+    if (known?.mark === mark) return known.goesOn;
+    // what a turn writes stands between its beginning and its end: of a long one that began further up there is nothing but that
+    const lines = (await newestOf(record, undefined, (line) => isTurn(line) || line["type"] === "response_item")).map(({ value }) => value), last = lines.findLast(isTurn);
+    const goesOn = last ? last["payload"].type === "task_started" : lines.some(({ type }) => type === "response_item");
+    if (turns.size > KEPT) turns.clear();
+    turns.set(record, { mark, goesOn });
+    return goesOn;
   },
   /** A command says by its number that it runs on, also to a script of Codex's own, which may do so in turn; only what a script prints is here. */
   async leaves(record, since) {

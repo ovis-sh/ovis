@@ -236,6 +236,17 @@ export function since(terminal: string): string | null {
   return at < 0 ? null : lines.slice(at).join("\n");
 }
 
+export const WORKS = /^[•◦] .+ • esc to interrupt\)/;
+/** What a tool printed stands under its call behind a `└`, which may be above the terminal, and a quote behind a `>`. */
+export function said(terminal: string): string {
+  const lines = linesOf(terminal), writes = lines.some((line) => WORKS.test(line));
+  let printed = true;
+  return lines.filter((line) => {
+    printed = /^ {2,}└ /.test(line) || (printed && /^(?: {4}|$)/.test(line));
+    return !printed && !(writes && /^ {2,}> /.test(line));
+  }).join("\n");
+}
+
 /** "1 background terminal running · /ps to view · /stop to close" stands over the line for messages. */
 export const leaves = (terminal: string): boolean => /^ {2}[1-9]\d* background terminals?\b/m.test(terminal);
 

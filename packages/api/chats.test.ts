@@ -912,7 +912,8 @@ it("looks at which record a Codex pane is in without a page of each that may be 
       writeFileSync(at(name), line({ type: "message", role: "user", content: [{ type: "input_text", text: `Build the till of ${name}` }] }) + Array.from({ length: 300 }, (_, m) => command(name, m)).join(""));
       list.run("INSERT INTO threads VALUES (?, ?, '/shop', 'cli', 0, ?)", [idOf(name), at(name), n]);
     }
-    const runtime = { kind: "herdr", state: async () => ({ agent: "codex", status: "working", background: false, mark: "1", since: 1 }), history: async () => [...Array.from({ length: 30 }, (_, n) => `ls a${270 + n}`), "› Ask Codex to do anything", "  gpt-6 · /shop"].join("\n"), running: async () => ({ folder: "/shop", processes: [], session: null }) } as unknown as Runtime;
+    let status = "idle";
+    const runtime = { kind: "herdr", state: async () => ({ agent: "codex", status, background: false, mark: "1", since: 1 }), history: async () => [...Array.from({ length: 30 }, (_, n) => `ls a${270 + n}`), "› Ask Codex to do anything", "  gpt-6 · /shop"].join("\n"), running: async () => ({ folder: "/shop", processes: [], session: null }) } as unknown as Runtime;
     const chats = new Chats(runtime);
     /** Which one it is in, and how many tenths of a megabyte were read to tell. */
     const look = async (): Promise<unknown[]> => {
@@ -924,7 +925,10 @@ it("looks at which record a Codex pane is in without a page of each that may be 
     const first = await look();
     // the other agent goes on: a command more in its rollout
     appendFileSync(at("b"), command("b", 300));
-    expect([first, await look()]).toEqual([[true, 23], [true, 2]]);
+    const then = await look();
+    // at work it is in no other one than that whose turn goes on: only its own is looked at
+    [status] = ["working", appendFileSync(at("b"), command("b", 301))];
+    expect([first, then, await look()]).toEqual([[true, 23], [true, 2], [true, 1]]);
   } finally {
     list.close();
     for (const [at, name] of NAMES.entries()) if (before[at] === undefined) delete process.env[name]; else process.env[name] = before[at];

@@ -156,6 +156,13 @@ export class Chats {
       if (!view || (among && !among.includes(view.record))) return { ...here, chat: null };
       return { ...here, chat: { ...view, records, conversation: nameOf(view.record), sure: true, agrees: true } };
     }
+    // One that stays in its conversation at work is in the one that it was in for certain as long as a turn goes on there, whatever
+    // its tools print, it quotes or a dialog covers, and also where the runtime does not know that it works.
+    const certain = last?.sure && (!view || view.record === known) ? known : undefined, isAtRest = status === "idle" || status === "done" || background;
+    if (certain && !beside && !isAtRest && agent.staysAtWork && (!among || among.includes(certain)) && await records.inTurn?.(certain).catch(() => false)) {
+      if (newest()) this.#known.set(pane, { ...now, record: certain, sure: true });
+      return { ...here, chat: { conversation: nameOf(certain), records, record: certain, sure: true, agrees: false } };
+    }
     // to look through all that an agent has written is much work, and most panes stand still. A record may come later than what the
     // screen shows of it, so each second counts after a change, and before something is typed. A clock that was put back counts as one.
     // One that stays in its conversation while it works changes all the time: once it is in a turn, one look at each change is enough
@@ -184,9 +191,9 @@ export class Chats {
       else paths.push(known);
     }
     const lines = await Promise.all(paths.map(async (path) => [...await this.#linesOf(records, path), ...this.writes.get(path)?.split("\n") ?? []]));
-    // what stands above the place where it started, or began a conversation, is of another one
-    const unsaid = agent.unsaid?.(terminal) ?? null, since = unsaid ?? agent.since?.(terminal) ?? null;
-    const fits = (typed: string): ReturnType<typeof belongs> => belongs(without(since ?? terminal, agent.written?.(terminal) ?? "", typed), lines, paths.indexOf(known!), just, typed, Boolean(running.session && paths[0]?.includes(running.session)));
+    // what stands above the place where it started, or began a conversation, is of another one, and what a tool printed may be anybody's
+    const unsaid = agent.unsaid?.(terminal) ?? null, since = unsaid ?? agent.since?.(terminal) ?? null, its = agent.said?.(since ?? terminal) ?? since ?? terminal;
+    const fits = (typed: string): ReturnType<typeof belongs> => belongs(without(its, agent.written?.(terminal) ?? "", typed), lines, paths.indexOf(known!), just, typed, Boolean(running.session && paths[0]?.includes(running.session)));
     const found = fits(said), sent = this.sent.get(pane);
     // what was sent just now may begin as something in another one. Until the record has it nobody can tell, and nothing is typed into the one it was
     const awaits = !said && known !== undefined && found.at >= 0 && paths[found.at] !== known && sent !== undefined && at - sent.at < SENT_MS && paths[fits(sent.text).at] === known;
