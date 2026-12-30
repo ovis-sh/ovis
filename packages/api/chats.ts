@@ -146,6 +146,8 @@ export class Chats {
     const own = !isNew && looked?.shown?.agent === agent.id && !isOther(looked.shown.pid, pid) ? looked.shown : undefined;
     const view = display && ("record" in display ? display : own && display.names(own.record!) ? { record: own.record!, check: () => display.check() } : undefined);
     const named = display && !view && "names" in display ? display : undefined, showed = display === null ? own : undefined;
+    // one that the line only names is there only as long as that says so, whatever else speaks for it
+    const checked = named && { check: () => named.check() };
     const name = isNew ? "" : view ? nameOf(view.record) : showed ? looked!.conversation : "";
     // a later look may have heard of the line sooner
     if (!beside && (this.#views.get(pane)?.order ?? 0) < order) this.#views.set(pane, { conversation: name, order, ...isNew ? {} : view ? { shown: { ...now, record: view.record, sure: true } } : showed && { shown: showed } });
@@ -177,7 +179,7 @@ export class Chats {
     const still = this.#still.get(pane), stood = still && still.stands === stands && still.at <= at ? still.from : at;
     if (isKept && last && still && still.shows === shows && at - stood >= STILL_MS && at - still.at < STILL_MS) {
       last.at = Math.max(last.at, at);
-      return { terminal, folder: running.folder, processes: running.processes, agent, program, chat: still.chat };
+      return { terminal, folder: running.folder, processes: running.processes, agent, program, chat: { ...still.chat, ...checked } };
     }
     const just = last !== undefined && at - last.at < CLOSE_MS;
     // what came last is not on the screen while somebody looks further up, and what came before a fork stands in two: it stays the one it was just now
@@ -187,7 +189,7 @@ export class Chats {
       if (named && !(record && named.names(record))) return { ...here, chat: null };
       this.#still.delete(pane);
       if (record && newest()) this.#known.set(pane, { ...now, record, sure });
-      return { terminal, folder: running.folder, processes: running.processes, agent, program, chat: record ? { conversation: nameOf(record), records, record, agrees: sure, sure } : null };
+      return { terminal, folder: running.folder, processes: running.processes, agent, program, chat: record ? { conversation: nameOf(record), records, record, agrees: sure, sure, ...checked } : null };
     }
     // of one that is named and not proven the words have to be there as well
     const paths = [...new Set(among ?? await records.of(running))].filter((path) => !named || named.names(path));
@@ -240,7 +242,7 @@ export class Chats {
       if (stands === undefined || !agreed || chat?.record !== known) this.#still.delete(pane);
       else this.#still.set(pane, { stands, from: stood, shows, at, chat: chat! });
     }
-    return { terminal, folder: running.folder, processes: running.processes, agent, program, ...!record && unsaid !== null && { unsaid: true as const }, chat };
+    return { terminal, folder: running.folder, processes: running.processes, agent, program, ...!record && unsaid !== null && { unsaid: true as const }, chat: chat && { ...chat, ...checked } };
   }
 
   async read(pane: string, { conversation, before, after, once }: From = {}): Promise<Chat> {

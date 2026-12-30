@@ -277,6 +277,34 @@ it("does not bring back the conversation before when a slow look ends after a la
   } finally { Object.assign(agent, { records: original }); }
 });
 
+it("gives away no page of a conversation that a line only named, however it was found, once that names another one", async () => {
+  const agent = agentOf("codex")!, original = agent.records!, a = "/tmp/one.jsonl", words = "Look at the login page", since = Date.now();
+  let named: string | null = null, terminal = "", leaves = false;
+  Object.assign(agent, { records: { of: async () => [a], mark: async () => "1", read: async (_: string, from?: { files?: boolean }) => {
+    if (from?.files && leaves) named = "/tmp/two.jsonl";
+    return { entries: [{ type: "text", id: "1", at: null, text: words }], shown: [words], before: null, after: "2" };
+  } } });
+  try {
+    for (const way of ["by its words", "while somebody looks further up", "as nothing has changed there"]) for (const switches of [false, true]) {
+      const chats = new Chats({
+        kind: "herdr", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }), history: async () => terminal, running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
+        displayed: async () => { const told = named; return told && { names: (record: string) => record === told, check: async () => named === told }; },
+      } as unknown as Runtime);
+      terminal = `${words}\n› Ask Codex to do anything`;
+      // it was known by its words before, as long as nothing could be read there
+      const looks = way === "by its words" ? [] : way === "as nothing has changed there" ? [0, 1_000, 10_000] : [10_000];
+      named = null;
+      leaves = false;
+      for (const at of looks) { setSystemTime(since + at); expect((await chats.read("p")).from).toBe("record"); }
+      setSystemTime(since + 11_500);
+      if (way === "while somebody looks further up") terminal = "row 1\n        ↓ Back to bottom · esc\n\n› Ask Codex to do anything";
+      named = a;
+      leaves = switches;
+      expect([way, switches, (await chats.read("p")).from]).toEqual([way, switches, switches ? "screen" : "record"]);
+    }
+  } finally { setSystemTime(); Object.assign(agent, { records: original }); }
+});
+
 it("shows neither the queue nor the limit of a conversation that the pane left during the read", async () => {
   const agent = agentOf("codex")!, original = { ...agent }, a = "/tmp/one.jsonl", b = "/tmp/two.jsonl", at = Date.now() + 60_000;
   let selected = a, switches = false;
