@@ -47,7 +47,8 @@ that page.
 
    Choose from a native `<select>` with `browser.select`, never with a click and keys: on
    a Mac the menu hears no key. A read lists its `options`, but the accessibility tree does not. Name one by exactly one of
-   `value`, `label` or `index`, and the list by `selector` or `ref`. When `more_options`
+   `value`, `label` or `index`, and the list by `selector` or `ref`. An `index` is good
+   only for the list as the latest read found it. When `more_options`
    says that some are left out, read again with that list's `selector`. In a list that
    takes several, the one you name replaces the others. A list that the page draws
    itself is no `<select>`: click it, read, then click the option.

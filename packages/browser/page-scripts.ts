@@ -379,8 +379,7 @@ const FOUND_LIST = `
   const before = list.getBoundingClientRect(), error = whyNot(list), box = list.getBoundingClientRect();
   const facts = { ...factsOf(list), moved: Math.abs(before.top - box.top) >= 1 || Math.abs(before.left - box.left) >= 1 || undefined };
   if (error) return { error, facts };
-  // as the read found them, or without one as they stand there before the page hears of anything
-  globalThis.__ovisList = { list, root: list.getRootNode(), told: told ?? new Map([...list.options].map((one, index) => [index, saysOf(one)])), path: selectorOf(list), label: labelOf(list) };
+  globalThis.__ovisList = { list, root: list.getRootNode(), told, path: selectorOf(list), label: labelOf(list) };
   list.focus({ preventScroll: true });
   return { name: labelOf(list), facts };
 `;
@@ -424,7 +423,8 @@ const choice = z.union([z.strictObject({ value: z.string().check(z.maxLength(MAX
  * Chooses an option of the list that was found last. No menu opens for it: on a Mac that is one of the system, which hears no key of the
  * DevTools Protocol. All of it is one turn of the page, so what was looked at is what is chosen from. It runs in Ovis's own world, where
  * the page has put nothing in the place of what sets an option, and the page hears of it as of a person's choice. Whether it keeps that
- * `keptScript` says. An index names the option that stood there as the list was read last, or else as it was found: none that has come in its place.
+ * `keptScript` says. An index names the option that the
+ * latest read found there, in that very element: none that has come in its place, and none of a list that this read did not have.
  */
 export const selectScript = script("select", z.tuple([choice]), (option) => `(() => {
   ${OPTIONS}
@@ -436,7 +436,7 @@ export const selectScript = script("select", z.tuple([choice]), (option) => `(()
   if (error) return { error };
   // a Mac may write the same Korean in other letters than the page
   const same = (text) => wordsOf(text.normalize("NFC")), label = wanted.label === undefined ? undefined : same(wanted.label), all = [...list.options];
-  if (wanted.index !== undefined && (all[wanted.index] && saysOf(all[wanted.index])) !== told.get(wanted.index)) return { error: "changed" };
+  if (wanted.index !== undefined && (!told || (all[wanted.index] && saysOf(all[wanted.index])) !== told.get(wanted.index))) return { error: "changed" };
   const found = all.filter((one, index) => (label !== undefined ? same(one.label) === label : wanted.value !== undefined ? one.value === wanted.value : index === wanted.index) && isShown(one));
   if (found.length !== 1) return { error: found.length === 0 ? "no_option" : "ambiguous" };
   const [option] = found, others = all.filter((one) => one.selected && one !== option);

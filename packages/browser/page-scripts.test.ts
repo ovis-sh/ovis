@@ -357,7 +357,8 @@ describe("the options of a list", () => {
 
   it("are chosen by value, label or place, and the page hears of it once", () => {
     for (const option of [{ value: "kr" }, { label: "\uB300\uD55C\uBBFC\uAD6D" }, { label: " \uB300\uD55C\uBBFC\uAD6D\n" }, { label: "\uB300\uD55C\uBBFC\uAD6D".normalize("NFD") }, { index: 1 }]) {
-      const { list, told, picks } = pageOf(COUNTRIES);
+      const { list, told, picks, reads } = pageOf(COUNTRIES);
+      reads();
       expect([option, picks(option)]).toMatchObject([option, { name: "Country", facts: { name: "Country" } }]);
       expect([list.value, told]).toEqual(["kr", ["input kr", "change kr"]]);
       // it stands there already
@@ -395,6 +396,7 @@ describe("the options of a list", () => {
       [`<input id="list" value="kr">`, { value: "jp" }, "not_select"], [`<div id="list" role="listbox"></div>`, { value: "kr" }, "not_select"], [`<p>none</p>`, { value: "kr" }, "not_found"],
     ] as const) {
       const page = pageOf(html), before = page.list?.value;
+      page.reads();
       expect([html, option, page.picks(option).error]).toEqual([html, option, error]);
       expect([page.list?.value, page.told]).toEqual([before, []]);
     }
@@ -446,6 +448,7 @@ describe("the options of a list", () => {
     several.list.addEventListener("change", () => { for (const one of Array.from(several.list.options)) one.selected = true; });
     expect([several.picks({ value: "a" }).error, await several.kept()]).toEqual([undefined, false]);
     const twins = pageOf(`<select id="list"><option value="0">None</option><option value="1">Same</option><option value="1">Same</option></select>`);
+    twins.reads();
     twins.list.addEventListener("change", () => { twins.list.options[1]!.selected = true; });
     expect([twins.picks({ index: 2 }).error, await twins.kept()]).toEqual([undefined, false]);
     for (const named of [`id="list"`, `name="slot"`]) {
@@ -496,9 +499,15 @@ describe("the options of a list", () => {
     expect([read.picks({ index: 1 }).error, read.list.value]).toEqual(["changed", ""]);
     read.reads();
     expect([read.picks({ index: 2 }).error, read.list.value]).toEqual([undefined, "kr"]);
-    // where it was not read it is the one that stood there before the page heard of anything
-    const found = pageOf(COUNTRIES);
-    expect([found.picks({ index: 1 }, ["#list"], () => { first(found); }).error, found.list.value]).toEqual(["changed", ""]);
+    // not in a list that was not read, nor in one that has come in the place of the one that was
+    expect(pageOf(COUNTRIES).picks({ index: 1 }).error).toBe("changed");
+    const anew = pageOf(COUNTRIES);
+    anew.reads();
+    anew.document.querySelector("#list")!.outerHTML = COUNTRIES;
+    first(anew);
+    expect([anew.picks({ index: 1 }).error, anew.told]).toEqual(["changed", []]);
+    anew.reads();
+    expect([anew.picks({ index: 2 }).error, (anew.document.querySelector("#list") as unknown as { value: string }).value]).toEqual([undefined, "kr"]);
     // also one that the read has only counted, and one that has come since
     for (const [what, at, index, error] of [["untouched", undefined, 70, undefined], ["another one is there", "afterbegin", 70, "changed"], ["it is new", "beforeend", 80, "changed"], ["there is none", undefined, 80, "no_option"]] as const) {
       const long = pageOf(`<select id="list">${Array.from({ length: 80 }, (_, n) => `<option value="${n}">Option ${n}</option>`).join("")}</select>`);

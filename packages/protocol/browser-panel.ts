@@ -156,7 +156,7 @@ export const ELEMENT_REFUSALS = {
   hidden: "That list is not shown.",
   covered: "Another element covers that list.",
   disabled: "That list is disabled.",
-  changed: "The options of the list have changed since that read. Read the page again.",
+  changed: "The latest read did not find that option at that index of this list. Read the page again before you name one by its index.",
   no_option: "The list has no such option. browser.read says which it has, each with its value, label and index.",
   no_index: "The accessibility tree tells no index of an option. Name it by its value or label, or read the page without accessibility.",
   ambiguous: "Several options of the list are called that. Name the one by its index.",

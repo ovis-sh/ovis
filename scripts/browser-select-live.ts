@@ -49,7 +49,7 @@ createRoot(document.getElementById("root")).render(h(Form));
 const built = await Bun.build({ entrypoints: [join(dir, "form.ts")], target: "browser", define: { "process.env.NODE_ENV": '"production"' } }), script = await built.outputs[0]!.text();
 const PAGE = `<!doctype html><meta charset="utf-8"><title>Lists</title><style>select { font-size: 16px; } #covers { position: relative; width: 200px; height: 40px; } #covers > * { position: absolute; inset: 0; }</style>
 <div id="root"></div>
-<select id="ends"><option>-</option><option>0</option><option>1</option></select><select id="later"><option>one</option><option>two</option></select><div><select id="anew"><option>one</option><option>two</option></select></div><div><select id="less"><option>one</option><option>two</option></select></div><select id="calm" aria-label="Asks no more"><option>one</option><option>two</option></select><button id="press">Press me</button><input id="write" aria-label="Write here"><div id="host"></div><div id="nameless"><select><option>one</option><option>two</option></select></div><select id="moves"><option>one</option><option>two</option></select><select id="warns"><option>one</option><option>two</option></select><input id="cv" type="file"><select id="leads"><option>one</option><option>two</option></select><select id="asks" aria-label="Asks"><option>one</option><option>two</option></select>
+<select id="ends"><option>-</option><option>0</option><option>1</option></select><select id="later"><option>one</option><option>two</option></select><div><select id="anew"><option>one</option><option>two</option></select></div><div><select id="less"><option>one</option><option>two</option></select></div><select id="calm" aria-label="Asks no more"><option>one</option><option>two</option></select><button id="redraw">Redraw</button><button id="press">Press me</button><input id="write" aria-label="Write here"><div id="host"></div><div id="nameless"><select><option>one</option><option>two</option></select></div><select id="moves"><option>one</option><option>two</option></select><select id="warns"><option>one</option><option>two</option></select><input id="cv" type="file"><select id="leads"><option>one</option><option>two</option></select><select id="asks" aria-label="Asks"><option>one</option><option>two</option></select>
 <select id="several" aria-label="Several" multiple><option value="a" selected>A</option><option value="b" selected>B</option><option value="c">C</option></select>
 <select id="groups" aria-label="Groups"><option value="0">None</option><optgroup label="Asia"><option value="1">Same</option></optgroup><optgroup label="Europe" disabled><option value="2">Same</option><option value="3">Other</option></optgroup><option hidden value="4">Hidden</option></select>
 <fieldset disabled><select id="off"><option>one</option><option>two</option></select></fieldset>
@@ -69,6 +69,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>Lists</title><style>se
   moves.addEventListener("focus", () => { moves.prepend(new Option("first " + moves.length)); });
   nameless.addEventListener("change", ({ target }) => setTimeout(() => { target.parentElement.innerHTML = target.outerHTML; }, 5));
   warns.addEventListener("focus", () => { alert("Careful"); }, { once: true });
+  redraw.addEventListener("click", () => { const other = calm.cloneNode(true); other.prepend(new Option("zero")); calm.replaceWith(other); });
   press.addEventListener("mouseenter", () => tell("over"), { once: true });
   press.addEventListener("click", () => tell("pressed"));
   write.addEventListener("input", () => tell("wrote " + write.value));
@@ -104,7 +105,11 @@ async function goes(browser: string, page: ControlledPage, own: boolean): Promis
     assert.equal(result.kind, "read");
     return (result as { page: PageRead }).page;
   };
-  const select = (id: string, option: OptionChoice) => act({ kind: "select", selector: `#${id}`, ...option });
+  const select = async (id: string, option: OptionChoice) => {
+    // an index is one of the latest read
+    if ("index" in option) await read();
+    return act({ kind: "select", selector: `#${id}`, ...option });
+  };
   const list = async (id: string) => (await read()).elements.find(({ selector }) => selector === `#${id}`)!;
   const chosen = async (id: string): Promise<unknown[]> => (await read(`#${id}`)).elements[0]!.options!.filter(({ selected }) => selected).map(({ value }) => value);
   let ends = 0;
@@ -226,6 +231,14 @@ async function goes(browser: string, page: ControlledPage, own: boolean): Promis
     await assert.rejects(select("moves", { index: 1 }), { message: ELEMENT_REFUSALS.changed });
     await hears();
   });
+  await check("a place in a list is nothing in one that the page has drawn in its stead since", async () => {
+    await read();
+    await act({ kind: "click", selector: "#redraw" });
+    await assert.rejects(act({ kind: "select", selector: "#calm", index: 1 }), { message: ELEMENT_REFUSALS.changed });
+    await select("calm", { index: 1 });
+    assert.deepEqual(await chosen("calm"), ["one"]);
+    heard = [];
+  });
   await check("a field that asked for a file gets none once the agent goes on with a list", async () => {
     await act({ kind: "click", selector: "#cv" });
     await until("it asks for a file", () => page.file());
@@ -242,7 +255,7 @@ async function goes(browser: string, page: ControlledPage, own: boolean): Promis
   });
   await check("it takes a moment", async () => {
     const began = performance.now();
-    for (let n = 0; n < 20; n++) await select("long", { index: 100 + n });
+    for (let n = 0; n < 20; n++) await select("long", { value: `v${100 + n}` });
     return `(${((performance.now() - began) / 20).toFixed(1)} ms each)`;
   });
   await hears(...Array.from({ length: 20 }, (_, n) => [`input long v${100 + n}`, `change long v${100 + n}`]).flat());
