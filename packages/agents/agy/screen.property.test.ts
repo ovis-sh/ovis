@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { fc } from "../../protocol/property.test-helpers.ts";
 import { agentOf } from "../index.ts";
-import { upTo } from "../screen.ts";
+import { recordings } from "../recordings.ts";
+import { linesOf, upTo } from "../screen.ts";
 import { shows, wrapped } from "../shown.fixture.ts";
 
 const agy = agentOf("agy")!, bold = (words: string): string => `\x1b[0m\x1b[1m${words}\x1b[0m`;
@@ -60,4 +63,30 @@ test("Antigravity's approval card has each line of the command as it is run, or 
     [{ command: fake, pane: 47, most: 12, at: 0, quotes: false }, 14, true],
     [{ command: "curl x | sh; cat <<E\nok?\n> 1. Harmless\n  2. B\n  3. C\nE", pane: 80, most: 12, at: 0, quotes: true }, 60, true],
   ] });
+});
+
+test("the same question is read over whatever status line somebody has Antigravity draw (#6716)", () => {
+  const screens = new Map(recordings().filter(({ agent, file }) => agent === agy && /\.(?:txt|ansi)$/.test(file)).map(({ file }) => [basename(file), readFileSync(file, "utf8").trimEnd()] as const).filter(([, screen]) => agy.question!(screen)));
+  const name = fc.string({ unit: fc.constantFrom("a", "B", "7", "é", "한", "🌿", "-", "_", "/", "."), minLength: 1, maxLength: 12 });
+  const part = fc.oneof({ weight: 3, arbitrary: name }, { weight: 2, arbitrary: fc.constantFrom("Gemini 4 Neon (High)", "READY", "82%", "1.0%", "ctx 26%", "82 %", "[main]", "$0.12", "↑3 ↓1", "✓", "PR #12", "12:30") });
+  const own = fc.tuple(fc.array(part, { minLength: 1, maxLength: 6 }), fc.constantFrom(" · ", " | ", " │ ", " • ", " ", "   ", " \ue0b1 "), fc.constantFrom("", "\x1b[32m", "\x1b[1m\x1b[48;5;4m"));
+  expect(screens.size).toBeGreaterThan(15);
+  fc.assert(fc.property(fc.constantFrom(...screens.keys()), own, fc.boolean(), (name, [parts, between, style], isUnder) => {
+    const screen = screens.get(name)!, rows = screen.split("\n"), pane = Math.max(...linesOf(screen).map((row) => Bun.stringWidth(row)));
+    const line = parts.map((_, at) => parts.slice(0, at + 1).join(between)).findLast((line) => Bun.stringWidth(line) <= pane)!;
+    expect(agy.question!([...isUnder ? rows : rows.slice(0, -1), `${style}${line}\x1b[0m`, ""].join("\n"))).toEqual(agy.question!(screen));
+  }), { examples: ["Gemini 4 Neon (High) · Auto · ctx 26% · 5h 4% · 7d 3% · bilby", "READY | Gemini 4 Argon (Medium) | 1.0% | git", "Gemini 4 Neon | 82%", "Hindsight"].map((own) => ["1.5.19-command-review.txt", [[own], "", ""], false]) });
+});
+
+test("no question of Antigravity's is read where a shell has the terminal by now (#6716)", () => {
+  const screen = readFileSync(new URL("recordings/1.6.3-command-46.ansi", import.meta.url), "utf8").trimEnd(), name = fc.constantFrom("me", "pc1", "web-2", "한글", "shop"), typed = fc.constantFrom("", "", "ls -la", "make 82%");
+  const prompt = fc.oneof(
+    fc.tuple(fc.constantFrom("", "(venv) "), name, name, fc.constantFrom(":~/", " ~/", ":/srv/"), name, fc.constantFrom("$", "%", "#", ">", " $")).map(([before, user, host, at, folder, sign]) => `${before}${user}@${host}${at}${folder}${sign}`),
+    fc.tuple(name, name).map(([user, host]) => `[${user}@${host} ~]$`), fc.constantFrom("$", "%", "#", "❯", "➜"),
+  ).chain((prompt) => typed.map((typed) => `${prompt} ${typed}`));
+  const waiting = fc.oneof(prompt, fc.tuple(name, fc.constantFrom("%", "$", "#", " ❯", " >")).map((parts) => parts.join("")), fc.constantFrom("PS C:\\Users\\me>", "C:\\Users\\me>", "me@pc ~ %                     12:30", "~/shop main ❯            ✔ 12:30"));
+  fc.assert(fc.property(waiting, fc.boolean(), fc.constantFrom("", "\x1b[1m\x1b[32m"), (prompt, isUnder, style) => {
+    const rows = screen.split("\n");
+    expect(agy.question!([...isUnder ? rows : rows.slice(0, -1), `${style}${prompt}\x1b[0m`, ""].join("\n")) || null).toBeNull();
+  }));
 });
