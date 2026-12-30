@@ -1053,7 +1053,7 @@ export const THUMB_WAYS: Ways = {
     await until(async () => { const under = (await foot.boundingBox())!.y - await bottom(); return under >= 8 && under <= 24; });
   } },
 
-  "what stands at the end of a terminal keeps clear of the home bar that lies over it, and leaves no room for one over another pane or the line at the foot of the page": { on: "chromium", device: { platform: "MacIntel", touch: 5 }, async walk({ page, pc, open }) {
+  "what stands at the end of a terminal keeps clear of the home bar that lies over it, and leaves no room for one over another pane or the line at the foot of the page (#943)": { on: "chromium", device: { platform: "MacIntel", touch: 5 }, async walk({ page, pc, open }) {
     pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
     pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", "export", "retry"], tabs: ["pay-tab"] });
     for (const pane of ["pay", "export", "retry"]) pc.terminal(pane).print("$ ");
@@ -1084,7 +1084,7 @@ export const THUMB_WAYS: Ways = {
     }
   } },
 
-  "on a phone that is no higher than 700 px the only tab of a workspace takes no row, and the menu of the page has what that offers": { async walk({ page, pc, open }) {
+  "on a phone that is no higher than 700 px the only tab of a workspace takes no row, and the menu of the page has what that offers (#2622)": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const space = pc.entities.get("workspace:checkout") as Workspace, strip = page.getByRole("navigation", { name: space.name }), sheet = page.getByRole("dialog"), entry = (name: string): Locator => sheet.getByRole("button", { name, exact: true });
     // the part that has the menu of a tab comes last of all, and what leads to that is there before
