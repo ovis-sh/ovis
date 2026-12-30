@@ -1,5 +1,7 @@
 import { basename, dirname, join } from "node:path";
 import type { Claim } from "../../../packages/agents/agent.ts";
+import { agentOf } from "../../../packages/agents/index.ts";
+import { codex } from "../../../packages/agents/codex/agent.ts";
 import { selected as opencodeRecord } from "../../../packages/agents/opencode/records.ts";
 import type { Running, Runtime } from "../../../packages/api/runtime.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
@@ -146,7 +148,7 @@ export async function heldBy(agent: string, pane: string, running: Running, kind
 export const proving = (own: Runtime): Runtime => ({
   ...own,
   async displayed(pane, agent, pid) {
-    return agent === "codex" ? codexDisplayedThread(own.own?.(pane) ?? pane, pid) : undefined;
+    return agentOf(agent) === codex ? codexDisplayedThread(own.own?.(pane) ?? pane, pid) : undefined;
   },
   async running(pane) {
     const running = await own.running(pane);
