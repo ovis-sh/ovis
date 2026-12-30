@@ -282,8 +282,10 @@ export const covers = (screen: Screen): boolean => { const lines = linesOf(scree
 
 /** Its name stands over a new conversation; a command is no word to the model. */
 export const unsaid = (terminal: string): string | null => {
-  const under = unsaidUnder(terminal, /^(?: ▝▜▄ {5})? *Gemini CLI v\d[\w.-]*$/, /^ ?(?:[>*!]|\(r:\)) (?!\/)/);
-  return under !== null && !/^ ?(?:✦|\$) /m.test(under) ? under : null;
+  const SAID = /^ ?(?:[>*!]|\(r:\)) (?!\/)/, under = unsaidUnder(terminal, /^(?: ▝▜▄ {5})? *Gemini CLI v\d[\w.-]*$/, SAID), lines = linesOf(under ?? "");
+  // its own line is gone while it asks something, and has nothing under it that says that it works: then the one that is left is somebody's
+  const after = lines.slice(lines.findLastIndex((line) => SAID.test(line)) + 1), isTheirs = after.length < lines.length && after.some((line) => /^ ?[╭╰│]/.test(line) || WORKS.test(line));
+  return under !== null && !isTheirs && !/^ ?(?:✦|\$) /m.test(under) ? under : null;
 };
 /** It counts the commands that it left running beside its mode. */
 export const leaves = (terminal: string): boolean => /^ .*(?:^| {2,}|· )[1-9]\d* Background process(?:es)?(?:$| ·)/m.test(terminal);

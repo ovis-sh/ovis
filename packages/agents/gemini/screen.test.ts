@@ -112,6 +112,9 @@ it("knows a conversation in which nobody has said anything, and the commands it 
   const plain = (name: string): string => Bun.stripANSI(recorded(name));
   expect(["first", "first-46", "draft-lines"].map((name) => unsaid(plain(name)) !== null)).toEqual([true, true, true]);
   expect(["queued", "minimal-draft", "approve", "yolo"].map((name) => unsaid(plain(name)))).toEqual([null, null, null, null]);
+  // its own line is gone where it asks right after the first words, or stands under what says that it works
+  const trust = "╭──────────────╮\n│ Trust this?  │\n╰──────────────╯", top = " ▝▜▄     Gemini CLI v0.74.1\n\n", works = " ⠇ Thinking... (esc to cancel, 2s)";
+  expect([plain("ask-filled"), `${top} > Look\n\n${works}`, `${top}${trust}`, `${top} > /model\n${trust}`, `${top}${works}\n > Look`].map((screen) => unsaid(screen) !== null)).toEqual([false, false, true, true, true]);
   const mode = " Shift+Tab to accept edits                             1 skill · 1 Background process";
   expect([leaves(mode), leaves(mode.replace(" · 1 Background process", "")), leaves("✦ I left 1 Background process")]).toEqual([true, false, false]);
 });

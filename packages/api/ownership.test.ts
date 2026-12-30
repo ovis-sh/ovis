@@ -134,17 +134,23 @@ for (const agent of agents) {
   });
 }
 
-it("shows nothing of the conversation before while Gemini still names that over the empty screen of a new one, and writes into the new one", async () => {
+it("shows nothing of the conversation before while Gemini still names that over the empty screen of a new one, and has the new one with its first words", async () => {
   const agent = AGENTS.find(({ id }) => id === "gemini")!, t = trial(agent, 2);
   try {
     const chats = new Chats(t.runtime);
     t.prove(t.a);
     expect((await chats.find("p")).chat).toMatchObject({ record: t.a, sure: true });
     // its list of what was typed may lack the /clear, where another one wrote it at once
-    t.shows(Bun.stripANSI(await Bun.file(join(import.meta.dir, "../agents/gemini/recordings/0.74.1-first.ansi")).text()));
+    const screen = async (name: string): Promise<string> => Bun.stripANSI(await Bun.file(join(import.meta.dir, `../agents/gemini/recordings/0.74.1-${name}.ansi`)).text());
+    t.shows(await screen("first"));
     expect(await chats.find("p")).toMatchObject({ chat: null, unsaid: true });
     expect(await chats.read("p")).toMatchObject({ conversation: null, entries: [] });
     expect([await chats.hasLeft("p", nameOf(t.a)), await chats.hasLeft("p", null)]).toEqual([true, false]);
+    // it asks something before it has answered a word, and its own line is gone
+    t.prove(t.b);
+    t.shows(await screen("ask-filled"));
+    expect((await chats.find("p")).chat).toMatchObject({ record: t.b, sure: true });
+    expect([await chats.hasLeft("p", nameOf(t.b)), await chats.hasLeft("p", nameOf(t.a))]).toEqual([false, true]);
   } finally { t.restore(); }
 });
 
