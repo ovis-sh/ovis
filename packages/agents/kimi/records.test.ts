@@ -61,7 +61,8 @@ it.skipIf(process.platform === "win32")("knows a conversation that has said noth
   const parent = program(["sh", "-c", "sleep 60 & echo $!; wait"]), out = children.at(-1)!.stdout as ReadableStream<Uint8Array>;
   const child = Number(new TextDecoder().decode((await out.getReader().read()).value)), none = session(null);
   mark(none.at, child);
-  expect(await records.own!(pane(parent), [], true)).toEqual({ begun: none.log });
+  // the end of the one above does not end it
+  try { expect(await records.own!(pane(parent), [], true)).toEqual({ begun: none.log }); } finally { process.kill(child); }
 });
 
 it.skipIf(process.platform === "win32")("takes no mark that a program left which had the same number before", async () => {
