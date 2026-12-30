@@ -23,9 +23,9 @@ import { type BoxProps, type Ends, Frame, Note, OpenFiles, TOOL } from "./frame.
 import { Arrives } from "./arrives.ts";
 import { withBack, withNext } from "./back.ts";
 import { change } from "./change.ts";
-import { boxWidth, BROWSER, type Open, type Place, SHOWN, thingAt } from "./open.ts";
+import { boxesOf, boxWidth, BROWSER, type Open, type Place, SHOWN, thingAt } from "./open.ts";
 import { canReopen, close, reopen } from "./closed.ts";
-import { frontOf, openBy, tabsIn, toSide, visibleFolder, withFront } from "./with-open.ts";
+import { frontOf, openBy as opens, tabsIn, toSide, visibleFolder, withFront } from "./with-open.ts";
 import { WebBox } from "./web.tsx";
 import { AgentBox, type Beside } from "./agent.tsx";
 import { Leads as Lead } from "../tiles/lead.ts";
@@ -50,17 +50,16 @@ export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
   return kind === "file" ? <FileBox key={key} {...given} at={what} named={named} /> : kind === "web" ? <WebBox key={key} {...given} at={what} /> : kind === "helper" ? <HelperBox key={key} {...given} at={what} /> : <ChangesBox key={key} {...given} />;
 }
 
-export { canReopen, openBy, reopen, toSide };
-/** Closes the folder that `link` leads to where that is in sight, for the button that opens and closes it; not while somebody writes in it. */
-export function closesFolder(link: Element, pane: Pane | undefined, home: string, at: string, open: readonly Open[], busy: ReadonlySet<number>): boolean {
-  const folder = pane && link.hasAttribute("data-toggle-folder") ? visibleFolder(open, { pane: pane.id, at: fixed(pane, at) }) : undefined;
-  if (!folder || busy.has(folder.id)) return false;
-  close(home, folder.id);
-  return true;
+export { canReopen, reopen, toSide };
+/** Opens what a link leads to. `stands`: the boxes were in sight as it was pressed, and then the button of a folder closes the one that is, unless somebody writes in it. */
+export function openBy(link: HTMLElement, pc: PcView, home: string, place: Place, busy: ReadonlySet<number>, large: boolean, stands: boolean): void {
+  const pane = paneOf(pc, place.pane), folder = pane && stands && !large && link.dataset["toggleFolder"] !== undefined ? visibleFolder(boxesOf(home), { pane: pane.id, at: fixed(pane, place.at) }) : undefined;
+  if (folder && !busy.has(folder.id)) close(home, folder.id); else opens(link, pc, home, place, busy, large);
 }
-/** What goes on by itself beside the pane of the address, `front`: who goes where from what is shown there, and that the page its agent uses comes. A phone on its side is wide, and has no room for that all the same. */
-export function Leads({ home, covered, met, ...given }: Parameters<typeof Lead>[0] & Pick<Parameters<typeof Arrives>[0], "home" | "covered" | "met">) {
+/** What goes on by itself beside the pane of the address, `front`: who goes where from what is shown there, the key that opens again what was closed last, and that the page its agent uses comes. A phone on its side is wide, and has no room for that all the same. */
+export function Leads({ home, covered, met, busy, ...given }: Parameters<typeof Lead>[0] & Pick<Parameters<typeof Arrives>[0], "home" | "covered" | "met"> & { busy: RefObject<Set<number>> }) {
   const { pcs, front, place } = given, pc = pcAt(pcs, front), pane = pc && paneOf(pc, front.slice(pc.address.length + 1));
+  useKey("reopen", !covered && pc && canReopen(home) ? () => reopen(home, (id) => paneOf(pc, id) !== undefined, [...busy.current]) : undefined);
   return <><Lead {...given} />{pc && pane && home && !PHONE && !placeAt(pcs, place) && <Arrives {...{ pc, pane, home, covered, met }} />}</>;
 }
 /** Takes a file from its page to a box beside its pane; what was closed last opens there too. */
