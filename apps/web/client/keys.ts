@@ -162,6 +162,8 @@ export function press(key: Key, waits = false): boolean {
   act?.();
   return act !== undefined;
 }
+/** Whoever has gone on to something else waits for that key no more. */
+export function callOff(key: Key): void { if (awaited === key) awaited = undefined; }
 
 /** The key as it is written on a keyboard: `Ctrl+Shift+K`, or `⇧⌘K` on a Mac. None is, where somebody chose it for another one. With `label`, that label with the key beside it. */
 export function written(key: Key): string | undefined;

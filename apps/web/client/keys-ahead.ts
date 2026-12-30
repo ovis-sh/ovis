@@ -7,7 +7,7 @@ export interface Taken { field: HTMLTextAreaElement; /** Who had the keyboard be
 type Part = Pick<typeof import("./typed-ahead.ts"), "typeAhead" | "letGo" | "leadTo" | "leave"> & { taking: () => string | undefined };
 
 /** So long at most a menu that closes hands the keyboard on by itself. */
-const CLOSES_MS = 500;
+export const CLOSES_MS = 500;
 const usePart = later(() => import("./typed-ahead.ts"));
 let part: Part | undefined, waits: { as: string; taken: Taken; leads?: readonly [pane: string, to: string] } | undefined;
 /** Fetches the rest, for a screen from which a terminal can be made. */
