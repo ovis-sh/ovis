@@ -54,7 +54,8 @@ const HELPERS = String.raw`
   const nameOf = (element) => {
     const button = element.type === "submit" || element.type === "button";
     const said = element.getAttribute("aria-label") ?? (element.labels && element.labels[0] ? element.labels[0].innerText : null)
-      ?? (element.innerText || element.placeholder || (button ? element.value : "") || (element.localName === "svg" && element.querySelector("title")?.textContent) || element.getAttribute("title") || element.getAttribute("alt") || "");
+      ?? (element.innerText || element.placeholder || (button ? element.value : "") || (element.localName === "svg" && element.querySelector("title")?.textContent) || element.getAttribute("title") || element.getAttribute("alt")
+        || (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || "").join(" "));
     return said.replace(/\s+/g, " ").trim().slice(0, 80);
   };
 `;
@@ -121,8 +122,8 @@ const HINTS = String.raw`
       if (known.has(element)) continue;
       const style = getComputedStyle(element);
       if (style.display === "none") continue;
-      const has = hand(style), list = element.matches(LIST), its = has && !handed && !list && shown(element);
-      const may = its || (!list && signed(element, style) && shown(element)), named = may && nameOf(element) !== "";
+      const has = hand(style), list = element.matches(LIST), its = has && !handed && !list && drawn(element);
+      const may = its || (!list && signed(element, style) && drawn(element)), named = may && nameOf(element) !== "";
       // what has no name leaves the hand to a picture in it that has one; and what a picture is drawn of is no control
       if (element.localName !== "svg") into(element, has && (handed || (its && named)));
       // a label is told of by its field, where that can be seen
@@ -149,8 +150,10 @@ export const readPageScript = script("read", z.tuple([z.nullable(words), count, 
     const style = getComputedStyle(element);
     return box.width > 0 && box.height > 0 && style.visibility !== "hidden" && style.display !== "none";
   };
+  // a page may draw a field of its own over a transparent one, which hears the click; what else is transparent is not there for now
+  const drawn = (element) => shown(element) && element.checkVisibility({ opacityProperty: true });
   ${HINTS}
-  const controls = [...root.querySelectorAll(${JSON.stringify(CONTROLS.join(", "))})].filter(shown), told = [];
+  const controls = [...root.querySelectorAll(${JSON.stringify(CONTROLS.join(", "))})].filter((element) => element.matches(${JSON.stringify(CONTROLS[0])}) ? shown(element) : drawn(element)), told = [];
   const tell = (some) => {
     for (const element of some) {
       if (told.length >= ${maxElements}) return;

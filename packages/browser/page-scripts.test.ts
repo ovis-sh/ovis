@@ -99,6 +99,7 @@ function reads(html: string, { selector = null, most = 200 }: { selector?: strin
       const side = this.closest("[hidden]") || this.hasAttribute("data-flat") ? 0 : 10;
       return { left: 0, top: 0, right: side, bottom: side, width: side, height: side };
     } as never;
+    window.Element.prototype.checkVisibility = function (this: One, { opacityProperty = false } = {}) { return !opacityProperty || this.closest("[data-clear]") === null; } as never;
     const page = runInNewContext(String(readPageScript(selector, 1_000, most)), { document, NodeFilter: window.NodeFilter, Node: window.Node, CSS: { escape: (id: string) => id }, getComputedStyle: styleOf, innerWidth: 100, innerHeight: 100, location: { href: "" } }) as { elements: { selector: string; name: string }[] };
     // each is found again by its selector, and once
     expect(new Set(page.elements.map((one) => document.querySelector(one.selector))).size).toBe(page.elements.length);
@@ -161,6 +162,16 @@ it("never leaves out a button or a field for the options of a long list, and tel
   expect(reads(`${list}<div role="switch">Remote</div><input aria-label="Name"><span style="cursor: pointer">Maybe</span>`)).toEqual([...options.slice(0, 198), "Remote", "Name"]);
   // who asks for the list alone has all that may be told
   expect(reads(`${list}<button>Submit</button>`, { selector: "#list" })).toEqual(options.slice(0, 200));
+});
+
+it("passes over what the page has made transparent, but for a field, which it may draw anew over that", () => {
+  const list = `<div data-clear>${`<div role="option">Gone</div>`.repeat(200)}<span style="cursor: pointer">Gone</span></div>`;
+  expect(reads(`${list}<div role="option">Seoul</div><span style="cursor: pointer">Apply</span>`)).toEqual(["Seoul", "Apply"]);
+  expect(reads(`<label style="cursor: pointer"><input type="checkbox" aria-label="Agree" data-clear>Agree</label>`)).toEqual(["Agree"]);
+});
+
+it("names what has no words of its own by those that it points to", () => {
+  expect(reads(`<b id="one">Close</b><i id="two" hidden>window</i><svg aria-labelledby="one  two gone" style="cursor: pointer"></svg><button aria-labelledby="one"></button><button aria-labelledby="one">Send</button><svg aria-labelledby="gone" style="cursor: pointer"></svg>`)).toEqual(["Close window", "Close", "Send"]);
 });
 
 it("finds a picture that can be clicked where it has a name, and looks at nothing that it is drawn of", () => {
