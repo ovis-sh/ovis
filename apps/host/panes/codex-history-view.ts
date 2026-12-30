@@ -5,7 +5,7 @@ import { OVIS_CODEX_SOURCE } from "../../../packages/protocol/live-session.ts";
 import { servesCommands } from "../approvals/codex.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { codexResumeObservation } from "../agents/codex/codex-resume-hint.ts";
-import { codexDisplayProcess, codexDisplayRollout, codexThreadView } from "../agents/codex/codex-display.ts";
+import { codexDisplayProcess, codexDisplayRollout, codexThreadView, namesRollout } from "../agents/codex/codex-display.ts";
 import { statusContradicts } from "../agents/codex/codex-display-status.ts";
 import { loadedCodexView, type LoadedView } from "../agents/codex/codex-display-store.ts";
 import { UUID } from "../agents/codex/codex-transcript-parser.ts";
@@ -143,27 +143,26 @@ function displayGuard(paneId: string, terminalId: string, socket: string) {
 }
 
 /** Resolve the main thread independently of message text. Keep this binding
- * local to one read, so a reused pane or a switch invalidates the result. */
+ * local to one read, so a reused pane or a switch invalidates the result.
+ * Where nothing proves the thread that is named, tell whether it is the one
+ * of a record. Null says only that no thread can be read now. */
 export async function codexDisplayedThread(paneId: string, pid: number) {
   const socket = herdrSocketPath(), pane = await paneGet(paneId, socket), terminal = pane.terminal_id;
   const guard = displayGuard(paneId, terminal, socket);
-  const inspect = async (current: HerdrPane): Promise<DisplayFile | null | undefined> => {
-    if (terminal.includes("/") || current.terminal_id !== terminal || current.agent_session?.source === OVIS_CODEX_SOURCE || !guard.live()) return null;
-    const match = await codexThreadView(current, guard.hint);
-    if (!guard.accepts(pid) || !guard.live()) return null;
-    if (!match) return match;
-    if (!match.view || match.view.parent || match.pid !== pid) return null;
-    return { ...match, ...match.view, terminal };
+  const isHere = (current: HerdrPane) => !terminal.includes("/") && current.terminal_id === terminal && current.agent_session?.source !== OVIS_CODEX_SOURCE && guard.live();
+  const inspect = async (current: HerdrPane) => {
+    const view = isHere(current) ? await codexThreadView(current, guard.hint, pid) : null;
+    if (!isHere(current)) return null;
+    return view && { ...view, path: view.item !== null && guard.accepts(view.pid) ? view.path : undefined };
   };
   const first = await inspect(pane);
   if (!first) return first;
-  return {
-    record: first.path,
-    async check() {
-      const now = await inspect(await paneGet(paneId, socket));
-      return !!now && sameDisplay(now, first);
-    },
+  const check = async () => {
+    const current = await paneGet(paneId, socket), now = await inspect(current);
+    if (!now) return now === null && isHere(current);
+    return now.pid === first.pid && now.birth === first.birth && (now.path && first.path ? now.path === first.path : now.item === first.item);
   };
+  return first.path ? { record: first.path, check } : { names: (record: string) => namesRollout(first.item, record), check };
 }
 
 /** Keep this fallback out of paneTranscript, which selects files for prompts and command outcomes. */

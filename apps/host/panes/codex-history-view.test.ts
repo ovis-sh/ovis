@@ -894,6 +894,19 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     }
   });
 
+  it("names the main thread for its chat in every layout of a side chat, and nobody while the side chat has the keys", async () => {
+    let screen = "";
+    using _pane = spyOn(herdr, "paneGet").mockResolvedValue((await herdr.sessionSnapshot()).panes[0]!);
+    using _read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: screen, truncated: false }) as never);
+    writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+    for (const [name, shown] of Object.entries(layouts())) {
+      screen = shown;
+      const view = await codexDisplayedThread("t1", foreground);
+      const named = !view ? view : "record" in view ? view.record : [main, side].filter((id) => view.names(file(id)));
+      expect([name, named, await view?.check()]).toEqual([name, name.includes(": main") ? file(main) : [], true]);
+    }
+  });
+
   it("refuses a side chat alone on the screen that it cannot prove", async () => {
     using display = await displayOf();
     const all = layouts(), screen = all["herdr-core, 90 columns: side"]!, inline = all["herdr-core, 110 columns, --no-alt-screen: side"]!;
@@ -1138,7 +1151,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
     expect(await codexDisplayedThread("t1", foreground + 1)).toBeNull();
     const view = await codexDisplayedThread("t1", foreground);
-    expect(view?.record).toBe(file(main));
+    expect(view).toMatchObject({ record: file(main) });
     expect(await view?.check()).toBe(true);
     screen = footer(main).replace("← for agents · ? for shortcuts", "New activity · Earlier messages available.  enter/esc latest · ? shortcuts");
     expect(await view?.check()).toBe(true);
