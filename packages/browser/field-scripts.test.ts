@@ -199,6 +199,16 @@ describe("a field whose text is to be replaced", () => {
     expect(await Promise.all([took("    run()"), took("run()\n\n"), took("    run()", "    run()"), took("run()")])).toEqual([{ error: "untaken" }, { error: "untaken" }, null, null]);
   });
 
+  it("has not taken a text that stands beside the old one", async () => {
+    const took = async (html: string, has: string) => (await replaces(html, { text: (window) => {
+      const it = window.document.querySelector("#it") as unknown as HTMLInputElement;
+      it.dispatchEvent(Object.assign(new window.Event("beforeinput", { bubbles: true }), { data: "new" }) as never);
+      if (it.localName === "input") it.value = has; else it.textContent = has;
+    } })).said;
+    for (const html of [`<input id="it" value="old">`, `<div id="it" contenteditable="">old</div>`]) expect(await Promise.all([took(html, "oldnew"), took(html, "newold"), took(html, "new")])).toEqual([{ error: "untaken" }, { error: "untaken" }, null]);
+    expect(await took(`<input id="it" value="">`, "new")).toBeNull();
+  });
+
   it("has not taken a text of which it keeps the beginning alone, but one that it writes in its own way", async () => {
     const took = async (data: string, has: string, html = `<input id="it" value="old">`) => (await replaces(html, { text: (window) => {
       const it = window.document.querySelector("#it") as unknown as HTMLInputElement;

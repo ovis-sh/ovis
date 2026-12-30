@@ -155,7 +155,11 @@ export const replaceFieldScript = script("replace-field", z.tuple([z.nullable(wo
   for (const type of others) addEventListener(type, ends, true);
   kept.has = () => host.isConnected && focused() === host;
   kept.isTaken = () => {
-    if (written || element.isConnected) { const now = own(); return now !== had || now === wanted; }
+    if (written || element.isConnected) {
+      const now = own();
+      // an editor with a caret of its own may have put the text beside what it had
+      return now === wanted || (now !== had && (!had || !wanted || (now !== had + wanted && now !== wanted + had)));
+    }
     return host.isConnected && wanted !== undefined && times(wanted) >= Math.max(1, stood + (had === wanted ? 0 : 1));
   };
   // a field that takes so many letters keeps the first of them
