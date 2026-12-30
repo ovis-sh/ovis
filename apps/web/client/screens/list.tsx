@@ -30,6 +30,7 @@ import { countOf } from "../run.ts";
 import { foundIn } from "./found.ts";
 import type { AskedRow, Written } from "./list-menu.tsx";
 import { useHold } from "./hold.ts";
+import type { Standing } from "./pauses.ts";
 import { Asks, Behind, BUTTON, keyOf, openIn, type Place, ROW, SIGN, SMALL, State, TREE, troubleIn } from "./rows.tsx";
 import { Naming } from "./tabs.tsx";
 import type { NewSpace } from "./plus.tsx";
@@ -49,10 +50,10 @@ const useCollie = later(() => import("./collie.tsx"));
 const OPENS = "hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semibold aria-[current]:text-strong";
 
 /** The workspaces of every PC with their worktrees, and below them every agent. `chosen` is the one beside it that somebody is in, `front` that of the address, and `hide` folds the list away. */
-export function List({ pcs: all, outbox, drafts, read, chosen, front, covered, hide, newSpace }: ScreenProps & { chosen?: string | undefined; front?: string | undefined; hide?: (() => void) | undefined; newSpace: NewSpace }) {
+export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, covered, hide, newSpace }: ScreenProps & { stand: Standing; chosen?: string | undefined; front?: string | undefined; hide?: (() => void) | undefined; newSpace: NewSpace }) {
   const pcs = shownOf(all), own = ownOf(all);
   // nobody knows what an agent does on a PC that is off
-  const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, backgroundCount: undefined, since: undefined, context: undefined, plan: undefined } : pane);
+  const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, backgroundCount: undefined, since: undefined, context: undefined, plan: undefined } : stand.get(`${pc.address}|${pane.id}`)!.shown);
   const sent = useSyncExternalStore(outbox.subscribe, outbox.items);
   const seen = useSyncExternalStore(read.subscribe, read.panes);
   useSyncExternalStore(placings.subscribe, placings.now);
