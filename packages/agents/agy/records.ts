@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { Entry } from "../../wire/v1.ts";
 import type { Claim, Picture, Records, Running, Stretch } from "../agent.ts";
 import { homedir } from "../homes.ts";
-import { type Json, jsonlRecords, type Named, type NoteKind, pictureOf, planOf, type Told } from "../jsonl.ts";
+import { type Json, jsonlRecords, type Named, newestOf, type NoteKind, pictureOf, planOf, type Told } from "../jsonl.ts";
 import { readStore } from "../stores.ts";
 import type { Work } from "../work.ts";
 import { chosenIn, modelOf } from "./models.ts";
@@ -243,6 +243,20 @@ function filled(page: Stretch | null, work?: Work, fresh = false): Stretch | nul
   return page && { ...page, entries: entries!, ...work?.runs && (fresh || page.runs) && { runs: work.runs } };
 }
 
+/** An answer that somebody stopped, and the failure of the agent itself, as where the model's service cannot be reached. */
+const STOPPED = 6, FAILURE = 17;
+/** How the last turn ended, where that is a step in its database which the record has no line of; undefined where it is not told there. */
+async function endIn(record: string): Promise<{ failed: boolean } | undefined> {
+  const folder = join(record, "../../.."), store = join(folder, "../../conversations", `${basename(folder)}.db`);
+  try {
+    const last = readStore(store, (store) => store.query<{ step: number; status: number; type: number }, []>("SELECT idx AS step, status, step_type AS type FROM steps ORDER BY idx DESC LIMIT 1").get());
+    if (last?.status !== STOPPED && last?.type !== FAILURE) return undefined;
+    // a command in the background that was stopped has a line, and the turn goes on past it
+    const line = (await newestOf(record, undefined, () => true)).at(-1)?.value["step_index"] as number;
+    return line < last.step ? { failed: last.type === FAILURE } : undefined;
+  } catch { return undefined; /* there is none yet, or it is another version's */ }
+}
+
 export const records: Records = {
   ...kept, anywhere: true, holds: true, own: ownRecord,
   async read(record, from = {}) {
@@ -259,8 +273,9 @@ export const records: Records = {
     return about.isFile() && about.size <= MOST ? pictureOf((await file.readFile()).toString("base64")).pictures?.[0] ?? null : null;
   },
   async work(record, far) {
-    const work = await kept.work(record, far), { workers, complete } = swarmOf(record);
-    Object.assign(work, { workers, unread: !complete });
+    const work = await kept.work(record, far), { workers, complete } = swarmOf(record), end = work.activity?.working ? await endIn(record) : undefined;
+    // the next line of the record says anew whether it works
+    Object.assign(work, { workers, unread: !complete, ...end && { activity: { ...work.activity, working: false, ...end } } });
     return work;
   },
   async helper(record, task) {
