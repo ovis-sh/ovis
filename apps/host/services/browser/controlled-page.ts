@@ -83,6 +83,8 @@ export interface PageWindow {
   navigate(url: string, signal?: AbortSignal): Promise<void>;
   /** asks the page itself for its address and title, which waits for one on its way: what was just done there may have changed them */
   look(): Promise<void>;
+  /** Viewer feedback affects only this window's motion frames. */
+  setCongested?(congested: boolean): void;
   evaluate(script: string | Script): Promise<unknown>;
   /** Runs a host-owned script in Ovis's isolated world. */
   evaluateInWorld?: (script: Script, signal?: AbortSignal) => Promise<unknown>;
@@ -164,6 +166,7 @@ const LOAD_WAIT_MS = 30_000;
 const FRAME_GAP_MS = 33;
 const FRAMES_AHEAD = 3;
 const FRAME = { format: "jpeg", quality: 60 };
+const CLEAR = { format: "jpeg", quality: 65 }, BUSY = { format: "jpeg", quality: 40 };
 const CATCH_UP_FRAME = { format: "webp" };
 /** What is done in a page that has just come waits so long at most for the first that is drawn of it. */
 const DRAWS_MS = 1_000;
@@ -692,7 +695,18 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
   // all of it before it runs, for which whoever opened it stands still: it has its size and is heard from its first script on
   const begins = [call("Emulation.setFocusEmulationEnabled", { enabled: true })];
   setView();
-  begins.push(call("Page.startScreencast", FRAME));
+  begins.push(call("Page.startScreencast", far ? FRAME : CLEAR));
+  let low = false, changing = false, nextChange = -Infinity;
+  // Chrome can change the encoder on an active cast. Stopping it can lose all
+  // frames during navigation. Reconsider at the next frame, at most once per 2 s.
+  const setCongested = (wanted: boolean): void => {
+    if (far || !front || wanted === low || changing || gone.signal.aborted || performance.now() < nextChange) return;
+    changing = true;
+    nextChange = performance.now() + 2_000;
+    void call("Page.startScreencast", wanted ? BUSY : CLEAR).then(() => { low = wanted; }, () => {
+      // If the page is navigating, try again on a later frame.
+    }).finally(() => { changing = false; });
+  };
   // it may be closed before it runs
   for (const one of begins) one.catch(() => undefined);
   /** what is to be over before it runs */
@@ -727,6 +741,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
     way,
     size: () => ({ width: view.width, height: view.height }),
     view: sized,
+    setCongested,
     shows(next) {
       front = true;
       ask("Page.bringToFront");
