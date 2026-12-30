@@ -3,6 +3,7 @@
  * records. The herdr-core adapter turns them into herdr's frames.
  */
 
+import { reportedPaneTitle } from "../protocol/pane-title.ts";
 import { isAgentAtRest } from "../protocol/agent-status.ts";
 import type { AgentStatus } from "../protocol/runtime-api.ts";
 import type { CoreStatusTime } from "../protocol/protocol.ts";
@@ -28,7 +29,7 @@ function shownFacts(report: unknown, agent: string | null): string {
   };
   const facts = reportedFacts(status);
   // the title that a pane has from the report (snapshot.ts `paneOf`)
-  const title = agent === "agy" && typeof report["title"] === "string" && report["title"].trim();
+  const title = reportedPaneTitle(agent, report["title"]);
   return JSON.stringify([facts.agent_kind ?? null, facts.agent_message ?? null, facts.agent_progress ?? null, title || null]);
 }
 const NO_FACTS = JSON.stringify([null, null, null, null]);

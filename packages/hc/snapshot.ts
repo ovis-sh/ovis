@@ -1,3 +1,4 @@
+import { reportedPaneTitle } from "../protocol/pane-title.ts";
 import type { AgentInfo, AgentSessionInfo, AgentStatus, PaneInfo, PaneLayoutSnapshot, PaneProcessInfo, SessionSnapshot, TabInfo, WorkspaceInfo } from "../protocol/runtime-api.ts";
 import { HC_OTHER_WORKSPACE_ID } from "../protocol/machines.ts";
 import type { CoreStatusTime, HerdrPane } from "../protocol/protocol.ts";
@@ -430,7 +431,7 @@ export function paneOf(terminal: HcTerminal, workspaceId: string, tabId: string,
     cwd,
     foreground_cwd: cwd,
     // Antigravity leaves its terminal the shell's title, and calls its conversation by name in its report
-    title: (agent === "agy" && status?.title?.trim()) || (terminal.title ?? null),
+    title: reportedPaneTitle(agent, status?.title) ?? terminal.title ?? null,
     terminal_title: terminal.title ?? null,
     label: terminal.labels?.[PANE_NAME_LABEL] || terminal.name || null,
     focused: false,
