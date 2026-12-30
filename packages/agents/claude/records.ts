@@ -302,6 +302,8 @@ function stepBy(result: Json | undefined, at: number | null): Told[] {
 const textOf = (content: unknown): string => typeof content === "string" ? content
   : Array.isArray(content) ? content.map((block) => block.type === "text" ? block.text : `[${block.type}]`).join("\n") : "";
 
+/** Whether somebody ran this in Claude's line, for itself or for the shell: a word that begins no turn. */
+const isCommand = ({ type, parentUuid, isMeta, content, message }: Json): boolean => parentUuid !== undefined && !isMeta && (type === "user" || type === "system") && /^\s*(?:(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>|<bash-input>|Unknown command: \/)/.test(textOf(type === "user" ? message?.content : content));
 /** What a command printed, without the tags around it; null for the command's own echo. */
 const printed = (text: string): string | null =>
   /^\s*<(?:bash|local-command)-std/.test(text) ? text.replace(/<\/?(?:bash|local-command)-std(?:out|err)>/g, "\n") : null;
@@ -337,7 +339,7 @@ const kept = jsonlRecords({
     return folder ? { resume, folder, title: named("customTitle") ?? named("aiTitle") } : null;
   },
   place: (line) => typeof line["uuid"] !== "string" || line["isSidechain"] ? null
-    : { id: line["uuid"], parent: line["parentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined },
+    : { id: line["uuid"], parent: line["parentUuid"] ?? line["logicalParentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined, command: isCommand(line) },
 });
 /** By record, what its newest answer read and at which model: the window may be told only after it. null where there is none. */
 const newest = new Map<string, { used: number; model: string | undefined } | null>();

@@ -24,9 +24,11 @@ async function shown(...lines: Json[]): Promise<{ notes: object[]; background: u
     user([{ type: "tool_result", tool_use_id: "t1", content: "started" }], { toolUseResult: { status: "async_launched", agentId: "a1" } }),
   ];
   writeFileSync(file, start.map((value) => `${JSON.stringify(value)}\n`).join(""));
-  let { entries, after } = (await records.read(file))!;
+  let { entries, after } = (await records.read(file))!, last = start.at(-1)!["uuid"];
   for (const value of lines) {
-    appendFileSync(file, `${JSON.stringify(value)}\n`);
+    // each hangs from the one before it
+    appendFileSync(file, `${JSON.stringify(value["uuid"] ? { ...value, parentUuid: last } : value)}\n`);
+    last = value["uuid"] ?? last;
     const more = (await records.read(file, { after }))!, known = new Set(entries.map(({ id }) => id));
     entries = [...entries.map((entry) => more.entries.find(({ id }) => id === entry.id) ?? entry), ...more.entries.filter(({ id }) => !known.has(id))];
     after = more.after;

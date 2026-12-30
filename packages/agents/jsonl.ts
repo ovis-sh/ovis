@@ -66,9 +66,10 @@ export type Told =
 
 /**
  * Where a line stands in its conversation, for programs that go back to an earlier message and on from there in the same
- * file; or that the message `without` is out from here on, with all that came after it.
+ * file; or that the message `without` is out from here on, with all that came after it. `command`: somebody ran it in the
+ * agent's line, which may be the first thing after they went back, or stand beside a conversation that goes on without it.
  */
-export type Place = { id: string; parent: string | null; prompt: boolean } | { without: string };
+export type Place = { id: string; parent: string | null; prompt: boolean; command?: boolean } | { without: string };
 
 /** What a note is beside its words. */
 export type NoteKind = Pick<Extract<Told, { type: "note" }>, "of" | "title" | "ended" | "failed" | "limit" | "tokens">;
@@ -199,13 +200,15 @@ async function newest(record: string, file: FileHandle, from: number, size: numb
 
 /**
  * The lines of the conversation as it stands: where somebody went back to an earlier message, those after it are out.
- * null where a line from `since` on went back to one that is not among these from `since` on.
+ * null where a line from `since` on went back to one that is not among these from `since` on, or shows that nobody had.
  */
 function standing(lines: readonly Line[], place: (line: Json) => Place | null, since: number): Line[] | null {
   interface Step { line: Line; before: Step | null }
   const steps = new Map<string, Step>();
   let step: Step | null = null, last: string | undefined;
-  for (const line of lines) {
+  /** A command that hangs from an earlier line, by its number, with all that hangs from it, and where the conversation stood before it. */
+  let aside: { from: number; ids: Set<string>; step: Step | null; last: string } | null = null;
+  for (const [n, line] of lines.entries()) {
     const here = place(line.value);
     if (here && "without" in here) {
       const first = steps.get(here.without);
@@ -214,10 +217,22 @@ function standing(lines: readonly Line[], place: (line: Json) => Place | null, s
       last = undefined;
       continue;
     }
-    if (here?.prompt && last !== undefined && here.parent !== last) {
+    if (here && aside) {
+      if (here.parent !== null && aside.ids.has(here.parent)) { if (here.prompt) aside = null; else aside.ids.add(here.id); } else {
+        // the conversation goes on from where it stood before that: nobody had gone back
+        if (line.at >= since && lines[aside.from]!.at < since) return null;
+        ({ step, last } = aside);
+        for (const one of lines.slice(aside.from, n)) step = { line: one, before: step };
+        aside = null;
+      }
+    }
+    if ((here?.prompt || here?.command) && last !== undefined && here.parent !== last) {
       const back: Step | null | undefined = here.parent === null ? null : steps.get(here.parent);
       if (line.at >= since && !(back && back.line.at >= since)) return null;
-      if (back !== undefined) step = back;
+      if (back !== undefined) {
+        if (!here.prompt) aside = { from: n, ids: new Set([here.id]), step, last };
+        step = back;
+      }
     }
     step = { line, before: step };
     // a message of several lines begins with its first
