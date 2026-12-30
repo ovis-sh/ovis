@@ -7,18 +7,25 @@ import { BUILD } from "../build-cache.ts";
 import { HOME, repo } from "../source-scan.ts";
 import { atBase, ratchetBase } from "./count-moves.ts";
 import written from "./properties.json";
-import { fixesIn, gone, heldBy, idle, left, propertiesAt, PROPERTIES, type PropertyRecord, propertyTests, subjects, testNames } from "./properties.ts";
+import { fixesIn, gone, heldBy, idle, left, PROPERTIES, type PropertyRecord, propertyTests, subjects, testNames, textsAt, walkNames, WALKS, walks } from "./properties.ts";
 
 const record: PropertyRecord = written;
 const RULE = "A fixed bug keeps its property for good (CONTRIBUTING.md, \"What a change needs\").";
 
 describe("the properties of fixed bugs", () => {
-  const tests = propertyTests(), texts = tests.map((file) => [file, readFileSync(join(repo, file), "utf8")] as const);
+  const read = (files: readonly string[]) => files.map((file) => [file, readFileSync(join(repo, file), "utf8")] as const), tests = propertyTests(), texts = read(tests), walked = read(walks());
 
   it("stay, whatever is written anew", () => {
     const base = ratchetBase();
     if (base === null) return;
-    expect(gone(heldBy(texts), heldBy(propertiesAt(base)), record.over), `${RULE} Bring it along to where the code went, with the fix in its name. Where what it was about is gone, say so under "over" in ${PROPERTIES}.`).toEqual([]);
+    expect(gone(heldBy(texts), heldBy(textsAt(base)), record.over), `${RULE} Bring it along to where the code went, with the fix in its name. Where what it was about is gone, say so under "over" in ${PROPERTIES}.`).toEqual([]);
+  });
+
+  it("may come in the place of a walk that says what is drawn, and otherwise that stays as well", () => {
+    const base = ratchetBase();
+    if (base === null) return;
+    const now = new Map([...heldBy(walked, walkNames), ...heldBy(texts)]);
+    expect(gone(now, heldBy(textsAt(base, WALKS), walkNames), record.over, "walk"), `${RULE} A walk of the built screens holds it here, or a property in its place, with the fix in the name.`).toEqual([]);
   });
 
   it("are judged by the page that is built", () => {
@@ -36,7 +43,8 @@ describe("the properties of fixed bugs", () => {
   });
 
   it("name the pull requests of the fix, and no place for a number", () => {
-    expect(texts.flatMap(([file, text]) => testNames(file, text).filter((name) => /#(?!\d)/.test(name)).map((name) => `${file}: ${name}`))).toEqual([]);
+    const names = [...texts.flatMap(([file, text]) => testNames(file, text).map((name) => [file, name])), ...walked.flatMap(([file, text]) => walkNames(file, text).map((name) => [file, name]))];
+    expect(names.filter(([, name]) => /(?:\(|, )#(?!\d)/.test(name!))).toEqual([]);
     for (const fix of Object.keys(record.over)) expect([...fixesIn([`(${fix})`])]).toEqual([fix]);
   });
 });
@@ -55,6 +63,19 @@ describe("how the properties are read", () => {
       const expected = new Set(lines.flatMap(({ fixes, way }) => RUNS.includes(way) ? fixes : []));
       expect(fixesIn(testNames("a.property.test.ts", code))).toEqual(expected);
       expect(fixesIn(testNames("a.property.test.ts", `describe${off}("all", () => {\n${code}\n});`))).toEqual(off === "" || off === ".skipIf(false)" ? expected : new Set());
+    }));
+  });
+
+  it("takes the walks that a file gives out by the name that each has, however it is written, and nothing else", () => {
+    const GIVEN = ["{ walk: finds }", "{ ...DESK, async walk({ page }) { await page.reload(); } }", "{ size: { width: 320 }, walk }"], entry = fc.record({ fixes: fc.uniqueArray(fix, { minLength: 1, maxLength: 3 }), way: fc.constantFrom(...GIVEN, "comment", "no walk", "inside"), quote: fc.constantFrom('"', "'", "`") });
+    const list = fc.record({ of: fc.constantFrom("export const LIST_WAYS: Ways = {", "export const WAYS: Ways = {", "const LIST_WAYS: Ways = {", "export const SIZES = {", "export const ROOM_WAYS: Ways = Object.fromEntries(LANGUAGES.flatMap((language) => ["), entries: fc.array(entry, { maxLength: 4 }) });
+    fc.assert(fc.property(fc.array(list, { maxLength: 3 }), (lists) => {
+      const code = lists.map(({ of, entries }) => `${of}\n${entries.map(({ fixes, way, quote }) => {
+        const name = `${quote}the row stands still (${fixes.join(", ")})${quote}`, isRow = of.endsWith("["), put = (value: string): string => isRow ? `[${name}, ${value}],` : `${quote === "`" ? `[${name}]` : name}: ${value},`;
+        return way === "comment" ? `// ${put("{ walk: finds }")}` : way === "no walk" ? put("{ width: 320 }") : way === "inside" ? put(`{ async walk() { see("as in ${fixes[0]}, (${fixes[0]})"); } }`) : put(way);
+      }).join("\n")}\n${of.endsWith("[") ? "]))" : "}"};`).join("\n");
+      const expected = lists.flatMap(({ of, entries }) => /^export const (?:\w+_)?WAYS/.test(of) ? entries.flatMap(({ fixes, way }) => way === "comment" || way === "no walk" ? [] : fixes) : []);
+      expect(fixesIn(walkNames("ways.a.ts", code))).toEqual(new Set(expected));
     }));
   });
 
