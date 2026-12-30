@@ -31,3 +31,15 @@ it("keeps refs for rich editors and omits names derived from a field in a refere
   expect(tree.snapshot).toContain("@e4 textbox");
   expect(tree.snapshot).not.toContain("secret");
 });
+
+it("keeps visible wrapping labels without trusting a name that includes any field value", () => {
+  const snapshot = (value: string, more = false) => accessiblePage({ nodes: [
+    { nodeId: "label", backendDOMNodeId: 1, role: { value: "LabelText" }, childIds: ["text", "field", ...more ? ["other"] : []] },
+    { nodeId: "text", role: { value: "StaticText" }, name: { value: "Email" } },
+    { nodeId: "field", role: { value: "textbox" }, backendDOMNodeId: 2, name: { value, sources: [{ type: "relatedElement", nativeSource: "labelwrapped", value: { value }, nativeSourceValue: { relatedNodes: [{ backendDOMNodeId: 1 }] } }] } },
+    { nodeId: "other", role: { value: "textbox" }, value: { value: "secret" } },
+  ] }).snapshot;
+  expect(snapshot("Email")).toContain('@e1 textbox "Email"');
+  expect(snapshot("Email secret")).not.toContain("secret");
+  expect(snapshot("Email", true)).not.toContain('textbox "Email"');
+});
