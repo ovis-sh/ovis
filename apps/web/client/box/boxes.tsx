@@ -10,7 +10,8 @@ import { later } from "../later.ts";
 import { stands } from "../moves.ts";
 import { CARD } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
-import { goneOf, isHeld, linkTo, paneOf } from "../pcs.ts";
+import { goneOf, isHeld, linkTo, paneOf, pcAt, placeAt } from "../pcs.ts";
+import { PHONE } from "../screens/pane.tsx";
 import { HOME } from "../way.ts";
 import { t } from "./words.ts";
 import { FileBox } from "./file.tsx";
@@ -19,13 +20,15 @@ import { fixed, nameOf as fileName, placed, wholePath } from "./files.ts";
 import { ChangesBox } from "./changes.tsx";
 import { Awaited } from "../awaited.tsx";
 import { type BoxProps, type Ends, Frame, Note, OpenFiles, TOOL } from "./frame.tsx";
+import { Arrives } from "./arrives.ts";
 import { withBack, withNext } from "./back.ts";
 import { change } from "./change.ts";
 import { boxWidth, BROWSER, type Open, type Place, SHOWN, thingAt } from "./open.ts";
 import { canReopen, close, reopen } from "./closed.ts";
-import { bringPage, frontOf, openBy, tabsIn, toSide, withFront } from "./with-open.ts";
+import { frontOf, openBy, tabsIn, toSide, visibleFolder, withFront } from "./with-open.ts";
 import { WebBox } from "./web.tsx";
 import { AgentBox, type Beside } from "./agent.tsx";
+import { Leads as Lead } from "../tiles/lead.ts";
 import { back, shared, without1 } from "../tiles/record.ts";
 import { drawHead, inHead } from "../tiles/show.ts";
 import { TAB } from "../tiles/around.ts";
@@ -47,9 +50,19 @@ export function Box({ at, ...given }: BoxProps & Pick<Place, "at">) {
   return kind === "file" ? <FileBox key={key} {...given} at={what} named={named} /> : kind === "web" ? <WebBox key={key} {...given} at={what} /> : kind === "helper" ? <HelperBox key={key} {...given} at={what} /> : <ChangesBox key={key} {...given} />;
 }
 
-export { visibleFolder } from "./with-open.ts";
-export { bringPage, canReopen, close, openBy, reopen, toSide };
-export { Leads } from "../tiles/lead.ts";
+export { canReopen, openBy, reopen, toSide };
+/** Closes the folder that `link` leads to where that is in sight, for the button that opens and closes it; not while somebody writes in it. */
+export function closesFolder(link: Element, pane: Pane | undefined, home: string, at: string, open: readonly Open[], busy: ReadonlySet<number>): boolean {
+  const folder = pane && link.hasAttribute("data-toggle-folder") ? visibleFolder(open, { pane: pane.id, at: fixed(pane, at) }) : undefined;
+  if (!folder || busy.has(folder.id)) return false;
+  close(home, folder.id);
+  return true;
+}
+/** What goes on by itself beside the pane of the address, `front`: who goes where from what is shown there, and that the page its agent uses comes. A phone on its side is wide, and has no room for that all the same. */
+export function Leads({ home, covered, met, ...given }: Parameters<typeof Lead>[0] & Pick<Parameters<typeof Arrives>[0], "home" | "covered" | "met">) {
+  const { pcs, front, place } = given, pc = pcAt(pcs, front), pane = pc && paneOf(pc, front.slice(pc.address.length + 1));
+  return <><Lead {...given} />{pc && pane && home && !PHONE && !placeAt(pcs, place) && <Arrives {...{ pc, pane, home, covered, met }} />}</>;
+}
 /** Takes a file from its page to a box beside its pane; what was closed last opens there too. */
 export function ToSide({ pc, pane, workspace, at, covered }: Pick<BoxProps, "pc" | "pane"> & Pick<Place, "at"> & { workspace: string; covered: boolean }) {
   const home = `${pc.address}|${workspace}`, any = `${pc.address}|`;

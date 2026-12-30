@@ -457,6 +457,20 @@ export const OWN_CHROME_WAYS: Ways = {
     await see(browser);
   } },
 
+  "a page that an agent begins to use before what draws it is here comes beside its pane once that is": { ...PC, async walk({ page, pc, open }) {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    pc.gone("question:q1");
+    chrome(pc, "ready");
+    await page.route(/\/assets\/boxes-[^/]+\.js$/, async (route) => { await promise; await route.continue(); });
+    await open("/pane/pay");
+    await see(box(page));
+    works(pc);
+    await see(page.locator(".opened"));
+    equal(await page.locator("[data-box]").count(), 0);
+    resolve();
+    await see(page.getByText("Claude Code is using it"));
+  } },
+
   "a page that an agent begins to use comes beside its pane in one window, and what another one in sight has open is there still as that is loaded anew": { ...PC, async walk({ page, pc, open }) {
     const browser = (of: Page): Locator => of.getByText("Claude Code is using it"), boxes = (of: Page): Locator => of.locator("[data-box]");
     pc.gone("question:q1");
