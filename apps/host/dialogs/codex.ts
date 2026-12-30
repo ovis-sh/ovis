@@ -605,14 +605,13 @@ export function codexOwnScreenOpen(screen: string): boolean {
 
 /**
  * Whether the editor that Codex's Ctrl+G opened has the terminal, or a shell in its place. Codex leaves its box on the
- * screen and says this as the last row of its own; an editor that draws no screen writes right behind it.
+ * screen and says this as the last row of its own; an editor that draws no screen writes right behind it. A draft with
+ * a line that begins with these words is taken for it too: then nothing is typed, where the other mistake types into an editor.
  */
 export function codexEditorOpen(screen: string): boolean {
   const rows = plainLines(screen, true);
   const marked = findLastIndex(rows, (row) => /^[›»!](?:\s|$)/.test(row));
-  // behind the end of the box: a draft's further lines are indented alike
-  const end = marked < 0 ? -1 : rows.findIndex((row, at) => at > marked && (row === "" || /^─{10,}$/.test(row)));
-  return end >= 0 && rows.slice(end + 1).some((row) => /^ {2}Save and close external\b/.test(row));
+  return marked >= 0 && rows.slice(marked + 1).some((row) => /^ {2}Save and close external\b/.test(row));
 }
 
 /**

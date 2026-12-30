@@ -1804,10 +1804,14 @@ describe("Codex's own box as the last check", () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["linux", "darwin"] as const)("refuses on %s where the screen cannot be read", async (platform) => {
-    const { confirm, refusal } = gate(platform, new Error("gone"));
-    expect(await confirm()).toBe(false);
-    expect(refusal()).toMatchObject({ code: "agent_blocked", check: "own-box-not-shown" });
+  it.each(["linux", "darwin"] as const)("refuses on %s where the screen cannot be read, or not all of it", async (platform) => {
+    const gone = gate(platform, new Error("gone")), cut = gate(platform, BOX);
+    cut.read.mockResolvedValue({ text: BOX, truncated: true } as Awaited<ReturnType<typeof herdr.paneRead>>);
+    expect(await cut.confirm()).toBe(false);
+    expect(cut.refusal()).toMatchObject({ code: "agent_blocked", check: "own-box-not-shown" });
+    gone.read.mockRejectedValue(new Error("gone"));
+    expect(await gone.confirm()).toBe(false);
+    expect(gone.refusal()).toMatchObject({ code: "agent_blocked", check: "own-box-not-shown" });
   });
 
   it.each([["an editor Codex opened", VIM], ["a screen that cannot be read", new Error("gone")]] as const)("refuses over %s", async (_what, screen) => {

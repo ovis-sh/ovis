@@ -37,7 +37,8 @@ const OWN_BOXES: Readonly<Record<string, OwnBox>> = {
       return front === "main" && codexBoxShown(main, holds);
     },
     otherChat: (screen, chat) => chat !== undefined && (codexChatInFront(screen) ?? chat) !== chat ? OTHER_CODEX_CHAT[chat] : null,
-    editing: codexEditorOpen,
+    // beside a side chat each column has a box and rows of its own
+    editing: (screen) => { const { main, side } = codexColumnsOf(screen); return [screen, main, side].some(codexEditorOpen); },
     refusal: CODEX_OWN_SCREEN_MESSAGE,
   },
 };
