@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
+import * as z from "zod/mini";
 import type { Alert, AlertWishes, Entity, Event, OtherPc, Pane, Question } from "../wire/v1.ts";
 import { entitiesIn, keyOf, OWN_CHROME } from "../wire/v1.ts";
 import { asksToAllow, onlyForPage, plain } from "../wire/plain.ts";
 import type { Counts } from "./counts.ts";
-import { writePrivate } from "./private.ts";
+import { Document } from "./private.ts";
 import type { Listener, Push } from "./push.ts";
 
 /** So long a question waits before it calls: who sits at the PC has answered it by then. */
@@ -121,7 +121,9 @@ class Caller {
 }
 
 /** A question that was told, and to whom. */
-interface Told { pc?: string; pane: string; mark: string; to: string[] }
+const Told = z.object({ pc: z.exactOptional(z.string()), pane: z.string(), mark: z.string(), to: z.array(z.string()) });
+type Told = z.infer<typeof Told>;
+const Kept = z.array(Told);
 
 /**
  * Tells the devices that asked for it what waits for a person on this PC and on the others of its list, and takes it back
@@ -132,6 +134,7 @@ export class Alerts {
   #callers = new Map<string, { of: Source; caller: Caller; leave: () => void }>();
   /** What was told before Ovis was started anew, of the PCs that have not said yet whether it still waits. */
   #before: Told[] | undefined;
+  readonly #kept: Document<typeof Kept>;
   #timer: ReturnType<typeof setInterval> | undefined;
   #again: ReturnType<typeof setTimeout> | undefined;
   #ended = false;
@@ -140,7 +143,9 @@ export class Alerts {
    * `file` keeps which device was told of which question. `busy`: somebody uses Ovis now. `counts` hears of each call that a device was sent. `before`: whether the
    * earlier screens told the device of the question that the pane asks now, and that it was told here.
    */
-  constructor(private readonly push: Push, private readonly file: string, private readonly sources: () => Source[], private readonly busy: () => boolean, private readonly counts?: Pick<Counts, "alert" | "now">, private readonly before?: { told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void }) {}
+  constructor(private readonly push: Push, file: string, private readonly sources: () => Source[], private readonly busy: () => boolean, private readonly counts?: Pick<Counts, "alert" | "now">, private readonly before?: { told(endpoint: string, pane: string, pc: string | null): boolean; tell(endpoint: string, pane: string, pc: string | null): void }) {
+    this.#kept = new Document(file, Kept, "A question that waits may be told once more.");
+  }
 
   /** Whether the device subscribed here last. */
   has(endpoint: string): boolean { return this.push.has(endpoint); }
@@ -156,7 +161,7 @@ export class Alerts {
     if (this.#ended) return;
     const wanted = this.push.devices().length > 0;
     if (wanted && this.#before === undefined) {
-      try { this.#before = JSON.parse(readFileSync(this.file, "utf8")) as Told[]; } catch { this.#before = []; /* the first start, or what waits is told once more */ }
+      this.#before = this.#kept.read() ?? [];
       this.#timer = setInterval(() => this.#tell(), 1_000);
     } else if (!wanted) this.#stop();
     if (wanted) this.#listen(this.sources());
@@ -262,7 +267,7 @@ export class Alerts {
 
   #keep(): void {
     const now = [...this.#callers.values()].flatMap(({ of, caller }) => [...caller.calls.values()].filter(({ kind, has }) => kind === "question" && has.length > 0).map(({ pane, mark, has }): Told => ({ ...of.id !== null && { pc: of.id }, pane: pane.id, mark, to: has })));
-    writePrivate(this.file, JSON.stringify([...now, ...this.#before!]));
+    this.#kept.keep([...now, ...this.#before!]);
   }
 }
 

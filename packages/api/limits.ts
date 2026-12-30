@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import * as z from "zod/mini";
@@ -7,7 +6,7 @@ import type { Account } from "../agents/agent.ts";
 import { digestOf, named, readJson } from "../agents/homes.ts";
 import { momentOf, numberOf, shareOf, spanOf } from "../agents/numbers.ts";
 import { Limit } from "../wire/v1.ts";
-import { writePrivate } from "./private.ts";
+import { Document } from "./private.ts";
 
 const FRESH_MS = 5 * 60_000;
 /** So soon a maker is asked again where a person wants to know. */
@@ -38,6 +37,8 @@ const SavedEntry = z.object({
   at: z.optional(z.number()), next: z.number(), soonest: z.number(), problem: z.optional(Limit.shape.problem), until: Limit.shape.until,
 });
 type SavedData = z.infer<typeof SavedEntry>;
+/** By a digest of its id. Each is read by itself. */
+const Saved = z.record(z.string(), z.unknown());
 
 const AUTH_ERROR = /\b(?:unauthori[sz]ed|invalid_grant|token expired|refresh token)\b|auth token (?:refresh failed|not found)/i;
 const KEEP_PROBLEM = new Set<NonNullable<Limit["problem"]>>(["resting", "signed_out", "hub_signed_out", "hub_refused", "hub_down", "locked"]);
@@ -45,19 +46,15 @@ const isHubOutage = (problem: Limit["problem"] | undefined): boolean => problem 
 const hasNumbers = (limit: Pick<Limit, "windows" | "extra" | "spare"> | null | undefined): boolean =>
   !!limit && (limit.windows.length > 0 || limit.extra !== null || !!limit.spare);
 
-/** Reads persisted limit entries one by one so a single broken entry never drops the rest. */
-function readSaved(path: string): { entries: Map<string, SavedData>; raw: string } {
-  const entries = new Map<string, SavedData>();
-  let raw = "";
-  try { raw = readFileSync(path, "utf8"); } catch { return { entries, raw }; }
-  let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch { return { entries, raw }; }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { entries, raw };
-  for (const [key, value] of Object.entries(parsed)) {
+/** Reads persisted limit entries one by one so a single broken entry never drops the rest; `strange` has those. */
+function readSaved(file: Document<typeof Saved>): { entries: Map<string, SavedData>; strange: Record<string, unknown>; raw: string } {
+  const entries = new Map<string, SavedData>(), strange: Record<string, unknown> = {}, all = file.read() ?? {};
+  for (const [key, value] of Object.entries(all)) {
     const one = SavedEntry.safeParse(value);
-    if (one.success) entries.set(key, one.data);
+    if (one.success) entries.set(key, one.data); else strange[key] = value;
   }
-  return { entries, raw };
+  file.misses(Object.keys(strange).length);
+  return { entries, strange, raw: JSON.stringify(all) };
 }
 
 /** Merges two persisted entries for the same account, keeping the newer reading and never overwriting numbers with an empty one. */
@@ -214,15 +211,18 @@ export class Limits {
   #hiders = new Map<string, readonly string[]>();
   /** Last readings and maker backoff times persisted by digest across restarts. */
   #saved = new Map<string, SavedData>();
+  readonly #file: Document<typeof Saved>;
   #loaded = false;
 
   /** `folder` has the hub's address and key. `hidden` are the ids of accounts whose keys nobody may use; null: none is to be read at all. `sorted`: the ids in the order somebody put them in. */
-  constructor(private readonly folder: string, private readonly hidden: () => ReadonlySet<string> | null, private readonly sorted: () => readonly string[] = () => []) {}
+  constructor(private readonly folder: string, private readonly hidden: () => ReadonlySet<string> | null, private readonly sorted: () => readonly string[] = () => []) {
+    this.#file = new Document(join(folder, "next-limits.json"), Saved, "An account shows its limits once they are read again.");
+  }
 
   #load(): void {
     if (this.#loaded) return;
     this.#loaded = true;
-    for (const [key, entry] of readSaved(join(this.folder, "next-limits.json")).entries) this.#saved.set(key, entry);
+    for (const [key, entry] of readSaved(this.#file).entries) this.#saved.set(key, entry);
   }
 
   #restore(id: string, agent: string, account: Source["account"], who: readonly string[]): Known | undefined {
@@ -236,7 +236,7 @@ export class Limits {
   }
 
   #save(dropped?: ReadonlySet<string>): void {
-    const path = join(this.folder, "next-limits.json"), now = Date.now(), disk = readSaved(path);
+    const now = Date.now(), disk = readSaved(this.#file);
     const keep = (entry: SavedData): boolean => entry.soonest > now || (entry.read !== null && now - entry.read < 30 * DAY_MS);
     const out: Record<string, SavedData> = {};
     for (const [key, entry] of disk.entries) if (keep(entry) && !dropped?.has(key)) out[key] = entry;
@@ -260,9 +260,8 @@ export class Limits {
       out[key] = out[key] ? mergeSaved(out[key], mine) : mine;
       this.#saved.set(key, out[key]);
     }
-    const text = JSON.stringify(out);
-    if (text === disk.raw) return;
-    try { writePrivate(path, text); } catch { /* folder missing or read-only */ }
+    const all = { ...disk.strange, ...out };
+    if (JSON.stringify(all) !== disk.raw) this.#file.keep(all);
   }
 
   now(): Limit[] {
