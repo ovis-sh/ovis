@@ -457,6 +457,23 @@ export const OWN_CHROME_WAYS: Ways = {
     await see(browser);
   } },
 
+  "a page that an agent begins to use comes beside its pane in one window, and what another one in sight has open is there still as that is loaded anew": { ...PC, async walk({ page, pc, open }) {
+    const browser = (of: Page): Locator => of.getByText("Claude Code is using it"), boxes = (of: Page): Locator => of.locator("[data-box]");
+    pc.gone("question:q1");
+    chrome(pc, "ready");
+    await open("/pane/pay");
+    await see(box(page));
+    const other = await page.context().newPage();
+    await other.goto(`${new URL(page.url()).origin}/pane/export/changes`);
+    await see(boxes(other));
+    works(pc);
+    await see(browser(page));
+    deepEqual([await boxes(page).count(), await boxes(other).count()], [1, 1]);
+    await other.reload();
+    await see(browser(other));
+    equal(await boxes(other).count(), 2);
+  } },
+
   "a web page beside a chat: in which browser it is, another one opens it anew, and while an agent has it none does": { ...PC, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     chrome(pc, "ready", { panes: ["pay"] });

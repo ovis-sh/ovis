@@ -62,7 +62,7 @@ export const withPage = (all: readonly Open[], pane: string, yields: (box: Open)
 /** Brings it there in the workspace `home` of the PC at `address`. One stays that a person has, or may have as nobody knows yet, with what they send there; so does the box that has the keyboard. */
 export function bringPage(address: string, home: string, pane: string): void {
   const used = document.activeElement?.closest<HTMLElement>("[data-box]")?.dataset["box"];
-  change(home, (all) => withPage(all, pane, (box) => String(box.id) !== used && pageAt(`${address}|${box.pane}`)?.taken === false));
+  change(home, (all) => withPage(all, pane, (box) => String(box.id) !== used && pageAt(`${address}|${box.pane}`)?.taken === false), (all) => withPage(all, pane, () => false));
 }
 
 /** The link outside of all boxes that was pressed last to open one, until that is there: whoever has gone nowhere else since goes on in it. */

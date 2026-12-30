@@ -1086,6 +1086,7 @@ export const BROWSER_WAYS: Ways = {
     await see(first.filter({ visible: true }));
     equal(await shows.count(), 0);
     await button(page, "Give back").click();
+    await until(() => browser.did.at(-1)?.type === "give");
     browser.put({ url: "https://sign.example.com/", title: "Sign here", driven: true, taken: true, reason: REASON });
     await see(page.getByRole("region", { name: "Sign here" }).getByText(quoted));
     await gone(first);
