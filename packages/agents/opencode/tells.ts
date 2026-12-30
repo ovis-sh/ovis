@@ -1,10 +1,9 @@
 import { request } from "node:http";
 import { join } from "node:path";
 import * as z from "zod/mini";
-import { createParser } from "eventsource-parser";
 import type { Agent, Written } from "../agent.ts";
 import { homedir, readJson } from "../homes.ts";
-import { jsonOf } from "../models.ts";
+import { openCodeEvents } from "./events.ts";
 
 /**
  * OpenCode answers in a service of its own, which tells whoever listens what is written in every conversation, letter by
@@ -60,17 +59,8 @@ async function events(signal: AbortSignal): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     // `fetch` would ask a proxy of the surroundings for this PC's own address
     request(new URL(`/api/event`, service.url), { agent: false, signal, headers: { authorization: `Basic ${btoa(`opencode:${service.password}`)}` } }, (answer) => {
-      const parser = createParser({
-        maxBufferSize: 64 * 1024 * 1024,
-        onEvent: ({ data }) => {
-          const event = jsonOf((read: unknown) => read)(data);
-          if (event && typeof event === "object" && event !== null && /^session\.(?:text|step|retry|execution)\./.test(String((event as { type?: unknown }).type))) hear(event);
-        },
-        onError: (error) => { if (error.type === "max-buffer-size-exceeded") answer.destroy(); },
-      });
-      answer.setEncoding("utf8").on("data", (more: string) => {
-        try { parser.feed(more); } catch { answer.destroy(); }
-      }).on("close", resolve).on("error", reject);
+      const feed = openCodeEvents(64 * 1024 * 1024, hear, () => answer.destroy());
+      answer.setEncoding("utf8").on("data", feed).on("close", resolve).on("error", reject);
       if (answer.statusCode !== 200) answer.destroy();
     }).on("error", reject).end();
   });

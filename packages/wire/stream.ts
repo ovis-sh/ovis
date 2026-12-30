@@ -1,5 +1,3 @@
-import { createParser } from "eventsource-parser";
-
 /** A PC says something on GET /v1/events every 3 seconds; one this quiet is gone, though nobody was told. */
 const SILENT_MS = 8_000;
 /**
@@ -97,27 +95,24 @@ export class Stream {
         this.#heard = Date.now();
       }
       const reader = answer.body.getReader(), decoder = new TextDecoder();
-      let parserError = false;
-      const parser = createParser({
-        maxBufferSize: MOST,
-        onEvent: ({ data }) => {
+      for (let text = ""; ;) {
+        const { done, value } = await reader.read();
+        // so long after the last word it would have been given up by now: the machine slept, and this was on its way before that
+        if (done || !lines.has(line) || Date.now() - this.#heard > 2 * SILENT_MS) return null;
+        this.#heard = Date.now();
+        if (line === first) spoke(line);
+        const parts = (text + decoder.decode(value, { stream: true })).split("\n\n");
+        text = parts.pop()!;
+        if (text.length > MOST) return null;
+        for (const part of parts) if (part.startsWith("data: ")) {
           if (line !== first) {
             first = line;
             this.reader.turned?.();
             spoke(line);
           }
           live();
-          this.reader.event(JSON.parse(data));
-        },
-        onError: (error) => { if (error.type === "max-buffer-size-exceeded") parserError = true; },
-      });
-      for (;;) {
-        const { done, value } = await reader.read();
-        // so long after the last word it would have been given up by now: the machine slept, and this was on its way before that
-        if (done || parserError || !lines.has(line) || Date.now() - this.#heard > 2 * SILENT_MS) return null;
-        this.#heard = Date.now();
-        if (line === first) spoke(line);
-        parser.feed(decoder.decode(value, { stream: true }));
+          this.reader.event(JSON.parse(part.slice("data: ".length)));
+        }
       }
     };
     const begin = async (): Promise<void> => {

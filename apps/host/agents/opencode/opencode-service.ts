@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, statSync } from "n
 import { request } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { createParser, type EventSourceMessage } from "eventsource-parser";
+import { openCodeEvents } from "../../../../packages/agents/opencode/events.ts";
 
 export interface OpenCodeServiceConfig {
   baseUrl: string;
@@ -304,17 +304,8 @@ export interface OpenCodeEvent {
   data: Record<string, unknown>;
 }
 
-/** One SSE block of GET /api/event (`data: {json}` lines; `:` heartbeats), or null. */
-export function parseOpenCodeEvent(block: string): OpenCodeEvent | null {
-  let event: OpenCodeEvent | null = null;
-  const parser = createParser({ onEvent: (message) => { event = openCodeEvent(message); } });
-  try { parser.feed(`${block}\n\n`); } catch { return null; }
-  return event;
-}
-
-function openCodeEvent(message: EventSourceMessage): OpenCodeEvent | null {
-  let parsed: unknown;
-  try { parsed = JSON.parse(message.data); } catch { return null; }
+/** The parts of one OpenCode service event used to refresh the catalog and pending forms. */
+export function openCodeEvent(parsed: unknown): OpenCodeEvent | null {
   const event = object(parsed);
   if (!event || typeof event.type !== "string") return null;
   const directory = object(event.location)?.directory;
@@ -352,18 +343,11 @@ export function subscribeOpenCodeEvents(config: OpenCodeServiceConfig, handlers:
       open = true;
       attempt = 0;
       handlers.onOpen();
-      const parser = createParser({
-        maxBufferSize: 4 * 1024 * 1024,
-        onEvent: (message) => {
-          const event = openCodeEvent(message);
-          if (event) handlers.onEvent(event);
-        },
-        onError: (error) => { if (error.type === "max-buffer-size-exceeded") req.destroy(); },
-      });
-      response.setEncoding("utf8");
-      response.on("data", (chunk: string) => {
-        try { parser.feed(chunk); } catch { req.destroy(); }
-      });
+      const feed = openCodeEvents(4 * 1024 * 1024, (value) => {
+        const event = openCodeEvent(value);
+        if (event && current === req) handlers.onEvent(event);
+      }, () => req.destroy());
+      response.setEncoding("utf8").on("data", feed);
       response.once("end", lost);
       response.once("error", lost);
       response.once("aborted", lost);
