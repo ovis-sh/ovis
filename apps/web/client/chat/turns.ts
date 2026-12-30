@@ -57,7 +57,7 @@ export function fold(rows: readonly Row[], isOpen: (entry: string) => boolean, i
 }
 
 /** How long words are to whoever reads them: Hangul, kana and Chinese say as much with half the signs. */
-const lengthOf = (text: string): number => text.length + (text.match(/[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/gu)?.length ?? 0);
+const lengthOf = (text: string): number => text.replace(/[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/gu, "  ").length;
 /** A heading, a table, code, or a list of two or more. */
 const isOrdered = (text: string): boolean => /^ {0,3}(?:#{1,6}\s+\S|```|~~~|\S.*\n {0,3}(?:=+|-+)\s*$|\|?\s*:?-+:?\s*\|[\s:|-]*$)/m.test(text) || (text.match(/^\s*(?:[-*+]|\d+[.)])\s+\S/gm)?.length ?? 0) > 1;
 /** Last words are a mere end up to this, and words before them an answer from `ANSWERS` on, or from `ORDERED` on where they are in order. */

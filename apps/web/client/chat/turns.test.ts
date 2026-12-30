@@ -62,6 +62,7 @@ it("keeps an answer in sight that a last step and a few words on that follow", (
   // only letters that say more count twice, and what is not in sight does not count
   const signs = (n: number, last: string): string => `${"a".repeat(n - 1)}${last}`;
   expect(hidden(turn(text(long, 5), tool("t3", 6), text(signs(260, "—"), 7)))).toBe(false);
+  expect([signs(259, "𠀀"), signs(260, "𠀀")].map((end) => hidden(turn(text(long, 5), tool("t3", 6), text(end, 7))))).toEqual([false, true]);
   expect(folded(turn(text(signs(399, "—"), 5), tool("t3", 6), text("Noted.", 7)))).toHaveLength(4);
   expect(hidden(turn(text(long, 5), tool("t3", 6), text("Noted.", 7), text("b".repeat(400), 8, { update: true }), text("Done.", 9)))).toBe(false);
   // where nothing else led to it a single step stands there itself
