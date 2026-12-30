@@ -2,6 +2,7 @@ import { basename, dirname, join } from "node:path";
 import type { Claim } from "../../../packages/agents/agent.ts";
 import { agentOf } from "../../../packages/agents/index.ts";
 import { codex } from "../../../packages/agents/codex/agent.ts";
+import { isReadable } from "../../../packages/agents/grok/store.ts";
 import { selected as opencodeRecord } from "../../../packages/agents/opencode/records.ts";
 import type { Running, Runtime } from "../../../packages/api/runtime.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
@@ -139,7 +140,8 @@ const readers: Readonly<Record<string, Reader>> = {
   },
   async grok(pane, running) {
     const found = await resolveGrokSession({ pane_id: pane, agent: "grok", agent_session: running.report ?? null });
-    if (found) return found.grokDatabase ? null : found.path;
+    // the store of a version that writes it in another way leaves the terminal's text
+    if (found) return found.grokDatabase && !isReadable(found.path) ? null : found.path;
     return;
   },
   async opencode(pane, running) {

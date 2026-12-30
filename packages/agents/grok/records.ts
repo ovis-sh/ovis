@@ -5,6 +5,7 @@ import type { Task } from "../../wire/v1.ts";
 import type { Records } from "../agent.ts";
 import { beside, type Json, jsonlRecords, patched, picturesOf, shortenedBy, type Told } from "../jsonl.ts";
 import { kindOf } from "../work.ts";
+import { isStore, stores } from "./store.ts";
 
 const HOME = process.env["GROK_HOME"] || join(homedir(), ".grok");
 
@@ -113,7 +114,7 @@ const kept = jsonlRecords({
     return update.sessionUpdate === "user_message_chunk" ? { id: String(update._meta.promptIndex), parent: null, prompt: false } : null;
   },
 });
-export const records: Records = {
+const logs: typeof kept = {
   ...kept,
   async read(record, from = {}) {
     const page = await kept.read(record, from);
@@ -121,4 +122,12 @@ export const records: Records = {
     const runs = page && !page.runs && from.files && !("after" in from) ? (await kept.work(record, true)).runs : undefined;
     return page && { ...page, ...runs && { runs } };
   },
+};
+/** Its first version writes a log, and the second one a store. */
+const by = (record: string): typeof stores => isStore(record) ? stores : logs;
+export const records: Records = {
+  ...logs,
+  read: (record, from) => by(record).read(record, from), work: (record, far) => by(record).work(record, far), detail: (record, entry, end) => by(record).detail(record, entry, end),
+  picture: (record, entry, n, end) => isStore(record) ? Promise.resolve(null) : logs.picture!(record, entry, n, end),
+  mark: (record) => by(record).mark(record), first: (record) => by(record).first!(record), about: (record) => by(record).about(record),
 };
