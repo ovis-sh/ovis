@@ -173,6 +173,10 @@ it("says how full its memory is only by the size Claude Code told for this conve
     expect(await read(line({ type: "user", message: { role: "user", content: "<local-command-stdout>Set model to `claude-opus-5-6` and saved as your default for new sessions</local-command-stdout>" } }))).toMatchObject({ model: { id: "claude-opus-5-6" }, context: null });
     // after it was shortened nobody knows until the next answer
     expect(await read(answer("claude-opus-5-6", 50_000), line({ type: "system", subtype: "compact_boundary", content: "Conversation compacted" }))).toMatchObject({ context: null });
+    // whoever comes later is told it too, though nothing but what commands for the shell printed is in sight
+    await read(answer("claude-opus-5-6", 60_000));
+    appendFileSync(file, Array.from({ length: 50 }, () => `${JSON.stringify(user(`<bash-stdout>${"a word ".repeat(1_000)}</bash-stdout><bash-stderr></bash-stderr>`))}\n`).join(""));
+    expect((await records.read(file))!.runs).toMatchObject({ model: { id: "claude-opus-5-6" }, context: { used: 61_002, window: 1_000_000 } });
   } finally { process.env[HOME] = home; }
 });
 

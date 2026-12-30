@@ -341,6 +341,24 @@ const kept = jsonlRecords({
   place: (line) => typeof line["uuid"] !== "string" || line["isSidechain"] ? null
     : { id: line["uuid"], parent: line["parentUuid"] ?? line["logicalParentUuid"] ?? null, prompt: line["type"] === "user" && line["promptSource"] !== undefined, command: isCommand(line) },
 });
+/** What Claude runs by the lines of a record up to the byte `end`, from its last answer on: that names all of it. */
+interface Chosen { end: number; runs: Runs }
+const chosen = new Map<string, Promise<Chosen>>();
+async function chosenIn(record: string, last: Chosen | undefined): Promise<Chosen> {
+  const { size } = await stat(record), known = last && last.end <= size ? last : { end: 0, runs: {} };
+  if (known.end === size) return known;
+  const lines = await newestOf(record, known.end || undefined, (line) => !line["isSidechain"] && line["type"] === "assistant" && ranOn(line).length > 0);
+  return { end: lines.at(-1)?.end ?? known.end, runs: Object.assign({}, known.runs, ...lines.flatMap(({ value }) => tell(value)).flatMap((item) => item.type === "runs" ? [item.runs] : [])) };
+}
+/** For a page that has no word of that, as where only commands for the shell came since. */
+async function chosenOf(record: string): Promise<Runs> {
+  const last = chosen.get(record), now = (async () => await chosenIn(record, await last?.catch(() => undefined)))();
+  // the one asked for last stands last
+  chosen.delete(record);
+  chosen.set(record, now);
+  if (chosen.size > 200) chosen.delete(chosen.keys().next().value!);
+  return (await now).runs;
+}
 /** By record, what its newest answer read and at which model: the window may be told only after it. null where there is none. */
 const newest = new Map<string, { used: number; model: string | undefined } | null>();
 async function contextOf(record: string): Promise<Runs["context"]> {
@@ -365,7 +383,8 @@ export const records: Records = {
   picture: (record, entry, n) => (isHelper(record) ? helpers : kept).picture!(record, entry, n),
   async read(record, from = {}) {
     if (isHelper(record)) return await helpers.read(record, from);
-    const stretch = await kept.read(record, from), { context, model } = stretch?.runs ?? {};
+    const page = await kept.read(record, from), isWhole = !("after" in from) && !("before" in from) && (page?.runs?.model === undefined || page.runs.effort === undefined);
+    const stretch = page && isWhole ? { ...page, runs: { ...await chosenOf(record), ...page.runs } } : page, { context, model } = stretch?.runs ?? {};
     if (!stretch || "before" in from) return stretch;
     if (context !== undefined || !("after" in from)) newest.set(record, context ? { used: context.used, model: model?.id } : null);
     return newest.has(record) ? { ...stretch, runs: { ...stretch.runs, context: await contextOf(record) } } : stretch;
