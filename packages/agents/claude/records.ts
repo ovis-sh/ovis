@@ -11,10 +11,10 @@ import { endedOf, type Json, jsonlRecords, type NoteKind, picturesOf, planOf, sh
 
 const homesOf = (running: Parameters<typeof homesFor>[0]): Promise<Home[]> =>
   homesFor(running, ".claude", "CLAUDE_CONFIG_DIR", async (at) => (await Promise.all(running.processes.map(({ pid }) => noteOf([{ at }], pid)))).some(Boolean));
-/** The home of these processes: the one that conversation is in, where several may be it. */
+/** The home of these processes: the one that conversation is in, where several may be it. Of a Claude that stands behind them, with a home that none of them was given, its record alone says so. */
 export async function homeOf(processes: Running["processes"], record = ""): Promise<Home> {
-  const homes = await homesOf({ processes });
-  return homes.find(({ at }) => record.startsWith(join(at, "projects", sep))) ?? homes[0]!;
+  const homes = await homesOf({ processes }), own = dirname(dirname(dirname(record)));
+  return homes.find(({ at }) => record.startsWith(join(at, "projects", sep))) ?? (record.startsWith(join(own, "projects", sep)) ? { at: own, given: own } : homes[0]!);
 }
 
 /** What Claude notes of this process, the conversation it is in among it. */

@@ -8,8 +8,9 @@ import { isReadable } from "../../../packages/agents/grok/store.ts";
 import { selected as opencodeRecord } from "../../../packages/agents/opencode/records.ts";
 import type { Running, Runtime } from "../../../packages/api/runtime.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
-import { claudeForegroundSession, defaultClaudeConfigDir, isClaudeProcess, ownedClaudeFile, processClaudeConfigDir, SESSION_ID } from "../agents/claude/claude-sessions.ts";
+import { claudeForegroundSession, claudeProcessRecord, defaultClaudeConfigDir, ownedClaudeFile, processClaudeConfigDir } from "../agents/claude/claude-sessions.ts";
 import { claudeProjectDir, claudeTranscriptFile, processClaudeProjectName } from "../agents/claude/claude-store.ts";
+import { claudeProcesses } from "../agents/claude/transcript-claude.ts";
 import { resumedAgyRecord } from "../agents/agy/agy-resume-evidence.ts";
 import { defaultCodexHome, paneProcessStore } from "../agents/codex/codex-home.ts";
 import { codexProcessesOf, ownServerRollout, readHeldRollouts } from "../agents/codex/codex-processes.ts";
@@ -132,21 +133,22 @@ const readers: Readonly<Record<string, Reader>> = {
   },
   omo: (_, { folder, processes }, _kind, fresh) => omoHeldRecord(folder, processes, undefined, !fresh),
   codex: (pane, running) => rollout(foreground(pane, running)),
-  async claude(_, { folder, processes }) {
-    const all = processes.filter(isClaudeProcess);
+  async claude(pane, running) {
+    const { folder, processes } = running;
+    // herdr-core names the first process of a job alone, and Windows the shell of the pane: its Claude is looked for behind that
+    const all = await claudeProcesses(pane, { ...foreground(pane, running), shell_pid: processes[0]?.pid ?? null });
     if (all.length > 1) return null;
     const only = all[0];
     if (!only) return;
-    const id = await claudeForegroundSession(all);
-    if (!id || !SESSION_ID.test(id)) return;
-    const home = userHome(), dir = await processClaudeConfigDir(only.pid, only.argv, home) || defaultClaudeConfigDir(home);
-    const project = await processClaudeProjectName(only.pid, only.argv, home);
+    const { pid, argv = [] } = only, home = userHome();
+    const dir = await processClaudeConfigDir(pid, argv, home) || defaultClaudeConfigDir(home), project = await processClaudeProjectName(pid, argv, home);
+    const at = (id: string, cwd = folder): string => join(dir, "projects", project ?? claudeProjectDir(cwd), `${id}.jsonl`);
     // The live session is already known. In the usual folder, only stat
     // that file. Do not read its tail or scan unrelated project directories.
-    const direct = join(dir, "projects", project ?? claudeProjectDir(folder), `${id}.jsonl`);
-    if (await ownedClaudeFile(direct).catch(() => false)) return direct;
-    const path = await claudeTranscriptFile(home, id, [folder], dir, { selected: id }, undefined, project);
-    return path ?? { begun: direct };
+    const written = async (id: string): Promise<string | null> => await ownedClaudeFile(at(id)).catch(() => false) ? at(id) : claudeTranscriptFile(home, id, [folder], dir, { selected: id }, undefined, project);
+    const id = await claudeForegroundSession([only]), path = id && await written(id);
+    if (path) return path;
+    return id ? { begun: at(id, (await claudeProcessRecord(home, pid, dir))?.cwd ?? folder) } : undefined;
   },
   async pi(pane, running, _kind, fresh) {
     const session = await piTranscriptPath(pane, undefined, { processInfo: foreground(pane, running), confirmExtensionSession: fresh, allowFresh: true });
