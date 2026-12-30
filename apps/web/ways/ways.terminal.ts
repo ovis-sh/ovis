@@ -4052,6 +4052,37 @@ export const TERMINAL_WAYS: Ways = {
     ok(!await isUp(), "a zoom is taken for it");
   } },
 
+  "in half of the screen the terminal in the app of an Android phone is as large as that, also while its line has the focus and no keyboard is up": { on: "chromium", device: ANDROID, size: { width: 412, height: 914 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const said: number[] = [], terminal = pc.terminal("pay"), isUp = (): Promise<boolean> => page.evaluate(() => document.documentElement.hasAttribute("data-keyboard"));
+    page.on("websocket", (socket) => { socket.on("framesent", ({ payload }) => { const rows = typeof payload === "string" && /^\{"type":"size","columns":\d+,"rows":(\d+)\}$/.exec(payload)?.[1]; if (rows) said.push(Number(rows)); }); });
+    /** The app tells how much its keyboard takes, before and behind each change of its window (MainActivity.java). */
+    const window = async (height: number, keyboard: number): Promise<void> => {
+      const tells = (): Promise<void> => page.evaluate((keyboard) => { Object.assign(globalThis, { __ovisNativeIme: keyboard }); dispatchEvent(new CustomEvent("ovis-native-ime", { detail: keyboard })); }, keyboard);
+      await tells();
+      await page.setViewportSize({ width: 412, height });
+      await tells();
+      await page.waitForTimeout(300);
+    };
+    terminal.print("$ ");
+    await open(TERMINAL);
+    await shows(page, "$");
+    await window(914, 0);
+    await tap(canvas(page));
+    await until(() => typing(page));
+    said.length = 0;
+    await window(580, 334);
+    deepEqual([await isUp(), said], [true, []], "over the keyboard");
+    // Android's Back puts it away, and the line keeps the focus
+    await window(914, 0);
+    deepEqual([await isUp(), said], [false, []], "without it again");
+    ok(await typing(page));
+    await window(457, 0);
+    equal(await isUp(), false, "half of the screen is taken for a keyboard");
+    await until(() => said.length > 0);
+    ok(said.at(-1)! < 25, `${said.at(-1)} rows in half of the screen`);
+  } },
+
   "a terminal of a light theme is light to its edges, and dark once the theme is": { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     const grid = canvas(page);
     /** How light the picture is, from 0 to 255, at the left and the right edge of the terminal and in its empty middle. */

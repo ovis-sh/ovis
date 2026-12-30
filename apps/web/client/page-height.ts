@@ -75,12 +75,14 @@ export function followWindow(): Keyboard {
     }
     style.setProperty("--height", `${height}px`);
 
+    // the app of an Android phone says how much its keyboard takes: in half of the screen the window is as low as over one, and nothing else tells the two apart
+    const { __ovisNativeIme: word } = window as { __ovisNativeIme?: unknown }, says = typeof word === "number" ? word : null;
     // it goes a moment after its field has lost the focus, and stays when the phone is turned
-    const takes = Math.max(clientHeight, writes || keyboard.isUp ? all : 0) - height;
+    const takes = says ?? Math.max(clientHeight, writes || keyboard.isUp ? all : 0) - height;
     if (!inApp && clientHeight - told > KEYBOARD_PX) liesOver = true;
     // where it makes the page itself lower, nobody knows how high a window is that was turned with it: it is up until more shows than the least that did
     lowest = writes && was === undefined && !liesOver && !isSideways ? Math.min(clientWidth === wide ? lowest : Infinity, height) : Infinity;
-    keyboard.isUp = takes > KEYBOARD_PX || (keyboard.isUp && lowest < Infinity && height < lowest + KEYBOARD_PX);
+    keyboard.isUp = says === null ? takes > KEYBOARD_PX || (keyboard.isUp && lowest < Infinity && height < lowest + KEYBOARD_PX) : says > 0;
     keyboard.takes = keyboard.isUp ? Math.max(0, takes) : 0;
     // one that comes up slowly makes the page a little lower many times
     if (!keyboard.isUp && !isWrong && !(writes && was !== undefined && clientHeight < was)) whole.set(clientWidth, clientHeight);
@@ -97,6 +99,7 @@ export function followWindow(): Keyboard {
 
   view.addEventListener("resize", fit);
   view.addEventListener("scroll", fit);
+  window.addEventListener("ovis-native-ime", fit);
   fit();
   return keyboard;
 }
