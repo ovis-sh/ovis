@@ -63,9 +63,11 @@ it("reads what pi, OmO and Antigravity run under their boxes", async () => {
   // and with what goes on besides, or what is left of a limit, behind it
   for (const name of ["menu-over-tray", "tray-draft", "tray-focus", "tray-swarm"]) expect(agyRuns(await recorded(`agy/recordings/1.6.4-${name}-130.ansi`), {})).toEqual({ model: model("Gemini 4 Neon"), effort: "high" });
   expect(agyRuns(await recorded("agy/recordings/1.6.3-edit.ansi"), {})).toEqual({ model: model("Claude Sonnet 5.5"), effort: "low" });
-  for (const mode of ["", "auto · ", "accept-edits · "]) for (const more of ["", " ▇ 82%", " ▇ 82%(3h)", " resets 3h", " · 2 task(s) · /tasks"]) {
+  for (const mode of ["", "auto · ", "accept-edits · "]) for (const more of ["", " ▇ 82%", " ▇ 82%(3h)", " resets 3h", " · 1 task(s) · /tasks", " · 2 tasks(s) · /tasks"]) {
     expect(agyRuns(at("? for shortcuts", `${mode}Gemini Neon · high${more}`), {})).toEqual({ model: model("Gemini Neon"), effort: "high" });
   }
+  // a mode is one word: with more before it, it is another row
+  for (const more of ["", " · 1 task(s) · /tasks"]) expect(agyRuns(at("? for shortcuts", `test cases · Release notes · high${more}`), null)).toEqual({});
   // never what a dialog says, nor long for a row without end
   const asks = (under: string): string => `Question\n────────\n     Gemini Neon · high · 1 task(s) · /tasks\n> 1. Yes\n  2. No\n↑/↓ Navigate · enter Select · esc Skip\n${under}`;
   expect([agyRuns(asks(""), null), agyRuns(asks(`${"esc to cancel".padEnd(40)}Claude Sonnet 5.5 · low`), null)]).toEqual([{}, { model: model("Claude Sonnet 5.5"), effort: "low" }]);

@@ -7,7 +7,7 @@ const LEVELS = ["none", "minimal", "extra-low", "low", "medium", "high", "xhigh"
 /** What stands over the row that names its model: the rule under its box, or the keys of a dialog or a menu. */
 const OVER = /^(?:─{8,}| *(?:Keyboard: )?(?:↑\/↓ Navigate|enter Submit)\b.*)$/m;
 /** Its mode may stand before the model, and behind the effort what runs in the background, who waits for an answer and what is left of a limit. */
-const NAMED = /^(?:[a-z][a-z-]* · )?(\S.*?) · ([a-z-]+)(?=(?: ·)? (?:\d+ task\(s\)|⚑ |[▁-█] \d|resets )|$)/;
+const NAMED = /^(?:[a-z][a-z-]* · )?(\S[^·]*?) · ([a-z-]+)(?=(?: ·)? (?:\d+ tasks?\(s\)|⚑ |[▁-█] \d|resets )|$)/;
 
 /** The row under its box: `Gemini 4 Carbon · medium`. It writes the name alone, by which the list knows it. Rows of the person's own may stand under that. */
 export function runs(screen: Screen, recorded: Runs | null): Runs {
