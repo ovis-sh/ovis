@@ -1120,6 +1120,38 @@ export const THUMB_WAYS: Ways = {
     }
   } },
 
+  "the only tab of a window that is as low gets its name by a key, for which its row comes back, and in its menu": { size: { width: 700, height: 600 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const space = pc.entities.get("workspace:checkout") as Workspace, strip = page.getByRole("navigation", { name: space.name }), field = strip.getByRole("textbox", { name: "Rename tab" }), box = page.locator(".composer textarea");
+    const names = (): unknown[] => pc.layouts.map((change) => change.do === "name_tab" && change.name), writes = (): Promise<boolean> => box.evaluate((box) => box === document.activeElement);
+    pc.put({ ...space, panes: ["pay"], tabs: ["pay-tab"] });
+    await chosen(page, { settings: { shortcutOverrides: { "rename-tab": "ctrl+alt+r" } } });
+    await open("/pane/pay/chat");
+    await box.click();
+    equal(await strip.count(), 0);
+    /** What hears the key comes after the first picture. */
+    const asks = (): Promise<void> => until(async () => { await page.keyboard.press("Control+Alt+KeyR"); return field.isVisible(); });
+    await asks();
+    await page.keyboard.type("Tills");
+    await page.keyboard.press("Enter");
+    await gone(strip);
+    deepEqual([names(), await writes()], [["Tills"], true]);
+    await asks();
+    await page.keyboard.type("Other");
+    await page.keyboard.press("Escape");
+    await gone(strip);
+    deepEqual([names(), await writes()], [["Tills"], true]);
+    const sheet = page.getByRole("dialog"), press = (name: string): Promise<void> => sheet.getByRole("button", { name, exact: true }).click();
+    await page.locator("main > header").getByRole("button", { name: "More" }).click();
+    await press("Tab 1…");
+    await press("Rename tab");
+    await page.getByRole("textbox", { name: "Tab name" }).fill("Kiosk");
+    await page.keyboard.press("Enter");
+    await until(() => names().length === 2);
+    await gone(sheet);
+    deepEqual([names(), await strip.count()], [["Tills", "Kiosk"], 0]);
+  } },
+
   "nothing inside the list adds horizontal safe-area padding on a phone held sideways": { size: { width: 874, height: 402 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.notices = { open: "10.0.0.1:7421", devices: [], version: { id: "v9", name: "9.0.0" } };

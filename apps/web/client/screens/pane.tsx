@@ -51,7 +51,7 @@ const useTalks = later(() => import("./talks.tsx"));
 const useLoad = later(() => import("../load.tsx"));
 const useSteps = later(() => import("../steps.ts"));
 
-/** A phone so low has no row for the only tab of a workspace: the menu of the page has what that offers. */
+/** A window so low has no row for the only tab of a workspace, but while its name is written in it: the menu of the page has what that offers. */
 const useLow = matching("(max-width: 768px) and (max-height: 700px)");
 
 /** A phone, also where it is held on its side and is as wide as a tablet. */
@@ -182,7 +182,7 @@ export function PaneScreen(props: ScreenProps) {
   const hasBoxes = !narrow && (loaded !== null || !noBoxes.current), from = [...open.map(({ pane }) => pane), ...workspace?.panes.filter((id) => id === asked) ?? []], boxed = hasBoxes && from.length > 0;
   const showPulls = useOpens(), openPulls = (asked: Asked): void => { showPulls(asked); if (isOwn(address)) used("pull_requests_open"); };
   const layout = useLayout(ownOf(pcs), pc, workspace, pane, drafts);
-  const isLone = useLow() && tab !== undefined && tabsOf(pc!, workspace!).length === 1;
+  const isLone = useLow() && tab !== undefined && tabsOf(pc!, workspace!).length === 1 && layout.naming !== `tab:${tab.id}`;
   const steps = useSteps(), strip = pc && pane && workspace && <Strip pcs={pcs} pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} asks={menu !== null} />;
   const toOther = pc && pane && !collie && !isShell(address, pane) && linkTo(pc, pane.id, other.face), kind = (face: string) => face === "terminal" ? "terminal" as const : "chat" as const;
   useKey("face", toOther && !covered && !there ? () => { go(toOther, true); if (isOwn(address)) used(...viewed(kind(other.face), "shortcut", pane.agent)); } : undefined);
