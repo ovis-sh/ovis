@@ -175,13 +175,14 @@ it("finds a rollout that comes back later, and stops at one that goes while it i
   const now = Date.now();
   try {
     setSystemTime(now);
-    const missing = await records.mark(next);
+    const missing = await records.mark(next), stale = (await records.read(next))!.after;
     expect(words((await records.read(next))!.entries)).toEqual([BACK, "two", "two!"]);
     renameSync(away, root);
     // it is not looked for at each look
     expect(words((await records.read(next))!.entries)).toEqual([BACK, "two", "two!"]);
     setSystemTime(now + 11_000);
     expect(await records.mark(next)).not.toBe(missing);
+    expect(await records.read(next, { after: stale })).toBeNull();
     expect(words((await records.read(next))!.entries)).toEqual(["one", "one!", BACK, "two", "two!"]);
     renameSync(root, away);
     expect(await records.mark(next)).toBe(missing);
@@ -252,4 +253,18 @@ it("retains displayed words when a page of reasoning precedes the next reply", a
   for (let i = 0; i < 45; i++) codex.add("a", ["response_item", { type: "reasoning", summary: "thinking" }]);
   codex.turn("a", "two");
   expect(await records.known!(latest)).toEqual(["one", "one!", "two", "two!"]);
+});
+
+it("keeps the retained prompt and model above a long parent page", async () => {
+  const codex = home(), root = codex.begin("root");
+  codex.add("root", ["turn_context", { model: "gpt-5", effort: "high" }]);
+  codex.turn("root", "one");
+  for (let i = 0; i < 180; i++) codex.add("root", ["response_item", { type: "reasoning", summary: "x".repeat(7000) }]);
+  const next = codex.begin("next", codex.place("root")), original = (await records.read(root))!;
+  expect(original.wrote).toBeNumber();
+  expect(original.runs?.model?.id).toBe("gpt-5");
+  codex.add("root", ["turn_context", { model: "gpt-4", effort: "low" }]);
+  const fresh = (await records.read(next))!;
+  expect(fresh.wrote).toBe(original.wrote);
+  expect(fresh.runs).toEqual(original.runs);
 });

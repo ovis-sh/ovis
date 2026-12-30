@@ -277,7 +277,7 @@ export interface Records {
    * before `after` is not so any more, as somebody went back to an earlier message: read the newest again. With `files` a
    * turn that ends tells what it changed, for which more of the record is read.
    */
-  read(record: string, from?: ({ before?: string } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
+  read(record: string, from?: ({ before?: string; retained?: true } | { after: string }) & { files?: boolean }): Promise<Stretch | null>;
   /** What goes on beside its answers, since its last turn began, or with `far` as far back as somebody looks. It may be asked every few seconds: who is asked again reads only what is new. */
   work?(record: string, far?: boolean): Promise<Pick<Work, "goesOn" | "tasks" | "plan" | "made" | "calls" | "queue" | "rings" | "goal" | "worked" | "whole" | "activity">>;
   /** Whether it left commands running, since then, whose end it does not tell: only that nobody knows. */

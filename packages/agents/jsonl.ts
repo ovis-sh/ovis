@@ -655,9 +655,11 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
       const page = read(null);
       if (page.entries.length < PAGE) continue;
       const now = from.files ? read(await begun(file, begin, own, from)) : page;
-      if (!heads || from.before !== undefined) return now;
+      if (!heads || (from.before !== undefined && !from.retained)) return now;
       // the newest page, with what the lines before it say: of two words on the same the later one counts, and the page's are the latest
-      const top = own[0]!.at, said = await sumOf(record, file, size, begin, isAll, all), above = said.shown.flatMap(({ at, text }) => at < top ? [text] : []);
+      // A rewind's parent ends at a byte boundary. Do not use a summary of the discarded tail.
+      const said = from.retained ? await summed(file, end, begin, isAll, undefined, all) : await sumOf(record, file, size, begin, isAll, all);
+      const top = own[0]!.at, above = said.shown.flatMap(({ at, text }) => at < top ? [text] : []);
       // of those lines as many as its own lack: so whoever followed the record tells what somebody tells who reads it first
       return { ...now, shown: [...above.slice(Math.max(0, above.length + now.shown.length - KNOWN)), ...now.shown], ...(said.runs || now.runs) && { runs: { ...said.runs, ...now.runs } }, ...said.wrote !== undefined && !now.entries.some(({ type }) => type === "user") && { wrote: said.wrote } };
     }

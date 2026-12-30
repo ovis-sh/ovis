@@ -123,8 +123,9 @@ async function* segments(record: string): AsyncGenerator<Segment> {
 const signed = (told: Stretch, sign: string): Stretch => !sign ? told
   : { ...told, entries: told.entries.map((entry) => ({ ...entry, id: sign + entry.id })), before: told.before === null ? null : sign + told.before, after: sign + told.after };
 /** `own`: the older one is of the same conversation, whose lines its screen shows as well. */
-function both({ entries, shown, before, runs, opened }: Stretch, newer: Stretch, own: boolean): Stretch {
-  const { wrote, ...rest } = newer;
+function both({ entries, shown, before, runs, opened, wrote: earlier }: Stretch, newer: Stretch, own: boolean): Stretch {
+  const { wrote: last, ...rest } = newer;
+  const wrote = last !== undefined ? last : newer.entries.some(({ type }) => type === "user") ? undefined : earlier;
   return {
     ...rest, entries: [...entries, ...newer.entries], shown: own ? [...shown, ...newer.shown] : newer.shown, before,
     ...(runs || newer.runs) && { runs: { ...runs, ...newer.runs } }, ...(opened || newer.opened) && { opened: [...opened ?? [], ...newer.opened ?? []] },
@@ -134,30 +135,45 @@ function both({ entries, shown, before, runs, opened }: Stretch, newer: Stretch,
 
 /** The same, for a conversation that lies in several files as if it were in one. */
 export function joined(kept: Required<Pick<Records, "read" | "known" | "detail" | "picture" | "mark">>): typeof kept {
+  // A restored or archived ancestor changes the visible history without changing the latest
+  // file. Invalidate page cursors in that case while keeping each entry's identity stable.
+  const revision = async (record: string): Promise<string> => {
+    if (!await signOf(record)) return "";
+    const chain = [];
+    for await (const { path, end } of segments(record)) if (end !== undefined) chain.push([path, end]);
+    return Bun.hash(JSON.stringify(chain)).toString(36) + "@";
+  };
   const read: Records["read"] = async (record, from = {}) => {
+    const prefix = await revision(record);
+    const cursor = "after" in from ? from.after : from.before;
+    if (cursor !== undefined && ("after" in from || cursor.includes("@")) && !cursor.startsWith(prefix)) return null;
+    const local = cursor?.startsWith(prefix) ? cursor.slice(prefix.length) : cursor;
+    const stamped = (page: Stretch): Stretch => !prefix ? page : {
+      ...page, after: prefix + page.after, before: page.before === null ? null : prefix + page.before,
+    };
     if ("after" in from) {
       const sign = await signOf(record);
       // it was read up to there in another file, and goes on in this one since: some of that was taken back
-      if (!isOf(from.after, sign)) return null;
-      const told = await kept.read(record, { ...from, after: from.after.slice(sign.length) });
-      return told && signed(told, sign);
+      if (!local || !isOf(local, sign)) return null;
+      const told = await kept.read(record, { ...from, after: local.slice(sign.length) });
+      return told && stamped(signed(told, sign));
     }
     let page: Stretch | null = null;
     for await (const { path, sign, end, own } of segments(record)) {
       // a page is filled from the file before: right after somebody went back there is nothing in the new one
-      if (page && page.entries.length >= PAGE) return { ...page, before: `${sign}${end}` };
+      if (page && page.entries.length >= PAGE) return stamped({ ...page, before: `${sign}${end}` });
       let to = end;
-      if (!page && from.before !== undefined) {
-        if (!isOf(from.before, sign)) continue;
-        to = Math.min(Number(from.before.slice(sign.length)), end ?? Infinity);
+      if (!page && local !== undefined) {
+        if (!isOf(local, sign)) continue;
+        to = Math.min(Number(local.slice(sign.length)), end ?? Infinity);
         if (!Number.isSafeInteger(to) || to < 0) return null;
       }
-      const told = await kept.read(path, { ...from.files && { files: true }, ...to !== undefined && { before: String(to) } }).catch((error: unknown) => { if (page) return null; throw error; });
+      const told = await kept.read(path, { ...from.files && { files: true }, ...to !== undefined && { before: String(to), ...from.before === undefined && { retained: true as const } } }).catch((error: unknown) => { if (page) return null; throw error; });
       if (!told) break;
       page = page ? both(signed(told, sign), page, own) : signed(told, sign);
       if (page.before !== null) break;
     }
-    return page;
+    return page && stamped(page);
   };
   /** The file that an entry stands in, and what it is called there. */
   const placeOf = async (record: string, entry: string) => {
@@ -185,13 +201,7 @@ export function joined(kept: Required<Pick<Records, "read" | "known" | "detail" 
       }
       return shown;
     },
-    async mark(record) {
-      const sign = await signOf(record), current = sign + await kept.mark(record);
-      if (!sign) return current;
-      const chain = [];
-      for await (const { path, end } of segments(record)) if (end !== undefined) chain.push([path, end]);
-      return current + ":" + Bun.hash(JSON.stringify(chain)).toString(36);
-    },
+    mark: async (record) => await revision(record) + await signOf(record) + await kept.mark(record),
     async detail(record, entry) { const at = await placeOf(record, entry); return at && await kept.detail(at.path, at.id, at.end); },
     async picture(record, entry, n) { const at = await placeOf(record, entry); return at && await kept.picture(at.path, at.id, n, at.end); },
   };

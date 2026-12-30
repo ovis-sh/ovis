@@ -98,7 +98,8 @@ export class Chats {
     const isNew = !beside && isEmpty && (told == null || (typeof told === "string" && !agent.namesAtOnce)), proof = isNew ? undefined : told;
     if (isNew && (this.#known.get(pane)?.order ?? 0) < order) { this.#known.delete(pane); this.#pages.delete(pane); this.#still.delete(pane); }
     const last = beside || isNew ? undefined : this.#known.get(pane);
-    const same = last?.agent === agent.id && !isOther(last.pid, pid), known = same ? last.record : undefined;
+    const same = last?.agent === agent.id && !isOther(last.pid, pid);
+    let known = same ? last.record : undefined;
     // herdr says for seconds of an agent at work that it does not know what that does, and so it does of one at rest
     const { mark, status, background } = state, busy = (status === "working" && !background) || status === "blocked" || (status === "unknown" && same && last.busy);
     const here = { terminal, folder: running.folder, processes: running.processes, agent, program };
@@ -159,7 +160,7 @@ export class Chats {
     // screen shows of it, so each second counts after a change, and before something is typed. A clock that was put back counts as one.
     // One that stays in its conversation while it works changes all the time: once it is in a turn, one look at each change is enough
     const isKept = known !== undefined && !said && !fresh && !beside, inTurn = busy && agent.staysAtWork === true;
-    const shows = isKept ? [await records.mark(known).catch(() => at), this.writes.get(known), inTurn ? agent.steady?.(terminal) ?? terminal : terminal].join("\0") : "";
+    const shows = isKept && known !== undefined ? [await records.mark(known).catch(() => at), this.writes.get(known), inTurn ? agent.steady?.(terminal) ?? terminal : terminal].join("\0") : "";
     const stands = isKept ? [known, state.agent, mark, status, background, JSON.stringify(running), inTurn || shows].join("\0") : undefined;
     const still = this.#still.get(pane), stood = still && still.stands === stands && still.at <= at ? still.from : at;
     if (isKept && last && still && still.shows === shows && at - stood >= STILL_MS && at - still.at < STILL_MS) {
@@ -176,7 +177,12 @@ export class Chats {
       return { terminal, folder: running.folder, processes: running.processes, agent, program, chat: record ? { conversation: nameOf(record), records, record, agrees: sure, sure } : null };
     }
     // a conversation that somebody went back in goes on in another file: the one before it is no other conversation
-    const listed = [...new Set(among ?? await records.of(running))], paths = known && !among && !listed.includes(known) && !await goesOnIn(known, listed) ? [...listed, known] : listed;
+    const paths = [...new Set(among ?? await records.of(running))];
+    if (known && !among && !paths.includes(known)) {
+      const continued = await goesOnIn(known, paths);
+      if (continued) known = continued;
+      else paths.push(known);
+    }
     const lines = await Promise.all(paths.map(async (path) => [...await this.#linesOf(records, path), ...this.writes.get(path)?.split("\n") ?? []]));
     // where nobody has said anything since it started, what stands further up is of another conversation
     const since = agent.unsaid?.(terminal) ?? null;
@@ -638,9 +644,10 @@ async function current(shown: Shown): Promise<boolean> {
 }
 
 /** Whether one of `records` is of the same conversation, wherever a link leads to its folder: Codex names a new file by where that really is. */
-async function goesOnIn(record: string, records: readonly string[]): Promise<boolean> {
+async function goesOnIn(record: string, records: readonly string[]): Promise<string | undefined> {
   const [own, ...others] = await Promise.all([record, ...records].map(async (path) => nameOf(await realpath(path).catch(() => path))));
-  return others.includes(own!);
+  const at = others.indexOf(own!);
+  return at < 0 || others.lastIndexOf(own!) !== at ? undefined : records[at];
 }
 
 /** A page of a record, as somebody who has `conversation` asks for it. */
