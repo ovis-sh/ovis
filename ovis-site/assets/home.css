@@ -228,7 +228,7 @@ html[data-theme="night"] .shot-dark { display: block; }
 .panel .view { position: relative; }
 .panel .window { position: absolute; left: 60px; top: 0; width: 1000px; }
 .panel .phone { position: absolute; left: 0; top: max(64px, 100% - 436px); width: 252px; }
-.panel .phone.whole { top: max(64px, 100% - 482px); }
+.panel .phone.whole { top: calc(100% - 484px); } /* its last row is what the words are about */
 .panel .phone .screen { aspect-ratio: 390 / 730; }
 
 /* sewn into the wool like the label in a jumper */
@@ -319,7 +319,8 @@ footer a[aria-current="true"] { text-decoration: underline; text-decoration-colo
   .panel p { font-size: 18px; }
   .panel .window { display: none; }
   .panel .phone, .panel .phone.whole { left: 0; right: 26px; top: 0; width: auto; border-radius: 34px 34px 0 0; padding-bottom: 0; }
-  .panel .phone .screen { aspect-ratio: auto; height: 400px; border-radius: 26px 26px 0 0; }
+  .panel .phone { bottom: 0; }
+  .panel .phone .screen { aspect-ratio: auto; height: 100%; border-radius: 26px 26px 0 0; } /* down to the panel's edge, however long the words above it are */
   .panel .phone .screen img { inset: 0 0 auto; }
   .panel .phone.low .screen img { inset: auto 0 0; }
   .label { padding: 34px 24px 36px; }
