@@ -4,6 +4,7 @@
  */
 import type { WsStream } from "../../../../../packages/mux/relay-mux-engine.ts";
 import type { EventSourceLike, Transport, WebSocketLike } from "../transport.ts";
+import { createParser } from "eventsource-parser";
 
 /** The mux queues at most 4 MiB of outgoing payload across streams: a socket holds no more than that waiting to reach it. */
 const WS_SEND_QUEUE_LIMIT = 4 * 1024 * 1024;
@@ -211,37 +212,23 @@ export class RelayEventSource extends EventTarget implements EventSourceLike {
     this.emit(new Event("open"));
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    let line = "";
-    let data = "";
-    let type = "";
     let id = "";
-    let skipLf = false;
-    const consume = (): void => {
-      if (!line) {
-        if (data) this.emit(new MessageEvent(type || "message", { data: data.slice(0, -1), lastEventId: id, origin: new URL(url, "https://relay.ovis.invalid").origin }));
-        data = ""; type = "";
-      } else {
-        const colon = line.indexOf(":");
-        const field = colon < 0 ? line : line.slice(0, colon);
-        let value = colon < 0 ? "" : line.slice(colon + 1);
-        if (value.startsWith(" ")) value = value.slice(1);
-        if (field === "data") data += value + "\n";
-        else if (field === "event") type = value;
-        else if (field === "id" && !value.includes("\0")) id = value;
-      }
-      line = "";
-    };
+    let parserError: Error | undefined;
+    const parser = createParser({
+      maxBufferSize: SSE_BUFFER_LIMIT,
+      onEvent: (event) => {
+        if (event.id !== undefined) id = event.id;
+        this.emit(new MessageEvent(event.event || "message", { data: event.data, lastEventId: id, origin: new URL(url, "https://relay.ovis.invalid").origin }));
+      },
+      onError: (error) => { if (error.type === "max-buffer-size-exceeded") parserError = error; },
+    });
     try {
       while (this.readyState === 1) {
         const next = await reader.read();
         if (next.done) throw new TypeError("Relay event stream ended");
-        for (const character of decoder.decode(next.value, { stream: true })) {
-          if (this.readyState !== 1) return;
-          if (skipLf) { skipLf = false; if (character === "\n") continue; }
-          if (character === "\r" || character === "\n") { consume(); skipLf = character === "\r"; }
-          else line += character;
-          if (line.length + data.length + type.length + id.length > SSE_BUFFER_LIMIT) throw new TypeError("Relay event exceeds buffer limit");
-        }
+        if (this.readyState !== 1) return;
+        parser.feed(decoder.decode(next.value, { stream: true }));
+        if (parserError) throw new TypeError(`Relay event parse failed: ${parserError.message}`);
       }
     } finally { await reader.cancel(); reader.releaseLock(); }
   }

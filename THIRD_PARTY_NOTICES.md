@@ -2,6 +2,14 @@
 
 Ovis includes material from the projects below, under their own licenses.
 
+## Runtime parsing dependencies
+
+Ovis uses these unmodified runtime packages. Their package licenses apply to the bundled code.
+
+- `@bufbuild/protobuf` 2.17.0: Apache-2.0 AND BSD-3-Clause
+- `eventsource-parser` 3.1.1: MIT, Copyright (c) 2026 Espen Hovlandsdal <espen@hovlandsdal.com>
+- `ignore` 7.0.18: MIT, Copyright (c) 2013 Kael Zhang <i@kael.me>, contributors
+
 ## Paseo endpoint encryption
 
 `packages/crypto/vendor/paseo-e2ee/` is Ovis's fork of the Noise NK endpoint encryption from

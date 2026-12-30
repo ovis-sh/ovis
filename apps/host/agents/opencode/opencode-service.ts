@@ -3,6 +3,7 @@ import { closeSync, constants, fstatSync, openSync, readSync, statSync } from "n
 import { request } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { createParser, type EventSourceMessage } from "eventsource-parser";
 
 export interface OpenCodeServiceConfig {
   baseUrl: string;
@@ -305,10 +306,15 @@ export interface OpenCodeEvent {
 
 /** One SSE block of GET /api/event (`data: {json}` lines; `:` heartbeats), or null. */
 export function parseOpenCodeEvent(block: string): OpenCodeEvent | null {
-  const data = block.split(/\r?\n/u).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /u, "")).join("\n");
-  if (!data) return null;
+  let event: OpenCodeEvent | null = null;
+  const parser = createParser({ onEvent: (message) => { event = openCodeEvent(message); } });
+  try { parser.feed(`${block}\n\n`); } catch { return null; }
+  return event;
+}
+
+function openCodeEvent(message: EventSourceMessage): OpenCodeEvent | null {
   let parsed: unknown;
-  try { parsed = JSON.parse(data); } catch { return null; }
+  try { parsed = JSON.parse(message.data); } catch { return null; }
   const event = object(parsed);
   if (!event || typeof event.type !== "string") return null;
   const directory = object(event.location)?.directory;
@@ -346,17 +352,17 @@ export function subscribeOpenCodeEvents(config: OpenCodeServiceConfig, handlers:
       open = true;
       attempt = 0;
       handlers.onOpen();
-      let buffer = "";
+      const parser = createParser({
+        maxBufferSize: 4 * 1024 * 1024,
+        onEvent: (message) => {
+          const event = openCodeEvent(message);
+          if (event) handlers.onEvent(event);
+        },
+        onError: (error) => { if (error.type === "max-buffer-size-exceeded") req.destroy(); },
+      });
       response.setEncoding("utf8");
       response.on("data", (chunk: string) => {
-        buffer += chunk;
-        if (buffer.length > 4 * 1024 * 1024) { req.destroy(); return; }
-        for (let end = buffer.search(/\r?\n\r?\n/u); end >= 0; end = buffer.search(/\r?\n\r?\n/u)) {
-          const block = buffer.slice(0, end);
-          buffer = buffer.slice(end).replace(/^\r?\n\r?\n/u, "");
-          const event = parseOpenCodeEvent(block);
-          if (event) handlers.onEvent(event);
-        }
+        try { parser.feed(chunk); } catch { req.destroy(); }
       });
       response.once("end", lost);
       response.once("error", lost);

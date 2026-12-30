@@ -20,6 +20,7 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { createScanner } from "jsonc-parser";
 import { contextDirectorySafe, contextProfile, removeContextFile } from "./statusline-context.ts";
 import { COMPILED } from "../../platform/entries.ts";
 
@@ -190,48 +191,34 @@ function locations(options: StatuslineInstallOptions) {
 interface Member { start: number; valueStart: number; valueEnd: number }
 
 function members(text: string): { found: Map<string, Member>; order: Member[]; close: number } {
-  let at = 0;
-  const space = () => { while (" \t\r\n".includes(text[at] ?? "x")) at++; };
-  const string = (): string => {
-    const start = at++;
-    while (text[at] !== '"') at += text[at] === "\\" ? 2 : 1;
-    at++;
-    return JSON.parse(text.slice(start, at)) as string;
-  };
-  const value = () => {
-    if (text[at] === '"') { string(); return; }
-    if (text[at] !== "{" && text[at] !== "[") {
-      while (at < text.length && !" \t\r\n,}]".includes(text[at]!)) at++;
-      return;
-    }
-    let depth = 0;
-    do {
-      if (text[at] === '"') { string(); continue; }
-      if (text[at] === "{" || text[at] === "[") depth++;
-      else if (text[at] === "}" || text[at] === "]") depth--;
-      at++;
-    } while (depth > 0);
-  };
   const found = new Map<string, Member>();
   const order: Member[] = [];
-  space();
-  at++;
-  space();
-  while (text[at] !== "}") {
-    const start = at;
-    const key = string();
-    space();
-    at++;
-    space();
-    const valueStart = at;
-    value();
-    const member = { start, valueStart, valueEnd: at };
+  const scanner = createScanner(text, true);
+  const OPEN_BRACE = 1, CLOSE_BRACE = 2, OPEN_BRACKET = 3, CLOSE_BRACKET = 4, COMMA = 5, COLON = 6, STRING = 10, EOF = 17;
+  let token = scanner.scan();
+  if (token !== OPEN_BRACE) throw new StatuslineInstallError("settings.json does not start with an object");
+  token = scanner.scan();
+  while (token !== CLOSE_BRACE) {
+    if (token !== STRING) throw new StatuslineInstallError("settings.json has an invalid property name");
+    const start = scanner.getTokenOffset();
+    const key = scanner.getTokenValue();
+    if (scanner.scan() !== COLON) throw new StatuslineInstallError("settings.json has an invalid property");
+    let valueToken = scanner.scan();
+    const valueStart = scanner.getTokenOffset();
+    let depth = 0;
+    do {
+      if (valueToken === OPEN_BRACE || valueToken === OPEN_BRACKET) depth++;
+      else if (valueToken === CLOSE_BRACE || valueToken === CLOSE_BRACKET) depth--;
+      if (depth === 0) break;
+      valueToken = scanner.scan();
+    } while (valueToken !== EOF);
+    const member = { start, valueStart, valueEnd: scanner.getPosition() };
     found.set(key, member); // JSON.parse keeps the last of a repeated key, and so does this
     order.push(member);
-    space();
-    if (text[at] === ",") { at++; space(); }
+    token = scanner.scan();
+    if (token === COMMA) token = scanner.scan();
   }
-  return { found, order, close: at };
+  return { found, order, close: scanner.getTokenOffset() };
 }
 
 function withStatusLine(text: string, value: string | null): string {
