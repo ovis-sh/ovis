@@ -1,3 +1,4 @@
+import { agy } from "../agents/agy/agent.ts";
 import { constants } from "node:fs";
 import { open, readFile, stat } from "node:fs/promises";
 import type { Agent, Claim, Picture, Records } from "../agents/agent.ts";
@@ -210,7 +211,7 @@ export class Chats {
   async read(pane: string, { conversation, before, after, once }: From = {}): Promise<Chat> {
     if (!once) this.#watch(pane);
     const { terminal, agent, unsaid, begun, held, chat: selected, ...found } = await this.find(pane), chat = found.disputed ? null : selected, end = endOf(terminal), later = this.later.get(pane);
-    if (!chat?.sure && !unsaid && agent?.id === "agy" && !agent.isBeside?.(terminal)) {
+    if (!chat?.sure && !unsaid && agent === agy && !agent.isBeside?.(terminal)) {
       const evidence = await this.#agyEvidence(pane);
       const prior = this.#agyPages.get(pane);
       if (prior && !sameAgyDisplay(prior.evidence, evidence)) this.#agyPages.delete(pane);
@@ -554,7 +555,7 @@ export class Chats {
       const mark = await this.find(pane).then(async ({ terminal, agent, program, begun, unsaid, chat, disputed, held }) => {
         // Even a motionless terminal needs an update when the grace period ends.
         if (held && this.#pages.get(pane)?.conversation === held) return `held.${held}`;
-        if (!chat?.sure && !unsaid && agent?.id === "agy" && !agent.isBeside?.(terminal)) {
+        if (!chat?.sure && !unsaid && agent === agy && !agent.isBeside?.(terminal)) {
           const evidence = await this.#agyEvidence(pane), prior = this.#agyPages.get(pane);
           if (prior && !sameAgyDisplay(prior.evidence, evidence)) this.#agyPages.delete(pane);
           if (evidence?.closed && prior && sameAgyDisplay(prior.evidence, evidence)) return `held.${prior.page.conversation}`;

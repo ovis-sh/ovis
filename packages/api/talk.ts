@@ -1,3 +1,4 @@
+import { agy } from "../agents/agy/agent.ts";
 import type { Press } from "../agents/agent.ts";
 import { effortsNow } from "../wire/models.ts";
 import { asWords, mayRun, whoRuns } from "../agents/index.ts";
@@ -454,7 +455,7 @@ export class Talk {
       if (anew !== undefined) { conversation = null; before = await this.#look(pane); }
       // A terminal-only request must not sidestep an unresolved explicit
       // resume. Keep ordinary terminal sends and lock-owned sessions working.
-      if (conversation == null && before?.agent?.id === "agy" && process.platform === "linux" && !this.runtime.elsewhere) {
+      if (conversation == null && before?.agent === agy && process.platform === "linux" && !this.runtime.elsewhere) {
         const running = await this.runtime.running(pane);
         if (running.processes.some(({ argv }) => argv.slice(1).some(arg => /^(?:--conversation|--resume|-r)(?:=|$)/.test(arg)))) {
           const own = await before.agent.records?.own?.(running, [], true);
