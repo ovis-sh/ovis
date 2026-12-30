@@ -447,10 +447,15 @@ describe("it ends", () => {
   });
 
   test("not by a roster of before the yes: that has the conversation of before still", run(async ({ controls, late, is, let: lets }) => {
+    // Opening a Chrome and taking the screenshot can themselves outlast the grace period on a busy runner.
+    const realNow = Date.now, before = realNow();
+    let held = true;
+    using _clock = spyOn(Date, "now").mockImplementation(() => held ? before : realNow());
     const { panel, key } = await lets(ONE);
     late(its(talks("the one before")));
     expect([await refusal(controls.act(panel, key, { kind: "screenshot" })), is()!.panes]).toEqual(["it did", [ONE]]);
-    // but once that cannot be so any more
+    // Let the scheduled roster check expire the grant without another observation.
+    held = false;
     await until(() => is()!.panes.length === 0);
     expect(await refusal(controls.act(panel, key, { kind: "screenshot" }))).toBe("browser_control_ended");
   }, { lags: 100 }));
