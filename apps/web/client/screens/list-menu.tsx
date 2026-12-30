@@ -157,7 +157,8 @@ export function ListMenu({ pcs, list, drafts, chosen, searching, tree, write, on
     ] : [];
     const those = picked.choices(`${address}|${pane.id}`), rest = [...own, ...ofTab.map((choice, i) => i > 0 || own.length === 0 ? choice : { ...choice, part: "" })];
     const choices = [...those, ...apart(rest).map((choice, i) => i > 0 || those.length === 0 ? choice : { ...choice, part: "" })];
-    return kind === "agent" ? { title: pane.title, place: whereIs(pane, workspace, tab), choices } : { title: pane.title, place, bare: true, choices: [...choices, ...ofWorkspace().map((choice, i) => i > 0 ? choice : { ...choice, part: nameOf(workspace) })] };
+    // a mouse has them all at the row
+    return kind === "agent" ? { title: pane.title, place: <>{whereIs(pane, workspace, tab)}{isOn(pc) && pane.notes && <span className="block max-h-[33dvh] overflow-y-auto wide:hidden">{pane.notes.join(" · ")}</span>}</>, choices } : { title: pane.title, place, bare: true, choices: [...choices, ...ofWorkspace().map((choice, i) => i > 0 ? choice : { ...choice, part: nameOf(workspace) })] };
   };
   const shownMenu = asked?.open ? subject() : null;
   const openKey = shownMenu && shownMenu.choices.length > 0 && kind === "workspace" ? asked!.key : null;

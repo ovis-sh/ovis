@@ -53,7 +53,7 @@ const OPENS = "hover:bg-row-hover aria-[current]:bg-row aria-[current]:font-semi
 export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, covered, hide, newSpace }: ScreenProps & { stand: Standing; chosen?: string | undefined; front?: string | undefined; hide?: (() => void) | undefined; newSpace: NewSpace }) {
   const pcs = shownOf(all), own = ownOf(all);
   // nobody knows what an agent does on a PC that is off
-  const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, backgroundCount: undefined, since: undefined, context: undefined, plan: undefined } : stand.get(`${pc.address}|${pane.id}`)!.shown);
+  const panesOf = (pc: PcView, workspace: Workspace): Pane[] => panesNow(pc, workspace).map((pane) => isAway(all, pc) ? { ...pane, status: "idle", failed: false, background: false, backgroundCount: undefined, since: undefined, context: undefined, plan: undefined, notes: undefined } : stand.get(`${pc.address}|${pane.id}`)!.shown);
   const sent = useSyncExternalStore(outbox.subscribe, outbox.items);
   const seen = useSyncExternalStore(read.subscribe, read.panes);
   useSyncExternalStore(placings.subscribe, placings.now);
