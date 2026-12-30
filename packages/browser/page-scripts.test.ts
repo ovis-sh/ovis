@@ -365,7 +365,11 @@ describe("a field that no click reaches", () => {
         window.Element.prototype.checkVisibility = () => true;
         document.elementFromPoint = () => document.querySelector("#top") as never;
         const context = { document, CSS: { escape: (id: string) => id }, getComputedStyle: () => ({}), innerWidth: 100, innerHeight: 100, __ovisBrowserRefs: { snapshot: "snap-1", document: "doc-1", elements: new Map([["@e1", document.querySelector("#cv")]]) } };
-        return [findElementScript("#cv"), findRefElementScript("@e1", "snap-1", "doc-1")].map((script) => { const { error, x } = runInNewContext(String(script), context) as { error?: string; x?: number }; return error ?? x; });
+        const said = [findElementScript("#cv"), findRefElementScript("@e1", "snap-1", "doc-1")].map((script) => runInNewContext(String(script), context) as { error?: string; x?: number });
+        // an element that is found by what it is for a screen reader is asked the same
+        const byRole = (runInNewContext(`(${String(all.axElementScript(null))})`, context) as (this: unknown) => { error?: string; x?: number }).call(document.querySelector("#cv"));
+        expect(byRole).toEqual(said[0]!);
+        return said.map(({ error, x }) => error ?? x);
       };
       for (const type of ["file", "checkbox", "radio"]) {
         for (const html of [`<label><input id="cv" type="${type}"><span><b id="top">Choose</b></span></label>`, `<input id="cv" type="${type}"><label id="top" for="cv" tabindex="0">Choose</label>`,
