@@ -30,8 +30,9 @@ The gate between an agent and the browser is in the extension, not in the server
   what it wants of a short list, and a script by its name: the extension runs its own text of each, and takes no code from
   anybody.
 - Ovis itself is refused, at its own site and on any PC of the person's: they are signed in there, and an agent could say yes to
-  itself. A page from a private network is asked whether it is an Ovis before anything of it is told. All else that this Chrome
-  reaches is open to an agent that was let in, also a site of a company or a server on that computer.
+  itself. A page from a private network is asked whether it is an Ovis before anything of it is told, and each page of an Ovis is
+  known by its head, whatever its address. All else that this Chrome reaches is open to an agent that was let in, also a site of
+  a company or a server on that computer.
 - It is connected only to an Ovis that answers from the person's own network ([near.ts](near.ts)). From then on it goes by the
   key of that Ovis: whoever else answers at its address is told nothing.
 - Away from that network it comes back over Ovis's relay, where the PC has one on. What goes through is encrypted from the

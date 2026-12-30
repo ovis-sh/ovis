@@ -3,7 +3,8 @@
  * are writing, but not to Ovis. They are signed in to all of their PCs there, and an agent could say its own "yes".
  *
  * Ovis's own site is known by its name. The Ovis of a PC may stand at any address of a network of theirs, so whatever comes from there is asked
- * whether it is one (`near`, gate.ts): each of them says so to anybody.
+ * whether it is one (`near`, gate.ts): each of them says so to anybody. No site of the internet is asked anything: an Ovis that has a name there is
+ * known by its page.
  */
 /** An address in numbers: how many bits one of its kind has, and those of it. */
 type Numbers = readonly [size: 32 | 128, value: bigint];

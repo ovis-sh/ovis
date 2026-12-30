@@ -1,6 +1,7 @@
 import { describe, expect, jest, test } from "bun:test";
+import { runInNewContext } from "node:vm";
 import { Cdp, type CdpReply, type Message } from "./cdp.ts";
-import { Gate, type Standing } from "./gate.ts";
+import { Gate, SAYS_OVIS, SHOWS_OVIS, siteOf, type Standing } from "./gate.ts";
 import type { Sites } from "./sites.ts";
 import { filePartScript, giveFilesScript, selectScript, whereScript, WORLD } from "./page-scripts.ts";
 
@@ -31,9 +32,12 @@ class Stand {
   readonly urls = new Map<string, string>();
   /** what Chrome itself has for the address of one, where that is another */
   readonly known = new Map<string, string>();
-  /** what was asked in a page whether that is an Ovis, by its address, and whether it says that it is none */
+  /** what was asked in a page whether that is an Ovis, by its address, and whether it says that it is none, or nothing */
   readonly looked: string[] = [];
-  may: (url: string) => boolean | Promise<boolean> = (url) => !url.startsWith(HOME);
+  may: (url: string) => boolean | undefined | Promise<boolean | undefined> = (url) => !url.startsWith(HOME);
+  /** whose page shows that it is one, and which document has the answer where that is another one by then */
+  shows: (url: string) => boolean = () => false;
+  readonly later = new Map<string, string>();
   answers: (message: Message) => CdpReply | undefined = () => ({ result: {} });
   /** where there is such a list Chrome says that a tab was made as one of these is called */
   made: (() => void)[] | undefined;
@@ -51,13 +55,13 @@ class Stand {
 
   connects(): Cdp {
     const cdp: Cdp = new Cdp((message) => {
-      const { id, sessionId = "", params } = message;
-      if (String(params?.["expression"]).includes("/api/health")) {
+      const { id, sessionId = "", params } = message, expression = params?.["expression"];
+      if (expression === SAYS_OVIS || expression === SHOWS_OVIS) {
         // the gate asks that for itself, in a world that it has just had made there
         this.asked.splice(this.asked.findLastIndex(({ method }) => method === "Page.createIsolatedWorld"), 1);
-        const url = this.urls.get(sessionId)!;
-        this.looked.push(url);
-        void Promise.resolve(this.may(url)).then((may) => { cdp.takes({ id: id!, result: { result: { value: !may } } }); });
+        const url = this.urls.get(sessionId)!, says = expression === SAYS_OVIS;
+        if (says) this.looked.push(url);
+        void Promise.resolve(says ? this.may(url) : !this.shows(url) && undefined).then((may) => { cdp.takes({ id: id!, result: { result: { value: [siteOf(this.later.get(url) ?? url), may === undefined ? null : !may] } } }); });
         return;
       }
       this.asked.push(message);
@@ -358,10 +362,14 @@ describe("where a page may go", () => {
 
   test("nor is it lost where the page itself is still the same: only a frame in it has gone on, or Chrome had let go of it", async () => {
     const { stand, known, slow, does, targetId, real } = await seen(), methods = DONE.map(([method]) => method), all = DONE.map(() => "done");
-    // no Ovis stands in a frame, and nobody asks one for that
+    // what the page is asked waits until the frame has said that it is no Ovis
+    stand.urls.set(real, slow);
     stand.says("Page.frameNavigated", { frame: { id: "a frame", parentId: targetId, loaderId: slow, url: slow }, type: "Navigation" }, real);
-    expect([await does(DONE), stand.heard(), stand.looked]).toEqual([all, methods, []]);
+    const meanwhile = does(DONE);
+    await settles();
+    expect(stand.heard()).toEqual([]);
     known.resolve(true);
+    expect([await meanwhile, stand.heard(), stand.looked]).toEqual([all, methods, [slow]]);
     stand.goes(targetId);
     const back = does(DONE);
     stand.comes(targetId, SITE, undefined, `${real}-again`);
@@ -474,6 +482,95 @@ describe("where a page may go", () => {
     stand.says("Page.frameNavigated", { frame: { id: targetId, loaderId: "two", url: NEVER }, type: "Navigation" }, real);
     await settles();
     expect(stand.events()).toEqual([["Target.targetDestroyed", targetId]]);
+  });
+});
+
+describe("an Ovis that nobody has told the gate of", () => {
+  const closes = (stand: Stand, targetId: string): boolean => stand.told.splice(0).some(({ method, params }) => method === "Target.targetDestroyed" && params!["targetId"] === targetId && params!["barred"] === "near");
+
+  test("is known by what it says to anybody, whether it lets them in or not, and nothing else is one", async () => {
+    const auth = { required: true, authenticated: false }, web_ui = { boot_id: "1f" }, says = (answer: () => Promise<Response>) => runInNewContext(SAYS_OVIS, { fetch: answer, location: new URL(NEAR), AbortSignal }) as Promise<unknown>;
+    const all: [what: string, answer: () => Promise<Response>, is: boolean | null][] = [
+      ["one that is locked", async () => Response.json({ ok: true, auth, web_ui }), true], ["one that lets them in", async () => Response.json({ auth: { required: false }, version: "0.6.0", web_ui }), true],
+      ["another server with such an address", async () => Response.json({ status: "ok", version: "1.2.3" }), false], ["one that has a page for all", async () => new Response("<!doctype html>"), false],
+      ["one that knows no such address", async () => Response.json({ error: "not found" }, { status: 404 }), false], ["one that says nothing of use", async () => Response.json(null), false],
+      // it may be one all the same
+      ["one that has trouble", async () => Response.json({ auth, web_ui }, { status: 503 }), null], ["one that is not reached", async () => { throw new TypeError("Failed to fetch"); }, null],
+      ["one that is cut off", async () => new Response(new ReadableStream({ start: (its) => { its.error(new Error("cut")); } })), null],
+    ];
+    expect(await Promise.all(all.map(async ([what, answer]) => [what, await says(answer)]))).toEqual(all.map(([what, , is]) => [what, ["http://near.test", is]]));
+  });
+
+  test("is asked again with its next document where it has not answered, and stays one however late another answer comes", async () => {
+    const stand = await new Stand().begins(), { targetId } = await stand.opens(), other = await stand.opens(), late = Promise.withResolvers<boolean>();
+    stand.may = () => undefined;
+    stand.navigates(targetId, NEAR);
+    await settles();
+    expect(closes(stand, targetId)).toBe(false);
+    // two are asked at once, and the one that is slower hears of nothing in time
+    stand.may = (url) => url === `${NEAR}slow` ? late.promise : false;
+    stand.navigates(other.targetId, `${NEAR}slow`);
+    stand.navigates(targetId, `${NEAR}2`);
+    await settles();
+    late.resolve(true);
+    await settles();
+    expect([stand.looked, closes(stand, other.targetId)]).toEqual([[NEAR, `${NEAR}slow`, `${NEAR}2`], true]);
+    await expect(stand.call("Page.navigate", { url: NEAR }, (await stand.opens()).session)).rejects.toThrow("net::ERR_ACCESS_DENIED");
+  });
+
+  test("is not taken for another site whose page was there by the time that it was asked", async () => {
+    const stand = await new Stand().begins(), { targetId } = await stand.opens();
+    stand.later.set(NEAR, "http://slow.test/");
+    stand.navigates(targetId, NEAR);
+    await settles();
+    // it has a yes of the other one alone
+    stand.may = () => false;
+    stand.navigates(targetId, "http://slow.test/");
+    await settles();
+    expect([stand.looked, closes(stand, targetId)]).toEqual([[NEAR], false]);
+    stand.later.clear();
+    stand.navigates(targetId, `${NEAR}2`);
+    await settles();
+    expect([stand.looked, closes(stand, targetId)]).toEqual([[NEAR, `${NEAR}2`], true]);
+  });
+
+  test("a page that had its yes on the way before it was known is none that may be there", async () => {
+    const stand = await new Stand().begins(), { targetId, real } = await stand.opens(), other = await stand.opens();
+    await stand.starts(targetId, HOME, real, "one");
+    stand.navigates(other.targetId, `${HOME}2`);
+    await settles();
+    expect(closes(stand, other.targetId)).toBe(true);
+    stand.says("Page.frameNavigated", { frame: { id: targetId, loaderId: "one", url: HOME }, type: "Navigation" }, real);
+    await settles();
+    expect([stand.looked, closes(stand, targetId)]).toEqual([[`${HOME}2`], true]);
+  });
+
+  test("closes the page in which it stands as a frame", async () => {
+    const stand = await new Stand().begins(), { targetId, real } = await stand.opens();
+    await stand.loads(targetId, SITE);
+    await settles();
+    stand.urls.set(real, HOME);
+    stand.says("Page.frameNavigated", { frame: { id: "in it", parentId: targetId, loaderId: "two", url: HOME }, type: "Navigation" }, real);
+    await settles();
+    expect([stand.looked, closes(stand, targetId)]).toEqual([[HOME], true]);
+  });
+
+  test("is known by its page where it goes by a name of the internet, which nobody asks anything", async () => {
+    const stand = await new Stand().begins(), { targetId } = await stand.opens();
+    stand.shows = (url) => url.startsWith("https://agents.test/");
+    await stand.loads(targetId, SITE);
+    await settles();
+    expect(closes(stand, targetId)).toBe(false);
+    await stand.loads(targetId, "https://agents.test/pane/1");
+    await settles();
+    expect([stand.looked, closes(stand, targetId)]).toEqual([[], true]);
+    // and by its name from then on, also where a page opens a window to it
+    const { targetId: another, session } = await stand.opens();
+    await expect(stand.call("Page.navigate", { url: "https://agents.test/" }, session)).rejects.toThrow("net::ERR_ACCESS_DENIED");
+    stand.shows = (url) => url.startsWith("https://more.test/");
+    stand.comes("window", "https://more.test/", another);
+    await settles();
+    expect(closes(stand, "window")).toBe(true);
   });
 });
 

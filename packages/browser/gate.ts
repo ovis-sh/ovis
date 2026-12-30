@@ -7,8 +7,9 @@
  *
  * Whoever asks here has their own tabs alone: those that were made for them, and the windows that these open. Whatever else stands
  * in the group is somebody's own: nobody is told of it, and it stays as it is. Each document of those tabs, and of the frames in
- * them, is let go to its address only where an agent may go (sites.ts). What has come from a network of theirs may be an Ovis: until it has
- * said that it is none nobody hears of it. Where one stands that may not be there its tab is closed, and nobody hears any more of it.
+ * them, is let go to its address only where an agent may go (sites.ts). What has come from a network of theirs may be an Ovis: it is asked,
+ * and nobody hears of it meanwhile. One that goes by another name, or does not answer, is known by its page before that shows anything. Where
+ * one stands that may not be there its tab is closed, and nobody hears any more of it.
  */
 import * as z from "zod/mini";
 import { accessiblePage } from "./accessibility.ts";
@@ -100,12 +101,25 @@ const STAYS = /^(?:Emulation\.set|Page\.(?:add|enable|set|startScreencast))/;
 
 /** So long a site of a network of theirs has to say whether it is an Ovis. */
 const SAYS_MS = 3_000;
-/** Asked in a page, which alone can ask its site: whether that is an Ovis. Each of them says of itself to anybody how one signs in there, and which it is. */
-const IS_OVIS = `(async () => {
+/**
+ * Asked in a page, which alone can ask its site: which site that is, and whether it is an Ovis. Each of them tells anybody how one signs in there, and by a number
+ * when it was started, also one that is locked and tells no more. Whoever does not answer, or has trouble of its own, says nothing (null).
+ */
+export const SAYS_OVIS = `(async () => {
+  const says = (is) => [location.origin, is];
   try {
-    const { auth, version } = await (await fetch("/api/health", { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(2_000) })).json();
-    return typeof auth?.required === "boolean" && typeof version === "string";
-  } catch { return false; }
+    const answer = await fetch("/api/health?scope=bridge", { cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(2_000) }), text = await answer.text();
+    if (answer.status >= 500) return says(null);
+    try {
+      const { auth, web_ui } = JSON.parse(text) ?? {};
+      return says(typeof auth?.required === "boolean" && typeof web_ui?.boot_id === "string");
+    } catch { return says(false); }
+  } catch { return says(null); }
+})()`;
+/** The same by the page itself, whatever its name: it says in its head what it is, as soon as all of it is read and before any of it runs. Another page says nothing. */
+export const SHOWS_OVIS = `(async () => {
+  if (document.readyState === "loading") await new Promise((resolve) => { document.addEventListener("readystatechange", resolve, { once: true }); });
+  return [location.origin, document.querySelector('meta[name="apple-mobile-web-app-title"][content="Ovis"]') ? true : null];
 })()`;
 
 /** So many tabs are open at a time, windows among them, and so many documents are remembered of each. */
@@ -209,7 +223,7 @@ export class Gate {
   private chrome: Cdp;
   private out: (() => Out) | undefined;
   private filling: Promise<void> | undefined;
-  /** the sites of their networks that were asked, and whether each is an Ovis */
+  /** the sites that have said whether they are an Ovis */
   private readonly asked = new Map<string, boolean>();
   /** there is no connection just now */
   private off = false;
@@ -455,27 +469,32 @@ export class Gate {
     if (passed.size > MOST_PASSED) passed.delete(first!);
   }
 
-  /** Whether an Ovis may stand there, which was not asked yet. None shows itself in a frame. */
-  private isOpen(url: string, inPage: boolean): boolean { return !inPage && this.sites.near(url) && !this.asked.has(siteOf(url)); }
-  /** Whether that document had a yes, for the site that it is of. */
-  private isKnown({ passed }: Tab, { loaderId, url }: Pick<Document, "loaderId" | "url">, inPage: boolean): boolean { return passed.get(loaderId) === siteOf(url) && !this.isOpen(url, inPage); }
+  /** Whether an Ovis may stand there that has not said so yet. */
+  private isOpen(url: string): boolean { return this.sites.near(url) && !this.asked.has(siteOf(url)); }
+  /** Whether that document had a yes, for the site that it is of, and would have it still. */
+  private isKnown({ passed }: Tab, { loaderId, url }: Pick<Document, "loaderId" | "url">, inPage: boolean): boolean { return passed.get(loaderId) === siteOf(url) && this.may(url, inPage) && !this.isOpen(url); }
   /** Whether a document may be there, also one for which nobody was asked, as a site's own worker gives it. */
   private async fits({ tab, real }: Session, its: Document, inPage: boolean): Promise<boolean> {
-    const { loaderId, url } = its;
+    const { id, loaderId, url } = its;
     if (this.isKnown(tab, its, inPage)) return true;
-    if (this.may(url, inPage) && this.isOpen(url, inPage)) {
-      // One that does not say so in time, as under a dialog that it opens at once, is asked again with its next document. So is one that has gone meanwhile
-      const is = await inTime(this.isOvis(real, tab.targetId), SAYS_MS).catch(() => undefined);
-      if (is !== undefined) this.asked.set(siteOf(url), is);
-    }
+    // one that does not say so in time, as under a dialog that it opens at once, is asked again with its next document
+    if (this.may(url, inPage) && this.isOpen(url)) await inTime(this.learns(real, id, SAYS_OVIS), SAYS_MS).catch(() => undefined);
     const may = this.may(url, inPage);
     if (may) this.passes(tab, loaderId, url);
     return may;
   }
-  private async isOvis(real: string, frameId: string): Promise<boolean> {
+  /** Has what stands in that frame say whether it is an Ovis. By then that may be another document, of another site: the answer has its name. Once one has said that it is, it stays so. */
+  private async learns(real: string, frameId: string, expression: string): Promise<boolean> {
     const { executionContextId: contextId } = await this.chrome.call("Page.createIsolatedWorld", { frameId, worldName: WORLD }, real);
-    const { result } = await this.chrome.call("Runtime.evaluate", { expression: IS_OVIS, contextId, awaitPromise: true, returnByValue: true }, real);
-    return (result as { value?: unknown } | undefined)?.value === true;
+    const { result } = await this.chrome.call("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: true }, real);
+    const [site, is] = (result as { value?: readonly [site: string, is: boolean | null] } | undefined)?.value ?? ["", null];
+    if (typeof is === "boolean" && !this.asked.get(site)) this.asked.set(site, is);
+    return is === true;
+  }
+  /** Closes a tab in which an Ovis shows itself that nobody knew for one. Whoever has gone there hears of the page, and that it is over. */
+  private async looks(tab: Tab, { id, url }: Document): Promise<void> {
+    const { visit } = tab;
+    if (/^https?:/.test(url) && await this.learns(tab.real, id, SHOWS_OVIS) && tab.visit === visit) await this.bars(tab, "near");
   }
   /** The document that stands there already, once it is known that all in it may. */
   private async stands(session: Session): Promise<Document> {
@@ -526,6 +545,7 @@ export class Gate {
       case "Page.frameNavigated": {
         const frame = params["frame"] as Document, inPage = frame.parentId !== undefined || session !== tab;
         if (!this.isKnown(tab, frame, inPage)) aside(() => this.doubts(tab, this.fits(session, frame, inPage)));
+        if (!inPage) void this.looks(tab, frame).catch(() => undefined);
         tells(method, params);
         if (!inPage) this.changed(tab);
         return;
@@ -585,6 +605,7 @@ export class Gate {
       for (const [method, params] of tab.kept) void this.chrome.call(method, params, real).catch(() => undefined);
       const frame = await this.stands(tab), says = (method: string, params: Params): void => { this.hands({ method, params, sessionId: tab.name }, tab); };
       if (isOver()) return;
+      void this.looks(tab, frame).catch(() => undefined);
       if (openerId !== undefined && !tab.told) {
         tab.told = true;
         this.says({ method: "Target.attachedToTarget", params: { sessionId: tab.name, targetInfo: { targetId, type: "page", title: "", url: frame.url, openerId } } });

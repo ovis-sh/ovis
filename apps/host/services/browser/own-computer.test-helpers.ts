@@ -4,6 +4,7 @@
  * tab group for each connection, and closes nothing as that ends: the group is grey then, and the next one may take it up. Chrome keeps
  * a group whose last tab closes with a window.
  */
+import { SAYS_OVIS, siteOf } from "../../../../packages/browser/gate.ts";
 import type { Message } from "./chrome-cdp.ts";
 import { EXTENSION, STORE } from "./own-extension.ts";
 import { type Far, type FarOptions, NotReached } from "./own-far.ts";
@@ -177,7 +178,7 @@ export class Computer {
       case "Target.getTargetInfo": return answers({ targetInfo: { type: "page", title: "its title", url: tab.url } });
       case "Page.getNavigationHistory": return answers({ currentIndex: 0, entries: [{ id: 1, url: tab.url }] });
       case "Page.captureScreenshot": return answers({ data: "iVBORw0KGgo=" });
-      case "Runtime.evaluate": return answers({ result: { value: tab.url === MANAGE ? this.is.key : String(params["expression"]).includes("/api/health") ? tab.url.startsWith(MINI) : [tab.url, "its title"] } });
+      case "Runtime.evaluate": return answers({ result: { value: tab.url === MANAGE ? this.is.key : params["expression"] === SAYS_OVIS ? [siteOf(tab.url), tab.url.startsWith(MINI)] : [tab.url, "its title"] } });
       default: return answers();
     }
   }
