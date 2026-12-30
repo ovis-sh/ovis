@@ -104,11 +104,14 @@ function reads(html: string, { selector = null, most = 200 }: { selector?: strin
       const box = one.getBoundingClientRect(), style = styleOf(one);
       return box.left <= x && x < box.right && box.top <= y && y < box.bottom && style.visibility !== "hidden" && style.pointerEvents !== "none";
     }) ?? document.documentElement) as never;
+    (document as unknown as { elementsFromPoint: unknown }).elementsFromPoint = ((x: number, y: number) => all().filter((one) => { const box = one.getBoundingClientRect(); return box.left <= x && x < box.right && box.top <= y && y < box.bottom; }).reverse());
     window.Element.prototype.getBoundingClientRect = function (this: One) {
       const side = this.closest("[hidden]") || this.hasAttribute("data-flat") ? 0 : this.hasAttribute("data-tiny") ? 1 : 10, left = this.hasAttribute("data-off") ? -9999 : this.hasAttribute("data-aside") ? 110 : 0;
       const top = 20 * all().indexOf(document.getElementById(this.getAttribute("data-on") ?? "") as One | null ?? this) + (this.closest("[data-below]") ? 1e6 : 0);
       return { left, top, right: left + side, bottom: top + side, width: side, height: side };
     } as never;
+    // the page can be scrolled to what is below
+    Object.defineProperty(document.documentElement, "scrollHeight", { value: 2e6 });
     window.Element.prototype.checkVisibility = function (this: One, { opacityProperty = false } = {}) { return !opacityProperty || this.closest("[data-clear]") === null; } as never;
     const [page, byRefs] = [readPageScript(selector, 1_000, most), readRefsPageScript(selector, 1_000, most, "snap-1", "doc-1")].map((script) => runInNewContext(String(script), { document, NodeFilter: window.NodeFilter, Node: window.Node, CSS: { escape: (id: string) => id }, getComputedStyle: styleOf, innerWidth: 100, innerHeight: 100_000, location: { href: "" } }) as { elements: { selector: string; name: string }[] }) as [{ elements: { selector: string; name: string }[] }, { elements: { selector: string; name: string }[] }];
     expect(byRefs.elements.map((one) => one.selector)).toEqual(page.elements.map((one) => one.selector));
@@ -255,6 +258,14 @@ describe("a field that no click reaches", () => {
     }
     // also where that has all of its words
     expect(reads(`<label for="cv" id="its"><a>Choose</a></label><input id="cv" type="file" aria-label="Field" data-tiny>`)).toEqual(["Choose", "Field"]);
+    // and where it has no name, as a picture alone, also where the label has the hand of the mouse
+    for (const picture of [`<span onclick="clears()" data-on="its"></span>`, `<svg onclick="clears()" data-on="its"></svg>`, `<svg data-on="its"><path onclick="clears()" data-on="its"></path></svg>`, `<i tabindex="0" data-on="its"></i>`]) {
+      for (const type of ["file", "checkbox", "radio"]) for (const style of ["", `style="cursor: pointer"`]) {
+        const html = `<input id="cv" type="${type}" hidden><label for="cv" id="its" ${style}>Choose${picture}</label>`;
+        expect([html, reads(html)]).toEqual([html, []]);
+      }
+    }
+    expect(reads(`<input id="cv" type="file" hidden><label for="cv">Choose<svg style="cursor: pointer"></svg></label>`)).toEqual(["Choose"]);
     // no more than the look of a button is none of that
     expect(reads(`<label for="cv"><span style="cursor: pointer">Choose</span></label><input id="cv" type="file" aria-label="Field" data-tiny>`)).toEqual(["Choose"]);
   });
@@ -269,6 +280,21 @@ describe("a field that no click reaches", () => {
     expect(reads(`${field}<div style="position: fixed" data-aside><label for="cv" data-aside>Drawer</label></div>`)).toEqual([]);
     expect(reads(`${field}<div style="position: fixed"><label for="cv">Drawer</label></div>`)).toEqual(["Drawer"]);
     expect(reads(`${field}<div data-below><label for="cv">One</label><label for="cv">Two</label></div>`)).toEqual(["One", "Two"]);
+  });
+
+  it("is not told of where something else lies over all that could be clicked for it", () => {
+    for (const type of ["file", "checkbox", "radio"]) for (const style of ["", `style="cursor: pointer"`]) {
+      for (const html of [
+        `<input id="cv" type="${type}" aria-label="Field" hidden><label id="its" for="cv" ${style}>Choose</label><i data-on="its"></i>`,
+        `<input id="cv" type="${type}" aria-label="Field" data-tiny ${style}><label id="its" for="cv" ${style}>Choose</label><i data-on="its"></i>`,
+        `<input id="cv" type="${type}" aria-label="Field" data-clear><label id="its" for="cv" ${style}>Choose</label><i data-on="its"></i><i data-on="cv"></i>`,
+        `<input id="cv" type="${type}" aria-label="Field" data-clear><label for="cv" hidden>Choose</label><i data-on="cv"></i>`,
+        // cut off by what it stands in, which cannot be scrolled
+        `<div style="overflow: hidden" id="box"><input id="cv" type="${type}" aria-label="Field" hidden><label for="cv" data-aside ${style}>Choose</label></div>`,
+      ]) expect([html, reads(html)]).toEqual([html, []]);
+      // another label that works is told of, and only that
+      expect(reads(`<input id="cv" type="${type}" hidden><label id="its" for="cv" ${style}>Covered</label><i data-on="its"></i><label for="cv">Choose</label>`)).toEqual(["Choose"]);
+    }
   });
 
   it("is told of by its label in the part that is read, also where it is not in that itself", () => {
@@ -303,7 +329,9 @@ describe("a field that no click reaches", () => {
         return [findElementScript("#cv"), findRefElementScript("@e1", "snap-1", "doc-1")].map((script) => { const { error, x } = runInNewContext(String(script), context) as { error?: string; x?: number }; return error ?? x; });
       };
       for (const type of ["file", "checkbox", "radio"]) {
-        for (const html of [`<label><input id="cv" type="${type}"><span><b id="top">Choose</b></span></label>`, `<input id="cv" type="${type}"><label id="top" for="cv" tabindex="0">Choose</label>`]) expect([html, ...finds(html)]).toEqual([html, 10, 10]);
+        for (const html of [`<label><input id="cv" type="${type}"><span><b id="top">Choose</b></span></label>`, `<input id="cv" type="${type}"><label id="top" for="cv" tabindex="0">Choose</label>`,
+          // and a label through its field
+          `<label id="cv" for="top">Choose</label><input id="top" type="${type}">`]) expect([html, ...finds(html)]).toEqual([html, 10, 10]);
         for (const html of [
           `<label><input id="cv" type="${type}"><span onclick="showTerms()"><b id="top">terms</b></span></label>`, `<label><input id="cv" type="${type}"><a id="top" href="/terms">terms</a></label>`,
           `<label><input id="cv" type="${type}" disabled><span id="top">Choose</span></label>`, `<input id="cv" type="${type}"><label for="other" id="top">Other</label>`, `<input id="cv" type="${type}"><div id="top"></div>`,
