@@ -29,15 +29,17 @@ async function found(folder: string, argv: readonly string[]): Promise<string[]>
 }
 
 const option = fc.constantFrom(
-  ["-s", "danger-full-access"], ["--sandbox=read-only"], ["-m", "gpt-6"], ["-c", "model_reasoning_effort=high"], ["-c", `notes="${uuid(7)}"`], ["-C", `/srv/${uuid(8)}/shop`], ["-p", "work"], ["-a", "never"],
+  ["-s", "danger-full-access"], ["--sandbox=read-only"], ["-m", "gpt-6"], ["-c", "model_reasoning_effort=high"], ["-c", `notes="${uuid(7)}"`], ["-C", `/srv/${uuid(8)}/shop`], ["-C", uuid(8)], ["--add-dir", uuid(7)], ["-C", "resume"], ["-p", "work"], ["-a", "never"],
   ["--full-auto"], ["--yolo"], ["--no-alt-screen"], ["--search"], ["-i", `/srv/${uuid(9)}.png`], ["--add-dir", "/srv/resume"],
 );
-it("a Codex that goes on with a conversation has it among its own, wherever the ID stands among the options (#6715)", async () => {
+it("a Codex that goes on with a conversation has it among its own, wherever the ID stands among the options, and none that only an option is given (#6715)", async () => {
   await fc.assert(fc.asyncProperty(fc.array(option, { maxLength: 3 }), fc.array(option, { maxLength: 4 }), fc.array(option, { maxLength: 2 }), fc.boolean(), fc.boolean(), async (first, between, then, asks, launched) => {
     const argv = [...launched ? ["node", "/usr/local/bin/codex.js"] : ["codex"], ...first.flat(), "resume", ...between.flat(), OLD, ...then.flat(), ...asks ? [`Look at ${uuid(9)} too`] : []];
     expect((await found("/srv/shop", argv))[0]).toBe(OLD);
-    expect(await found("/srv/shop", argv.filter((word) => word !== OLD))).not.toContain(OLD);
-  }), { examples: [[[], [["-s", "danger-full-access"]], [], false, false], [[["-m", "gpt-6"]], [["--full-auto"]], [], false, false]] });
+    // without it the newest of all comes first, and not one that a folder is called by
+    const others = await found("/srv/shop", argv.filter((word) => word !== OLD));
+    expect([others[0], others.includes(OLD)]).toEqual([uuid(46), false]);
+  }), { examples: [[[], [["-s", "danger-full-access"]], [], false, false], [[["-m", "gpt-6"]], [["--full-auto"]], [], false, false], [[], [["-C", uuid(8)]], [], false, false]] });
 });
 
 const letters = fc.string({ unit: fc.constantFrom("a", "b", "k", "z", "é", "한", "ж", "7", " ", "-", "."), minLength: 1, maxLength: 8 }).map((name) => `x${name}x`), LARGE = fc.array(fc.boolean(), { minLength: 40, maxLength: 40 });
