@@ -1,22 +1,24 @@
 import type { Database } from "bun:sqlite";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
-import { homedir } from "../homes.ts";
 import { seen } from "../pi/records.ts";
 import { closed, type Json, type Line, PAGE, patched, rowsBefore, stretch, titled, type Told } from "../jsonl.ts";
 import { readStore } from "../stores.ts";
+import { homesOf, profilesBeside } from "./homes.ts";
 
-/** Hermes keeps all conversations in one database, a row for each message. A record is named `<database>#<conversation>`. */
-export const storeOf = (): string => join(process.env["HERMES_HOME"] || (process.platform === "win32" ? join(process.env["LOCALAPPDATA"] ?? homedir(), "hermes") : join(homedir(), ".hermes")), "state.db");
-
-const of: Records["of"] = ({ folder, processes, session }) => {
-  try {
-    const path = storeOf(), named = [session, ...processes.flatMap(({ argv }) => argv.filter((_, at) => /^(?:-r|--resume)$/.test(argv[at - 1] ?? "")))];
-    const rows = readStore(path, (store) => store.query<{ id: string }, [string, string]>(
-      "SELECT id FROM sessions ORDER BY id IN (SELECT value FROM json_each(?)) DESC, cwd IS ? DESC, source IN ('cli', 'tui') DESC, max(started_at, coalesce(last_activity_at, 0)) DESC LIMIT 40",
-    ).all(JSON.stringify(named), folder));
-    return Promise.resolve(rows.map(({ id }) => `${path}#${id}`));
-  } catch { return Promise.resolve([]); }
+/** Hermes keeps all conversations of a home in one database, a row for each message. A record is named `<database>#<conversation>`. */
+const of: Records["of"] = async (running) => {
+  const { folder, processes, session } = running, named = [session, ...processes.flatMap(({ argv }) => argv.filter((_, at) => /^(?:-r|--resume)$/.test(argv[at - 1] ?? "")))];
+  const found = (await homesOf(running)).flatMap((home) => {
+    const path = join(home, "state.db");
+    try {
+      return readStore(path, (store) => store.query<{ id: string }, [string, string]>(
+        "SELECT id FROM sessions ORDER BY id IN (SELECT value FROM json_each(?)) DESC, cwd IS ? DESC, source IN ('cli', 'tui') DESC, max(started_at, coalesce(last_activity_at, 0)) DESC LIMIT 40",
+      ).all(JSON.stringify(named), folder)).map(({ id }) => `${path}#${id}`);
+    } catch { return []; }
+  });
+  const isNamed = (record: string): boolean => named.includes(record.slice(record.lastIndexOf("#") + 1));
+  return [...found.filter(isNamed), ...found.filter((record) => !isNamed(record))].slice(0, 40);
 };
 
 const parsed = (json: string): Json | null => {
@@ -101,8 +103,9 @@ function wentOn(store: Database, id: string): boolean {
 export const records: Records = {
   async reported(running, { kind, value }) {
     if (kind !== "id") return;
-    const path = `${storeOf()}#${value}`;
-    return (await of(running)).includes(path) ? path : { begun: path };
+    const homes = await homesOf(running), all = [...homes, ...await profilesBeside(homes)].map((home) => join(home, "state.db"));
+    const store = all.find((path) => { try { return readStore(path, (store) => store.query("SELECT 1 FROM sessions WHERE id = ?").get(value) !== null); } catch { return false; } });
+    return store ? `${store}#${value}` : { begun: `${all[0]!}#${value}` };
   },
   of,
   read: (record, from = {}) => Promise.resolve(conversation(record, (rows) => {
