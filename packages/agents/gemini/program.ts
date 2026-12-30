@@ -4,10 +4,11 @@ import type { Running } from "../agent.ts";
 /** A script of node or bun, or a program of its own as Homebrew has it. The host has the same (apps/host/agents/gemini-process.ts), held to this by a test. */
 const GEMINI = /(?:^|[\\/])gemini(?:\.(?:js|exe|cmd))?$/i, SCRIPTS = /(?:^|[\\/])(?:node|bun)(?:\.exe)?$/i;
 const PACKAGE = /[\\/]@google[\\/]gemini-cli[\\/]/i;
-export function runs([program = "", ...rest]: readonly string[]): boolean {
-  if (!SCRIPTS.test(program)) return GEMINI.test(program);
+export const runs = (argv: readonly string[]): boolean => scriptOf(argv) !== undefined;
+function scriptOf([program = "", ...rest]: readonly string[]): string | undefined {
+  if (!SCRIPTS.test(program)) return GEMINI.test(program) ? program : undefined;
   const script = rest.find((word) => !word.startsWith("-")) ?? "";
-  return GEMINI.test(script) || PACKAGE.test(script);
+  return GEMINI.test(script) || PACKAGE.test(script) ? script : undefined;
 }
 
 /** The Gemini that has the pane: `began` in ms, to a second on macOS. */
@@ -15,7 +16,8 @@ export interface Program { pid: number; began: number; argv: readonly string[]; 
 
 const LINE = /^\s*(\d+)\s+(\d+)\s+(\S+ +\S+ +\d+ [\d:]+ \d{4})\s+(.*)$/;
 /** What `ps` says of these processes, or of all. */
-async function told(pids?: readonly number[]): Promise<{ pid: number; parent: number; began: number; command: string }[]> {
+interface Row { pid: number; parent: number; began: number; command: string }
+async function told(pids?: readonly number[]): Promise<Row[]> {
   const text = await Bun.$`/bin/ps ${pids ? ["-ww", "-p", pids.join()] : ["-axww"]} -o pid=,ppid=,lstart=,command=`.env({ LC_ALL: "C", TZ: "UTC" }).quiet().nothrow().text().catch(() => "");
   return text.split("\n").flatMap((line) => { const [, pid, parent, began, command] = LINE.exec(line) ?? []; return pid ? [{ pid: Number(pid), parent: Number(parent), began: Date.parse(`${began} UTC`), command: command! }] : []; });
 }
@@ -44,7 +46,9 @@ export function programOf({ processes }: Pick<Running, "processes">, fresh = fal
       const own = await onLinux(front.pid);
       return own && { pid: front.pid, began: own.began, argv: front.argv, tree: [front.pid] };
     }
-    const all = await told([front.pid, ...below]), own = all.find(({ pid, command }) => pid !== front.pid && ofGemini(command)) ?? all.find(({ pid }) => pid === front.pid);
+    const all = await told([front.pid, ...below]), script = scriptOf(front.argv), child = all.filter(({ pid }) => pid !== front.pid);
+    // it runs the same once more; another child only has the name in its command
+    const own = child.find(({ command }) => ` ${command} `.includes(` ${script} `)) ?? child.find(({ command }) => runs(command.split(/\s+/))) ?? all.find(({ pid }) => pid === front.pid);
     return own ? { pid: own.pid, began: own.began, argv: front.argv, tree: [front.pid, own.pid] } : null;
   })().catch(() => null);
   if (seen.size > 200) seen.clear();
@@ -53,14 +57,26 @@ export function programOf({ processes }: Pick<Running, "processes">, fresh = fal
 }
 
 /** Nobody knows where a word of such a line ends: rather one too many, but no shell that was told to run it, as `npx` has it. */
-const ofGemini = (command: string): boolean => !/^-?(?:\S*\/)?(?:ba|da|fi|k|z)?sh\s/.test(command) && (/(?:^|[\\/\s])gemini(?:\.(?:js|exe|cmd))?(?=\s|$)/i.test(command) || PACKAGE.test(command));
-/** When each other Gemini began that runs now in the same folder, or may: not the ones that only started another. */
-export async function others({ tree }: Program, folder: string): Promise<{ pid: number; began: number }[]> {
-  let all: { pid: number; parent: number; began: number }[] = (await told()).filter(({ command }) => ofGemini(command));
+const mayBeGemini = (command: string): boolean => !/^-?(?:\S*\/)?(?:ba|da|fi|k|z)?sh\s/.test(command) && (/(?:^|[\\/\s])gemini(?:\.(?:js|exe|cmd))?(?=\s|$)/i.test(command) || PACKAGE.test(command));
+/** `sure`: it is a Gemini, and not just something that has the name in its command, or that one started for itself. */
+export interface Other { pid: number; began: number; sure: boolean }
+type Named = Pick<Row, "pid" | "parent" | "began"> & { script: string | undefined };
+const namedIn = (all: readonly Row[]): (Named & Row)[] => all.filter(({ command }) => mayBeGemini(command)).map((one) => ({ ...one, script: scriptOf(one.command.split(/\s+/)) }));
+/** Those that are not of this tree, without the ones that only started another anew. */
+export function apart(all: readonly Row[], tree: readonly number[], those: readonly Named[] = namedIn(all)): Other[] {
+  const parents = new Map(all.map(({ pid, parent }) => [pid, parent])), scripts = new Map(those.map(({ pid, script }) => [pid, script]));
+  const above = (pid: number): number[] => { const line: number[] = []; for (let at = parents.get(pid); at && !line.includes(at); at = parents.get(at)) line.push(at); return line; };
+  const own = new Set(tree.flatMap((pid) => [pid, ...above(pid)]));
+  return those.filter(({ pid, script }) => !own.has(pid) && !above(pid).some((at) => tree.includes(at)) && !(script && those.some((one) => one.parent === pid && one.script === script)))
+    .map(({ pid, parent, began, script }) => ({ pid, began, sure: script !== undefined && (scripts.get(parent) ?? script) === script }));
+}
+/** Each other Gemini that runs now in the same folder, or may. */
+export async function others({ tree }: Program, folder: string): Promise<Other[]> {
+  const all = await told();
+  if (process.platform !== "linux") return apart(all, tree);
   // there each word is known, the folder too, and `ps` tells no parts of a second
-  if (process.platform === "linux") all = (await Promise.all(all.map(async (one) => {
-    const [at, now] = await Promise.all([readlink(`/proc/${one.pid}/cwd`).catch(() => ""), onLinux(one.pid)]);
-    return at === folder && now && runs(now.argv) ? [{ ...one, began: now.began }] : [];
-  }))).flat();
-  return all.filter(({ pid, parent }) => !tree.includes(pid) && !tree.includes(parent) && !all.some((one) => one.parent === pid)).map(({ pid, began }) => ({ pid, began }));
+  return apart(all, tree, (await Promise.all(namedIn(all).map(async ({ pid, parent }): Promise<Named[]> => {
+    const [at, now] = await Promise.all([readlink(`/proc/${pid}/cwd`).catch(() => ""), onLinux(pid)]), script = now && scriptOf(now.argv);
+    return at === folder && now && script ? [{ pid, parent, began: now.began, script }] : [];
+  }))).flat());
 }

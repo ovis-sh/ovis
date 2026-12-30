@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Command, Running } from "../agent.ts";
 import { folders, inside, json, listed, own, skills, toml } from "../commands.ts";
 import { homedir } from "../homes.ts";
-import { geminiHomes } from "./records.ts";
+import { geminiHomes } from "./files.ts";
 
 const OWN = {
   about: "Show the version", agents: "Look at or change its helpers", clear: "Start a new conversation", compress: "Summarize the conversation to free context", copy: "Copy the last answer", directory: "Add folders to work in",
