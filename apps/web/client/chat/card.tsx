@@ -11,6 +11,7 @@ import { later } from "../later.ts";
 import { act, isOpen, isTrouble, type Sent, uuid } from "../outbox.ts";
 import { named } from "../own-named.ts";
 import { TOOL } from "../parts.tsx";
+import { nameOf } from "../picked.ts";
 import { clock } from "../times.ts";
 import { Unfolded } from "./code.tsx";
 import { Drawing } from "./drawing.tsx";
@@ -28,9 +29,6 @@ const GIVES = "flex basis-[content] flex-col", ASKED = `${GIVES} shrink-[99999] 
   WARNED = `${GIVES} shrink-[999] supports-[flex-basis:content]:h-13`, ANSWERS = `${GIVES} supports-[flex-basis:content]:h-20`, SCROLLS = "goes-on overflow-y-auto";
 
 const useKeyed = later(() => import("../keyed.tsx"));
-
-/** What an option is called, without the "(Recommended)" that Claude Code writes into its own pick: that is shown beside it. */
-export const nameOf = (label: string): { name: string; pick: boolean } => { const name = label.replace(/^\(recommended\)\s+|\s*\(recommended\)$/i, ""); return { name: name || label, pick: name !== "" && name !== label }; };
 
 const isMarked = (question: Question, text: string): boolean => question.prose === true && /[*`]/.test(text);
 /** What an option is called as the card shows it, without the signs of Markdown. */
