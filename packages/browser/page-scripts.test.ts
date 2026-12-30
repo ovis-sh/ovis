@@ -284,6 +284,12 @@ describe("a field that no click reaches", () => {
     }
   });
 
+  it("leaves a label that does something of its own to be told of, whatever field it is of", () => {
+    expect(reads(`<input id="cv" hidden><label for="cv" role="button">First</label><label for="cv" onclick="second()">Second</label><label for="cv" style="cursor: pointer">Third</label>`)).toEqual(["First", "Second"]);
+    // but a field that can be seen speaks for all of its labels
+    expect(reads(`<input id="cv" aria-label="Field"><label for="cv" onclick="second()">Second</label>`)).toEqual(["Field"]);
+  });
+
   it("is told of by a label that only what stands in it hears the mouse for", () => {
     const read = (inner: string, below = "") => reads(`<input id="cv" type="file" hidden><div ${below}><label for="cv" id="its" style="pointer-events: none; cursor: pointer">${inner}</label></div>`);
     for (const below of ["", "data-below"]) {
@@ -303,6 +309,8 @@ describe("a field that no click reaches", () => {
     // one that does something of its own is counted once, too
     const acts = Array.from({ length: 4 }, (_, n) => `<input id="cv${n}" type="file" hidden><label for="cv${n}" onclick="picks()">Upload ${n}</label>`).join("");
     expect(reads(`${acts}<input id="last" type="file" hidden><label for="last">Last</label>`, { most: 5 })).toEqual(["Upload 0", "Upload 1", "Upload 2", "Upload 3", "Last"]);
+    // as is one that is a control by itself
+    expect(reads(`<input id="a" type="file" hidden><label for="a" role="button">First</label><input id="b" type="file" hidden><label for="b">Last</label>`, { most: 2 })).toEqual(["First", "Last"]);
   });
 
   it("is told of by a label that a selector can name", () => {
@@ -377,7 +385,7 @@ describe("a field that no click reaches", () => {
           `<label id="cv" for="top">Choose</label><input id="top" type="${type}">`]) expect([html, ...finds(html)]).toEqual([html, 10, 10]);
         for (const html of [
           `<label><input id="cv" type="${type}"><span onclick="showTerms()"><b id="top">terms</b></span></label>`, `<label><input id="cv" type="${type}"><a id="top" href="/terms">terms</a></label>`, `<label><input id="cv" type="${type}"><span id="top" role="treeitem">Open</span></label>`,
-          `<label><input id="cv" type="${type}" disabled><span id="top">Choose</span></label>`, `<input id="cv" type="${type}"><label for="other" id="top">Other</label>`, `<input id="cv" type="${type}"><div id="top"></div>`, `<input id="cv" type="${type}"><label for="cv" id="top" onclick="goes()">Choose</label>`, `<input id="cv" type="${type}"><label for="cv" id="top" onmousedown="goes()">Choose</label>`,
+          `<label><input id="cv" type="${type}" disabled><span id="top">Choose</span></label>`, `<input id="cv" type="${type}"><label for="other" id="top">Other</label>`, `<input id="cv" type="${type}"><div id="top"></div>`, `<label id="cv" for="top" onclick="goes()">Choose</label><input id="top" type="${type}">`, `<input id="cv" type="${type}"><label for="cv" id="top" onclick="goes()">Choose</label>`, `<input id="cv" type="${type}"><label for="cv" id="top" onmousedown="goes()">Choose</label>`,
         ]) expect([html, ...finds(html)]).toEqual([html, "covered", "covered"]);
       }
       // a click on the label of a field for text may lead elsewhere, and what is typed with it

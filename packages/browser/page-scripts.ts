@@ -107,7 +107,7 @@ const ACTS = "[onclick], [onmousedown], [onmouseup], [onpointerdown], [onpointer
 const HANDS_ON = String.raw`
   const isPressed = (element) => element?.localName === "input" && /^(?:file|checkbox|radio)$/.test(element.type) && !element.matches(":disabled");
   const handsOn = (element, top) => {
-    if (element.localName === "label") return top === element.control && isPressed(top);
+    if (element.localName === "label") return top === element.control && isPressed(top) && !element.matches(${JSON.stringify(ACTS)});
     const label = isPressed(element) ? [...element.labels ?? []].find((one) => one.contains(top)) : undefined;
     for (let at = top; label && at !== label; at = at.parentElement) if (at.matches(${JSON.stringify(`${CONTROLS.join(", ")}, a, ${ACTS}, [tabindex], [role=treeitem]`)})) return false;
     return label !== undefined && !label.matches(${JSON.stringify(ACTS)});
@@ -147,7 +147,7 @@ const HINTS = String.raw`
       // what has no name leaves the hand to a picture in it that has one; and what a picture is drawn of is no control
       if (element.localName !== "svg") into(element, has && (handed || (its && named)));
       // a label is told of by its field, where that can be seen
-      if (named && !around.has(element) && !known.has(element.control) && !dead.has(element)) hints.push(element);
+      if (named && !around.has(element) && (!known.has(element.control) || (element.matches(${JSON.stringify(ACTS)}) && !controls.includes(element.control))) && !dead.has(element)) hints.push(element);
     }
     hints.forEach(surround);
     return hints.filter((element) => !around.has(element));
@@ -252,12 +252,13 @@ const FOUND = (maxElements: number): string => String.raw`
   // looked up once: each field would look through the whole page for its own
   const labelsOf = new Map();
   if ([...fields].some(isPressed)) for (const label of document.querySelectorAll("label")) if (label.control) labelsOf.set(label.control, [...labelsOf.get(label.control) ?? [], label]);
-  let asked = 0, found = 0;
+  const found = new Set();
+  let asked = 0;
   const standsFor = (field) => {
     const its = listed.has(field) ? [field] : [];
     const labels = labelsOf.get(field);
     // each one that is asked about costs a look at all that is drawn around it: none is once as many are found as may be told of
-    if (!labels || !isPressed(field) || found >= ${maxElements} || asked >= ${MOST_PRESSED}) return its;
+    if (!labels || !isPressed(field) || found.size >= ${maxElements} || asked >= ${MOST_PRESSED}) return its;
     asked += 1;
     const group = [field, ...labels], reached = reaches(field), clear = !drawn(field);
     // a page may draw another one over it, or lay it over that while nobody sees it: what is met there tells
@@ -268,7 +269,7 @@ const FOUND = (maxElements: number): string => String.raw`
       if (!root.contains(label) || !drawn(label)) return false;
       const at = reaches(label) && meets(label, group), others = othersIn(label, field), box = label.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
       const hears = (one) => getComputedStyle(one).pointerEvents !== "none";
-      const works = at === null ? hears(label) || [...label.querySelectorAll("*")].some(hears) : at === field || (at && label.contains(at));
+      const works = at === null ? hears(label) || [...label.querySelectorAll("*")].some(hears) : at && (label.contains(at) || handsOn(label, at));
       const stolen = others.some((other) => {
         const its = other.getBoundingClientRect();
         return at ? other.contains(at) : hears(other) && its.left <= x && x <= its.right && its.top <= y && y <= its.bottom;
@@ -293,7 +294,7 @@ const FOUND = (maxElements: number): string => String.raw`
   };
   const controls = [...new Set([...fields].flatMap((field) => {
     const its = standsFor(field);
-    if (its.some((one) => one.localName === "label" || one.matches(FIRST))) found += new Set(its).size;
+    if (its.some((one) => one.localName === "label" || one.matches(FIRST))) its.forEach((one) => found.add(one));
     return its;
   }))];
 `;
