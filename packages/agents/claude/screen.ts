@@ -19,7 +19,7 @@ interface Dialog {
   /** Without rows, the key of each answer. */
   each?: string[];
 }
-interface Row extends Omit<Numbered, "indent"> { ticked: boolean | null }
+interface Row extends Pick<Numbered, "label" | "more"> { ticked: boolean | null }
 
 function ticked({ label, more }: Numbered): Row {
   const [, box, words] = /^\[([ ✔])\] (.*)$/.exec(label) ?? [];
@@ -102,15 +102,15 @@ function dialogOn(screen: Screen): Dialog | null {
   const said = above.map((line) => !plan && /^\s*│/.test(line) ? line.replace(/│ ?/, "") : /^\s*[╌─]{8,}$/.test(line) ? "" : line.replace(/ {2,}[↑↓]$/, "")), head = paragraphs(said);
   if (!rows || marked.length !== 1 || marked[0]! < start || head.length === 0) return null;
 
-  const row = (at: number) => plain.slice(start, at + 1).filter((line) => isAnswer(line) || one < 0).length - 1;
-  const cursorAt = marked[0]!;
-  const on = { rows, cursor: row(cursorAt), write: null, submit: null, take: "enter" };
+  const cursorAt = marked[0]! - start, onSubmit = /^\s*❯ +(?:Submit|Next)$/.test(body[marked[0]!]!), cursor = list ? list.findIndex(({ at }) => at === cursorAt) : cursorAt;
+  if (cursor < 0 && !(asks && onSubmit)) return null;
+  const on = { rows, cursor, write: null, submit: null, take: "enter" };
   const title = joined(head[0]!);
 
   if (asks) {
     // behind "Ask", one tab for each question and one to hand them in, in as many rows as they need
     const from = top + 1 + body.findIndex(Boolean), tabs = /\bSubmit$/.test(title) ? tabsIn(screen.split(/\r?\n/).slice(from, from + head[0]!.length).flatMap((line) => within(line, width))) : null;
-    const dialog = asked(on, head.slice(1), width - 6, /^\s*❯ +(?:Submit|Next)$/.test(body[cursorAt]!), tabs !== null);
+    const dialog = asked(on, head.slice(1), width - 6, onSubmit, tabs !== null);
     // on the look at all answers there is no question for it to head
     const topic = dialog?.asked.sends ? "" : tabs ? tabs.name.replace(/ ✔$/, "") : /^Ask · (.+)/.exec(title)?.[1];
     // on the row for own words the key moves in those

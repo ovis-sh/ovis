@@ -1,5 +1,5 @@
 import type { Asked, Choice, Press, Screen } from "../agent.ts";
-import { asProse, cells, colorsUnder, dedented, joined, linesOf, numbered, paragraphs, placed, showsText, unsaidUnder } from "../screen.ts";
+import { asProse, cells, colorsUnder, dedented, joined, linesOf, paragraphs, placed, showsText, unsaidUnder } from "../screen.ts";
 
 /**
  * Antigravity draws a dialog under a title over a rule: what it is about, what it asks, the answers with `>` at one of
@@ -61,14 +61,10 @@ function dialogOn(screen: Screen): Dialog | null {
   const plain = list.map((line) => line.replace(pointer, "$1  "));
   // the answers begin under what it asks. Those of an approval may name a command, which has numbers of its own
   const asksItself = rule > folder && lines[rule - 1] === "Question";
-  const first = folder > rule ? list.findLastIndex((line) => !line) + 1 : plain.findLastIndex((line, at) => /^ +1\. /.test(line) && (asksItself || isOwn(top + plain.slice(0, at).findLastIndex(Boolean))));
-  // a long answer goes on at the left edge, parted at a space or behind a hyphen, and what it names of a command stands as it does there
-  const answers = plain.slice(first).flatMap((line) => folder > rule || /^ {2}\d+\. /.test(line) ? line : line.trimStart() || []);
-  const block = answers.join("\n").replace(/(\w-)?\n(?=\S)/g, (_, hyphen?: string) => hyphen ?? " ").split("\n");
-  const rows = folder > rule ? block.map((line) => ({ label: line.trim(), more: [], indent: 2 })) : numbered(block);
-  if (first < 0 || !rows || rows.length < 2 || marked < first || list.slice(first).filter((line) => pointer.test(line)).length !== 1) return null;
-  const cursor = plain.slice(first, marked + 1).filter((line) => folder > rule || /^ +\d+\. /.test(line)).length - 1;
-  const labels = rows.map(({ label, more, indent }) => joined([label, ...more], pane - indent));
+  const first = folder > rule ? list.findLastIndex((line) => !line) + 1 : plain.findLastIndex((line, at) => /^ {2}1\. /.test(line) && (asksItself || isOwn(top + plain.slice(0, at).findLastIndex(Boolean))));
+  const rows = first < 0 ? null : answersIn(plain.slice(first), folder > rule), cursor = rows?.findIndex(({ at }) => at === marked - first) ?? -1;
+  if (!rows || rows.length < 2 || cursor < 0 || list.slice(first).filter((line) => pointer.test(line)).length !== 1) return null;
+  const labels = rows.map(({ label }) => label);
   const head = list.slice(0, first);
 
   if (asksItself) {
@@ -105,6 +101,18 @@ function dialogOn(screen: Screen): Dialog | null {
   // each line of a command is set in, and goes on at the left edge
   const shown = about.filter((line) => !HIDDEN.test(line)), words = isCommand ? shown.map((line) => line.replace(/^ {3}/, "")).join("\n") : paragraphs(shown).map(dedented).join("\n\n");
   return { ...on, asked: { text, about: words.trim() || null, ...cut ? { cut } : {}, many: false, write: false, options: options(labels) } };
+}
+
+/** Its answers, a line each or with a number, and the line that each stands `at`. A long one goes on at the left edge, parted at a space or behind a hyphen, and what it names of a command stands as it does there. */
+function answersIn(lines: readonly string[], bare: boolean): { label: string; at: number }[] | null {
+  const rows: { label: string; at: number }[] = [];
+  for (const [at, line] of lines.entries()) {
+    const [, number, words] = bare ? ["", rows.length + 1, line.trim()] : /^ {2}(\d+)\. (\S.*)$/.exec(line) ?? [], last = rows.at(-1);
+    if (words !== undefined && Number(number) === rows.length + 1) rows.push({ label: words, at });
+    else if (words !== undefined || !last) return null;
+    else if (line.trim()) last.label += `${/\w-$/.test(last.label) ? "" : " "}${line.trim()}`;
+  }
+  return rows;
 }
 
 const options = (labels: readonly string[]): Asked["options"] => labels.map((label, at) => ({ id: String(at + 1), label, detail: null }));

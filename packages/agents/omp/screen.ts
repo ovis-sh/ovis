@@ -59,11 +59,11 @@ function approval({ title: named, parts: [body = [], keys = []], columns }: Box)
   // how many seconds are left may stand behind its name
   const title = named.replace(/ \(\d+s\)$/, ""), session = `Approve ${title.slice("Allow tool: ".length)} for this session`;
   // what has no room of an answer may be left out without a sign
-  const labels = body.slice(first).map((line) => line.slice(2)).map((label) => Bun.stringWidth(label) + 2 < columns ? label : session.startsWith(label) ? session : label.replace(/…?$/, "…"));
+  const rows = body.slice(box < 0 ? first : box).map((line) => ({ pointer: POINTED.test(line), label: line.slice(2) })).map(({ pointer, label }) => ({ pointer, label: Bun.stringWidth(label) + 2 < columns ? label : session.startsWith(label) ? session : label.replace(/…?$/, "…") }));
   // how many more files there are in a folder that an answer is about is no part of the call
   const before = body.slice(0, box < 0 ? first : box), cut = before.some((line) => /[█│]$/.test(line) || (OMITS.test(line) && !/^ {2}… \d+ more$/.test(line)));
   const about = before.map((line) => line.replace(/ ?[█│]$/, "")).join("\n").replace(/^Command:\s/, "").replace(/ ?…$/, "");
-  const dialog = pointed({ text: title, about: about || null, ...cut ? { cut } : {}, many: false, write: false, options: options(labels) }, body.slice(box < 0 ? first : box).map((line) => ({ pointer: POINTED.test(line), label: "" })));
+  const dialog = pointed({ text: title, about: about || null, ...cut ? { cut } : {}, many: false, write: false, options: options(rows.slice(Number(box >= 0)).map(({ label }) => label)) }, rows);
   return dialog && { ...dialog, cursor: dialog.cursor - Number(box >= 0), by: { up, down, take } };
 }
 
