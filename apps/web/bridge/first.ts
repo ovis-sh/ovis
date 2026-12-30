@@ -75,6 +75,7 @@ async function comesBack(signal: AbortSignal): Promise<void> {
     const made = await signInFor(indexedAccountStore, await indexedAccountStore.get("session"), (held) => redeemSignIn(pending, returned, { store: held }), signal);
     if (made === "other") { ended = "other"; return; }
     if (!made) throw new Error("signed in elsewhere meanwhile");
+    visitsAnew();
     await trySignInKey(indexedAccountStore, indexedAccountService, made, thisDeviceLabel(), signal);
     signal.throwIfAborted();
     if (!asked && pending?.pc) { go(`${nextHome(pending.pc)}/settings/account`); await new Promise(() => {}); }
@@ -95,11 +96,11 @@ const shown = new Shown<string | null>(null), pcs = new PhonePcs(shown, () => { 
 /** The PCs at addresses of their own, which stand below the others here. */
 let addressed = inNativeApp() ? [] : savedHere();
 /** Opens the new screens of a PC, once it has answered; or says why not. Whoever went on to something else meanwhile stays there. */
-async function visit(id: string, signal: AbortSignal): Promise<Refused | Blocked | null> {
+async function visit(id: string, signal: AbortSignal, waits?: () => void): Promise<Refused | Blocked | null> {
   const there = addressed.find((pc) => pc.id === id);
   if (there) { await there.open(); return null; }
   clearPcRefusal(id);
-  const came = await letIn(id, pcs, signal);
+  const came = await letIn(id, pcs, signal, { ...waits && { waits } });
   if (typeof came === "string") return came;
   const { pc, isIn } = came;
   if (!isIn) {
@@ -155,14 +156,14 @@ async function pair(as: string | null, signal: AbortSignal): Promise<Refused | B
 }
 
 /** What somebody typed, pasted or scanned. Null: it is under way, or stands in `asked`. */
-async function open(text: string, signal: AbortSignal): Promise<Refused | Blocked | null> {
+async function open(text: string, signal: AbortSignal, waits: () => void): Promise<Refused | Blocked | null> {
   const link = linkOf(text, location.origin);
   if (typeof link === "string") return link;
   if ("offer" in link) { asked = { offer: link.offer, at: Date.now() }; return null; }
   if ("pc" in link) {
     // it says whom to sign in with, and the sign-in leads back to that PC
     if (link.signIn !== null && !await who()) { location.assign(link.signIn); return null; }
-    return visit(link.pc, signal);
+    return visit(link.pc, signal, waits);
   }
   // the page there pairs with the code as soon as it is open
   if (link.asks) { asked = link.address; return null; }
@@ -180,8 +181,9 @@ async function scan(says: string): Promise<string | null> {
   return ScanResult?.trim() || null;
 }
 
-/** An address that led here from the new screens is not led back there by itself again and again. */
+/** An address that led here from the new screens is not led back there by itself again and again, but once more after a sign-in: the PC may not have read of that yet. */
 const VISITED = "ovis:first-visited", WHILE_MS = 30_000;
+function visitsAnew(): void { try { sessionStorage.removeItem(VISITED); } catch { /* nothing is kept there */ } }
 function mayVisit(id: string): boolean {
   try {
     const [before, at] = (sessionStorage.getItem(VISITED) ?? "").split(" ");

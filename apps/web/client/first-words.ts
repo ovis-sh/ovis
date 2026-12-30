@@ -10,6 +10,7 @@ const en = {
   link: "Link or address of a PC", where: "On the PC: Settings → PCs & devices → Connect",
   add: "Add PC", direct: "Connect directly", byAddress: "Address · Link", actions: (name: string) => `Actions for ${name}`,
   open: "Connect", on: "On", off: "Off", scan: "Scan QR", point: "Point at the QR code on the PC's screen", others: "Other PCs",
+  unread: "That PC cannot confirm your sign-in yet. This page tries again by itself.",
   pair: (name: string) => `Connect this device to “${name}”?`, pcId: (id: string) => `PC ID: ${id}`, only: "Go on only if you made this link or QR code yourself, or know who did. This device can then use the PC as you do there.",
   alone: "This device gets a key of its own for that PC.", needsAccount: "This PC joins an Ovis account with it. Sign in first.", toAccount: (by: string, id: string) => `The PC and this device join your account: ${by}, ${id}.`, yes: "Connect", pairing: "Connecting…",
   blocked: {
@@ -34,6 +35,7 @@ const ko: typeof en = {
   link: "PC의 링크나 주소", where: "PC에서: 설정 → PC와 기기 → 연결",
   add: "PC 추가", direct: "직접 연결", byAddress: "주소 · 링크", actions: (name) => `${name} 작업`,
   open: "연결", on: "켜짐", off: "꺼짐", scan: "QR 스캔", point: "PC 화면의 QR 코드를 비추세요", others: "다른 PC",
+  unread: "그 PC가 아직 이 기기의 로그인을 확인하지 못했어요. 이 페이지에서 자동으로 다시 시도해요.",
   pair: (name) => `이 기기를 “${name}”에 연결할까요?`, pcId: (id) => `PC ID: ${id}`, only: "직접 만든 링크나 QR 코드이거나, 누가 만들었는지 알 때만 계속하세요. 연결하면 이 기기에서 그 PC를 똑같이 쓸 수 있어요.",
   alone: "이 기기에 그 PC용 키가 따로 만들어져요.", needsAccount: "이 PC는 연결하면서 Ovis 계정에 추가돼요. 먼저 로그인하세요.", toAccount: (by, id) => `PC와 이 기기가 내 계정에 추가돼요: ${by}, ${id}.`, yes: "연결", pairing: "연결하는 중…",
   blocked: {
@@ -58,6 +60,7 @@ const ja: typeof en = {
   link: "PC のリンクまたはアドレス", where: "PC で: 設定 → PCとデバイス → 接続",
   add: "PC を追加", direct: "直接接続", byAddress: "アドレス · リンク", actions: (name) => `${name} の操作`,
   open: "接続", on: "オン", off: "オフ", scan: "QR を読み取る", point: "PC の画面の QR コードに向けてください", others: "ほかの PC",
+  unread: "その PC はまだこのデバイスのサインインを確認できていません。このページが自動でもう一度試します。",
   pair: (name) => `このデバイスを「${name}」に接続しますか?`, pcId: (id) => `PC の ID: ${id}`, only: "自分で作ったリンクや QR コード、または作った人がわかる場合だけ続けてください。接続すると、このデバイスからその PC を同じように使えます。",
   alone: "このデバイスに、その PC 専用の鍵が作られます。", needsAccount: "この PC は接続と同時に Ovis アカウントに追加されます。先にサインインしてください。", toAccount: (by, id) => `PC とこのデバイスがアカウントに追加されます: ${by}、${id}。`, yes: "接続", pairing: "接続しています…",
   blocked: {
@@ -82,6 +85,7 @@ const zh: typeof en = {
   link: "电脑的链接或地址", where: "在电脑上：设置 → 电脑和设备 → 连接",
   add: "添加电脑", direct: "直接连接", byAddress: "地址 · 链接", actions: (name) => `${name} 的操作`,
   open: "连接", on: "在线", off: "离线", scan: "扫描二维码", point: "对准电脑屏幕上的二维码", others: "其他电脑",
+  unread: "那台电脑还无法确认此设备的登录。此页面会自动重试。",
   pair: (name) => `将此设备连接到“${name}”？`, pcId: (id) => `电脑 ID：${id}`, only: "仅当链接或二维码是你自己创建的，或你知道是谁创建的，才继续。连接后，此设备可以像你在那里一样使用那台电脑。",
   alone: "此设备会获得一个专用于那台电脑的密钥。", needsAccount: "这台电脑会在连接时加入 Ovis 账号。请先登录。", toAccount: (by, id) => `这台电脑和此设备将加入你的账号：${by}，${id}。`, yes: "连接", pairing: "正在连接…",
   blocked: {
