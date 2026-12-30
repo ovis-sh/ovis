@@ -57,20 +57,22 @@ export function fold(rows: readonly Row[], isOpen: (entry: string) => boolean, i
 }
 
 /** How long words are to whoever reads them: Hangul, kana and Chinese say as much with half the signs. */
-const lengthOf = (text: string): number => text.length + (text.match(/[\u1100-\uffff]/g)?.length ?? 0);
+const lengthOf = (text: string): number => text.length + (text.match(/[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/gu)?.length ?? 0);
 /** A heading, a table, code, or a list of two or more. */
-const isOrdered = (text: string): boolean => /^(?:#{1,6}\s+\S|```|\|.+\|\s*$)/m.test(text) || (text.match(/^\s*(?:[-*+]|\d+[.)])\s+\S/gm)?.length ?? 0) > 1;
+const isOrdered = (text: string): boolean => /^ {0,3}(?:#{1,6}\s+\S|```|~~~|\S.*\n {0,3}(?:=+|-+)\s*$|\|?\s*:?-+:?\s*\|[\s:|-]*$)/m.test(text) || (text.match(/^\s*(?:[-*+]|\d+[.)])\s+\S/gm)?.length ?? 0) > 1;
 /** Last words are a mere end up to this, and words before them an answer from `ANSWERS` on, or from `ORDERED` on where they are in order. */
 const ENDS = 260, ANSWERS = 400, ORDERED = 180;
 /** So many steps at most lie between an answer and the end of it, as a note that is kept. A list of what is to be done is none. */
 const AFTER = 1;
 
-/** The answer that an agent gave before a last step and a few words on that: the place of it, -1 where its last words, from `first` on, are the answer. */
-function answerBefore(part: readonly Row[], texts: readonly (Extract<Entry, { type: "text" }> | null)[], first: number): number {
-  const end = texts.slice(first).map((one) => one?.text.trim() ?? "").join("\n").trim();
+/** The answer that an agent gave before a last step and a few words on that: the place of it, -1 where its last words, those that are `said`, are the answer. */
+function answerBefore(part: readonly Row[], texts: readonly (Extract<Entry, { type: "text" }> | null)[], said: readonly boolean[]): number {
+  const first = said.indexOf(true), end = texts.filter((_, i) => said[i]).map((one) => one!.text.trim()).join("\n").trim();
   if (first < 0 || lengthOf(end) > ENDS || isOrdered(end)) return -1;
   for (let at = first - 1, steps = 0; at >= 0; at--) {
     const row = part[at]!, text = texts[at];
+    // some agents ask in words
+    if (row.kind === "entry" && row.entry.type === "text" && row.entry.asks) return -1;
     if (row.kind === "work") {
       steps += toolsOf([row]).filter(({ name }) => kindOf(name) !== "plan").length;
       if (steps > AFTER || row.entries.some(isAsk)) return -1;
@@ -88,7 +90,7 @@ function folded(part: readonly Row[], next: Row | undefined, isOpen: (entry: str
   // its last words may be several texts: all that it did not say on the way to another step
   const said = texts.map((text, i) => text !== null && (i === last || (i > step && !text.update)));
   // nor is an answer hidden behind a few words on what was done after it
-  const answer = last > step ? answerBefore(part, texts, said.indexOf(true)) : -1;
+  const answer = last > step ? answerBefore(part, texts, said) : -1;
   if (answer >= 0) said[answer] = true;
   const way = part.filter((row, i) => row.kind === "work" || (texts[i] && !said[i]) || (i < end && isPassed(row))), from = part.indexOf(way[0]!), to = part.indexOf(way.at(-1)!), tools = toolsOf(way).length;
   // a single step stands there itself

@@ -56,6 +56,14 @@ it("keeps an answer in sight that a last step and a few words on that follow", (
     turn(text(long, 5), tool("q", 6, { name: "AskUserQuestion" }), tool("t3", 7), text("Noted.", 8)), turn(text(long, 5), tool("t3", 6), text(`${long} And more.`, 7)), turn(text(long, 5), tool("t3", 6), text(list, 7)),
   ].map(hidden)).toEqual([true, true, true, true, true]);
   expect(folded(turn(text("I found it.", 5), tool("t3", 6), text("Noted.", 7)))).toEqual(["go", "(I look. t1 t2 I found it. t3)", "Noted.", "= Noted."]);
+  // asked in words it is a question too, and what is in order is no mere end, however it is written
+  for (const end of ["~~~\nx\n~~~", "Result\n======", "a | b\n--- | ---\n1 | 2"]) expect(hidden(turn(text(long, 5), tool("t3", 6), text(end, 7)))).toBe(true);
+  expect(hidden(turn(text(long, 5), text("Which one?", 6, { asks: true }), tool("t3", 7), text("Noted.", 8)))).toBe(true);
+  // only letters that say more count twice, and what is not in sight does not count
+  const signs = (n: number, last: string): string => `${"a".repeat(n - 1)}${last}`;
+  expect(hidden(turn(text(long, 5), tool("t3", 6), text(signs(260, "—"), 7)))).toBe(false);
+  expect(folded(turn(text(signs(399, "—"), 5), tool("t3", 6), text("Noted.", 7)))).toHaveLength(4);
+  expect(hidden(turn(text(long, 5), tool("t3", 6), text("Noted.", 7), text("b".repeat(400), 8, { update: true }), text("Done.", 9)))).toBe(false);
   // where nothing else led to it a single step stands there itself
   expect(folded([user("go", 1), text(long, 2), tool("t1", 3), text("Noted.", 4)])).toEqual(["go", long, "t1", "Noted.", `= ${long}\n\nNoted.`]);
 });
