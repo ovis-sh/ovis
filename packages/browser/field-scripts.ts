@@ -4,7 +4,7 @@
  */
 import * as z from "zod/mini";
 import type { FIELD_NOT_REPLACED } from "../protocol/browser-panel.ts";
-import { AT_ELEMENT, FACTS, HELPERS, refWords, script, words } from "./page-scripts.ts";
+import { AT_ELEMENT, REACHES, refWords, script, words } from "./page-scripts.ts";
 
 /** Keeps an element that was reached by its node for the first step of `replaceFieldScript` with that `id`. */
 export const keepFieldScript = script("keep-field", z.tuple([refWords]), (id) => `function () { globalThis.__ovisNamed = { id: ${JSON.stringify(id)}, element: this }; return null; }`);
@@ -24,8 +24,7 @@ const DRAWS_MS = 100, WRITES_MS = 500, /** and one that is not asked for again i
  * - `took`: whether the page has let the text in, and leaves it there. The browser says nothing of one that did not, and what stands there still is not to be sent.
  */
 export const replaceFieldScript = script("replace-field", z.tuple([z.nullable(words), z.nullable(refWords), refWords, refWords, refWords, z.enum(STEPS)]), (selector, ref, snapshotId, documentId, id, step) => `(async () => {
-  ${HELPERS}
-  ${FACTS}
+  ${REACHES}
   const selector = ${JSON.stringify(selector)}, ref = ${JSON.stringify(ref)}, id = ${JSON.stringify(id)}, step = ${JSON.stringify(step)};
   const focused = () => {
     let at = document.activeElement;
@@ -50,22 +49,22 @@ export const replaceFieldScript = script("replace-field", z.tuple([z.nullable(wo
     delete globalThis.__ovisReplaces;
     const byNode = globalThis.__ovisNamed;
     delete globalThis.__ovisNamed;
-    const named = selector !== null || ref !== null;
+    const isNamed = selector !== null || ref !== null;
     let target = null;
-    if (selector !== null) { try { target = document.querySelector(selector); } catch {} }
+    if (selector !== null) { try { target = named(selector); } catch {} }
     else if (ref === "@tree") target = byNode?.id === id ? byNode.element : null;
     else if (ref !== null) {
       const state = globalThis.__ovisBrowserRefs;
       if (!state || state.document !== ${JSON.stringify(documentId)} || (${JSON.stringify(snapshotId)} !== "" && state.snapshot !== ${JSON.stringify(snapshotId)})) return { error: "stale" };
       target = state.elements.get(ref) ?? null;
     } else target = focused();
-    if (!named && (!target || (target === document.body && !target.isContentEditable))) return { error: "nothing" };
+    if (!isNamed && (!target || (target === document.body && !target.isContentEditable))) return { error: "nothing" };
     if (!target?.isConnected) return { error: "not_found" };
     const element = target.localName === "label" ? target.control ?? target : target, error = refused(element);
     if (error) return { error, facts: factsOf(target) };
     globalThis.__ovisReplaces = { id, element, ends: () => {} };
-    if (!named) return { facts: factsOf(element) };
-    const found = (() => { const element = target; ${AT_ELEMENT} })();
+    if (!isNamed) return { facts: factsOf(element) };
+    const found = await (async () => { const element = target; ${AT_ELEMENT} })();
     if (found.error) return found;
     const top = target.getRootNode().elementFromPoint(found.x, found.y);
     // a box to tick in the middle of an editor would hear the click

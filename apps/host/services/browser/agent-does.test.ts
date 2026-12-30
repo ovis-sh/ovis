@@ -1,8 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { does, type Doing } from "./agent-does.ts";
-import { ELEMENT_REFUSALS } from "../../../../packages/protocol/browser-panel.ts";
+import { ELEMENT_REFUSALS, PAGE_REFUSALS } from "../../../../packages/protocol/browser-panel.ts";
 import type { PageDialog } from "../../../../packages/protocol/browser-control.ts";
 import { DialogOpen } from "./page-dialogs.ts";
+import { isNamed, pressed } from "./page-input.ts";
 import { fakePage } from "./page-wire.test-helpers.ts";
 
 function driverPage() {
@@ -31,6 +32,8 @@ function doing(page: ReturnType<typeof driverPage>["page"], did: (kind: string) 
     seen: () => undefined,
     sends: () => undefined,
     did,
+    // nothing here comes later
+    comesMs: 0,
   };
 }
 
@@ -218,7 +221,7 @@ describe("text that replaces what a field has", () => {
     const looks = ["looks"], marks = ["looks", "click 40,60", "marks"], took = [...marks, `type ${"a".repeat(80)}`, "took"];
     for (const [says, why, went] of [
       [{ looks: { error: "unsupported" } }, /no text field/, looks], [{ looks: { error: "frame" } }, /is a frame/, looks], [{ looks: { error: "nested" } }, /other editors or fields/, looks],
-      [{ looks: { error: "stale" } }, /reference is stale/, looks], [{ looks: { error: "not_found" } }, /reference is stale/, looks], [{ looks: { error: "hidden" } }, /@e1 is not shown/, looks], [{ looks: { error: "covered" } }, /covers @e1/, looks],
+      [{ looks: { error: "stale" } }, /reference is stale/, looks], [{ looks: { error: "not_found" } }, /reference is stale/, looks], [{ looks: { error: "hidden" } }, /is not shown/, looks], [{ looks: { error: "covered" } }, /lies over that/, looks],
       [{ marks: { error: "elsewhere" } }, /does not have the keyboard/, marks], [{ marks: { error: "unmarked" } }, /did not let all/, marks], [{ marks: { error: "readonly" } }, /only be read/, marks],
       [{ took: { error: "untaken" } }, /did not take the text/, took], [{ took: { error: "cut" } }, /only the beginning/, took],
     ] as const) {
@@ -328,4 +331,176 @@ describe("text that replaces what a field has", () => {
     await expect(does({ ...named, text: "hello" }, { ...doing(page), own: true })).rejects.toThrow("too old for clear");
     expect(sent).toEqual(["looks"]);
   });
+});
+
+describe("what comes a moment later", () => {
+  const AT = { x: 40, y: 60, name: "Go", facts: { name: "Go" } };
+  /** A page that finds that, one after the other, and the last one from then on. */
+  const finds = (...said: unknown[]) => {
+    const sent: string[] = [];
+    let looks = 0;
+    const page = fakePage("https://example.test/", (line) => sent.push(line), { evaluateInWorld: async (script) => {
+      if (!/^find/.test(script.called.script)) throw new Error("not known here");
+      return said[Math.min(looks++, said.length - 1)];
+    } });
+    return { page, sent, looks: () => looks };
+  };
+  const soon = (page: ReturnType<typeof driverPage>["page"], comesMs = 2_000): Doing => ({ ...doing(page), comesMs });
+
+  it("is pressed once it is there, can be seen, is free and is of use, and only once", async () => {
+    for (const before of [{ error: "not_found" }, { error: "hidden" }, { error: "covered" }, { ...AT, disabled: true }]) {
+      const { page, sent } = finds(before, before, AT);
+      expect(await does({ kind: "click", selector: "#go" }, soon(page))).toMatchObject({ kind: "done" });
+      expect([before, sent]).toEqual([before, ["click 40,60"]]);
+    }
+  });
+
+  it("is pointed at though it is disabled, which often says why", async () => {
+    const { page, sent, looks } = finds({ ...AT, disabled: true });
+    expect(await does({ kind: "hover", selector: "#go" }, soon(page))).toMatchObject({ kind: "done" });
+    expect([sent, looks()]).toEqual([[], 1]);
+  });
+
+  it("is given up with the reason once it has had its time, and at once where that ref has gone", async () => {
+    for (const [last, why] of [[{ error: "not_found" }, ELEMENT_REFUSALS.not_found], [{ error: "hidden" }, PAGE_REFUSALS.hidden], [{ error: "covered" }, PAGE_REFUSALS.covered], [{ ...AT, disabled: true }, PAGE_REFUSALS.disabled]] as const) {
+      const { page, sent, looks } = finds(last);
+      await expect(does({ kind: "click", selector: "#go" }, soon(page, 150))).rejects.toMatchObject({ message: why });
+      expect([looks() > 1, sent]).toEqual([true, []]);
+    }
+    for (const error of ["stale", "not_found"]) {
+      const { page, looks } = finds({ error });
+      await expect(does({ kind: "click", ref: "@e1" }, soon(page))).rejects.toMatchObject({ message: ELEMENT_REFUSALS.stale });
+      expect(looks()).toBe(1);
+    }
+  });
+
+  it("is waited for no longer than the agent has the page", async () => {
+    const { page, sent } = finds({ error: "hidden" }), stop = new AbortController(), ends = does({ kind: "click", selector: "#go" }, { ...soon(page), signal: stop.signal });
+    setTimeout(() => { stop.abort(); }, 30);
+    await expect(ends).rejects.toThrow("no more");
+    expect(sent).toEqual([]);
+  });
+
+  it("is words, an element or an address, or that one of these is gone", async () => {
+    let looks = 0, url = "https://example.test/cart";
+    const asked: unknown[] = [], page = fakePage("", () => undefined, { url: () => url, evaluateInWorld: async (script) => { asked.push(script.called); looks += 1; if (looks === 1) throw new Error("Cannot find context with specified id"); return looks > 2; } });
+    expect(await does({ kind: "wait", for: { text: "Paid" }, ms: 2_000 }, doing(page))).toMatchObject({ kind: "done" });
+    expect([looks, asked[0]]).toEqual([3, { script: "has", given: [{ text: "Paid" }] }]);
+    setTimeout(() => { url = "https://example.test/done"; }, 30);
+    await does({ kind: "wait", for: { url: "/done" }, ms: 2_000 }, doing(page));
+    await does({ kind: "wait", for: { url: "/cart" }, gone: true, ms: 0 }, doing(page));
+    await expect(does({ kind: "wait", for: { url: "/cart" }, ms: 0 }, doing(page))).rejects.toMatchObject({ message: PAGE_REFUSALS.not_there });
+    await expect(does({ kind: "wait", for: { selector: "p" }, gone: true, ms: 0 }, doing(page))).rejects.toMatchObject({ message: PAGE_REFUSALS.not_gone });
+  });
+
+  it("is the page that an action leads to: it is said how far that is, and who asks there whether somebody is a person", async () => {
+    let document = "document-1", loading = false, landed = false;
+    const said = { kind: "reCAPTCHA" }, page = fakePage("https://example.test/", () => undefined, {
+      document: () => document, way: () => ({ loading, back: false, forward: false }),
+      follows: () => async () => { document = "document-2"; loading = landed = true; return false; },
+      evaluateInWorld: async (script) => script.called.script === "captcha" ? landed ? said.kind : null : AT,
+    });
+    expect(await does({ kind: "click", selector: "#go" }, doing(page))).toMatchObject({ kind: "done", loading: true, captcha: "reCAPTCHA" });
+    loading = false;
+    // where it leads nowhere nobody asks for that once more
+    page.follows = () => async () => false;
+    expect(await does({ kind: "click", selector: "#go" }, doing(page))).toEqual({ kind: "done", url: "https://example.test/", title: "App" });
+  });
+});
+
+describe("a page with frames", () => {
+  const ONE = { frameId: "one", on: "session-1", around: undefined, nth: 0 }, DEEP = { frameId: "deep", on: "session-1", around: ONE, nth: 0 };
+  const part = (url: string, text: string, names: string[], first: number, frames = 0) => ({ url, title: "Shop", text, cut: false, frames, elements: names.map((name, at) => ({ ref: `@e${first + at + 1}`, tag: "button", name })), snapshot: names.map((name, at) => `@e${first + at + 1} button "${name}"`).join("\n"), facts: {} });
+  /** What each frame is asked, by its name. */
+  const framed = (more: Partial<ReturnType<typeof driverPage>["page"]> = {}) => {
+    const sent: string[] = [], asked: unknown[] = [];
+    const page = fakePage("https://shop.test/", (line) => sent.push(line), {
+      framed: async (around, nth) => nth > 1 ? undefined : around === undefined ? nth === 0 ? ONE : undefined : DEEP,
+      evaluateInWorld: async (script, _may, _acts, frame) => {
+        const { script: name, given: [first] } = script.called, at = frame?.frameId ?? "page";
+        asked.push([name, at]);
+        if (name === "read-refs") return at === "page" ? part("https://shop.test/", "Cart", ["Plain"], 0, 2) : at === "one" ? part("https://pay.test/form", "Card", ["Pay"], (first as { first: number }).first, 1) : part("about:blank", "", ["Help"], (first as { first: number }).first);
+        if (name === "frame-point") return { x: (script.called.given[1] as number) + 100, y: (script.called.given[2] as number) + 10 };
+        if (name === "find-ref" || (name === "find" && at === "one")) return { x: 5, y: 6, facts: { name: "Pay", box: { x: 0, y: 0, width: 1, height: 1 } } };
+        if (name === "find") return { error: "not_found" };
+        throw new Error("not known here");
+      }, ...more,
+    });
+    return { page, sent, asked };
+  };
+
+  it("is read with them, each under its site, and its refs go on from one to the next", async () => {
+    const { page } = framed(), read = await does({ kind: "read" }, doing(page));
+    expect(read).toMatchObject({ kind: "read", page: {
+      text: "Cart\n\n--- frame pay.test ---\nCard", snapshot: `@e1 button "Plain"\nframe pay.test\n  @e2 button "Pay"\nframe about:blank\n  @e3 button "Help"`,
+      elements: [{ ref: "@e1" }, { ref: "@e2", frame: "pay.test" }, { ref: "@e3", frame: "about:blank" }],
+    } });
+    expect(JSON.stringify(read)).not.toMatch(/frames|facts/);
+  });
+
+  it("is clicked where that stands on the page, however deep it is", async () => {
+    const { page, sent, asked } = framed();
+    await does({ kind: "read" }, doing(page));
+    asked.length = 0;
+    for (const target of [{ ref: "@e1" }, { ref: "@e2" }, { ref: "@e3" }, { selector: "#pay" }]) await does({ kind: "click", ...target }, doing(page));
+    expect(sent).toEqual(["click 5,6", "click 105,16", "click 205,26", "click 105,16"]);
+    expect(asked.filter((one) => (one as string[])[0] !== "find")).toEqual([["find-ref", "page"], ["find-ref", "one"], ["frame-point", "page"], ["find-ref", "deep"], ["frame-point", "one"], ["frame-point", "page"], ["frame-point", "page"]]);
+  });
+
+  it("is not clicked where something lies over the frame, and is left out of a read where it has gone", async () => {
+    const { page, sent } = framed(), asks = page.evaluateInWorld!;
+    await does({ kind: "read" }, doing(page));
+    page.evaluateInWorld = async (script, ...more) => script.called.script === "frame-point" ? { error: "covered" } : asks(script, ...more);
+    await expect(does({ kind: "click", ref: "@e2" }, doing(page))).rejects.toMatchObject({ message: PAGE_REFUSALS.covered });
+    expect(sent).toEqual([]);
+    page.framed = async () => { throw new Error("No frame for given id found"); };
+    expect(await does({ kind: "read" }, doing(page))).toMatchObject({ page: { snapshot: `@e1 button "Plain"` } });
+  });
+});
+
+describe("a list that is gathered", () => {
+  /** A list of so many that gets five more each time it is scrolled to its end, up to `all`. */
+  const list = (all: number, { hears = true } = {}) => {
+    let there = 5, top = 0;
+    const scrolls: string[] = [], grows = (): void => { top += 100; there = Math.min(all, there + 5); };
+    const page = fakePage("https://example.test/", (line) => { if (line.startsWith("scroll")) { scrolls.push("wheel"); if (hears) grows(); } }, { evaluateInWorld: async (script) => {
+      const [{ most, pushes }] = script.called.given as [{ most: number; pushes: boolean }];
+      if (pushes) { scrolls.push("push"); grows(); }
+      return { rows: Array.from({ length: Math.min(most, there) }, (_, n) => ({ text: `${n}`, link: null })), x: 1, y: 2, by: 100, top, left: there < all ? 200 : 0, says: `${there}` };
+    } });
+    return { page, scrolls };
+  };
+
+  it("has each of its items once, as many as are wanted, or all that come", async () => {
+    const some = list(100), few = list(12);
+    expect(await does({ kind: "collect", items: "li", limit: 13 }, doing(some.page))).toMatchObject({ kind: "collected", scrolls: 2, end: false, rows: { length: 13 } });
+    expect(await does({ kind: "collect", items: "li", scrolls: 1 }, doing(some.page))).toMatchObject({ scrolls: 1, end: false });
+    const all = await does({ kind: "collect", items: "li", scrolls: 2 }, doing(few.page));
+    expect(all).toMatchObject({ rows: { length: 12 }, scrolls: 2 });
+    expect(await does({ kind: "collect", items: "li", scrolls: 0 }, doing(list(100).page))).toMatchObject({ rows: { length: 5 }, scrolls: 0, end: false });
+  });
+
+  it("is scrolled by the page itself where that hears no wheel", async () => {
+    const { page, scrolls } = list(100, { hears: false });
+    expect(await does({ kind: "collect", items: "li", limit: 12 }, doing(page))).toMatchObject({ rows: { length: 12 } });
+    expect(scrolls).toEqual(["wheel", "push", "push"]);
+  });
+
+  it("fails where there is none, or the page cannot read what it is asked", async () => {
+    for (const [said, why] of [[{ rows: [], says: "" }, ELEMENT_REFUSALS.not_found], [{ error: "selector" }, PAGE_REFUSALS.selector], [{ error: "field" }, PAGE_REFUSALS.field]] as const) {
+      const page = fakePage("", () => undefined, { evaluateInWorld: async () => said });
+      await expect(does({ kind: "collect", items: "li" }, doing(page))).rejects.toMatchObject({ message: why });
+    }
+  });
+});
+
+it("holds other keys while it presses one, by the name that a Mac has for them there", () => {
+  const keys = (given: string, mac = false) => pressed(given, mac).map(([, { type, key, code, modifiers, text, commands }]) => [type, key, code, modifiers, text, commands]);
+  expect(keys("Shift+Tab")).toEqual([["rawKeyDown", "Tab", "Tab", 8, undefined, undefined], ["keyUp", "Tab", "Tab", 8, undefined, undefined]]);
+  expect(keys("ControlOrMeta+a")[0]).toEqual(["rawKeyDown", "a", "KeyA", 2, undefined, undefined]);
+  expect(keys("ControlOrMeta+a", true)[0]).toEqual(["rawKeyDown", "a", "KeyA", 4, undefined, ["selectAll"]]);
+  expect(keys("Shift+b")[0]).toEqual(["keyDown", "B", "KeyB", 8, "B", undefined]);
+  // one that is pressed by itself goes as before
+  expect(pressed("a")).toEqual([["Input.dispatchKeyEvent", { type: "keyDown", key: "a", text: "a", unmodifiedText: "a" }], ["Input.dispatchKeyEvent", { type: "keyUp", key: "a" }]]);
+  expect([isNamed("a"), isNamed("Shift+a"), isNamed("Control+a"), isNamed("Enter")]).toEqual([false, false, true, true]);
 });
