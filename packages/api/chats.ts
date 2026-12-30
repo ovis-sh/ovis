@@ -34,6 +34,8 @@ const WATCHED = 8;
 const SENT_MS = 5_000;
 /** So long somebody may want to see how something ended. */
 const RECENT_MS = 24 * 3_600_000;
+/** Where nobody could tell when a program began it is asked again after so long. */
+const UNTOLD_MS = 5_000;
 /** Where nothing has changed in a pane for so long, neither its screen nor its program nor its record, its record is looked for only this often. */
 const STILL_MS = 10_000;
 /** Between two looks this close together hardly anybody ends a turn, goes to another conversation and has it at work. */
@@ -66,7 +68,7 @@ export class Chats {
   #ends = new Map<string, { mark: string; entries: Entry[]; wrote?: number | null | undefined }>();
   /** By the record of a helper. */
   #steps = new Map<string, { mark: string; does: Pick<Task, "step" | "model" | "tokens"> }>();
-  #starts = new Map<string, { pids: string; at: number }>();
+  #starts = new Map<string, { pids: string; at: number; asked: number }>();
   #watched: string[] = [];
   /** By its record, the text that an agent is writing and that is not there yet, where the agent tells it. */
   readonly writes = new Map<string, string>();
@@ -563,10 +565,12 @@ export class Chats {
     return does;
   }
 
-  /** When the first of the pane's programs began, asked once for each: what goes on in the background ends with it. 0 where nobody tells. */
+  /** When the first of the pane's programs began, asked once for each: what goes on in the background ends with it. 0 where nobody tells, which may be so only for a moment. */
   async #startOf(pane: string, processes: Running["processes"]): Promise<number> {
-    const pids = processes.map(({ pid }) => pid).join(), known = this.#starts.get(pane), at = known?.pids === pids ? known.at : pids ? await startOf(pids) : 0;
-    this.#starts.set(pane, { pids, at });
+    const pids = processes.map(({ pid }) => pid).join(), known = this.#starts.get(pane), now = Date.now();
+    if (known?.pids === pids && (known.at > 0 || Math.abs(now - known.asked) < UNTOLD_MS)) return known.at;
+    const at = pids ? await startOf(pids) : 0;
+    this.#starts.set(pane, { pids, at, asked: now });
     return at;
   }
 

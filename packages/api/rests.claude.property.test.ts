@@ -314,3 +314,10 @@ it.skipIf(!posix)("counts what a Claude has going until it is over or a person s
     [{ ...usual, isOpen: false }, scene("Claude runs a command", "Claude rests", "herdr-core types a note", "Claude rests").map((one) => ({ ...one, says: true }))],
   ] });
 }, 60_000);
+
+it.skipIf(!posix)("knows that what a program ran is over once anybody can tell when the one of now began, however often nobody could (#702)", async () => {
+  const all = events("Claude runs a command", "is started", "Claude rests", "Claude is started anew", "Claude is started anew");
+  await fc.assert(fc.asyncProperty(usually, all, fc.array(fc.boolean(), { minLength: 9, maxLength: 9 }), async (now, events, told) => { await plays({ ...now, isOpen: true }, events, (step) => told[step] ?? true); }), { numRuns: 20, examples: [
+    [usual, scene("Claude runs a command", "Claude is started anew", "Claude rests"), [true, false]],
+  ] });
+}, 60_000);
