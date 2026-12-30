@@ -1087,6 +1087,8 @@ export const THUMB_WAYS: Ways = {
   "on a phone that is no higher than 700 px the only tab of a workspace takes no row, and the menu of the page has what that offers": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const space = pc.entities.get("workspace:checkout") as Workspace, strip = page.getByRole("navigation", { name: space.name }), sheet = page.getByRole("dialog"), entry = (name: string): Locator => sheet.getByRole("button", { name, exact: true });
+    // the part that has the menu of a tab comes last of all, and what leads to that is there before
+    const letGo = await held(page, /\/assets\/pane-menu-[^/]+\.js$/);
     // a sheet takes no finger in its first half second
     const stands = async (name: string): Promise<void> => { await see(entry(name)); await page.waitForTimeout(600); }, asks = async (): Promise<void> => { await tap(page.locator("main > header").getByRole("button", { name: "More" })); await stands("Copy link"); };
     for (const tabs of [1, 2]) {
@@ -1103,6 +1105,7 @@ export const THUMB_WAYS: Ways = {
       deepEqual([await entry("New tab").count(), await entry("Tab 1…").count()], tabs === 1 ? [1, 1] : [0, 0]);
       if (tabs > 1) return;
       await tap(entry("Tab 1…"));
+      await letGo();
       await stands("Close tab");
       await tap(entry("Rename tab"));
       const field = page.getByRole("textbox", { name: "Tab name" });

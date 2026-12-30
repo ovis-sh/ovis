@@ -174,7 +174,7 @@ export function PaneScreen(props: ScreenProps) {
   if (document.hidden || !met.current?.pane || met.current.key !== key) met.current = { key, pane: pc?.connection === "live" && pane };
 
   const menu = usePaneMenu(false);
-  useEarlyMenu(menu !== null, usePaneMenu.get, () => `${address}|${pc && countOf(pc)}`, "tab", "pane");
+  const asksMenu = useEarlyMenu(menu !== null, usePaneMenu.get, () => `${address}|${pc && countOf(pc)}`, "tab", "pane");
   const unsentPane = pc && unsentOf?.startsWith(`${address}|`) ? paneOf(pc, unsentOf.slice(address.length + 1)) : undefined;
 
   const changes = useChanges(pc, pc?.watch || covered || collie ? undefined : pane, ""), changed = changes && "files" in changes ? changes.files.length : 0;
@@ -183,8 +183,6 @@ export function PaneScreen(props: ScreenProps) {
   const showPulls = useOpens(), openPulls = (asked: Asked): void => { showPulls(asked); if (isOwn(address)) used("pull_requests_open"); };
   const layout = useLayout(ownOf(pcs), pc, workspace, pane, drafts);
   const isLone = useLow() && tab !== undefined && tabsOf(pc!, workspace!).length === 1;
-  /** The menu of that tab comes as if somebody had asked for it over the title. */
-  const asksTab = (): void => { const title = document.querySelector("[data-title]")!, { left: clientX, bottom: clientY } = title.getBoundingClientRect(); title.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY })); };
   const steps = useSteps(), strip = pc && pane && workspace && <Strip pcs={pcs} pc={pc} away={away} workspace={workspace} pane={pane} read={read} layout={layout} asks={menu !== null} />;
   const toOther = pc && pane && !collie && !isShell(address, pane) && linkTo(pc, pane.id, other.face), kind = (face: string) => face === "terminal" ? "terminal" as const : "chat" as const;
   useKey("face", toOther && !covered && !there ? () => { go(toOther, true); if (isOwn(address)) used(...viewed(kind(other.face), "shortcut", pane.agent)); } : undefined);
@@ -247,7 +245,7 @@ export function PaneScreen(props: ScreenProps) {
       ...collie ? [] : [{ icon: Globe, label: t.webPage, href: linkTo(pc, pane.id, BROWSER) }],
       ...workspace && !pc.watch ? [{ icon: Bot, label: t.newAgentTab, href: linkToNew(pc, workspace.id) }] : [],
       ...isLone && layout.may ? [{ icon: Plus, label: t.newTab, act: () => void layout.change({ do: "new_tab", workspace: workspace!.id }) }] : [],
-      ...isLone && menu && (layout.may || own.length > 1) ? [{ icon: SquareTerminal, label: `${t.tab(1)}…`, act: asksTab }] : [],
+      ...isLone && (layout.may || own.length > 1) ? [{ icon: SquareTerminal, label: `${t.tab(1)}…`, act: () => asksMenu(document.querySelector("[data-title]")!) }] : [],
       ...narrow && pulls ? pullChoices(pulls, pc.watch ? undefined : (url) => openPulls({ of: home, url })) : [],
     ]} />;
   return (
