@@ -8,7 +8,7 @@ import { push } from "./shop.ts";
 import { box, gone, openList, see, until, type Ways } from "./ways.ts";
 
 /** What the list finds, holds and says, and the panes of a split tab. */
-const DESK = { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } };
+const DESK = { size: { width: 1200, height: 800 }, device: { platform: "Linux x86_64", touch: 0 } }, NARROW = { ...DESK, size: { width: 700, height: 800 } };
 const IPAD = { size: { width: 1024, height: 768 }, device: { platform: "MacIntel", touch: 5, userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15" } };
 const path = (page: Page): string => new URL(page.url()).pathname;
 const press = (page: Page, what: Locator): Promise<void> => page.viewportSize()!.width < 700 ? what.tap() : what.click();
@@ -66,9 +66,55 @@ const covered = (page: Page): Promise<string[]> => page.locator("[data-pane] hea
   return lost.length > 0 ? [`${one.getAttribute("aria-label")}: ${lost.join()}`] : [];
 }));
 
+/** Somebody writes in one pane of a tab, and chooses the other one there, which only its terminal can answer: that has nowhere to write until the question is gone. `all`: what they press until then, and whether they go on writing there. "late": a slow phone hands the keyboard back to the button only then. */
+const goesOn = (...all: (readonly [keys: readonly string[], stays: boolean])[]) => async ({ page, pc, open }: Way): Promise<void> => {
+  const writes = (pane: string): Promise<boolean> => page.evaluate((pane) => document.activeElement!.matches(`[data-pane="${pane}"] textarea`), pane), has = (): Promise<string> => page.evaluate(() => document.activeElement!.outerHTML.slice(0, 160));
+  const menu = page.getByRole("menu").or(page.getByRole("dialog").filter({ hasText: "Cancel" })), other = menu.locator('a[href*="/pane/pay"]'), narrow = page.viewportSize()!.width < 700;
+  split(pc, ["retry", "pay"]);
+  await chosen(page, { settings: { defaultView: "chat" } });
+  for (const [keys, stays] of all) {
+    pc.put({ ...push(), options: [] });
+    await open("/pane/retry/chat");
+    await until(async () => { await box(page).focus(); return writes("retry"); });
+    // it comes behind the page, and with it the key that looks for something
+    await page.locator(".list").first().waitFor({ state: "attached" });
+    await press(page, page.locator('[data-tab="retry-tab"] a'));
+    await see(other);
+    // what comes up from below chooses nothing under a finger that is still on its way
+    if (narrow) await page.waitForTimeout(650);
+    await press(page, other);
+    await see(page.getByText("Answer it in the terminal."));
+    await gone(menu);
+    for (const key of keys) if (key === "late") { await page.waitForTimeout(600); await page.locator("[data-tab] button").first().evaluate((button) => { (button as HTMLElement).focus(); }); } else await page.keyboard.press(key);
+    if (!stays) await until(async () => !(await has()).startsWith("<body"));
+    await page.waitForTimeout(200);
+    const had = await has();
+    pc.gone("question:q1");
+    if (stays) await until(() => writes("pay")).catch(async () => { throw new Error(`after ${keys.join()} the keyboard is with ${await has()}`); }); else { await page.waitForTimeout(400); deepEqual([keys, await has()], [keys, had]); }
+  }
+};
+
 export const LIST_WAYS: Ways = {
   "whoever finds a terminal by its name in the list is in that one after a press on its row, on that of its workspace and after Enter (#5483)": { ...DESK, walk: finds },
   "on a phone a tap on a terminal that was found, or on its workspace, leads into that one too, and so does Enter (#5483)": { walk: finds },
+
+  "an agent that somebody started in a terminal stands by how it does and is counted while both are found, in the list and under its workspace (#8891)": { ...DESK, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    runs(pc, "checkout", { shell: "build shell", worker: "build worker" });
+    pc.change("worker", { agent: { id: "claude", name: "Claude Code" }, status: "working", since: Date.now(), parent: "shell" });
+    const row = (id: string): Locator => page.locator(`.list [data-row="|${id}"]`), field = page.locator(".list").getByRole("searchbox");
+    await open("/pane/pay/chat");
+    await field.fill("build");
+    await see(row("shell"));
+    deepEqual(await page.locator(".agents section").evaluateAll((all) => all.map((one) => [one.getAttribute("aria-label"), ...[...one.querySelectorAll(".title")].map((title) => title.textContent)])), [["Working", "build worker"], ["Terminal", "build shell"]]);
+    equal((await page.getByRole("button", { name: /^Agents/ }).innerText()).replace(/\s+/g, " ").trim(), "Agents 1");
+    await chosen(page, { "sidebar-agent-tree": true, "sidebar-hide-agents-list": true });
+    await page.reload();
+    await field.fill("build");
+    await see(row("shell"));
+    // one stands beside the other, and not a step further in as a helper does
+    equal((await row("worker").boundingBox())!.x, (await row("shell").boundingBox())!.x);
+  } },
 
   "an agent that pauses between two steps keeps its place in the list, however often, and stands at rest once that has taken 15 seconds; what needs somebody or is done is there at once (#6994)": { ...DESK, async walk({ page, pc, open }) {
     await page.clock.install();
@@ -114,6 +160,19 @@ export const LIST_WAYS: Ways = {
     ok(await mark.getByRole("img", { name: "Working" }).isVisible());
     await page.clock.fastForward(16_000);
     await gone(mark.getByRole("img", { name: "Working" }));
+  } },
+
+  "a pause of an agent is over also where somebody sets the clock of the device back meanwhile, and nothing else happens (#8891)": { ...DESK, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    await page.addInitScript("{ const now = Date.now; globalThis.back = 0; Date.now = () => now() - back; }");
+    await open("/pane/count/chat");
+    const works = page.locator('.agents section[aria-label="Working"]').getByText("재시도 테스트");
+    await see(works);
+    // it has rested for most of the time already, as its PC says
+    pc.change("retry", { status: "idle", since: await page.evaluate<number>("Date.now()") - 14_000 });
+    await page.waitForTimeout(200);
+    await page.evaluate("back = 1_500");
+    await gone(works).catch(() => { throw new Error("it works for good"); });
   } },
 
   "the open tab of a phone is called by the pane that it shows, a tap on it lists all of its panes, and whoever wrote goes on writing in the one they choose (#4127, #4145)": { async walk({ page, pc, open }) {
@@ -186,6 +245,26 @@ export const LIST_WAYS: Ways = {
     await see(page.locator('[data-pane="pay"] .terminal'));
     await page.waitForTimeout(500);
     equal(await writes("pay"), false);
+  } },
+
+  "whoever wrote and chose another pane of the tab has the keyboard there once it has a place to write, whatever they typed until then, but not where they went on to something else with a key (#8891)": { ...NARROW, walk: goesOn([["late", "Space", "l"], true], [["Control+Shift+K"], false]) },
+  "so it is on a phone with a keyboard of its own (#8891)": { walk: goesOn([["l", "Space", "Shift+I", "Backspace", "ArrowUp"], true], [["Tab", "Tab"], false]) },
+
+  "a click on a tab with a key held is left to the browser, which opens it in a tab or a window of its own, also on the open split tab of a narrow window, where one without lists its panes (#8891)": { ...NARROW, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    split(pc, ["pay", "retry"]);
+    await open("/pane/pay/chat");
+    const tab = (id: string): Locator => page.locator(`[data-tab="${id}-tab"] a`), other = page.getByRole("menu").or(page.getByRole("dialog").filter({ hasText: "Cancel" })).locator('a[href*="/pane/retry"]');
+    await see(tab("pay"));
+    // here it has nothing to do with what is left to it
+    await page.evaluate("globalThis.left = []; addEventListener('click', (event) => { left.push(!event.defaultPrevented); event.preventDefault(); })");
+    for (const id of ["pay", "export"]) for (const held of ["Control", "Meta", "Shift", "Alt"] as const) {
+      await tab(id).click({ modifiers: [held] });
+      deepEqual([id, held, await page.evaluate("left.splice(0)")], [id, held, [true]]);
+    }
+    deepEqual([await other.count(), path(page)], [0, "/pane/pay/chat"]);
+    await tab("pay").click();
+    await see(other);
   } },
 
   "the line of a split leaves a finger every button in the heads beside it, whole, wherever it stands (#3704)": { ...IPAD, async walk({ page, pc, open }) {
