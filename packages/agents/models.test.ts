@@ -60,6 +60,10 @@ it("reads what pi, OmO and Antigravity run under their boxes", async () => {
   expect(agyRuns(await recorded("agy/recordings/1.6.3-changed.ansi"), {})).toEqual({ model: model("Gemini 4 Carbon"), effort: "high" });
   // also with nothing before it, or with what waits
   for (const name of ["input-draft-46", "input-queued"]) expect(agyRuns(await recorded(`agy/recordings/1.6.3-${name}.ansi`), {})).toEqual({ model: model("Claude Sonnet 5.5"), effort: "low" });
+  // and with what goes on besides, or what is left of a limit, behind it
+  for (const name of ["menu-over-tray", "tray-draft", "tray-focus", "tray-swarm"]) expect(agyRuns(await recorded(`agy/recordings/1.6.4-${name}-130.ansi`), {})).toEqual({ model: model("Gemini 4 Neon"), effort: "high" });
+  expect(agyRuns(await recorded("agy/recordings/1.6.3-edit.ansi"), {})).toEqual({ model: model("Claude Sonnet 5.5"), effort: "low" });
+  for (const more of ["", " ▇ 82%", " ▇ 82%(3h)", " resets 3h", " · 2 task(s) · /tasks"]) expect(agyRuns(at("? for shortcuts", `Gemini Neon · high${more}`), {})).toEqual({ model: model("Gemini Neon"), effort: "high" });
   // what their records said is the whole of it
   const known = { model: model("a/b", "b"), effort: "low" };
   expect([omoRuns(at("0.0%/128k (auto)", "x • high"), known), omoRuns(at("0.0%/128k (auto)", "x • high"), null)]).toEqual([known, {}]);
