@@ -128,12 +128,13 @@ it("lets go of the conversation before as soon as the screen says that a new one
   }
 });
 
-/** Codex at rest on a server that other panes share, where the display names the record that `selected` gives: false is one that nothing proves, null a line that cannot be read. */
-const sharing = (terminal: string, selected: () => string | false | null | undefined): Chats => new Chats({
+/** Codex at rest on a server that other panes share, where the display names the record that `selected` gives: false is one that nothing proves, null a line that cannot be read. `heard`: before that is told. */
+const sharing = (terminal: string, selected: () => string | false | null | undefined, heard?: () => Promise<void>): Chats => new Chats({
   kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }), history: async () => terminal,
   running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
   displayed: async (_pane: string, _agent: string, pid: number) => {
     const record = selected(), check = async (): Promise<boolean> => selected() === record;
+    await heard?.();
     return pid !== 42 ? null : record == null ? record : record ? { record, check } : { names: () => false, check };
   },
 } as unknown as Runtime);
@@ -251,16 +252,17 @@ it("drops what a record says of its work, end and title when the live thread swi
 
 it("does not bring back the conversation before when a slow look ends after a later one saw another", async () => {
   const agent = agentOf("codex")!, original = agent.records!, a = "/tmp/one.jsonl", b = "/tmp/two.jsonl", words = "Look at the login page";
-  let selected: string | false | null = a, scan = Promise.withResolvers<void>(), waits: ReturnType<typeof Promise.withResolvers<void>> | null = null;
+  let selected: string | false | null = a, scan = Promise.withResolvers<void>(), waits: ReturnType<typeof Promise.withResolvers<void>> | null = null, slowAt = "the records";
+  // the slow look alone waits
+  const reaches = async (at: string): Promise<void> => { if (at !== slowAt) return; const slow = waits; waits = null; scan.resolve(); await slow?.promise; };
   Object.assign(agent, { records: {
-    // the slow look alone waits
-    of: async () => { const slow = waits; waits = null; scan.resolve(); await slow?.promise; return [a]; }, mark: async () => "1",
+    of: async () => { await reaches("the records"); return [a]; }, mark: async () => "1",
     read: async (path: string) => ({ entries: [{ type: "text", id: "1", at: null, text: path }], shown: [words], before: null, after: "2" }),
   } });
   try {
-    const chats = sharing(words + "\n› Ask Codex to do anything", () => selected), { conversation } = await chats.read("p");
+    const chats = sharing(words + "\n› Ask Codex to do anything", () => selected, () => reaches("the line")), { conversation } = await chats.read("p");
     // a line that only could not be read then is no other conversation
-    for (const later of [b, false, null] as const) {
+    for (slowAt of ["the records", "the line"]) for (const later of [b, false, null] as const) {
       selected = a;
       expect(await chats.hasLeft("p", conversation)).toBe(false);
       const held = waits = Promise.withResolvers<void>();
@@ -270,7 +272,7 @@ it("does not bring back the conversation before when a slow look ends after a la
       selected = later;
       const { conversation: now } = await chats.read("p"), listed = chats.selection("p");
       held.resolve();
-      expect([later, now === conversation, await slow, chats.selection("p")]).toEqual([later, later === null, later !== null, listed]);
+      expect([slowAt, later, now === conversation, await slow, chats.selection("p")]).toEqual([slowAt, later, later === null, later !== null, listed]);
     }
   } finally { Object.assign(agent, { records: original }); }
 });

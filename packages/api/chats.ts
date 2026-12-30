@@ -147,9 +147,11 @@ export class Chats {
     const view = display && ("record" in display ? display : own && display.names(own.record!) ? { record: own.record!, check: () => display.check() } : undefined);
     const named = display && !view && "names" in display ? display : undefined, showed = display === null ? own : undefined;
     const name = isNew ? "" : view ? nameOf(view.record) : showed ? looked!.conversation : "";
-    if (!beside && (looked?.order ?? 0) < order) this.#views.set(pane, { conversation: name, order, ...isNew ? {} : view ? { shown: { ...now, record: view.record, sure: true } } : showed && { shown: showed } });
-    // A later look saw another one while this read the records. That one may have let go of what is known, and its order with it.
+    // a later look may have heard of the line sooner
+    if (!beside && (this.#views.get(pane)?.order ?? 0) < order) this.#views.set(pane, { conversation: name, order, ...isNew ? {} : view ? { shown: { ...now, record: view.record, sure: true } } : showed && { shown: showed } });
+    // A later look saw another one while this heard of the line or read the records. That one may have let go of what is known, and its order with it.
     const isOvertaken = (): boolean => { const later = this.#views.get(pane); return !beside && later !== undefined && later.order > order && later.conversation !== name; };
+    if (isOvertaken()) return { ...here, disputed: true, chat: null };
     if (last && newest() && (view ? !fresh && view.record !== known : named && !(known && named.names(known)))) {
       this.#known.delete(pane);
       this.#still.delete(pane);
