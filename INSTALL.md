@@ -57,6 +57,12 @@ On Windows x64, use PowerShell.
 irm https://ovis.sh/install.ps1 | iex
 ```
 
+For a noninteractive agent, keep the installer in the background and record its exit:
+
+```powershell
+Start-Process powershell -WindowStyle Hidden -RedirectStandardOutput "$HOME\ovis-install.log" -RedirectStandardError "$HOME\ovis-install.err" -ArgumentList '-NoProfile -Command try { irm https://ovis.sh/install.ps1 | iex; Write-Output install-exit=0 } catch { Write-Output $_; Write-Output install-exit=1 }'
+```
+
 For options use `& ([scriptblock]::Create((irm https://ovis.sh/install.ps1))) -Help`.
 Use `-NoService` to skip startup at sign-in. Signing out can end the terminals, so lock the PC
 to leave them running. If nobody is signed in, ask before using `-Headless`. Programs without
