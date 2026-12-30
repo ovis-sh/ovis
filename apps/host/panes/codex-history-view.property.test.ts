@@ -240,7 +240,7 @@ const EXAMPLES: [Setting, Event[]][] = [
 
 const LIST = "CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, cwd TEXT, archived INTEGER, agent_role TEXT, created_at INTEGER, updated_at INTEGER, source TEXT, name TEXT, title TEXT)";
 
-it.skipIf(process.platform === "win32")("a Codex pane's chat never shows another conversation as certain, and never loses its own while the same process shows the same thread (#6935, #5490, #2426, #2430, #3582, #6932, #6606, #7640, #NEW)", () => withTempDir("next-codex-", async (root) => {
+it.skipIf(process.platform === "win32")("a Codex pane's chat never shows another conversation as certain, and never loses its own while the same process shows the same thread (#6935, #5490, #2426, #2430, #3582, #6932, #6606, #7640, #8884)", () => withTempDir("next-codex-", async (root) => {
   const NAMED = ["HOME", "USERPROFILE", "CODEX_HOME"], before = NAMED.map((name) => process.env[name]), platform = process.platform;
   for (const name of NAMED) process.env[name] = root;
   const sessions = join(root, "sessions");
