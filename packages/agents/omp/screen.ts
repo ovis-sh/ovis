@@ -14,6 +14,8 @@ interface Dialog {
   kept?: true;
   /** Keys that take an answer where it is not Enter on its row. */
   keys?: string[];
+  /** Those that move the pointer and take the row it is at, where the screen says other ones than usual. */
+  by?: { up: string; down: string; take: string };
 }
 
 const POINTED = new RegExp(`^${POINTER} (.*)$`);
@@ -30,23 +32,38 @@ function dialogOn(screen: Screen): Dialog | null {
   return /^Ask\b/.test(box.title) ? box.parts.length === 1 ? form(box) : ask(box) : null;
 }
 
+/** The keys that omp writes in words, as caps or by the icons of a Nerd Font, by what the runtime calls them. */
+const NAMED: Readonly<Record<string, readonly string[]>> = { up: ["↑", "Up"], down: ["↓", "Down"], enter: ["⏎", "Enter", "\u{f0311}"], space: ["␣", "Space", "\u{f1050}"], tab: ["⇥", "Tab", "\u{f0312}"] };
+/** The same for letters; null for a key that not every terminal hands on alike. */
+function keyOf(drawn: string): string | null {
+  const held = /^(?:Ctrl\+|⌃|\u{f0634} )([A-GKLN-Z])$/u.exec(drawn)?.[1];
+  return Object.keys(NAMED).find((key) => NAMED[key]!.includes(drawn)) ?? (held ? `ctrl+${held.toLowerCase()}` : /^[a-z]$/.test(drawn) ? drawn : null);
+}
+/** What the keys of an approval do. Its row is cut where the pane ends, but not before all of those are told that approve. */
+const KEYS = /^(\S.*?)\/(\S.*?) choose · (\S.*?) select · (\S.*?) (?:approve(?: · (\S.*?) (?:d[a-z]*|…))?|(?:a[a-z]*)?…)/;
+/** What omp leaves out of a call: the end of a row, the rest of a long text or some parts of a command, for all of which dots stand, and each change but the first. */
+const OMITS = /…|(?:^|· )\+\d+ more ops?(?: ·|$)/;
+
 /** Whether a tool may run. */
-function approval({ title, parts: [body = [], keys = []] }: Box): Dialog | null {
-  // a tick box over the answers says whether an approved folder or file is for this session or for good: no answer itself
-  const box = body.findLastIndex((line) => /^. \S+ Remember across sessions$/.test(line));
-  const first = box < 0 ? body.findLastIndex((line) => /^. Approve$/.test(line)) : box + 1;
-  // where only its own keys answer, nothing is said of Enter
-  if (first < 0 || !/(?:⏎|Enter|\u{f0311}) select/u.test(joined(keys))) return null;
-  const rows: { pointer: boolean; label: string }[] = [];
-  for (const line of body.slice(first)) {
-    if (/^. \S/.test(line)) rows.push({ pointer: POINTED.test(line), label: line.slice(2) });
-    else if (rows.length > 0) rows.at(-1)!.label += ` ${line.trim()}`;
-  }
-  const before = body.slice(0, box < 0 ? first : box), about = before.map((line) => line.replace(/ ?[█│]$/, "")), cut = before.some((line) => /[█│…]$/.test(line));
-  const dialog = pointed({
-    text: title, about: about.join("\n").replace(/^Command: /, "").replace(/ ?…$/, "") || null, ...cut ? { cut } : {}, many: false, write: false, options: options(rows.map(({ label }) => label)),
-  }, box < 0 ? rows : [{ pointer: POINTED.test(body[box]!), label: "" }, ...rows]);
-  return dialog && { ...dialog, cursor: dialog.cursor - Number(box >= 0) };
+function approval({ title: named, parts: [body = [], keys = []], columns }: Box): Dialog | null {
+  // where only its own keys answer, nothing is said of one that takes a row
+  const [, ...told] = KEYS.exec(joined(keys)) ?? [], pressed = told.slice(0, 3), [up, down, take] = pressed.map(keyOf), [approve = "", deny = ""] = told.slice(3);
+  // omp asks whether a key approves or denies before it moves or takes a row by it, and somebody may have given one key both
+  if (!up || !down || !take || [...approve.split("/"), deny].some((key) => pressed.includes(key))) return null;
+  // its answers stand last, a row each: Deny, over that what allows for the session, where there is such a thing, and this once. Over these may stand what allows more, under a tick
+  // box that says whether for good, which is no answer itself. A command may have lines that read like any of them
+  const end = body.length - 1, once = [end - 1, end - 2].find((at) => /^. Approve(?: Once)?$/.test(body[at] ?? "")) ?? -1;
+  const box = body[once]?.endsWith("Once") ? body.findLastIndex((line, at) => at < once && /^. (?:\S|\[[ x]\]) Remember across\b/.test(line)) : -1, first = box < 0 ? once : box + 1;
+  if (once < 0 || body[end]!.slice(2) !== "Deny") return null;
+  // how many seconds are left may stand behind its name
+  const title = named.replace(/ \(\d+s\)$/, ""), session = `Approve ${title.slice("Allow tool: ".length)} for this session`;
+  // what has no room of an answer may be left out without a sign
+  const labels = body.slice(first).map((line) => line.slice(2)).map((label) => Bun.stringWidth(label) + 2 < columns ? label : session.startsWith(label) ? session : label.replace(/…?$/, "…"));
+  // how many more files there are in a folder that an answer is about is no part of the call
+  const before = body.slice(0, box < 0 ? first : box), cut = before.some((line) => /[█│]$/.test(line) || (OMITS.test(line) && !/^ {2}… \d+ more$/.test(line)));
+  const about = before.map((line) => line.replace(/ ?[█│]$/, "")).join("\n").replace(/^Command:\s/, "").replace(/ ?…$/, "");
+  const dialog = pointed({ text: title, about: about || null, ...cut ? { cut } : {}, many: false, write: false, options: options(labels) }, body.slice(box < 0 ? first : box).map((line) => ({ pointer: POINTED.test(line), label: "" })));
+  return dialog && { ...dialog, cursor: dialog.cursor - Number(box >= 0), by: { up, down, take } };
 }
 
 /** The questions of omp 18: a page for each, the answers under a line, and a page with a button at the end. */
@@ -127,17 +144,17 @@ export const question = (screen: Screen): Asked | null => dialogOn(screen)?.aske
 export function press(screen: Screen, { options: ids, text }: Choice): Press | null {
   const dialog = dialogOn(screen);
   if (!dialog) return null;
-  const { asked, ticks, cursor, own, kept, keys } = dialog, write = asked.options.length;
+  const { asked, ticks, cursor, own, kept, keys, by: { up, down, take } = { up: "up", down: "down", take: "enter" } } = dialog, write = asked.options.length;
   const at = JSON.stringify([cursor, ticks, own]);
   const chosen = ids.map((id) => asked.options.findIndex((option) => option.id === id));
   if (chosen.includes(-1) || (text && !asked.write) || (asked.many ? chosen.length === 0 && !text : chosen.length !== (text ? 0 : 1))) return null;
-  const to = (row: number, key: string, last?: true): Press => row === cursor ? { at, key, ...last ? { last } : {} } : { at, key: row > cursor ? "down" : "up" };
+  const to = (row: number, key: string, last?: true): Press => row === cursor ? { at, key, ...last ? { last } : {} } : { at, key: row > cursor ? down : up };
   if (keys) return { at, key: keys[chosen[0]!]!, last: true };
   const other = asked.many ? ticks.findIndex((tick, row) => tick !== chosen.includes(row)) : -1;
   if (other >= 0) return to(other, "space");
   // on the row for own words Enter opens a line to write on
   if (asked.many && !text && OTHER.test(asked.options[cursor]?.label ?? "Other: ")) return { at, key: "up" };
-  if (!text) return kept ? null : asked.many ? { at, key: "enter", last: true } : to(chosen[0]!, "enter", true);
+  if (!text) return kept ? null : asked.many ? { at, key: "enter", last: true } : to(chosen[0]!, take, true);
   if (!own) return to(write, "enter");
   // a number or a name may stand there from the start
   return own.length === 0 ? { at, text } : showsText(own, text) ? { at, key: "enter", last: true } : own.length === 1 && write === 0 ? { at, key: "ctrl+u" } : null;
