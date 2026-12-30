@@ -26,7 +26,7 @@ export interface OvisOptions {
   /** it is connected no more */
   readonly over: () => void;
   readonly waits?: Partial<typeof WAITS>;
-  readonly stalls?: Pick<Stalls, "begins" | "ends" | "doubts">;
+  readonly stalls?: Stalls;
 }
 export const WAITS = {
   /** It has so long to let this one in. After that, and after a cut, it is tried again, the last of these again and again: a laptop may be away from home for days. */
@@ -72,7 +72,7 @@ export class Ovis {
   get isFar(): boolean { return this.carrier?.isFar ?? false; }
 
   /** looked at while a page is open here */
-  private readonly stalls: NonNullable<OvisOptions["stalls"]>;
+  private readonly stalls: Stalls;
 
   constructor(public known: Known, private readonly options: OvisOptions) {
     this.waits = { ...WAITS, ...options.waits };
@@ -323,7 +323,8 @@ export class Ovis {
     if (!said) return;
     if ("closes" in said) return aside(() => this.closes().then(() => { this.says({ closed: said.closes }); }));
     const { cdp } = said;
-    if (cdp.id !== undefined && !cdp.sure && !holds(cdp.method) && this.stalls.doubts()) return this.says({ cdp: { id: cdp.id, error: { code: LATE, message: "this extension has stood still since" } } });
+    if (cdp.id !== undefined && !holds(cdp.method) && this.stalls.doubts(cdp.id, cdp.sure)) return this.says({ cdp: { id: cdp.id, error: { code: LATE, message: "this extension has stood still since", data: this.stalls.nth } } });
+    if (cdp.sure === false) return;
     // nothing but a page that is wanted opens a window here
     if (!this.visit && cdp.method !== "Target.createTarget") return cdp.id === undefined ? undefined : this.says({ cdp: { id: cdp.id, error: { message: "no page is open there" } } });
     (this.visit ??= this.visits()).takes(cdp);

@@ -38,7 +38,7 @@ const GOES_ON = /^(?:mouseMoved|mouseReleased|mouseWheel|keyUp|touchMove|touchEn
 export const begins = (method: string, { type }: Record<string, unknown>): boolean => method.startsWith("Input.") && !GOES_ON.test(String(type));
 
 /** What one end says to the other: a call, its answer, or an event. */
-export interface Message { id?: number; /** it is wanted still, though it was said before (bridge.ts, LATE) */ sure?: true; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { code?: number; message: string; data?: unknown }; sessionId?: string }
+export interface Message { id?: number; /** whether that is wanted still, though it was said before (bridge.ts, LATE) */ sure?: number | false; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { code?: number; message: string; data?: unknown }; sessionId?: string }
 type Listener = (params: Record<string, unknown>) => void;
 
 /** An event is heard by its session. */
@@ -143,6 +143,7 @@ export class Cdp {
       if (sessionId !== undefined && call.sessionId !== sessionId) continue;
       clearTimeout(call.timer);
       this.waiting.delete(id);
+      this.forgets(id);
       call.answer({ error: { message } });
     }
   }

@@ -694,29 +694,43 @@ describe("the way to the gate", () => {
 
 describe("an extension that has stood still", () => {
   test("does what is wanted still once, and in its order", async () => {
-    const { there, opens } = await connected(), page = await opens(), done = (): unknown[] => there.own.heard("Input.dispatchMouseEvent").splice(0).map(({ params }) => [params!["type"], params!["x"]]);
-    there.is.stood = true;
+    const { there, here, opens } = await connected(), page = await opens(), done = (): unknown[] => there.own.heard("Input.dispatchMouseEvent").map(({ params }) => [params!["type"], params!["x"]]);
+    const [first, second, third] = [1, 3, 5].map((x) => ["mouseMoved", "mousePressed", "mouseReleased"].map((type) => [type, x]));
+    there.is.stood += 7_000;
     await page.input([...clicked(1, 2), ...clicked(3, 4)]);
-    const [first, second] = [1, 3].map((x) => ["mouseMoved", "mousePressed", "mouseReleased"].map((type) => [type, x]));
     expect(done()).toEqual([...first!, ...second!]);
+    // it stands still again as each of these comes there, also as Ovis has just said that it is wanted
+    let left = 6;
+    here.way.is.moment = () => { if (left-- > 0) there.is.stood += 7_000; };
+    await page.input(clicked(5, 6));
+    expect(done()).toEqual([...first!, ...second!, ...third!]);
   });
 
   test("does nothing that nobody waits for any more, as a press that its agent has given up and made once more", async () => {
     const said: (Message & { holds?: boolean })[] = [], line = { carried: true, says: ({ cdp }: { cdp: Message }, _: string, holds: boolean) => { said.push({ ...cdp, holds }); } } as unknown as Line<FromOvis>;
     let serial = 100;
     const gate = new FarGate(line, () => ++serial, (message) => { cdp.takes(message); }), cdp: Cdp = new Cdp((message) => { gate.takes(message); }, (id) => { gate.forgets(id); });
-    const late = (id: number): void => { gate.hears({ id, error: { code: LATE, message: "late" } }); }, press = { type: "mousePressed", x: 1, y: 2 };
+    const late = (id: number, nth = 1): void => { gate.hears({ id, error: { code: LATE, message: "late", data: nth } }); }, press = { type: "mousePressed", x: 1, y: 2 };
     const wanted = cdp.call("Input.dispatchMouseEvent", press, "page");
     late(101);
-    expect(said.splice(0)).toMatchObject([{ id: 101 }, { id: 101, sure: true, method: "Input.dispatchMouseEvent", params: press, sessionId: "page", holds: false }]);
+    late(101, 2);
+    expect(said.splice(0)).toMatchObject([{ id: 101 }, ...[1, 2].map((sure) => ({ id: 101, sure, method: "Input.dispatchMouseEvent", params: press, sessionId: "page", holds: false }))]);
     gate.hears({ id: 101, result: {} });
     expect(await wanted).toEqual({});
-    // it has waited for as long as it does, or does not want to know any more
+    // it has waited for as long as it does, does not want to know any more, or has closed the page
     await expect(cdp.call("Input.dispatchMouseEvent", press, "page", 1)).rejects.toThrow("no answer");
     cdp.forward("Input.dispatchMouseEvent", press, "page", () => undefined)();
+    const closed = cdp.call("Input.dispatchMouseEvent", press, "page").catch((error: Error) => error.message);
+    cdp.leave("page");
+    expect(await closed).toBe("the window closed");
     said.length = 0;
-    late(102);
-    late(103);
-    expect(said).toEqual([]);
+    // it hears that nobody does, as what comes after that waits there
+    for (const id of [102, 103, 104]) late(id);
+    expect(said.splice(0)).toEqual([102, 103, 104].map((id) => ({ id, sure: false, holds: true })));
+    // so it does of one that was on its way there as the line was cut
+    const cut = cdp.call("Input.dispatchMouseEvent", press, "page").catch((error: Error) => error.message);
+    late(105);
+    gate.lost(said.at(-1)!);
+    expect([await cut, said.at(-1)]).toEqual(["the person's own Chrome is not reached just now", { id: 105, sure: false, holds: true }]);
   });
 });

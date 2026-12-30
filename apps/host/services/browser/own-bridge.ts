@@ -86,15 +86,19 @@ export class FarGate {
     this.says({ id: its.id, ...reply });
   }
   /** That was never heard there, and nobody does it any more. */
-  lost({ id = -1 }: Message): void { this.answers(id, { error: AWAY }); }
+  lost({ id = -1, sure }: Message): void {
+    this.answers(id, { error: AWAY });
+    if (sure !== undefined) this.unwanted(id);
+  }
+  /** What comes after a late one waits there until that is known. */
+  private unwanted(id: number): void { this.tells({ id, sure: false }, true); }
 
   /** The gate says something there. */
   hears({ id, method, params = {}, result, error, sessionId }: Message): void {
     if (id !== undefined) {
       if (error?.code === LATE) {
         const late = this.asked.get(id);
-        if (late) this.tells({ ...late.message, id, sure: true }, false);
-        return;
+        return late ? this.tells({ ...late.message, id, sure: error.data as number }, false) : this.unwanted(id);
       }
       const { targetId, sessionId: its } = result ?? {};
       if (typeof targetId === "string" && typeof its === "string") {
