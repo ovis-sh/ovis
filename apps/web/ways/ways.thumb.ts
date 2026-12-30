@@ -1161,10 +1161,11 @@ export const THUMB_WAYS: Ways = {
       return (await sheet.getByRole("button").allTextContents()).filter((label) => label.startsWith("New tab"));
     };
     pc.put({ ...space, panes: ["pay"], tabs: ["pay-tab"] });
-    await page.addInitScript(() => { localStorage.setItem("ovis:new-session-agent", "codex"); });
+    // one script for all three: of several nobody says which runs last
+    await page.addInitScript(() => { localStorage.setItem("ovis:new-session-agent", "codex"); localStorage.setItem("ovis:settings", JSON.stringify({ newTabButton: localStorage.getItem("plus") ?? "terminal" })); });
     await page.setViewportSize({ width: 390, height: 600 });
     for (const [chosenPlus, offered] of [["terminal", []], ["choose", []], ["agent", ["New tab with the last agent"]]] as const) {
-      await chosen(page, { settings: { newTabButton: chosenPlus } });
+      if (chosenPlus !== "terminal") await page.evaluate((plus) => localStorage.setItem("plus", plus), chosenPlus);
       await open("/pane/pay/chat");
       await see(page.locator("[role=log]"));
       equal(await strip.count(), 0);
