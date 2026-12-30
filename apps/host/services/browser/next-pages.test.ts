@@ -218,6 +218,7 @@ it("asks a person in the pane that is meant whether its agent may work in their 
   const question: Question = { kind: "question", id: "q", pane: "w2:p5", asked: 1, text: "", about: SITE, topic: "macbook", tool: OWN_CHROME, options: [], many: false, write: false }, chrome: OwnChrome = { id: "c", name: "macbook", is: "ready", panes: ["w2:p5", "w3:p1"] }, did: unknown[] = [], offer = { chrome: "c", hash: "#", code: "", ms: 1 };
   const does = (name: string) => (...what: unknown[]): boolean => { did.push([name, ...what]); return true; };
   const told = chromesAs({
+    browsers: [],
     shown: () => [chrome], asked: (pane) => pane === "w2:p5" ? question : undefined, forbids: does("forbids"), answers: does("answers"), again: does("again"), withdraws: does("withdraws"), leaves: does("leaves"),
     computers: async () => [], begins: async (...what) => { does("begins")(...what); return "c"; }, extension: true, offers: async () => { does("offers")(); return offer; },
   }, { own: (pane) => pane === "w1:p1" ? "w2:p5" : pane, told: (own) => own === "w2:p5" ? "w1:p1" : own });
