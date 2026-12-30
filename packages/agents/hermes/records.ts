@@ -27,6 +27,14 @@ const parsed = (json: string): Json | null => {
 
 const inputOf = (given: string | Json): Json => typeof given === "string" ? parsed(given) ?? { arguments: given } : given;
 
+/** The tools that a call uses. One that is loaded only when it is used goes by way of another, which may be told several at once. */
+function toolsOf(call: Json): { name: string; input: Json }[] {
+  const { name, arguments: given } = call["function"] as { name: string; arguments: string }, input = inputOf(given), calls = name === "tool_call" ? inputOf(input["calls"] ?? {}) : null, inner = (Array.isArray(calls) ? calls : []) as Json[];
+  return inner.length > 0 && inner.every((one) => one?.["name"]) ? inner.map((one) => ({ name: String(one["name"]), input: inputOf(one["arguments"] ?? {}) })) : [{ name, input }];
+}
+/** Such a call has one id for all of them, and gets one answer. */
+const partOf = (call: string, n: number): string => n === 0 ? call : `${call}/${n}`;
+
 const EDITS = /^(?:write_file|patch)$/;
 /** A patch says in its first list all that it touched, in the others which of those it made or took away, and what it moved among the changes. */
 const editedBy = ({ no_change, files_modified: all, files_created: created = [], files_deleted: gone = [], diff = "" }: Json): unknown[] | undefined => {
@@ -48,20 +56,21 @@ function saidBy(row: Json): Told[] {
       return [
         ...reasoning ? [{ type: "thinking" as const, at, text: reasoning }] : [],
         ...text ? [row["display_kind"] === "failed_turn" ? { type: "note" as const, at, text, failed: true as const } : { type: "text" as const, at, text }] : [],
-        ...(called ?? []).map((call): Told => {
-          const { name, arguments: given } = call["function"] as { name: string; arguments: string }, input = inputOf(given);
-          // a tool that is loaded only when it is called, called by way of another
-          const calls = name === "tool_call" ? inputOf(input["calls"] ?? {}) : null, [inner, ...more] = (Array.isArray(calls) ? calls : []) as Json[];
-          const made = inner && more.length === 0 ? { name: String(inner["name"]), input: inputOf(inner["arguments"] ?? {}) } : { name, input };
-          return { type: "call", at, call: call["id"], ...made, ...EDITS.test(made.name) && { edits: [made.input["path"]] } };
-        }),
+        ...(called ?? []).flatMap((call) => toolsOf(call).map(({ name, input }, n): Told => ({ type: "call", at, call: partOf(call["id"], n), name, input, ...EDITS.test(name) && { edits: [input["path"]] } }))),
         ...called?.length ? [] : [{ type: "over" as const }],
       ];
     }
     case "tool": {
       // under the answer, one line of JSON, Hermes may write what else the model should know. A service that is connected answers with a list
-      const said = parsed(text) ?? parsed(text.split("\n")[0]!), code = said?.["exit_code"], failed = [said, ...Array.isArray(said?.["results"]) ? said["results"] as (Json | null)[] : []].some((one) => one?.["error"]);
-      return [{ type: "answer", call: row["tool_call_id"], ok: !code && !failed && !/^\[Tool execution (?:cancelled|skipped)/.test(text), text: typeof code === "number" ? [said!["output"], said!["error"]].filter(Boolean).join("\n") : text, edits: editedBy(said ?? {}) }];
+      const said = parsed(text) ?? parsed(text.split("\n")[0]!), results = Array.isArray(said?.["results"]) ? said["results"] as (Json | null)[] : [], code = said?.["exit_code"], uses = Array.from({ length: row["uses"] ?? 1 }, (_, n) => n);
+      const answer = (n: number, ok: boolean, text: string): Extract<Told, { type: "answer" }> => ({ type: "answer", call: partOf(row["tool_call_id"], n), ok, text });
+      if (row["tool_name"] === "tool_call" && results.length > 0) return uses.map((n) => {
+        const own = results.find((one) => one?.["index"] === n) ?? { error: "" }, came = own["error"] ?? own["response"] ?? "";
+        return answer(n, !("error" in own), typeof came === "string" ? came : JSON.stringify(came));
+      });
+      const failed = [said, ...results].some((one) => one?.["error"]), ok = !code && !failed && !/^\[Tool execution (?:cancelled|skipped)/.test(text);
+      // what became of all of them at once is told of the first
+      return uses.map((n) => n > 0 ? answer(n, ok, "") : { ...answer(n, ok, typeof code === "number" ? [said!["output"], said!["error"]].filter(Boolean).join("\n") : text), edits: editedBy(said ?? {}) });
     }
     default: return [];
   }
@@ -83,8 +92,22 @@ function conversation<Result>(record: string, read: (rows: (from: number, to: nu
   const cut = record.lastIndexOf("#"), id = record.slice(cut + 1);
   return readStore(record.slice(0, cut), (store) => {
     const query = store.query<Json, [string, number, number, number]>(`SELECT * ${SAID} AND id >= ? AND id < ? ORDER BY id DESC LIMIT ?`);
-    return read((from, to, most) => query.all(id, from, to, most).reverse().map((value) => ({ at: value["id"], end: value["id"] + 1, value })));
+    return read((from, to, most) => {
+      const several = new Map<string, number>();
+      return query.all(id, from, to, most).reverse().map((value) => {
+        for (const [call, uses] of severalIn(value)) several.set(call, uses);
+        const uses = several.get(value["tool_call_id"]);
+        // some models give a later call the same id: with this count its answer would be of tools that are not there, and no page would end before it
+        several.delete(value["tool_call_id"]);
+        return { at: value["id"], end: value["id"] + 1, value: uses ? { ...value, uses } : value };
+      });
+    });
   });
+}
+/** By its id how many tools a call of this row uses, where those are several: an answer does not tell that where all of them failed at once. */
+function severalIn(row: Json): [call: string, uses: number][] {
+  if (!row["tool_calls"]?.includes('"tool_call"')) return [];
+  try { return ((parsed(row["tool_calls"]) ?? []) as Json[]).flatMap((call) => { const uses = toolsOf(call).length; return uses > 1 ? [[call["id"], uses]] : []; }); } catch { return []; }
 }
 
 const END = Number.MAX_SAFE_INTEGER;
@@ -114,7 +137,7 @@ export const records: Records = {
   detail: (record, entry) => Promise.resolve(conversation(record, (rows) => {
     const [at, index] = entry.split(".").map(Number) as [number, number], call = rows(at, at + 1, 1).flatMap(({ value }) => tell(value))[index];
     if (call?.type !== "call") return null;
-    const answer = rows(at, END, -1).flatMap(({ value }) => value["role"] === "tool" && value["tool_call_id"] === call.call ? tell(value) : [])[0];
+    const answer = rows(at, END, -1).flatMap(({ value }) => value["role"] === "tool" && call.call.startsWith(value["tool_call_id"]) ? tell(value) : []).find((item) => item.type === "answer" && item.call === call.call);
     return { given: call.input, answer: answer?.type === "answer" ? answer.text : null };
   })),
   // a row stays as it was written, and is only taken back later
