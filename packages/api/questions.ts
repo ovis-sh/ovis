@@ -17,6 +17,8 @@ export interface Look {
 }
 
 const isUnread = ({ options, write }: Asked): boolean => options.length === 0 && !write;
+/** Whether no more is cut of it than answers, as a program does with those that its pointer has left. */
+const isShort = ({ about, options }: Asked): boolean => about === null && options.some(({ label, detail }) => label.endsWith("…") || detail?.endsWith("…"));
 
 /** herdr does not know every dialog, and calls an agent now one and now the other of these while it waits in one. */
 const OVERLOOKED: ReadonlySet<Status> = new Set(["idle", "unknown"]);
@@ -136,8 +138,8 @@ export class Questions {
       // something, and the next one look the same: herdr calls its agent blocked at both
       const any = this.writing.has(pane) || (this.runtime.kind === "herdr" && last?.id !== undefined && state.status !== "working" && (last.asked.prose === true || (isUnread(last.asked) && !(last.status === "blocked" && state.status === "blocked"))));
       const stands = last && (last.mark === state.mark || (Date.now() < last.until && goesOn(last, state, any)));
-      // what its pointer has left a program may cut short: that is still the question of the last look, whole as it was
-      const said = shown && saidIn(shown), same = shown && said && stands && (shown.cut || !last.asked.cut) && (sameQuestion(last.asked, shown) || (shown.command !== undefined && goesOnly(last.said, said))), told = same ? { ...last.asked, back: shown.back, given: shown.given, left: shown.left } : shown;
+      // with its answers cut short it is still the question of the last look, whole as it was. Where anything else may be cut, another one can read the same so far
+      const said = shown && saidIn(shown), same = shown && said && stands && (shown.cut ? last.asked.cut || isShort(shown) : !last.asked.cut) && (sameQuestion(last.asked, shown) || (shown.command !== undefined && goesOnly(last.said, said))), told = same ? { ...last.asked, back: shown.back, given: shown.given, left: shown.left } : shown;
       let whole: { text: string; changed: boolean } | null = null;
       if (told && (told.cut || told.plan)) {
         whole = await this.chats.whole(pane, told.about ?? "", told.plan).catch(() => null);

