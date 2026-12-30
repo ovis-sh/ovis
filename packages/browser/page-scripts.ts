@@ -101,18 +101,23 @@ const CONTROLS = [
   "[role=option]",
 ];
 
-/** What lies over a field may be a label of its own, which hands the click on to it: but for what does something else in there. And a field may lie over its label. */
+/** What lies over a field that a press is all it takes may be a label of its own, which hands the click on to it: but for what does something else there. And a field may lie over its label. */
 const HANDS_ON = String.raw`
+  const isPressed = (element) => element?.localName === "input" && /^(?:file|checkbox|radio)$/.test(element.type) && !element.matches(":disabled");
   const handsOn = (element, top) => {
-    if (element.localName === "label") return top === element.control && top.localName === "input" && !top.matches(":disabled");
-    const label = element.localName === "input" && !element.matches(":disabled") ? [...element.labels ?? []].find((one) => one.contains(top)) : undefined;
+    if (element.localName === "label") return top === element.control && isPressed(top);
+    const label = isPressed(element) ? [...element.labels ?? []].find((one) => one.contains(top)) : undefined;
     for (let at = top; label && at !== label; at = at.parentElement) if (at.matches(${JSON.stringify(`${CONTROLS.join(", ")}, a, [onclick], [tabindex]`)})) return false;
-    return label !== undefined;
+    return label !== undefined && !label.matches("[onclick]");
   };
 `;
 
 /** So many elements are asked whether they may be controls that the page does not call so. */
 const MOST_ASKED = 20_000;
+/** So many file fields, checkboxes and radio buttons are asked whether a click reaches them. Of any other its label is told of as a hint is. */
+const MOST_PRESSED = 400;
+/** So long is asked what clicks would meet: thousands of words in one paragraph make each answer slow. Nobody can tell of the rest, as of what is out of view. */
+const MOST_MEETING_MS = 500;
 /**
  * `hintsBeside` the controls: what can be clicked by no more than a sign of it, as a span with the hand of the mouse. The hand is
  * handed down to all that stands in such an element, so only the outermost has it of its own. What holds another control is left
@@ -148,14 +153,14 @@ const HINTS = String.raw`
 `;
 
 /**
- * The `controls` under the root. A field that no click reaches, as a page has one that it draws a label of its own for, is told of by
+ * The `controls` under the root. A file field, checkbox or radio button that no click reaches, as a page has one that it draws a label of its own for, is told of by
  * that label: a click there does what one on the field would. `dead` is what no click works on. It needs `shown`, `drawn`, `handsOn`
  * and the signs of a hint.
  */
-const FOUND = String.raw`
+const FOUND = (maxElements: number): string => String.raw`
   // whether a click on its middle can come to it once it is scrolled there, as far as that can be told without doing so
   const reaches = (element) => {
-    if (!shown(element) || getComputedStyle(element).pointerEvents === "none") return false;
+    if (!shown(element) || (element.localName !== "label" && getComputedStyle(element).pointerEvents === "none")) return false;
     const box = element.getBoundingClientRect();
     let x = box.left + box.width / 2, y = box.top + box.height / 2, place = box;
     if (box.width < 2 || box.height < 2) return false;
@@ -179,11 +184,13 @@ const FOUND = String.raw`
   };
   const FIRST = ${JSON.stringify(CONTROLS[0])}, ANY = ${JSON.stringify(CONTROLS.join(", "))}, every = [...root.querySelectorAll(ANY)];
   const listed = new Set(every.filter((element) => element.matches(FIRST) ? shown(element) : drawn(element)));
+  const until = Date.now() + ${MOST_MEETING_MS};
   /**
    * What of the group a click on the middle of that one meets, which is scrolled to the middle of all that it stands in before: null
    * where only that can tell, and false where something else is met, or nothing.
    */
   const meets = (element, group) => {
+    if (Date.now() > until) return null;
     const box = element.getBoundingClientRect(), from = [box.left + box.width / 2, box.top + box.height / 2], movers = [];
     let [x, y] = from, isFixed = false, position = "static", isCut = false, pageMoves = false;
     const hit = (x, y) => x < 0 || y < 0 || x >= innerWidth || y >= innerHeight ? null : document.elementFromPoint(x, y), own = (top) => group.some((one) => one.contains(top));
@@ -222,49 +229,70 @@ const FOUND = String.raw`
     if (!pageMoves && then !== null && !own(then) && !then.contains(element) && !movers.some((one) => one.contains(then))) return false;
     return now !== null && own(now) ? now : null;
   };
-  // what in that label may do another thing than the label, whether it has a name or not. What only looks like a button and has no words but those of the label is its face
+  // what in that label may do another thing than the label, whether it has a name or can be seen. What only looks like a button and has no words but those of the label is its face
   const othersIn = (label, field) => [...label.querySelectorAll("*")].filter((one) => {
     if (one === field) return false;
     if (listed.has(one)) return true;
     const acts = one.matches("a, [onclick]");
-    if ((!acts && one.parentElement.closest("svg")) || !drawn(one)) return false;
+    if ((!acts && one.parentElement.closest("svg")) || !shown(one)) return false;
     const style = getComputedStyle(one);
     if (acts || signed(one, style)) return acts || nameOf(one) !== nameOf(label);
     return hand(style) && !hand(getComputedStyle(one.parentElement)) && !one.matches(LIST) && !["", nameOf(label)].includes(nameOf(one));
   });
+  // whether a selector of it is short enough to act by: it is written only where it may not be, as that asks for all that stands beside each
+  const isNamed = (element) => {
+    let most = 0;
+    for (let at = element; at !== null; at = at.parentElement) most += at.localName.length + 24;
+    return most <= ${MAX_SELECTOR} || selectorOf(element).length <= ${MAX_SELECTOR};
+  };
   // a label under the root may be of a field elsewhere, which is not told of itself
   const fields = new Set([...every, ...[root, ...root.querySelectorAll("label")].map((element) => element.localName === "label" ? element.control : null)]), dead = new Set();
-  const controls = [...new Set([...fields].flatMap((field) => {
+  // looked up once: each field would look through the whole page for its own
+  const labelsOf = new Map();
+  if ([...fields].some(isPressed)) for (const label of document.querySelectorAll("label")) if (label.control) labelsOf.set(label.control, [...labelsOf.get(label.control) ?? [], label]);
+  let asked = 0, found = 0;
+  const standsFor = (field) => {
     const its = listed.has(field) ? [field] : [];
-    if (field?.localName !== "input" || field.matches(":disabled") || !field.labels?.length) return its;
-    const labels = [...field.labels], group = [field, ...labels], pressed = /^(?:file|checkbox|radio)$/.test(field.type), reached = reaches(field), clear = !drawn(field);
+    const labels = labelsOf.get(field);
+    // each one that is asked about costs a look at all that is drawn around it: none is once as many are found as may be told of
+    if (!labels || !isPressed(field) || found >= ${maxElements} || asked >= ${MOST_PRESSED}) return its;
+    asked += 1;
+    const group = [field, ...labels], reached = reaches(field), clear = !drawn(field);
     // a page may draw another one over it, or lay it over that while nobody sees it: what is met there tells
-    const top = !reached ? false : pressed ? meets(field, group) : field;
+    const top = reached && meets(field, group);
     if (reached && (top === field || (!clear && !top))) return its;
-    // of one that is not there at all, a label is worth telling of only where a click on it does more than give it the keyboard
-    if (its.length === 0 && !pressed) return its;
     let covered = false;
     const met = new Map(), fit = labels.filter((label) => {
       if (!root.contains(label) || !drawn(label)) return false;
       const at = reaches(label) && meets(label, group), others = othersIn(label, field), box = label.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
-      const works = at === null || at === field || (at && label.contains(at)), stolen = others.some((other) => {
+      const hears = (one) => getComputedStyle(one).pointerEvents !== "none";
+      const works = at === null ? hears(label) || [...label.querySelectorAll("*")].some(hears) : at === field || (at && label.contains(at));
+      const stolen = others.some((other) => {
         const its = other.getBoundingClientRect();
-        return at ? other.contains(at) : its.left <= x && x <= its.right && its.top <= y && y <= its.bottom;
+        return at ? other.contains(at) : hears(other) && its.left <= x && x <= its.right && its.top <= y && y <= its.bottom;
       });
       if (!works || stolen) {
         covered = true;
         dead.add(label);
       }
       met.set(label, at);
-      return works && others.length === 0 && nameOf(label) !== "";
+      // what is transparent is told of to nobody: it is in the way only where it takes the click
+      return works && !stolen && !others.some(drawn) && nameOf(label) !== "" && isNamed(label);
     });
-    // one that is sure to be met stands for all; where none is, each may be the one that works
-    const sure = fit.find((label) => met.get(label));
-    if (sure) return [sure];
+    // of several one stands for all: one that is a control by itself, and one that is sure to be met. Where none is sure, each may be the one that works
+    const own = fit.filter((label) => listed.has(label)), sure = own.find((label) => met.get(label)) ?? fit.find((label) => met.get(label));
+    // but one that does something of its own is no other's double
+    if (sure) return [sure, ...fit.filter((label) => label.matches("[onclick]"))];
+    const some = own.length > 0 ? fit.filter((label) => listed.has(label) || label.matches("[onclick]")) : fit;
     // the field itself is of use where it may be met, or its own label hands the click on; or where nobody knows of any that is covered
-    const may = reached ? top === null || (top ? !clear || handsOn(field, top) : false) : !pressed || !covered;
+    const may = reached ? top === null || (top ? !clear || handsOn(field, top) : false) : !covered;
     if (!may) dead.add(field);
-    return fit.length > 0 && (!reached || fit.some((label) => label.contains(field))) ? fit : [...may ? its : [], ...fit];
+    return some.length > 0 && (!reached || some.some((label) => label.contains(field))) ? some : [...may ? its : [], ...some];
+  };
+  const controls = [...new Set([...fields].flatMap((field) => {
+    const its = standsFor(field);
+    if (its.some((one) => one.localName === "label" || one.matches(FIRST))) found += its.length;
+    return its;
   }))];
 `;
 
@@ -288,7 +316,7 @@ export const readPageScript = script("read", z.tuple([z.nullable(words), count, 
   const drawn = (element) => shown(element) && element.checkVisibility({ opacityProperty: true });
   ${HANDS_ON}
   ${HINTS}
-  ${FOUND}
+  ${FOUND(maxElements)}
   const told = [];
   const tell = (some) => {
     for (const element of some) {
@@ -342,7 +370,7 @@ export const readRefsPageScript = script("read-refs", z.tuple([z.nullable(words)
   const drawn = (element) => shown(element) && element.checkVisibility({ opacityProperty: true });
   ${HANDS_ON}
   ${HINTS}
-  ${FOUND}
+  ${FOUND(maxElements)}
   const candidates = [];
   const tell = (some) => {
     for (const element of some) {

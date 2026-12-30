@@ -270,6 +270,38 @@ describe("a field that no click reaches", () => {
     expect(reads(`<label for="cv"><span style="cursor: pointer">Choose</span></label><input id="cv" type="file" aria-label="Field" data-tiny>`)).toEqual(["Choose"]);
   });
 
+  it("is not told of by a label whose click something transparent in it takes, and is where that lies beside", () => {
+    const read = (where: string) => reads(`<input id="cv" type="file" hidden><label for="cv" id="its" style="cursor: pointer">Choose<span data-clear onclick="helps()" ${where}></span></label>`);
+    expect(read(`data-on="its"`)).toEqual([]);
+    expect(read("")).toEqual(["Choose"]);
+  });
+
+  it("is told of by each label that does something of its own", () => {
+    expect(reads(`<input id="cv" type="file" hidden><label for="cv" onclick="one()">Upload one</label><label for="cv" onclick="more()">Upload several</label><label for="cv" style="cursor: pointer">Upload</label>`)).toEqual(["Upload one", "Upload several"]);
+  });
+
+  it("is told of by a label that only what stands in it hears the mouse for", () => {
+    const read = (inner: string, below = "") => reads(`<input id="cv" type="file" hidden><div ${below}><label for="cv" id="its" style="pointer-events: none; cursor: pointer">${inner}</label></div>`);
+    for (const below of ["", "data-below"]) {
+      expect(read(`<span data-on="its" style="pointer-events: auto">Choose</span>`, below)).toEqual(["Choose"]);
+      expect(read(`<span data-on="its" style="pointer-events: none">Choose</span>`, below)).toEqual([]);
+    }
+  });
+
+  it("is told of once where one of its labels is a control by itself", () => {
+    for (const below of ["", "data-below"]) expect(reads(`<input id="cv" type="file" hidden><div ${below}><label for="cv">Upload</label><label for="cv" role="button" tabindex="0">Choose</label></div>`)).toEqual(["Choose"]);
+  });
+
+  it("is asked about no more than there is room to tell of, which are the first ones", () => {
+    const html = Array.from({ length: 30 }, (_, n) => `<label><input type="checkbox" hidden>Choice ${n}</label>`).join("");
+    expect(reads(html, { most: 3 })).toEqual(["Choice 0", "Choice 1", "Choice 2"]);
+    expect(reads(html)).toHaveLength(30);
+  });
+
+  it("is told of by a label that a selector can name", () => {
+    expect(reads(`<input id="cv" type="file" hidden>${"<div>".repeat(55)}<label for="cv">Deep</label>${"</div>".repeat(55)}<label id="alt" for="cv">Choose</label>`)).toEqual(["Choose"]);
+  });
+
   it("is told of by a label that is sure to be met before one that is not, and by each where none is", () => {
     const field = `<input id="cv" type="file" aria-label="Field" hidden>`, upload = `<label for="cv" style="cursor: pointer">Upload</label>`;
     // a drawer that is closed, fixed beside the page; and one that the page could be scrolled to
@@ -334,9 +366,11 @@ describe("a field that no click reaches", () => {
           `<label id="cv" for="top">Choose</label><input id="top" type="${type}">`]) expect([html, ...finds(html)]).toEqual([html, 10, 10]);
         for (const html of [
           `<label><input id="cv" type="${type}"><span onclick="showTerms()"><b id="top">terms</b></span></label>`, `<label><input id="cv" type="${type}"><a id="top" href="/terms">terms</a></label>`,
-          `<label><input id="cv" type="${type}" disabled><span id="top">Choose</span></label>`, `<input id="cv" type="${type}"><label for="other" id="top">Other</label>`, `<input id="cv" type="${type}"><div id="top"></div>`,
+          `<label><input id="cv" type="${type}" disabled><span id="top">Choose</span></label>`, `<input id="cv" type="${type}"><label for="other" id="top">Other</label>`, `<input id="cv" type="${type}"><div id="top"></div>`, `<input id="cv" type="${type}"><label for="cv" id="top" onclick="goes()">Choose</label>`,
         ]) expect([html, ...finds(html)]).toEqual([html, "covered", "covered"]);
       }
+      // a click on the label of a field for text may lead elsewhere, and what is typed with it
+      expect(finds(`<input id="cv"><label for="cv" id="top">City</label>`)).toEqual(["covered", "covered"]);
     } finally { window.close(); }
   });
 
