@@ -318,6 +318,7 @@ export class PhonePcs {
   #sought: Promise<void> | undefined;
   /** Who is signed in: null for nobody, undefined until it was read. */
   #signIn: string | null | undefined;
+  /** When it was asked last for somebody who came to the page. */
   #read = -Infinity;
   /** Of two looks at this device's records the older one may be read last, and says nothing any more then. */
   #looks = 0;
@@ -326,6 +327,7 @@ export class PhonePcs {
   #asks = 0;
   #answered = 0;
   #again: ReturnType<typeof setTimeout> | undefined;
+  #next: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly shown: Shown<string | null>, private readonly told: (serverId: string, blocked?: PhonePc["blocked"]) => void, private readonly from: { devices: Pick<typeof indexedDeviceStore, "list">; accounts: Pick<typeof indexedAccountStore, "get">; account: () => Pick<ReturnType<typeof signedInAccount>, "list">; registers?: () => Promise<void>; opens?: Opens } = RECORDS, private readonly otherwise: () => ReadonlySet<string> = () => new Set(), private readonly leaves: (serverId: string, version: string) => boolean = () => false) {
     this.#account = from.account();
@@ -345,7 +347,7 @@ export class PhonePcs {
       for (const pc of this.#pcs.values()) pc.wake();
       // what this page was not told of while it lay aside, too
       void this.look();
-      if (Date.now() - this.#read > PC_RECHECK_MS) void this.#ask();
+      if (Date.now() - this.#read >= PC_RECHECK_MS) void this.#ask();
     };
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("online", wake);
@@ -373,8 +375,13 @@ export class PhonePcs {
   async each(act: (fetch: PhonePc["fetch"]) => Promise<void>): Promise<void> { await this.#known; await Promise.allSettled([...this.#pcs.values()].map((pc) => act((target, init) => pc.fetch(target, init)))); }
   #seek(): Promise<void> { return this.#sought = Promise.race([this.#ask(), sleep(ACCOUNT_MS)]); }
 
-  async #ask(): Promise<void> {
-    const at = this.#read = Date.now(), ask = ++this.#asks;
+  /** `byClock`: nobody has come for it, who would have it asked at once. */
+  async #ask(byClock = false): Promise<void> {
+    const at = Date.now(), ask = ++this.#asks;
+    if (!byClock) this.#read = at;
+    // a PC may come to the account or leave it elsewhere, while somebody goes on looking at this page
+    clearTimeout(this.#next);
+    this.#next = setTimeout(() => { if (!document.hidden) void this.#ask(true); }, PC_RECHECK_MS);
     try {
       const listing = await this.#account.list("directory", "remote");
       // one that was asked for before may have a PC in it that has left since
