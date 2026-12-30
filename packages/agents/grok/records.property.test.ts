@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fc } from "../../protocol/property.test-helpers.ts";
 import type { Entry } from "../../wire/v1.ts";
 import { agentOf } from "../index.ts";
-import type { Json } from "../jsonl.ts";
+import { type Json, KNOWN } from "../jsonl.ts";
 
 const records = agentOf("grok")!.records!, root = mkdtempSync(join(tmpdir(), "grok-records-"));
 afterAll(() => rmSync(root, { recursive: true }));
@@ -88,9 +88,37 @@ it("shows all that Grok wrote down, by its kind and in its order and in as many 
   ] });
 });
 
-it("names the model of a long turn though its message is pages before (#777)", async () => {
-  const file = join(root, "long.jsonl"), line = (update: Json): string => `${JSON.stringify({ timestamp: 1, method: "session/update", params: { sessionId: "long", update } })}\n`;
-  writeFileSync(file, line({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "Go" }, _meta: { promptIndex: 0, modelId: "grok-4.7" } }) + Array.from({ length: 200 }, (_, n) => line({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${n} ${"long ".repeat(2_000)}` } })).join(""));
-  const page = (await records.read(file, { files: true }))!;
-  expect([page.before === null, page.runs?.model]).toEqual([false, { id: "grok-4.7", name: "grok-4.7" }]);
+const talk = fc.array(fc.record({
+  /** What the message was for: an older version does not say so. */
+  model: fc.constantFrom("grok-4.7", "gpt-5.6-luna", undefined),
+  /** So much is said in it that it fills the newest page, and more than is read for that. */
+  long: fc.boolean(),
+  /** Somebody goes back to before this one of the messages that stand by then. */
+  back: fc.option(fc.nat({ max: 5 }), { nil: undefined }),
+}), { minLength: 1, maxLength: 5 });
+
+it("names the model that the last message was for of those that still stand, however long ago, whoever has followed the record and whichever way it is read (#777, #8886)", async () => {
+  await fc.assert(fc.asyncProperty(talk, fc.nat(), async (turns, cut) => {
+    const file = join(root, `${++made}.jsonl`), lines: string[] = [], add = (update: Json): void => { lines.push(`${JSON.stringify({ timestamp: 1 + lines.length, method: "session/update", params: { sessionId: file, update } })}\n`); };
+    let stands: (string | undefined)[] = [];
+    for (const { model, long, back } of turns) {
+      add({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "Go" }, _meta: { promptIndex: stands.length, ...model && { modelId: model } } });
+      stands.push(model);
+      for (let n = 0; n < (long ? 60 : 1); n++) add({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `${n} ${"long ".repeat(long ? 1_000 : 1)}` } });
+      if (back === undefined) continue;
+      stands = stands.slice(0, back % stands.length);
+      add({ sessionUpdate: "rewind_marker", target_prompt_index: stands.length });
+    }
+    const at = cut % (lines.length + 1), named = async (from: { files?: boolean }): Promise<string | undefined> => (await records.read(file, from))!.runs?.model?.name;
+    writeFileSync(file, lines.slice(0, at).join(""));
+    await named({ files: true });
+    appendFileSync(file, lines.slice(at).join(""));
+    expect([await named({ files: true }), await named({})]).toEqual([stands.findLast(Boolean), stands.findLast(Boolean)]);
+    expect(await records.known!(file)).toEqual((await records.read(file))!.shown.slice(-KNOWN));
+  }), { numRuns: 60, examples: [
+    [[{ model: "grok-4.7", long: true, back: undefined }], 0],
+    [[{ model: "grok-4.7", long: true, back: undefined }, { model: "gpt-5.6-luna", long: false, back: 1 }], 0],
+    // the second message is another one by the time that the third is taken back
+    [[{ model: undefined, long: false, back: undefined }, { model: "grok-4.7", long: false, back: undefined }, { model: undefined, long: false, back: 1 }, { model: "gpt-5.6-luna", long: true, back: undefined }, { model: undefined, long: false, back: 2 }], 0],
+  ] });
 });

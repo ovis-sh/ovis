@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { Task } from "../../wire/v1.ts";
 import type { Records } from "../agent.ts";
-import { beside, type Json, jsonlRecords, patched, picturesOf, shortenedBy, type Told } from "../jsonl.ts";
+import { beside, type Json, jsonlRecords, KNOWN, patched, picturesOf, shortenedBy, type Told } from "../jsonl.ts";
 import { kindOf } from "../work.ts";
 import { isStore, stores } from "./store.ts";
 
@@ -134,9 +134,9 @@ const kept = jsonlRecords({
 const logs: typeof kept = {
   ...kept,
   async read(record, from = {}) {
-    const page = await kept.read(record, from);
+    const page = await kept.read(record, from), isNewest = !("after" in from) && from.before === undefined;
     // only a person's words say which model they were for, and those may stand pages before
-    const runs = page && !page.runs && from.files && !("after" in from) ? (await kept.work(record, true)).runs : undefined;
+    const runs = page && !page.runs && isNewest ? (await kept.work(record, true)).runs : undefined;
     return page && { ...page, ...runs && { runs } };
   },
 };
@@ -144,6 +144,8 @@ const logs: typeof kept = {
 const by = (record: string): typeof stores => isStore(record) ? stores : logs;
 export const records: Records = {
   ...logs,
+  // whoever only compares many with a screen needs none of what is looked for further back
+  known: async (record) => (await (isStore(record) ? stores : kept).read(record))?.shown.slice(-KNOWN) ?? [],
   read: (record, from) => by(record).read(record, from), work: (record, far) => by(record).work(record, far), detail: (record, entry, end) => by(record).detail(record, entry, end),
   picture: (record, entry, n, end) => isStore(record) ? Promise.resolve(null) : logs.picture!(record, entry, n, end),
   mark: (record) => by(record).mark(record), first: (record) => by(record).first!(record), about: (record) => by(record).about(record),

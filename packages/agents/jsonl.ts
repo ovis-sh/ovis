@@ -392,13 +392,24 @@ export function stretch(lines: readonly Line[], tell: (line: Json) => Told[], be
   return { entries, shown: [...shown, ...waits.slice(-3).map((text) => text.split("\n")[0]!)].filter(Boolean), before, after: String(waiting), ...runs && { runs }, ...opened.length > 0 && { opened } };
 }
 
-/** How far a record was followed, how large it was then, and what it told: `far` where all of it was read, or as much of its end as somebody looks through. */
-interface Followed { work: Work; end: number; size: number; far: boolean }
+/** How far a record was followed, how large it was then, and what it told: `far` where all of it was read, or as much of its end as somebody looks through. `ran`: by its messages, what it ran before each. */
+interface Followed { work: Work; end: number; size: number; far: boolean; ran: Map<string, Runs | undefined> }
+/** Where somebody goes back to before a message, nothing that was said from there on tells what it runs. */
+function goesBack({ work, ran }: Followed, here: Place | null): void {
+  if (!here) return;
+  const isOut = "without" in here, id = isOut ? here.without : here.id;
+  if (isOut || (here.prompt && ran.has(id))) {
+    const ids = [...ran.keys()];
+    work.runs = ran.get(id);
+    for (const one of ids.slice(Math.max(0, ids.indexOf(id)))) ran.delete(one);
+  }
+  if (!isOut && (here.prompt || here.parent === null) && !ran.has(id)) ran.set(id, work.runs);
+}
 /** So many are followed at most: one that is dropped is read anew from where its last turn began. */
 const FOLLOWED = 200;
 /** What a record tells from where its last turn began, if that is not too far back. `far`: whoever follows it reads all of it, a piece at a time. */
 async function started(linesIn: (from: number, to: number) => Promise<readonly Line[]>, size: number, tell: (line: Json) => Told[], steers: boolean, far: boolean): Promise<Followed> {
-  if (far) { const end = Math.max(0, size - LONG); return { work: new Work(end === 0, steers), end, size, far }; }
+  if (far) { const end = Math.max(0, size - LONG); return { work: new Work(end === 0, steers), end, size, far, ran: new Map() }; }
   let told: Told[] = [], end: number | undefined, start = size;
   for (let window = WINDOW, to = size; start > Math.max(0, size - LONG) && !begunIn(told, steers); window = Math.min(window * 4, WIDE)) {
     start = Math.max(0, start - window);
@@ -410,7 +421,7 @@ async function started(linesIn: (from: number, to: number) => Promise<readonly L
   }
   const work = new Work(start === 0, steers);
   for (const item of told) work.take(item);
-  return { work, end: end ?? start, size, far };
+  return { work, end: end ?? start, size, far, ran: new Map() };
 }
 
 export async function reading<Result>(record: string, read: (file: FileHandle, size: number) => Promise<Result>): Promise<Result> {
@@ -632,7 +643,7 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
     now.size = size;
     for (let window = WINDOW; now.end < size;) {
       const lines = await behind(file, await linesIn(file, now.end, Math.min(size, now.end + window)));
-      for (const { value } of lines) for (const item of tell(value)) now.work.take(item);
+      for (const { value } of lines) { goesBack(now, place(value)); for (const item of tell(value)) now.work.take(item); }
       // a line that is longer than this, or is still being written
       if (lines.length > 0) now.end = lines.at(-1)!.end; else if (now.end + window >= size) break; else window *= 4;
     }
