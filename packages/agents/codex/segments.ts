@@ -73,12 +73,13 @@ async function holds(path: string, { ordinal, end }: Base): Promise<boolean> {
 async function holderOf(record: string, base: Base): Promise<string | null> {
   const home = homeAt(record), own = await realpath(record), isOne = new RegExp(`[-_]${base.id}(?:_[\\da-f-]{36})?\\.jsonl$`, "i");
   const all = home ? (await Promise.all(["sessions", "archived_sessions"].map((folder) => readdir(join(home, folder), { recursive: true }).then((names) => names.map((name) => join(home, folder, name)), () => [])))).flat() : [];
-  const found = new Set<string>();
+  const found = new Map<string, string>();
   for (const path of all.filter((path) => isOne.test(path))) {
     const real = await realpath(path).catch(() => own);
-    if (real !== own && !found.has(real) && await holds(path, base).catch(() => false)) found.add(real);
+    if (real !== own && !found.has(real) && await holds(path, base).catch(() => false)) found.set(real, path);
   }
-  return found.size === 1 ? [...found][0]! : null;
+  // Keep the logical sessions root even when the directory lives on another disk.
+  return found.size === 1 ? [...found.values()][0]! : null;
 }
 
 const holders = new Map<string, { base: Base; at: number; path: Promise<string | null> }>();
@@ -88,6 +89,7 @@ async function baseOf(record: string): Promise<{ path: string; end: number; own:
   if (!base) return null;
   const known = holders.get(record);
   let path = known?.base === base ? await known.path : undefined;
+  if (path && !await stat(path).then((file) => file.isFile() && file.size >= base.end, () => false)) path = undefined;
   if (path === undefined || (path === null && Date.now() - known!.at > AGAIN_MS)) {
     if (holders.size > KEPT) holders.clear();
     const looks = holderOf(record, base).catch(() => null);
@@ -103,12 +105,14 @@ const signOf = async (path: string): Promise<string> => (await headOf(path)).cut
 const isOf = (name: string, sign: string): boolean => sign ? name.startsWith(sign) : !name.includes("~");
 /** The files of a conversation, the newest first, as far back as they are found. Each begins at a lower ordinal than the one before, or `holds` it not: so this ends, whatever they say of each other. */
 async function* segments(record: string): AsyncGenerator<Segment> {
+  const seen = new Set([record]);
   yield { path: record, sign: await signOf(record), end: undefined, own: true };
   for (let path = record, own = true; ;) {
     let next: Segment;
     try {
       const base = await baseOf(path);
-      if (!base) return;
+      if (!base || seen.has(base.path)) return;
+      seen.add(base.path);
       next = { path: base.path, sign: await signOf(base.path), end: base.end, own: own &&= base.own };
     } catch { return; /* it is gone since */ }
     yield next;
@@ -146,6 +150,7 @@ export function joined(kept: Required<Pick<Records, "read" | "known" | "detail" 
       if (!page && from.before !== undefined) {
         if (!isOf(from.before, sign)) continue;
         to = Math.min(Number(from.before.slice(sign.length)), end ?? Infinity);
+        if (!Number.isSafeInteger(to) || to < 0) return null;
       }
       const told = await kept.read(path, { ...from.files && { files: true }, ...to !== undefined && { before: String(to) } }).catch((error: unknown) => { if (page) return null; throw error; });
       if (!told) break;
@@ -155,19 +160,39 @@ export function joined(kept: Required<Pick<Records, "read" | "known" | "detail" 
     return page;
   };
   /** The file that an entry stands in, and what it is called there. */
-  const placeOf = async (record: string, entry: string): Promise<[record: string, entry: string] | null> => {
-    for await (const { path, sign } of segments(record)) if (isOf(entry, sign)) return [path, entry.slice(sign.length)];
+  const placeOf = async (record: string, entry: string) => {
+    for await (const { path, sign, end } of segments(record)) {
+      if (isOf(entry, sign)) return { path, id: entry.slice(sign.length), end };
+    }
     return null;
   };
   return {
     read,
     async known(record) {
-      const own = await kept.known(record);
-      return own.length < KNOWN && await signOf(record) ? (await read(record))?.shown.slice(-KNOWN) ?? own : own;
+      let shown = await kept.known(record);
+      if (shown.length >= KNOWN || !await signOf(record)) return shown;
+      // A page may consist entirely of tools or reasoning. Count displayed lines instead.
+      for await (const { path, end, own } of segments(record)) {
+        if (!own || shown.length >= KNOWN) break;
+        let before = end;
+        while (before !== undefined && shown.length < KNOWN) {
+          const older = await kept.read(path, { before: String(before) }).catch(() => null);
+          if (!older) break;
+          shown = [...older.shown, ...shown].slice(-KNOWN);
+          if (!older.before || Number(older.before) >= before) break;
+          before = Number(older.before);
+        }
+      }
+      return shown;
     },
-    // two that somebody went back to one after the other are often as long as each other
-    mark: async (record) => await signOf(record) + await kept.mark(record),
-    async detail(record, entry) { const at = await placeOf(record, entry); return at && await kept.detail(...at); },
-    async picture(record, entry, n) { const at = await placeOf(record, entry); return at && await kept.picture(...at, n); },
+    async mark(record) {
+      const sign = await signOf(record), current = sign + await kept.mark(record);
+      if (!sign) return current;
+      const chain = [];
+      for await (const { path, end } of segments(record)) if (end !== undefined) chain.push([path, end]);
+      return current + ":" + Bun.hash(JSON.stringify(chain)).toString(36);
+    },
+    async detail(record, entry) { const at = await placeOf(record, entry); return at && await kept.detail(at.path, at.id, at.end); },
+    async picture(record, entry, n) { const at = await placeOf(record, entry); return at && await kept.picture(at.path, at.id, n, at.end); },
   };
 }

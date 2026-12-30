@@ -1,5 +1,5 @@
 import { afterAll, expect, it, setSystemTime } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../../wire/v1.ts";
@@ -175,13 +175,16 @@ it("finds a rollout that comes back later, and stops at one that goes while it i
   const now = Date.now();
   try {
     setSystemTime(now);
+    const missing = await records.mark(next);
     expect(words((await records.read(next))!.entries)).toEqual([BACK, "two", "two!"]);
     renameSync(away, root);
     // it is not looked for at each look
     expect(words((await records.read(next))!.entries)).toEqual([BACK, "two", "two!"]);
     setSystemTime(now + 11_000);
+    expect(await records.mark(next)).not.toBe(missing);
     expect(words((await records.read(next))!.entries)).toEqual(["one", "one!", BACK, "two", "two!"]);
     renameSync(root, away);
+    expect(await records.mark(next)).toBe(missing);
     expect(words((await records.read(next))!.entries)).toEqual([BACK, "two", "two!"]);
   } finally { setSystemTime(); }
 });
@@ -210,4 +213,43 @@ it("goes on reading a rollout whose first line is still being written", async ()
   expect((await records.read(next))!.entries).toEqual([]);
   appendFileSync(next, line.slice(40));
   expect(words((await records.read(next))!.entries)).toEqual(["one", "one!", BACK]);
+});
+
+it("keeps a linked sessions root through multiple rewinds and a move into the archive", async () => {
+  const codex = home(), first = codex.begin("root");
+  codex.turn("root", "one");
+  codex.begin("a", codex.place("root"));
+  codex.turn("a", "two");
+  const latest = codex.begin("b", codex.place("a"));
+  const sessions = join(codex.root, "sessions"), shared = join(codex.root, "shared");
+  renameSync(sessions, shared);
+  symlinkSync(shared, sessions, "junction");
+  const expected = ["one", "one!", BACK, "two", "two!", BACK];
+  expect(words((await whole(latest)).entries)).toEqual(expected);
+  const archive = join(codex.root, "archived_sessions");
+  mkdirSync(archive);
+  renameSync(first, join(archive, first.split(/[\\/]/).at(-1)!));
+  expect(words((await whole(latest)).entries)).toEqual(expected);
+});
+
+it("never returns an old tool or answer beyond the retained byte range", async () => {
+  const codex = home(), root = codex.begin("root");
+  codex.add("root", ["response_item", { type: "function_call", call_id: "c", name: "exec_command", arguments: "{}" }]);
+  const latest = codex.begin("a", codex.place("root"));
+  codex.add("root", ["response_item", { type: "function_call_output", call_id: "c", output: "taken back" }],
+    ["response_item", { type: "function_call", call_id: "d", name: "exec_command", arguments: "{}" }]);
+  const calls = (await whole(root)).entries.filter(({ type }) => type === "tool");
+  expect(calls).toHaveLength(2);
+  expect((await records.detail(latest, calls[0]!.id))?.answer).toBeNull();
+  expect(await records.detail(latest, calls[1]!.id)).toBeNull();
+});
+
+it("retains displayed words when a page of reasoning precedes the next reply", async () => {
+  const codex = home();
+  codex.begin("root");
+  codex.turn("root", "one");
+  const latest = codex.begin("a", codex.place("root"));
+  for (let i = 0; i < 45; i++) codex.add("a", ["response_item", { type: "reasoning", summary: "thinking" }]);
+  codex.turn("a", "two");
+  expect(await records.known!(latest)).toEqual(["one", "one!", "two", "two!"]);
 });
