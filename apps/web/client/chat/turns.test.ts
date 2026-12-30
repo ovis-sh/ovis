@@ -143,6 +143,11 @@ it("folds a turn only once its PC says that the agent rests and its last words a
   // nothing told that it worked: only words that end a turn are its last ones
   expect(seen([[]], [at], [[...at, text("Found it.", 4)]], [[...at, text("Found it.", 4), tool("t3", 5)]])).toEqual([null, "go", "go", "go"]);
   expect(seen([[]], [at], [[...at, text("Done.", 4, { ends: true })]])).toEqual([null, "go", null]);
+  // what it hands over later is no other end: whoever was further up as it ended has it as they left it
+  const over = [...at, text("Done.", 5, { ends: true })], late = [...over, text("Its picture.", 6, { pictures: 1 })];
+  expect(seen([at, work], [over, { follows: false }], [over], [late])).toEqual(["go", "go", "go", "go"]);
+  // nobody knows whether it rests
+  expect(seen([at, work], [done, { rests: true, isIdle: false }])).toEqual(["go", "go"]);
   // stopped or cut off, it stays as far as it got
   expect(seen([done.slice(0, -1), work], [[...done, stop]])).toEqual(["go", "go"]);
 });

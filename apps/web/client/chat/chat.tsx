@@ -244,7 +244,7 @@ export const ChatBox = memo(function ChatBox({ ref, reader, pc, pane, sent, card
     return answer;
   };
   // what led to the last words of a turn that is over is one line
-  const isSeen = useShown() && inSight, { toggle, open, touch: keepOpen, ...folds } = useFolds({ key, own, further, isAtWork, rests: known && !isAtWork, isIdle: known && resting && !writing, follows: atEnd && !held.current && !isMarking(content.current), isSeen, told: reads, asked: reader.asked, nameOf, settle });
+  const isSeen = useShown() && inSight, { toggle, open, touch: keepOpen, ...folds } = useFolds({ key, own, further, isAtWork, rests: known && !isAtWork, isIdle: known && resting && pane.status !== "unknown" && !writing, follows: atEnd && !held.current && !isMarking(content.current), isSeen, told: reads, asked: reader.asked, nameOf, settle });
   // whoever comes back to it is told what is new, and what comes in after that they see come
   useEffect(() => { if (isSeen && connected && reader.asked() > 0) void reader.read(); }, [reader, isSeen]);
   const lines = useMemo((): (Line | { row: typeof GAP; within?: never; out?: never })[] => folds.further ? [...folds.further, { row: GAP }, ...folds.own] : folds.own, [folds.further, folds.own]), stand = useMemo(() => lines.map(({ row }) => row), [lines]), shownNow = useRef(stand);

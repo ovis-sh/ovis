@@ -90,7 +90,7 @@ export interface Watched {
   begin: string | undefined; sent: string | undefined;
   /** The last that the agent did, said or was told; what that was when it rested, and when somebody looked on. */
   last: string | undefined; rest: string | undefined; seen: string | undefined;
-  /** The PC said that the agent works, and no last words have come since. `ended`: the last that was here as the PC said that it does not. */
+  /** The PC said that the agent works, and no last words have come since. `ended`: the last of its words and steps that was here as the PC said that it does not. */
   worked: boolean; ended: string | undefined;
 }
 /** `isAtWork` as the PC says, and `rests`: that it is not. `isIdle`: its PC itself says so, and not only the record, by which an agent rests that has just begun again. `follows`: they are at the end of the chat. `looks`: somebody has looked on since the last time. */
@@ -127,11 +127,11 @@ export function watched(rows: readonly Row[], before: Watched | null, { isAtWork
     from = (rows[on] ?? word)?.id ?? null;
   }
   // its last words are there: not what it said on the way, nor what stands there before a PC has told that it works
-  const worked = isAtWork || had?.worked === true, end = rows.findLast((row) => row.kind === "work" || (row.kind === "entry" && (textIn(row) !== null || isWord(row) || isCut(row)))), words = end && textIn(end);
+  const worked = isAtWork || had?.worked === true, end = rows.findLast((row) => row.kind === "work" || (row.kind === "entry" && (textIn(row) !== null || isWord(row) || isCut(row)))), words = end && textIn(end), told = lastIn(end);
   const isOver = isIdle && words != null && !words.update && (worked || words.ends === true);
   // only as it ends: whoever was further up then, and comes back to the end, finds it as they left it
-  if (isOver && follows && had !== null && last !== had.ended) { from = null; mid = false; }
-  return { from, mid, begin: word?.id, sent, last, rest: rests ? last : had?.rest, seen: looks ? last : had?.seen, worked: worked && !isOver, ended: isIdle ? last : had?.ended };
+  if (isOver && follows && had !== null && told !== had.ended) { from = null; mid = false; }
+  return { from, mid, begin: word?.id, sent, last, rest: rests ? last : had?.rest, seen: looks ? last : had?.seen, worked: worked && !isOver, ended: isIdle ? told : had?.ended };
 }
 /** The first of the rows from which on nothing is folded. */
 export const wholeFrom = (rows: readonly Row[], { from, mid }: Watched, at: (entry: string) => number): number => from === null ? rows.length : Math.max(0, mid ? at(from) : beginOf(rows, at(from)));
