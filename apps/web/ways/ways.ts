@@ -12390,7 +12390,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     pc.change("pay", { status: "working" });
     await until(async () => await field.inputValue() === "mine");
   } },
-  "boxes beside a pane on a PC: each file has a tab, a pinned one a place of its own, and all stand there after a reload": { size: { width: 1700, height: 800 }, async walk({ page, open }) {
+  "boxes beside a pane on a PC: each file has a tab, a pinned one a place of its own, and all stand there after a reload": { size: { width: 1700, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, open }) {
     const boxes = page.locator("[data-box]:not([hidden])"), names = () => boxes.locator("h2 > span, h2 button > span").allTextContents(), stand = (...wanted: string[]) => until(async () => String(await names()) === String(wanted));
     const tabs = boxes.filter({ hasNot: page.getByRole("button", { name: "Do not keep it here" }) }).getByRole("navigation", { name: "Open files" }), files = (...wanted: string[]) => until(async () => String(await tabs.locator("button > span").allTextContents()) === String(wanted)), tab = (name: string) => tabs.getByRole("button", { name, exact: true });
     const openChanges = async (): Promise<void> => { await page.locator("main > header").getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name: /^Changed files/ }).click(); };
