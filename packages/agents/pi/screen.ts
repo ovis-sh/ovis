@@ -51,7 +51,8 @@ function dialogOn(screen: Screen): Dialog | null {
     const rows = (parts[at + 1] ?? []).map((line) => /^([→ ]) ([✓ ]) (\S.*)$/.exec(line));
     if (at < 0 || !rows.every((row) => row !== null)) return null;
     const now = rows.find(([, , tick]) => tick === "✓")?.[3]!.split(/ {2,}/)[0];
-    return dialog({ text: parts[0]?.[0] === "Thinking Level" ? "Thinking level" : "Model", about: now ? `Now: ${now}` : null }, rows.map(([, pointer, , label]) => ({ pointer: pointer!, label: label! })));
+    const text = parts[0]?.[0] === "Thinking Level" ? "Thinking level" : "Model";
+    return dialog({ text, about: now ? `Now: ${now}` : null, ours: [text, "Now: "] }, rows.map(([, pointer, , label]) => ({ pointer: pointer!, label: label! })));
   }
   if (!PICK.test(keys) && !WRITE.test(keys)) return null;
   const answers = parts.pop() ?? [];
@@ -75,7 +76,7 @@ function dialogOn(screen: Screen): Dialog | null {
   return dialog({ text, about }, rows);
 }
 
-function dialog(words: Pick<Asked, "text" | "about">, rows: readonly { pointer: string; label: string }[]): Dialog | null {
+function dialog(words: Pick<Asked, "text" | "about" | "ours">, rows: readonly { pointer: string; label: string }[]): Dialog | null {
   if (rows.filter(({ pointer }) => pointer === "→").length !== 1) return null;
   const options = rows.map(({ label }, at) => {
     const [name, detail] = label.split(/ {2,}/);

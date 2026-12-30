@@ -266,6 +266,8 @@ export const Question = z.object({
   browser: z.optional(z.string()),
   /** Which one it is of several that are asked together, such as `1/2`. */
   place: z.optional(z.string()),
+  /** Which words of it are Ovis's and none of its agent, in English (ours.ts): whoever draws it has its own for them. */
+  ours: z.optional(z.array(z.string())),
   /** It comes behind the last of those: its one option sends the answers, which `about` tells, also where some have none. */
   sends: z.optional(z.literal(true)),
   /** It is out of sight, as somebody has scrolled up in the terminal, and its one option brings it back there. The words are Ovis's: whoever draws it has its own for them. */

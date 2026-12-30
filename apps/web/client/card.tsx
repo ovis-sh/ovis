@@ -1,4 +1,5 @@
 import { type PointerEvent, useLayoutEffect, useRef, useState } from "react";
+import { inOwn } from "../../../packages/wire/ours.ts";
 import { isCollie, OWN_CHROME, type Question } from "../../../packages/wire/v1-first.ts";
 import { named } from "./own-named.ts";
 import { t } from "./card-words.ts";
@@ -11,9 +12,11 @@ export const FRESH_MS = 600;
 export const askedIn = ({ id, text, about, options, given, screen, anew }: Question): string => JSON.stringify([id, text, about, options, given, screen?.id, anew]);
 
 /** What a question asks: in the words of its agent, but where those are Ovis's own. */
-export const wordsOf = ({ text, sends, away, tool, browser, about }: Question): string => sends ? t.sendsAll : away ? t.away : tool ? named(browser, () => tool === OWN_CHROME && about === null ? t.seesTabs : t.mayI[tool] ?? t.mayUse(tool)) : text;
-/** And what an answer to it is called, likewise. */
-export const labelOf = ({ away, tool }: Question, { id, label }: Question["options"][number]): string => away ? t.bringBack : !tool ? label : id === "yes" ? t.yes : id === "no" ? t.no : tool === OWN_CHROME && id === "always" ? t.always : label;
+export const wordsOf = ({ text, sends, away, tool, browser, about, ours }: Question): string => sends ? t.sendsAll : away ? t.away : tool ? named(browser, () => tool === OWN_CHROME && about === null ? t.seesTabs : t.mayI[tool] ?? t.mayUse(tool)) : inOwn(t.ours, ours, "text", text);
+/** And what it is about, what an answer to it is called and what stands under that, likewise. */
+export const aboutOf = ({ about, ours }: Question): string | null => about === null ? null : inOwn(t.ours, ours, "about", about);
+export const labelOf = ({ away, tool, ours }: Question, { id, label }: Question["options"][number]): string => away ? t.bringBack : !tool ? inOwn(t.ours, ours, "label", label) : id === "yes" ? t.yes : id === "no" ? t.no : tool === OWN_CHROME && id === "always" ? t.always : label;
+export const detailOf = ({ ours }: Question, { detail }: Question["options"][number]): string | null => detail === null ? null : inOwn(t.ours, ours, "detail", detail);
 
 /** When the press that is under way began, on the clock of the events: on a slow device its handler runs much later. A held Enter presses again and again, and none of those is one. */
 let pressed: number | undefined;

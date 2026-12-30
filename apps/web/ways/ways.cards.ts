@@ -1,9 +1,11 @@
 import { deepEqual } from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
 import type { Question } from "../../../packages/wire/v1.ts";
-import { see, until, type Ways } from "./ways.ts";
+import { gone, see, until, type Ways } from "./ways.ts";
 
-const card = (page: Page): Locator => page.getByRole("region", { name: "Question" });
+const card = (page: Page): Locator => page.locator("section.card");
 /** What the agent of "pay" asks in words of its own. */
 const asks = (id: string, text: string, ...labels: string[]): Question => ({ kind: "question", id, pane: "pay", asked: Date.now() - 60_000, text, about: null, many: false, write: true, prose: true, options: labels.map((label, i) => ({ id: String(i + 1), label, detail: null })) });
 
@@ -14,7 +16,33 @@ const FORMULAS = ["```math\n\\int_0^1 x\\,dx\n```", "$$\na^2 + b^2\n$$", "\\[c^2
 /** Where they may stand in a text. */
 const PLACES: Record<string, (text: string) => string> = { alone: (text) => text, "in a list": (text) => `- One of them:\n\n${text.replace(/^/gm, "  ")}`, "in a quote": (text) => text.replace(/^/gm, "> ") };
 
+const AGENTS = join(import.meta.dirname, "../../../packages/agents");
+/** Of each agent the first recorded dialog on whose card Ovis has words of its own. */
+const OWN = Object.values(Object.fromEntries([...new Bun.Glob("*/recordings/*.json").scanSync(AGENTS)].sort().reverse().flatMap((path) => {
+  const { question } = JSON.parse(readFileSync(join(AGENTS, path), "utf8")) as { question?: Question & { cut?: true } | null }, agent = path.split(/[\\/]/)[0]!;
+  return question?.ours && !question.cut ? [[agent, { ...question, kind: "question" as const, id: agent, pane: "pay", asked: Date.now() - 60_000, ours: question.ours }]] : [];
+})));
+
 export const CARD_WAYS: Ways = {
+  "what Ovis writes itself on the card of an agent is in the language of whoever reads it, and what the agent says stays as it is (#1979)": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    deepEqual(OWN.map(({ id }) => id).sort(), ["claude", "devin", "gemini", "omo", "omp"]);
+    await open();
+    for (const language of ["en", "ko", "ja", "zh"]) {
+      await page.evaluate((language) => { localStorage.setItem("ovis:settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("ovis:settings") ?? "{}"), language })); }, language);
+      await open();
+      for (const question of OWN) {
+        const id = `${question.id}-${language}`, told = { ...question, id }, theirs = question.options.flatMap(({ label }) => question.ours.includes(label) ? [] : [label.replace(/ \(recommended\)$/i, "")]);
+        pc.put(told);
+        await until(async () => await card(page).locator(".option").count() === question.options.length);
+        const words = (await card(page).innerText()).replace(/\s+/g, " ");
+        deepEqual([id, question.ours.filter((one) => words.includes(one.trim())), theirs.filter((label) => !words.includes(label))], [id, language === "en" ? question.ours : [], []]);
+        pc.gone(`question:${id}`);
+        await gone(card(page));
+      }
+    }
+  } },
+
   "nothing is drawn of what stands in a question, though the chat over it has the same drawn: its code is there, as in the terminal (#2320)": { async walk({ page, pc, open }) {
     const all = [...PICTURES, ...FORMULAS], drawn = (where: Locator): Promise<number[]> => Promise.all(["img", ".katex"].map((what) => where.locator(what).count()));
     /** What each of them says, but for the signs that open and close it. */

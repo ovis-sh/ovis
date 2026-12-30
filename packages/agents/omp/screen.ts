@@ -155,7 +155,7 @@ function form({ parts: [rows = []], scrolls, columns }: Box): Dialog | null {
   if (now !== undefined) {
     const list = block.slice(at - start + 1).flatMap((row) => { const [, pointer, label] = new RegExp(`[│|] (${POINTER}| ) (.*?)(?: ✓)? *[│|]`).exec(row) ?? []; return label ? [{ pointer: pointer !== " ", label: label.trim() }] : []; });
     if (list.length > 0) return /[↑↓]/.test(block.join("")) ? null : pointed(asked(label, { many: false, write: false, options: options(list.map(({ label }) => label)) }), list);
-    return { ...one, cursor: 0, keys: ["enter", "space"], asked: asked(label, { many: false, write: false, options: options([now, "Show all choices"]) }) };
+    return { ...one, cursor: 0, keys: ["enter", "space"], asked: asked(label, { many: false, write: false, ours: ["Show all choices"], options: options([now, "Show all choices"]) }) };
   }
   if (pointers.length === 0 || value.length === 0) return null;
   const limits = / {2}(\S.*)$/.exec(line)?.[1], wrong = block.at(-1)!.startsWith("    ") ? block.at(-1)!.trim() : null;

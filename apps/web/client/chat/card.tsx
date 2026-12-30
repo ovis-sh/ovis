@@ -2,7 +2,7 @@ import { ArrowLeft, Check, ChevronDown, ChevronUp, LoaderCircle } from "lucide-r
 import { type ReactNode, useState } from "react";
 import { grants } from "../../../../packages/wire/plain.ts";
 import { OWN_CHROME, type Question } from "../../../../packages/wire/v1-first.ts";
-import { askedIn, labelOf, saidOf, useRead, wordsOf } from "../card.tsx";
+import { aboutOf, askedIn, detailOf, labelOf, saidOf, useRead, wordsOf } from "../card.tsx";
 import { t } from "../card-words.ts";
 import type { Drafts } from "../drafts.ts";
 import { composes } from "../keys.ts";
@@ -55,7 +55,7 @@ export const cardOf = (chat: string): string => `${chat}|card`;
 export function Card({ address, question, behind, sent, drafts, answer: say, watch, terminal }: {
   address: string; question: Question; /** Something covers it: nobody has read it before that is gone. */ behind: boolean; sent: Sent | undefined; drafts: Drafts; answer: (options: string[], text: string | null) => void; /** Nobody can answer from here. */ watch: boolean; terminal: ReactNode;
 }) {
-  const { text, about, command, plan, topic, tool, place: nth, sends, options, many, write, optional, prose, screen, ends, given: before } = question, keyed = useKeyed(screen !== undefined), place = cardOf(`${address}|${question.pane}`);
+  const { text, command, plan, topic, tool, place: nth, sends, options, many, write, optional, prose, screen, ends, given: before } = question, about = aboutOf(question), keyed = useKeyed(screen !== undefined), place = cardOf(`${address}|${question.pane}`);
   const given = sent?.what.kind === "answer" ? sent.what : undefined;
   /** What is on its way, also from the message box or another tab: it shows instead of what was picked here. A key is that until the screen has changed. */
   const out = sent && !isTrouble(sent) && given?.question.screen?.id === screen?.id ? given : undefined;
@@ -130,7 +130,7 @@ export function Card({ address, question, behind, sent, drafts, answer: say, wat
           : <p className="px-2 pb-1 text-sm text-dim">{watch ? t.unreadable : t.answerInTerminal} {terminal}</p>)}
         {options.length > 0 && !sends && <div className={ANSWERS}><div className={`${panel} ${SCROLLS} divide-y divide-hair`} role={many ? "group" : undefined}>
           {options.map((option, i) => {
-            const { id, detail } = option, label = labelOf(question, option), on = ticked.includes(id), kind = kinds[i], { name, pick } = nameOf(label);
+            const { id } = option, label = labelOf(question, option), detail = detailOf(question, option), on = ticked.includes(id), kind = kinds[i], { name, pick } = nameOf(label);
             return (
               <button key={id} type="button" aria-pressed={on} aria-disabled={still} disabled={watch} onClick={() => press(id)}
                 className={`option flex min-h-8.5 w-full items-baseline gap-2 px-3 py-2 text-left text-sm text-strong hover:bg-hover aria-disabled:text-dim aria-pressed:bg-accent-soft aria-pressed:text-strong aria-pressed:shadow-[inset_0_0_0_1px_var(--accent)] touch:min-h-11 ${label.length > 40 ? "touch:text-base" : "touch:text-lg"}`}>

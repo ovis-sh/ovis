@@ -18,7 +18,7 @@ export interface Look {
   question: Question | null;
 }
 
-const isUnread = ({ options, write }: Asked): boolean => options.length === 0 && !write;
+const isUnread = ({ options, write }: Pick<Asked, "options" | "write">): boolean => options.length === 0 && !write;
 /** Whether no more is cut of it than answers, as a program does with those that its pointer has left. */
 const isShort = ({ about, options }: Asked): boolean => about === null && options.some(({ label, detail }) => label.endsWith("…") || detail?.endsWith("…"));
 /** What it does by its own prompt, where the runtime does not know that. */
@@ -66,7 +66,7 @@ const CLOCK_S = 2, LONG_S = 15;
 /** What of a screen counts, as it was at a look: `times` go on by themselves, but by no more than the time that passed. */
 interface Drawn { like: string; times: number[]; at: number }
 /** It is the same question wherever its pointer stands, whatever is chosen, however long it still waits, and however much of its heading a narrow pane shows. */
-const PASSING = { back: undefined, given: undefined, left: undefined, topic: undefined, optional: undefined };
+const PASSING = { back: undefined, given: undefined, left: undefined, topic: undefined, optional: undefined, ours: undefined };
 /** `words` without what goes on by itself; the times in them go to `times`. */
 const still = (words: string, times: number[]): string => words.replace(TURNS, "~").replace(TIME, (time) => { times.push(secondsOf(time)); return "~"; });
 /** The same of a question, whose command counts to the letter. Where that is not told apart from the rest, a time may be one of its words: `goesOnly` is for others. */

@@ -1,3 +1,4 @@
+import type { Ours } from "../wire/ours.ts";
 import type { Answer, Commands, Detail, Entry, Limit, Page, Question, Runs, Sides, Task } from "../wire/v1.ts";
 import type { ModelChoice } from "./models.ts";
 import type { Work } from "./work.ts";
@@ -295,7 +296,7 @@ export type Screen = string;
  * `left`: for so many seconds its program still waits.
  * `writing`: its line for own words is open, and nothing on the screen tells whether it takes several.
  */
-export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "ends" | "screen"> & { cut?: true; called?: { tool: string; part: string; beside?: string }; alone?: string; left?: number | undefined; writing?: true };
+export type Asked = Omit<Question, "kind" | "id" | "pane" | "asked" | "ends" | "screen" | "ours"> & { ours?: Ours[keyof Ours][]; cut?: true; called?: { tool: string; part: string; beside?: string }; alone?: string; left?: number | undefined; writing?: true };
 /** `many`: the card took several. */
 export type Choice = Pick<Answer, "options" | "text" | "over"> & { many?: boolean };
 
