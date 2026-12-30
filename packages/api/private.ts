@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import * as z from "zod/mini";
 
@@ -59,7 +59,8 @@ export class Document<Schema extends z.ZodMiniType> {
     try { value = JSON.parse(text); } catch {
       // of an empty one there is nothing to keep
       if (!/[^\s\0]/.test(text)) return this.#say("is empty");
-      const aside = `${this.path}.bad`;
+      // the first one, which has the most in it, is kept for good, and of those after it the last
+      const first = `${this.path}.bad`, aside = existsSync(first) ? `${this.path}.last.bad` : first;
       this.#damaged = { bytes, aside };
       return this.#say(`is damaged, and is kept as ${basename(aside)} once there is a new one`);
     }

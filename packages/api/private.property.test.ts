@@ -123,23 +123,35 @@ function keeps(lost: readonly string[], disk: Disk): void {
   for (const part of lost) expect(left.some((one) => one.includes(part)), `${part} is gone`).toBe(true);
 }
 
-it("starts and goes on whatever is in one of its documents, says which it could not read, and loses nothing of that (#3438)", async () => {
+it("starts and goes on whatever is in one of its documents, also time and again, says which it could not read, and loses neither that nor the first of them (#3438)", async () => {
   jest.useFakeTimers();
   const all = await documents(), names = [...all.keys()].sort();
   expect(names).toEqual(["next-alerts.json", "next-called.json", "next-later.json", "next-limits.json", "next-requests.jsonl", "next-seen.json", "next-sizes.json", "vapid.json"]);
-  await fc.assert(fc.asyncProperty(fc.constantFrom(...names), damage, async (name, how) => {
-    const { text, lost } = damaged(name, all.get(name)!, how);
-    warned.mockClear();
-    const folder = folderOf(new Map([...all, [name, text]])), ovis = begins(folder, 1);
+  // `more`: what becomes of it after that, while no Ovis runs; null: nothing
+  await fc.assert(fc.asyncProperty(fc.constantFrom(...names), damage, fc.array(fc.option(damage, { freq: 3 }), { maxLength: 2 }), async (name, how, more) => {
+    const folder = folderOf(all), isLines = name.endsWith(".jsonl");
+    let lost: string[] | null = null, first: string[] = [], stays = false;
     using disk = new Disk(folder);
-    try {
-      const wasCalled = await minute(ovis);
-      // without a key no device can be called, nor where nobody can say which there are
-      if ((how.is !== "other" && how.is !== "part") || (name !== "vapid.json" && name !== "next-alerts.json")) expect(wasCalled).toBe(true);
-      says(name, lost !== null);
-      keeps(lost ?? [], disk);
-    } finally { await ovis.next.stop(); }
-  }), { numRuns: 90, examples: each(names) });
+    for (const [before, now] of [how, ...more].entries()) {
+      if (now) {
+        const { text, lost: gone } = damaged(name, all.get(name)!, now);
+        writeFileSync(join(folder, name), text);
+        [lost, stays] = [gone, now.is === "other" || now.is === "part"];
+        // one that is no JSON makes room for another one
+        if (gone && first.length === 0 && !isLines && /[^\s\0]/.test(text) && !isJson(text)) first = gone;
+      } else if (!stays && !isLines) lost = null;
+      warned.mockClear();
+      const ovis = begins(folder, before + 1);
+      try {
+        const wasCalled = await minute(ovis);
+        // without a key no device can be called, nor where nobody can say which there are
+        if (!stays || (name !== "vapid.json" && name !== "next-alerts.json")) expect(wasCalled).toBe(true);
+        says(name, lost !== null);
+        keeps([...first, ...lost ?? []], disk);
+        expect([...disk.files().keys()].filter((file) => file.startsWith(`${name}.`)).length).toBeLessThanOrEqual(2);
+      } finally { await ovis.next.stop(); }
+    }
+  }), { numRuns: 100, examples: [...each(names).map(([name, how]): [string, Damage, (Damage | null)[]] => [name, how, []]), ["next-alerts.json", { is: "cut", at: 0.9 }, [{ is: "cut", at: 0.6 }, { is: "cut", at: 0.3 }]]] });
 });
 
 /** More requests than are remembered: with the next one the oldest of them are taken out. */
