@@ -1152,6 +1152,32 @@ export const THUMB_WAYS: Ways = {
     deepEqual([names(), await strip.count()], [["Tills", "Kiosk"], 0]);
   } },
 
+  "where the only tab of a low phone has no row, the menu of the page makes a new one as the plus of that row would": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const space = pc.entities.get("workspace:checkout") as Workspace, strip = page.getByRole("navigation", { name: space.name }), sheet = page.getByRole("dialog"), entry = (name: string): Locator => sheet.getByRole("button", { name, exact: true });
+    const news = async (): Promise<string[]> => {
+      await tap(page.locator("main > header").getByRole("button", { name: "More" }));
+      await see(entry("Copy link"));
+      return (await sheet.getByRole("button").allTextContents()).filter((label) => label.startsWith("New tab"));
+    };
+    pc.put({ ...space, panes: ["pay"], tabs: ["pay-tab"] });
+    await page.addInitScript(() => { localStorage.setItem("ovis:new-session-agent", "codex"); });
+    await page.setViewportSize({ width: 390, height: 600 });
+    for (const [chosenPlus, offered] of [["terminal", []], ["choose", []], ["agent", ["New tab with the last agent"]]] as const) {
+      await chosen(page, { settings: { newTabButton: chosenPlus } });
+      await open("/pane/pay/chat");
+      await see(page.locator("[role=log]"));
+      equal(await strip.count(), 0);
+      deepEqual(await news(), ["New tab with agent…", ...offered, "New tab"], chosenPlus);
+    }
+    // a sheet takes no finger in its first half second
+    await page.waitForTimeout(600);
+    await tap(entry("New tab with the last agent"));
+    await until(() => pc.layouts.length === 1);
+    deepEqual(pc.layouts, [{ do: "new_tab", workspace: "checkout", start: { agent: "codex" } }]);
+    await see(strip);
+  } },
+
   "nothing inside the list adds horizontal safe-area padding on a phone held sideways": { size: { width: 874, height: 402 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.notices = { open: "10.0.0.1:7421", devices: [], version: { id: "v9", name: "9.0.0" } };
