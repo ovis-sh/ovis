@@ -108,7 +108,7 @@ export class Work {
       this.activity = { ...item, working, prompt: this.#prompt, ...count !== undefined && { count }, ...wake && { wake }, ...failed && { failed } };
       return;
     }
-    if (item.type === "over") this.#rests = true; else if (item.type === "asked" || item.type === "call" || item.type === "text" || item.type === "thinking" || beginsTurn(item)) this.#rests = false;
+    if (item.type === "over") this.#rests = true; else if (item.type === "asked" || (item.type === "call" && !item.late) || item.type === "text" || item.type === "thinking" || beginsTurn(item)) this.#rests = false;
     if (item.type === "call" || item.type === "over" || item.type === "user" || (item.type === "ended" && item.background === null)) this.#waits = null;
     if (item.type === "ended" && item.background === null) this.#stopped = item.at ?? 0;
     if (item.type === "call") {

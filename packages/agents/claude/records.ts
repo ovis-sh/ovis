@@ -9,6 +9,7 @@ import { projectOf, recordsIn, saidIn } from "./projects.ts";
 import { modelOf, runsAfter } from "./models.ts";
 import { pagesIn } from "./pages.ts";
 import { scratch } from "./scratch.ts";
+import { answeredBy, answeredTo, delivered, isPoll } from "./scripts.ts";
 import { restOf, stopOf, teamOf, workersOf } from "./team.ts";
 import { endedOf, type Json, jsonlRecords, newestOf, type NoteKind, picturesOf, planOf, shortenedBy, stepIs, type Told } from "../jsonl.ts";
 
@@ -193,12 +194,14 @@ function tell(line: Json): Told[] {
       return blocks.flatMap((block, i): Told[] => {
         // they stand with the first of its words
         if (block["type"] !== "tool_result") return isText(block) ? said(block["text"], line["origin"], blocks.findIndex(isText) === i ? picturesOf(blocks) : {}) : [];
-        const ok = block["is_error"] !== true, result = ok ? line["toolUseResult"] : undefined;
-        return [{ type: "answer", call: block["tool_use_id"], at, ok, text: textOf(block["content"]), ...picturesOf(block["content"]), background: startedBy(result), edits: editedBy(result) }, ...changedBy(result, at), ...ok ? scheduledBy(textOf(block["content"]), at) : []];
+        const ok = block["is_error"] !== true, result = ok ? line["toolUseResult"] : undefined, words = textOf(block["content"]);
+        return answeredBy(line, block["tool_use_id"], ok, words)
+          ?? [{ type: "answer", call: block["tool_use_id"], at, ok, text: words || answeredTo(line), ...picturesOf(block["content"]), background: startedBy(result), edits: editedBy(result) }, ...changedBy(result, at), ...ok ? scheduledBy(words, at) : []];
       });
     // a message that was sent while Claude worked
     case "attachment": {
-      const { type, prompt, origin, wakeup }: Json = line["attachment"] ?? {};
+      const { type, prompt, origin, wakeup, envelopes }: Json = line["attachment"] ?? {};
+      if (type === "poll_events") return delivered(line, envelopes);
       // what still waits for its time, told anew where somebody has stopped some of it, and at `/clear` and `/compact`, which take it along
       if (type === "session_cron_carry") return [{ type: "wakes", at: typeof wakeup?.scheduledFor === "number" ? wakeup.scheduledFor : 0 }];
       return type === "queued_command" ? said(textOf(Array.isArray(prompt) ? prompt.filter(isText) : prompt), origin, picturesOf(prompt)) : [];
@@ -210,7 +213,7 @@ function tell(line: Json): Told[] {
       return [{ type: "queued", at, text: told.find((one) => one.type === "user")?.text ?? null, ...line["operation"] !== "enqueue" && { out: true } }, ...waits.startsWith("<task-notification>") ? told : []];
     }
     case "assistant": return [...blocks.flatMap((block): Told[] => {
-      if (block["type"] === "tool_use") return [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined, stops: block["name"] === "TaskStop" ? stoppedBy(block["input"]) : undefined }];
+      if (block["type"] === "tool_use") return !line["isVirtual"] && isPoll(block) ? [] : [{ type: "call", at, call: block["id"], name: block["name"], input: block["input"] ?? {}, hands: block["name"] === "SendUserFile" ? handedOver(block["input"] ?? {}, String(line["cwd"] ?? "")) : undefined, stops: block["name"] === "TaskStop" ? stoppedBy(block["input"]) : undefined, late: line["isVirtual"] === true }];
       const text: string = block["type"] === "text" ? block["text"] : block["type"] === "thinking" ? block["thinking"] : "";
       if (!text.trim()) return [];
       // what the API refused, and what Claude Code says in the model's place
@@ -256,6 +259,8 @@ const ranOn = (line: Json): Told[] => {
 };
 /** Whether its model is asked with this line, or answers: also a command that ended, an event it watches for and thinking without a word set it to work, of which nothing else is told. Not what somebody does in its line without it, as `/model`. */
 const asked = (line: Json, told: readonly Told[]): Told[] => {
+  // what a script did is told once that is over
+  if (line["isVirtual"]) return [];
   const { type, attachment } = line, content = line["message"]?.content, first = typeof content === "string" ? content : content?.[0]?.text;
   const asks = told.some((item) => item.type === "over") ? false : type === "assistant" ? true : type === "user" ? !/^\s*<(?:local-command|command-name|command-message|bash-)/.test(first ?? "") : type === "attachment" && attachment?.type === "queued_command";
   return asks ? [{ type: "asked" }] : [];

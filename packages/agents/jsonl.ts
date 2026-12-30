@@ -24,16 +24,18 @@ export type Told =
    * `{ changed: path }` where that is told, with what became of its lines as linesOf takes it. Only whole paths among
    * them count, as nobody knows the folder of the others. `apart`: nobody
    * waits for what it starts, as a server. `until`: that is over by then, also where nothing says so. `hands`: what the person
-   * gets to read if it goes well. `stops`: what is over then, by each name that it may be told by.
+   * gets to read if it goes well. `stops`: what is over then, by each name that it may be told by. `late`: it was done
+   * before that, as by a script that tells its steps once it is over, and so says nothing of what the agent does by now.
    */
-  | { type: "call"; call: string; at: number | null; name: string; input: Json; purpose?: string | undefined; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined; hands?: string | undefined; stops?: readonly string[] | undefined }
+  | { type: "call"; call: string; at: number | null; name: string; input: Json; purpose?: string | undefined; edits?: unknown[] | undefined; apart?: boolean | undefined; until?: number | undefined; hands?: string | undefined; stops?: readonly string[] | undefined; late?: boolean | undefined }
   /**
    * `background`: it started this, which goes on until it is told as `ended`. `makes`: that is a new helper with a
    * conversation of its own, and not only one it wrote to. `edits`: what it says it changed, in place of
    * what was asked for; or only that this was a file that was not there before. `maybe`: its call is told only of some,
    * as the part of a script that is a patch: where there is none it answers nothing, and no page goes back for it.
+   * `part`: more of it may come, each part by another name, as the same one may be told twice.
    */
-  | { type: "answer"; call: string; /** When it came, where the clock is to go on from there: a person was asked. */ at?: number | null; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; makes?: boolean; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined; maybe?: true }
+  | { type: "answer"; call: string; /** When it came, where the clock is to go on from there: a person was asked. */ at?: number | null; ok: boolean | null; text: string; pictures?: Picture[]; background?: string | undefined; makes?: boolean; /** The agent stopped until others have something to say to it. */ waits?: true; edits?: unknown[] | "added" | undefined; maybe?: true; part?: string }
   /** It started these too. `by`: only where this call is one of that name, as the same is told of others that start nothing. */
   | { type: "began"; at: number | null; tasks: ({ id: string; title: string } & Pick<Task, "kind" | "model">)[]; by?: { call: string; name: string } }
   | { type: "edited"; edits: unknown[] }
@@ -611,20 +613,25 @@ export function jsonlRecords({ of, tell: told, place: placed = () => null, about
     size = Math.min(size, end);
     const [at, index] = entry.split(".").map(Number) as [number, number];
     if (!Number.isSafeInteger(at) || at < 0 || at >= size) return { item: undefined };
-    let item: Told | undefined;
+    let item: Told | undefined, answer: Extract<Told, { type: "answer" }> | undefined;
+    const parts = new Set<string | undefined>();
     for (let from = at, window = WINDOW; from < size;) {
       const lines = await behind(file, await linesIn(file, from, Math.min(size, from + window)));
       for (const { value } of lines) {
         const told = tell(value);
         item ??= told[index];
         if (item?.type !== "call") return { item };
-        const { call } = item, answer = told.find((item) => item.type === "answer" && item.call === call);
-        if (answer?.type === "answer") return { item, answer };
+        for (const one of told) if (one.type === "answer" && one.call === item.call && !parts.has(one.part)) {
+          answer = answer ? { ...answer, text: [answer.text, one.text].filter(Boolean).join("\n") } : one;
+          if (one.part === undefined) return { item, answer };
+          parts.add(one.part);
+        }
       }
-      if (from + window >= size) break;
+      // nothing says of a part that it was the last one
+      if (from + window >= size || (answer && from - at > LONG)) break;
       if (lines.length > 0) from = lines.at(-1)!.end; else window *= 4;
     }
-    return { item };
+    return answer ? { item, answer } : { item };
   });
   /** By record, how large it was and what was said first in it. */
   const firsts = new Map<string, { size: number; first: string | null }>();
