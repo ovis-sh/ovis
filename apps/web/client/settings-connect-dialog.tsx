@@ -6,7 +6,7 @@ import { SMALL } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { codeOf, endAtPc, type Access, type Held, hostOf, isStep, MACHINE_HEADERS, MUTATE_HEADERS, type PairedDevice, type PairingCode, phoneAddress, type RelayStatus, RelayWay, relayText, TailscaleStep, UPDATE_HEADERS, useAccess, whyNot } from "./settings-connect.tsx";
 import { dw } from "./settings-devices-words.ts";
-import { BTN, BTN_PRIMARY, formatCountdown, INPUT, readError, stepRadio } from "./settings-parts.tsx";
+import { AlertBox, BTN, BTN_PRIMARY, formatCountdown, INPUT, readError, stepRadio } from "./settings-parts.tsx";
 import { fetch } from "./way.ts";
 import { Window } from "./window.tsx";
 import { t } from "./words.ts";
@@ -18,7 +18,7 @@ interface ConnectProps {
   own: PcView; opening: Opening; /** The addresses of the PCs that are here already. */ added: readonly string[];
   /** null: the PC has none, or does not tell; undefined: it has not told yet. */ relay: RelayStatus | null | undefined;
   /** This page is not here through the relay itself, which alone may turn it on. */ relayDirect: boolean;
-  /** This browser is let in only because no device is paired yet. */ openGate: boolean; /** The PC has not said yet how this browser is let in. */ asksHow: boolean; closesGate: boolean; onlyRelay: boolean;
+  /** This browser is let in only because no device is paired yet. */ openGate: boolean; /** Whether the PC has told how this browser is let in. */ asksHow: "loading" | "failed" | null; retryHow: () => void; closesGate: boolean; onlyRelay: boolean;
   /** Which device has used the code. */ news: string | null; onAccess: (access: Access) => void;
   /** Each says why it was not done, or null. */ pairSelf: () => Promise<string | null>; startRelay: () => Promise<string | null>;
   onPaired: () => void; onClose: () => void;
@@ -49,13 +49,13 @@ export function ConnectDialog({ onClose, ...props }: ConnectProps) {
 interface WaysProps extends Omit<ConnectProps, "onClose" | "onAccess"> { access: Access | null | undefined; setAccess: (access: Access) => void; setWatched: (watched: boolean) => void }
 
 /** A QR code with its six digits: the PC keeps one of them, whichever way it leads. The way that opens first is an address of this PC, and without one the relay. */
-function DeviceWays({ own, opening, relay, relayDirect, openGate, closesGate, onlyRelay, news, pairSelf, startRelay, onPaired, access, setAccess, setWatched, shown }: WaysProps & { shown: boolean }) {
+function DeviceWays({ own, opening, relay, relayDirect, openGate, asksHow, retryHow, closesGate, onlyRelay, news, pairSelf, startRelay, onPaired, access, setAccess, setWatched, shown }: WaysProps & { shown: boolean }) {
   const [code, setCode] = useState<PairingCode | null>(null), [offer, setOffer] = useState<RelayOffer | null>(null), [isExpired, setExpired] = useState(false);
   const [busy, setBusy] = useState<"code" | "link" | "cancel" | "relay" | null>(null), [failed, setFailed] = useState<{ of: "make" | "relay"; message: string } | null>(null);
   const [copied, setCopied] = useState<"link" | "code" | null>(null), [selfPaired, setSelfPaired] = useState(false), [chosen, setChosen] = useState<"relay" | "address" | null>(opening === "tailscale" ? "address" : null);
   /** What is made without another press: whatever a device can scan, or the link once the relay is on. */
   const wanted = useRef<"any" | "link" | null>("any");
-  const address = phoneAddress(access), told = address !== undefined && relay !== undefined, leads = address === null;
+  const address = phoneAddress(access), told = address !== undefined && relay !== undefined && asksHow !== "loading", leads = address === null;
   const mayRelay = Boolean(relay && relayDirect && relay.blocked === null), route = mayRelay && chosen ? chosen : address || !mayRelay ? "address" : "relay";
   /** Only `tailscale serve` leads in, and it does not yet: a code could be typed nowhere. */
   const shut = leads && relay?.blocked === "serve_only";
@@ -192,7 +192,7 @@ function DeviceWays({ own, opening, relay, relayDirect, openGate, closesGate, on
   </div>;
   return <>
     {news && !code && !offer && <p role="status" className="text-xs text-done">{news}</p>}
-    {!told ? <p role="status" className="text-xs text-dim">{dw.devices.loading}</p> : <>
+    {!told ? <p role="status" className="text-xs text-dim">{dw.devices.loading}</p> : asksHow === "failed" ? <div className="rounded-lg border border-hair bg-frame shadow-edge"><AlertBox message={t.notDone} retryLabel={dw.github.retry} onRetry={retryHow} /></div> : <>
       {leads && !relayDirect && <p className="text-sm text-strong">{dw.devices.onPc}</p>}
       {route === "relay" && relay ? <div className={isOnline ? "flex flex-col gap-3" : "flex flex-col items-start gap-3 rounded-lg border border-hair bg-frame p-4 shadow-edge"}>
         <RelayWay relay={relay} first {...{ closesGate }} only={onlyRelay} busy={busy !== null} failed={failed?.of === "relay" ? failed.message : null} turnOn={() => void turnOn()}>{stage}</RelayWay>
@@ -224,11 +224,12 @@ function DeviceWays({ own, opening, relay, relayDirect, openGate, closesGate, on
 interface Candidate { name: string; destination: string; source: "ssh_config" | "tailscale"; tailnet?: string }
 
 /** The PC gives neither its list nor another PC to a browser that only its open gate lets in, or the relay (apps/host/services/access/permission-manager.ts): it is asked for nothing before. */
-function AddPc({ openGate, asksHow, relayDirect, pairSelf, ...rest }: Parameters<typeof AddPcHere>[0]) {
-  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), { onAdding, setWatched } = rest, may = !openGate && !asksHow && relayDirect;
+function AddPc({ openGate, asksHow, retryHow, relayDirect, pairSelf, ...rest }: Parameters<typeof AddPcHere>[0]) {
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), { onAdding, setWatched } = rest, may = !openGate && asksHow === null && relayDirect;
   useEffect(() => { if (!may) { onAdding({ busy: false, may: false }); setWatched(false); } }, [may, onAdding, setWatched]);
-  if (may) return <AddPcHere {...{ openGate, asksHow, relayDirect, pairSelf }} {...rest} />;
-  if (asksHow) return <p role="status" className="text-xs text-dim">{dw.devices.loading}</p>;
+  if (may) return <AddPcHere {...{ openGate, asksHow, retryHow, relayDirect, pairSelf }} {...rest} />;
+  if (asksHow === "loading") return <p role="status" className="text-xs text-dim">{dw.devices.loading}</p>;
+  if (asksHow === "failed") return <div className="rounded-lg border border-hair bg-frame shadow-edge"><AlertBox message={t.notDone} retryLabel={dw.github.retry} onRetry={retryHow} /></div>;
   if (!relayDirect) return <p className="text-sm text-strong">{dw.devices.onPc}</p>;
   const pair = async (): Promise<void> => { setBusy(true); setError(null); try { setError(await pairSelf()); } finally { setBusy(false); } };
   return <div className="flex flex-col items-start gap-3 rounded-lg border border-hair bg-frame p-4 shadow-edge">
@@ -249,7 +250,7 @@ function AddPcHere({ own, added, access, setAccess, setWatched, onAdding }: Ways
     return () => { live = false; };
   }, [own.address]);
   /** A PC is added by its address alone: of these the ones on this PC's own Tailscale have one. */
-  const found = useMemo(() => { const here = new Set(added.map(hostOf)); return known.flatMap(({ name, destination, source, tailnet }) => { const host = tailnet ?? (source === "tailscale" ? destination : null); return host && !here.has(host) ? [{ name, host }] : []; }); }, [known, added]);
+  const found = useMemo(() => { const seen = new Set(added.map(hostOf)); return known.flatMap(({ name, destination, source, tailnet }) => { const host = tailnet ?? (source === "tailscale" ? destination : null); if (!host || seen.has(host)) return []; seen.add(host); return [{ name, host }]; }); }, [known, added]);
 
   const add = async (target: string, digits: string): Promise<void> => {
     if (!target || busy !== null || !secure) return;

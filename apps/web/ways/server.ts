@@ -822,6 +822,8 @@ export class ScriptedPc {
         return target.runtimeMove === "fails" ? Response.json({ error: { code: "failed", message: "the PC did not look" } }, { status: 503 }) : Response.json(target.runtimeMove);
       }
       if (apiPath === "/api/health") {
+        await target.part(`${apiPath}${searchParams.size ? `?${searchParams}` : ""}`);
+        if (target.dev.healthFailed) return Response.json({ error: { code: "unavailable", message: "health unavailable" } }, { status: 503 });
         const pcEntity = target.entities.get("pc") as Pc | undefined, rt = (pcEntity?.runtime === "herdr-core" ? "herdr-core" : "herdr") as RuntimeName;
         const health: RuntimeHealth = target.runtimeHealth ?? { runtime: rt, herdr: { version: pcEntity?.version ?? "0.9.3", ...(rt === "herdr-core" ? { runtime: "herdr-core" as const } : {}) } };
         // as apps/host/routes/health-routes.ts: only an owner who drives the PC is told herdr_runtime and herdr_core, and nobody who asks for less

@@ -19,6 +19,7 @@ export interface PcDevicesState {
   authVia: "local" | "tailscale" | "device" | "token" | "open" | "relay";
   authBearer: boolean;
   ownWindow: boolean;
+  healthFailed: boolean;
   /** A device that was removed here and asks to come back over Tailscale, and what was answered. */
   returning: { id: string; hostname: string; login: string | null; asked_at: string } | null;
   returningAnswers: string[];
@@ -96,7 +97,7 @@ export interface PcDevicesState {
 
 export function createDevicesState(): PcDevicesState {
   return {
-    authVia: "local", authBearer: false, ownWindow: true, addresses: {}, returning: null, returningAnswers: [], tokenConfigured: false, token: "a token/of the PC", signedOut: false, signOutFail: false, gateClosed: false, machineProfile: false,
+    authVia: "local", authBearer: false, ownWindow: true, healthFailed: false, addresses: {}, returning: null, returningAnswers: [], tokenConfigured: false, token: "a token/of the PC", signedOut: false, signOutFail: false, gateClosed: false, machineProfile: false,
     accountId: null, accountProvider: null, accountAddRequired: false, accountGone: false, accountWaiting: false, accountStrict: null, accountFail: false,
     devices: [], devicesFail: false, deviceMutateFail: false, revokeFail: false, revokeAllLocalOnly: false, deviceChecks: 0, deviceLists: 0, checkTakes: Promise.resolve(), checkComes: Promise.resolve(), listTakes: Promise.resolve(),
     pendingCode: null, pairCancels: [], usesAtOnce: null, pairTtlMs: 600_000, pairFail: false, pairRefused: false, pairInVain: false, pairRateLimited: false, pairCounter: 0, relayApprover: true,

@@ -1498,13 +1498,17 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
 
   "a PC of one's own Tailscale is added by one press, one that wants its code asks for it, and one that is here already is not offered": { ...DESKTOP, async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    pc.dev.devices = [{ id: "d-proto", label: "Phone (constructor)", role: "drive", created_at: "2026-01-01T00:00:00.000Z", last_seen_at: null, current: false }];
     pc.dev.sshCandidates = [
-      { name: "desk", destination: "desk.tail1234.ts.net", detail: null, source: "tailscale" }, { name: "attic", destination: "attic.tail1234.ts.net", detail: null, source: "tailscale" },
+      { name: "desk", destination: "desk.tail1234.ts.net", detail: null, source: "tailscale" },
+      { name: "desk-root", destination: "desk-root", detail: "root@desk.tail1234.ts.net", source: "ssh_config", tailnet: "desk.tail1234.ts.net" },
+      { name: "attic", destination: "attic.tail1234.ts.net", detail: null, source: "tailscale" },
       { name: "mini", destination: "mini.tail1234.ts.net", detail: null, source: "tailscale" }, { name: "build", destination: "build", detail: "me@10.0.0.4", source: "ssh_config" },
     ];
     pc.dev.addresses = { mini: "https://mini.tail1234.ts.net" };
     pc.dev.addressPcOwnTailnet = true;
     await open("/settings/devices");
+    await see(page.getByText("Phone (constructor)"));
     await page.getByRole("button", { name: "Add", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: "Connect", exact: true }), address = sheet.getByRole("textbox", { name: "PC address" }), code = sheet.getByRole("textbox", { name: "Pairing code" });
     equal(await sheet.getByRole("tab", { name: "Add PC" }).getAttribute("aria-selected"), "true");
@@ -1535,13 +1539,19 @@ export const SETTINGS_DEVICES_WAYS: Ways = {
     const asked: string[] = [], sheet = page.getByRole("dialog", { name: "Connect", exact: true }), pair = sheet.getByRole("button", { name: "Pair this device now" }), connect = sheet.getByRole("button", { name: "Connect", exact: true });
     page.on("request", (request) => { const { pathname } = new URL(request.url()); if (/^\/api\/machines\/(?:ssh-candidates|address)$/.test(pathname)) asked.push(pathname); });
     // nobody knows yet how it is let in
-    const { promise: held, resolve: told } = Promise.withResolvers<void>();
-    await page.route("**/api/health?scope=bridge", async (route) => { await held; await route.continue(); });
+    const told = pc.hold(/^\/api\/health\?scope=bridge$/);
+    pc.dev.healthFailed = true;
     await open("/settings/devices");
     await page.getByRole("button", { name: "Add", exact: true }).click();
     await see(sheet.getByText("Loading…"));
     ok(await connect.isDisabled());
     told();
+    // a failed health check leaves access unknown rather than falling through to AddPcHere
+    await see(sheet.getByRole("alert"));
+    ok(await connect.isDisabled());
+    deepEqual(asked, []);
+    pc.dev.healthFailed = false;
+    await sheet.getByRole("button", { name: "Retry" }).click();
     await see(pair);
     await see(sheet.getByText("Anyone who can reach this address gets in until a device is paired."));
     ok(await connect.isDisabled());

@@ -41,7 +41,7 @@ const canSignOut = (auth: HealthAuth | null): boolean => auth?.authenticated ===
 const KINDS: Readonly<Record<string, LucideIcon>> = { iPhone: Smartphone, Android: Smartphone, iPad: Tablet, Mac: Laptop, Windows: Laptop, Linux: Laptop, Chromebook: Laptop };
 /** A device names itself with what it is after it, `Chrome (Mac)`: its sign tells that, and the name reads as one. */
 function deviceOf(label: string): { name: string; icon: LucideIcon } {
-  const [, own, kind] = /^(.+) \(([A-Za-z]+)\)$/.exec(label) ?? [], icon = kind === undefined ? undefined : KINDS[kind];
+  const [, own, kind] = /^(.+) \(([A-Za-z]+)\)$/.exec(label) ?? [], icon = kind !== undefined && Object.hasOwn(KINDS, kind) ? KINDS[kind] : undefined;
   return own !== undefined && icon ? { name: `${own} · ${kind}`, icon } : { name: label, icon: icon ?? Laptop };
 }
 function deviceLine(d: PairedDevice, watching: boolean, now: number): string {
@@ -108,7 +108,7 @@ const WAYS: Readonly<Record<string, string>> = { hc: "herdr-core", ssh: "SSH", a
 export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: { pcs: readonly PcView[]; watchOnly: boolean; /** The page of the account alone. */ ofAccount: boolean; /** the rows of this device, which the settings keep */ load?: ReactNode; children?: ReactNode }) {
   const own = ownOf(pcs), ownLive = own.connection === "live";
   const allPcs = pcs.filter((pc) => !pc.twin), others = allPcs.filter((pc) => pc.id !== null), now = useNow(15_000);
-  const [health, setHealth] = useState<BridgeHealth | null>(null);
+  const [health, setHealth] = useState<BridgeHealth | null>(null), [healthFailed, setHealthFailed] = useState(false);
   const [account, setAccount] = useState<AccountOf>({ kind: "loading" });
   /** Whether this device may do more than watch: as the PC has said since the page was opened, or the last time where it is off. */
   const [heard, setHeard] = useState<string | null>(null), isKnown = heard === own.address || (!own.brief && (own.connection === "off" || own.connection === "lost") && own.seen !== null);
@@ -134,13 +134,14 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
   /** Whether this browser is still let in; null where the PC did not say. Where nobody `pressed` to end it, the line to the PC is what shuts the door: something before the PC may let that through alone. */
   const loadHealth = useCallback(async (pressed = false): Promise<boolean | null> => {
     if (!ownLive) return null;
-    const untold = (): null => { setRelay((c) => c ?? null); return null; };
+    const untold = (): null => { setRelay((c) => c ?? null); setHealthFailed(true); return null; };
+    setHealthFailed(false);
     try {
       const r = await fetch(`${own.address}/api/health?scope=bridge`, { cache: "no-store" });
       if (!r.ok) return untold();
       const h = await r.json() as BridgeHealth;
       if (h.auth?.required && !h.auth.authenticated) { if (pressed) leave(); return false; }
-      setHealth(h); setRelay((c) => h.relay ?? c ?? null);
+      setHealth(h); setHealthFailed(false); setRelay((c) => h.relay ?? c ?? null);
       return true;
     } catch { return untold(); }
   }, [own.address, ownLive, leave]);
@@ -231,7 +232,8 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
   // by which way a PC that was added by its address is reached, its address tells
   const otherIds = others.map(({ id }) => id).join(" ");
   useEffect(() => {
-    if (!ownLive || !otherIds) return;
+    if (!otherIds) { setAddresses({}); return; }
+    if (!ownLive) return;
     let live = true;
     void fetch("/api/machines", { cache: "no-store" }).then(async (r) => { if (!r.ok) return; const { machines = [] } = await r.json() as { machines?: { id: string; address?: string }[] }; if (live) setAddresses(Object.fromEntries(machines.flatMap(({ id, address }) => address ? [[id, address]] : []))); }).catch(() => {});
     return () => { live = false; };
@@ -360,7 +362,7 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
   };
 
   const onPaired = useCallback(() => void loadDevices(), [loadDevices]);
-  const auth = health?.auth ?? null, openGate = auth?.via === "open", relayDirect = auth?.via !== "relay";
+  const auth = health?.auth ?? null, openGate = auth?.via === "open", relayDirect = health !== null && auth?.via !== "relay";
   const closesGate = health?.security?.pairing_gate === "open" && !health.security.token_configured;
   const canCheck = !watchOnly && ownLive && (devices?.some((d) => d.via_relay) ?? false);
   const shownSidebarCount = allPcs.filter((p) => !hidden.includes(p.id ?? "local")).length || allPcs.length;
@@ -520,7 +522,7 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
       )}
     </Fold>
 
-    {connectOpen && <ConnectDialog own={own} opening={connectOpen} added={Object.values(addresses)} asksHow={health === null && relay === undefined} {...{ relay, relayDirect, openGate, closesGate, onPaired }} onAccess={setAccess} news={pairedNote} onlyRelay={health?.security?.bind_scope === "loopback" && health.security.observed_ingress === "direct"} pairSelf={pairThisBrowser}
+    {connectOpen && <ConnectDialog own={own} opening={connectOpen} added={Object.values(addresses)} asksHow={health !== null ? null : healthFailed ? "failed" : "loading"} retryHow={() => void loadHealth()} {...{ relay, relayDirect, openGate, closesGate, onPaired }} onAccess={setAccess} news={pairedNote} onlyRelay={health?.security?.bind_scope === "loopback" && health.security.observed_ingress === "direct"} pairSelf={pairThisBrowser}
       startRelay={async () => { const why = await relayAction("start", undefined, false); void loadHealth(); return why; }} onClose={() => setConnectOpen(null)} />}
     {renamingPc && <Rename title={dw.devices.renamePc} label={dw.devices.pcName} save={dw.devices.save} name={renamingPc.name} most={100} onName={(name) => void mutatePc(renamingPc, "PATCH", { name }, true)} onClose={() => setRenamingPc(null)} />}
     {confirmDialog && confirm && <Sure title={confirmDialog.title} text={confirmDialog.text} said={confirmDialog.said} yes={confirmDialog.yes} busy={confirm.busy} act={() => void runConfirm()} onClose={() => setConfirm(null)} />}

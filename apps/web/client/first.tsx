@@ -92,6 +92,8 @@ function First({ to }: { to: Entrance }) {
 
   /** Of an account that has none here: that it has none at all, or that this device cannot open them, as where its key was not registered. */
   const [sheet, setSheet] = useState<"open" | "signIn" | null>(null), [none, setNone] = useState<"noPcs" | "shut" | null>(null);
+  // signing in from another tab closes the sign-in sheet without disturbing an open address sheet
+  useEffect(() => { if (who) setSheet((now) => now === "signIn" ? null : now); }, [who]);
   useEffect(() => {
     setNone(null);
     if (!who || pcs.length > 0) return;
