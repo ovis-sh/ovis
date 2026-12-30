@@ -1,20 +1,20 @@
-import type { Database } from "bun:sqlite";
 import { basename, join } from "node:path";
 import type { Records } from "../agent.ts";
 import { seen } from "../pi/records.ts";
 import { closed, type Json, type Line, PAGE, patched, rowsBefore, stretch, titled, type Told } from "../jsonl.ts";
 import { readStore } from "../stores.ts";
 import { homesOf, profilesBeside } from "./homes.ts";
+import { columnsIn, isHelpers, lastOf, pastIn } from "./past.ts";
 
 /** Hermes keeps all conversations of a home in one database, a row for each message. A record is named `<database>#<conversation>`. */
 const of: Records["of"] = async (running) => {
-  const { folder, processes, session } = running, named = [session, ...processes.flatMap(({ argv }) => argv.filter((_, at) => /^(?:-r|--resume)$/.test(argv[at - 1] ?? "")))];
+  const { folder, processes, session, past } = running, named = [session, ...processes.flatMap(({ argv }) => argv.filter((_, at) => /^(?:-r|--resume)$/.test(argv[at - 1] ?? "")))];
   const found = (await homesOf(running)).flatMap((home) => {
     const path = join(home, "state.db");
     try {
-      return readStore(path, (store) => store.query<{ id: string }, [string, string]>(
-        "SELECT id FROM sessions ORDER BY id IN (SELECT value FROM json_each(?)) DESC, cwd IS ? DESC, source IN ('cli', 'tui') DESC, max(started_at, coalesce(last_activity_at, 0)) DESC LIMIT 40",
-      ).all(JSON.stringify(named), folder)).map(({ id }) => `${path}#${id}`);
+      return readStore(path, (store) => past ? pastIn(store, folder) : store.query<{ id: string }, [string, string]>(
+        `SELECT id FROM sessions ORDER BY id IN (SELECT value FROM json_each(?)) DESC, cwd IS ? DESC, source IN ('cli', 'tui') DESC, ${columnsIn(store).has("last_activity_at") ? "max(started_at, coalesce(last_activity_at, 0))" : "started_at"} DESC LIMIT 40`,
+      ).all(JSON.stringify(named), folder).map(({ id }) => id)).map((id) => `${path}#${id}`);
     } catch { return []; }
   });
   const isNamed = (record: string): boolean => named.includes(record.slice(record.lastIndexOf("#") + 1));
@@ -89,17 +89,6 @@ function conversation<Result>(record: string, read: (rows: (from: number, to: nu
 
 const END = Number.MAX_SAFE_INTEGER;
 
-/** Whether something was said in what followed this session: Hermes opens that in its place, unless it is a branch, a helper's or a fresh start, which name this one. */
-function wentOn(store: Database, id: string): boolean {
-  const after = store.query<Json, [string]>("SELECT id, model_config, EXISTS (SELECT 1 FROM messages WHERE session_id = sessions.id) AS said FROM sessions WHERE parent_session_id = ? AND source <> 'tool' ORDER BY started_at DESC, id DESC");
-  for (let at: string | undefined = id, steps = 0; at !== undefined && steps < 32; steps += 1) {
-    const next: Json | undefined = after.all(at).find((row) => { const how = parsed(row["model_config"] || "null"); return !["_branched_from", "_delegate_from", "_reset_from"].some((kind) => how?.[kind] === at); });
-    if (next?.["said"]) return true;
-    at = next?.["id"];
-  }
-  return false;
-}
-
 export const records: Records = {
   async reported(running, { kind, value }) {
     if (kind !== "id") return;
@@ -145,14 +134,9 @@ export const records: Records = {
     }));
   },
   about(record) {
-    const cut = record.lastIndexOf("#"), resume = record.slice(cut + 1);
-    const row = readStore(record.slice(0, cut), (store) => {
-      const row = store.query<Json, [string]>("SELECT *, max(started_at, coalesce(last_activity_at, 0)) AS at FROM sessions WHERE id = ? AND source IN ('cli', 'tui')").get(resume);
-      // a helper's, and one Hermes opens another for
-      return parsed(row?.["model_config"] || "null")?.["_delegate_from"] || wentOn(store, resume) ? null : row;
-    });
-    if (!row) return Promise.resolve(null);
+    const cut = record.lastIndexOf("#"), resume = record.slice(cut + 1), row = readStore(record.slice(0, cut), (store) => store.query<Json, [string]>("SELECT * FROM sessions WHERE id = ?").get(resume));
+    if (!row || isHelpers(row)) return Promise.resolve(null);
     const title = row["title"] || conversation(record, (rows) => rows(0, END, -1).flatMap(({ value }) => tell(value)).find((item) => item.type === "user"))?.text;
-    return Promise.resolve(row["cwd"] && title ? { resume, folder: row["cwd"], title: titled(title), at: row["at"] * 1000 } : null);
+    return Promise.resolve(row["cwd"] && title ? { resume, folder: row["cwd"], title: titled(title), at: lastOf(row) * 1000 } : null);
   },
 };
