@@ -200,13 +200,16 @@ export function go(href: string, replace = false, byItself = false, still = (): 
   changed();
 }
 
+/** With a key held a click on a link is the browser's, which opens that in a tab or a window of its own. */
+export const isPlain = ({ metaKey, ctrlKey, shiftKey, altKey }: Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey">): boolean => !(metaKey || ctrlKey || shiftKey || altKey);
+
 /** The addresses of the PCs that somebody removes here, until the list is told that they are gone: whoever looks at one leaves it then. */
 export const removed = new Set<string>();
 
 /** A link to a screen is a plain `<a href={`${HOME}/…`}>`: it changes the address and not the page. `data-replace` replaces it. Whoever is quick presses one before the screens listen (`onNavigate`). */
 addEventListener("click", (event: MouseEvent) => {
   const link = (event.target as Element).closest?.<HTMLAnchorElement>("a[href]"), leadsOut = !leadsIn(link?.getAttribute("href") ?? "");
-  if (!link || (leadsOut && (!overlays() || !link.matches("[href^='/']:not([target], [download])"))) || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (!link || (leadsOut && (!overlays() || !link.matches("[href^='/']:not([target], [download])"))) || event.defaultPrevented || event.button !== 0 || !isPlain(event)) return;
   event.preventDefault();
   if (leadsOut) exit(link.href); else if (!leads.now?.(link.href, link)) go(link.href, link.dataset["replace"] !== undefined, false, undefined, true);
 });

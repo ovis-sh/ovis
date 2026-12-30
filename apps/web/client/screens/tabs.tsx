@@ -5,7 +5,7 @@ import type { Change, Cuts, Pane, Pc, Tab, Workspace } from "../../../../package
 import { useBackMeanwhile } from "../back.ts";
 import { tellClosed } from "../closed.ts";
 import type { Drafts } from "../drafts.ts";
-import { go } from "../go.ts";
+import { go, isPlain } from "../go.ts";
 import { useNeedsList } from "../list-live.ts";
 import { composes, press, written } from "../keys.ts";
 import { later } from "../later.ts";
@@ -385,7 +385,7 @@ export function Strip({ pcs, pc, away, workspace, pane, read, layout, asks }: { 
               {named ? <span className="flex w-40 px-1.5"><Naming label={t.renameTab} name={label} onName={(name) => { layout.name(null); if (name) void layout.change({ do: "name_tab", tab: tab.id, name }); }} /></span> : <>
                 <a href={linkTo(pc, front.id)} data-replace title={narrow ? undefined : label} aria-description={pinned ? t.pinned : undefined} aria-current={on ? "page" : undefined} aria-keyshortcuts={!dots && choices.length > 0 ? "Shift+F10" : undefined} onMouseDown={(event) => { if (event.button !== 1) event.preventDefault(); }} onDoubleClick={layout.may ? () => layout.name(key) : undefined}
                   // on a phone a tap on it lists its panes, as the dots beside it do. Those keep a press for which the menu is not here yet
-                  onClick={narrow && on && panes.length > 1 ? (event) => { event.preventDefault(); event.currentTarget.nextElementSibling!.firstElementChild!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); } : undefined} className={`flex h-full min-w-0 flex-1 items-center gap-1 wide:gap-1.5 ${small ? "justify-center px-2" : "pl-2"}`}>
+                  onClick={narrow && on && panes.length > 1 ? (event) => { if (!isPlain(event)) return; event.preventDefault(); event.currentTarget.nextElementSibling!.firstElementChild!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); } : undefined} className={`flex h-full min-w-0 flex-1 items-center gap-1 wide:gap-1.5 ${small ? "justify-center px-2" : "pl-2"}`}>
                   {agent ? <Mark agent={agent.agent} size={14} /> : (!narrow || small) && <Terminal size={14} className="flex-none" aria-hidden />}<span className={small ? "sr-only" : "truncate"}>{label}</span>
                   {panes.length > 1 && !small && <small className="flex-none text-xs font-normal text-dim tabular-nums">{ids.indexOf(front.id) + 1}/{ids.length}</small>}
                   <span className={`grid flex-none place-items-center empty:hidden ${small ? "" : "wide:ml-auto"}`}>{sign}</span>
