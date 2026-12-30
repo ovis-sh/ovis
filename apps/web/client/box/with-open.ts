@@ -4,7 +4,7 @@ import { linkTo, paneOf } from "../pcs.ts";
 import { HOME } from "../way.ts";
 import { change } from "./change.ts";
 import { bare, fixed, placed } from "./first.ts";
-import { type Open, type Place, thingAt } from "./open.ts";
+import { BROWSER, type Open, type Place, thingAt } from "./open.ts";
 
 /*
  * How the boxes beside a pane stand once something is opened there. It comes with what draws them (boxes.tsx): the first
@@ -53,6 +53,15 @@ export function withOpen(all: readonly Open[], { pane, at }: Place, { from, busy
   const id = Math.max(0, ...all.map(({ id }) => id)) + 1, tabs = tabsIn(all);
   const [last] = !file || tabs.length < MOST_TABS ? [] : tabs.filter((box) => !busy.includes(box.id)).sort((one, other) => (one.seen ?? 0) - (other.seen ?? 0));
   return [...last ? all.filter((box) => box !== last) : all, { ...place, id, was: [], ...file && { seen: laterThan(all) } }];
+}
+
+/** The boxes once the page in the browser of the PC has come beside its `pane` without a press: a page that somebody chose stays, and only that of another agent makes room, to which one can go back. */
+export const withPage = (all: readonly Open[], pane: string, busy: readonly number[]): readonly Open[] =>
+  withOpen(all, { pane, at: BROWSER }, { busy: [...busy, ...all.flatMap((box) => kindOf(box) === "web" && box.at !== BROWSER ? [box.id] : [])] });
+/** Brings it there in the workspace `home`. The box that has the keyboard stays, whatever it shows. */
+export function bringPage(home: string, pane: string, busy: Iterable<number>): void {
+  const used = document.activeElement?.closest<HTMLElement>("[data-box]")?.dataset["box"];
+  change(home, (all) => withPage(all, pane, [...busy, ...used ? [Number(used)] : []]));
 }
 
 /** The link outside of all boxes that was pressed last to open one, until that is there: whoever has gone nowhere else since goes on in it. */

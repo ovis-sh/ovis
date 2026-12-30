@@ -1014,22 +1014,28 @@ export const BROWSER_WAYS: Ways = {
     await open("/pane/pay/terminal");
     await until(() => terminal.opened > 0);
     handsOver(pc, browser, REASON);
+    // the page comes beside the terminal by itself and says it there
+    await see(picture(page));
     await see(reason);
+    equal(await page.getByRole("link", { name: "Show it" }).count(), 0);
     // its screen asks nothing: an Enter goes there as ever
     await page.locator(".face, main").first().waitFor();
     await page.keyboard.type("go on");
     await page.keyboard.press("Enter");
     await until(() => terminal.typed === "go on\r");
+    // whoever closes that is told over the terminal, and not shown it again
+    await button(page, "Close").last().click();
     await see(page.getByRole("link", { name: "Show it" }));
+    await see(reason);
     await page.getByRole("button", { name: "Dismiss", exact: true }).click();
     await gone(reason);
+    equal(await picture(page).count(), 0);
     // the next one is another
     hasBack(pc, browser);
     await Bun.sleep(5);
     handsOver(pc, browser, "And sign here");
-    await see(page.getByText("“And sign here”"));
-    await page.getByRole("link", { name: "Show it" }).click();
     await see(picture(page));
+    await see(page.getByText("“And sign here”"));
     await gone(page.getByRole("link", { name: "Show it" }));
   } },
 
