@@ -21,7 +21,7 @@ interface Process { pid: number; argv: string[] }
 const isLinux = process.platform === "linux", NAMES = ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR"], before = NAMES.map((name) => process.env[name]), running: number[] = [];
 let root = "", count = 0;
 /** Programs that stand in for a Claude, for what starts one, and for the `hc attach` of another terminal. Of a script also the number of its Claude. */
-let front = 0, beside = 0, viewer = 0, script: number[] = [], ownStore: number[] = [];
+let front = 0, beside = 0, wrapper = 0, viewer = 0, script: number[] = [], ownStore: number[] = [];
 
 const start = (pid: number): string => readFileSync(`/proc/${pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19]!;
 /** One that waits, once it stands there with what it was given: its number, and the one that it says first. */
@@ -41,8 +41,8 @@ beforeAll(async () => {
   process.env["HOME"] = process.env["USERPROFILE"] = root;
   forgetClaudeSessions();
   if (!isLinux) return;
-  [[front], [beside], [viewer], script, ownStore] = await Promise.all([
-    waits(), waits(), waits({ XDG_RUNTIME_DIR: "/run/user/1000", XDG_CONFIG_HOME: "/nonexistent/config" }),
+  [[front], [beside], [wrapper], [viewer], script, ownStore] = await Promise.all([
+    waits(), waits(), waits({ HERDR_AGENT: "claude" }), waits({ XDG_RUNTIME_DIR: "/run/user/1000", XDG_CONFIG_HOME: "/nonexistent/config" }),
     waits({}, launches("", "(exec -a claude bash -c 'read -r line' -p 'Name this session' <&3) &")), waits({}, launches(`CLAUDE_CONFIG_DIR='${join(root, "stores", "of the script")}'`)),
   ]);
 });
@@ -148,4 +148,58 @@ it.skipIf(!isLinux)("shows the conversation that the pane's own Claude is in, wh
     ["below a shell of Windows", [{ ...once, told: "a child's" }]], ["behind a script with a store of its own, on herdr-core", [once]], ["in the terminal that `hc attach` shows in another folder", [once]],
     ["below a shell of Windows", [{ ...once, shows: "a long output" }]], ["below a claude.exe that only starts it, on herdr-core of Windows", [{ ...once, turns: 2 }]],
   ] });
+});
+
+/** What happens in a pane whose own Claude no process shows, as a sandbox puts one around it that runs in a session of its own: herdr has the word of whoever told it last. */
+const happens = fc.record({
+  what: fc.constantFrom("says", "clears", "branches", "fills the screen", "runs `claude -p`", "runs one that writes nothing", "starts another in tmux", "reads an earlier one"),
+  /** Its tool prints what the other one said: below its own words, or so that nothing else stands there. */
+  prints: fc.constantFrom("nothing", "below", "alone"), /** The word of its hook is on its way for a while. */ late: fc.boolean(), /** Nobody looks at the pane then, for a while. */ unseen: fc.boolean(),
+});
+
+it.skipIf(!isLinux)("takes what herdr tells of a Claude that hides itself for the pane's own conversation as far as the screen bears it out, and never another one for certain (#3264, #2020)", async () => {
+  const plain = { prints: "nothing", late: false, unseen: false } as const;
+  await fc.assert(fc.asyncProperty(fc.constantFrom("herdr" as const, "herdr-core" as const), fc.boolean(), fc.array(happens, { maxLength: 4 }), async (kind, hasTwin, more) => {
+    const cwd = `/work/${count}`, claude = store(join(root, ".claude"), cwd), now: Now = { folder: cwd, processes: [{ pid: wrapper, argv: ["bash", "/opt/sandbox/claude-wrapped"] }], terminal: "", turn: 0 }, runtime = over(kind, now), chats = new Chats(runtime);
+    let own = talk(), said: string[] = [], told = own, late: string | undefined, printed: string[] = [], isLong = false, /** All that stands there. */ alone: string[] = [], /** Those that it branched from. */ from: string[] = [], borne = "", page: string | null = null;
+    const events = [{ ...plain, what: "says" as const }, ...more], twin = talk(), reports = (id: string, isLate = false): void => { if (isLate) late = id; else told = id; };
+    for (const [at, { what, unseen, ...event }] of events.entries()) {
+      if (late) [told, late] = [late, undefined];
+      const other = talk(), their = words(`the other one ${at}`, 1);
+      alone = [];
+      switch (what) {
+        case "says": [said, printed, isLong] = [[...said, ...words(`what ${own}`, said.length / 2 + 1).slice(-2)], [], false]; break;
+        case "clears": [own, said, from, printed, isLong] = [talk(), [], [], [], false]; reports(own, event.late); break;
+        // it goes on in a copy, of which its hook says nothing
+        case "branches": if (said.length > 0) [from, own, said, isLong] = [[...from, own], talk(), [...said, `And in the branch ${at}?`, `The branch ${at} goes on from here.`], false]; break;
+        case "fills the screen": isLong = said.length > 0; break;
+        case "runs `claude -p`": claude.write(other, their, "sdk-cli"); reports(other, event.late); break;
+        case "runs one that writes nothing": reports(other, event.late); break;
+        case "starts another in tmux": claude.write(other, their); reports(other, event.late); break;
+        case "reads an earlier one": claude.write(other, their); break;
+      }
+      // of one that a person talked in the screen alone says that it is not this pane's, where herdr has no word of the pane's own Claude
+      const isStranger = what === "starts another in tmux" || (what === "reads an earlier one" && !(kind === "herdr" && told === own));
+      if (/^(?:runs `|starts|reads)/.test(what) && said.length > 0) {
+        if (event.prints === "alone" && !isStranger) alone = their; else if (event.prints !== "nothing") printed = their;
+      }
+      if (said.length > 0) for (const id of hasTwin ? [own, twin] : [own]) claude.write(id, said);
+      const report = kind === "herdr" ? told : undefined;
+      Object.assign(now, { turn: now.turn + 1, busy: isLong, report, terminal: alone.length > 0 ? `${alone.join("\n")}\n${filled}` : isLong ? filled : screen(said, printed) });
+      const name = claude.name(own), isOther = events.some(({ what }) => /^(?:starts another|reads an earlier one)/.test(what)), isKin = !report || !isOther || report === own || from.includes(report);
+      if (!unseen) await refuses(chats, at, page, name);
+      for (const look of unseen ? [new Chats(runtime)] : [chats, new Chats(runtime)]) {
+        const found = await shown(look);
+        if (look === chats) page = found.conversation;
+        if (found.takes) expect([what, found.conversation]).toEqual([what, name]);
+        if (said.length === 0) expect(found).toEqual({ from: "record", conversation: null, isEmpty: true, takes: false });
+        // its words stand there and nobody else's, and what herdr tells is no word against them
+        else if (alone.length > 0) continue;
+        else if (!isLong && printed.length === 0 && (hasTwin ? report === own : isKin)) expect([what, found]).toEqual([what, certain(name)]);
+        // what herdr tells is there to be read, and takes a message where the screen bore it out before
+        else if (isLong && report === own) expect([what, found]).toEqual([what, { ...certain(name), takes: look === chats && borne === own }]);
+      }
+      if (unseen) { setSystemTime(Date.now() + 4_000); borne = ""; } else if (!isLong || alone.length > 0 || report !== own) borne = alone.length === 0 && printed.length === 0 && report === own ? own : "";
+    }
+  }), { numRuns: 60, examples: [["herdr", false, [{ ...plain, what: "runs `claude -p`" }]], ["herdr", false, [{ ...plain, what: "branches" }]], ["herdr", true, [{ ...plain, what: "fills the screen" }]], ["herdr", false, [{ ...plain, what: "reads an earlier one", prints: "alone" }]], ["herdr-core", false, [{ ...plain, what: "runs `claude -p`", prints: "alone" }]], ["herdr", false, [{ ...plain, what: "branches", unseen: true }, { ...plain, what: "fills the screen" }]]] });
 });

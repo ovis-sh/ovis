@@ -96,7 +96,7 @@ export class Chats {
     // Where the screen says that nobody has spoken yet, the one before is over, also in the moment in which nothing proves the
     // new one, or in which its program still names the one before. That nothing of a record is on it says nothing: a program may draw all of that otherwise
     const isEmpty = agent.unsaid !== undefined && agent.unsaid(terminal) !== null;
-    const isNew = !beside && isEmpty && (told == null || (typeof told === "string" && !agent.namesAtOnce)), proof = isNew ? undefined : told;
+    const isNew = !beside && isEmpty && (told == null || (typeof told === "string" ? !agent.namesAtOnce : "hint" in told)), proof = isNew ? undefined : told;
     if (isNew && (this.#known.get(pane)?.order ?? 0) < order) { this.#known.delete(pane); this.#pages.delete(pane); this.#still.delete(pane); }
     const last = beside || isNew ? undefined : this.#known.get(pane);
     const same = last?.agent === agent.id && !isOther(last.pid, pid);
@@ -107,7 +107,8 @@ export class Chats {
     const newest = (): boolean => (this.#known.get(pane)?.order ?? 0) < order;
     const now = { pid: pid ?? (same ? last.pid : undefined), agent: agent.id, mark, busy, rests: isAtRest, at, order };
     const among = proof != null && typeof proof === "object" && "among" in proof ? proof.among : undefined;
-    if (proof != null && !(typeof proof === "object" && "among" in proof)) {
+    const hint = proof != null && typeof proof === "object" && "hint" in proof ? proof.hint : undefined;
+    if (proof != null && !(typeof proof === "object" && ("among" in proof || "hint" in proof))) {
       const record = typeof proof === "string" ? proof : "path" in proof ? proof.path : undefined;
       const as = typeof proof === "object" && "as" in proof ? nameOf(proof.as) : undefined;
       const begun = typeof proof === "object" && "begun" in proof ? nameOf(proof.begun) : undefined;
@@ -137,7 +138,7 @@ export class Chats {
     };
     // A hook or lock can disappear between closing one conversation and opening
     // the next one. The old text still visible then cannot renew the lost proof.
-    const lost = same && last.proven !== undefined;
+    const lost = same && last.proven !== undefined && hint === undefined;
     if (proof === null || (!beside && !among && (lost || records.crowded?.(running)))) return disputed();
     // A display identity names the file directly. Never seed the send or
     // ownership caches from it, even when a single text candidate would fit.
@@ -194,7 +195,7 @@ export class Chats {
       return { terminal, folder: running.folder, processes: running.processes, agent, program, chat: record ? { conversation: nameOf(record), records, record, agrees: sure, sure, ...checked } : null };
     }
     // of one that is named and not proven the words have to be there as well
-    const paths = [...new Set(among ?? await records.of(running))].filter((path) => !named || named.names(path));
+    const paths = [...new Set(among ?? await candidates(records, running))].filter((path) => !named || named.names(path));
     if (named) [known] = paths;
     // a conversation that somebody went back in goes on in another file: the one before it is no other conversation
     if (known && !among && !paths.includes(known)) {
@@ -206,8 +207,14 @@ export class Chats {
     // what stands above the place where it started, or began a conversation, is of another one, and what a tool printed may be anybody's
     const unsaid = agent.unsaid?.(terminal) ?? null, since = unsaid ?? agent.since?.(terminal) ?? null, its = agent.said?.(since ?? terminal) ?? since ?? terminal;
     const text = (typed: string): string => without(its, agent.written?.(terminal) ?? "", typed);
-    const fits = (typed: string): ReturnType<typeof belongs> => belongs(text(typed), lines, paths.indexOf(known!), just, typed, Boolean(running.session && paths[0]?.includes(running.session)));
-    const found = fits(said), sent = this.sent.get(pane);
+    const fits = (typed: string, by = known): ReturnType<typeof belongs> => belongs(text(typed), lines, paths.indexOf(by!), just, typed, Boolean(running.session && paths[0]?.includes(running.session)));
+    let found = fits(said);
+    // of several that say the same it is the one that a hook names
+    if (found.conflict && hint !== undefined) {
+      const again = fits(said, hint);
+      if (paths[again.at] === hint && !again.conflict) found = again;
+    }
+    const sent = this.sent.get(pane);
     // what was sent just now may begin as something in another one. Until the record has it nobody can tell, and nothing is typed into the one it was
     const awaits = !said && known !== undefined && found.at >= 0 && paths[found.at] !== known && sent !== undefined && at - sent.at < SENT_MS && paths[fits(sent.text).at] === known;
     const shown = awaits ? known : paths[found.at];
@@ -228,10 +235,13 @@ export class Chats {
       if (newest()) this.#known.set(pane, { ...now, record: known, sure: false, mark: "" });
       return { ...here, chat: { conversation: nameOf(known!), records, record: known!, sure: false, agrees: false } };
     }
-    if ((found.conflict && !(among && found.lowest)) || elsewhere) return disputed(shown && found.whole && !elsewhere && !awaits && !found.ahead ? nameOf(shown) : undefined);
+    // The hook names one of which nothing stands there, but of another one: a program inside the pane has told of itself, or that other one is only quoted
+    const against = hint !== undefined && shown !== undefined && shown !== hint && !(shown === known && last?.sure) && belongs(text(said), [lines[paths.indexOf(hint)] ?? []]).at < 0;
+    if ((found.conflict && !(among && found.lowest)) || (elsewhere && shown !== hint) || against) return disputed(shown && found.whole && !elsewhere && !awaits && !found.ahead ? nameOf(shown) : undefined);
     const sameTurn = inTurn && !awaits && status !== "unknown" && last?.mark === mark;
-    const record = shown ?? (sameTurn || (inTurn && last?.busy && just) ? known : undefined);
-    const agreed = shown !== undefined && !awaits && !found.ahead, sure = agreed || (sameTurn && record === known && last?.sure === true);
+    // what only a hook names is there to be read, and stays certain where the screen bore it out just now
+    const record = shown ?? (sameTurn || (inTurn && last?.busy && just) ? known : undefined) ?? hint;
+    const agreed = shown !== undefined && !awaits && !found.ahead, sure = agreed || ((sameTurn || (just && shown === undefined && record === hint)) && record === known && last?.sure === true);
     if (!beside && newest()) this.#known.set(pane, { ...now, record, sure, mark: awaits ? "" : mark });
     if (this.#views.get(pane)?.order === order) {
       if (showed && record !== known) this.#views.set(pane, { conversation: "", order });
@@ -660,7 +670,7 @@ export const nameOf = (record: string): string => Bun.hash(record.replace(ROLLOU
 /** A host check and the program's own live selection are both stronger than
  * text. In particular, a launch argument and a session reported by a shared
  * daemon are only hints to the list of files, never a selection. */
-async function ownerOf(agent: Agent, records: Records, running: Running, fresh: boolean): Promise<Claim> {
+async function ownerOf(agent: Agent, records: Records, running: Running, fresh: boolean): Promise<Claim | { hint: string }> {
   if (!records.holds) {
     const held = await running.held?.(agent.id, fresh);
     if (held !== undefined) return held;
@@ -670,6 +680,12 @@ async function ownerOf(agent: Agent, records: Records, running: Running, fresh: 
   const report = running.report;
   if (!report || report.agent !== agent.id || report.source !== `herdr:${agent.id}` || !report.value) return;
   return records.reported?.(running, report);
+}
+
+/** The records that may be the pane's, but for those in which a program has the last word: no terminal shows one. */
+async function candidates(records: Records, running: Running): Promise<string[]> {
+  const all = await records.of(running), fed = await Promise.all(all.map(async (record) => await records.fed?.(record).catch(() => false)));
+  return all.filter((_, at) => !fed[at]);
 }
 
 /** Discard results if a read-only view switched while the record was being read. */
