@@ -18,7 +18,7 @@ function said<Value>(told: Told, value: Value): Promise<Value> {
   return told === "tells" ? Promise.resolve(value) : Promise.reject(new Error("database is locked"));
 }
 
-test("the list of earlier conversations has all that can be read, whatever the store of one agent cannot tell (#NEW)", async () => {
+test("the list of earlier conversations has all that can be read, whatever the store of one agent cannot tell (#8881)", async () => {
   const none = (): never => { throw new Error("Only looks"); }, runtime = { kind: "herdr", type: none, open: none, change: none, watched: none, seen: none, screen: none, state: none, history: none, running: none, read: async () => ({ version: "1", workspaces: [], tabs: [], marks: new Map(), panes: [] }) } as unknown as Runtime;
   const told = fc.constantFrom<Told>("tells", "rejects", "throws"), each = fc.record({ of: told, about: told, first: told });
   let now: { of: Told; about: Told; first: Told }[] = [];

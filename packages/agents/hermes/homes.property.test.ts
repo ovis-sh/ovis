@@ -21,7 +21,7 @@ const storesOf = (isOlder: boolean): Map<string, Uint8Array> => new Map(PROFILES
 }));
 const stores = { now: storesOf(false), older: storesOf(true) };
 
-test.skipIf(process.platform !== "linux")("a Hermes has the conversation that herdr names and the skills of the folder it runs with, which its command's profile, HERMES_HOME or the profile chosen for good leads to (#NEW)", async () => {
+test.skipIf(process.platform !== "linux")("a Hermes has the conversation that herdr names and the skills of the folder it runs with, which its command's profile, HERMES_HOME or the profile chosen for good leads to (#8881)", async () => {
   const hermes = agentOf("hermes")!, records = hermes.records!, maybe = (some: string[]) => fc.constantFrom(undefined, ...some);
   const spelled = fc.constantFrom((name: string) => ["-p", name], (name: string) => ["--profile", ` ${name.toUpperCase()} `], (name: string) => [`--profile=${name}`]);
   // a word that names no profile there is means something else, as one behind `--` does
