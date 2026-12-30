@@ -167,9 +167,9 @@ export function PaneScreen(props: ScreenProps) {
     void useBoxes.get().then(({ openBy }) => openBy(link, pc, home, place, busy.current, large), () => { if (latest.current === link && location.href === href) go(link.href); }).finally(() => ask(undefined));
   }
 
-  /** As it was when they came to it: its agent may do something there before what tells that is here. */
-  const met = useRef<Came>(undefined), key = !narrow && !there && `${address}|${pane?.id}`;
-  if (!met.current?.live || met.current.key !== key) met.current = { key, pane, live: pc?.connection === "live" };
+  /** As it was when they came to it, or last out of sight: its agent may do something there before what tells that is here. */
+  const met = useRef<Came>(undefined), key = `${narrow || itsPlace}|${pc && countOf(pc)}`;
+  if (document.hidden || !met.current?.pane || met.current.key !== key) met.current = { key, pane: pc?.connection === "live" && pane };
 
   const menu = usePaneMenu(false);
   useEarlyMenu(menu !== null, usePaneMenu.get, () => `${address}|${pc && countOf(pc)}`, "tab", "pane");

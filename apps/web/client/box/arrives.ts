@@ -16,7 +16,7 @@ export function meet(before: Met | undefined, now: Met): { met: Met; isNews: boo
 }
 
 /** The pane that somebody came to, as it was then or as its PC first told of it; and what is known of it since. */
-export interface Came { key: string | false; pane: Pane | undefined; live: boolean; met?: Met }
+export interface Came { key: string; pane: Pane | false | undefined; met?: Met }
 
 /**
  * Brings the page in the browser of the PC beside the pane that somebody is at, in the workspace `home`, as its agent begins to use one there or
@@ -28,7 +28,7 @@ export function Arrives({ pc, pane, home, covered, met }: { pc: PcView; pane: Pa
     // what is kept of a PC from the last visit says nothing of what is there now
     const { current: came } = met, place = `${pc.address}|${pane.id}|${countOf(pc) ?? ""}`;
     if (pc.connection !== "live" || !came) return;
-    const next = meet(came.met ?? metOf(place, came.pane ?? pane), metOf(place, pane)), comes = next.isNews && !document.hidden && showsPages(pc);
+    const next = meet(came.met ?? metOf(place, came.pane || pane), metOf(place, pane)), comes = next.isNews && showsPages(pc);
     if (comes && (covered || isOver())) return;
     came.met = next.met;
     if (comes) bringPage(pc.address, home, pane.id);
