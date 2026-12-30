@@ -682,7 +682,7 @@ export const FILE_WAYS: Ways = {
     await image.dblclick();
     await until(async () => await wide() > fits);
   } },
-  "a picture beside a pane is shown over the whole window as one of a chat is, and another tab stands there at once": { size: { width: 1280, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
+  "a picture beside a pane is shown over the whole window as one of a chat is, and another tab stands there at once": { size: { width: 1700, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     for (const name of ["a", "b"]) pc.files.set(`${SHOP}/${name}.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="teal"/></svg>');
     const box = page.locator("[data-box]:not([hidden])"), tab = (name: string): Promise<void> => box.getByRole("navigation", { name: "Open files" }).getByRole("button", { name, exact: true }).click(), goes = (name: string): Promise<void> => page.evaluate((to) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }, `/pane/pay/file/${name}`);
     await open("/pane/pay/file/a.svg");
@@ -700,7 +700,7 @@ export const FILE_WAYS: Ways = {
     await box.getByRole("button", { name: "View larger" }).click();
     const large = page.getByRole("dialog", { name: "a.svg" });
     await see(large.getByRole("img", { name: "a.svg" }));
-    deepEqual([(await large.boundingBox())!.width, await large.getByLabel("Download").count()], [1280, 1]);
+    deepEqual([(await large.boundingBox())!.width, await large.getByLabel("Download").count()], [1700, 1]);
     // from one picture to those of the other tabs, whose tab is in sight once it is closed; a text among them is passed over
     await page.keyboard.press("Escape");
     await gone(large);
@@ -710,6 +710,7 @@ export const FILE_WAYS: Ways = {
     await tab("a.svg");
     await box.getByRole("button", { name: "View larger" }).click();
     await see(large.getByText("1 / 2"));
+    await until(() => large.evaluate((one) => (one as unknown as Element).contains(document.activeElement)));
     await page.keyboard.press("ArrowRight");
     const other = page.getByRole("dialog", { name: "b.svg" });
     await see(other.getByText("2 / 2"));
