@@ -1,8 +1,8 @@
 import { deepEqual, equal, ok } from "node:assert/strict";
 import type { Locator, Page } from "playwright-core";
-import type { Pc } from "../../../packages/wire/v1.ts";
+import type { Pc, Shape, Workspace } from "../../../packages/wire/v1.ts";
 import type { Way } from "./run.ts";
-import { fingers, keyboard, middle, wordAt } from "./ways.terminal.ts";
+import { chosen, fingers, keyboard, middle, wordAt } from "./ways.terminal.ts";
 import { rest } from "./ways.menus.ts";
 import { gone, openList, see, tap, until, type Ways } from "./ways.ts";
 
@@ -1037,6 +1037,37 @@ export const THUMB_WAYS: Ways = {
     await page.setViewportSize({ width: 874, height: 402 });
     await see(foot);
     await until(async () => { const under = (await foot.boundingBox())!.y - await bottom(); return under >= 8 && under <= 24; });
+  } },
+
+  "what stands at the end of a terminal keeps clear of the home bar that lies over it, and leaves no room for one over another pane or the line at the foot of the page": { on: "chromium", device: { platform: "MacIntel", touch: 5 }, async walk({ page, pc, open }) {
+    pc.gone("question:q1", "tab:export-tab", "tab:retry-tab");
+    pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay", "export", "retry"], tabs: ["pay-tab"] });
+    for (const pane of ["pay", "export", "retry"]) pc.terminal(pane).print("$ ");
+    const HOME = 20, own = await page.context().newCDPSession(page), split = (split: "right" | "down", first: Shape, second: Shape): Shape => ({ split, share: 0.5, first, second }), [pay, exports, retry] = ["pay", "export", "retry"].map((pane) => ({ pane })) as [Shape, Shape, Shape];
+    await own.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: HOME, bottomMax: HOME } });
+    const shapes: [many: number, shape: Shape][] = [[1, pay], [2, split("down", pay, exports)], [2, split("right", pay, exports)], [3, split("down", pay, split("right", exports, retry))], [3, split("right", split("down", pay, exports), retry)]];
+    const settings = { defaultView: "terminal" }, terminals = page.locator("[data-pane] section.terminal"), keys = page.locator("[data-pane] :is([role=group][aria-label='Terminal keys'], textarea[aria-label='Input line'])");
+    // the bar that floats, one as wide as its pane, and the line with the keys behind its button
+    for (const looks of [{ settings }, { settings: { ...settings, keyBarItems: [{ type: "key", key: "Escape" }, { type: "key", key: "Tab" }] } }, { settings: { ...settings, terminalInputMode: "line" }, "terminal-fold-key-bar": true }]) {
+      await chosen(page, looks);
+      await open("/pane/pay/terminal");
+      for (const [width, height, different] of [[390, 844, 2], [874, 402, 2], [820, 1180, 2], [1180, 820, 5]] as const) for (const [many, shape] of shapes.slice(0, different)) {
+        await page.setViewportSize({ width, height });
+        pc.put({ kind: "tab", id: "pay-tab", name: "All", shape, alone: null });
+        const seen = width > 768 ? many : 1, read = () => page.evaluate(() => [...document.querySelectorAll("[data-pane]")].map((pane) => {
+          const end = pane.firstElementChild!.getBoundingClientRect().bottom;
+          return { pane: pane.getAttribute("data-pane"), room: Math.round(end - Math.max(...[...pane.querySelectorAll("button, textarea[aria-label='Input line']")].map((one) => one.getBoundingClientRect().bottom))), end: Math.round(innerHeight - end) };
+        }));
+        await until(async () => await terminals.count() === seen && await keys.count() === seen);
+        // the page goes over to another width in a moment
+        let ends = await read();
+        for (let before = ""; JSON.stringify(ends) !== before || ends.some(({ end }) => end < 0); ends = await read()) { before = JSON.stringify(ends); await page.waitForTimeout(60); }
+        for (const { pane, room, end } of ends) {
+          const over = Math.max(0, HOME - end);
+          ok(room >= over && room <= Math.max(over, 8) + 4, `${pane} leaves ${room} px under what is pressed in it, and the home bar lies over ${over} px of it: ${JSON.stringify([width, height, shape, looks])}`);
+        }
+      }
+    }
   } },
 
   "nothing inside the list adds horizontal safe-area padding on a phone held sideways": { size: { width: 874, height: 402 }, async walk({ page, pc, open }) {
