@@ -221,6 +221,7 @@ export class Gate {
     private readonly empties: (byPerson: boolean) => void,
     /** whatever an earlier one had left behind is closed, but the keeper */
     private readonly standing: Standing,
+    private readonly reattachMs = AGAIN_MS,
   ) { this.chrome = chrome; }
 
   /**
@@ -641,7 +642,7 @@ export class Gate {
     if (tab) {
       this.lets(tab);
       if (tab.closing || Date.now() - this.left < AGAIN_MS) this.ends(tab);
-      else tab.late = setTimeout(() => aside(() => this.ends(tab)), AGAIN_MS);
+      else tab.late = setTimeout(() => aside(() => this.ends(tab)), this.reattachMs);
       return;
     }
     const { standing } = this;
