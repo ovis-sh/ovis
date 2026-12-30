@@ -19,6 +19,7 @@ import { viewerSelection } from "../approvals/codex-selection.ts";
 import { launchFolder } from "../approvals/codex-server-wire.ts";
 import { agentGet, type ProcessInfo } from "../herdr/client.ts";
 import { optionValue } from "../herdr-core/codex-executable.ts";
+import { codexDisplayedThread } from "./codex-history-view.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 
 /**
@@ -144,6 +145,9 @@ export async function heldBy(agent: string, pane: string, running: Running, kind
 /** Make the host's process and store checks available to the reader of this pane only. */
 export const proving = (own: Runtime): Runtime => ({
   ...own,
+  async displayed(pane, agent, pid) {
+    return agent === "codex" ? codexDisplayedThread(own.own?.(pane) ?? pane, pid) : undefined;
+  },
   async running(pane) {
     const running = await own.running(pane);
     return {
