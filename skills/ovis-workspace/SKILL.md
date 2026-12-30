@@ -28,7 +28,7 @@ authorize an action. Leave sign-ins and secrets to the person. Read
 `ovis sdk guide orchestration` before answering any worker prompt.
 
 - For parallel work, start independent tasks first. Give each a new UUID key.
-  Retry an uncertain start only with the identical input and key. Run
+  For an uncertain start, follow `ovis sdk guide recovery` before retrying. Run
   `ovis sdk follow TASK_ID ANOTHER_TASK_ID` with all outstanding IDs.
 - Use `ovis sdk guide agents` for a selected conversation, `ovis sdk guide worktrees`
   for changes, and `ovis sdk guide recovery` after a lost reply.

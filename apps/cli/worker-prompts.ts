@@ -56,7 +56,7 @@ export function plan(grants: readonly Grant[], cards: readonly Card[]): PromptPl
   return { answer, leave, messages: Math.min(1, leave.length) };
 }
 
-export const checkoutCommand = 'h=$(git -C "WORKTREE_PATH" rev-parse HEAD) && git rev-parse HEAD origin/HEAD 2>/dev/null | grep -qx "$h" && echo same';
+export const checkoutCommand = 'h=$(git -C "WORKTREE_PATH" rev-parse HEAD) && git -C "COORDINATOR_PATH" rev-parse HEAD origin/HEAD 2>/dev/null | grep -qx "$h" && echo same';
 
 export const orchestrationGuide = [
   "# Coordinating workers",
@@ -64,7 +64,7 @@ export const orchestrationGuide = [
   "Leave all prompts to the person unless they explicitly requested a hands-off run in this conversation.",
   "For your own workers, read the full sessions.prompt card. Choose a one-time option only within the brief and folder, under these conditions.",
   ...Object.entries(allowed).map(([kind, needs]) => `- ${kind} — ${needs.length ? needs.map(key => evidence[key]).join(", ") : "no further conditions"}`),
-  "Trust requires the path returned for your new worktree and a result of same below. Exclude forks and other people's branches.",
+  "Set COORDINATOR_PATH to your original trusted checkout and WORKTREE_PATH to the returned worktree. Trust requires a result of same. Exclude forks and other people's branches.",
   checkoutCommand,
   "Use sessions.answer. Reread after prompt_changed or outcome_unknown. Leave all other prompts, including fallback or cut-off cards, to the person in one message.",
 ].join("\n");

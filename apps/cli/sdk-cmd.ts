@@ -402,7 +402,7 @@ function kebabToSnake(key: string): string {
   return key.replace(/-/g, "_");
 }
 
-function resolvePropertyKey(rawKey: string, entry: OvisSurfaceEntry | undefined): string {
+export function resolvePropertyKey(rawKey: string, entry: OvisSurfaceEntry | undefined): string {
   if (entry === undefined) return rawKey;
   const props = entry.inputSchema.properties;
   if (Object.hasOwn(props, rawKey)) return rawKey;
@@ -557,7 +557,7 @@ interface ParsedCallCommand {
   readonly readOnly: boolean;
 }
 
-function parseCallArgs(args: readonly string[]): ParsedCallCommand {
+export function parseCallArgs(args: readonly string[]): ParsedCallCommand {
   let toolName: string | undefined;
   let entry: OvisSurfaceEntry | undefined;
   let rawInputJson: string | undefined;

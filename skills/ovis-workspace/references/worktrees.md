@@ -11,7 +11,7 @@ Choose the intended base and create a worktree with a new branch. Keep the retur
 
 ```sh
 ovis sdk call workspaces.worktrees_create --input '{"workspaceId":"WORKSPACE_ID","branch":"fix/parser","base":"origin/main","label":"fix parser","agent":{"kind":"claude","args":["--model","MODEL","--effort","high"]}}'
-ovis sdk call workspaces.worktrees_list
+ovis sdk call workspaces.worktrees_list --input '{"workspaceId":"WORKSPACE_ID"}'
 ```
 
 If creation reports `linked_worktree_source`, this checkout cannot create a linked
@@ -36,9 +36,12 @@ same worker with a new key.
 ## Clean up
 
 Remove only a worktree created in this run after its work is merged or dropped and the
-worker is idle. Check `git status --porcelain --ignored`, active panes and the checkout
-path first. Leave it for the person when unsaved files, unknown processes or an
-unmerged branch remain. Never force removal or run `git worktree prune`.
+worker is idle. Verify the checkout path and active panes, then run
+`git -C "WORKTREE_PATH" status --porcelain --ignored --untracked-files=all`.
+Removal also deletes ignored files. Treat every `!!` entry as unsaved unless a known
+install or build recreates it. Leave personal files such as `.env` and notes, unsaved
+changes, unknown processes and unmerged branches for the person. Never force removal
+or run `git worktree prune`.
 
 ```sh
 ovis sdk call workspaces.worktrees_remove --input '{"workspaceId":"WORKTREE_WORKSPACE","expectedCheckout":"WORKTREE_PATH","expectedGitId":"GIT_ID"}'

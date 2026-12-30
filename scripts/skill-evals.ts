@@ -10,6 +10,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, normalize, relative } from "node:path";
+import { parseCallArgs, resolvePropertyKey } from "../apps/cli/sdk-cmd.ts";
 import { guides } from "../apps/cli/sdk-guides.ts";
 import { plan, type Card, type Grant } from "../apps/cli/worker-prompts.ts";
 import { getSurfaceSchema, OVIS_SDK_SURFACE } from "../packages/sdk/surface-registry.ts";
@@ -42,8 +43,37 @@ export interface Result {
 const FLAG = /(?<![\w-])--[a-z][\w-]*/g;
 const categories = new Set(OVIS_SDK_SURFACE.map(({ category }) => String(category)));
 
+// Read literal example arguments without starting a shell or expanding variables.
+function exampleArgs(line: string): string[] {
+  const args: string[] = [];
+  let word = "", quote = "", started = false;
+  for (let at = 0; at < line.length; at++) {
+    const ch = line[at]!;
+    if (!quote && /\s/.test(ch)) {
+      if (started) args.push(word);
+      word = "";
+      started = false;
+      continue;
+    }
+    if (!quote && (!started && ch === "#" || /[;&|]/.test(ch))) break;
+    started = true;
+    if (ch === quote) quote = "";
+    else if (!quote && (ch === "'" || ch === '"')) quote = ch;
+    else if (quote !== "'" && ch === "\\") {
+      if (++at >= line.length) throw new Error("incomplete escape");
+      word += line[at];
+    } else word += ch;
+  }
+  if (quote) throw new Error("unclosed quote");
+  if (started) args.push(word);
+  return args;
+}
+
+const unwrapped = (text: string) => text.replace(/\\\r?\n[ \t]*/g, " ");
+
 /** Validate the CLI examples offline, including their argument objects. Never run a sample write. */
-export function sdkSurfaceProblems(text: string): string[] {
+export function sdkSurfaceProblems(source: string): string[] {
+  const text = unwrapped(source);
   const problems = new Set<string>();
   for (const [, topic] of text.matchAll(/\bovis sdk guide ([a-z][\w-]*)/g)) {
     if (!guides.has(topic!)) problems.add(`unknown guide ${topic}`);
@@ -55,15 +85,25 @@ export function sdkSurfaceProblems(text: string): string[] {
     const name = `${category}.${method}`;
     if (categories.has(category!) && !getSurfaceSchema(name)) problems.add(`unknown SDK tool ${name}`);
   }
-  for (const [, name, input] of text.matchAll(/\bovis sdk call ([\w.-]+) --input '([^']*)'/g)) {
-    const schema = getSurfaceSchema(name!);
-    if (!schema) continue;
+  const { fenced, prose } = blocks(text);
+  const check = (name: string, rest: string) => {
+    const schema = getSurfaceSchema(name);
+    if (!schema) return;
     try {
-      const parsed = schema.safeParse(JSON.parse(input!));
+      const { input } = parseCallArgs([name, ...exampleArgs(rest)]);
+      const parsed = schema.safeParse(input);
       if (!parsed.success) problems.add(`${name} --input: ${parsed.error.message}`);
-    } catch {
-      problems.add(`${name} --input: invalid JSON`);
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      problems.add(`${name} --input: ${why}`);
     }
+  };
+  for (const block of fenced) {
+    for (const [, name, rest] of block.matchAll(/^[ \t]*ovis[ \t]+sdk[ \t]+call[ \t]+([\w-]+\.[\w-]+)(.*)$/gm)) check(name!, rest!);
+  }
+  // Inline tool names alone describe the API. Validate explicit input examples too.
+  for (const [, name, input] of prose.matchAll(/\bovis[ \t]+sdk[ \t]+call[ \t]+([\w.-]+)[ \t]+(--input[ \t]+'[^']*')/g)) {
+    check(name!, input!);
   }
   return [...problems];
 }
@@ -98,14 +138,20 @@ export function namedCommands(skill: string): Map<string, Set<string>> {
   const { fenced, prose } = blocks(skill);
   const snippets = [
     // a line ending in a backslash goes on in the next one
-    ...fenced.map((block) => block.replace(/\\\n\s*/g, " ")),
+    ...fenced.map(unwrapped),
     ...[...prose.matchAll(/`([^`]+)`/g)].map((match) => match[1]!.replace(/\s+/g, " ")),
   ];
   const named = new Map<string, Set<string>>();
   const add = (name: string, args: string) => {
     const flags = named.get(name) ?? new Set<string>();
+    const tool = name === "ovis sdk" ? /^\s*call\s+([\w.-]+)/.exec(args)?.[1] : undefined;
+    const entry = tool && OVIS_SDK_SURFACE.find(item => item.name === tool);
     // the JSON of --input is a tool's: a flag in it is one of the agent it starts
-    for (const flag of args.replace(/(--input\s+)'[^']*'/g, "$1").matchAll(FLAG)) flags.add(flag[0]);
+    for (const flag of args.replace(/(--input\s+)'[^']*'/g, "$1").matchAll(FLAG)) {
+      const key = flag[0].slice(2).replace(/^no-/, "");
+      if (entry && Object.hasOwn(entry.inputSchema.properties, resolvePropertyKey(key, entry))) continue;
+      flags.add(flag[0]);
+    }
     named.set(name, flags);
   };
   // a flag goes with the command until the shell starts another one: each line, and each part of it after &&, ||, ; or &

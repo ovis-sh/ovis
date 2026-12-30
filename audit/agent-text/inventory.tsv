@@ -527,12 +527,12 @@ packages/crypto/vendor/paseo-e2ee/README.md	document	3005	3005	REJ	0	0	0	0
 scripts/self-hosted-runner/README.md	document	23914	23914	REJ	0	0	0	0
 skills/ovis-setup/SKILL.md	distributed-skill	8496	3984	REJ	0	0	6	0
 skills/ovis-setup/evals/evals.json	skill-asset	1584	1584	E	0	0	0	0
-skills/ovis-workspace/SKILL.md	distributed-skill	13057	2383	REJ	0	3	6	0
+skills/ovis-workspace/SKILL.md	distributed-skill	13057	2393	REJ	0	3	6	0
 skills/ovis-workspace/evals/evals.json	skill-asset	16589	4094	E	0	0	0	0
-skills/ovis-workspace/references/agents.md	distributed-skill	5875	1033	REJ	0	0	0	0
+skills/ovis-workspace/references/agents.md	distributed-skill	5875	1032	REJ	0	0	0	0
 skills/ovis-workspace/references/browser.md	distributed-skill	15408	4282	REJ	0	0	0	0
 skills/ovis-workspace/references/machines.md	distributed-skill	3524	1056	REJ	0	0	0	0
 skills/ovis-workspace/references/orchestration.md	distributed-skill	6529	0	REJ	0	6	0	0
-skills/ovis-workspace/references/recovery.md	distributed-skill	6470	2113	REJ	0	0	0	0
+skills/ovis-workspace/references/recovery.md	distributed-skill	6470	2547	REJ	0	0	0	0
 skills/ovis-workspace/references/sdk.md	distributed-skill	2584	1318	REJ	0	0	0	0
-skills/ovis-workspace/references/worktrees.md	distributed-skill	9630	2420	REJ	0	0	0	0
+skills/ovis-workspace/references/worktrees.md	distributed-skill	9630	2650	REJ	0	0	0	0

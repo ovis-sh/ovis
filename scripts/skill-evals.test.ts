@@ -156,6 +156,22 @@ describe("skill evals", () => {
     }
   });
 
+  test("checks missing and wrapped inputs with the CLI's field overrides and quoting", async () => {
+    const fenced = (args: string) => ["```sh", `ovis sdk call ${args}`, "```"].join("\n");
+    const list = "workspaces.worktrees_list";
+    expect(sdkSurfaceProblems(`Use \`ovis sdk call ${list}\` to inspect them.`)).toEqual([]);
+    expect(sdkSurfaceProblems(fenced(list))[0]).toContain("workspaceId");
+    expect(sdkSurfaceProblems(fenced("machines.list"))).toEqual([]);
+    expect(sdkSurfaceProblems(fenced(list + ' --workspace-id "work space"'))).toEqual([]);
+    expect(sdkSurfaceProblems(fenced("tasks.read --input '{}' --id=T"))).toEqual([]);
+    const wrapped = (json: string) => fenced("tasks.read \\\n    --input    '" + json + "'");
+    expect(sdkSurfaceProblems(wrapped('{"id":"T"}'))).toEqual([]);
+    expect(sdkSurfaceProblems(wrapped('{"paneId":"P"}'))[0]).toContain("tasks.read --input");
+    expect(sdkSurfaceProblems(fenced("tasks.read --id 'unterminated"))[0]).toContain("unclosed quote");
+    const evals = { commands: [{ name: "ovis sdk", help: help("Usage: ovis sdk call <toolName> [--key value]") }] };
+    expect(await problems(evals, fenced(list + " --workspace-id W"))).toEqual([]);
+  });
+
   test("rejects unknown names, malformed JSON and an argument belonging to a different tool", () => {
     expect(sdkSurfaceProblems("Run `ovis sdk guide missing`")).toEqual(["unknown guide missing"]);
     expect(sdkSurfaceProblems("Try `ovis sdk describe missing.tool` or `sessions.unknown`")).toEqual([
@@ -163,7 +179,7 @@ describe("skill evals", () => {
     ]);
     const command = (input: string) => sdkSurfaceProblems(`ovis sdk call tasks.read --input '${input}'`);
     expect(command('{"id":"T"}')).toEqual([]);
-    expect(command('{"id":}')).toEqual(["tasks.read --input: invalid JSON"]);
+    expect(command('{"id":}')[0]).toContain("--input requires valid JSON");
     expect(command('{"paneId":"P"}')[0]).toContain("tasks.read --input");
     expect(command('{"id":"T","force":true}')[0]).toContain("tasks.read --input");
   });
@@ -195,7 +211,11 @@ describe("coordinated runs by the typed workspace policy", () => {
     const says = (base: string, name: string) => {
       const path = join(dir, name);
       git(own, "worktree", "add", "-q", "-b", name, path, base);
-      return Bun.spawnSync(["sh", "-c", checkoutCommand.replace("WORKTREE_PATH", path)], { cwd: own }).stdout.toString().trim();
+      const command = checkoutCommand.replace("WORKTREE_PATH", path).replace("COORDINATOR_PATH", own);
+      const checkFrom = (cwd: string) => Bun.spawnSync(["sh", "-c", command], { cwd }).stdout.toString().trim();
+      const trusted = checkFrom(own);
+      expect(checkFrom(path)).toBe(trusted);
+      return trusted;
     };
     expect([says("HEAD", "a"), says("origin/main", "b"), says("fork-pr", "c")]).toEqual(["same", "same", ""]);
     // a repository that does not know its default branch still knows its own commit

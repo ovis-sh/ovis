@@ -1,8 +1,10 @@
 # Recovering work
 
 An unanswered write may have succeeded. Read the task or job on the original PC.
-For `tasks.start`, `tasks.assign` and `jobs.start`, use identical input and the
-original key for any retry. For other writes, check the effect before trying again.
+For `tasks.start`, `tasks.assign` and `jobs.start`, reuse identical input and the
+original key only within the journal's 24-hour retention window. An expired key can
+launch new work. If the record is missing or expired, inspect the original worker
+or output before resubmitting. Check the effect of other writes before retrying.
 
 | Event | Recovery |
 | --- | --- |
@@ -32,8 +34,15 @@ by the error. Never repeat a delegation on the strength of an in-memory key.
 
 ## A prompt left in the box
 
-Only press Enter in a tab you opened in this run, and only after `sessions.list`, the
-conversation, and `terminals.read` prove that the box contains your exact unsent
-prompt and no card or menu. Read those three states again immediately before the key.
-One unchanged Enter is the limit. A person's tab or any extra text stays in the final
-message.
+Only in a tab you opened this run, use `sessions.list` to confirm the same idle
+worker and target. Check `sessions.read` back to the assignment. If the prompt
+already appears as a turn, follow that task. Otherwise read the live screen, even
+when the visible viewport is scrolled.
+
+```sh
+ovis sdk call terminals.read --input '{"paneId":"WORKER_PANE","source":"detection"}'
+```
+
+Repeat the identity and live screen checks immediately before pressing Enter once.
+Require the complete, unchanged unsent prompt including the task ID, with no other
+text, card or menu. If anything is unclear, leave the tab for the person.

@@ -21,7 +21,9 @@ reads = defaultdict(Counter)
 startup, front = Counter(), Counter()
 sha = lambda b: hashlib.sha256(b).hexdigest()
 load = lambda path: json.loads(path.read_bytes())
-date = datetime.datetime.fromisoformat
+def date(value):
+    return datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+
 base = load(here/"relay/plan.json")["snapshot"]
 
 def task(name):

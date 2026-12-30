@@ -9,7 +9,7 @@ ovis sdk call tasks.assign --input '{"from":"YOUR_PANE","to":"WORKER_PANE","agen
 ovis sdk follow TASK_ID
 ```
 
-Retry a lost response with identical input and key. For new work, recheck the
+For a lost response use `ovis sdk guide recovery`. For new work, recheck the
 target and use a fresh key. If the conversation changed, leave the tab alone.
 `sessions.delegate` requests a plain reply without a tracked task. Its key does
 not survive a host restart.
