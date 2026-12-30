@@ -33,7 +33,7 @@ interface Entry {
   waiters: number;
   ends: HistoryEnd[];
   /** The commands the last caller had not seen end (claudeSubagentState's `needed`): their ends outlast MAX_ENDS. */
-  needed: ReadonlySet<string>;
+  needed: ReadonlyMap<string, number>;
   queued: boolean;
   listeners: Set<() => void>;
   failures: number;
@@ -119,7 +119,7 @@ const sameVersion = (a: HistoryVersion, b: HistoryVersion): boolean => a.id === 
 const checkedNow = (entry: Entry): boolean => entry.checked !== null && sameVersion(entry.checked, entry.version)
   && entry.checkedFrom - entry.checked.mtimeMs >= RACY_MS && Date.now() >= entry.checkedFrom;
 
-export function commandHistory(path: string, limit: number, schedule = true, needed?: ReadonlySet<string>, since = Infinity): HistoryEvidence | null {
+export function commandHistory(path: string, limit: number, schedule = true, needed?: ReadonlyMap<string, number>, since = Infinity): HistoryEvidence | null {
   const version = historyVersion(path);
   if (version === null) return null;
   let entry = entries.get(path);
@@ -133,7 +133,7 @@ export function commandHistory(path: string, limit: number, schedule = true, nee
     }
     entry = {
       path, session: basename(path, ".jsonl"), version, limit, offset: 0, skipping: false, cutAt: null, spans: [], checked: null, checkedThrough: 0, checkedFrom: -Infinity, checkedTick: -Infinity, check: null,
-      checkedAt: -Infinity, whole: 0, lastGrewAt: -Infinity, dirtySince: -Infinity, scanNext: false, checks: 0, wanted: 0, waiters: 0, ends: [], needed: new Set(), queued: false, listeners: new Set(), failures: 0, retryAt: 0, timer: null, turns: 0, restarts: 0, leasing: null,
+      checkedAt: -Infinity, whole: 0, lastGrewAt: -Infinity, dirtySince: -Infinity, scanNext: false, checks: 0, wanted: 0, waiters: 0, ends: [], needed: new Map(), queued: false, listeners: new Set(), failures: 0, retryAt: 0, timer: null, turns: 0, restarts: 0, leasing: null,
     };
   }
   entries.set(path, entry);
@@ -151,7 +151,7 @@ export function commandHistory(path: string, limit: number, schedule = true, nee
   return found;
 }
 
-function evidence(entry: Entry, limit: number, needed: ReadonlySet<string> | undefined, since: number): HistoryEvidence {
+function evidence(entry: Entry, limit: number, needed: ReadonlyMap<string, number> | undefined, since: number): HistoryEvidence {
   const wanted = needed === undefined ? entry.ends : entry.ends.filter((end) => needed.has(end.id));
   const checked = entry.checked !== null && entry.checkedThrough >= entry.offset;
   // a rewrite that also grew the transcript passes sameHistory, and a same-size one within a
@@ -556,10 +556,10 @@ function trimEnds(entry: Entry): void {
  * of background commands (one Claude with many subagents) would otherwise lose the end of a long-running one, which then
  * counted as running for good.
  */
-function newest(ends: HistoryEnd[], needed: ReadonlySet<string>): HistoryEnd[] {
+function newest(ends: HistoryEnd[], needed: ReadonlyMap<string, number>): HistoryEnd[] {
   if (ends.length <= MAX_ENDS) return ends;
   const cut = ends.length - MAX_ENDS;
-  return ends.filter((end, at) => at >= cut || needed.has(end.id));
+  return ends.filter((end, at) => at >= cut || end.at >= (needed.get(end.id) ?? Infinity));
 }
 
 function terminals(entry: Entry, bytes: Buffer, from: number, to: number, stop: number): number {

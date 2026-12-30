@@ -361,9 +361,11 @@ async function heldInStore(path: string, identity: string): Promise<boolean> {
     const linked = projects?.isSymbolicLink() === true;
     if (linked) {
       if (!ownUid(projects.uid)) return false;
-      named = await realpath(link);
-      // realpath asks the name again, so the link must still be the one whose owner was checked: one moved away and
-      // put back meanwhile keeps its inode, but not its ctime
+      // Resolve the observed target independently of the link. A rename and restore can
+      // happen within a single filesystem timestamp tick.
+      const target = await readlink(link);
+      named = await realpath(nodePath.resolve(dirname(link), target));
+      if (await realpath(link) !== named || await readlink(link) !== target) return false;
       const now = await lstat(link, { bigint: true });
       if (now.dev !== projects.dev || now.ino !== projects.ino || now.ctimeNs !== projects.ctimeNs) return false;
       folders.shift();

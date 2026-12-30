@@ -1422,7 +1422,6 @@ describe("CLAUDE_CONFIG_DIR", () => {
       const projects = join(store, "projects");
       symlinkSync(target, projects, "dir");
       const path = join(projects, claudeProjectDir(cwd), `${SESSION}.jsonl`);
-      await Bun.sleep(20); // a kernel may count a ctime in ticks of up to 10 ms
       // there while the transcript is opened and while the link is resolved, and gone at each look at its owner
       const { out, back } = swap("projects");
       around(path, Infinity, out, back);
