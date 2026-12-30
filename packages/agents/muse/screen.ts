@@ -213,6 +213,9 @@ function waits(screen: Screen): boolean {
 
 export const question = (screen: Screen): Asked | null | false => (listOn(screen) ?? formOn(screen))?.asked ?? (waits(screen) ? UNREADABLE : asides(screen) ? false : null);
 
+/** Another number for each look at a question that takes no key yet. */
+let looks = 0;
+
 export function press(screen: Screen, choice: Choice): Press | null {
   const list = listOn(screen), form = list ? null : formOn(screen), chosen = choice.options.map((id) => (list ?? form)?.asked.options.findIndex((option) => option.id === id) ?? -1);
   if (chosen.includes(-1)) return null;
@@ -220,7 +223,7 @@ export function press(screen: Screen, choice: Choice): Press | null {
   if (!list || chosen.length !== 1 || choice.text) return null;
   const [row] = chosen as [number], { cursor, numbers, soon } = list;
   // no two looks agree until it takes a key, so none goes in before
-  if (numbers) return { at: soon ? `soon ${performance.now()}` : "", key: String(row + 1), last: true };
+  if (numbers) return { at: soon ? `soon ${++looks}` : "", key: String(row + 1), last: true };
   return { at: String(cursor), ...cursor === row ? { key: "enter", last: true } : { key: row > cursor ? "down" : "up" } };
 }
 

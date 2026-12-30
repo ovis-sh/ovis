@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { Records } from "../agent.ts";
@@ -163,11 +163,17 @@ function ran(event: Json, run: unknown, at: number | null): Told[] {
   }
 }
 
+const PATCH = /[\\/]sessions[\\/]\d{4}[\\/]\d\d[\\/]\d\d[\\/][\da-f-]{36}[\\/]tool-outputs[\\/](?:[\w-]+[\\/]){0,3}[\w-]+-tool_patch\.json$/, MOST_PATCH = 8 * 1024 * 1024;
 /** The lines that an edit put in and took out, which stand in a small file of its own beside the record: only there each path is whole. */
 function patched({ kind, path }: Json): Told[] {
-  if (kind !== "tool_patch" || !/[\\/]tool-outputs[\\/].*-tool_patch\.json$/.test(path)) return [];
-  const files = jsonOf(readFileSync(path, "utf8"))["files"] as Json[];
-  return [{ type: "edited", edits: files.map(({ path, hunks }) => ({ [hunks.length === 1 && hunks[0].oldLines === 0 ? "added" : "changed"]: path, patch: hunks })) }];
+  // the record says where, and is taken at its word only for a file of a conversation
+  if (kind !== "tool_patch" || !PATCH.test(path)) return [];
+  let files: Json[];
+  try {
+    const { size } = lstatSync(path);
+    files = size > MOST_PATCH ? [] : jsonOf(readFileSync(path, "utf8"))["files"] as Json[];
+  } catch { return []; }
+  return files.length === 0 ? [] : [{ type: "edited", edits: files.map(({ path, hunks }) => ({ [hunks.length === 1 && hunks[0].oldLines === 0 ? "added" : "changed"]: path, patch: hunks })) }];
 }
 
 function tell(line: Json): Told[] {
@@ -216,7 +222,7 @@ const kept = jsonlRecords({ of, tell, place, about, steers: true });
 const helpers = new Map<string, string>();
 export const records: Records = {
   ...kept, holds: true,
-  own: async (running) => await ownRecord(running, running.past ? [] : await homes(running)),
+  own: async (running, _records, fresh) => await ownRecord(running, running.past ? [] : await homes(running), fresh),
   async helper(record, task) {
     const is = (line: Json): boolean => line["payload_type"] === "subagent.control.child_session_bound" && line["payload"].record.subagent_id === task;
     let child = helpers.get(task);

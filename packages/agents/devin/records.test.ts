@@ -1,11 +1,11 @@
 import { Database } from "bun:sqlite";
 import { beforeEach, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Entry } from "../../wire/v1.ts";
 import type { Json } from "../jsonl.ts";
-import { heldBy, parentsIn } from "./locks.ts";
+import { heldBy, knownIn } from "./locks.ts";
 import { records } from "./records.ts";
 
 const root = mkdtempSync(join(tmpdir(), "devin-")), file = join(root, "cli", "sessions.db"), locks = join(root, "cli", "session_locks"), record = `${file}#red-fox`;
@@ -221,17 +221,25 @@ it("keeps what was said first as a conversation grows, and looks for it again wh
   expect(await first()).toBe("Sweep the yard");
 });
 
-it("knows a pane's conversation by the lock of its process, also before anything was said there", async () => {
-  const pane = { folder: "/shop", processes: [{ pid: 999_999_999, argv: ["devin"] }], session: null };
-  expect(await records.own!(pane, [])).toBeUndefined();
-  writeFileSync(join(locks, "red-fox.lock"), "999999999\n");
-  writeFileSync(join(locks, "old-owl.lock"), "999999998\n");
-  expect(await records.own!(pane, [])).toBe(record);
-  expect(await records.own!({ ...pane, past: true }, [])).toBeUndefined();
-  rmSync(join(locks, "red-fox.lock"));
-  writeFileSync(join(locks, "new-hen.lock"), "999999999\n");
-  expect(await records.own!(pane, [])).toEqual({ begun: `${file}#new-hen` });
-  expect(await heldBy(locks, [...pane.processes, { pid: 999_999_998, argv: [] }])).toBeNull();
+it.skipIf(process.platform === "win32")("knows a pane's conversation by the lock of its process, also before anything was said there", async () => {
+  await using devin = Bun.spawn(["sleep", "60"]);
+  await using other = Bun.spawn(["sleep", "60"]);
+  const pane = { folder: "/shop", processes: [{ pid: devin.pid, argv: ["devin"] }], session: null }, lock = (id: string, pid: number): string => { const path = join(locks, `${id}.lock`); writeFileSync(path, `${pid}\n`); return path; };
+  expect(await records.own!(pane, [], true)).toBeUndefined();
+  const held = lock("red-fox", devin.pid);
+  lock("old-owl", other.pid);
+  expect(await records.own!(pane, [], true)).toBe(record);
+  expect(await records.own!({ ...pane, past: true }, [], true)).toBeUndefined();
+  expect(await heldBy(locks, [...pane.processes, { pid: other.pid, argv: [] }], true)).toBeNull();
+  // the file of one that had this number before stays there when it has ended, and one whose process is gone tells nothing
+  const before = Date.now() / 1_000 - 3_600;
+  utimesSync(held, before, before);
+  expect(await records.own!(pane, [], true)).toBeUndefined();
+  expect(await heldBy(locks, [{ pid: 999_999_999, argv: ["devin"] }], true)).toBeUndefined();
+  rmSync(held);
+  lock("new-hen", devin.pid);
+  expect(await records.own!(pane, [], true)).toEqual({ begun: `${file}#new-hen` });
+  for (const id of ["old-owl", "new-hen"]) rmSync(join(locks, `${id}.lock`));
 });
 
 it.skipIf(process.platform === "win32")("finds the process below the one in the pane that has the lock", async () => {
@@ -242,13 +250,14 @@ it.skipIf(process.platform === "win32")("finds the process below the one in the 
   await using other = Bun.spawn(["/bin/sh", "acp"], { cwd: folder, stdin: "pipe", stdout: "ignore" });
   mkdirSync(join(folder, "locks"));
   writeFileSync(join(folder, "locks", "red-fox.lock"), `${child.pid}\n`);
-  // its number was another one's before
   writeFileSync(join(folder, "locks", "old-owl.lock"), `${other.pid}\n`);
   expect(await heldBy(join(folder, "locks"), [{ pid: process.pid, argv: ["devin"] }], true)).toBe("red-fox");
   expect(await heldBy(join(folder, "locks"), [{ pid: other.pid, argv: ["devin"] }], true)).toBe("old-owl");
   rmSync(folder, { recursive: true });
 });
 
-it("reads who is above whom from what ps says", () => {
-  expect([...parentsIn("  812   800 /Users/sam/.local/share/devin/cli/_versions/3000.18.13/bin/devin acp --process-model=in-process\n  900   800 /bin/zsh -c devin\n")]).toEqual([[812, 800]]);
+it("reads from what ps says who is above whom, and since when it runs", () => {
+  const now = 1_000_000_000;
+  expect([...knownIn("  812   800    01:05 /Users/sam/.local/share/devin/cli/_versions/3000.18.13/bin/devin acp --process-model=in-process\n  900   800 1-02:00:00 /bin/zsh -c devin\n", now)])
+    .toEqual([[812, { above: 800, began: now - 65_000, holds: true }], [900, { above: 800, began: now - 93_600_000, holds: false }]]);
 });

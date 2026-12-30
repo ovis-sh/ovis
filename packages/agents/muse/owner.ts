@@ -10,7 +10,7 @@ const TAIL = 64 * 1024, HEAD = 16 * 1024 * 1024;
 /** `ps` tells whole seconds. */
 const SLACK_MS = 2_000;
 
-/** When a process began; 0 where nobody tells. That stays, but the number may be another one's later. */
+/** When a process began; 0 where nobody tells: then nothing is known to be its own, as a lock stays when its process has ended, and the number may be another one's by now. */
 const starts = new Map<string, { at: number; began: Promise<number> }>(), KEPT_MS = 30_000;
 function startOf(pid: number, argv: readonly string[]): Promise<number> {
   const key = [pid, ...argv].join(" "), known = starts.get(key);
@@ -86,13 +86,24 @@ async function folderOf(home: string, id: string): Promise<string | null> {
   return null;
 }
 
+interface Open { record: string; side: boolean }
+/** One that runs for weeks has many days of conversations, and is looked at every second: what was found counts for a moment, but not for what is typed. */
+const looked = new Map<string, { at: number; found: Promise<Open[]> }>(), LOOK_MS = 2_000;
 /** The conversations that this process has open, of all that were made since it began: the last one it has not left, and a side chat beside that. */
-export async function openIn({ processes }: Pick<Running, "processes">, homes: readonly string[]): Promise<{ record: string; side: boolean }[]> {
-  const found: { record: string; side: boolean }[] = [];
+export function openIn({ processes }: Pick<Running, "processes">, homes: readonly string[], fresh = false): Promise<Open[]> {
+  const key = JSON.stringify([processes, homes]), last = looked.get(key);
+  if (last && !fresh && Date.now() - last.at < LOOK_MS) return last.found;
+  const found = lookIn(processes, homes);
+  if (looked.size > 200) looked.clear();
+  looked.set(key, { at: Date.now(), found });
+  found.catch(() => looked.delete(key));
+  return found;
+}
+async function lookIn(processes: Running["processes"], homes: readonly string[]): Promise<Open[]> {
+  const found: Open[] = [];
   for (const { pid, argv } of processes) {
     const since = await startOf(pid, argv);
-    // nobody looks through years of them where that is not known
-    for (const day = new Date(since || Date.now()); day.getTime() < Date.now() + DAY_MS; day.setDate(day.getDate() + 1)) for (const home of homes) {
+    if (since) for (const day = new Date(since); day.getTime() < Date.now() + DAY_MS; day.setDate(day.getDate() + 1)) for (const home of homes) {
       const place = join(home, "sessions", dayNamed(day));
       for (const name of await names(place)) {
         const record = join(place, name, "session.jsonl");
@@ -108,11 +119,11 @@ export async function openIn({ processes }: Pick<Running, "processes">, homes: r
  * stays behind where somebody goes back to an earlier message, which begins a new one: then the locks tell. A side chat has
  * one too, and the conversation it is beside goes on.
  */
-export async function ownRecord({ processes, past }: Pick<Running, "processes" | "past">, homes: readonly string[]): Promise<Claim> {
+export async function ownRecord({ processes, past }: Pick<Running, "processes" | "past">, homes: readonly string[], fresh = false): Promise<Claim> {
   if (past) return undefined;
   for (const { pid, argv } of processes) {
     const since = await startOf(pid, argv);
-    for (const home of homes) {
+    if (since) for (const home of homes) {
       const id = await listed(home, pid, since);
       if (!id) continue;
       const folder = await folderOf(home, id), record = join(folder ?? join(home, "sessions", dayOf(id), id), "session.jsonl");
@@ -120,6 +131,6 @@ export async function ownRecord({ processes, past }: Pick<Running, "processes" |
       if (await holds(folder, pid, since) && !await isLeft(record)) return record;
     }
   }
-  const open = (await openIn({ processes }, homes)).filter(({ side }) => !side);
+  const open = (await openIn({ processes }, homes, fresh)).filter(({ side }) => !side);
   return open.length > 1 ? null : open[0]?.record;
 }

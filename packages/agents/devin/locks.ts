@@ -28,35 +28,45 @@ async function locksIn(folder: string): Promise<{ id: string; pid: number; at: n
 
 const isHolder = (argv: string): boolean => /(?:^|[\\/])devin(?:\.exe)?[\0 ]acp(?:[\0 ]|$)/.test(argv);
 
-/** The process above, of each of these that holds a conversation for another one. */
-async function linuxParents(pids: readonly number[]): Promise<Map<number, number>> {
-  return new Map((await Promise.all(pids.map(async (pid): Promise<[number, number][]> => {
+/** Whose child a process is, since when it runs, and whether it is one that holds a conversation for another one. */
+interface Known { above: number; began: number; holds: boolean }
+async function onLinux(pids: readonly number[]): Promise<Map<number, Known>> {
+  const now = Date.now(), up = parseFloat(await readFile("/proc/uptime", "utf8").catch(() => ""));
+  return new Map((await Promise.all(pids.map(async (pid): Promise<[number, Known][]> => {
     try {
-      const [told, argv] = await Promise.all([readFile(`/proc/${pid}/stat`, "utf8"), readFile(`/proc/${pid}/cmdline`, "utf8")]), above = /^.*\) \S+ (\d+)/s.exec(told)?.[1];
-      return above && isHolder(argv) ? [[pid, Number(above)]] : [];
+      const [told, argv] = await Promise.all([readFile(`/proc/${pid}/stat`, "utf8"), readFile(`/proc/${pid}/cmdline`, "utf8")]), [, above, ticks] = /^.*\) \S+ (\d+) (?:\S+ ){17}(\d+)/s.exec(told) ?? [];
+      return above && up ? [[pid, { above: Number(above), began: now - (up - Number(ticks) / 100) * 1_000, holds: isHolder(argv) }]] : [];
     } catch { return []; }
   }))).flat());
 }
-/** What `ps -o pid=,ppid=,command=` says, a line for each that still runs. */
-export const parentsIn = (ps: string): Map<number, number> => new Map(ps.split("\n").flatMap((line): [number, number][] => { const [, pid, above, argv] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? []; return argv && isHolder(argv) ? [[Number(pid), Number(above)]] : []; }));
-let asked: { of: string; at: number; parents: Promise<Map<number, number>> } | undefined;
+/** What `ps -o pid=,ppid=,etime=,command=` says at `now`, a line for each that still runs. */
+export const knownIn = (ps: string, now: number): Map<number, Known> => new Map(ps.split("\n").flatMap((line): [number, Known][] => {
+  const [, pid, above, days = 0, hours = 0, minutes, seconds, argv] = /^\s*(\d+)\s+(\d+)\s+(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)\s+(.*)$/.exec(line) ?? [];
+  return argv === undefined ? [] : [[Number(pid), { above: Number(above), began: now - (((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * 60 + Number(seconds)) * 1_000, holds: isHolder(argv) }]];
+}));
+let asked: { of: string; at: number; all: Promise<Map<number, Known>> } | undefined;
 /** Several panes are looked at each second, and all of them are told by one answer. */
-function darwinParents(pids: readonly number[], fresh: boolean): Promise<Map<number, number>> {
+function onDarwin(pids: readonly number[], fresh: boolean): Promise<Map<number, Known>> {
   const of = pids.toSorted((a, b) => a - b).join();
-  if (!fresh && asked?.of === of && Date.now() - asked.at < 2_000) return asked.parents;
-  const parents = (async () => {
-    const child = Bun.spawn(["/bin/ps", "-ww", "-o", "pid=,ppid=,command=", "-p", of], { stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 3_000 });
-    return parentsIn(await new Response(child.stdout).text());
-  })().catch(() => new Map<number, number>());
-  asked = { of, at: Date.now(), parents };
-  return parents;
+  if (!fresh && asked?.of === of && Date.now() - asked.at < 2_000) return asked.all;
+  const all = (async () => {
+    const now = Date.now(), child = Bun.spawn(["/bin/ps", "-ww", "-o", "pid=,ppid=,etime=,command=", "-p", of], { env: { LC_ALL: "C" }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 3_000 });
+    return knownIn(await new Response(child.stdout).text(), now);
+  })().catch(() => new Map<number, Known>());
+  asked = { of, at: Date.now(), all };
+  return all;
 }
+/** `ps` tells whole seconds. */
+const SLACK_MS = 2_000;
 
-/** The conversation that these processes have open: null where they have several, undefined where nothing tells of one. */
+/**
+ * The conversation that these processes have open: null where they have several, undefined where nothing tells of one. A file
+ * that is older than the process of its number is of one that had that number before; so may be one whose process nobody knows.
+ */
 export async function heldBy(folder: string, processes: Running["processes"], fresh = false): Promise<string | null | undefined> {
-  const front = new Set(processes.map(({ pid }) => pid)), locks = front.size > 0 ? await locksIn(folder) : [], others = locks.flatMap(({ pid }) => front.has(pid) ? [] : [pid]);
-  const parents = others.length === 0 ? new Map<number, number>() : process.platform === "linux" ? await linuxParents(others) : process.platform === "darwin" ? await darwinParents(others, fresh) : new Map<number, number>();
-  const own = locks.filter(({ pid }) => front.has(pid) || front.has(parents.get(pid) ?? 0)).sort((a, b) => b.at - a.at);
+  const front = new Set(processes.map(({ pid }) => pid)), locks = front.size > 0 ? await locksIn(folder) : [], pids = [...new Set(locks.map(({ pid }) => pid))];
+  const known = pids.length === 0 ? new Map<number, Known>() : process.platform === "linux" ? await onLinux(pids) : process.platform === "darwin" ? await onDarwin(pids, fresh) : new Map<number, Known>();
+  const own = locks.filter(({ pid, at }) => { const is = known.get(pid); return is && at >= is.began - SLACK_MS && (front.has(pid) || (is.holds && front.has(is.above))); }).sort((a, b) => b.at - a.at);
   // one process that went from one to the next has written the last one last
   return own.some(({ pid }) => pid !== own[0]!.pid) ? null : own[0]?.id;
 }
