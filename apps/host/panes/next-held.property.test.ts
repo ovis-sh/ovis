@@ -4,10 +4,12 @@
  * processes run; only the runtime, and the process table of Windows, are stand-ins.
  */
 import { afterAll, afterEach, beforeAll, expect, it, mock, setSystemTime, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { agentOf } from "../../../packages/agents/index.ts";
 import { Chats, nameOf } from "../../../packages/api/chats.ts";
+import { createNext } from "../../../packages/api/index.ts";
 import type { Runtime } from "../../../packages/api/runtime.ts";
 import { fc } from "../../../packages/protocol/property.test-helpers.ts";
 import { claudeProjectDir, forgetClaudeSessions } from "../agents/claude/claude-store.ts";
@@ -295,4 +297,39 @@ it.skipIf(!isLinux)("shows of a Claude whose conversation went on in the backgro
     [seen, settled("opens its own", "says", "a second terminal opens another")], [seen, []], [seen, settled("opens another")], [{ ...seen, keeps: false, begins: "with one in the background, by `/resume`" }, []],
     [{ ...seen, keeps: false, begins: "in its own conversation" }, [{ what: "leaves it", late: false, same: true }]],
   ] });
+});
+
+it.skipIf(!isLinux)("goes on with no conversation outside of the sandbox that Claude runs in there, and says why (#4796)", async () => {
+  const bin = join(root, "bin"), claude = agentOf("claude")!, was = { ...claude }, words = { bare: ["claude"], sandboxed: ["node", "/opt/srt/cli.js", "claude"] };
+  mkdirSync(bin);
+  copyFileSync(Bun.which("sleep")!, join(bin, "claude"));
+  const itself = Bun.spawn([join(bin, "claude"), "600"], { env: { HOME: root, HERDR_AGENT: "claude" }, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  running.push(itself.pid);
+  mkdirSync(join(root, "stores", "of the sandbox"), { recursive: true });
+  /** What the Claude of a pane runs in, and whether its conversations are where a new one looks for them. */
+  const AROUND: Readonly<Record<string, { processes: Process[]; keeps: boolean }>> = {
+    "nothing": { processes: [{ pid: front, argv: words.bare }], keeps: false }, "nothing, though herdr is told its name": { processes: [{ pid: itself.pid, argv: words.bare }], keeps: false },
+    "a sandbox": { processes: [{ pid: wrapper, argv: words.sandboxed }], keeps: true }, "a sandbox that calls itself claude": { processes: [{ pid: wrapper, argv: words.bare }], keeps: true },
+    "a sandbox with a store of its own": { processes: [{ pid: (await waits({ HERDR_AGENT: "claude", CLAUDE_CONFIG_DIR: join(root, "stores", "of the sandbox") }))[0], argv: words.sandboxed }], keeps: false },
+  };
+  // one that is on every PC, and is looked for only now
+  Object.assign(claude, { start: () => ["expr"] });
+  setSystemTime(Date.now() + 61_000);
+  let panes: { id: string; folder: string; around: string }[] = [], opened = 0;
+  const none = (): never => { throw new Error("Nothing else is asked for"); }, state = join(root, "state");
+  mkdirSync(state);
+  const next = createNext(proving({
+    kind: "herdr", open: none, watched: none, seen: none, type: none, state: none, history: none, screen: async () => { throw new Error("it closed again"); }, change: async () => { opened++; return "new"; },
+    read: async () => ({ version: "1", tabs: [], marks: new Map(), workspaces: [{ kind: "workspace", id: "w", name: "Shop", folder: root, tabs: [], panes: panes.map(({ id }) => id) }], panes: panes.map(({ id, folder }) => ({ kind: "pane", id, folder, agent: null, status: "idle", given: null, titled: null, terminal: id })) }),
+    running: async (pane: string) => { const { folder, around } = panes.find(({ id }) => id === pane)!; return { folder, processes: AROUND[around]!.processes, session: null }; },
+  } as unknown as Runtime), state);
+  try {
+    await fc.assert(fc.asyncProperty(fc.array(fc.record({ here: fc.boolean(), around: fc.constantFrom(...Object.keys(AROUND)) }), { maxLength: 3 }), fc.boolean(), fc.constantFrom("new_tab", "new_workspace"), async (all, resumes, how) => {
+      panes = all.map(({ here, around }, at) => ({ id: `p${at}`, folder: here ? root : bin, around }));
+      opened = 0;
+      const answer = await next.fetch(new Request("http://pc/v1/layout", { method: "POST", body: JSON.stringify({ do: how, ...how === "new_tab" && { workspace: "w" }, folder: root, start: { agent: "claude", ...resumes && { resume: talk() } } }) })), { error } = await answer!.json() as { error: { message: string } };
+      const isKept = resumes && all.some(({ here, around }) => here && AROUND[around]!.keeps);
+      expect([opened, /sandbox/.test(error.message)]).toEqual(isKept ? [0, true] : [1, false]);
+    }), { numRuns: 60, examples: [[[{ here: true, around: "a sandbox" }], true, "new_tab"]] });
+  } finally { Object.assign(claude, was); await next.stop(); }
 });

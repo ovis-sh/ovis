@@ -9,7 +9,7 @@ import { selected as opencodeRecord } from "../../../packages/agents/opencode/re
 import type { Running, Runtime } from "../../../packages/api/runtime.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { claudeForegroundSession, claudeMovedSession, claudeProcessRecord, claudeShownJobs, defaultClaudeConfigDir, ownedClaudeFile, processClaudeConfigDir } from "../agents/claude/claude-sessions.ts";
-import { claudeProjectDir, claudeTranscriptFile, processClaudeProjectName } from "../agents/claude/claude-store.ts";
+import { claudeProjectDir, claudeStoreOf, claudeTranscriptFile, hintedClaudeSource, processClaudeProjectName } from "../agents/claude/claude-store.ts";
 import { claudeProcesses } from "../agents/claude/transcript-claude.ts";
 import { resumedAgyRecord } from "../agents/agy/agy-resume-evidence.ts";
 import { defaultCodexHome, paneProcessStore } from "../agents/codex/codex-home.ts";
@@ -221,6 +221,17 @@ export async function heldBy(agent: string, pane: string, running: Running, kind
   return readers[agent]!(pane, report?.agent === agent ? running : rest, kind, fresh);
 }
 
+/** By agent, whether a command around it is among these processes, as herdr is told of one, that has the agent keep its conversations where one without it does. */
+const wrappers: Readonly<Record<string, (processes: Running["processes"]) => Promise<boolean>>> = {
+  async claude(processes) {
+    // where two of them differ, or one of them hides itself, either may
+    const around = await hintedClaudeSource(processes, { requireReadable: false }).catch(() => undefined);
+    if (!around) return around === undefined;
+    const [store, usual] = await Promise.all([claudeStoreOf(around.source, around.home), claudeStoreOf(null)]);
+    return !store || store.place === usual?.place;
+  },
+};
+
 /** A resumed AGY may read the same database while its former job is stopped with the presence lock. */
 async function agyDisplay(own: Runtime, pane: string) {
   if (process.platform !== "linux" || own.elsewhere) return null;
@@ -252,6 +263,7 @@ export const proving = (own: Runtime): Runtime => ({
       ...running,
       held: (agent = "omo", fresh = false) => heldBy(agent, own.own?.(pane) ?? pane, running, own.kind, fresh),
       crowded: () => omoCrowded(running.folder, running.processes),
+      wrapped: async (agent) => Object.hasOwn(wrappers, agent) && await wrappers[agent]!(running.processes),
     };
   },
 });
