@@ -615,7 +615,7 @@ export class Chats {
 
   /** By pane, what changes with its chat, for those of `panes` whose chat was read last; what is known of others is dropped. */
   async marks(panes: readonly string[]): Promise<Map<string, string>> {
-    for (const known of [this.#known, this.#still, this.#ends, this.#starts, this.#pages, this.#agyPages]) for (const pane of known.keys()) if (!panes.includes(pane)) known.delete(pane);
+    for (const known of [this.#known, this.#borne, this.#still, this.#ends, this.#starts, this.#pages, this.#agyPages]) for (const pane of known.keys()) if (!panes.includes(pane)) known.delete(pane);
     const marks = await Promise.all(this.#watched.filter((pane) => panes.includes(pane)).map(async (pane) => {
       // a pane that ends just now has none
       const mark = await this.find(pane).then(async ({ terminal, agent, program, begun, unsaid, chat, disputed, held }) => {
