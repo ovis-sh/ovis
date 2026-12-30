@@ -94,6 +94,8 @@ export interface Agent {
    * where nobody seems to have said anything there yet; null where somebody has, or that is not certain.
    */
   unsaid?(terminal: string): string | null;
+  /** The same where somebody has, as long as the place is in sight: what stands over it is of another conversation, as in a terminal in which it ran before. */
+  since?(terminal: string): string | null;
   /** Tried with the real program: what names its conversation is never the one before while the screen of a new one is empty. Of any other a record counts as proven only while the screen is not empty. */
   namesAtOnce?: true;
   /** Whether the end of its terminal says that something went wrong where nothing is written down yet: only there it is to be read. */

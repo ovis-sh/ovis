@@ -184,8 +184,8 @@ export class Chats {
       else paths.push(known);
     }
     const lines = await Promise.all(paths.map(async (path) => [...await this.#linesOf(records, path), ...this.writes.get(path)?.split("\n") ?? []]));
-    // where nobody has said anything since it started, what stands further up is of another conversation
-    const since = agent.unsaid?.(terminal) ?? null;
+    // what stands above the place where it started, or began a conversation, is of another one
+    const unsaid = agent.unsaid?.(terminal) ?? null, since = unsaid ?? agent.since?.(terminal) ?? null;
     const fits = (typed: string): ReturnType<typeof belongs> => belongs(without(since ?? terminal, agent.written?.(terminal) ?? "", typed), lines, paths.indexOf(known!), just, typed, Boolean(running.session && paths[0]?.includes(running.session)));
     const found = fits(said), sent = this.sent.get(pane);
     // what was sent just now may begin as something in another one. Until the record has it nobody can tell, and nothing is typed into the one it was
@@ -212,7 +212,7 @@ export class Chats {
       if (stands === undefined || !agreed || chat?.record !== known) this.#still.delete(pane);
       else this.#still.set(pane, { stands, from: stood, shows, at, chat: chat! });
     }
-    return { terminal, folder: running.folder, processes: running.processes, agent, program, ...!record && since !== null && { unsaid: true as const }, chat };
+    return { terminal, folder: running.folder, processes: running.processes, agent, program, ...!record && unsaid !== null && { unsaid: true as const }, chat };
   }
 
   async read(pane: string, { conversation, before, after, once }: From = {}): Promise<Chat> {
