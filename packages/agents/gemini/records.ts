@@ -72,25 +72,25 @@ const SENT_MS = 15_000;
 const TICK_MS = 50;
 
 interface Typed { id: string; at: number; text: string }
-const typedIn = new Map<string, { mark: string; all: Typed[] }>();
-/** All that people typed in a project, under the conversation that their Gemini began with, whichever it is in by now. */
-async function typed(place: string): Promise<Typed[]> {
-  const path = join(place, "logs.json"), { size, mtimeMs } = await stat(path).catch(() => ({ size: 0, mtimeMs: 0 })), mark = `${size}.${mtimeMs}`, last = typedIn.get(path);
+const typedIn = new Map<string, { mark: string; all: Typed[] }>(), MOST_TYPED = 20_000_000;
+/** All that people typed in a project, under the conversation that their Gemini began with, whichever it is in by now. null where that cannot be read: then nobody knows of a `/clear`. */
+async function typed(place: string): Promise<Typed[] | null> {
+  const path = join(place, "logs.json"), now = await stat(path).catch(() => null), last = typedIn.get(path);
+  if (!now) return last?.all ?? [];
+  const { size, mtimeMs } = now, mark = `${size}.${mtimeMs}`;
   if (last?.mark === mark) return last.all;
+  if (size > MOST_TYPED) return null;
   try {
-    const all = (JSON.parse(size > 20_000_000 ? "[]" : await readFile(path, "utf8")) as Json[]).map((one) => ({ id: String(one["sessionId"]).slice(0, 8), at: Date.parse(one["timestamp"]), text: String(one["message"]).trim() }));
+    const all = (JSON.parse(await readFile(path, "utf8")) as Json[]).map((one) => ({ id: String(one["sessionId"]).slice(0, 8), at: Date.parse(one["timestamp"]), text: String(one["message"]).trim() }));
     if (typedIn.size > 100) typedIn.clear();
     typedIn.set(path, { mark, all });
     return all;
-  } catch { return last?.all ?? []; /* it is written anew each time, and may be half there */ }
+  } catch { return last?.all ?? null; /* it is written anew each time, and may be half there */ }
 }
 
 const isExact = ({ began, until }: File): boolean => began === until;
-/** What was begun right after that: those whose file says so, or else all that may have been. */
-function begunAt(files: readonly File[], at: number): File[] {
-  const near = files.filter(({ began, until, changed }) => until >= at && began <= at + CLEARS_MS && changed >= at - TICK_MS), exact = near.filter(isExact);
-  return exact.length > 0 ? exact : near;
-}
+/** All that may have been begun right after that. One whose first line is gone is among them, whatever another file says: it may be the one. */
+const begunAt = (files: readonly File[], at: number): File[] => files.filter(({ began, until, changed }) => until >= at && began <= at + CLEARS_MS && changed >= at - TICK_MS);
 
 const CLEAR = /^\/(?:clear|new)(?:\s|$)/, ELSEWHERE = /^\/(?:resume|chat)(?:\s*$|\s+(?!(?:list|save|resume|load|delete|share|debug|checkpoints?)\b))/;
 /** By program, the conversation it began with, whose file may be gone until somebody says something. */
@@ -117,14 +117,19 @@ function rivalsOf(program: Program, folder: string): ReturnType<typeof others> {
   return all;
 }
 
+/** What was begun by a `/clear`, by the one its program began with and when that was typed. `spoken`: what was said since then stands in it. */
+const steps = new Map<string, { file: File; spoken: boolean }>();
+const stepOf = ({ id, at }: Typed): string => `${id}.${at}`;
+const stepped = (one: Typed): File[] | undefined => { const step = steps.get(stepOf(one)); return step && [step.file]; };
+
 /** Which conversation a program began with: several where nobody can tell which of these, none where it has none yet. */
 async function firstOf(program: Program, files: readonly File[], all: readonly Typed[], folder: string): Promise<{ sure: boolean; those: File[] }> {
-  const known = noted(program), named = namedIn(program.argv), id = known?.id ?? named, last = files.filter((file) => file.id === id).sort((a, b) => b.began - a.began)[0];
+  const mine = noted(program), named = namedIn(program.argv), id = mine?.id ?? named, last = files.filter((file) => file.id === id).sort((a, b) => b.began - a.began)[0];
   // it goes on in another file of the same name where a hook has it begin anew
-  if (last ?? known) return { sure: true, those: [last ? note(program, last) : known!] };
+  if (last ?? mine) return { sure: true, those: [last ? note(program, last) : mine!] };
   if (named || goesBack(program.argv)) return { sure: false, those: [] };
-  const taken = new Set([...firsts.values()].map(({ id }) => id)), cleared = all.flatMap((one) => CLEAR.test(one.text) ? begunAt(files, one.at).filter((file) => isExact(file) && file.id !== one.id) : []);
-  const free = files.filter((file) => !taken.has(file.id) && !cleared.includes(file));
+  const taken = new Set([...firsts.values()].map(({ id }) => id)), cleared = all.flatMap((one) => CLEAR.test(one.text) ? stepped(one) ?? begunAt(files, one.at).filter((file) => isExact(file) && file.id !== one.id) : []);
+  const free = files.filter((file) => !taken.has(file.id) && !cleared.some(({ id }) => id === file.id));
   const mayBe = ({ began }: { began: number }): File[] => free.filter((file) => file.until >= began - SLACK_MS && file.began <= began + BEGINS_MS), those = mayBe(program);
   if (those.length === 0) return { sure: false, those };
   const near = (await rivalsOf(program, folder)).filter((one) => !noted(one)).map((one) => ({ ...one, files: mayBe(one) }));
@@ -136,32 +141,50 @@ async function firstOf(program: Program, files: readonly File[], all: readonly T
     left = left.filter((file) => !alone.includes(file));
     more = more.map((files) => files.length === 1 ? files : files.filter((file) => !alone.includes(file) && !(left.length === 1 && file === left[0])));
   }
-  const [mine] = left;
+  const [only] = left;
   // one without a file, which may be gone or still come, may have made it if it was there by then
-  if (!mine || left.length > 1 || near.some(({ files, began }) => began - SLACK_MS <= mine.until && (files.length === 0 || (files.length === 1 && files[0] === mine)))) return { sure: false, those: left.length > 0 ? left : those };
-  return { sure: true, those: [note(program, mine)] };
+  if (!only || left.length > 1 || near.some(({ files, began }) => began - SLACK_MS <= only.until && (files.length === 0 || (files.length === 1 && files[0] === only)))) return { sure: false, those: left.length > 0 ? left : those };
+  return { sure: true, those: [note(program, only)] };
 }
 
 const holdsWords = ({ sent }: Session, { at, text }: Typed): boolean => sent.some((one: Sent) => one.at >= at - TICK_MS && one.at <= at + SENT_MS && one.texts.some((said) => said === text || said.startsWith(text)));
 
-/** What was begun by a `/clear`, by the one its program began with and when that was typed. */
-const steps = new Map<string, File>();
-/** Where a Gemini is by now that began with this one, by what was typed there `since`: several where nobody can tell which, none where it has no file yet. */
-async function goneTo(begun: File, files: readonly File[], all: readonly Typed[], since: number): Promise<{ sure: boolean; those: File[] }> {
+/** By program and file, until when that counts as another one's without another look at all that runs. */
+const contested = new Map<string, number>();
+/** Whether another program may have begun this file: one that is known to have, or one that runs in the same folder, began right before it, and has none that is known. */
+async function isAnothers(file: File, program: Program, folder: string): Promise<boolean> {
+  const own = keyOf(program), key = `${own}.${file.id}`;
+  if ([...firsts].some(([other, { id }]) => id === file.id && other !== own)) return true;
+  if (Date.now() < (contested.get(key) ?? 0)) return true;
+  const may = (await others(program, folder)).some((one) => !noted(one) && one.began - SLACK_MS <= file.until && one.began + BEGINS_MS >= file.began);
+  if (contested.size > 500) contested.clear();
+  if (may) contested.set(key, Date.now() + 10_000);
+  return may;
+}
+/**
+ * Where a Gemini is by now that began with this one, by what was typed there `since`: several where nobody can tell which, none
+ * where it has no file yet. When a file was begun only makes it likely, as another Gemini may have removed the one that was begun
+ * here, and begun its own: what is said next has to stand in it. What was typed in two of them at once tells nothing.
+ */
+async function goneTo(begun: File, files: readonly File[], all: readonly Typed[], since: number, program: Program, folder: string): Promise<{ sure: boolean; those: File[] }> {
   const shared = isShared(begun);
-  let those = [begun], sure = true, left = 0;
+  let those = [begun], sure = true, spoken = true, left = 0, step: string | undefined;
   for (const one of all) {
     if (one.id !== begun.id || one.at < since) continue;
     if (CLEAR.test(one.text)) {
-      const key = `${begun.id}.${one.at}`, known = steps.get(key), next = known ? [files.find(({ id }) => id === known.id) ?? known] : begunAt(files.filter(({ id }) => id !== begun.id), one.at), [only] = next;
+      step = stepOf(one);
+      const known = steps.get(step), next = known ? [files.find(({ id }) => id === known.file.id) ?? known.file] : begunAt(files.filter(({ id }) => id !== begun.id), one.at), [only] = next;
       // what somebody else typed who has the same one open stands under the same name
-      [those, sure, left] = [shared ? [...those, ...next] : next, !shared && next.length === 1 && (known !== undefined || isExact(only!)), 0];
+      [those, sure, spoken, left] = [shared ? [...those, ...next] : next, !shared && next.length === 1 && (known !== undefined || (isExact(only!) && !await isAnothers(only!, program, folder))), known?.spoken === true, 0];
       if (steps.size > 1_000) steps.clear();
-      if (sure) steps.set(key, only!);
-    } else if (ELSEWHERE.test(one.text)) left = one.at;
-    else if ((left > 0 || !sure) && !shared && !one.text.startsWith("/")) {
+      if (sure) steps.set(step, { file: only!, spoken });
+    } else if (ELSEWHERE.test(one.text)) [left, step] = [one.at, undefined];
+    else if ((left > 0 || !sure || !spoken) && !shared && !one.text.startsWith("/") && !all.some((other) => other.id !== one.id && Math.abs(other.at - one.at) <= SENT_MS && other.text.startsWith(one.text))) {
       const holds = (await Promise.all(files.filter(({ changed }) => changed >= one.at - TICK_MS).map(async (file) => holdsWords(await follow(file.path), one) ? [file] : []))).flat();
-      if (holds.length === 1) [those, sure, left] = [holds, true, 0];
+      if (holds.length === 1) {
+        [those, sure, spoken, left] = [holds, true, true, 0];
+        if (step) steps.set(step, { file: holds[0]!, spoken });
+      } else if (holds.length > 1) [those, sure] = [holds, false];
     }
   }
   // the list was closed again, or somebody went back to one of these: that is written to then
@@ -178,8 +201,13 @@ const own: Records["own"] = async (running, _records, fresh): Promise<Claim> => 
   if (!program) return undefined;
   const places = (await Promise.all((await geminiHomes(running)).slice(0, 1).map((home) => placesOf(home, running.folder)))).flat(), place = places[0];
   if (places.length !== 1 || !place) return undefined;
-  const [files, all] = await Promise.all([filesIn(place), typed(place)]), { sure, those } = await firstOf(program, files, all, running.folder);
-  const now = await Promise.all(those.map((one) => goneTo(one, files, all, program.began - SLACK_MS))), paths = [...new Set(now.flatMap(({ those }) => those.map(({ path }) => path)))], [path] = paths;
+  const [files, all] = await Promise.all([filesIn(place), typed(place)]);
+  if (!all) {
+    const since = files.filter(({ changed }) => changed >= program.began - SLACK_MS).map(({ path }) => path);
+    return since.length > 0 ? { among: since } : undefined;
+  }
+  const { sure, those } = await firstOf(program, files, all, running.folder);
+  const now = await Promise.all(those.map((one) => goneTo(one, files, all, program.began - SLACK_MS, program, running.folder))), paths = [...new Set(now.flatMap(({ those }) => those.map(({ path }) => path)))], [path] = paths;
   if (!path) return undefined;
   if (!sure || now.some(({ sure }) => !sure)) return { among: paths };
   // it may be gone, as long as nobody has said anything there

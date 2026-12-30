@@ -226,3 +226,67 @@ onLinux("claims nothing where it was told to go back to one that it does not nam
   expect(await own("--resume")).toBeUndefined();
   expect(await own("--resume", first)).toBe(file);
 });
+
+onLinux("claims neither file where another Gemini began within seconds of a /clear and removed what that had begun, until words tell", async () => {
+  const [first, second, third] = ids(), at = place(), one = program(at);
+  await one.own();
+  const file = at.put(first, Date.now());
+  appendFileSync(file, lined([spoken("u1", "hello", one.type(first, "hello"))]));
+  expect(await one.own()).toBe(file);
+  one.type(first, "/clear");
+  // its new file came and went while nobody looked
+  const two = program(at);
+  await Bun.sleep(150);
+  const theirs = at.put(third, Date.now());
+  expect(await one.own()).toEqual({ among: [theirs] });
+  // both are told the same: that says nothing
+  appendFileSync(theirs, lined([spoken("v1", "go on", two.type(third, "go on"))]));
+  one.type(first, "go on");
+  expect(await one.own()).toEqual({ among: [theirs] });
+  const gone = join(at.chats, nameOf(Date.now(), second));
+  writeFileSync(gone, lined([spoken("u2", "go on", Date.now())]));
+  expect(new Set(Object(await one.own()).among)).toEqual(new Set([theirs, gone]));
+  appendFileSync(gone, lined([spoken("u3", "only here", one.type(first, "only here"))]));
+  expect([await one.own(), await two.own()]).toEqual([gone, theirs]);
+});
+
+onLinux("corrects what a /clear seemed to begin as soon as the words stand elsewhere", async () => {
+  const [first, second, third] = ids(), at = place(), pane = program(at);
+  await pane.own();
+  at.put(first, Date.now());
+  await pane.own();
+  pane.type(first, "/clear");
+  // of a Gemini that is gone again
+  const theirs = at.put(third, Date.now());
+  expect(await pane.own()).toEqual({ begun: theirs });
+  const gone = join(at.chats, nameOf(Date.now(), second));
+  writeFileSync(gone, lined([spoken("u1", "hello", pane.type(first, "hello"))]));
+  expect(await pane.own()).toBe(gone);
+});
+
+onLinux("is sure of nothing where what was typed is too much to read, or cannot be read", async () => {
+  const [first, second] = ids(), at = place(), log = join(at.kept, "logs.json"), pane = program(at);
+  await pane.own();
+  const file = at.put(first, Date.now());
+  appendFileSync(file, lined([spoken("u1", "hello", pane.type(first, "hello"))]));
+  expect(await pane.own()).toBe(file);
+  pane.type(first, "/clear");
+  const next = at.put(second, Date.now()), whole = readFileSync(log, "utf8");
+  writeFileSync(log, whole + " ".repeat(20_000_000));
+  expect(new Set(Object(await pane.own()).among)).toEqual(new Set([file, next]));
+  writeFileSync(log, whole);
+  expect(await pane.own()).toEqual({ begun: next });
+  const [other] = ids(), broken = place(), beside = program(broken), only = broken.put(other, Date.now());
+  writeFileSync(join(broken.kept, "logs.json"), "[{");
+  expect(await beside.own()).toEqual({ among: [only] });
+});
+
+onLinux("does not take the shell that started it for another Gemini, nor a command that has its name", async () => {
+  const [first] = ids(), at = place(), env = { PATH: process.env["PATH"], HOME: at.home, GEMINI_CLI_HOME: at.home }, start = (command: string): ReturnType<typeof Bun.spawn> => { const one = Bun.spawn(["bash", "-c", command], { cwd: at.folder, env, stdio: ["ignore", "ignore", "ignore"] }); runs.push(one); return one; };
+  const [shell] = [start("bash -c 'exec -a gemini sleep 60'; : gemini"), start("exec -a tail sleep 60 # gemini")], below = async (pid: number): Promise<number> => Number((await Bun.file(`/proc/${pid}/task/${pid}/children`).text()).trim().split(" ")[0]);
+  let pid = 0;
+  while (!pid || !readFileSync(`/proc/${pid}/cmdline`, "utf8").startsWith("gemini")) { await Bun.sleep(5); pid = await below(shell!.pid); }
+  const file = at.put(first, Date.now());
+  expect(await records.own!({ folder: at.folder, session: null, processes: [{ pid, argv: ["gemini"] }] }, [], true)).toEqual({ begun: file });
+  process.kill(pid);
+});

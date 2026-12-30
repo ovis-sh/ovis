@@ -52,11 +52,15 @@ export function programOf({ processes }: Pick<Running, "processes">, fresh = fal
   return program;
 }
 
-/** Nobody knows where a word of such a line ends: rather one too many. */
-const ofGemini = (command: string): boolean => /(?:^|[\\/\s])gemini(?:\.(?:js|exe|cmd))?(?=\s|$)/i.test(command) || PACKAGE.test(command);
-/** When each other Gemini began that runs now in the same folder, or may. */
+/** Nobody knows where a word of such a line ends: rather one too many, but no shell that was told to run it, as `npx` has it. */
+const ofGemini = (command: string): boolean => !/^-?(?:\S*\/)?(?:ba|da|fi|k|z)?sh\s/.test(command) && (/(?:^|[\\/\s])gemini(?:\.(?:js|exe|cmd))?(?=\s|$)/i.test(command) || PACKAGE.test(command));
+/** When each other Gemini began that runs now in the same folder, or may: not the ones that only started another. */
 export async function others({ tree }: Program, folder: string): Promise<{ pid: number; began: number }[]> {
-  const all = (await told()).filter(({ pid, command }) => ofGemini(command) && !tree.includes(pid)), started = all.filter(({ parent }) => !all.some(({ pid }) => pid === parent) && !tree.includes(parent));
-  const here = await Promise.all(started.map(({ pid }) => readlink(`/proc/${pid}/cwd`).then((at) => at === folder, () => process.platform !== "linux")));
-  return started.filter((_, index) => here[index]).map(({ pid, began }) => all.find(({ parent }) => parent === pid) ?? { pid, began });
+  let all: { pid: number; parent: number; began: number }[] = (await told()).filter(({ command }) => ofGemini(command));
+  // there each word is known, the folder too, and `ps` tells no parts of a second
+  if (process.platform === "linux") all = (await Promise.all(all.map(async (one) => {
+    const [at, now] = await Promise.all([readlink(`/proc/${one.pid}/cwd`).catch(() => ""), onLinux(one.pid)]);
+    return at === folder && now && runs(now.argv) ? [{ ...one, began: now.began }] : [];
+  }))).flat();
+  return all.filter(({ pid, parent }) => !tree.includes(pid) && !tree.includes(parent) && !all.some((one) => one.parent === pid)).map(({ pid, began }) => ({ pid, began }));
 }
