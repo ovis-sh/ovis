@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
-import { readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
+import { readdir, readFile, readlink, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
-import { locate } from "../agents/homes.ts";
+import { locate, real } from "../agents/homes.ts";
 import type { About, Agent } from "../agents/agent.ts";
 import { AGENTS, agentOf } from "../agents/index.ts";
 import { type Agents, type Change, Conversation, type Conversations, type Start } from "../wire/v1.ts";
@@ -287,9 +287,6 @@ async function said(script: string): Promise<string> {
 }
 
 const MOST = 50;
-
-/** One spelling for one folder. Windows signs in to whatever PC a path leads to, and what a record says is not to be trusted with that: there no link is followed. */
-const real = async (path: string): Promise<string> => process.platform === "win32" ? resolve(path).toLowerCase() : await realpath(path).catch(() => path);
 
 /** The earlier conversations of a folder, the newest first, each with its record. */
 async function earlier(folder: string): Promise<(Conversations["conversations"][number] & { record: string; home: string })[]> {

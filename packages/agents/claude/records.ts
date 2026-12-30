@@ -5,6 +5,7 @@ import * as z from "zod/mini";
 import type { Runs } from "../../wire/v1.ts";
 import type { Records, Running } from "../agent.ts";
 import { type Home, homedir, homesFor, readJson } from "../homes.ts";
+import { projectOf, recordsIn, saidIn } from "./projects.ts";
 import { modelOf, runsAfter } from "./models.ts";
 import { pagesIn } from "./pages.ts";
 import { endedOf, type Json, jsonlRecords, newestOf, type NoteKind, picturesOf, planOf, shortenedBy, stepIs, type Told } from "../jsonl.ts";
@@ -59,15 +60,13 @@ const of: Records["of"] = async ({ folder, processes, session, past }) => {
   const found = (await Promise.all(homes.map(async ({ at }) => {
     const all = join(at, "projects");
     // where its pane is, and where Claude says that it is
-    const here = [...await inFolder(all, folder), ...past ? await underNames(all) : [], ...await existing(noted.filter(({ cwd }) => cwd !== folder).flatMap(({ cwd }) => ids.map((id) => join(all, projectOf(cwd), `${id}.jsonl`))))];
+    const here = [...past ? await saidIn(all, folder) : await inFolder(all, folder), ...await existing(noted.filter(({ cwd }) => cwd !== folder).flatMap(({ cwd }) => ids.map((id) => join(all, projectOf(cwd), `${id}.jsonl`))))];
     // a parked note does not follow what is open here now
     const near = noted.length > 0 && !noted.some(({ parked }) => parked) ? JSON.stringify([folder, noted]) : null;
     const files = new Set([...await placesOf(all, ids, near, here), ...here]);
     const there = (await Promise.all([...files].map((path) => stat(path).then(({ mtimeMs }) => [{ path, at: mtimeMs, id: basename(path, ".jsonl") }], () => [])))).flat().sort((a, b) => b.at - a.at);
-    // what stands under a name may be of any folder, and takes no place from what is of this one
-    const own = join(all, projectOf(folder));
-    let room = past ? 100 : 20, others = 100;
-    return there.filter(({ id, path }) => ids.includes(id) || (dirname(path) === own ? room-- : others--) > 0);
+    let room = past ? 100 : 20;
+    return there.filter(({ id }) => ids.includes(id) || room-- > 0);
   }))).flat();
   // a copy of a home has the same conversations, and all of them newer: of the same one that of the likelier home stands first
   const last = new Map<string, number>();
@@ -105,25 +104,7 @@ async function placesOf(all: string, ids: readonly string[], near: string | null
   }))).flat();
 }
 
-/** The name of the folder that Claude keeps what is said in this one in. */
-function projectOf(at: string): string {
-  // macOS may name a folder with its letters taken apart, and Claude puts them together first
-  const folder = at.normalize("NFC");
-  let project = folder.replace(/[^A-Za-z0-9]/g, "-"), hash = 0;
-  // Claude cuts a long name, and tells it apart by a sum of the whole path
-  if (project.length > 200) {
-    for (let i = 0; i < folder.length; i++) hash = (hash * 31 + folder.charCodeAt(i)) | 0;
-    project = `${project.slice(0, 200)}-${Math.abs(hash).toString(36)}`;
-  }
-  return project;
-}
-const recordsIn = async (folder: string): Promise<string[]> => (await readdir(folder).catch(() => [])).filter((name) => name.endsWith(".jsonl")).map((name) => join(folder, name));
 const inFolder = (projects: string, at: string): Promise<string[]> => recordsIn(join(projects, projectOf(at)));
-/** What Claude was told to keep under a name of somebody's own (`CLAUDE_CODE_PROJECT_DIR_NAME`), whichever folder it was said in. A name that it made of a folder begins as every whole path does. */
-async function underNames(projects: string): Promise<string[]> {
-  const names = await readdir(projects).catch(() => []), made = process.platform === "win32" ? /^(?:-|[a-z]--)/i : /^-/;
-  return (await Promise.all(names.filter((name) => !made.test(name)).map((name) => recordsIn(join(projects, name))))).flat();
-}
 
 /** A report without what frames it; its first line may be set in, as code is. */
 const bare = (report: string | undefined): string | undefined => report?.replace(/^(?:[ \t]*\n)+/, "").trimEnd();

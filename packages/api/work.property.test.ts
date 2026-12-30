@@ -1,6 +1,6 @@
 /** Which earlier conversations the new work of a folder offers, and where one of them goes on, with real records and stand-ins for the terminals (fast-check). */
 import { afterAll, beforeAll, expect, it, jest, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentOf } from "../agents/index.ts";
@@ -16,11 +16,14 @@ const SAID = { "11111111-2222-4333-8444-555555555555": "Fix the login", "6666666
 // a program that is on every PC stands for the agent: which one it is, is not asked here
 const PROGRAM = process.platform === "win32" ? "whoami" : "expr", warn = spyOn(console, "warn").mockImplementation(() => {});
 const SET = { CLAUDE_CONFIG_DIR: join(root, "claude"), HOME: root, USERPROFILE: root, SHELL: "/bin/sh" };
+/** The name that Claude makes of a folder. */
+const madeOf = (folder: string): string => folder.replace(/[^A-Za-z0-9]/g, "-");
 /** A conversation as Claude keeps it: `under` the name that it makes of its folder, or one that it was told. */
-function says(folder: string, id: string, words: string, under = folder.replace(/[^A-Za-z0-9]/g, "-")): void {
+function says(folder: string, id: string, words: string, under = madeOf(folder), secondsAgo = 0): void {
   const place = join(process.env["CLAUDE_CONFIG_DIR"]!, "projects", under);
   mkdirSync(place, { recursive: true });
   writeFileSync(join(place, `${id}.jsonl`), `${JSON.stringify({ type: "user", uuid: "1", cwd: folder, message: { content: words } })}\n`);
+  if (secondsAgo > 0) utimesSync(join(place, `${id}.jsonl`), new Date(), new Date(Date.now() - secondsAgo * 1_000));
 }
 beforeAll(() => {
   mkdirSync(shop);
@@ -106,18 +109,38 @@ it("an earlier conversation goes on in one place, however often Resume is presse
   } finally { sleep.mockRestore(); jest.useRealTimers(); }
 }, 30_000);
 
-/** A name that Claude takes for the place it keeps its conversations in: a folder's own one begins with a hyphen there. */
-const given = fc.stringMatching(/^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/).filter((name) => !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$|^[a-z]--/i.test(name));
+/** A name that Claude takes for the place it keeps its conversations in, unless it begins as one that is made of a folder of this disk does: nobody can tell the two apart then. */
+const tops = process.platform === "win32" ? [] : readdirSync("/").map((top) => madeOf(`/${top}-`));
+const given = fc.oneof(fc.stringMatching(/^[A-Za-z0-9_-]{1,64}$/), fc.stringMatching(/^-[A-Za-z0-9_-]{1,12}$/)).filter((name) => !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(name) && !(process.platform === "win32" ? /^(?:[a-z]-|-)-/i.test(name) : tops.some((top) => `${name}-`.startsWith(top))));
 const folder = fc.constantFrom("my-shop", "my_shop", "My Shop 2", "상점", "a.b/c");
 
-it("offers all that was said to Claude in a folder and nothing of another one, under whatever name it was told to keep that (#5275)", async () => {
+/** So many the list has at most. */
+const LISTED = 50;
+
+it("offers what was said to Claude in a folder, the newest of it, and nothing of another one, under whatever name it was told to keep that, and however much was said elsewhere since (#5275)", async () => {
   let stores = 0;
+  const said = fc.record({ here: fc.boolean(), under: fc.option(given, { nil: undefined }), /** Claude names the folder by a link to it. */ byLink: fc.boolean() }), more = fc.record({ much: fc.constantFrom(0, 0, 0, 0, 0, 120), here: fc.boolean(), under: fc.option(given, { nil: undefined }), isNewer: fc.boolean() });
   try {
-    await fc.assert(fc.asyncProperty(fc.uniqueArray(folder, { minLength: 2, maxLength: 2 }), fc.array(fc.record({ here: fc.boolean(), under: fc.option(given, { nil: undefined }) }), { maxLength: 8 }), async ([here, there], all) => {
-      process.env["CLAUDE_CONFIG_DIR"] = join(root, `store-${++stores}`);
-      for (const [n, one] of all.entries()) says(join(root, one.here ? here! : there!), `talk-${n}`, `Look at part ${n}`, one.under);
-      const { runtime } = new Desk(0), found = (await conversations(runtime, new Chats(runtime), join(root, here!))).conversations.filter(({ agent }) => agent.id === "claude");
-      expect(found.map(({ resume }) => resume).toSorted()).toEqual(all.flatMap((one, n) => one.here ? [`talk-${n}`] : []));
-    }), { numRuns: 60, examples: [[["my-shop", "my_shop"], [{ here: true, under: "my-project" }]]] });
+    await fc.assert(fc.asyncProperty(fc.uniqueArray(folder, { minLength: 2, maxLength: 2 }), fc.array(said, { maxLength: 8 }), more, async ([here, there], some, { much, isNewer, ...many }) => {
+      const at = join(root, `store-${++stores}`), link = `${at}-link`, all = Array.from({ length: much }, () => ({ ...many, byLink: false }));
+      process.env["CLAUDE_CONFIG_DIR"] = at;
+      for (const name of [here!, there!]) mkdirSync(join(at, name), { recursive: true });
+      // Windows lets not everybody make one, and what a record names there is not followed
+      const isLinked = process.platform !== "win32";
+      if (isLinked) symlinkSync(at, link);
+      const wanted = (isNewer ? [...all, ...some] : [...some, ...all]).flatMap(({ here: isHere, under, byLink }, n) => {
+        // under the name that Claude makes of a folder it looks for that alone, however somebody came there
+        says(join(byLink && isLinked && under !== undefined ? link : at, isHere ? here! : there!), `talk-${n}`, `Look at part ${n}`, under, n + 1);
+        return isHere ? [`talk-${n}`] : [];
+      });
+      const { runtime } = new Desk(0), { conversations: found } = await conversations(runtime, new Chats(runtime), join(at, here!));
+      expect(found.flatMap(({ agent, resume }) => agent.id === "claude" ? [resume] : [])).toEqual(wanted.slice(0, LISTED));
+    }), { numRuns: 60, examples: [
+      [["my-shop", "my_shop"], [{ here: true, under: "my-project", byLink: false }], { much: 0, here: false, under: undefined, isNewer: false }], [["my-shop", "my_shop"], [{ here: true, under: "-named", byLink: true }], { much: 0, here: false, under: undefined, isNewer: false }],
+      // what is newer is of another folder, under a name of somebody's own or under the very one that Claude makes of this folder too
+      [["my-shop", "my_shop"], [{ here: true, under: "my-project", byLink: false }], { much: 120, here: false, under: "my-project", isNewer: true }], [["my-shop", "my_shop"], [{ here: true, under: undefined, byLink: false }], { much: 120, here: false, under: undefined, isNewer: true }],
+      // more than the list has are of this one
+      [["my-shop", "my_shop"], [{ here: true, under: undefined, byLink: false }], { much: 120, here: true, under: "my-project", isNewer: true }], [["my-shop", "my_shop"], [{ here: true, under: "my-project", byLink: false }], { much: 120, here: true, under: undefined, isNewer: false }],
+    ] });
   } finally { Object.assign(process.env, SET); }
 });
