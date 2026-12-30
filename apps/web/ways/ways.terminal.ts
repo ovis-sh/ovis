@@ -4055,6 +4055,8 @@ export const TERMINAL_WAYS: Ways = {
 
   "in half of the screen the terminal in the app of an Android phone is as large as that, also while its line has the focus and no keyboard is up": { on: "chromium", device: ANDROID, size: { width: 412, height: 914 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
+    // the only tab there, whose row goes while the window is so low
+    pc.put({ ...pc.entities.get("workspace:checkout") as Workspace, panes: ["pay"], tabs: ["pay-tab"] });
     const said: number[] = [], terminal = pc.terminal("pay"), isUp = (): Promise<boolean> => page.evaluate(() => document.documentElement.hasAttribute("data-keyboard"));
     page.on("websocket", (socket) => { socket.on("framesent", ({ payload }) => { const rows = typeof payload === "string" && /^\{"type":"size","columns":\d+,"rows":(\d+)\}$/.exec(payload)?.[1]; if (rows) said.push(Number(rows)); }); });
     /** The app tells how much its keyboard takes, before and behind each change of its window (MainActivity.java). */

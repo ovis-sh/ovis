@@ -1070,6 +1070,39 @@ export const THUMB_WAYS: Ways = {
     }
   } },
 
+  "on a phone that is no higher than 700 px the only tab of a workspace takes no row, and the menu of the page has what that offers": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const space = pc.entities.get("workspace:checkout") as Workspace, strip = page.getByRole("navigation", { name: space.name }), sheet = page.getByRole("dialog"), entry = (name: string): Locator => sheet.getByRole("button", { name, exact: true });
+    // a sheet takes no finger in its first half second
+    const stands = async (name: string): Promise<void> => { await see(entry(name)); await page.waitForTimeout(600); }, asks = async (): Promise<void> => { await tap(page.locator("main > header").getByRole("button", { name: "More" })); await stands("Copy link"); };
+    for (const tabs of [1, 2]) {
+      const panes = ["pay", "retry"].slice(0, tabs);
+      pc.put({ ...space, panes, tabs: panes.map((id) => `${id}-tab`) });
+      await open("/pane/pay/chat");
+      await see(page.locator("[role=log]"));
+      for (const [width, height] of tabs === 1 ? [[320, 568], [390, 844], [390, 701], [390, 700]] as const : [[320, 568]] as const) {
+        await page.setViewportSize({ width, height });
+        const isAlone = tabs === 1 && height <= 700, begins = (): Promise<number> => page.evaluate(() => document.querySelector("[role=log]")!.getBoundingClientRect().top - document.querySelector("main > header")!.getBoundingClientRect().bottom);
+        await until(async () => await strip.isVisible() !== isAlone && (isAlone ? await begins() < 4 : await begins() >= 40));
+      }
+      await asks();
+      deepEqual([await entry("New tab").count(), await entry("Tab 1…").count()], tabs === 1 ? [1, 1] : [0, 0]);
+      if (tabs > 1) return;
+      await tap(entry("Tab 1…"));
+      await stands("Close tab");
+      await tap(entry("Rename tab"));
+      const field = page.getByRole("textbox", { name: "Tab name" });
+      await field.fill("Tills");
+      await field.press("Enter");
+      await until(() => pc.layouts.some((change) => change.do === "name_tab" && change.tab === "pay-tab" && change.name === "Tills"));
+      await gone(sheet);
+      await asks();
+      await tap(entry("New tab"));
+      await until(() => pc.layouts.some((change) => change.do === "new_tab" && change.workspace === "checkout"));
+      await see(strip);
+    }
+  } },
+
   "nothing inside the list adds horizontal safe-area padding on a phone held sideways": { size: { width: 874, height: 402 }, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.notices = { open: "10.0.0.1:7421", devices: [], version: { id: "v9", name: "9.0.0" } };
