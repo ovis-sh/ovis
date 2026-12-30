@@ -8097,6 +8097,21 @@ export const WAYS: Ways = {
     await see(page.getByText("Pay by card first"));
   } },
 
+  "a file that Codex cites among its words opens by its name, and stands as it was written in code": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const cite = (path: string): string => `:codex-file-citation{path=${JSON.stringify(path)} purpose="output"}`, paths = ["/mnt/data/pay plan 100% #2.md", "/mnt/data/notes.md", "C:\\Users\\me\\보고서 1.docx"];
+    pc.another("pay", talk({ type: "text", text: `The files are ready: ${cite(paths[0]!)}\n\n- ${cite(paths[1]!)}, and\n- ${cite(paths[2]!)}\n\nWritten so: \`${cite("/tmp/a.md")}\`` }));
+    pc.files.set(paths[0]!, "Pay by card first");
+    await open();
+    const files = page.locator(".says .file");
+    await until(async () => await files.count() === 3);
+    deepEqual([await bare(files), await Promise.all((await files.all()).map((one) => one.getAttribute("title")))], [["pay plan 100% #2.md", "notes.md", "보고서 1.docx"], paths]);
+    equal((await page.locator(".says").innerText()).split("codex-file-citation").length, 2);
+    await page.getByRole("link", { name: "pay plan" }).tap();
+    await until(() => page.url().includes(`/file/${encodeURIComponent(paths[0]!)}`));
+    await see(page.getByText("Pay by card first"));
+  } },
+
   "a step, the changed files, a message and the list behind an @ name a file as an answer does": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
     const at = Date.now(), step = (name: string, summary: string): Entry => ({ type: "tool", id: summary, at, name, summary, ok: true, detail: true });
