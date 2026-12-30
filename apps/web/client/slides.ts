@@ -38,7 +38,9 @@ export function slides(on: HTMLElement, row: Row): { follow: () => void; stop: (
   const fill = (): void => line.replaceChildren(...Array.from({ length: row.all() }, () => { const one = document.createElement("i"); one.style.cssText = "flex:0 0 100%"; return one; }));
   fill();
   on.append(track);
-  const embla = EmblaCarousel(track, { align: "start", containScroll: false, watchSlides: false, watchFocus: false, startIndex: Math.max(0, row.at()) }, [WheelGesturesPlugin()]);
+  let embla: ReturnType<typeof EmblaCarousel>;
+  // where it cannot run nothing is swiped, and all else goes on
+  try { embla = EmblaCarousel(track, { align: "start", containScroll: false, watchSlides: false, watchFocus: false, startIndex: Math.max(0, row.at()) }, [WheelGesturesPlugin()]); } catch { track.remove(); return { follow: () => {}, stop: () => {} }; }
 
   let frame = 0, /** Where they stood as the fingers came, and to which side these went last. */ from = 0, start = 0, side = 0;
   const moved = new Set<HTMLElement>();

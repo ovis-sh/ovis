@@ -39,9 +39,9 @@ export function Enlarged({ pc, src, own, all, close }: Pick<BoxProps, "pc"> & { 
   const lost = (by: number): void => {
     const far = there[n + by] ?? own;
     if (far.id === own.id) { if (by === 0) close(own); return; }
-    setBad([...bad, far.id]);
+    setBad((bad) => [...bad, far.id]);
     if (by === 0) setId((there[n + 1] ?? there[n - 1] ?? own).id);
   };
-  useEffect(() => { if (come === null) lost(0); }, [come]);
-  return <Viewer src={come ?? last.current} name={nameOf(one.path)} file={at(one, { download: "" })} {...there.length > 1 && { nearby: { n: n + 1, all: there.length, go, beside } }} lost={lost} close={() => close(one)} />;
+  useEffect(() => { if (come === null) lost(0); }, [come, one.id]);
+  return <Viewer id={one.id} src={come ?? last.current} name={nameOf(one.path)} file={at(one, { download: "" })} {...there.length > 1 && { nearby: { n: n + 1, all: there.length, go, beside } }} lost={lost} close={() => close(one)} />;
 }

@@ -81,7 +81,7 @@ function Slide({ src, name, at, by, tell, lost, beside }: Omit<Beside, "key"> & 
  * Moved and made larger with two fingers or one, the mouse and its wheel, or the keys. It opens as a whole; with `at`, the
  * part of a drawing that was pressed, its words can be read there. `file`: where the PC has it, for whoever wants to keep it.
  */
-export function Viewer({ src, name, at, file, nearby, lost, close }: { src: string; name: string; at?: Point; file?: string; /** Those that stand beside it, of which this is the `n`th. */ nearby?: Nearby; /** The browser cannot draw it, or the one so many places on. */ lost?: (by: number) => void; close: (at: null) => void }) {
+export function Viewer({ id = "", src, name, at, file, nearby, lost, close }: { /** Tells it from those beside it, also once none is left of them. */ id?: string | number; src: string; name: string; at?: Point; file?: string; /** Those that stand beside it, of which this is the `n`th. */ nearby?: Nearby; /** The browser cannot draw it, or the one so many places on. */ lost?: (by: number) => void; close: (at: null) => void }) {
   const [staged, setStaged] = useState<Staged | null>(null);
   const [popup, setPopup] = useState<HTMLDivElement | null>(null), turn = useRef(nearby);
   turn.current = nearby;
@@ -95,7 +95,7 @@ export function Viewer({ src, name, at, file, nearby, lost, close }: { src: stri
   }, [popup]);
   useLayoutEffect(() => row.current?.follow(), [nearby?.n, nearby?.all, moves]);
   // the first one has nothing before it on the way, though its button leads to the last one
-  const own = { key: nearby?.beside(0)?.key ?? "", src, name }, shown = [-1, 0, 1].flatMap((by): (Beside & { by: number })[] => { const one = by === 0 ? own : nearby && nearby.n + by >= 1 && nearby.n + by <= nearby.all ? nearby.beside(by) : undefined; return one ? [{ ...one, by }] : []; });
+  const own = { key: id, src, name }, shown = [-1, 0, 1].flatMap((by): (Beside & { by: number })[] => { const one = by === 0 ? own : nearby && nearby.n + by >= 1 && nearby.n + by <= nearby.all ? nearby.beside(by) : undefined; return one ? [{ ...one, by }] : []; });
   // a phone's own back closes it, as if it were a screen
   useBack(() => close(null));
   const onKeyDown = (event: KeyboardEvent): void => {

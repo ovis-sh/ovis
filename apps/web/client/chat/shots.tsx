@@ -44,8 +44,8 @@ interface Shown { src: string; url: string; label: string }
 /** The pictures that stand together, of which one is seen large and leads to the next. */
 interface Together { isOpen: boolean; open: () => void; /** What is drawn of it by now, or null. */ tell: (shown: Shown | null) => void }
 
-const Large = ({ of: { src, url, label }, nearby, lost, close }: { of: Shown; nearby?: Nearby; lost?: (by: number) => void; close: () => void }) =>
-  <Viewer src={src} name={label || more.picture} {...!(download ? isHere(url) : url.startsWith("blob:")) && { file: url }} {...nearby && { nearby }} {...lost && { lost }} close={close} />;
+const Large = ({ id = 0, of: { src, url, label }, nearby, lost, close }: { id?: number; of: Shown; nearby?: Nearby; lost?: (by: number) => void; close: () => void }) =>
+  <Viewer id={id} src={src} name={label || more.picture} {...!(download ? isHere(url) : url.startsWith("blob:")) && { file: url }} {...nearby && { nearby }} {...lost && { lost }} close={close} />;
 
 type Size = readonly [width: number, height: number];
 /** How large the pictures in answers were that have been here, by their addresses. One that stands in its own address is here at once, and too long to be kept. */
@@ -111,7 +111,7 @@ export function Shots({ urls, names, paths, numbers = [], opens }: { urls: reado
       sign={n !== undefined && <b className="absolute bottom-1 left-1 rounded-sm bg-raised px-1.5 text-xs font-medium text-strong">{t.image(n)}</b>}>
       <span className={`flex max-w-full items-end self-end ${room}`}>{file ? <a className={`${NAME} hover:text-strong hover:underline touch:py-3`} href={file} title={paths![i]}>{label}</a> : <span className={NAME}>{label}</span>}</span>
     </Shot>;
-  })}{shown && <Large of={shown} lost={lost} {...there.length > 1 && { nearby: { n: at + 1, all: there.length, go: (by: number) => setOpen(there[(at + by + there.length) % there.length]!), beside: (by: number) => { const i = there[at + by], one = i === undefined ? undefined : drawn.get(i); return one && { key: i!, src: one.src, name: one.label }; } } }} close={() => setOpen(null)} />}</>;
+  })}{shown && <Large id={open!} of={shown} lost={lost} {...there.length > 1 && { nearby: { n: at + 1, all: there.length, go: (by: number) => setOpen(there[(at + by + there.length) % there.length]!), beside: (by: number) => { const i = there[at + by], one = i === undefined ? undefined : drawn.get(i); return one && { key: i!, src: one.src, name: one.label }; } } }} close={() => setOpen(null)} />}</>;
 }
 
 /** The pictures that went from here a moment ago, by their addresses on this device, and which of those a row of the record draws. */
