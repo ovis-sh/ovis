@@ -4,7 +4,7 @@ import { ChromeBegun, type ChromeChange, ChromeComputers, ChromeOffer, chromesIn
 import { Mark } from "./parts.tsx";
 import type { PcView } from "./pc.ts";
 import { paneOf, pcOf } from "./pcs.ts";
-import { AlertBox, Badge, BTN, BTN_GHOST, BTN_PRIMARY, CARD, Card, Fold, folded, Found, INPUT, Row, says, Segmented, Sought, Toggle } from "./settings-parts.tsx";
+import { AlertBox, Badge, BTN, BTN_GHOST, BTN_PRIMARY, CARD, Card, Fold, folded, Found, INPUT, Row, says, Segmented, Sought, Toggle, useSought } from "./settings-parts.tsx";
 import { Sure } from "./sure.tsx";
 import { fetch, SERVED } from "./way.ts";
 import { Window } from "./window.tsx";
@@ -271,7 +271,7 @@ function StepPills({ is, browser }: { is: OwnChrome["is"]; browser?: string | un
 
 /** Which Chrome of the person's own is connected, who may use it, and its end. */
 export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }) {
-  const all = chromesIn(pcOf(pc)), [connects, setConnects] = useState<{ begun: OwnChrome | null } | null>(null), [ends, setEnds] = useState<OwnChrome | null>(null), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
+  const all = chromesIn(pcOf(pc)), [connects, setConnects] = useState<{ begun: OwnChrome | null } | null>(null), [ends, setEnds] = useState<OwnChrome | null>(null), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false), sought = useSought();
   if (!all) return null;
   const act = async (what: ChromeChange): Promise<void> => {
     setBusy(true); setFailed(false);
@@ -284,7 +284,7 @@ export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }
     {all.length === 0 && <Row icon={AppWindow} label={t.start} note={t.what}>{!watchOnly && <button type="button" className={BTN_PRIMARY} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}>{t.connect}</button>}</Row>}
     {all.map((one) => {
       const pendingStep = !isConnected(one) && one.is !== "stopped";
-      return <Row key={one.id} icon={AppWindow}
+      return <Row key={one.id} icon={AppWindow} keywords={pendingStep ? named(one.browser, () => t.waits[one.is as keyof typeof t.waits]) : undefined}
         label={<span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span>{named(one.browser, (keep) => t.on(keep(one.name)))}</span>
           {one.profile && <Badge>{t.profile(one.profile)}</Badge>}
@@ -303,6 +303,8 @@ export function OwnChromes({ pc, watchOnly }: { pc: PcView; watchOnly: boolean }
           : <button type="button" className={BTN_PRIMARY} onClick={() => setConnects({ begun: one })}>{t.goOn}</button>)}
       </Row>;
     })}
+    {/* a card shows no tools while something is looked for */}
+    {sought && all.length > 0 && !watchOnly && <Row icon={Plus} label={t.start}><button type="button" className={BTN} disabled={pc.connection !== "live"} onClick={() => setConnects({ begun: null })}>{t.connect}</button></Row>}
     {failed && !ends && <AlertBox message={t.notDone} />}
     {connects && <ConnectChrome pc={pc} begun={connects.begun} onClose={() => setConnects(null)} />}
     {/* nothing closes there while nobody reaches it */}

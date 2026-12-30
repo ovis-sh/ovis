@@ -362,6 +362,21 @@ export const OWN_CHROME_WAYS: Ways = {
     await gone(guide);
   } },
 
+  "a search in the settings finds a browser of their own by what it waits for, and the way to connect one more": { ...PC, async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    chrome(pc, "extension");
+    await open(SETTINGS);
+    const own = page.locator("[data-group=own-chrome]"), finds = page.getByRole("searchbox", { name: "Search settings" });
+    await see(button(own, "Go on"));
+    await finds.fill("waiting extension");
+    await see(button(own, "Go on"));
+    equal(await button(own, "Connect").count(), 0);
+    await finds.fill("my browsers");
+    await see(button(own, "Go on"));
+    await button(own, "Connect").click();
+    await see(window(page, "Connect my browser"));
+  } },
+
   "who may only watch is told of their own Chrome, and changes nothing of it": { ...PC, async walk({ page, pc, open }) {
     pc.gone("question:q1");
     pc.watch = true;
