@@ -36,7 +36,7 @@ export interface Ends {
 export const TOOL = `${SMALL} max-wide:size-8.5 max-wide:text-text`;
 
 /** What can be done with the box itself, where what it shows has no menu of its own. */
-export const BoxMenu = ({ more = [] }: Pick<Ends, "more">): ReactNode => more.length > 0 && <More label={t.more} look={TOOL} trigger={<Ellipsis size={18} />} choices={more} />;
+export const BoxMenu = ({ more = [] }: { more: Ends["more"] | undefined }): ReactNode => more.length > 0 && <More label={t.more} look={TOOL} trigger={<Ellipsis size={18} />} choices={more} />;
 
 /** The files that stand in the boxes of this workspace, by their paths, and whether each is in sight. */
 export const OpenFiles = createContext<ReadonlyMap<string, boolean>>(new Map());
