@@ -58,10 +58,12 @@ const FORM = String.raw`<!doctype html><title>Sign in</title><style>
   body { margin: 0; font: 16px sans-serif; } body > * { position: absolute; left: 20px; box-sizing: border-box; margin: 0; }
   #name { top: 20px; width: 300px; height: 30px; } #secret { top: 60px; width: 300px; height: 30px; } #note { top: 100px; width: 300px; height: 80px; }
   #rich { top: 200px; width: 300px; height: 80px; border: 1px solid; } #words { top: 300px; } #next { top: 340px; } #go { top: 380px; width: 100px; height: 30px; } #tall { top: 420px; width: 1px; height: 3000px; }
-</style><input id="name"><input id="secret" type="password"><textarea id="note"></textarea><div id="rich" contenteditable></div><p id="words">one two three</p><a id="next" href="/second">Next</a><button id="go">Go</button><p id="tall"></p>
+</style><input id="name"><input id="secret" type="password"><textarea id="note"></textarea><div id="rich" contenteditable></div><p id="words">one two three</p><a id="next" href="/second">Next</a><button id="go">Go</button><select id="city" aria-label="City" style="left:345px;top:60px"><option value="a">A</option><option value="b">B</option></select><p id="tall"></p>
 <script>
   let n = 0;
   const tell = (type, id, more = {}) => fetch("/heard", { method: "POST", body: JSON.stringify({ n: n++, type, id, ...more }) });
+  city.addEventListener("mouseenter", () => tell("hover", "city"));
+  city.addEventListener("change", () => tell("choice", "city", { text: city.value }));
   for (const one of [document.querySelector("#name"), secret, note, rich]) one.addEventListener("input", () => tell("value", one.id, { text: one.value ?? one.innerText }));
   for (const type of ["mousedown", "click", "dblclick", "contextmenu"]) addEventListener(type, (e) => tell(type, e.target.id, { at: [Math.round(e.clientX), Math.round(e.clientY)], trusted: e.isTrusted, room: [innerWidth, innerHeight, devicePixelRatio] }));
   addEventListener("keydown", (e) => tell("keydown", e.target.id, { text: e.key, more: [e.ctrlKey && "ctrl", e.shiftKey && "shift", e.altKey && "alt", e.repeat && "again"].filter(Boolean).join(" ") }));
@@ -421,6 +423,15 @@ const report = await withBrowser(undefined, (browser) => withLiveStack("page-far
     await mine.is("an agent has it", ({ taken, driven }) => !taken && driven);
     const said = await driver.read();
     assert.ok(said.elements.some(({ selector }) => selector === "#note"), "the page they left");
+    const tree = await driver.read({ accessibility: true }), city = /(@e\d+) combobox "City"/.exec(tree.snapshot ?? "")?.[1];
+    assert.ok(city);
+    assert.ok(!tree.snapshot?.includes("for the agent"));
+    await driver.hover({ ref: city });
+    await until("a hover without pressing", () => told("hover").length > 0);
+    await driver.select({ ref: city }, "b");
+    await until("the page hears the change", () => told("choice").at(-1)?.text === "b");
+    await driver.read();
+    assert.equal(await code(driver.select({ ref: city, snapshotId: tree.snapshot_id }, "a")), "browser_action_failed");
     // it counts by the page of the window, and what a person does there now does nothing
     const before = told("click").length;
     mine.press(50, 395);

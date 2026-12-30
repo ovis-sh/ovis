@@ -206,6 +206,25 @@ describe("client.browser control", () => {
     expect(JSON.stringify(calls.map(({ path, body }) => ({ path, body })))).not.toContain("k-secret");
   });
 
+  it("sends AX reads, hover and select with the last snapshot, or an explicit target on the surface", async () => {
+    const { calls, browser, transport } = wire(Response.json({ result: { kind: "read", page: { snapshot_id: "s1" } } }), ...Array.from({ length: 3 }, () => Response.json(DONE)));
+    const driver = browser.driver(PANEL.id, "k");
+    await driver.read({ accessibility: true });
+    await driver.hover({ ref: "@e1" });
+    await driver.select({ ref: "@e2" }, "");
+    await using client = createOvisClient({ transport });
+    const key = { panelId: PANEL.id, controlKey: "k" };
+    await invokeSurface(client, "browser.select", { ...key, selector: "#city", value: "busan" });
+    await expect(invokeSurface(client, "browser.hover", { ...key, selector: "#city", ref: "@e1" })).rejects.toMatchObject({ code: "invalid_arguments" });
+    await expect(invokeSurface(client, "browser.hover", { ...key, ref: "@e1" }, { readOnly: true })).rejects.toMatchObject({ code: "read_only" });
+    expect(calls.map(({ body }) => body)).toEqual([
+      { action: { kind: "read", accessibility: true } },
+      { action: { kind: "hover", ref: "@e1", snapshot_id: "s1" } },
+      { action: { kind: "select", ref: "@e2", snapshot_id: "s1", value: "" } },
+      { action: { kind: "select", selector: "#city", value: "busan" } },
+    ]);
+  });
+
   it("sends a browser ref and its optional snapshot id as an action", async () => {
     const { calls, browser } = wire(Response.json({ result: { kind: "done", url: "u", title: "t" } }), Response.json({ result: { kind: "done", url: "u", title: "t" } }), Response.json({ result: { kind: "done", url: "u", title: "t" } }));
     const driver = browser.driver(PANEL.id, "k-secret");
