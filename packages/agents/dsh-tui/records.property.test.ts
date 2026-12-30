@@ -15,10 +15,10 @@ type Json = Record<string, unknown>;
 type Step = { thinks: string } | { says: string } | { runs: string; code: number; prints: string; /** Its command goes on behind the call, and ends after so many steps, or never. */ behind: number | null | false } | { asks: string; fails: boolean };
 interface Turn { asks: string; /** What it runs from here on: it says so only where that has changed. */ runs: { model: string; effort: string | undefined; window: number } | undefined; steps: Step[]; ends: "completed" | "aborted" | { error: string } }
 
-/** The rows that DeepSeek Harness writes for these turns, and what a person has to see of them. */
-function written(turns: readonly Turn[]): { rows: Json[]; seen: unknown[][]; behind: string[]; now: Runs | undefined } {
+/** The rows that DeepSeek Harness writes for these turns, and what a person has to see of them; `worked`: from each message to the end of its turn. */
+function written(turns: readonly Turn[]): { rows: Json[]; seen: unknown[][]; behind: string[]; now: Runs | undefined; worked: number } {
   const rows: Json[] = [{ type: "session", version: 4, id: "1dacc7bc-68e8-4934-baec-ba181b8251f9", createdAt: 1, cwd: "/shop", isSeeded: false, delegationDepth: 0 }], seen: unknown[][] = [], open = new Map<string, number>();
-  let calls = 0, time = Date.UTC(2026, 11, 1), now: Runs | undefined, window = 0;
+  let calls = 0, time = Date.UTC(2026, 11, 1), now: Runs | undefined, window = 0, worked = 0;
   const add = (type: string, data: Json, more: Json = {}): void => { rows.push({ type, seq: rows.length - 1, time: time += 1_000, data, ...more }); };
   const say = (role: "user" | "assistant", content: Json[], more: Json): void => {
     add(`${role}/message`, role === "user" ? { content, role, ...more } : { message: { role, content }, usage: { inputTokens: rows.length }, ...more }, { surfaceOp: "append" });
@@ -29,6 +29,7 @@ function written(turns: readonly Turn[]): { rows: Json[]; seen: unknown[][]; beh
   for (const { asks, runs, steps, ends } of turns) {
     add("turn/start", {});
     say("user", [{ type: "text", text: asks }], { source: { kind: "user" } });
+    const began = time;
     // what it tells the model beside that nobody said
     say("user", [{ type: "text", text: "Current working directory" }], { source: { kind: "runtime-context" } });
     seen.push(["user", asks]);
@@ -56,9 +57,10 @@ function written(turns: readonly Turn[]): { rows: Json[]; seen: unknown[][]; beh
       for (const [job, { at, call }] of later) if (rows.length >= at) { settle(job, call, open.get(job)!); later.delete(job); open.delete(job); }
     }
     add("turn/end", { reason: typeof ends === "string" ? { kind: ends } : { kind: "error", error: { message: ends.error } } });
+    worked += time - began;
     if (ends !== "completed") seen.push(["note", typeof ends === "string" ? `Turn ended: ${ends}` : ends.error]);
   }
-  return { rows, seen, behind: [...open.keys()], now };
+  return { rows, seen, behind: [...open.keys()], now, worked };
 }
 
 const words = fc.oneof(fc.string({ minLength: 1, maxLength: 30 }), fc.constantFrom("Look:\n\n```ts\nlet a\n```", "빌드해 줘")).map((text) => text.trim()).filter(Boolean), name = fc.stringMatching(/^[a-z]{1,8}$/);
@@ -73,9 +75,9 @@ const turn = fc.record({ asks: words, runs: fc.option(runs, { nil: undefined }),
 const seenIn = (entries: readonly Entry[]): unknown[][] => entries.flatMap((entry) => entry.type === "files" ? [] : [entry.type === "tool" ? ["tool", entry.summary, entry.ok] : [entry.type, "text" in entry ? entry.text : ""]]);
 
 let made = 0;
-it("shows what DeepSeek Harness wrote down, packed or not and however it is cut, the same to who follows it as to who comes later, what it runs and what goes on behind a turn (#2453, #3742, #8886)", async () => {
+it("shows what DeepSeek Harness wrote down, packed or not and however it is cut, the same to who follows it as to who comes later, what it runs, how long it worked and what goes on behind a turn (#2453, #3742, #8886)", async () => {
   await fc.assert(fc.asyncProperty(fc.array(turn, { minLength: 1, maxLength: 8 }), fc.array(fc.nat({ max: 1_000 }), { maxLength: 8 }), fc.boolean(), async (turns, cuts, isPacked) => {
-    const { rows, seen, behind, now } = written(turns), folder = join(root, String(++made)), record = join(folder, `session.v4.jsonl${isPacked ? ".zstd" : ""}`);
+    const { rows, seen, behind, now, worked } = written(turns), folder = join(root, String(++made)), record = join(folder, `session.v4.jsonl${isPacked ? ".zstd" : ""}`);
     mkdirSync(folder);
     // it writes a few rows at once, and somebody may look when only a part of that is in the file
     const lines = rows.map((row) => `${JSON.stringify(row)}\n`), parts = [...new Set([1, ...cuts.map((cut) => cut % lines.length), lines.length])].sort((a, b) => a - b).filter(Boolean);
@@ -99,7 +101,8 @@ it("shows what DeepSeek Harness wrote down, packed or not and however it is cut,
     const whole: Entry[] = [];
     for (let before: string | null | undefined; before !== null;) { const page: Stretch = (await records.read(record, before === undefined ? {} : { before }))!; whole.unshift(...page.entries); ({ before } = page); if (before !== null) expect(page.entries.length).toBeGreaterThanOrEqual(PAGE); }
     expect(seenIn(whole)).toEqual(seen);
-    expect((await records.work!(record)).tasks().flatMap(({ id, state }) => state === "runs" ? [id] : []).sort()).toEqual([...behind].sort());
+    const work = await records.work!(record);
+    expect([work.tasks().flatMap(({ id, state }) => state === "runs" ? [id] : []).sort(), work.worked]).toEqual([[...behind].sort(), worked]);
   }), { numRuns: 60, examples: [
     [[{ asks: "Reply with exactly: SHOULD-FAIL", runs: undefined, steps: [], ends: { error: "Insufficient Balance" } }, { asks: "Count the lines", runs: undefined, steps: [{ runs: "make a", code: 2, prints: "no", behind: false }, { runs: "make b", code: 0, prints: "ok", behind: null }], ends: "completed" }], [500, 700], true],
     // a page never begins between a call and its answer

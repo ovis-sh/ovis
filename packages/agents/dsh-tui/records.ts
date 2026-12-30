@@ -117,7 +117,7 @@ class Log {
         return typeof model === "string" ? [{ type: "runs", runs: { model: { id: model, name: model }, effort: typeof effort === "string" ? effort : null } }] : [];
       }
       case "session/title": if (typeof data.title === "string") this.title = data.title; return [];
-      case "turn/end": return [...endedBy(data.reason ?? {}, at), { type: "over" }];
+      case "turn/end": return [...endedBy(data.reason ?? {}, at), { type: "over", ...at !== null && { at } }];
       // one that changes what was said before in a way that nobody knows here
       default: if (surfaceOp !== undefined && !/^(?:system|developer)\/message$/.test(type)) throw new Error("This log goes on in another way"); return [];
     }
