@@ -2,7 +2,7 @@ import type { Pc } from "./v1.ts";
 
 /** Every setting name shared across browsers by /api/preferences (locked to packages/protocol/preferences.ts in apps/host/services/next-settings.ts). */
 export const SHARED_PREFERENCE_KEYS = [
-  "theme", "palette", "darkTheme", "lightTheme", "customThemes", "markdownStyle", "language", "sidebarRows", "agentOrder", "agentMarks", "agentLocks", "lockedAgents", "pinnedTabs", "opencodeParentEnds", "ompHeldFiles", "agentNamedGroups", "agentGroupNames", "agentGroupOf", "autoSendQueued", "autoTabNames",
+  "theme", "palette", "darkTheme", "lightTheme", "customThemes", "markdownStyle", "language", "sidebarRows", "agentOrder", "agentMarks", "agentLocks", "lockedAgents", "pinnedTabs", "opencodeParentEnds", "ompHeldFiles", "agentNamedGroups", "agentGroupNames", "agentGroupOf", "autoSendQueued", "autoTabNames", "autoWorktreeNames",
   "showThinking", "quickReplies", "showQuickReplies", "showUsage", "showPullRequests", "usageCount",
   "usageGlance", "usageSort", "usageSource", "usageOrder", "usageHidden", "claudeLaunchMode", "codexLaunchMode",
   "claudeLaunchModel", "claudeLaunchEffort", "codexLaunchModel", "codexLaunchEffort", "piApprovals", "agentPermissions", "agentModels", "restoreLostScreen", "pressLastMyself",
@@ -14,7 +14,7 @@ export const NEXT_SHARED_KEYS = [
   "claudeLaunchMode", "codexLaunchMode", "piApprovals", "agentPermissions",
   "claudeLaunchModel", "claudeLaunchEffort", "codexLaunchModel", "codexLaunchEffort", "agentModels",
   "usageCount", "usageGlance", "usageSort", "usageSource", "usageOrder", "usageHidden",
-  "restoreLostScreen", "pressLastMyself", "agentLocks", "opencodeParentEnds", "ompHeldFiles", "agentNamedGroups",
+  "restoreLostScreen", "pressLastMyself", "agentLocks", "opencodeParentEnds", "ompHeldFiles", "agentNamedGroups", "autoWorktreeNames",
 ] as const satisfies readonly SharedPreferenceKey[];
 /** Shared settings projected onto Pc.settings for apps/web/client. */
 export const NEXT_READ_KEYS = [
