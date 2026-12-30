@@ -183,7 +183,7 @@ Ovis replaces none of them. The terminals it shows from herdr or the Herdr app a
 
 ## Supported agents
 
-Every agent herdr runs shows up with its live status, terminal and alerts. How much of the chat works depends on the agent: all of it for Claude Code; most of it for Codex, omp and omo; part of it for pi, OpenCode, Hermes, Antigravity, Grok and the rest of the table, with fewer prompt cards and extras. Any other agent shows the terminal's text where the chat would be, and the real terminal always works.
+Every agent herdr runs shows up with its live status, terminal and alerts. How much of the chat works depends on the agent: all of it for Claude Code; most of it for Codex, omp and omo; part of it for pi, OpenCode, Hermes, Antigravity, Grok, Devin CLI, Gajae Code, Kimi Code, Muse Code, Gemini CLI and the rest of the table, with fewer prompt cards and extras. Any other agent shows the terminal's text where the chat would be, and the real terminal always works.
 
 The chat view reads the agent's own session files wherever it knows where they are:
 
@@ -198,8 +198,16 @@ The chat view reads the agent's own session files wherever it knows where they a
 | **Grok** | Native update log on Linux and macOS; Windows uses Terminal | — use Terminal |
 | **Hermes** | Native SQLite session store | — use Terminal |
 | **Antigravity (agy)** | **Experimental; macOS untested.** Native ledger. On Windows, Chat only reads it, while the runtime or `agy --conversation <id>` names the conversation; send from Terminal | — use Terminal |
+| **Devin CLI** | Native session in its own database, found by the lock its process holds | ✓ folder trust, approvals, questions and plans |
+| **Gajae Code** (`gjc`) | Native session file. It needs no extension of Ovis | ✓ questions and hook approvals; a plan in a pane narrower than about 97 columns — use Terminal |
+| **Kimi Code** | Native wire log of the pane's own Kimi. On herdr, install its integration (`herdr integration install kimi`): without it a Kimi at work looks idle. On macOS a `KIMI_CODE_HOME` is found only beside `~/.kimi-code`, under a name that begins so (`~/.kimi-code-work`); elsewhere the terminal's text stands in for the chat | ✓ folder trust, approvals, questions and plans |
+| **Muse Code** | Native session log on Linux and macOS | ✓ folder trust, approvals and questions; one that has no room in a low pane — use Terminal |
+| **Gemini CLI** | Native session file. Its status comes from the title of its terminal: leave **Dynamic Window Title** on in its `/settings` | ✓ folder trust, approvals, plans, and questions with up to three answers in sight; longer lists — use Terminal |
 | **DeepSeek Harness** (`dsh-tui`) | **Linux.** Native session log. Install it from **Settings → Agents** (`npm install -g @deepseek-ai/dsh @deepseek-harness-tui/dsh-tui`; its first start needs pnpm), and start it from **New workspace**, **New tab with agent…** or **New worktree**. macOS uses Terminal; Windows is not offered | — use Terminal |
 | **Anything else**, Letta Code and Prime Agent included | The terminal's text | — use Terminal |
+
+Devin CLI, Gajae Code, Kimi Code, Muse Code and Gemini CLI were not tried on Windows: there Chat knows a conversation
+only by the words on the screen, and shows the terminal's text where those fit more than one.
 
 While Claude Code writes a reply, Chat can preview the lines visible in its terminal.
 Line breaks and formatting may change when Claude saves the original Markdown.
@@ -247,11 +255,14 @@ on the left to see one provider or your favorites. Star a model to save it in th
 that PC and agent. The star has no effect on what the agent runs.
 
 A ring by the message box shows how much of the model's context the last request filled, with its
-token counts on a tap. A todo list the agent recorded folds into the turn's **Worked** row. The button
-by the message box lists background tasks (subagents, background commands, monitors and timers),
-with a count while some run, led by the pane's plan (Claude Code's `TaskCreate` / `TaskUpdate`, or
-Codex's `update_plan`) and its done count (`2/5`). A turn that ends while such work still runs reads
-**Background**, not Done, and the finish is alerted once, when that work's turn ends.
+token counts on a tap. Claude Code tells the size of its context only to a status line: on Linux and
+macOS the ring shows for a Claude that Ovis started while Claude Code has a status line of yours, or
+for any with **Read Claude's limits from its status line** on. A todo list the agent recorded folds
+into the turn's **Worked** row. The button by the message box lists background tasks (subagents,
+background commands, monitors and timers), with a count while some run, led by the pane's plan
+(Claude Code's `TaskCreate` / `TaskUpdate`, or Codex's `update_plan`) and its done count (`2/5`). A
+turn that ends while such work still runs reads **Background**, not Done, and the finish is alerted
+once, when that work's turn ends.
 
 ## Features
 
@@ -273,7 +284,7 @@ Codex's `update_plan`) and its done count (`2/5`). A turn that ends while such w
 | **See what changed** | **Files → Changes** lists what changed in the pane's git repository (the **Working tree**, what is **Staged**, two **Commits**, or the **Branch** against another one) with each file's diff, **One below the other** or **Side by side**. |
 | **Manage sessions** | Start an agent in a folder you type or pick with **Browse**, add a tab (as herdr's prefix+c), rename and reorder workspaces (drag a row; Alt+Up/Down on a focused one). |
 | **Start agents again after a restart** | A restart of the PC, herdr or herdr-core ends every agent. Ovis then says how many it stopped, with **Restore all**, **Choose…** and **Not now**. A restore starts the same agent new in its own pane and folder. It never reopens a conversation by itself: pick one with **Earlier sessions…**. |
-| **Work in a worktree** | A workspace row's **⋯** menu offers **New worktree**, which checks a branch out as a git worktree and opens it as a workspace, named after its first message until you change the name, and **Open worktree…**. **Delete worktree checkout…** deletes the folder but keeps the branch; a checkout with unsaved changes asks a second time. |
+| **Work in a worktree** | A workspace row's **⋯** menu offers **New worktree**, which checks a branch out as a git worktree and opens it as a workspace, named after its first message until you change the name (one made without a message takes the name of its first agent's conversation, unless you turn off **Settings → Appearance → Name worktrees after their conversation**), and **Open worktree…**. **Delete worktree checkout…** deletes the folder but keeps the branch; a checkout with unsaved changes asks a second time. |
 | **Watch your plan limits** | Beside the Settings gear, how much of each AI subscription signed in on your connected PCs is left, or used. See [Subscription usage](#subscription-usage). |
 | **Make it yours** | English, Korean, Japanese or Simplified Chinese. Dark, light or system mode, with a dark theme and a light theme picked from Codex (the default), Amber, Charcoal, Catppuccin and Tokyo Night, or imported from a [theme file](themes.md) of colors (a Base16 scheme works as it is); density, fonts and sizes, Enter behavior and thinking visibility. |
 
@@ -289,12 +300,17 @@ check its queue in **Terminal** before you send the same message again.
 
 | Agent | Queue shortcut |
 | --- | --- |
-| Claude Code, Grok, Antigravity | Enter |
+| Claude Code, Grok, Antigravity, Gemini CLI | Enter |
 | Codex | Tab |
+| Devin CLI | Ctrl+Enter |
+| Kimi Code | Ctrl+Q |
 | Pi | Alt+Enter |
+| Gajae Code | Alt+Enter, on macOS and Windows Alt+Q (Option+Q) |
 | Oh My Pi | Ctrl+Q |
 | OpenCode 2 with a known session | Ctrl+X then Enter |
 | Hermes CLI | Tab or Enter, as indicated by the active prompt |
+
+Muse Code has no queue for later: Enter gives a message to the turn that runs, at its next step.
 
 Ovis keeps commands and other messages that need to wait above the input box.
 For example, a new message waits behind an earlier queued request on the same pane.
@@ -347,6 +363,8 @@ The strip beside the **Settings** gear shows the plan limits of the AI tools sig
 | Grok | Every account in `~/.grok/auth.json` |
 | Antigravity | None: its own CLI gives its Gemini and other-model quota (`agy usage --json` on 1.5.22 or later, `agy --print /usage` on earlier versions). Its sign-in is never read, as [Antigravity's terms](https://antigravity.google/docs/faq) let only its own CLI use it. The email the CLI prints for `agy login --status` (1.6.1 or later); an earlier CLI's account is not named |
 | OpenCode | OpenCode Go: the `opencode-go` key, else the `opencode` key, and the active console sign-in (`opencode auth login`'s device or browser flow), from `opencode.db` (`~/.local/share/opencode/opencode.db`, or where `XDG_DATA_HOME` and `OPENCODE_DB` put it). An active key takes precedence over the console sign-in; an imported key does not hide it. With no OpenCode 2 store, keys come from `~/.local/share/opencode/auth.json` (`opencode/auth.json` under `XDG_DATA_HOME` when set). If there is no stored key or usable console sign-in, `OPENCODE_API_KEY` can supply the rolling, weekly and monthly limits. A key without Go is left out; a console sign-in without Go is listed without limits |
+| Devin | Devin CLI: `credentials.toml` in `~/.local/share/devin` (or under `XDG_DATA_HOME`; `%APPDATA%\devin` on Windows): its daily and weekly quota and what is left of its extra usage. The email of its account |
+| Kimi | Kimi Code: `credentials/kimi-code.json` in `~/.kimi-code` (or the directory `KIMI_CODE_HOME` names), or the global region's `kimi-code-env-*.json` beside it. A sign-in the CLI scoped to another API base (`KIMI_CODE_BASE_URL`) is not read. The nickname or email from the account's profile |
 
 Only providers with a sign-in, or with another tool's record of one (below), are shown, each account named by its email (a login for Copilot). Where each sign-in lives and which endpoint states its limits follows [OpenUsage](https://github.com/robinebers/openusage).
 
@@ -374,7 +392,7 @@ A phone reaches the app on this PC in one of two ways. The **Ovis relay** needs 
 
 On an iPhone or iPad the app needs iOS 16.4 or later (Safari 16.4 or later on a Mac).
 
-**The iPhone and Android apps, and `app.ovis.sh`, open on one page.** **Your PCs** lists the PCs this device knows, each with **On** or **Off** once that is known; before there is one, the page is **Connect a PC**. It has one button for each sign-in the account service offers (GitHub, Google, Apple), and **Address · Link** (**Add PC** once there is a PC), which takes a pairing link or a PC's `https://` address, its Tailscale one included; the apps also have **Scan QR** there. Where that page cannot be loaded, the apps show a page of their own, which takes an address, a QR code or an SSH login (`user@host`; it can also install Ovis on a Linux or macOS host, once you say so) and lists the PCs this phone saved. There is nothing to create first: the first sign-in makes your account ([Through an account](#through-an-account)).
+**The iPhone and Android apps, and `app.ovis.sh`, open on one page.** **Your PCs** lists the PCs this device knows, each with **On** or **Off** once that is known; before there is one, the page is **Connect a PC**. It has one button for each sign-in the account service offers (GitHub, Google, Apple), and **Address · Link** (**Add PC** once there is a PC), which takes a pairing link or a PC's `https://` address, its Tailscale one included; the apps also have **Scan QR** there. The apps also list PCs saved at a direct address, including Tailscale. In a browser, the list includes addresses you previously opened from this page. Choose **Your PCs** in the PC menu to return here. Where that page cannot be loaded, the apps show a page of their own, which takes an address, a QR code or an SSH login (`user@host`; it can also install Ovis on a Linux or macOS host, once you say so) and lists the PCs this phone saved. There is nothing to create first: the first sign-in makes your account ([Through an account](#through-an-account)).
 
 ### Android APK without Google Play
 

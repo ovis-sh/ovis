@@ -69,6 +69,8 @@ export interface Host {
   usage(): boolean | null;
   /** Whether the pull requests of the workspaces are asked for; false where somebody turned them off for this PC. */
   pulls?(): boolean;
+  /** Whether a worktree that nobody named is called as the conversation in it; false where somebody turned that off for this PC. */
+  callsTrees?(): boolean;
   /** Whether this PC has git, where a file of that name may be none. */
   git?(): boolean;
   /** What somebody chose for all their devices of what the new screens know. */
@@ -129,6 +131,8 @@ export interface Host {
   counts?: Counts;
   /** Whether this agent, which does everything without asking by itself, is to ask. Where nobody says so it is. */
   asks?(agent: string): boolean;
+  /** Words of the host's own on the command of an agent that starts in this folder of the PC, before those that were chosen for it. */
+  adds?(agent: string, folder: string): readonly string[];
   /** The agents a restart ended. Today's Ovis keeps that record, and which of them were started again since: both offer the same ones, and none is started twice. */
   stopped?: { offers(): Stopped | undefined; /** Starts none any more once `access` has ended. */ again(asked: Again, access?: AbortSignal): Promise<Begun> };
   /** Installed agent binaries and versions the host already detected, reused by agent update checks. */
@@ -189,7 +193,7 @@ const PANE = /^\/v1\/panes\/([^/]+)\/(?:(answer|message|allows|conversation|stop
  * The new Ovis on this PC. The old host serves it at its own port and decides who gets in (apps/host/routes/next-routes.ts).
  * `folder` is where it keeps what must outlive it; without one nothing does. Alerts need it and the `host`. `collie`: whose `runtime`, `chats` and `questions` those given are, where there is one.
  */
-export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), context: host.context?.(pane), plan: host.plan?.(pane), page: host.page?.(pane), handed: host.handed?.(pane), asks: host.chromes?.asked(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), only_marks: host.onlyMarks?.() || undefined, pins: host.pins?.all(), chromes: host.chromes?.shown(), ...host.pages && { browses: true, pages: held(host.pages), glances: true } }) : undefined, () => host?.pulls?.() ?? true, new Locks(folder && join(folder, "next-locks"), () => host?.locked?.() ?? [])), collie: Collies | null = null): Next {
+export function createNext(runtime: Runtime, folder: string | null = null, host: Host | null = null, chats = new Chats(runtime), questions = new Questions(runtime, chats), list = new List(runtime, runtime.elsewhere ?? hostname(), 1_000, chats, questions, new Rests(runtime, chats, folder && join(folder, "next-seen.json")), folder && host ? new Limits(folder, () => host.usage() ?? list.wantsLimits ? host.hidden() : null, () => host.order()) : null, host ? (pane) => ({ ...host.muted(pane) && { quiet: true }, finish: host.finish(pane), parent: host.starter?.(pane), context: host.context?.(pane), plan: host.plan?.(pane), page: host.page?.(pane), handed: host.handed?.(pane), asks: host.chromes?.asked(pane) }) : undefined, host ? () => ({ run: host.run(), server: host.server(), others: host.others(), usage: host.usage(), stopped: host.stopped?.offers(), settings: host.settings?.(), only_marks: host.onlyMarks?.() || undefined, pins: host.pins?.all(), chromes: host.chromes?.shown(), ...host.pages && { browses: true, pages: held(host.pages), glances: true } }) : undefined, () => host?.pulls?.() ?? true, new Locks(folder && join(folder, "next-locks"), () => host?.locked?.() ?? []), () => host?.callsTrees?.() ?? true), collie: Collies | null = null): Next {
   const counts = host?.counts, files = new Files([...folder ? [folder] : [], ...host?.kept ?? []]), there = runtime.exec && new FilesThere(runtime.exec);
   const lent = host?.pages && folder ? new Lent(join(folder, "next-page-files")) : null;
   const browsers = host?.pages && new Browsers(host.pages, async (pane, path) => {
@@ -348,6 +352,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return done;
   };
   const inOrder: Runtime = { ...runtime, change: (wanted, access) => inTurn(wanted, access) };
+  const adds = (agent: string, place: string): readonly string[] => host?.adds?.(agent, place) ?? [];
   const passed = new Passed();
   let isOver = false;
   collie?.hands(async ({ name, agent, folder: place, text }) => {
@@ -355,7 +360,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     const went: Parameters<Tells["went"]>[1][] = [];
     // in the next one its pane and its terminal may be another agent's
     const before = host?.run();
-    const pane = await begin(inOrder, { do: "new_workspace", folder: place, name, start: { agent, first } }, turns, never, asking(folder, (one) => host?.asks?.(one) ?? true), { place: firstsIn, went: (_, how) => void went.push(how) });
+    const pane = await begin(inOrder, { do: "new_workspace", folder: place, name, start: { agent, first } }, turns, never, asking(folder, (one) => host?.asks?.(one) ?? true), { place: firstsIn, went: (_, how) => void went.push(how) }, adds);
     void list.news();
     if (!pane) throw new Error("No terminal was opened for it.");
     const run = host?.run() ?? before;
@@ -409,7 +414,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       const wanted = Change.safeParse(asked);
       if (!wanted.success) return failure(400, "invalid", "This is no change of a layout");
       const firsts: Parameters<Tells["went"]>[] = [], tells: Tells = { place: firstsIn, went: (...one) => { firsts.push(one); } };
-      const pane = await begin(counted, wanted.data, turns, access, asking(folder, (agent) => host?.asks?.(agent) ?? true), tells);
+      const pane = await begin(counted, wanted.data, turns, access, asking(folder, (agent) => host?.asks?.(agent) ?? true), tells, adds);
       for (const [first, how] of pane ? firsts : []) {
         const expect = (): void => { list.expect(pane!); writing.expect(pane!); void list.refresh(); };
         if (how !== "later") talk.begun(first.request, how === "told");

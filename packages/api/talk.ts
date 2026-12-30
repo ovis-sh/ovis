@@ -1,8 +1,9 @@
+import { agy } from "../agents/agy/agent.ts";
 import type { Press } from "../agents/agent.ts";
 import { effortsNow } from "../wire/models.ts";
 import { asWords, mayRun, whoRuns } from "../agents/index.ts";
 import { type AllowsChange, type Answer, type ConversationChange, KEYS, type Message, type ModelChange, type Receipt, type Stop } from "../wire/v1.ts";
-import { type Chats, clearing } from "./chats.ts";
+import { type Chats, clearing, nameOf } from "./chats.ts";
 import type { Begins } from "./counts.ts";
 import { alike, type Look, type Questions } from "./questions.ts";
 import type { Receipts, Result } from "./receipts.ts";
@@ -383,7 +384,7 @@ export class Talk {
         // a key of ours may have gone to what stands there now
         if (!look || question?.id !== id) return last ? { result: "unclear" } : { result: "gone", now: question };
         // what stands there may offer choices that the card does not, as nobody could read the whole of it
-        const press = question.options.length > 0 || question.write ? look.agent?.press?.(look.screen, { options, text, over }) : null;
+        const choice = { options, text, over, many: question.many }, press = question.options.length > 0 || question.write ? look.agent?.press?.(look.screen, choice) : null;
         if (!press) break;
         // not drawn yet. A key that moves is pressed again when nothing came of it; words never are
         if (last && JSON.stringify(last.press) === JSON.stringify(press) && ("text" in press || Date.now() - last.at < DRAWN_MS)) continue;
@@ -393,7 +394,7 @@ export class Talk {
         if (await this.chats.hasLeft(pane, conversation)) return last ? { result: "unclear" } : { result: "refused", why: "conversation" };
         // Looking up a record can take longer than the question is on screen.
         const now = await this.questions.look(pane);
-        if (now?.question?.id !== id || JSON.stringify(now.agent?.press?.(now.screen, { options, text, over })) !== JSON.stringify(press)) continue;
+        if (now?.question?.id !== id || JSON.stringify(now.agent?.press?.(now.screen, choice)) !== JSON.stringify(press)) continue;
         const still = "last" in press ? this.questions.hand(id) : null;
         const before = last;
         last = { press, at: Date.now(), ends: question.ends !== undefined };
@@ -404,7 +405,7 @@ export class Talk {
         last.at = Date.now();
         if (!still) continue;
         // it is gone, or its like is asked anew: without our words or ticks. One that only is not drawn over yet stands there while the agent works
-        const written = (now: Look): boolean => (Boolean(text) || question.many) && "last" in (now.agent?.press?.(now.screen, { options, text }) ?? {});
+        const written = (now: Look): boolean => (Boolean(text) || question.many) && "last" in (now.agent?.press?.(now.screen, { options, text, many: question.many }) ?? {});
         const { seen } = await this.#see(pane, (now) => !now?.question || (now.question.id !== still && (!alike(now.question, question) || (now.state.status === "blocked" && !written(now)))));
         return { result: seen ? "delivered" : "unclear" };
       }
@@ -452,6 +453,17 @@ export class Talk {
       if (typeof past === "object" && "result" in past) return past;
       const anew = past === "goes" ? undefined : past.into;
       if (anew !== undefined) { conversation = null; before = await this.#look(pane); }
+      // A terminal-only request must not sidestep an unresolved explicit
+      // resume. Keep ordinary terminal sends and lock-owned sessions working.
+      if (conversation == null && before?.agent === agy && process.platform === "linux" && !this.runtime.elsewhere) {
+        const running = await this.runtime.running(pane);
+        if (running.processes.some(({ argv }) => argv.slice(1).some(arg => /^(?:--conversation|--resume|-r)(?:=|$)/.test(arg)))) {
+          const own = await before.agent.records?.own?.(running, [], true);
+          if (typeof own === "string") conversation = nameOf(own);
+          else if (own && "begun" in own) conversation = nameOf(own.begun);
+          else return { result: "refused", why: "conversation" };
+        }
+      }
       // each file on a line of its own: its path, which every agent reads, as this one takes it in by itself
       const said = (own = text.trimEnd()): string => [own, ...files.map((line) => line.replace(/^(Image \d+: )?(.*)$/s, (_, number = "", path) => number + (before?.agent?.names?.(path) ?? path)))].filter(Boolean).join("\n");
       // an agent that draws itself anew has no line for a moment
@@ -508,7 +520,7 @@ export class Talk {
         return { result: "refused", why: this.#isAnother(given.run) ? "conversation" : "failed" };
       }
       // Enter only where these words stand in the line: in a dialog that came up meanwhile it would be an answer
-      const old = shown(before.screen, words, true), [held0, began0] = rows(before.screen, words);
+      const original = before.screen, old = shown(original, words, true), [held0, began0] = rows(original, words);
       const stands = (now: Look): boolean => {
         const holds = line(now);
         // many lines may fill the terminal, and leave nothing by which the line is known: then the screen ends with them
@@ -519,7 +531,9 @@ export class Talk {
           const [hold, begin] = rows(now.screen, words);
           return !tail(words) || (more(shown(now.screen, words), old) && (hold <= held0 || begin > began0));
         }
-        return holds === null ? tail(words) !== "" && squeezed(now.screen).endsWith(tail(words)) : held === undefined;
+        if (holds !== null) return held === undefined;
+        const pasted = held === "empty" ? agent?.pasted?.(original, now.screen, words) : undefined;
+        return pasted ?? (tail(words) !== "" && squeezed(now.screen).endsWith(tail(words)));
       };
       const wait = held === undefined ? PASTE_MS : agent?.entersAfter;
       if (wait) await Bun.sleep(wait);
@@ -544,7 +558,7 @@ export class Talk {
         if (!ready(now)) return await stopped(now);
       }
       if (agent?.clears?.(words)) this.#clears.set(pane, { from: into, at: Date.now(), run: this.run() });
-      await this.#press(pane, state.status === "working" && agent?.queueKey || "enter", access, given.run);
+      await this.#press(pane, state.status === "working" && !(command && agent?.queuesWords) && agent?.queueKey || "enter", access, given.run);
 
       let empty = 0;
       const { seen, look: after } = await this.#see(pane, (now) => {

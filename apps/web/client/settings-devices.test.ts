@@ -4,7 +4,7 @@ import type { Access, RelayStatus } from "./settings-connect.tsx";
 // they belong to a browser: what they read of one while they load
 Object.assign(globalThis, { matchMedia: globalThis.matchMedia ?? (() => ({ matches: false })), window: globalThis });
 Object.defineProperty(navigator, "language", { value: "en", configurable: true });
-const { codeOf, isStep, phoneAddress, relayText } = await import("./settings-connect.tsx"), { dw } = await import("./settings-devices-words.ts"), { formatBytes, formatCountdown, pcApi } = await import("./settings-parts.tsx");
+const { codeOf, isStep, passProblem, phoneAddress, relayText } = await import("./settings-connect.tsx"), { dw } = await import("./settings-devices-words.ts"), { formatBytes, formatCountdown, pcApi } = await import("./settings-parts.tsx");
 
 it("formats byte counts, countdowns, and local/remote API paths", () => {
   expect(formatBytes(0)).toBe("0 B");
@@ -53,6 +53,11 @@ it("says what the relay does, and why it does not let this PC in", () => {
   expect(relayText(relay({ blocked: "serve_only", phase: "error" }))).toBe(dw.devices.relayServeOnly);
   expect(relayText(relay({ phase: "error", error: "no route" }))).toContain("no route");
   for (const state of ["no_account", "not_listed", "limit", "unavailable"] as const) expect(relayText(relay({ phase: "error", error: "refused", ...pass(state, true) }))).toBe(dw.devices.relayPass[state]);
+  for (const state of ["no_account", "not_listed", "limit"] as const) expect(passProblem(relay({ phase: "error", ...pass(state, true) }))).toBe(state);
+  // the relay lets it in, and yet nobody comes in by an account that does not list it
+  expect(passProblem(relay({ phase: "online", ...pass("not_listed", false, "ok") }))).toBe("not_listed");
+  expect(relayText(relay({ phase: "online", sessions: 2, ...pass("not_listed", false, "ok") }))).toBe(dw.devices.relayPass.not_listed);
+  for (const it of [relay({ phase: "online", ...pass("no_account", false) }), relay({ phase: "connecting", ...pass("not_listed", false) }), relay({ phase: "online", ...pass("ok", false, "ok") }), relay({ phase: "online" })]) expect(passProblem(it)).toBeNull();
   // it was let in, for now: until when stands there, and nothing where the relay asks for no account
   expect(relayText(relay({ phase: "online", sessions: 2, ...pass("no_account", false, "missing", "2027-03-01T00:00:00Z") }))).toMatch(/2027/);
   expect(relayText(relay({ phase: "online", sessions: 2, ...pass("no_account", false, null) }))).toBe(dw.devices.relayOnline(2));
