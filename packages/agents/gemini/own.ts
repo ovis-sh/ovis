@@ -21,6 +21,7 @@ const SENT_MS = 15_000;
 const TICK_MS = 50;
 
 interface Typed { id: string; at: number; text: string }
+const keyed = ({ id, at, text }: Typed): string => `${id} ${at} ${text}`;
 /** All that people typed in a project, under the conversation that their Gemini began with, whichever it is in by now. `whole`: since when nothing is known to lack. */
 interface List { all: readonly Typed[]; whole: number }
 const MOST_TYPED = 20_000_000, lists = new Map<string, List & { mark: string }>();
@@ -42,11 +43,11 @@ async function typedIn(place: string): Promise<List> {
     if (now.size > MOST_TYPED) return keep(mark, [], Infinity);
     try {
       const all = (JSON.parse(await readFile(path, "utf8")) as Json[]).map((one) => ({ id: String(one["sessionId"]).slice(0, 8), at: Date.parse(one["timestamp"]), text: String(one["message"]).trim() }));
-      const has = (one: Typed): boolean => all.some(({ id, at, text }) => id === one.id && at === one.at && text === one.text), first = last?.all[0], newest = last?.all.at(-1);
-      if (!last || !first || !newest) return keep(mark, all, last ? Math.min(last.whole, Date.now()) : 0);
+      const [first] = last?.all ?? [];
+      if (!last || !first) return keep(mark, all, last ? Math.min(last.whole, Date.now()) : 0);
       // another list took its place, or two wrote it at once and one of them lost what the other had added
-      if (!has(first)) return keep(mark, all, Date.now());
-      return keep(mark, has(newest) ? all : [...last.all.filter((one) => !has(one)), ...all].sort((a, b) => a.at - b.at), last.whole);
+      const there = new Set(all.map(keyed)), lost = last.all.filter((one) => !there.has(keyed(one)));
+      return lost.includes(first) ? keep(mark, all, Date.now()) : keep(mark, lost.length > 0 ? [...lost, ...all].sort((a, b) => a.at - b.at) : all, last.whole);
     } catch { /* once more */ }
   }
   return { all: last?.all ?? [], whole: Infinity };
@@ -79,15 +80,16 @@ async function isCleared(file: File, files: readonly File[], all: readonly Typed
   return [...new Set(clears.map(({ id }) => id))].some((id) => clears.filter((one) => one.id === id).length > theirs.filter((name) => name === id).length);
 }
 
-/** By program, the conversation it began with, whose file may be gone until somebody says something, and when that was seen last. */
-const firsts = new Map<string, { file: File; seen: number }>();
+/** By program, the conversation it began with, whose file may be gone until somebody says something, and when that was seen first and last. */
+const firsts = new Map<string, { file: File; since: number; seen: number }>();
 const keyOf = ({ pid, began }: Pick<Program, "pid" | "began">): string => `${pid}.${Math.round(began / 2_000)}`;
 /** A time that was read twice may be rounded in two ways. */
 const keysOf = ({ pid, began }: Pick<Program, "pid" | "began">): string[] => [0, 1_000, -1_000].map((ms) => keyOf({ pid, began: began + ms }));
-const noted = (program: Pick<Program, "pid" | "began">): File | undefined => keysOf(program).map((key) => firsts.get(key)).find(Boolean)?.file;
+const noted = (program: Pick<Program, "pid" | "began">): { file: File; since: number } | undefined => keysOf(program).map((key) => firsts.get(key)).find(Boolean);
 function note(program: Program, file: File): File {
+  const now = Date.now(), { since = now } = noted(program) ?? {};
   if (firsts.size > 500) firsts.clear();
-  firsts.set(keyOf(program), { file, seen: Date.now() });
+  firsts.set(keyOf(program), { file, since, seen: now });
   return file;
 }
 const lives = (key: string): boolean => { try { return process.kill(Number(key.split(".")[0]), 0); } catch { return false; } };
@@ -106,14 +108,22 @@ function rivalsOf(program: Program, folder: string): Promise<Other[]> {
 }
 
 interface Found { sure: boolean; those: readonly File[] }
+/** What may have been begun by a program that was started then. */
+const mayBe = (among: readonly File[], { began }: { began: number }): File[] => among.filter((file) => file.until >= began - SLACK_MS && file.began <= began + BEGINS_MS);
 /** Which conversation a program began with: several where nobody can tell which of these, none where it has none yet. */
 async function firstOf(program: Program, files: readonly File[], all: readonly Typed[], folder: string): Promise<Found> {
-  const known = noted(program), named = namedIn(program.argv), id = known?.id ?? named, last = files.filter((file) => file.id === id).sort((a, b) => b.began - a.began)[0];
-  // it goes on in another file of the same name where a hook has it begin anew
-  if (last ?? known) return { sure: true, those: [note(program, last ?? known!)] };
-  if (named || goesBack(program.argv)) return { sure: false, those: [] };
-  const near = (await rivalsOf(program, folder)).filter((one) => !noted(one)), taken = new Set([...firsts.values()].map(({ file }) => file.id));
-  const mayBe = (among: readonly File[], { began }: { began: number }): File[] => among.filter((file) => file.until >= began - SLACK_MS && file.began <= began + BEGINS_MS);
+  const known = noted(program), named = namedIn(program.argv), id = known?.file.id ?? named, last = files.filter((file) => file.id === id).sort((a, b) => b.began - a.began)[0];
+  if (!known && !last && (named || goesBack(program.argv))) return { sure: false, those: [] };
+  const near = named ? [] : (await rivalsOf(program, folder)).filter((one) => !noted(one)), taken = new Set([...firsts.values()].map(({ file }) => file.id));
+  if (last ?? known) {
+    // it goes on in another file of the same name where a hook has it begin anew
+    const its = note(program, last ?? known!.file);
+    if (named || !known) return { sure: true, those: [its] };
+    // where another one that is gone by now had taken its file away, that comes back as soon as somebody says something here
+    const others = mayBe(files, program).filter((file) => !taken.has(file.id) && file.began <= known.since && !near.some((one) => one.sure && mayBe([file], one).length > 0)), makers = await Promise.all(others.map((file) => begunBy(file, all)));
+    const also = others.filter((file, index) => makers[index] === file.id);
+    return { sure: also.length === 0, those: [its, ...also] };
+  }
   const around = files.filter((file) => !taken.has(file.id) && [program, ...near].some((one) => mayBe([file], one).length > 0)), makers = new Map(await Promise.all(around.map(async (file) => [file, await begunBy(file, all)] as const)));
   const free = around.filter((file) => (makers.get(file) ?? file.id) === file.id), those = mayBe(free, program);
   if (those.length === 0) return { sure: false, those };

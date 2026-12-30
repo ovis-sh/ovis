@@ -283,6 +283,29 @@ onLinux("claims nothing where another Gemini goes on in the conversation that a 
   expect(amongOf(await pane.own())).toEqual(new Set([file, next]));
 });
 
+onLinux("lets go of a file that was another one's as soon as its own comes back", async () => {
+  const [first, second] = ids(), at = place(), pane = program(at);
+  // the other one removed the empty file of this one, and was gone again before anybody looked
+  await Bun.sleep(150);
+  const other = program(at), theirs = at.put(second, Date.now());
+  appendFileSync(theirs, lined([spoken("v1", "in the other one", other.type(second, "in the other one"))]));
+  runs.at(-1)!.kill("SIGKILL"); await runs.at(-1)!.exited;
+  const own = (): Promise<Claim> => pane.own();
+  expect(await own()).toBe(theirs);
+  const back = join(at.chats, nameOf(Date.now(), first));
+  writeFileSync(back, lined([spoken("u1", "in this one", pane.type(first, "in this one"))]));
+  expect(amongOf(await own())).toEqual(new Set([theirs, back]));
+});
+
+onLinux("stays with its own file whatever begins in the folder after that was seen", async () => {
+  const [first, second] = ids(), at = place(), { pane, file } = await talking(at, first);
+  await Bun.sleep(20);
+  const other = program(at), theirs = at.put(second, Date.now());
+  appendFileSync(theirs, lined([spoken("v1", "in the other one", other.type(second, "in the other one"))]));
+  runs.at(-1)!.kill("SIGKILL"); await runs.at(-1)!.exited;
+  expect(await pane.own()).toBe(file);
+});
+
 onLinux("tells words from longer ones that were typed elsewhere right before", async () => {
   const [first, second, third] = ids(), at = place(), hour = Date.now() - 3_600_000, old = at.put(second, hour, spoken("u", "long ago", hour)), { pane } = await talking(at, first);
   pane.type(first, "/resume");
@@ -299,11 +322,13 @@ onLinux("is sure of nothing where what was typed is too much to read, cannot be 
   expect(await pane.own()).toEqual({ among: [file] });
   writeFileSync(log, whole);
   expect(await pane.own()).toBe(file);
-  // two wrote it at once: what one of them added is lost there, and known here
+  // two wrote it at once: what one of them added is lost there, and known here, also where the other one's newest stays
   pane.type(first, "/clear");
-  const next = at.put(second, Date.now());
+  pane.type(third, "elsewhere");
+  const next = at.put(second, Date.now()), [, , elsewhere] = JSON.parse(readFileSync(log, "utf8")) as Json[];
   expect(await pane.own()).toEqual({ among: [next] });
-  writeFileSync(log, whole);
+  writeFileSync(log, JSON.stringify([...JSON.parse(whole) as Json[], elsewhere]));
+  expect(await pane.own()).toEqual({ among: [next] });
   appendFileSync(next, lined([spoken("u2", "anew", pane.type(first, "anew"))]));
   expect(await pane.own()).toBe(next);
   const full = readFileSync(log, "utf8");
