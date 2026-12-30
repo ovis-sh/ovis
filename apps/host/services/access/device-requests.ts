@@ -42,7 +42,11 @@ export async function handleDeviceRequest(request: Request, pathname: string, st
     if (request.method !== "POST") return badRequest("method_not_allowed", "use POST");
     const body = await json();
     if (body instanceof Response) return body;
-    if (typeof body["code"] !== "string") return badRequest("missing_code", "code is required");
+    // no code: the owner's own Tailscale login stands for it, for another PC's Ovis that asks for its token
+    // (address-pc.ts). A page of another site can send neither the header nor this origin
+    const byLogin = body["code"] === undefined && access.level === "full" && access.via === "tailscale" && access.role === "drive"
+      && acceptsJson(request) && sameOrigin(request) && request.headers.get("x-herdr-machine") === "1";
+    if (typeof body["code"] !== "string" && !byLogin) return badRequest("missing_code", "code is required");
     // the LAN HTTPS listener counts its wrong codes like the relay does, apart from it
     if (lanHttps) {
       try { store.assertRelayPairing("lan"); } catch (error) {
@@ -59,8 +63,10 @@ export async function handleDeviceRequest(request: Request, pathname: string, st
       : uaKind === "computer" && ua !== null && /Macintosh/.test(ua) && /\biPad\b/.test(label)
         ? "phone"
         : uaKind ?? inferDeviceKind(label);
-    const paired = store.pair(body["code"], label, "drive", Date.now(), streamKeys(request), lanHttps, kind);
+    const paired = byLogin ? store.pairByLogin(label, Date.now(), streamKeys(request), kind)
+      : store.pair(String(body["code"]), label, "drive", Date.now(), streamKeys(request), lanHttps, kind);
     if (paired === null) {
+      if (byLogin) return badRequest("missing_code", "code is required");
       if (lanHttps) store.noteRelayFailure("lan");
       return jsonResponse({ error: { code: "invalid_code", message: "the code is wrong, spent or expired; start a new pairing on the PC" } }, 401);
     }
