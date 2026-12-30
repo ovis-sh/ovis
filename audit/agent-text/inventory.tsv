@@ -63,7 +63,7 @@ path	kind	before_bytes	after_bytes	claims	relay_reads	prompt_reads	front_matter	
 CHANGELOG.md	document	491036	491036	release data	0	0	0	0
 CODE_OF_CONDUCT.md	document	5472	5472	legal/community	0	0	0	0
 CONTRIBUTING.md	document	8105	4892	REJ	0	0	0	0
-INSTALL.md	document	20855	14515	REJ	0	0	0	0
+INSTALL.md	document	20855	14929	REJ	0	0	0	0
 README.ja.md	document	11377	11377	REJ	0	0	0	0
 README.ko.md	document	9824	9824	REJ	0	0	0	0
 README.md	document	8505	8505	REJ	0	0	0	0
