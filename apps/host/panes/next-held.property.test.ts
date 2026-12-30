@@ -319,8 +319,8 @@ it.skipIf(!isLinux)("shows of a Claude whose conversation went on in the backgro
       Object.assign(now, { turn: now.turn + Number(!same), busy: isLong || same || (events[0]?.same ?? false), terminal: shows === "itself" ? screen(lines) : shows === "agents" ? agents : isLong ? filled : screen(shows.said) });
       // until a job has written something of its own, the one before holds all that was said
       const truth = shows === "itself" ? old : shows === "agents" ? null : shows.isWritten || shows.said.length === 0 ? shows.session : old;
-      // its words stand there, and the files say between which jobs they choose
-      const isTold = shows === "itself" || (typeof shows === "object" && shows.said.length > 0 && !isLong && !isLate && (keeps || (shows === own ? parked === own.first : resumes)));
+      // its words stand there, and the files say between which jobs they choose. Of a job that one came to by `/resume` an older Claude Code tells only what it began with
+      const isTold = shows === "itself" || (typeof shows === "object" && shows.said.length > 0 && !isLong && !isLate && (keeps || (shows === own ? parked === own.first : resumes && shows.session === shows.first)));
       await refuses(chats, n, page, truth && claude.name(truth));
       for (const look of [chats, new Chats(runtime)]) {
         const found = await shown(look), step = `${what}, ${isLate ? "just now" : "a while ago"}`;
