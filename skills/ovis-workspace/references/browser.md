@@ -70,7 +70,8 @@ that page.
    takes several, the one you name replaces the others. A list that the page draws
    itself is no `<select>`: click it, read, then click the option.
 
-   `browser.type` goes on after what a field has already. To replace that, as in a form with a
+   `browser.type` goes on after what the field that you name has already. Without a name it goes in
+   at the caret, or in place of what is marked. To replace all of it, as in a form with a
    saved draft, add `"clear":true`. It takes text fields and editors, not lists or
    dates. Where it cannot replace the text it fails, and never presses Enter
    then: read the page before you go on. It works in the person's own browser too.

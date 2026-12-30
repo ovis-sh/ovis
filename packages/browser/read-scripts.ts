@@ -39,23 +39,39 @@ const SHOWN = String.raw`
     return box.width > 0 && box.height > 0 && style.visibility !== "hidden" && style.display !== "none";
   };
   const drawn = (element) => shown(element) && element.checkVisibility({ opacityProperty: true });
-  const inView = ({ left, top, right, bottom }) => right > 0 && bottom > 0 && left < innerWidth && top < innerHeight;
+  // the part of the window in which what stands in that element can be seen: what scrolls, or cuts off, shows a part alone
+  const views = new Map(), viewOf = (element) => {
+    if (!element || element === document.body || element === document.documentElement) return { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    let view = views.get(element);
+    if (!view) {
+      const style = getComputedStyle(element);
+      view = viewOf(style.position === "fixed" ? null : up(element));
+      if (/auto|scroll|hidden|clip/.test(style.overflowX + style.overflowY)) {
+        const { left, top, right, bottom } = element.getBoundingClientRect();
+        view = { left: Math.max(view.left, left), top: Math.max(view.top, top), right: Math.min(view.right, right), bottom: Math.min(view.bottom, bottom) };
+      }
+      views.set(element, view);
+    }
+    return view;
+  };
+  const inView = (box, around) => { const { left, top, right, bottom } = viewOf(around); return right > left && bottom > top && box.right > left && box.bottom > top && box.left < right && box.top < bottom; };
+  const isInView = (element) => inView(element.getBoundingClientRect(), getComputedStyle(element).position === "fixed" ? null : up(element));
+  // an editor for a code or a password: what is written there is told as little as what stands in such a field
+  const isKept = (element) => element.matches("[contenteditable]") && isSecret(element);
 `;
-/** The words of a part of the page as it shows them, as innerText has them, which knows nothing of what stands in a shadow root. `visible`: of what is in view now alone. */
+/** The words of a part of the page as it shows them, as innerText has them, which knows nothing of what stands in a shadow root, and all of what is written in an editor that is to be kept. `visible`: of what is in view now alone. */
 const TEXT = String.raw`
   const textOf = (root, visible = false, most = Infinity) => {
     const through = new Set(), marks = (root) => {
       for (const one of root.querySelectorAll("*")) {
-        if (!one.shadowRoot && one.localName !== "slot") continue;
+        if (!one.shadowRoot && one.localName !== "slot" && !isKept(one)) continue;
         for (let at = one; at && !through.has(at); at = at.parentElement) through.add(at);
         if (one.shadowRoot) marks(one.shadowRoot);
       }
     };
     marks(root);
-    if (root.shadowRoot) {
-      through.add(root);
-      marks(root.shadowRoot);
-    }
+    if (root.shadowRoot || isKept(root)) through.add(root);
+    if (root.shadowRoot) marks(root.shadowRoot);
     if (!visible && through.size === 0) return root.innerText ?? "";
     let text = "";
     const breaks = () => { if (text !== "" && !text.endsWith("\n")) text += "\n"; };
@@ -67,12 +83,12 @@ const TEXT = String.raw`
         if (visible && words.trim() !== "") {
           const range = document.createRange();
           range.selectNodeContents(node);
-          if (!inView(range.getBoundingClientRect())) return;
+          if (!inView(range.getBoundingClientRect(), up(node))) return;
         }
         text += /\s$/.test(text) ? words.trimStart() : words;
         return;
       }
-      if (node.nodeType !== 1 || /^(?:script|style|noscript|template|textarea|select|svg)$/.test(node.localName)) return;
+      if (node.nodeType !== 1 || /^(?:script|style|noscript|template|textarea|select|svg)$/.test(node.localName) || isKept(node)) return;
       const style = getComputedStyle(node), isBlock = node.localName === "br" || !/^(?:inline|contents)/.test(style.display);
       if (style.display === "none") return;
       if (isBlock) breaks();
@@ -88,6 +104,10 @@ const TEXT = String.raw`
   };
 `;
 
+/** The frames in a part of the page in which something can be seen. */
+const IN_FRAMES = String.raw`
+  const framesIn = (root) => all(root, "iframe, frame").filter((one) => { const { width, height } = one.getBoundingClientRect(); return drawn(one) && width >= ${LEAST_FRAME} && height >= ${LEAST_FRAME}; });
+`;
 /**
  * What is read: the part that `selector` names, or all of it, and with `visible` only what is in view there now. Its refs go on after `first`,
  * as those of the page and of its frames stand side by side.
@@ -140,7 +160,7 @@ const READS = (maxElements: number): string => String.raw`
   let more = 0;
   const tell = (some) => {
     for (const element of some) {
-      if (candidates.has(element) || (visible && !inView(element.getBoundingClientRect()))) continue;
+      if (candidates.has(element) || (visible && !isInView(element))) continue;
       if (candidates.size >= maxElements) more += 1; else candidates.add(element);
     }
   };
@@ -162,7 +182,7 @@ const READS = (maxElements: number): string => String.raw`
   const refs = new Map(), elements = inOrder.map((element, index) => {
     const ref = "@e" + (first + index + 1);
     refs.set(ref, element);
-    const found = { ref, tag: element.tagName.toLowerCase(), name: nameOf(element) };
+    const found = { ref, tag: element.tagName.toLowerCase(), name: isKept(element) ? labelOf(element) : nameOf(element) };
     // no selector leads into a shadow root
     if (element.getRootNode() === document) found.selector = selectorOf(element);
     const role = element.getAttribute("role"), type = element.getAttribute("type"), is = (name) => element.getAttribute("aria-" + name);
@@ -192,7 +212,7 @@ const READS = (maxElements: number): string => String.raw`
   ].filter(Boolean).join(" ")).join("\n");
   globalThis.__ovisBrowserRefs = { snapshot: snapshotId, document: documentId, elements: refs, told };
   // the frames that it shows are read each by itself, by its place here
-  const frames = globalThis.__ovisFrames = all(root, "iframe, frame").filter((one) => { const box = one.getBoundingClientRect(); return drawn(one) && box.width >= ${LEAST_FRAME} && box.height >= ${LEAST_FRAME} && (!visible || inView(box)); });
+  const frames = globalThis.__ovisFrames = framesIn(root).filter((one) => !visible || isInView(one));
   const seen = [], walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
   if (root === document.body) for (let at = walk.nextNode(), left = ${MOST_WALKED}; at && seen.length < ${MOST_SEEN} && left > 0; at = walk.nextNode(), left -= 1) {
     if (!at.matches("h1, h2, h3, h4, p, li, td, label, a, button, input, textarea, select") || seen.some(([one]) => one.contains(at)) || !shown(at)) continue;
@@ -208,12 +228,12 @@ const READS = (maxElements: number): string => String.raw`
  */
 export const readRefsPageScript = script("read-refs", z.tuple([Asked]), (asked) => `(() => {
   const { selector, visible, first, maxText, maxElements, snapshotId, documentId } = ${JSON.stringify(asked)};
-  ${HELPERS} ${FACTS} ${SHOWN} ${HANDS_ON} ${HINTS} ${OPTIONS} ${TEXT} ${CAPTCHA}
+  ${HELPERS} ${FACTS} ${SHOWN} ${HANDS_ON} ${HINTS} ${OPTIONS} ${TEXT} ${IN_FRAMES} ${CAPTCHA}
   ${READS(asked.maxElements)}
 })()`);
 
-/** The frame that the latest read has found in that place. */
-export const frameScript = script("frame", z.tuple([count]), (nth) => `globalThis.__ovisFrames?.[${nth}]`);
+/** The frame that the latest read has found in that place, or the last look for what somebody waits for (`looked`). */
+export const frameScript = script("frame", z.tuple([count, z.boolean()]), (nth, looked) => `globalThis.${looked ? "__ovisLooked" : "__ovisFrames"}?.[${nth}]`);
 /** Where a point of that frame is in what it stands in, once that is in view, or why nobody can press there. What stands around it may scroll a moment after it has. */
 export const framePointScript = script("frame-point", z.tuple([count, point, point]), (nth, x, y) => `(async () => {
   ${HELPERS}
@@ -243,12 +263,13 @@ export const framePointScript = script("frame-point", z.tuple([count, point, poi
 })()`);
 
 const Sought = z.union([z.strictObject({ text: words }), z.strictObject({ selector: words })]);
-/** Whether what somebody waits for is there, and can be seen. Words count however they are broken into lines, and written large or small. */
+/** Whether what somebody waits for is there, and can be seen, and how many frames there are in which it may be. Words count however they are broken into lines, and written large or small. */
 export const hasScript = script("has", z.tuple([Sought]), (sought) => `(() => {
-  ${HELPERS} ${SHOWN} ${TEXT}
+  ${HELPERS} ${FACTS} ${SHOWN} ${TEXT} ${IN_FRAMES}
   const { text, selector } = ${JSON.stringify(sought)}, plain = (text) => text.replace(/\\s+/g, " ").trim().toLowerCase();
-  if (selector !== undefined) return all(document, selector).some(shown);
-  return !!document.body && plain(textOf(document.body)).includes(plain(text));
+  // beside those of the latest read, whose refs go by their places
+  const frames = globalThis.__ovisLooked = document.body ? framesIn(document.body) : [];
+  return { has: selector !== undefined ? all(document, selector).some(shown) : !!document.body && plain(textOf(document.body)).includes(plain(text)), frames: frames.length };
 })()`);
 
 /** Has what is written next go after all that the field has, where a click has put the caret somewhere in it. Where the page has marked something itself, that is what is to be replaced, and stays so. */
@@ -277,22 +298,22 @@ const MOST_PART = 1_000;
  */
 export const itemsScript = script("items", z.tuple([Items]), (asked) => `(() => {
   const { items, fields, most, pushes } = ${JSON.stringify(asked)};
-  ${HELPERS} ${FACTS} ${SHOWN}
+  ${HELPERS} ${FACTS} ${SHOWN} ${TEXT}
   let those;
   try { those = all(document, items); } catch { return { error: "selector" }; }
   const plain = (text) => (text ?? "").replace(/\\s+/g, " ").trim(), valueOf = (item, part) => {
     const [, selector, name] = /^(.*?)(?:@([\\w:-]+))?$/s.exec(part), its = selector.trim() === "" ? item : item.querySelector(selector);
     if (!its) return null;
-    if (name === undefined) return plain(its.innerText ?? its.textContent).slice(0, ${MOST_PART});
+    if (name === undefined) return plain(textOf(its)).slice(0, ${MOST_PART});
     // what stands in a field by now, but for what is a secret
-    if (name === "value" && "value" in its) return isSecret(its) ? null : String(its.value);
+    if (name.toLowerCase() === "value" && "value" in its) return isSecret(its) ? null : String(its.value);
     // an address is told in whole
     return (name === "href" ? addressOf(its) : name === "src" && its.src) || its.getAttribute(name);
   };
   const parts = Object.entries(fields);
   let rows;
-  try { rows = those.slice(0, most).map((item) => parts.length > 0 ? Object.fromEntries(parts.map(([name, part]) => [name, valueOf(item, part)])) : { text: plain(item.innerText).slice(0, ${MOST_PART}), link: (item.closest("a[href]") ?? item.querySelector("a[href]"))?.href ?? null }); } catch { return { error: "field" }; }
-  const page = document.scrollingElement ?? document.documentElement, first = those.find(shown) ?? those[0];
+  try { rows = those.slice(0, most).map((item) => parts.length > 0 ? Object.fromEntries(parts.map(([name, part]) => [name, valueOf(item, part)])) : { text: plain(textOf(item)).slice(0, ${MOST_PART}), link: (item.closest("a[href]") ?? item.querySelector("a[href]"))?.href ?? null }); } catch { return { error: "field" }; }
+  const page = document.scrollingElement ?? document.documentElement, first = those.find(shown) ?? those[0], starts = (item) => item ? plain(textOf(item)).slice(0, 40) : "";
   let scroller = first ?? page;
   while (scroller && scroller !== page && !(/auto|scroll/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight + 1)) scroller = up(scroller);
   scroller ??= page;
@@ -300,6 +321,6 @@ export const itemsScript = script("items", z.tuple([Items]), (asked) => `(() => 
   const box = scroller === page ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : scroller.getBoundingClientRect(), middle = (from, to, most) => (Math.max(0, from) + Math.min(most, to)) / 2;
   return {
     rows, x: middle(box.left, box.right, innerWidth), y: middle(box.top, box.bottom, innerHeight), by: Math.round(scroller.clientHeight * 0.9), top: scroller.scrollTop, left: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight,
-    says: [those.length, scroller.scrollHeight, plain(those[0]?.textContent).slice(0, 40), plain(those.at(-1)?.textContent).slice(0, 40)].join("|"),
+    says: [those.length, scroller.scrollHeight, starts(those[0]), starts(those.at(-1))].join("|"),
   };
 })()`);

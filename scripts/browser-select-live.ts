@@ -103,6 +103,8 @@ async function goes(browser: string, page: ControlledPage, own: boolean): Promis
     heard = [];
   };
   await page.navigate(`http://127.0.0.1:${site.port}/`);
+  // the page of the browser before this one may have told of its last list only as it went
+  heard = [];
 
   await check("a read tells the options of a list", async () => {
     const { options, name, more_options } = await list("country");

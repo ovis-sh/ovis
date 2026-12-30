@@ -6,7 +6,7 @@ import { basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { keepFieldScript, type ReplaceField, replaceFieldScript } from "../../../../packages/browser/field-scripts.ts";
 import { axElementScript, axListScript, findElementScript, findListScript, findRefElementScript, focusedScript, keptScript, type Script, selectScript } from "../../../../packages/browser/page-scripts.ts";
-import { hasScript, itemsScript, toEndScript } from "../../../../packages/browser/read-scripts.ts";
+import { itemsScript, toEndScript } from "../../../../packages/browser/read-scripts.ts";
 import { isKept } from "../../../../packages/browser/sites.ts";
 import { type ActionResult, type AgentAction, type Awaited, COLLECTS, type ControlAction, MOST_COLLECTED, type OptionChoice, SCROLLS, WAIT_MS } from "../../../../packages/protocol/browser-control.ts";
 import { ELEMENT_REFUSALS, FIELD_NOT_REPLACED, FILE_NOT_GIVEN, PAGE_REFUSALS, unloaded } from "../../../../packages/protocol/browser-panel.ts";
@@ -18,7 +18,7 @@ import { DialogOpen } from "./page-dialogs.ts";
 import { TooLarge } from "./page-file-parts.ts";
 import type { Framed } from "./page-frames.ts";
 import { clicked, hovered, type InputCall, isNamed, pressed, scrolled, stepsOf, typed, wheeled } from "./page-input.ts";
-import { captchaOn, forgets, frameOf, framesOf, onPage, readParts } from "./page-parts.ts";
+import { captchaOn, forgets, frameOf, framesOf, hasThere, onPage, readParts } from "./page-parts.ts";
 
 /** Characters typed at once: the person's input is honoured between two of them. */
 const TYPE_CHUNK = 32;
@@ -168,7 +168,7 @@ async function doesIt(action: AgentAction, its: Doing): Promise<ActionResult> {
     case "wait": {
       const { for: sought, gone = false, ms = WAIT_MS } = action;
       for (const until = Date.now() + ms; ;) {
-        const is = await isThere(sought, (ask) => { const now = its.turn(); return asks(() => ask(now.front())); });
+        const is = await isThere(sought, (ask) => { const now = its.turn(); return asks(() => ask(now.front())); }, () => { its.turn(); });
         // while another page is on its way nobody can tell
         if (is !== undefined && is !== gone) break;
         if (Date.now() >= until) throw new ActionFailed(PAGE_REFUSALS[gone ? "not_gone" : "not_there"], gone ? undefined : "missing");
@@ -322,13 +322,13 @@ async function doesIt(action: AgentAction, its: Doing): Promise<ActionResult> {
       let name: string | undefined;
       if (action.clear === true) {
         // how much is typed is told once it is known what kind of field it is by then
-        const tells = (facts: ActFacts): void => { knows(field = facts); }, until = Date.now() + comesMs;
-        let found = await replaces("looks") as Found | { facts: ActFacts };
-        while (target && mayCome(found, selector !== undefined) && Date.now() < until) {
-          await asks(() => Bun.sleep(LOOKS_MS));
-          found = await replaces("looks") as Found | { facts: ActFacts };
-        }
-        if (target) name = await pointed({ ...target, kind: "click" }, await asks((page) => placed(page, framed, found as Found, verify)), send, tells, verify);
+        const tells = (facts: ActFacts): void => { knows(field = facts); }, looks = async (): Promise<Found | { facts: ActFacts }> => {
+          const found = await replaces("looks") as Found | { facts: ActFacts };
+          return "x" in found ? asks((page) => placed(page, framed, found, verify)) : found;
+        };
+        let found = await looks();
+        for (const until = Date.now() + comesMs; target && mayCome(found, selector !== undefined) && Date.now() < until; found = await looks()) await asks(() => Bun.sleep(LOOKS_MS));
+        if (target) name = await pointed({ ...target, kind: "click" }, found as Found, send, tells, verify);
         else tells(found.facts ?? {});
         // What stands there is marked, and goes as the first of the text comes: a page hears of one change, as when a person types over it. Nothing is lost where that text never comes.
         const marked = whole.dialog() ? undefined : await replaces("marks");
@@ -357,7 +357,7 @@ async function doesIt(action: AgentAction, its: Doing): Promise<ActionResult> {
       return led();
     }
     case "select": {
-      type Said = { name?: string; facts?: ActFacts; error?: keyof typeof ELEMENT_REFUSALS };
+      type Said = { name?: string; facts?: ActFacts; error?: keyof typeof ELEMENT_REFUSALS; x?: number; y?: number };
       const framed = "ref" in action ? frameOf(page, action.ref) : undefined;
       /** What the page says to one of the scripts for it, each of which goes there only while the agent has the page. */
       const says = async (script: Script, may?: () => void, node?: Node): Promise<Said> => {
@@ -368,8 +368,12 @@ async function doesIt(action: AgentAction, its: Doing): Promise<ActionResult> {
           return runs;
         }).catch((error: unknown) => {
           throw its.own && error instanceof Error && NO_SCRIPT.test(error.message) ? new ActionFailed(ELEMENT_REFUSALS.extension) : error;
-        }) as Said, { facts, error } = said;
-        if (facts) knows(facts);
+        }) as Said;
+        if (said.facts) knows(said.facts);
+        return said;
+      };
+      const lets = (said: Said): Said => {
+        const { error } = said;
         if (error) throw new ActionFailed(ELEMENT_REFUSALS[error], error === "stale" || error === "not_found" ? "missing" : error === "hidden" || error === "covered" ? error : undefined);
         return said;
       };
@@ -377,11 +381,19 @@ async function doesIt(action: AgentAction, its: Doing): Promise<ActionResult> {
       const node = "ref" in action ? nodeOf(page, action.ref, action.snapshot_id) : undefined;
       // that read has told of no option where it stands
       if (node && "index" in action) throw new ActionFailed(ELEMENT_REFUSALS.no_index);
-      const { name } = await says(node ? axListScript : findListScript("ref" in action ? [action.ref, action.snapshot_id ?? "", page.document()] : [action.selector]), undefined, node);
+      const looks = async (): Promise<Said> => {
+        const said = await says(node ? axListScript : findListScript("ref" in action ? [action.ref, action.snapshot_id ?? "", page.document()] : [action.selector]), undefined, node);
+        // what lies over a frame knows nothing of the lists in it
+        const at = framed && said.x !== undefined ? await asks((page) => onPage(page, framed, { x: said.x!, y: said.y! }, () => { its.turn(); })) : said;
+        return "error" in at ? { ...said, error: at.error } : said;
+      };
+      let found = await looks();
+      for (const until = Date.now() + comesMs; (/^(?:hidden|covered|disabled)$/.test(found.error ?? "") || (found.error === "not_found" && "selector" in action)) && Date.now() < until; found = await looks()) await asks(() => Bun.sleep(LOOKS_MS));
+      const { name } = lets(found);
       const option: OptionChoice = "value" in action ? { value: action.value } : "label" in action ? { label: action.label } : { index: action.index };
       /** it is on its way: a dialog that opens from then on is what came of it, and answers for it */
       let sent = false;
-      await says(selectScript(option), () => { its.turn(); sent = true; }).catch((error: unknown) => { if (!sent || !(error instanceof DialogOpen)) throw error; });
+      await says(selectScript(option), () => { its.turn(); sent = true; }).then(lets).catch((error: unknown) => { if (!sent || !(error instanceof DialogOpen)) throw error; });
       // a page that goes elsewhere for it, or asks something, has taken it
       if (!whole.dialog() && await asks(() => (page.evaluateInWorld?.(keptScript, undefined, false, framed) ?? page.evaluate(keptScript)).catch(() => true)) === false) throw new ActionFailed(ELEMENT_REFUSALS.kept);
       did("select", name ? { target: name } : {});
@@ -426,18 +438,12 @@ type Row = Record<string, string | null>;
 interface Items { readonly rows: readonly Row[]; readonly x: number; readonly y: number; readonly by: number; readonly top: number; readonly left: number; readonly says: string }
 
 /** Whether what an agent waits for is there, in the page or a frame of it. Undefined where the page cannot say so, as it is on its way. */
-async function isThere(sought: Awaited, asks: <T>(ask: (page: PageWindow) => Promise<T>) => Promise<T>): Promise<boolean | undefined> {
+async function isThere(sought: Awaited, asks: <T>(ask: (page: PageWindow) => Promise<T>) => Promise<T>, may: () => void): Promise<boolean | undefined> {
   if ("url" in sought) return asks(async (page) => {
     await page.look().catch((error: unknown) => { if (error instanceof DialogOpen) throw error; });
     return page.url().includes(sought.url);
   });
-  const script = hasScript(sought), has = (page: PageWindow, frame?: Framed): Promise<unknown> => page.evaluateInWorld?.(script, undefined, false, frame) ?? page.evaluate(script);
-  return asks(async (page) => {
-    const itself = await has(page).catch((error: unknown) => { if (error instanceof DialogOpen) throw error; return undefined; });
-    if (itself !== false) return itself === true ? true : undefined;
-    for (const frame of framesOf(page)) if (await has(page, frame).catch(() => false) === true) return true;
-    return false;
-  });
+  return asks((page) => hasThere(page, sought, may));
 }
 
 /** Whether what cannot be used now may be of use a moment later: an element that a selector names may not be there yet, but the one that a ref names has gone. */

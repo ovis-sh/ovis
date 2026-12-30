@@ -880,7 +880,7 @@ const SURFACE_SPECS = [
     name: "browser.collect",
     category: "browser",
     access: "write",
-    description: "Gather what a list of the controlled page repeats, as posts, search results or rows, each item once, scrolling on for more. One call takes the place of many reads and scrolls.",
+    description: "Gather what a list of the controlled page repeats, as posts, search results or rows, scrolling on for more. One call takes the place of many reads and scrolls. Items whose fields are all the same count as one: name one that tells them apart, as a link.",
     schema: z.strictObject({
       ...BROWSER_DRIVER_FIELDS,
       items: NON_EMPTY.max(MAX_SELECTOR).meta({ description: "CSS selector of an item, such as article." }),
@@ -917,7 +917,7 @@ const SURFACE_SPECS = [
     name: "browser.type",
     category: "browser",
     access: "write",
-    description: "Type text into the focused element, or into the element a selector or @eN ref from browser.read names after clicking it. It goes after what the field has already; clear replaces that.",
+    description: "Type text into the focused element, or into the element a selector or @eN ref from browser.read names after clicking it. In a field that is named it goes after what that has already; clear replaces that. Without one it goes in at the caret, or in place of what is marked.",
     schema: z.strictObject({
       ...BROWSER_DRIVER_FIELDS,
       text: NON_EMPTY,

@@ -495,7 +495,8 @@ const FOUND_LIST = `
   if (error) return { error, facts };
   globalThis.__ovisList = { list, root: list.getRootNode(), told, path: selectorOf(list), label: labelOf(list) };
   list.focus({ preventScroll: true });
-  return { name: labelOf(list), facts };
+  // where it is, in what it stands in
+  return { name: labelOf(list), facts, x: Math.min(Math.max(box.left + box.width / 2, 0), innerWidth - 1), y: Math.min(Math.max(box.top + box.height / 2, 0), innerHeight - 1) };
 `;
 /**
  * Gives the keyboard to the `<select>` that a selector names, or a ref of the latest read with its snapshot and document, for `selectScript`.

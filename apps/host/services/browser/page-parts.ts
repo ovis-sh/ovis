@@ -4,14 +4,17 @@
  * in whichever of them it stands, until another document is there.
  */
 import { randomUUID } from "node:crypto";
-import { type AskedRead, captchaScript, framePointScript, readRefsPageScript } from "../../../../packages/browser/read-scripts.ts";
+import { type AskedRead, captchaScript, framePointScript, hasScript, readRefsPageScript } from "../../../../packages/browser/read-scripts.ts";
 import { MAX_READ_ELEMENTS, MAX_READ_TEXT, type PageElement, type PageRead } from "../../../../packages/protocol/browser-control.ts";
 import type { PageWindow } from "./controlled-page.ts";
 import type { ActFacts } from "./page-acts.ts";
+import { DialogOpen } from "./page-dialogs.ts";
 import type { Framed } from "./page-frames.ts";
 
 /** So many frames of a page are read, and so deep one in another: an advertisement may stand in many. */
 const MOST_FRAMES = 12, DEEPEST = 3;
+/** A frame that cannot say something is asked for so long, each time so long after the last. */
+const SAYS_MS = 150, AGAIN_MS = 50;
 /** So many letters at least are told of what the frames have, however long the page itself is. */
 const LEAST_FRAMED = 4_000;
 
@@ -29,6 +32,8 @@ export const framesOf = (page: PageWindow): readonly Framed[] => { const its = r
 /** Another kind of read is the latest now. */
 export const forgets = (page: PageWindow): void => { readings.delete(page); };
 
+/** Whether something is there, and how many frames there are in which it may be. */
+interface Has { readonly has: boolean; readonly frames: number }
 type Said = Pick<PageRead, "url" | "title" | "text" | "cut" | "elements" | "snapshot" | "more_elements" | "captcha"> & { readonly frames?: number; readonly facts?: ActFacts };
 const siteOf = (url: string): string => URL.canParse(url) ? new URL(url).host || "about:blank" : "about:blank";
 
@@ -42,7 +47,7 @@ export async function readParts(page: PageWindow, { selector, visible }: { reado
   const its = await read({ selector, first: 0, maxText: MAX_READ_TEXT, maxElements: MAX_READ_ELEMENTS });
   if ("error" in its) return { error: its.error };
   const { frames: found = 0, facts = {}, ...main } = its, elements: PageElement[] = [...main.elements], lines = main.snapshot ? [main.snapshot] : [], ranges: Range[] = [];
-  let { text, cut } = main, more = main.more_elements ?? 0, left = Math.max(LEAST_FRAMED, MAX_READ_TEXT - text.length), seen = 0;
+  let { text, cut, captcha } = main, more = main.more_elements ?? 0, left = Math.max(LEAST_FRAMED, MAX_READ_TEXT - text.length), seen = 0;
   /** One that is on its way, or gone by now, is left out: but nobody goes on who may read no more. */
   const tries = async <T>(ask: () => Promise<T>): Promise<T | undefined> => {
     try { return await ask(); } catch {
@@ -57,20 +62,49 @@ export async function readParts(page: PageWindow, { selector, visible }: { reado
       const part = frame && await tries(() => read({ selector: null, first: elements.length, maxText: left, maxElements: Math.max(0, MAX_READ_ELEMENTS - elements.length) }, frame));
       if (!frame || !part || "error" in part) continue;
       const site = siteOf(part.url), from = elements.length;
-      elements.push(...part.elements.map((one) => ({ ...one, frame: site })));
+      // a selector would name something of the page itself, if anything
+      for (const { selector: _, ...one } of part.elements) elements.push({ ...one, frame: site });
       ranges.push({ from, to: elements.length, frame });
       if (part.snapshot) lines.push(`frame ${site}`, ...part.snapshot.split("\n").map((line) => `  ${line}`));
       if (part.text) text += `${text ? "\n\n" : ""}--- frame ${site} ---\n${part.text}`;
       left = Math.max(0, left - part.text.length);
       cut ||= part.cut;
+      captcha ??= part.captcha;
       more += part.more_elements ?? 0;
       if (deep < DEEPEST) await goes(frame, part.frames ?? 0, deep + 1);
     }
   };
   await goes(undefined, found, 1);
   readings.set(page, { document: documentId, frames: ranges });
-  const { snapshot: _, more_elements: __, ...rest } = main;
-  return { facts, page: { ...rest, text, cut, elements, ...more > 0 && { more_elements: more }, snapshot: lines.join("\n"), snapshot_id: snapshotId, document_id: documentId } };
+  const { snapshot: _, more_elements: __, captcha: ___, ...rest } = main;
+  return { facts, page: { ...rest, text, cut, elements, ...captcha !== undefined && { captcha }, ...more > 0 && { more_elements: more }, snapshot: lines.join("\n"), snapshot_id: snapshotId, document_id: documentId } };
+}
+
+/**
+ * Whether that is in the page, or in a frame that it shows by now, read or not. Undefined where the page itself cannot say so, as it is on
+ * its way. `may`: as for what is read.
+ */
+export async function hasThere(page: PageWindow, sought: Parameters<typeof hasScript>[0], may?: () => void): Promise<boolean | undefined> {
+  const script = hasScript(sought), says = (frame?: Framed): Promise<Has> => (page.evaluateInWorld?.(script, may, false, frame) ?? page.evaluate(script)) as Promise<Has>;
+  let seen = 0;
+  const within = async (around: Framed | undefined, count: number, deep: number): Promise<boolean> => {
+    const all = Math.min(count, MOST_FRAMES - seen);
+    seen += all;
+    return (await Promise.all(Array.from({ length: all }, async (_, nth) => {
+      // one that is on its way says nothing for a moment, and one that has gone meanwhile says it no more
+      for (const until = Date.now() + SAYS_MS; ;) {
+        try {
+          const frame = await page.framed?.(around, nth, true), its = frame && await says(frame);
+          if (its) return its.has || (deep < DEEPEST && await within(frame, its.frames, deep + 1));
+        } catch (error) { if (error instanceof DialogOpen) throw error; }
+        may?.();
+        if (Date.now() >= until) return false;
+        await Bun.sleep(AGAIN_MS);
+      }
+    }))).includes(true);
+  };
+  const itself = await says().catch((error: unknown) => { if (error instanceof DialogOpen) throw error; return undefined; });
+  return itself && (itself.has || within(undefined, itself.frames, 1));
 }
 
 /** Where a point of that frame is on the page, once that is in view. */

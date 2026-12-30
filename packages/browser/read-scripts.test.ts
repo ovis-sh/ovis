@@ -21,7 +21,7 @@ function pageOf(html: string, title = "Page") {
   // happy-dom knows no label of an option, nor what can be written in
   Object.defineProperty(window.HTMLOptionElement.prototype, "label", { get(this: One) { return this.getAttribute("label") || (this as unknown as { text: string }).text; }, configurable: true });
   Object.defineProperty(window.HTMLElement.prototype, "isContentEditable", { get(this: One) { return this.closest("[contenteditable='']") !== null; }, configurable: true });
-  window.Range.prototype.getBoundingClientRect = function (this: { startContainer: { parentElement: One | null } & One }) { return boxOf(this.startContainer.parentElement ?? this.startContainer); } as never;
+  window.Range.prototype.getBoundingClientRect = function (this: { startContainer: { parentElement: One | null } & One }) { return (this.startContainer.parentElement ?? this.startContainer).getBoundingClientRect(); } as never;
   document.elementFromPoint = () => document.body as never;
   const getComputedStyle = (one: One) => ({ display: one.hasAttribute("hidden") ? "none" : /^(?:a|b|span|i|slot|button|input)$/.test(one.localName) ? "inline" : "block", visibility: "visible", cursor: "auto", overflowX: "visible", overflowY: one.style.getPropertyValue("overflow-y") || "visible", webkitTextSecurity: "none", position: "static", clip: "auto", clipPath: "none", pointerEvents: "auto", paddingLeft: "0px", paddingTop: "0px" });
   const context = createContext({ document, NodeFilter: window.NodeFilter, Node: window.Node, CSS: { escape: (id: string) => id }, URL, getComputedStyle, innerWidth: 1_000, innerHeight: 800, setTimeout, location: { href: "https://page.test/shop", origin: "https://page.test", host: "page.test" } });
@@ -88,9 +88,33 @@ describe("a read", () => {
   it("keeps the frames that it shows by their place, and none that nobody sees", () => {
     const { reads, runs, document } = pageOf(`<iframe id="one"></iframe><iframe hidden></iframe><x-box data-in="<iframe id='two'></iframe>"></x-box>`);
     expect(reads().frames).toBe(2);
-    expect(runs(frameScript(0))).toBe(document.querySelector("#one"));
-    expect((runs(frameScript(1)) as { id: string }).id).toBe("two");
-    expect(runs(frameScript(2))).toBeUndefined();
+    expect(runs(frameScript(0, false))).toBe(document.querySelector("#one"));
+    expect((runs(frameScript(1, false)) as { id: string }).id).toBe("two");
+    expect(runs(frameScript(2, false))).toBeUndefined();
+    // whoever waits for something looks into those that are there by then, and the refs of the read stay where they were
+    document.querySelector("#one")!.insertAdjacentHTML("beforebegin", `<iframe id="new"></iframe>`);
+    expect(runs(hasScript({ text: "x" }))).toMatchObject({ has: false, frames: 3 });
+    expect([(runs(frameScript(0, true)) as { id: string }).id, (runs(frameScript(0, false)) as { id: string }).id]).toEqual(["new", "one"]);
+  });
+
+  it("has as little of what is written in an editor for a code as of what stands in such a field, wherever it would be told", () => {
+    const CODE = `<div contenteditable="" autocomplete="one-time-code" aria-label="Code" id="otp">123456</div>`;
+    for (const html of [`<p>Before</p>${CODE}<p>After</p>`, `<p>Before</p><x-box data-in='${CODE}'></x-box><p>After</p>`]) {
+      const { reads, runs } = pageOf(html), read = reads(), collected = runs(itemsScript({ items: "body", fields: {}, most: 5, pushes: false }));
+      expect([read.text.replace(/\s+/g, " "), read.elements[0]]).toMatchObject(["Before After", { name: "Code", filled: true }]);
+      for (const said of [read, reads({ visible: true }), reads({ selector: "#otp" }), collected, runs(itemsScript({ items: "body", fields: { code: "#otp" }, most: 5, pushes: false })), runs(hasScript({ text: "123456" }))]) expect(JSON.stringify(said)).not.toContain("123456");
+      expect(runs(hasScript({ text: "123456" }))).toMatchObject({ has: false });
+    }
+    // what somebody writes in any other one is told
+    expect(pageOf(`<div contenteditable="" aria-label="Note">Hi</div>`).reads().text).toBe("Hi");
+  });
+
+  it("tells of what can be seen alone, and not of what a list has that is scrolled to elsewhere", () => {
+    const { reads, document } = pageOf(`<div id="list" style="overflow-y: auto"><button id="up">Up</button><p id="p">Down</p><button id="down">Down here</button></div><button id="out">Outside</button>`);
+    const at = (id: string, top: number, height = 40): void => { document.querySelector(`#${id}`)!.getBoundingClientRect = () => ({ left: 0, top, right: 100, bottom: top + height, width: 100, height }) as never; };
+    at("list", 0, 100); at("up", 10); at("p", 200); at("down", 300); at("out", 500);
+    expect(reads({ visible: true })).toMatchObject({ elements: [{ name: "Up" }, { name: "Outside" }], text: "Up\nOutside" });
+    expect(reads().elements.map(({ name }) => name)).toEqual(["Up", "Down here", "Outside"]);
   });
 });
 
@@ -107,7 +131,7 @@ describe("whoever asks whether somebody is a person", () => {
 
 describe("what is waited for", () => {
   it("is there once it can be seen, however its words are broken and written, also in a shadow root", () => {
-    const { runs } = pageOf(`<p>Order\n   <b>received</b></p><p hidden id="later">Shipped</p><x-box data-in="<i>Thank you</i>"></x-box>`), has = (sought: Parameters<typeof hasScript>[0]): unknown => runs(hasScript(sought));
+    const { runs } = pageOf(`<p>Order\n   <b>received</b></p><p hidden id="later">Shipped</p><x-box data-in="<i>Thank you</i>"></x-box>`), has = (sought: Parameters<typeof hasScript>[0]): unknown => (runs(hasScript(sought)) as { has: unknown }).has;
     expect([has({ text: "ORDER received" }), has({ text: "thank you" }), has({ text: "Refunded" }), has({ selector: "p" }), has({ selector: "#later" }), has({ selector: "i" })]).toEqual([true, true, false, true, false, true]);
   });
 });
@@ -123,7 +147,7 @@ describe("what a list repeats", () => {
     expect([rows(POSTS, "article["), rows(POSTS, "article", { a: "b[" })]).toEqual([{ error: "selector" }, { error: "field" }]);
     // what stands in a field, but no secret
     const FIELDS = `<li><input class="n" value="2"><input class="p" type="password" value="hunter2"></li>`;
-    expect(rows(FIELDS, "li", { count: ".n@value", secret: ".p@value" })).toMatchObject({ rows: [{ count: "2", secret: null }] });
+    expect(rows(FIELDS, "li", { count: ".n@value", secret: ".p@value", SECRET: ".p@VALUE" })).toMatchObject({ rows: [{ count: "2", secret: null, SECRET: null }] });
   });
 
   it("says that it is another one by now as it grows, and what scrolls it", () => {
@@ -161,10 +185,10 @@ it("says where a point of a frame is on the page, or why nobody can press there"
 
 it("is known by its name on another computer too, with nothing in it but what it takes", () => {
   const read = { selector: null, visible: false, first: 0, maxText: 1, maxElements: 1, snapshotId: "s", documentId: "d" };
-  for (const one of [captchaScript, toEndScript, frameScript(1), framePointScript(0, 1.5, 2), hasScript({ text: "`${alert(1)}`\"" }), hasScript({ selector: "a" }), itemsScript({ items: "li", fields: { a: "b@href" }, most: 1, pushes: true }), readRefsPageScript(read)]) {
+  for (const one of [captchaScript, toEndScript, frameScript(1, false), frameScript(1, true), framePointScript(0, 1.5, 2), hasScript({ text: "`${alert(1)}`\"" }), hasScript({ selector: "a" }), itemsScript({ items: "li", fields: { a: "b@href" }, most: 1, pushes: true }), readRefsPageScript(read)]) {
     const { script, given } = JSON.parse(JSON.stringify(one.called)) as Script["called"], there = scriptOf(script, given);
     expect([script, String(there), isScript(there)]).toEqual([script, String(one), true]);
   }
   const ran = "0); alert(1); (0";
-  for (const [script, ...given] of [["frame", ran], ["frame", -1], ["frame-point", 0, ran, 1], ["has", { text: "a", selector: "b" }], ["has", {}], ["items", { items: "a", fields: {}, most: ran, pushes: false }], ["items", { items: "a", fields: { a: 1 }, most: 1, pushes: false }], ["read-refs", { ...read, first: ran }], ["read-refs", { ...read, more: 1 }]] as const) expect([script, given, scriptOf(script, given)]).toEqual([script, [...given], undefined]);
+  for (const [script, ...given] of [["frame", ran, false], ["frame", -1, false], ["frame", 1, ran], ["frame-point", 0, ran, 1], ["has", { text: "a", selector: "b" }], ["has", {}], ["items", { items: "a", fields: {}, most: ran, pushes: false }], ["items", { items: "a", fields: { a: 1 }, most: 1, pushes: false }], ["read-refs", { ...read, first: ran }], ["read-refs", { ...read, more: 1 }]] as const) expect([script, given, scriptOf(script, given)]).toEqual([script, [...given], undefined]);
 });

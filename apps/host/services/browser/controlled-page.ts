@@ -98,7 +98,7 @@ export interface PageWindow {
   /** Runs a host-owned script in Ovis's isolated world. `may` is asked right before it goes there, and it does not where that throws. `acts`: it does something there, as input does. */
   evaluateInWorld?: (script: Script, may?: () => void, acts?: boolean, /** in that frame of it */ frame?: Framed) => Promise<unknown>;
   /** The frame that the latest read has found there in that place, or in the frame `around`; undefined where it has gone. */
-  framed?: (around: Framed | undefined, nth: number) => Promise<Framed | undefined>;
+  framed?: (around: Framed | undefined, nth: number, looked?: boolean) => Promise<Framed | undefined>;
   accessibility?: () => ReturnType<typeof readAccessibility>;
   /** The same on a node of the accessibility tree, as a function. */
   onNode?: (node: number, script: Script, may: () => void) => Promise<unknown>;
@@ -909,7 +909,7 @@ function drive(cdp: Cdp, came: Came, { screen, dialogs, mac, far, isLooked }: Co
     },
     accessibility: () => said(() => readAccessibility(call)),
     onNode: (node, script, may) => said(() => onAccessibleNode(call, targetId, node, script, may)),
-    framed: (around, nth) => said(() => frames.within(around, nth)),
+    framed: (around, nth, looked) => said(() => frames.within(around, nth, looked)),
     async evaluateInWorld(script, may, acts = false, frame) {
       const { on, frameId } = frame ?? { on: sessionId, frameId: targetId }, { executionContextId: contextId } = await said(() => chrome.call("Page.createIsolatedWorld", { frameId, worldName: WORLD }, on));
       const answer = await said(() => {

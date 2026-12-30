@@ -13,5 +13,5 @@
   With `visible` it tells what is in view alone. Add `elements` for each control as an object with its selector.
 - A web page that never finishes loading is of use after ten seconds, and no longer fails after thirty.
 ### Fixed
-- `browser.type` goes on after what a field has, and no longer in the middle of it.
+- `browser.type` goes on after what the named field has, and no longer in the middle of it.
 - An agent is told why a press failed, such as that something lies over the button, and why a page did not load.

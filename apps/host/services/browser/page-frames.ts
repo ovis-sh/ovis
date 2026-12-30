@@ -24,11 +24,11 @@ export class Frames {
 
   session(frameId: string): string | undefined { return this.joined.get(frameId)?.sessionId; }
 
-  /** The frame that a read of `around`, or of the page itself, has found in that place; undefined where it has gone, or nobody can ask it. */
-  async within(around: Framed | undefined, nth: number): Promise<Framed | undefined> {
+  /** The frame that a read of `around`, or of the page itself, has found in that place, or that the last look for something has (`looked`); undefined where it has gone, or nobody can ask it. */
+  async within(around: Framed | undefined, nth: number, looked = false): Promise<Framed | undefined> {
     const { chrome, page } = this, { frameId, on } = around ?? { frameId: page, on: this.session(page)! };
     const { executionContextId: contextId } = await chrome.call("Page.createIsolatedWorld", { frameId, worldName: WORLD }, on);
-    const { objectId } = ((await chrome.call("Runtime.evaluate", { expression: frameScript(nth), contextId, returnByValue: false }, on))["result"] ?? {}) as { objectId?: string };
+    const { objectId } = ((await chrome.call("Runtime.evaluate", { expression: frameScript(nth, looked), contextId, returnByValue: false }, on))["result"] ?? {}) as { objectId?: string };
     if (objectId === undefined) return undefined;
     const { frameId: its } = (await chrome.call("DOM.describeNode", { objectId }, on))["node"] as { frameId?: string };
     return its === undefined ? undefined : { frameId: its, on: this.session(its) ?? on, around, nth };

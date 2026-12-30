@@ -83,6 +83,22 @@ describe("choosing an option of a list", () => {
     expect(JSON.stringify([did, knows])).not.toMatch(/kr|\uB300\uD55C\uBBFC\uAD6D/);
   });
 
+  it("waits for a list that is not there yet, or cannot be used yet, and chooses once", async () => {
+    for (const error of ["not_found", "hidden", "covered", "disabled"]) {
+      let looks = 0;
+      const { its, asked } = chooses(lets({ name: "Country" }), { comesMs: 2_000 }, undefined, undefined, () => ++looks < 3 ? { error } : { name: "Country", facts: {} });
+      expect(await does({ kind: "select", selector: "#country", ...OPTION }, its)).toMatchObject({ kind: "done" });
+      expect([error, looks, asked.filter((one) => (one as string[])[0] === "select").length]).toEqual([error, 3, 1]);
+    }
+    // a ref that has gone comes back by no wait, nor does what is no list become one
+    for (const [error, target] of [["not_found", { ref: "@e1" }], ["not_select", { selector: "#country" }]] as const) {
+      let looks = 0;
+      const { its } = chooses(lets({}), { comesMs: 2_000 }, undefined, undefined, () => { looks += 1; return { error }; });
+      await expect(does({ kind: "select", ...target, ...OPTION }, its)).rejects.toMatchObject({ message: ELEMENT_REFUSALS[error] });
+      expect(looks).toBe(1);
+    }
+  });
+
   it("fails in the protocol's own words", async () => {
     for (const [error, why] of [["stale", "missing"], ["not_found", "missing"], ["hidden", "hidden"], ["covered", "covered"], ["not_select"], ["disabled"], ["no_option"], ["ambiguous"], ["option_disabled"], ["changed"]] as const) for (const finds of [undefined, null]) {
       const { its, did } = chooses(lets({ error }), {}, undefined, undefined, finds);
@@ -383,7 +399,7 @@ describe("what comes a moment later", () => {
 
   it("is words, an element or an address, or that one of these is gone", async () => {
     let looks = 0, url = "https://example.test/cart";
-    const asked: unknown[] = [], page = fakePage("", () => undefined, { url: () => url, evaluateInWorld: async (script) => { asked.push(script.called); looks += 1; if (looks === 1) throw new Error("Cannot find context with specified id"); return looks > 2; } });
+    const asked: unknown[] = [], page = fakePage("", () => undefined, { url: () => url, evaluateInWorld: async (script) => { asked.push(script.called); looks += 1; if (looks === 1) throw new Error("Cannot find context with specified id"); return { has: looks > 2, frames: 0 }; } });
     expect(await does({ kind: "wait", for: { text: "Paid" }, ms: 2_000 }, doing(page))).toMatchObject({ kind: "done" });
     expect([looks, asked[0]]).toEqual([3, { script: "has", given: [{ text: "Paid" }] }]);
     setTimeout(() => { url = "https://example.test/done"; }, 30);
@@ -410,7 +426,7 @@ describe("what comes a moment later", () => {
 
 describe("a page with frames", () => {
   const ONE = { frameId: "one", on: "session-1", around: undefined, nth: 0 }, DEEP = { frameId: "deep", on: "session-1", around: ONE, nth: 0 };
-  const part = (url: string, text: string, names: string[], first: number, frames = 0) => ({ url, title: "Shop", text, cut: false, frames, elements: names.map((name, at) => ({ ref: `@e${first + at + 1}`, tag: "button", name })), snapshot: names.map((name, at) => `@e${first + at + 1} button "${name}"`).join("\n"), facts: {} });
+  const part = (url: string, text: string, names: string[], first: number, frames = 0) => ({ url, title: "Shop", text, cut: false, frames, elements: names.map((name, at) => ({ ref: `@e${first + at + 1}`, tag: "button", name, selector: `#${name}` })), ...url === "about:blank" && { captcha: "reCAPTCHA" }, snapshot: names.map((name, at) => `@e${first + at + 1} button "${name}"`).join("\n"), facts: {} });
   /** What each frame is asked, by its name. */
   const framed = (more: Partial<ReturnType<typeof driverPage>["page"]> = {}) => {
     const sent: string[] = [], asked: unknown[] = [];
@@ -433,8 +449,10 @@ describe("a page with frames", () => {
     const { page } = framed(), read = await does({ kind: "read" }, doing(page));
     expect(read).toMatchObject({ kind: "read", page: {
       text: "Cart\n\n--- frame pay.test ---\nCard", snapshot: `@e1 button "Plain"\nframe pay.test\n  @e2 button "Pay"\nframe about:blank\n  @e3 button "Help"`,
-      elements: [{ ref: "@e1" }, { ref: "@e2", frame: "pay.test" }, { ref: "@e3", frame: "about:blank" }],
+      elements: [{ ref: "@e1", selector: "#Plain" }, { ref: "@e2", frame: "pay.test" }, { ref: "@e3", frame: "about:blank" }], captcha: "reCAPTCHA",
     } });
+    // a selector would name something of the page itself
+    expect(JSON.stringify(read)).not.toMatch(/#Pay|#Help/);
     expect(JSON.stringify(read)).not.toMatch(/frames|facts/);
   });
 
@@ -455,6 +473,42 @@ describe("a page with frames", () => {
     expect(sent).toEqual([]);
     page.framed = async () => { throw new Error("No frame for given id found"); };
     expect(await does({ kind: "read" }, doing(page))).toMatchObject({ page: { snapshot: `@e1 button "Plain"` } });
+  });
+
+  it("is written in, and chosen from, once nothing lies over the frame any more", async () => {
+    const FIELD = { facts: { name: "Card" } };
+    for (const action of [{ kind: "type", ref: "@e2", text: "42", clear: true }, { kind: "select", ref: "@e2", value: "kr" }] as const) {
+      let points = 0;
+      const { page } = framed(), asks = page.evaluateInWorld!, did: string[] = [];
+      await does({ kind: "read" }, doing(page));
+      page.evaluateInWorld = async (script, ...more) => {
+        const { script: name } = script.called;
+        if (name === "frame-point") return ++points < 3 ? { error: "covered" } : asks(script, ...more);
+        if (name === "find-list") return { name: "Country", facts: {}, x: 5, y: 6 };
+        if (/^(?:select|kept|replace-field|to-end)$/.test(name)) { did.push(name); return name === "kept" ? true : name === "replace-field" && did.length === points ? { x: 5, y: 6, ...FIELD } : FIELD; }
+        return asks(script, ...more);
+      };
+      expect(await does(action, { ...doing(page), comesMs: 2_000 })).toMatchObject({ kind: "done" });
+      points = 0;
+      page.evaluateInWorld = async (script, ...more) => script.called.script === "frame-point" ? { error: "covered" } : script.called.script === "find-list" ? { name: "Country", facts: {}, x: 5, y: 6 } : script.called.script === "replace-field" ? { x: 5, y: 6, ...FIELD } : asks(script, ...more);
+      await expect(does(action, doing(page))).rejects.toMatchObject({ message: action.kind === "select" ? ELEMENT_REFUSALS.covered : PAGE_REFUSALS.covered });
+    }
+  });
+
+  it("has what somebody waits for in any of them, read or not, and is not gone while one of them cannot say so", async () => {
+    let fails = 1;
+    const has = (at: string) => ({ has: at === "deep", frames: at === "page" || at === "one" ? 1 : 0 });
+    const { page } = framed({ evaluateInWorld: async (_script, _may, _acts, frame) => {
+      const at = frame?.frameId ?? "page";
+      if (at === "deep" && fails-- > 0) throw new Error("Execution context was destroyed.");
+      return has(at);
+    } });
+    expect(await does({ kind: "wait", for: { text: "Ready" }, ms: 0 }, doing(page))).toMatchObject({ kind: "done" });
+    fails = 1;
+    await expect(does({ kind: "wait", for: { text: "Ready" }, gone: true, ms: 0 }, doing(page))).rejects.toMatchObject({ message: PAGE_REFUSALS.not_gone });
+    // one that has gone for good keeps nobody waiting
+    page.framed = async () => undefined;
+    expect(await does({ kind: "wait", for: { text: "Ready" }, gone: true, ms: 0 }, doing(page))).toMatchObject({ kind: "done" });
   });
 });
 
