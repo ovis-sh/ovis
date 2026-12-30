@@ -55,6 +55,20 @@ describe("session context publication and quarantine", () => {
     expect(fs.readdirSync(directory)).toEqual([contextFilename(profile, capture.session_id)]);
   });
 
+  it("puts the same capture back where a cleanup takes it away as it is made new", () => {
+    publishContext(directory, profile, capture);
+    const renew = fs.futimesSync, hook = spyOn(fs, "futimesSync").mockImplementation((...args: Parameters<typeof fs.futimesSync>) => {
+      fs.unlinkSync(target());
+      renew(...args);
+    });
+    try {
+      publishContext(directory, profile, capture);
+      expect(hook).toHaveBeenCalledTimes(1);
+    } finally { hook.mockRestore(); }
+    expect(fs.readFileSync(target(), "utf8")).toBe(saved());
+    expect(fs.readdirSync(directory)).toEqual([contextFilename(profile, capture.session_id)]);
+  });
+
   it("preserves an unmarked entry swapped in before the target is quarantined", () => {
     fs.writeFileSync(target(), saved());
     const rename = fs.renameSync;

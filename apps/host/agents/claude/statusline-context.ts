@@ -32,7 +32,7 @@ export function readContextFile(path: string, profile: string, same?: string) {
       || !("profile" in body._herdr) || body._herdr.profile !== profile) return null;
     const renewed = text === same, now = new Date();
     if (renewed) contextFs.futimesSync(fd, now, now);
-    return { body, mtimeMs: stat.mtimeMs, renewed };
+    return { body, mtimeMs: stat.mtimeMs, renewed, ino: stat.ino };
   } finally {
     contextFs.closeSync(fd);
   }
@@ -114,7 +114,11 @@ export function publishContext(directory: string, profile: string, capture: { se
   if (!contextDirectorySafe(directory)) return;
   const target = contextJoin(directory, contextFilename(profile, capture.session_id));
   const text = `${CONTEXT_MARK}${JSON.stringify({ ...capture, _herdr: { profile } }).slice(1)}`;
-  try { if (readContextFile(target, profile, text)?.renewed) return; } catch { /* None yet, or none of ours: seen to below. */ }
+  try {
+    const kept = readContextFile(target, profile, text);
+    // a cleanup that had read its old time may have taken it away meanwhile
+    if (kept?.renewed && contextFs.lstatSync(target).ino === kept.ino) return;
+  } catch { /* None yet, none of ours, or none any more: seen to below. */ }
   const pending = contextJoin(directory, `.${capture.session_id}.${contextUUID()}.tmp`);
   let created = false;
   try {
