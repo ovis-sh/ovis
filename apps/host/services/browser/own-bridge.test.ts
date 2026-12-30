@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
-import { type FromChrome, fromOvis, HEARD, fromChrome, type FromOvis, type Hello, offerIn, proofOf, written } from "../../../../packages/browser/bridge.ts";
+import { type FromChrome, fromOvis, HEARD, fromChrome, type FromOvis, type Hello, LATE, offerIn, proofOf, written } from "../../../../packages/browser/bridge.ts";
 import { Line } from "../../../../packages/browser/line.ts";
 import { channelBinding } from "../../../../packages/mux/relay-e2ee.ts";
 import type { WAITS } from "../../../browser-extension/ovis.ts";
-import { CALL_WAIT_MS, type Message } from "./chrome-cdp.ts";
+import { CALL_WAIT_MS, Cdp, type Message } from "./chrome-cdp.ts";
 import { Bridge, type BRIDGE_WAITS, BridgedChrome, FarGate, type KeptBridged, OFFER_MS } from "./own-bridge.ts";
 import { AT, extension, hello, identity, keys, SITE, stranger, VERSION, wayTo } from "./own-bridge.test-helpers.ts";
 import { until } from "./own-computer.test-helpers.ts";
+import { clicked } from "./page-input.ts";
 
 const HERE: Partial<typeof BRIDGE_WAITS> = { asks: 20, rarely: 40, hears: 60, back: 80, rests: 20, closes: 200, gives: 60_000 };
 
@@ -688,5 +689,34 @@ describe("the way to the gate", () => {
     gate.gives();
     gate.hears({ method: "Target.targetDestroyed", params: { targetId: "T" } });
     expect([gate.has(), said()]).toEqual([false, [{ id: 8, error: NOT_REACHED }, { method: "Target.targetDestroyed", params: { targetId: "T" } }]]);
+  });
+});
+
+describe("an extension that has stood still", () => {
+  test("does what is wanted still once, and in its order", async () => {
+    const { there, opens } = await connected(), page = await opens(), done = (): unknown[] => there.own.heard("Input.dispatchMouseEvent").splice(0).map(({ params }) => [params!["type"], params!["x"]]);
+    there.is.stood = true;
+    await page.input([...clicked(1, 2), ...clicked(3, 4)]);
+    const [first, second] = [1, 3].map((x) => ["mouseMoved", "mousePressed", "mouseReleased"].map((type) => [type, x]));
+    expect(done()).toEqual([...first!, ...second!]);
+  });
+
+  test("does nothing that nobody waits for any more, as a press that its agent has given up and made once more", async () => {
+    const said: (Message & { holds?: boolean })[] = [], line = { carried: true, says: ({ cdp }: { cdp: Message }, _: string, holds: boolean) => { said.push({ ...cdp, holds }); } } as unknown as Line<FromOvis>;
+    let serial = 100;
+    const gate = new FarGate(line, () => ++serial, (message) => { cdp.takes(message); }), cdp: Cdp = new Cdp((message) => { gate.takes(message); }, (id) => { gate.forgets(id); });
+    const late = (id: number): void => { gate.hears({ id, error: { code: LATE, message: "late" } }); }, press = { type: "mousePressed", x: 1, y: 2 };
+    const wanted = cdp.call("Input.dispatchMouseEvent", press, "page");
+    late(101);
+    expect(said.splice(0)).toMatchObject([{ id: 101 }, { id: 101, sure: true, method: "Input.dispatchMouseEvent", params: press, sessionId: "page", holds: false }]);
+    gate.hears({ id: 101, result: {} });
+    expect(await wanted).toEqual({});
+    // it has waited for as long as it does, or does not want to know any more
+    await expect(cdp.call("Input.dispatchMouseEvent", press, "page", 1)).rejects.toThrow("no answer");
+    cdp.forward("Input.dispatchMouseEvent", press, "page", () => undefined)();
+    said.length = 0;
+    late(102);
+    late(103);
+    expect(said).toEqual([]);
   });
 });
