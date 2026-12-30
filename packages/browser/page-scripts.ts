@@ -54,7 +54,7 @@ const HELPERS = String.raw`
   const nameOf = (element) => {
     const button = element.type === "submit" || element.type === "button";
     const said = element.getAttribute("aria-label") ?? (element.labels && element.labels[0] ? element.labels[0].innerText : null)
-      ?? (element.innerText || element.placeholder || (button ? element.value : "") || element.getAttribute("title") || element.getAttribute("alt") || "");
+      ?? (element.innerText || element.placeholder || (button ? element.value : "") || (element.localName === "svg" && element.querySelector("title")?.textContent) || element.getAttribute("title") || element.getAttribute("alt") || "");
     return said.replace(/\s+/g, " ").trim().slice(0, 80);
   };
 `;
@@ -88,9 +88,15 @@ const FACTS = String.raw`
 /** So many boxes of what is in view are told of a whole page, looked for among so many elements. */
 const MOST_SEEN = 8, MOST_WALKED = 3_000;
 
-/** What is a control by what it is, or by the role that the page gives it. One that only holds others, as a listbox does, is none. */
-const QUERY = ["a[href], button, input:not([type=hidden]), textarea, select, summary, [contenteditable=''], [contenteditable=true]",
-  ...["button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "combobox", "searchbox", "textbox", "spinbutton", "slider"].map((role) => `[role=${role}]`)].join(", ");
+/**
+ * What is a control by what it is, or by the role that the page gives it, in the order in which they are told of where there are too
+ * many: a long list that is open takes the place of no button. One that only holds others, as a listbox does, is none.
+ */
+const CONTROLS = [
+  "a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [contenteditable=''], [contenteditable=true]",
+  "[role=radio], [role=switch], [role=combobox], [role=menuitemcheckbox], [role=menuitemradio], [role=searchbox], [role=textbox], [role=spinbutton], [role=slider]",
+  "[role=option]",
+];
 
 /** So many elements are asked whether they may be controls that the page does not call so. */
 const MOST_ASKED = 20_000;
@@ -112,14 +118,15 @@ const HINTS = String.raw`
     into(root, hand(getComputedStyle(root)) && !root.matches(LIST));
     for (let left = ${MOST_ASKED}; next.length > 0 && left > 0; left -= 1) {
       const [element, handed] = next.pop();
-      if (known.has(element) || element.localName === "svg") continue;
+      if (known.has(element)) continue;
       const style = getComputedStyle(element);
       if (style.display === "none") continue;
       const has = hand(style), list = element.matches(LIST), its = has && !handed && !list && shown(element);
-      into(element, has && (handed || its));
-      if (!its && (list || !signed(element, style) || !shown(element))) continue;
+      const may = its || (!list && signed(element, style) && shown(element)), named = may && nameOf(element) !== "";
+      // what has no name leaves the hand to a picture in it that has one; and what a picture is drawn of is no control
+      if (element.localName !== "svg") into(element, has && (handed || (its && named)));
       // a label is told of by its field, where that can be seen
-      if (!around.has(element) && !known.has(element.control) && nameOf(element) !== "") hints.push(element);
+      if (named && !around.has(element) && !known.has(element.control)) hints.push(element);
     }
     hints.forEach(surround);
     return hints.filter((element) => !around.has(element));
@@ -143,7 +150,7 @@ export const readPageScript = script("read", z.tuple([z.nullable(words), count, 
     return box.width > 0 && box.height > 0 && style.visibility !== "hidden" && style.display !== "none";
   };
   ${HINTS}
-  const controls = [...root.querySelectorAll(${JSON.stringify(QUERY)})].filter(shown), told = [];
+  const controls = [...root.querySelectorAll(${JSON.stringify(CONTROLS.join(", "))})].filter(shown), told = [];
   const tell = (some) => {
     for (const element of some) {
       if (told.length >= ${maxElements}) return;
@@ -151,7 +158,9 @@ export const readPageScript = script("read", z.tuple([z.nullable(words), count, 
       if (selector.length <= ${MAX_SELECTOR}) told.push([element, selector]);
     }
   };
-  tell(controls);
+  const ranks = ${JSON.stringify(CONTROLS)}, ranked = ranks.map(() => []);
+  for (const element of controls) ranked[ranks.findIndex((rank) => element.matches(rank))].push(element);
+  ranked.forEach(tell);
   // a hint takes the place of no control
   if (told.length < ${maxElements}) tell(hintsBeside(controls));
   const elements = told.sort(([one], [other]) => one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1).map(([element, selector]) => {
