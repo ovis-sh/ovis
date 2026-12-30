@@ -243,6 +243,8 @@ export type Pane = z.infer<typeof Pane>;
  *
  * Whoever reads drops a field it does not know. So a question that must not be answered without one is told as a dialog that
  * cannot be read, and with that field.
+ *
+ * A sign that nobody would see, or that turns words around, stands in its words by its number: `⟨U+202E⟩`.
  */
 export const Question = z.object({
   kind: z.literal("question"),

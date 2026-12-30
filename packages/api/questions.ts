@@ -3,6 +3,7 @@ import { agentOf, sameQuestion } from "../agents/index.ts";
 import { type Cell, cells, UNREADABLE } from "../agents/screen.ts";
 import type { Question, Status } from "../wire/v1.ts";
 import type { Chats } from "./chats.ts";
+import { legibly } from "./legible.ts";
 import { type Runtime, type State, takesCommands } from "./runtime.ts";
 
 /** One look at a pane with an agent: all of it from one moment. */
@@ -165,7 +166,7 @@ export class Questions {
       // nobody may answer the whole who saw only a part of it, or another whole. A plan is the same one as the terminal draws it, until somebody changes its file
       const { cut, plan, left: _left, writing: _writing, ...asked } = read, question = this.#question(pane, { ...first, ends }, whole && (cut || whole.changed) ? { ...asked, about: whole.text } : asked), shows = this.#last.get(pane);
       if (told && shows) shows.id = question.id;
-      return { state, agent, screen, question: isUnread(read) || (cut && !whole) ? { ...question, ...UNREADABLE, ...line ? {} : { screen: this.#screen(pane, question.id, screen) } } : plan && whole ? { ...question, about: whole.text, plan } : question };
+      return { state, agent, screen, question: legibly(isUnread(read) || (cut && !whole) ? { ...question, ...UNREADABLE, ...line ? {} : { screen: this.#screen(pane, question.id, screen) } } : plan && whole ? { ...question, about: whole.text, plan } : question) };
     }
     throw new Error(`The status of ${pane} does not rest`);
   }
