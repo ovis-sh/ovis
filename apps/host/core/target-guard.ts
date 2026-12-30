@@ -356,9 +356,10 @@ export function createTargetWriter(
     // elsewhere the screen is asked for that editor only
     const ownBox = boxOnScreen(identity.agent);
     if (ownBox) {
-      const screen = await paneRead({ paneId, source: "detection", format: "text" }).then((read) => read.text, () => "");
+      const screen = await paneRead({ paneId, source: "detection", format: "text" }).then((read) => read.text, () => null);
       const covered = () => fail(withCheck(new HerdrError("agent_blocked", ownBox.refusal), "own-box-not-shown"));
-      if (ownBox.editing(screen)) return covered();
+      // a screen that cannot be read may show the editor: nothing is typed on a guess
+      if (screen === null || ownBox.editing(screen)) return covered();
       if ((deps.platform ?? process.platform) === "win32" || identity.farPid !== undefined) {
         const other = otherChatFault(identity, screen);
         if (other) return fail(other);

@@ -610,7 +610,9 @@ export function codexOwnScreenOpen(screen: string): boolean {
 export function codexEditorOpen(screen: string): boolean {
   const rows = plainLines(screen, true);
   const marked = findLastIndex(rows, (row) => /^[›»!](?:\s|$)/.test(row));
-  return marked >= 0 && rows.slice(marked + 1).some((row) => /^ {2}Save and close external\b/.test(row));
+  // behind the end of the box: a draft's further lines are indented alike
+  const end = marked < 0 ? -1 : rows.findIndex((row, at) => at > marked && (row === "" || /^─{10,}$/.test(row)));
+  return end >= 0 && rows.slice(end + 1).some((row) => /^ {2}Save and close external\b/.test(row));
 }
 
 /**

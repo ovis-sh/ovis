@@ -246,5 +246,7 @@ describe("the editor that Codex opened with Ctrl+G", () => {
     expect([codexEditorOpen(screen), codexEditorOpen(closed)]).toEqual([true, false]);
     // the same words in what was said, over the box
     expect(codexEditorOpen(closed.replace("say ok CONTROL", "$&\n  Save and close external editor to continue."))).toBeFalse();
+    // and in a draft of more than one line
+    expect(codexEditorOpen(closed.replace("Ask Codex to do anything", "one\n  Save and close external editor to continue."))).toBeFalse();
   });
 });
