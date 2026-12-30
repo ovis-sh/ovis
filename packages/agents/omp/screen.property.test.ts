@@ -115,7 +115,8 @@ test("whatever keys omp was given, an answer on its approval card does what it s
   const usually = (one: string): fc.Arbitrary<string> => fc.oneof({ weight: 5, arbitrary: fc.constant(one) }, { weight: 1, arbitrary: key });
   const approve = fc.oneof({ weight: 2, arbitrary: fc.constant(USUAL.approve) }, { weight: 3, arbitrary: fc.uniqueArray(key, { minLength: 1, maxLength: 3 }) });
   const bound = fc.record({ up: usually("up"), down: usually("down"), select: usually("enter"), deny: usually("escape"), approve });
-  const given = fc.tuple(stands(bound, fc.integer({ min: 34, max: 140 })), fc.nat({ max: 4 }), fc.nat({ max: 4 }));
+  // in a narrow pane its keys are cut
+  const pane = fc.oneof(fc.integer({ min: 34, max: 62 }), fc.integer({ min: 34, max: 140 })), given = fc.tuple(stands(bound, pane), fc.nat({ max: 4 }), fc.nat({ max: 4 }));
   fc.assert(fc.property(given, ([first, from, to]) => {
     const all = choicesOf(first), choices = all.filter((choice) => choice !== "remember"), wanted = choices[to % choices.length]!, now = { ...first, at: from % all.length };
     const { screen } = drawn(now), asked = omp.question!(screen) || null, { up, down, select, deny, approve } = first.bound, isUsual = Object.entries(USUAL).every(([name, key]) => String(first.bound[name as keyof Bound]) === String(key));
@@ -135,7 +136,8 @@ test("whatever keys omp was given, an answer on its approval card does what it s
     }
     // of a key that denies the row may have no room to tell: then what somebody allowed may be denied, and never the other way round
     expect(isUsual ? [wanted] : [wanted, undefined, ...screen.includes(" deny") ? [] : ["deny"]]).toContain(took);
-  }), { examples: [[[{ call: called("bash", ["Command: ls -la"]), expanded: false, grants: false, session: true, bound: { ...USUAL, approve: ["enter"] }, signs: "unicode", pane: 119, at: 0 }, 0, 2]]] });
+  }), { examples: ([[["enter"], 119], [["ctrl+enter", "enter"], 36]] as const).map(([approve, pane]): [[Stands, number, number]] =>
+    [[{ call: called("bash", ["Command: ls -la"]), expanded: false, grants: false, session: true, bound: { ...USUAL, approve }, signs: "unicode", pane, at: 0 }, 0, 2]]) });
 });
 
 test("a time that runs on in the title of omp's approval makes no other question of it (#2106)", () => {
