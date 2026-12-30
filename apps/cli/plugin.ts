@@ -759,7 +759,7 @@ async function status(args: readonly string[] = []): Promise<number> {
   process.stdout.write(`${answer !== null ? "running" : unasked ? "unknown" : "down"} ${origin}${pid === null ? "" : ` (pid ${pid})`}${unasked ? `: ${NO_NETWORK}` : ""}\n`);
   if (unasked) process.stderr.write(`${NO_NETWORK_HINT}\n`);
   // on stderr: install.sh reads status's stdout lines, and a folder's name could begin with "running"
-  if (answer === null) process.stderr.write(stateDirWayOut());
+  if (answer === null) process.stderr.write(await withoutRuntime() ? `${NO_RUNTIME}\n` : stateDirWayOut());
   if (typeof answer?.engineDown === "string") process.stdout.write(`engine: down${answer.engineDown === "" ? "" : ` (${answer.engineDown})`}\n`);
   // only to the app's owner, whose answer lists the device groups below: nobody else is told the account
   const account = answer?.devices == null ? null : await accountOf();
