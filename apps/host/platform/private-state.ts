@@ -19,7 +19,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fchmodSync, fchownSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, statSync, unlinkSync, writeSync, type Stats } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import { harmlessGroups } from "./harmless-groups.ts";
 
 /**
@@ -120,7 +120,7 @@ export function writeAbsentPrivateState(path: string, value: unknown, platform: 
   try {
     // A hard link publishes without replacing a destination another writer created after the
     // existence check. Filesystems without hard links retain the older check-and-rename fallback.
-    if (platform !== "win32") {
+    if (platform !== "win32" && basename(path) === "account-devices.json") {
       try {
         privateStateFs.linkSync(temporary, path);
         privateStateFs.unlinkSync(temporary);
