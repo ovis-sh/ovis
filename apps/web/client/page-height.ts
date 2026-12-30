@@ -11,8 +11,12 @@ const KEYBOARD_PX = 120;
 const LEAST_PX = 48;
 /** What a phone tells while it is turned is over sooner: iOS 27 passes other heights for up to 0.11 s. */
 const STANDS_MS = 300;
+/** An iPad with keys of its own tells of a lower window for one frame with each letter. A lower one has to last for so long there. */
+const LASTS_MS = 40;
 /** For so long after the page is back an iPhone may go on telling of what its keyboard left of it before, and then no event says what is right (WebKit bug 218983). */
 const BACK_MS = 350;
+/** The smallest iPad is so wide on its short side, and no iPhone, which may call itself a Mac as well. */
+const IPAD_SHORT = 744;
 /** What a keyboard left of the page, by the width of that. Tomorrow it may be another one: each right height that stands takes the place of the one before. */
 const KEYBOARD = "ovis:next-keyboard";
 /** The app was turned: iOS goes on with its wrong heights where the page is loaded anew, until the app is started again. */
@@ -39,13 +43,13 @@ export interface Keyboard {
 export function followWindow(): Keyboard {
   const keyboard: Keyboard = { isUp: false, takes: 0, heard: new Set() }, view = window.visualViewport, page = document.documentElement;
   if (!view) return keyboard;
-  const short = Math.min(screen.width, screen.height), long = Math.max(screen.width, screen.height);
+  const { platform, maxTouchPoints, userAgent } = navigator, short = Math.min(screen.width, screen.height), long = Math.max(screen.width, screen.height);
   // an iPad has keys of its own more often, and nobody has seen it tell of a wrong height
-  const inApp = (navigator as { standalone?: boolean }).standalone === true && navigator.userAgent.includes("iPhone");
+  const inApp = (navigator as { standalone?: boolean }).standalone === true && userAgent.includes("iPhone"), isPad = maxTouchPoints > 1 && /^(?:iPad|Mac)/.test(platform) && short >= IPAD_SHORT;
   let free = view.height, wide = page.clientWidth, turned = inApp && wasTurned(), zoom = view.scale, lowest = Infinity, isBack = false;
   /** This phone's keyboard lies over the page, which stays as high as it was. */
   let liesOver = false;
-  let stands: ReturnType<typeof setTimeout> | undefined, late: ReturnType<typeof setTimeout> | undefined, frame = 0;
+  let stands: ReturnType<typeof setTimeout> | undefined, lasts: ReturnType<typeof setTimeout> | undefined, late: ReturnType<typeof setTimeout> | undefined, frame = 0;
   /** How high the window is without a keyboard, by its width, and what a keyboard left of that: since the app was started, and before, when it may have been another one. */
   const whole = new Map<number, number>(), left = new Map(keptKeyboards(() => sessionStorage.getItem(KEYBOARD))), before = new Map(keptKeyboards(() => recall(KEYBOARD)));
 
@@ -110,14 +114,26 @@ export function followWindow(): Keyboard {
     for (const hear of keyboard.heard) hear();
   };
 
-  const told = (): void => { isBack = false; fit(); };
+  /** `hasLasted`: it counts, however low the window is told to be. */
+  const look = (hasLasted = false): void => {
+    if (isPad && !hasLasted && page.clientWidth === wide && seen().told < free - 1) {
+      lasts ??= setTimeout(() => { lasts = undefined; look(true); }, LASTS_MS);
+      // the browser moves the page to the field meanwhile
+      if (!seen().isNear) window.scrollTo(0, 0);
+      return;
+    }
+    clearTimeout(lasts);
+    lasts = undefined;
+    fit();
+  };
+  const told = (): void => { isBack = false; look(); };
   const leaves = (): void => { clearTimeout(late); cancelAnimationFrame(frame); };
   const comesBack = (): void => {
     leaves();
     isBack = true;
     keyboard.isUp = false;
-    fit();
-    frame = requestAnimationFrame(fit);
+    look(true);
+    frame = requestAnimationFrame(() => look());
     late = setTimeout(told, BACK_MS);
   };
   view.addEventListener("resize", told);
@@ -126,7 +142,7 @@ export function followWindow(): Keyboard {
   document.addEventListener("visibilitychange", () => { if (document.hidden) leaves(); else comesBack(); });
   // Safari's own Back
   window.addEventListener("pageshow", ({ persisted }) => { if (persisted) comesBack(); });
-  fit();
+  look(true);
   return keyboard;
 }
 
