@@ -125,7 +125,8 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
   term.onKey(({ key, domEvent: event }) => {
     const { ctrlKey: ctrl, altKey: alt, shiftKey: shift, metaKey: meta } = event;
     instead = null;
-    if (event.isComposing || event.keyCode === 229) return;
+    // what an input method keeps for itself comes as 229. Any other key is that key, with a word still open too (Gboard): the engine has sent the word before it
+    if (event.keyCode === 229) return;
     const by = event.key === "Enter" && key === "\r" && !alt && !meta && ctrl !== shift ? keyBytes("Enter", { ctrl, alt, shift }, modes())
       : event.key === "Backspace" && !alt && !shift && ctrl && !meta ? "\x17"
       // the line, as everywhere on a Mac
@@ -152,7 +153,7 @@ export function attachTyping(term: GhosttyTerminal, host: HTMLElement, secret: (
   };
   // the engine leaves Cmd and an arrow alone
   on("keydown", (event) => {
-    if (!mac || event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (!mac || event.defaultPrevented || event.keyCode === 229 || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const to = { ArrowLeft: "\x01", ArrowRight: "\x05" }[event.key];
     if (!to) return;
     event.preventDefault();
