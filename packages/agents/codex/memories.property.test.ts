@@ -16,9 +16,19 @@ const CODED = "\n<citation_entries>\nMEMORY.md:3-4|note=[how `bun test` is run]\
 
 /** Somebody's word: the tag in code, with its end or without it, and that alone. */
 const quoted = fc.constantFrom(CITES, `${CITES}sample${ENDS}`, `${CITES}literal tag`, ENDS);
-const piece = fc.oneof(fc.constantFrom("It is done.", "한글", "an escaped \\` sign", "x"), fc.tuple(fc.constantFrom("`", "``", "```"), quoted).map(([ticks, tag]) => `${ticks} ${tag} ${ticks}`), quoted.map((tag) => `\`${tag}\``), fc.constant(REAL));
-/** A paragraph. A sign of code that nothing ends stands in it once at most: two would have all between them for code, over the end of a line too. */
-const words = fc.tuple(fc.constantFrom("", "", "", "a ```` sign "), fc.array(fc.array(piece, { minLength: 1, maxLength: 4 }).map((pieces) => pieces.join(" ")), { minLength: 1, maxLength: 2 })).map(([alone, [first, ...more]]) => [`${alone}${first!}`, ...more]);
+/** Code among words may go over the ends of lines, also all of a citation with what it says. */
+const over = fc.tuple(fc.constantFrom("`", "``"), fc.array(fc.oneof({ weight: 3, arbitrary: quoted }, fc.constantFrom("literal", "한글", `${CITES}${NOTES[0]!}${ENDS}`)), { minLength: 1, maxLength: 3 }), fc.tuple(...["", " ", ""].map((by) => fc.constantFrom(by, "\n"))))
+  .map(([ticks, words, [before, between, after]]) => `${ticks}${before!}${words.join(between)}${after!}${ticks}`);
+const piece = fc.oneof(fc.constantFrom("It is done.", "한글", "an escaped \\` sign", "x"), fc.tuple(fc.constantFrom("`", "``", "```"), quoted).map(([ticks, tag]) => `${ticks} ${tag} ${ticks}`), quoted.map((tag) => `\`${tag}\``), over, fc.constant(REAL));
+/** Before the words of a line that goes on with those of the one before it. What these are set in need not be said again there. */
+const ON = "\uE001";
+/** A paragraph. A sign of code that nothing ends stands in it once at most: two would have all between them for code, over the end of a line too. What the citation behind it says may have another one, which is none of these words. */
+const words = fc.oneof(
+  { weight: 5, arbitrary: fc.tuple(fc.constantFrom("", "", "", "a ```` sign "), fc.array(fc.array(piece, { minLength: 1, maxLength: 4 }).map((pieces) => pieces.join(" ")), { minLength: 1, maxLength: 2 })).map(([alone, lines]) => `${alone}${lines.join("\n")}`) },
+  { weight: 1, arbitrary: fc.tuple(fc.constantFrom("a ` sign", "a `` b` sign"), fc.constantFrom(" ", "\n"), fc.constantFrom("", " and more")).map(([alone, by, rest]) => `${alone}${by}${REAL}.${rest}`) },
+).map((text) => text.split("\n").map((line, at) => at === 0 ? line : ON + line));
+/** A line of what is set in. One that leaves that out has nothing before its words: a sign further in would begin something else. */
+const within = (line: string, by: string, isLazy: boolean): string => isLazy && line.includes(ON) ? line.slice(line.indexOf(ON)) : by + line;
 
 interface Block { lines: string[]; /** It goes on to the end of what it stands in. */ open?: true; /** What is set in behind it would belong to it. */ list?: true }
 const fence = fc.record({ sign: fc.constantFrom("`", "~"), many: fc.integer({ min: 3, max: 5 }), at: fc.nat(3), says: fc.constantFrom("", "xml", " text"), code: fc.array(fc.oneof(quoted, quoted, fc.constantFrom("explanation", "", "``", "- a", "> b", "less", "other")), { maxLength: 4 }), isOpen: fc.nat(3).map((n) => n === 0), least: fc.boolean() })
@@ -33,10 +43,10 @@ const { block } = fc.letrec<{ block: Block; blocks: Block }>((tie) => ({
     words.map((lines): Block => ({ lines })),
     { weight: 2, arbitrary: fence },
     fc.array(quoted, { minLength: 1, maxLength: 2 }).map((code): Block => ({ lines: code.map((text) => `    ${text}`) })),
-    fc.tuple(tie("blocks"), fc.boolean()).map(([{ lines }, close]): Block => ({ lines: lines.map((text) => close && !text.startsWith(" ") ? `>${text}` : `> ${text}`) })),
-    fc.array(fc.tuple(tie("blocks"), fc.constantFrom("- ", "* ", "+   ", "1. ", "10) ")), { minLength: 1, maxLength: 2 }).map((points): Block => ({
+    fc.tuple(tie("blocks"), fc.boolean(), fc.boolean()).map(([{ lines }, close, isLazy]): Block => ({ lines: lines.map((text) => within(text, close && !text.startsWith(" ") ? ">" : "> ", isLazy)) })),
+    fc.array(fc.tuple(tie("blocks"), fc.constantFrom("- ", "* ", "+   ", "1. ", "10) "), fc.boolean()), { minLength: 1, maxLength: 2 }).map((points): Block => ({
       // its words begin where the first one does, so no blank stands before that
-      lines: points.flatMap(([{ lines }, sign]) => lines[0]!.startsWith("    ") ? [] : lines.map((text, at) => at === 0 ? sign + text.trimStart() : text && " ".repeat(sign.length) + text)), list: true,
+      lines: points.flatMap(([{ lines }, sign, isLazy]) => lines[0]!.startsWith("    ") ? [] : lines.map((text, at) => at === 0 ? sign + text.trimStart() : text && within(text, " ".repeat(sign.length), isLazy))), list: true,
     }))),
   // nothing follows what is open; words end a list, and stand between that and what is set in
   blocks: fc.array(tie("block"), { minLength: 1, maxLength: 3 }).map((all): Block => {
@@ -53,13 +63,13 @@ async function told(text: string): Promise<string> {
   return (await codex.records!.read(file))!.entries.map((entry) => "text" in entry ? entry.text : entry.type).join();
 }
 
-it("an answer loses what it says of the memories that it used, and nothing that stands in code nor what comes after that, in whatever quotes and lists (#514)", async () => {
+it("an answer loses what it says of the memories that it used, and nothing that stands in code nor what comes after that, in whatever quotes and lists (#514, #8892)", async () => {
   const one = (text: string, note = NOTES[0]!): [Block, string[], boolean, boolean] => [{ lines: text.split("\n") }, [note], false, false], sample = `${CITES}sample${ENDS}`;
   await fc.assert(fc.asyncProperty(fc.oneof(block, fc.array(block, { minLength: 2, maxLength: 4 }).map((all): Block => {
     const last = all.findIndex(({ open }) => open);
     return { lines: all.slice(0, last < 0 ? undefined : last + 1).flatMap(({ lines, list }) => [...lines, "", ...list ? ["Then.", ""] : []]) };
   })), fc.array(fc.constantFrom(...NOTES), { minLength: 1, maxLength: 3 }), fc.boolean(), fc.boolean(), async ({ lines }, notes, isCut, windows) => {
-    const said = lines.join("\n"), ends = windows ? "\r\n" : "\n";
+    const said = lines.join("\n").replaceAll(ON, ""), ends = windows ? "\r\n" : "\n";
     let n = 0;
     const last = said.split(REAL).length - 1, isLast = said.trimEnd().endsWith(REAL);
     // the last one may not be whole yet
@@ -71,7 +81,15 @@ it("an answer loses what it says of the memories that it used, and nothing that 
     one(`> > \`\`\`xml\n> > ${CITES}literal tag\n> Parent quote\n> ${REAL}`), one(`1. Example:\n   - \`\`\`xml\n     ${CITES}literal tag\n     explanation\nOutside\n${REAL}`),
     // a sign that is escaped, or that nothing ends, quotes nothing; nor do four blanks behind words
     one(`An escaped \\\` sign ${REAL} and \\\` more.`), one(`An unmatched \` sign.\n${REAL}\n\nA second \` sign.`), one(`An unmatched \` sign.\n${REAL}`, CODED), one(`Code:\n    ~~~xml\n${REAL}\n    ~~~\nAfter`),
+    // code that ends on a later line, which need not say again that it is in the quote or the point; and all of a citation in it
+    one(`Example: \`${CITES}literal\n\`\nAfter`), one(`> Example: \`${CITES}literal\n\`\n> After`), one(`- Example: \`\`\n${CITES}literal\`\` and\n- more\n\nThen. ${REAL}`), one(`So: \`${CITES}${CODED.replaceAll("`", "")}${ENDS}\` is all.\n\n${REAL}`, CODED),
     // a point is set in as it was, though its first words are gone; and what is still being written
     one(`- ${REAL} It is done.\n\n      ${CITES}\n\n  So it looks.`), [{ lines: ["It is done.", "", REAL] }, [NOTES[0]!], true, false],
   ] });
+});
+
+it("an answer that is full of such tags is read for a moment only, and what was not read of it stays as it is (#8892)", async () => {
+  const all = `${CITES}${CODED}${ENDS}\n`.repeat(3_000), left = await told(all);
+  expect(all.trim().endsWith(left)).toBe(true);
+  expect([left.startsWith(CITES), left.length < all.trim().length]).toEqual([true, true]);
 });
