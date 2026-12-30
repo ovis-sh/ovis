@@ -6085,6 +6085,7 @@ export const WAYS: Ways = {
     pc.another("pay", talk({ type: "user", text: "Why twice?" }, { type: "text", text: "It was the retry.", ends: true }));
     await open();
     await see(page.getByText("It was the retry."));
+    await see(page.locator(".foot time").last());
     const quote = page.getByRole("button", { name: "Quote", exact: true });
     // down over the time that stands under it, as a mouse is drawn to have all of it
     await until(async () => { await page.evaluate(`(() => { const all = document.createTreeWalker(document.querySelector(".scroller"), NodeFilter.SHOW_TEXT), texts = []; while (all.nextNode()) texts.push(all.currentNode); const from = texts.find((one) => one.data.includes("retry")), last = texts.at(-1); getSelection().setBaseAndExtent(from, 0, last, last.length); })()`); await Bun.sleep(100); return quote.isVisible(); });
