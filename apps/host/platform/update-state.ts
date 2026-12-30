@@ -88,7 +88,7 @@ const sameFile = (left: string, right: string): boolean => {
  */
 const isCopy = (legacy: string, next: string, entry: string, merged: boolean): boolean =>
   entry === BRIDGE_REGISTRY || entry === MERGE_BACKUPS
-  || (merged ? [...MERGE_COPIES, ...MERGE_SHARED].some((name) => entry === name || entry.startsWith(`${name}.`) && entry.endsWith(".tmp"))
+  || (merged ? [...MERGE_COPIES, ...MERGE_SHARED].some((name) => entry === name || entry.startsWith(`${name}.`) && entry.endsWith(".tmp")) || entry === "account-move.json.lock"
     : MERGE_COPIES.includes(entry) && sameFile(join(legacy, entry), join(next, entry)));
 
 function legacyContents(legacy: string, next: string): "state" | "registry" | null {

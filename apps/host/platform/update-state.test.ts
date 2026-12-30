@@ -40,6 +40,8 @@ describe("defaultStateDir", () => {
     expect(defaultStateDir({ XDG_CONFIG_HOME: config })).toBe(next);
     for (const name of ["tailnet-nodes.json", "account-pending.json", "devices.json.12.abcdef.tmp"]) writeFileSync(join(legacy, name), "{}");
     expect(defaultStateDir({ XDG_CONFIG_HOME: config })).toBe(next);
+    writeFileSync(join(legacy, "account-move.json.lock"), "");
+    expect(defaultStateDir({ XDG_CONFIG_HOME: config })).toBe(next);
     mkdirSync(join(legacy, "relay"));
     expect(defaultStateDir({ XDG_CONFIG_HOME: config })).toBe(legacy);
   });

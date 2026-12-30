@@ -328,7 +328,7 @@ release_js() {
         const entries = readdirSync(legacy);
         if (entries.length === 0 || isDir(next) && realpathSync(legacy) === realpathSync(next)) return false;
         const merged = [legacy, next].every((dir) => existsSync(join(dir, "state-merge.json")));
-        const copy = (entry) => merged ? [...COPIES, ...SHARED].some((name) => entry === name || entry.startsWith(name + ".") && entry.endsWith(".tmp"))
+        const copy = (entry) => merged ? [...COPIES, ...SHARED].some((name) => entry === name || entry.startsWith(name + ".") && entry.endsWith(".tmp")) || entry === "account-move.json.lock"
           : COPIES.includes(entry) && same(join(legacy, entry), join(next, entry));
         return !entries.every((entry) => entry === "bridges" || entry === "state-merge-backups" || copy(entry));
       } catch { return false; }
