@@ -1,4 +1,5 @@
 import type { Workspace } from "../../../packages/wire/v1.ts";
+import { bare } from "./box/first.ts";
 import { machineOf } from "./groups.ts";
 import type { PcView } from "./pc.ts";
 import { panesOf, workspacesOf } from "./pcs.ts";
@@ -18,17 +19,20 @@ export function rememberFolder(pc: PcView, folder: string): void {
 }
 /** A folder nobody begins new work in: a worktree herdr made, or one that is only there for a while. */
 const PASSING = /[\\/]\.herdr[\\/]worktrees(?:[\\/]|$)|^(?:\/private)?\/(?:tmp|var\/tmp|var\/folders)(?:\/|$)|[\\/]AppData[\\/]Local[\\/]Temp(?:[\\/]|$)/i;
-/** The old client writes them with its own slashes. */
-const same = (folder: string): string => folder.replace(/\\/g, "/").replace(/(.)\/+$/, "$1");
+/** The same for every way to write one folder: Windows takes either slash, and small letters for large ones. */
+const same = (folder: string): string => bare(/^(?:[a-z]:|[\\/]{2})/i.test(folder) ? folder.replace(/\\/g, "/").toLowerCase() : folder);
 
 const isTree = ({ repo }: Workspace): boolean => repo?.linked === true;
 /** The folders of these workspaces, the one that was looked at last first. */
 const inOrder = (pc: PcView, those: readonly Workspace[]): string[] => those.map((one) => ({ folder: workFolder(pc, one), rank: looked(pc, one.panes) })).sort((a, b) => a.rank - b.rank).flatMap(({ folder }) => folder ? [folder] : []);
-/** The projects that are open on a PC, and then those that work was begun in before. */
+/** The projects that are open on a PC, and then those that work was begun in before. Of an open one its PC says whether it is a worktree, and of the others only where they lie says that they are a part of one. */
 export function recent(pc: PcView): string[] {
   const all = workspacesOf(pc), trees = all.filter(isTree).flatMap(({ checkout, folder }) => { const tree = checkout ?? folder; return tree ? [`${same(tree)}/`] : []; });
-  const folders = [...inOrder(pc, all.filter((one) => !isTree(one))), ...begunIn(pc)].filter((folder) => !PASSING.test(folder) && !trees.some((tree) => `${same(folder)}/`.startsWith(tree)));
-  return folders.filter((folder, at) => folders.findIndex((other) => same(other) === same(folder)) === at);
+  // each stands where it comes first. This is made again with each letter that somebody writes, and there may be thousands
+  const found = new Map<string, string>(), add = (folder: string, at = same(folder)): void => { if (!found.has(at) && !PASSING.test(folder)) found.set(at, folder); };
+  for (const folder of inOrder(pc, all.filter((one) => !isTree(one)))) add(folder);
+  for (const folder of begunIn(pc)) { const at = same(folder); if (!trees.some((tree) => `${at}/`.startsWith(tree))) add(folder, at); }
+  return [...found.values()];
 }
 /** Where new work begins that is told no folder: where somebody looked last, also in a worktree. */
 export const usualFolder = (pc: PcView): string => inOrder(pc, workspacesOf(pc))[0] ?? recent(pc)[0] ?? "~";
