@@ -701,9 +701,38 @@ export const FILE_WAYS: Ways = {
     const large = page.getByRole("dialog", { name: "a.svg" });
     await see(large.getByRole("img", { name: "a.svg" }));
     deepEqual([(await large.boundingBox())!.width, await large.getByLabel("Download").count()], [1280, 1]);
+    // from one picture to those of the other tabs, whose tab is in sight once it is closed; a text among them is passed over
     await page.keyboard.press("Escape");
     await gone(large);
-    await see(box.getByRole("img", { name: "a.svg" }));
+    pc.files.set(`${SHOP}/c.md`, "# Words");
+    await goes("c.md");
+    await see(box.getByRole("heading", { name: "Words" }));
+    await tab("a.svg");
+    await box.getByRole("button", { name: "View larger" }).click();
+    await see(large.getByText("1 / 2"));
+    await page.keyboard.press("ArrowRight");
+    const other = page.getByRole("dialog", { name: "b.svg" });
+    await see(other.getByText("2 / 2"));
+    // two fingers to the side on a trackpad
+    const swipe = async (by: number): Promise<void> => { for (const part of [.1, .5, 1, .6, .3, .1]) await page.mouse.wheel(by * part, 0); await Bun.sleep(250); };
+    await page.mouse.move(640, 400);
+    await swipe(-60);
+    await see(large.getByText("1 / 2"));
+    await swipe(60);
+    await see(other);
+    await page.keyboard.press("Escape");
+    await see(box.getByRole("img", { name: "b.svg" }));
+    const at = (await box.boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await swipe(60);
+    await see(box.getByRole("heading", { name: "Words" }));
+    // there is none behind the last one, and nobody leaves the page by that
+    const url = page.url();
+    await swipe(60);
+    await see(box.getByRole("heading", { name: "Words" }));
+    await swipe(-60);
+    await see(box.getByRole("img", { name: "b.svg" }));
+    equal(page.url(), url);
   } },
   "a picture in a file box that is none says so, and a very long one is seen whole": { async walk({ page, pc, open }) {
     pc.files.set(`${SHOP}/broken.png`, "no picture");
