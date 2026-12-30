@@ -34,9 +34,9 @@ function formOn(screen: Screen): Form | null | undefined {
   if (head < 0 || keysAt < 0 || last < 0 || foot.length > 3 || foot.some((line) => TALK.test(line))) return undefined;
   const [n, all] = HEAD.exec(lines[head]!)!.slice(1).filter(Boolean).map(Number) as [number, number], keys = joined(under.slice(0, last + 1)), width = Bun.stringWidth(lines[head]!.trim());
   const ownAt = body.findIndex((line, at) => at < keysAt && OWN.test(line)), [, edge = "", pointer, name, text = "", first, rest = ""] = OWN.exec(body[ownAt] ?? "") ?? [], isTyping = pointer === "❯";
-  // words that somebody typed there, or an answer's name beside them, would go with any answer from here: the terminal has it then
+  // words that somebody typed there, or an answer's name beside them, would go with any answer from here: the terminal has it then. Its own hint is gone once the pointer is there
   const column = Bun.stringWidth(body[ownAt] ?? "") - Bun.stringWidth(text || rest), wraps = body.slice(ownAt + 1).findIndex((line) => !line.startsWith(`${edge}   `)), more = body.slice(ownAt + 1, ownAt + 1 + Math.max(0, wraps)).map((line) => parted(line, column));
-  if (!/^(?:Customanswer|自定义回答)$/.test([name ?? first ?? "", ...more.map(([label]) => label)].join("").replace(/\s/g, "")) || !/^(?:Type directly…|直接输入…)?$/.test((text || rest).trim()) || more.some(([, words]) => words.trim())) return null;
+  if (!/^(?:Customanswer|自定义回答)$/.test([name ?? first ?? "", ...more.map(([label]) => label)].join("").replace(/\s/g, "")) || !(isTyping ? /^$/ : /^(?:Type directly…|直接输入…)?$/).test((text || rest).trim()) || more.some(([, words]) => words.trim())) return null;
   const rows: { isAt: boolean; sign: string; label: string; detail: string[] }[] = [];
   let from = ownAt, detail: string[] = [];
   for (let at = ownAt - 1; at >= 0; at--) {

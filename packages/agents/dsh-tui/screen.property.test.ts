@@ -17,9 +17,13 @@ function drawn({ many, topic, text, answers, pointer, ticks, typed, n, all, chin
     `    ${at(answers.length)}✎ ${name}：${typed || place}`, "", ...many && !own ? ["    ✓ Submit selection (Enter)", ""] : [], `    ${keys}`, `${" ".repeat(90)}650/1.0M 0.1%`, "   deepseek-flash · max · work", "   esc to interrupt"].join("\n");
 }
 
+/** What stands in its line for own words while that is empty and the pointer is elsewhere. */
+const HINTS = ["Type directly…", "直接输入…"];
 const words = fc.stringMatching(/^[A-Za-z][A-Za-z ]{0,18}[a-z]$/), answer = fc.record({ label: words, detail: fc.option(words) });
 const panel: fc.Arbitrary<Panel> = fc.record({ many: fc.boolean(), topic: fc.option(words), text: words.map((text) => `${text}?`), answers: fc.array(answer, { minLength: 1, maxLength: 6 }), all: fc.integer({ min: 1, max: 3 }), chinese: fc.boolean() })
-  .chain((one) => fc.record({ pointer: fc.nat({ max: one.answers.length }), ticks: fc.array(fc.boolean(), { minLength: one.answers.length, maxLength: one.answers.length }), n: fc.integer({ min: 1, max: one.all }), typed: fc.oneof({ weight: 5, arbitrary: fc.constant("") }, words) }).map((more) => ({ ...one, ...more })));
+  .chain((one) => fc.record({ pointer: fc.nat({ max: one.answers.length }), ticks: fc.array(fc.boolean(), { minLength: one.answers.length, maxLength: one.answers.length }), n: fc.integer({ min: 1, max: one.all }), typed: fc.oneof({ weight: 5, arbitrary: fc.constant("") }, words, fc.constantFrom(...HINTS)) })
+    // only the pointer tells its hint from somebody's very same words
+    .map((more) => ({ ...one, ...more, ...more.pointer < one.answers.length && HINTS.includes(more.typed) && { typed: "" } })));
 
 it("takes the answer that somebody chose wherever the pointer of DeepSeek Harness stands, and none where that cannot be told or words of theirs stand in its line (#3992)", () => {
   fc.assert(fc.property(panel, fc.array(fc.nat({ max: 5 }), { minLength: 1, maxLength: 3 }), (before, picks) => {
@@ -45,6 +49,7 @@ it("takes the answer that somebody chose wherever the pointer of DeepSeek Harnes
     expect(now.many ? now.ticks.flatMap((is, row) => is ? [row] : []) : [now.pointer]).toEqual(chosen.sort((a, b) => a - b));
   }), { examples: [
     [{ many: true, topic: "Platforms", text: "Which platforms should we test?", answers: [{ label: "iOS", detail: null }, { label: "Android", detail: null }, { label: "Web", detail: null }], pointer: 2, ticks: [true, false, true], typed: "", n: 1, all: 2, chinese: false }, [1]],
+    [{ many: true, topic: null, text: "Which platforms should we test?", answers: [{ label: "iOS", detail: null }], pointer: 1, ticks: [true], typed: "Type directly…", n: 1, all: 1, chinese: false }, [0]],
   ] });
 });
 
