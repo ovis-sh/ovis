@@ -11,13 +11,15 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "hermes-homes-"))), ours = 
 afterAll(() => { ours.done(); rmSync(root, { recursive: true, force: true }); });
 
 const PROFILES = ["default", "work", "play"], tables = readFileSync(new URL("../../../apps/host/fixtures/hermes-history/state.sql", import.meta.url), "utf8").split("\n").filter((line) => line.startsWith("CREATE TABLE"));
-/** By the profile, a store with one conversation. */
-const stores = new Map(PROFILES.map((profile) => {
+/** By the profile, a store with one conversation. A Hermes from before August 2026 did not note when one was used last. */
+const storesOf = (isOlder: boolean): Map<string, Uint8Array> => new Map(PROFILES.map((profile) => {
   using store = new Database(":memory:");
   for (const table of tables) store.run(table);
   store.query("INSERT INTO sessions (id, source, cwd, title, started_at) VALUES (?, 'cli', '/shop', 'The cart', 1798700000)").run(`of-${profile}`);
+  if (isOlder) store.run("ALTER TABLE sessions DROP COLUMN last_activity_at");
   return [profile, store.serialize()];
 }));
+const stores = { now: storesOf(false), older: storesOf(true) };
 
 test.skipIf(process.platform !== "linux")("a Hermes has the conversation that herdr names and the skills of the folder it runs with, which its command's profile, HERMES_HOME or the profile chosen for good leads to (#NEW)", async () => {
   const hermes = agentOf("hermes")!, records = hermes.records!, maybe = (some: string[]) => fc.constantFrom(undefined, ...some);
@@ -26,12 +28,12 @@ test.skipIf(process.platform !== "linux")("a Hermes has the conversation that he
   const command = fc.record({ profile: maybe([...PROFILES, "8080"]), spelled, before: fc.subarray(["--cli", "--resume=of-old"]), after: fc.constantFrom([], ["-c"], ["--yolo", "--", "-p", "play"]) });
   const chosen = maybe([...PROFILES, "gone"]), choice = fc.tuple(chosen, chosen, fc.boolean()).map(([first, second, stays]) => ({ chosen: first, since: stays ? first : second }));
   let runs = 0;
-  await fc.assert(fc.asyncProperty(command, fc.boolean(), maybe(["work", "play"]), choice, async ({ profile, spelled, before, after }, isMoved, given, { chosen, since }) => {
+  await fc.assert(fc.asyncProperty(command, fc.boolean(), maybe(["work", "play"]), choice, fc.constantFrom("now", "older"), async ({ profile, spelled, before, after }, isMoved, given, { chosen, since }, age) => {
     const at = join(root, String(++runs)), all = join(at, isMoved ? "moved" : "home/.hermes"), folderOf = (name: string): string => name === "default" ? all : join(all, "profiles", name), storeOf = (name: string): string => join(folderOf(name), "state.db");
     for (const name of PROFILES) {
       mkdirSync(join(folderOf(name), "skills", `in-${name}`), { recursive: true });
       writeFileSync(join(folderOf(name), "skills", `in-${name}`, "SKILL.md"), `---\nname: in-${name}\ndescription: Only there\n---\n`);
-      writeFileSync(storeOf(name), stores.get(name)!);
+      writeFileSync(storeOf(name), stores[age].get(name)!);
     }
     if (since) writeFileSync(join(all, "active_profile"), `${since}\n`);
     // in this order Hermes itself decides as it starts, and it stays there when somebody chooses another one later
@@ -51,5 +53,5 @@ test.skipIf(process.platform !== "linux")("a Hermes has the conversation that he
     // one that is started again is given what this server has
     ours.give(env);
     expect(await records.of({ folder: "/shop", session: null, processes: [], past: true })).toEqual([`${storeOf(next)}#of-${next}`]);
-  }), { numRuns: 100, examples: [[{ profile: undefined, spelled: (name) => ["-p", name], before: [], after: [] }, true, undefined, { chosen: undefined, since: undefined }]] });
+  }), { numRuns: 100, examples: [[{ profile: undefined, spelled: (name) => ["-p", name], before: [], after: [] }, true, undefined, { chosen: undefined, since: undefined }, "now"]] });
 });
