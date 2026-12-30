@@ -17,8 +17,9 @@ const OWN = {
 
 /** Written in small letters with a line between the words. */
 const plain = (name: string): string => name.toLowerCase().replace(/[ _]/g, "-").replace(/[^\p{L}\p{N}-]/gu, "").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "");
-export async function commands(folder = process.cwd(), processes: Running["processes"] = []): Promise<Command[]> {
-  const home = (await homesOf({ processes }))[0]!, config = await yaml(join(home, "config.yaml")), settings = Object(config["skills"]);
+export async function commands(folder = process.cwd(), processes: Running["processes"] = [], record?: string): Promise<Command[]> {
+  // its conversation stands in the folder that it runs with, whatever profile somebody has chosen since
+  const home = record ? dirname(record.slice(0, record.lastIndexOf("#"))) : (await homesOf({ processes }))[0]!, config = await yaml(join(home, "config.yaml")), settings = Object(config["skills"]);
   const values = (value: unknown): string[] => {
     if (Array.isArray(value)) return value.filter((one): one is string => typeof one === "string").map((one) => one.trim()).filter(Boolean);
     if (typeof value !== "string") return [];

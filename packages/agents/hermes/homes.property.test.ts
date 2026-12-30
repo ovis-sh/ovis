@@ -41,17 +41,20 @@ test.skipIf(process.platform !== "linux")("a Hermes has the conversation that he
     ours.give({ HOME: join(at, "home") });
     await beside(env, async (pid) => {
       const processes = [{ pid, argv: ["python3", "/home/someone/.local/bin/hermes", ...before, ...profile ? spelled(profile) : [], ...after] }], told = (value: string) => records.reported!({ folder: "/shop", session: value, processes }, { agent: "hermes", source: "herdr:hermes", kind: "id", value });
-      expect(await told(`of-${own}`)).toBe(`${storeOf(own)}#of-${own}`);
+      const record = await told(`of-${own}`), menuOf = async (record?: string) => (await hermes.commands!("/shop", processes, record)).flatMap(({ name }) => name.startsWith("in-") ? [name] : []);
+      expect(record).toBe(`${storeOf(own)}#of-${own}`);
+      // with its conversation the folder is known, also after somebody has chosen another profile
+      expect(await menuOf(record as string)).toEqual([`in-${own}`]);
       const found = await records.of({ folder: "/shop", session: null, processes });
       // where another one was chosen since, only the one of all may still be meant without a name
       if (chosen !== since) { if (own === "default") expect(found).toContain(`${storeOf(own)}#of-${own}`); return; }
       expect(found[0]).toBe(`${storeOf(own)}#of-${own}`);
       // one that nobody has said anything in yet stands in no store
       expect(await told("of-now")).toEqual({ begun: `${storeOf(own)}#of-now` });
-      expect((await hermes.commands!("/shop", processes)).flatMap(({ name }) => name.startsWith("in-") ? [name] : [])).toEqual([`in-${own}`]);
+      expect(await menuOf()).toEqual([`in-${own}`]);
     });
     // one that is started again is given what this server has
     ours.give(env);
     expect(await records.of({ folder: "/shop", session: null, processes: [], past: true })).toEqual([`${storeOf(next)}#of-${next}`]);
-  }), { numRuns: 100, examples: [[{ profile: undefined, spelled: (name) => ["-p", name], before: [], after: [] }, true, undefined, { chosen: undefined, since: undefined }, "now"]] });
+  }), { numRuns: 100, examples: [[{ profile: undefined, spelled: (name) => ["-p", name], before: [], after: [] }, true, undefined, { chosen: undefined, since: undefined }, "now"], [{ profile: undefined, spelled: (name) => ["-p", name], before: [], after: [] }, false, undefined, { chosen: undefined, since: "work" }, "now"]] });
 });
