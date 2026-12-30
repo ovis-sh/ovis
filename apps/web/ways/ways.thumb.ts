@@ -3,7 +3,7 @@ import type { Locator, Page } from "playwright-core";
 import type { Pc, Shape, Workspace } from "../../../packages/wire/v1.ts";
 import type { Way } from "./run.ts";
 import { chosen, fingers, keyboard, middle, wordAt } from "./ways.terminal.ts";
-import { rest } from "./ways.menus.ts";
+import { held, rest } from "./ways.menus.ts";
 import { gone, openList, see, tap, until, type Ways } from "./ways.ts";
 
 type At = [x: number, y: number];
@@ -683,6 +683,20 @@ export const THUMB_WAYS: Ways = {
     await field.evaluate((field) => { (field as unknown as { blur(): void }).blur(); });
     await lower(300);
     equal(await foot(), "34px");
+  } },
+
+  "the message box of a phone is not there before what keeps it over a keyboard is, however late that comes": { async walk({ page, pc, open }) {
+    pc.gone("question:q1");
+    const letGo = await held(page, /\/assets\/page-height-[^/]+\.js$/), field = page.locator(".composer textarea");
+    await open("/pane/pay/chat");
+    // what draws the chat is here, and waits for that
+    await until(() => page.evaluate<boolean>("performance.getEntriesByType('resource').some(({ name, responseEnd }) => /\\/face-[^/]+\\.js$/.test(name) && responseEnd > 0)"));
+    await page.waitForTimeout(300);
+    equal(await field.count(), 0);
+    await letGo();
+    await tap(field);
+    await keyboard(page, true);
+    ok(await field.evaluate((field) => field.getBoundingClientRect().bottom <= innerHeight - 300));
   } },
 
   "the message box stays over the keyboard of an iPhone that was turned with it, whatever height that tells of from then on": { walk: turnedWithKeyboard(1_100) },

@@ -17,7 +17,7 @@ import { arrive, isHere, tellHere } from "./here.ts";
 import { takeKey } from "./key.ts";
 import { keptUnder, STORE_MS } from "./kept.ts";
 import { keysNow, onKey, useKey } from "./keys.ts";
-import { firstThat, type Later, later } from "./later.ts";
+import { firstThat, type Later, later, partsNeed } from "./later.ts";
 import { letters } from "./letters.ts";
 import { useFollow } from "./follow-focus.ts";
 import { follow } from "./linked.ts";
@@ -79,8 +79,6 @@ const useLinks = later(() => import("./link-menu.tsx"));
 const useTip = later(() => import("./link-tip.tsx"));
 const useAsksCard = later(() => import("./asks-card.tsx"), "first");
 const useHerdrKeys = later(() => import("./herdr-keys.ts"));
-/** What makes room for a keyboard on the screen. Until it is here the page is as high as the window. */
-const pageHeight = later(() => import("./page-height.ts").then(({ pageKeyboard }) => pageKeyboard()), "first");
 /** Neither the WebView of the Android app nor the app of an iPhone's home screen has a menu of its own for a link that a finger rests on. */
 const NO_LINK_MENU = ON_HOME || "Capacitor" in window && /Android/.test(navigator.userAgent);
 /** Loaded only where somebody wants it, and at once: the first press on the page lets it sound. */
@@ -345,11 +343,12 @@ async function start(): Promise<void> {
   document.documentElement.lang = language;
   const key = SERVED ? takeKey() : null;
   const themed = followTheme();
-  if (navigator.maxTouchPoints > 0) {
+  // a finger calls a keyboard over the page. What makes room for that is here before any part, and so before nearly every field
+  if (matchMedia("(any-pointer: coarse)").matches) {
+    partsNeed(() => import("./page-height.ts").then(({ pageKeyboard }) => pageKeyboard()));
     // held sideways, an iPad shows less of the app of its home screen than 100dvh
     const { height = innerHeight } = window.visualViewport ?? {};
     if (height < innerHeight - 1) document.documentElement.style.setProperty("--height", `${height}px`);
-    pageHeight.want();
   }
   // an iPad, which may have an app in a window
   if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});
