@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { fc } from "../../protocol/property.test-helpers.ts";
 import { agentOf } from "../index.ts";
 import { upTo } from "../screen.ts";
@@ -47,4 +48,19 @@ test("Claude's question has all of its answers, and each takes its own row, what
     [{ asks: "Which database should the cart use?", answers: [{ label: "SQLite (Recommended)", detail: "Runs these steps:\n1. Install it\n2. Fill it" }, { label: "Postgres", detail: "Needs a server, scales further" }], many: false, ticks: [], at: 0, pane: 46 }, 0],
     [{ asks: "Which database should the cart use?", answers: [{ label: "SQLite (Recommended)", detail: "One file, nothing to run\n3. Fill it" }, { label: "Postgres", detail: "Needs a server" }, { label: "Redis", detail: "" }], many: false, ticks: [], at: 1, pane: 46 }, 2],
   ] });
+});
+
+test("a question of Claude's that is out of sight has one answer, which brings it back, whatever its view shows by then (#7093)", () => {
+  const key = fc.constantFrom("fn+↓", "ctrl+end", "ctrl+End", "end", "pgdn"), sign = fc.tuple(key, fc.boolean()).map(([key, isShort]) => `Waiting for your answer ${isShort ? `(${key}) ↓` : `· ${key} to scroll`}`);
+  // what stands there is any part of the conversation: lists, rules, and what looks like a dialog or its keys
+  const row = fc.oneof(line, fc.constantFrom("", "  ❯ 1. Yes", "    2. No", "❯ go on", "─".repeat(60), "  enter to select · esc to cancel", "  Ask · Database", "● Done", "  waiting for your answer"));
+  const under = fc.constantFrom("", "", `${"─".repeat(50)} my-session ─`, "─".repeat(60));
+  fc.assert(fc.property(fc.array(row, { maxLength: 12 }), words, sign, fc.constantFrom("", "   more of the row"), under, (rows, before, sign, after, under) => {
+    const screen = [...rows, `  ${before}          ${sign}${after}`, under, ""].join("\n");
+    expect(claude.question!(screen)).toMatchObject({ away: true, about: null, options: [{ id: "1" }], many: false, write: false });
+    expect(claude.press!(screen, { options: ["1"], text: null })).toMatchObject({ key: "ctrl+end", last: true });
+    for (const other of [{ options: ["2"], text: null }, { options: [], text: "1" }, { options: ["1"], text: "yes" }]) expect(claude.press!(screen, other)).toBeNull();
+    // the same words further up are only said
+    expect(claude.question!(`${screen}\n${"─".repeat(60)}\n❯ \n${"─".repeat(60)}\n  ? for shortcuts\n`)).toBeNull();
+  }), { examples: [[readFileSync(new URL("recordings/2.1.352-ask-scrolled-110.txt", import.meta.url), "utf8").split("\n").slice(0, -2), "75", "Waiting for your answer · fn+↓ to scroll", "", ""]] });
 });

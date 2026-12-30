@@ -290,7 +290,7 @@ function alertOf(of: Source, { kind, mark, pane, question }: Call, { language, a
   const base = { language, tag: tagOf(of, pane), mark, ...of.id !== null && { pc: of.id }, pane: pane.id, title: short(title, 200), since };
   if (!question && pane.handed) return { kind: "call", ...base, text: `“${pane.handed.reason}”${answers && !pages ? `\n${words.computer}` : ""}`, ...answers && pages && { page: true } };
   if (!question) return { kind: "call", ...base, text: short(pane.said ?? (words[kind]), MOST_TEXT) };
-  const whole = [question.tool === OWN_CHROME ? words.chrome(question.topic ?? "", question.browser) : question.text, question.about ?? ""].map((text) => text.trim()).filter(Boolean).join("\n");
+  const whole = question.away ? "" : [question.tool === OWN_CHROME ? words.chrome(question.topic ?? "", question.browser) : question.text, question.about ?? ""].map((text) => text.trim()).filter(Boolean).join("\n");
   const fits = whole.length <= MOST_TEXT && whole.split("\n").length <= MOST_LINES && !/[\p{Cc}\p{Cf}]/u.test(whole.replaceAll("\n", ""));
   // to be answered here it must have a plain yes and a plain no, and what it is about must be read whole
   const answer = fits && answers ? plain(question) : null, buttons = answer ? [{ option: answer.yes, label: words.yes }, { option: answer.no, label: words.no }] : [];

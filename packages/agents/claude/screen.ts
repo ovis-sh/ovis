@@ -202,9 +202,17 @@ function waits(screen: Screen): boolean {
   const found = bottomOf(screen);
   return found !== null && found.keys.some((key) => /^esc to cancel$/i.test(key)) && (found.low || found.folded || ASKS.test(found.body.find(Boolean) ?? ""));
 }
-export const question = (screen: Screen): Asked | null => dialogOn(screen)?.asked ?? (waits(screen) ? UNREADABLE : null);
+/** Somebody has scrolled up in it while it asks. That stands on the last row alone, over what is there, with the key that leads back as this PC calls it. A named session's rule may follow. */
+const AWAY = /Waiting for your answer (?:· \S+ to scroll|\(\S+\) ↓)/;
+function isAway(screen: Screen): boolean {
+  const lines = linesOf(screen).filter(Boolean);
+  return AWAY.test(lines.at(/^─.*─$/.test(lines.at(-1) ?? "") ? -2 : -1) ?? "");
+}
+const UNSEEN: Asked = { text: "The question is out of view in the terminal.", away: true, about: null, options: [{ id: "1", label: "Show the question", detail: null }], many: false, write: false };
+export const question = (screen: Screen): Asked | null => isAway(screen) ? UNSEEN : dialogOn(screen)?.asked ?? (waits(screen) ? UNREADABLE : null);
 
 export function press(screen: Screen, { options, text, over: was }: Choice): Press | null {
+  if (isAway(screen)) return !text && options.join() === "1" ? { at: "", key: "ctrl+end", last: true } : null;
   const dialog = dialogOn(screen);
   if (!dialog) return null;
   const { asked: { many, options: offered }, rows, cursor, write, submit, take, each } = dialog;
