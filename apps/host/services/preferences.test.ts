@@ -685,6 +685,8 @@ describe("a damaged preferences file", () => {
     expect(readFileSync(bad(dir))).toEqual(bytes);
     expect(files(dir).filter((name) => name.endsWith(".bad"))).toEqual(["preferences.json.bad"]);
     expect(store.get()).toEqual({ revision: 0, settings: KEPT, muted_panes: [] });
+    // it is not there at all now, which a new one starts from
+    expect([files(dir).includes("preferences.json"), new PreferenceStore(dir).get().settings]).toEqual([false, KEPT]);
     expect(heard).toEqual([]);
     expect((await put(store, JSON.stringify({ settings: { theme: "light" } }))).status).toBe(200);
     expect(readFileSync(bad(dir))).toEqual(bytes);

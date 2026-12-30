@@ -1146,6 +1146,8 @@ describe("what is kept of it", () => {
 
   test("where the key cannot even be taken away that is not said to be done: no agent works there any more all the same, and they press it again", () => withTempDir("ovis-own-", async (dir) => {
     const { there, chromes, controls, starts, connects, stops, let: lets } = await ovis(dir), id = await connects(), path = join(dir, OWN_CHROMES_FILE), { panel, key } = await lets(ONE);
+    // nobody was asked for it by then
+    chromes.opens(id, true);
     // something is in the way that can neither be replaced nor removed as a file is
     rmSync(path);
     mkdirSync(path);

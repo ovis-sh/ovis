@@ -288,6 +288,7 @@ export class OwnChromes {
     if (chrome instanceof BridgedChrome) this.left = new Map([...left, [chrome.key, {}] as const].slice(-MOST_LEFT));
     for (const asking of [...this.asking.values()]) if (asking.chrome === id) this.drops(asking);
     this.options.over(id, BROWSER_CONTROL_END_REASONS.ownDisconnected);
+    if (this.always.has(id)) try { this.asksAgain(id); } catch (error) { console.warn(`${ALWAYS_FILE} could not be written: ${error instanceof Error ? error.message : String(error)}`); }
     try { this.writes(); } catch (error) {
       // a disk that is full takes nothing new, but a file goes
       try { rmSync(this.path!, { force: true }); } catch {
@@ -299,7 +300,6 @@ export class OwnChromes {
     }
     // one that is no more is left out as they are read, too
     if (this.paused.delete(id)) try { this.writesPaused(); } catch (error) { console.warn(`${PAUSED_FILE} could not be written: ${error instanceof Error ? error.message : String(error)}`); }
-    if (this.always.delete(id)) try { this.writesAlways(); } catch (error) { console.warn(`${ALWAYS_FILE} could not be written: ${error instanceof Error ? error.message : String(error)}`); }
     const hasHeard = chrome instanceof BridgedChrome ? this.tells(chrome.key) : undefined, going = Promise.resolve(chrome.forgets()).then((heard) => { if (heard === true) hasHeard?.(); }).catch(() => undefined).finally(() => { this.going.delete(going); });
     this.going.add(going);
     return true;
@@ -338,8 +338,7 @@ export class OwnChromes {
 
   /**
    * Any agent may use that one from now on, and nobody is asked. Or they are asked again: whoever has a yes by then keeps it. It throws
-   * where that cannot be written, as `pauses` does: but what is taken back does not hold again as Ovis starts anew, and they are asked for
-   * each of their browsers then.
+   * where that cannot be written, as `pauses` does.
    */
   opens(id: string, on: boolean): boolean {
     const one = this.all.get(id);
@@ -348,12 +347,14 @@ export class OwnChromes {
     if (on) {
       this.always.add(id);
       for (const asking of [...this.asking.values()]) if (asking.chrome === id && asking.said === undefined) this.says(one, asking, "yes");
-    } else this.always.delete(id);
-    try { this.writesAlways(); } catch (error) {
-      if (on) throw error;
-      rmSync(join(this.options.stateDir, ALWAYS_FILE), { force: true });
-    }
+      this.writesAlways();
+    } else this.asksAgain(id);
     return true;
+  }
+  /** What is taken back does not hold again as Ovis starts anew: where it cannot be written they are asked for each of their browsers then. */
+  private asksAgain(id: string): void {
+    this.always.delete(id);
+    try { this.writesAlways(); } catch { rmSync(join(this.options.stateDir, ALWAYS_FILE), { force: true }); }
   }
   private writesAlways(): void {
     if (this.path === undefined) return;

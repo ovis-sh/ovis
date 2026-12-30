@@ -111,8 +111,9 @@ ovis sdk call browser.state --input '{"panelId":"PANEL_ID","controlKey":"KEY"}'
 
 For `browser_own_asked`, wait for the person and repeat the same request.
 For `browser_own_none`, no browser of theirs is connected, or not the one that you named: tell
-them that Settings, under Browser, connects one. Where they had not asked for theirs, go on
-in Ovis's: take control without `own`, then hand the page over for the sign-in.
+them that Settings, under Browser, connects one. Where the task needs a sign-in and they had
+not asked for theirs, go on in Ovis's: take control without `own`, then hand the page over
+for it. Where a site does not let Ovis's browser in that is no help: ask how to go on.
 For `browser_own_paused`, tell the person and stop until they say that it is on again.
 Respect a refusal. Where they asked for their browser, never go on in the other one unless
 they say so. Do not inspect other tabs, cookies, that computer's files or the profile.
