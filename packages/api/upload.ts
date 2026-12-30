@@ -100,6 +100,9 @@ export async function allOf(body: ReadableStream<Uint8Array> | null, access?: Ab
 /** What no shell reads anything into, and with its end, by which an agent knows a picture. */
 export const cleaned = (name: string): string => name.normalize("NFC").replace(/[^\p{L}\p{N}._-]+/gu, "_").replace(/^[._]+/, "").slice(-80) || "file";
 
+/** The folder that is to have all of them, where somebody has named one. */
+export const pasteFolder = (): string | undefined => { const own = process.env["OVIS_PASTE_DIR"]?.trim(); return own ? resolve(own.replace(/^~(?=[\\/]|$)/, () => homedir())) : undefined; };
+
 /**
  * Keeps a file that somebody attached and answers its path; null for one that is too large. It lies beside the work of
  * its pane, as agents ask before they read anywhere else, in a folder that Git passes over. OVIS_PASTE_DIR names
@@ -107,8 +110,7 @@ export const cleaned = (name: string): string => name.normalize("NFC").replace(/
  */
 export async function keep(folder: string, name: string, body: ReadableStream<Uint8Array> | null, access?: AbortSignal): Promise<string | null> {
   access?.throwIfAborted();
-  const own = process.env["OVIS_PASTE_DIR"]?.trim();
-  const into = own ? resolve(own.replace(/^~(?=[\\/]|$)/, homedir())) : join(folder || join(tmpdir(), "ovis"), ".ovis");
+  const own = pasteFolder(), into = own ?? join(folder || join(tmpdir(), "ovis"), ".ovis");
   await mkdir(into, { recursive: true });
   // not through a link: that is somebody's own folder
   if (!own && !(await lstat(into)).isSymbolicLink()) await writeFile(join(into, ".gitignore"), "*\n", { flag: "wx", mode: 0o600 }).catch(() => { /* there is one */ });
