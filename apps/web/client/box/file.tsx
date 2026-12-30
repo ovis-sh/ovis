@@ -54,7 +54,8 @@ function Shown({ src, read, name, picture, otherwise, enlarged }: { enlarged: En
   if (lost) return <Note>{t.notShown}<br />{otherwise}</Note>;
   return <div className="relative min-h-0 flex-1"><Stage of={staged} src={src} name={name} look="absolute inset-0" rests lost={() => setBroken(read)} />
     <StageTools of={staged} look="absolute right-[calc(.75rem+env(safe-area-inset-right,0px))] bottom-[calc(.75rem+env(safe-area-inset-bottom,0px))]" />
-    {enlarged && large && <large.Enlarged src={src} {...enlarged} />}</div>;
+    {enlarged && (large ? <large.Enlarged src={src} {...enlarged} />
+      : <div className="absolute inset-x-0 top-3 mx-auto w-fit max-w-full rounded-md border border-hair-strong bg-pop px-3 shadow-menu"><Awaited part={useEnlarged} /></div>)}</div>;
 }
 
 /** A file that the browser shows by itself. */

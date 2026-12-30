@@ -685,6 +685,8 @@ export const FILE_WAYS: Ways = {
   "a picture beside a pane is shown over the whole window as one of a chat is, and another tab stands there at once": { size: { width: 1700, height: 800 }, device: { platform: "Linux x86_64", touch: 0 }, async walk({ page, pc, open }) {
     for (const name of ["a", "b"]) pc.files.set(`${SHOP}/${name}.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="teal"/></svg>');
     const box = page.locator("[data-box]:not([hidden])"), tab = (name: string): Promise<void> => box.getByRole("navigation", { name: "Open files" }).getByRole("button", { name, exact: true }).click(), goes = (name: string): Promise<void> => page.evaluate((to) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }, `/pane/pay/file/${name}`);
+    // the worker of the page may fetch the parts of the client ahead, past a route
+    pc.lacks = /\/enlarged-/;
     await open("/pane/pay/file/a.svg");
     await see(box.getByRole("img", { name: "a.svg" }));
     await Bun.sleep(400);
@@ -697,7 +699,12 @@ export const FILE_WAYS: Ways = {
     // one that nobody has looked at since the page came is drawn only now
     await Bun.sleep(300);
     equal(await page.evaluate("moved"), 0);
+    // where the part did not come it says so, and is asked for again by a press
     await box.getByRole("button", { name: "View larger" }).click();
+    const again = box.getByRole("alert").getByRole("button");
+    await see(again);
+    pc.lacks = null;
+    await again.click();
     const large = page.getByRole("dialog", { name: "a.svg" });
     await see(large.getByRole("img", { name: "a.svg" }));
     deepEqual([(await large.boundingBox())!.width, await large.getByLabel("Download").count()], [1700, 1]);
