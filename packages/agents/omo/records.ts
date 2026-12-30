@@ -56,10 +56,10 @@ function activity(line: Json): Told[] {
   return message?.role === "assistant" && message.stopReason ? [{ type: "activity", source: "reply", working: message.stopReason === "toolUse", failed: message.stopReason === "error", at }] : [];
 }
 
-/** The first of these that OmO was given is the folder it keeps all in. */
+/** The first of these that OmO was given is the folder it keeps all in, or the usual one where that is empty. */
 const MOVED = ["OMO_CODING_AGENT_DIR", "SENPI_CODING_AGENT_DIR", "PI_CODING_AGENT_DIR"];
 async function storeOf({ folder, processes: [front] }: Pick<Running, "folder" | "processes">): Promise<string> {
-  const told = await toldTo(front), home = homeIn(told), agent = MOVED.map(told).find(Boolean) ?? join(home, ".omo", "agent");
+  const told = await toldTo(front), home = homeIn(told), agent = MOVED.map(told).find((given) => given !== undefined) || join(home, ".omo", "agent");
   return join(resolve(folder, agent.replace(/^~(?=[\\/]|$)/, () => home)), "sessions");
 }
 

@@ -14,9 +14,7 @@ test.skipIf(process.platform === "win32")("the chat reads the store of an omp th
   const profile = fc.constantFrom("work", "default", " work ", "other"), folder = fc.constantFrom("$AT/moved", "$AT/home/.omp/agent", "$AT/home/.omp/agent/", "$AT/home/.omp/profiles/work/agent", "$AT/home/.alt/profiles/other/agent"), sessions = fc.constantFrom("$AT/own", "$AT/home/.omp/agent/sessions");
   const option = (name: string, some: fc.Arbitrary<string>) => fc.tuple(some, fc.boolean()).map(([value, joined]) => joined ? [`${name}=${value}`] : [name, value]), or = (some: fc.Arbitrary<string>) => fc.oneof(fc.constant(""), { arbitrary: some, weight: 3 });
   const command = fc.array(fc.oneof(option("--profile", profile), option("--session-dir", sessions), fc.constantFrom(["--model", "anthropic/claude"], ["--resume", "own"], ["--"], ["fix the cart"])), { maxLength: 4 }).map((words) => words.flat());
-  const settings = fc.record({ OMP_PROFILE: or(profile), PI_PROFILE: or(profile), PI_CONFIG_DIR: or(fc.constant(".alt")), PI_CODING_AGENT_DIR: or(folder), PI_CODING_AGENT_SESSION_DIR: or(sessions), XDG_DATA_HOME: or(fc.constant("$AT/data")) }, { requiredKeys: [] })
-    // who reads the surroundings of a process takes an empty one for one that is not there, and omp does not here alone
-    .filter(({ OMP_PROFILE, PI_PROFILE }) => OMP_PROFILE !== "" || !PI_PROFILE);
+  const settings = fc.record({ OMP_PROFILE: or(profile), PI_PROFILE: or(profile), PI_CONFIG_DIR: or(fc.constant(".alt")), PI_CODING_AGENT_DIR: or(folder), PI_CODING_AGENT_SESSION_DIR: or(sessions), XDG_DATA_HOME: or(fc.constant("$AT/data")) }, { requiredKeys: [] });
   let runs = 0;
   await fc.assert(fc.asyncProperty(command, settings, fc.subarray(["omp", "omp/profiles/work", "omp/profiles/other"]), async (words, env, there) => {
     const at = join(root, String(++runs)), here = (text: string): string => text.replaceAll("$AT", at), argv = ["omp", ...words.map(here)], shop = join(at, "shop");
@@ -30,7 +28,7 @@ test.skipIf(process.platform === "win32")("the chat reads the store of an omp th
     // nobody has such a number: it is as if this process had started it
     expect(await agentOf("omp")!.records!.of({ folder: shop, session: null, processes: [{ pid: 2 ** 30, argv }] })).toEqual([own]);
   }), { examples: [
-    [[], { XDG_DATA_HOME: "$AT/data" }, ["omp"]],
+    [[], { XDG_DATA_HOME: "$AT/data" }, ["omp"]], [[], { OMP_PROFILE: "", PI_PROFILE: "work" }, []],
     // an omp with a profile tells those that it starts the folder of that, which is no other place for the usual one
     [[], { OMP_PROFILE: "default", PI_PROFILE: "work", PI_CODING_AGENT_DIR: "$AT/home/.omp/profiles/work/agent" }, []],
   ] });

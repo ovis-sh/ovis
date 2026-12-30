@@ -11,7 +11,7 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "omo-stores-"))), ours = su
 afterAll(() => { ours.done(); rmSync(root, { recursive: true, force: true }); });
 
 test.skipIf(process.platform === "win32")("the chat reads the store of an OmO that its pane is held to, and the list that of a new one, whichever of its names moves that (#350, #1494)", async () => {
-  const moved = fc.constantFrom("$AT/moved", "$AT/home/.omo/agent", "~/moved", "~", "by the way"), records = agentOf("omo")!.records!;
+  const moved = fc.constantFrom("", "$AT/moved", "$AT/home/.omo/agent", "~/moved", "~", "by the way"), records = agentOf("omo")!.records!;
   let runs = 0;
   await fc.assert(fc.asyncProperty(fc.record({ OMO_CODING_AGENT_DIR: moved, SENPI_CODING_AGENT_DIR: moved, PI_CODING_AGENT_DIR: moved }, { requiredKeys: [] }), async (settings) => {
     const at = join(root, String(++runs)), home = join(at, "home"), shop = join(at, "shop"), given = Object.fromEntries(Object.entries(settings).map(([name, value]) => [name, value.replaceAll("$AT", at)]));
@@ -27,5 +27,5 @@ test.skipIf(process.platform === "win32")("the chat reads the store of an OmO th
     // nobody has such a number: it is as if this process had started it
     expect(await records.of({ folder: shop, session: null, processes: [{ pid: 2 ** 30, argv: ["omo"] }] })).toEqual([own]);
     expect(await records.of({ folder: shop, session: null, processes: [], past: true })).toEqual([own]);
-  }), { examples: [[{ OMO_CODING_AGENT_DIR: "$AT/moved" }]] });
+  }), { examples: [[{ OMO_CODING_AGENT_DIR: "$AT/moved" }], [{ OMO_CODING_AGENT_DIR: "", SENPI_CODING_AGENT_DIR: "$AT/moved" }]] });
 });

@@ -12,11 +12,10 @@ afterAll(() => { ours.done(); rmSync(root, { recursive: true, force: true }); })
 /** What a real omp 18.8.7 did with each command line and each surroundings that move its store: where it wrote its conversation. */
 interface Case { name: string; args: string[]; env: Record<string, string>; mkdirs: string[]; observed: { sessions: string | null; depth: number | null; cwd: string } }
 const { cases, provenance } = JSON.parse(readFileSync(new URL("../../../apps/host/fixtures/omp-18.8.7-store-layouts.json", import.meta.url), "utf8")) as { cases: Case[]; provenance: { start: string } };
-// an empty OMP_PROFILE is one that is not there for whoever reads the surroundings of a process
-const known = cases.filter(({ observed, env }) => observed.sessions !== null && !(env["OMP_PROFILE"] === "" && env["PI_PROFILE"]));
+const known = cases.filter(({ observed }) => observed.sessions !== null);
 
 test.skipIf(process.platform !== "linux")("the conversations of an omp are looked for where omp keeps them, whatever moves its store: by its command, its surroundings, or a folder that is there (#3832)", async () => {
-  expect(known.length).toBeGreaterThan(40);
+  expect(known.length).toBe(cases.length - 2);
   let runs = 0;
   await fc.assert(fc.asyncProperty(fc.constantFrom(...known), fc.boolean(), async ({ args, env, mkdirs, observed }, resumes) => {
     const at = join(root, String(++runs)), here = <Value>(value: Value): Value => JSON.parse(JSON.stringify(value).replaceAll("$CASE", at)) as Value, folder = here(provenance.start), given = { HOME: join(at, "home"), ...here(env) };
