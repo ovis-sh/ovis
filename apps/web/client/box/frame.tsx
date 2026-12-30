@@ -1,9 +1,10 @@
-import type { LucideIcon } from "lucide-react";
+import { Ellipsis, type LucideIcon } from "lucide-react";
 import { createContext, type PointerEventHandler, type ReactNode } from "react";
 import type { Pane } from "../../../../packages/wire/v1.ts";
-import type { Choice } from "../more.tsx";
+import { type Choice, More } from "../more.tsx";
 import { CARD, SMALL } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
+import { t } from "../words.ts";
 
 /** What the tab in sight says of its box: `title` is all of where it is, and `count` how much there is of it. */
 export interface InSight { name: string; icon: LucideIcon; title?: string | undefined; count?: ReactNode }
@@ -33,6 +34,9 @@ export interface Ends {
 
 /** On a phone the page is the box, and its tools are those of a header. */
 export const TOOL = `${SMALL} max-wide:size-8.5 max-wide:text-text`;
+
+/** What can be done with the box itself, where what it shows has no menu of its own. */
+export const BoxMenu = ({ more = [] }: Pick<Ends, "more">): ReactNode => more.length > 0 && <More label={t.more} look={TOOL} trigger={<Ellipsis size={18} />} choices={more} />;
 
 /** The files that stand in the boxes of this workspace, by their paths, and whether each is in sight. */
 export const OpenFiles = createContext<ReadonlyMap<string, boolean>>(new Map());

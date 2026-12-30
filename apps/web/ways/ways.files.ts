@@ -512,6 +512,12 @@ export const FILE_WAYS: Ways = {
     const own = box.filter({ has: page.getByRole("button", { name: "Do not keep it here" }) }), other = box.filter({ hasNot: page.getByRole("button", { name: "Do not keep it here" }) });
     await see(own.getByRole("heading", { name: `Words of ${names[0]}` }));
     ok((await own.boundingBox())!.y > (await other.boundingBox())!.y);
+    // in the narrowest box the list is still to be pressed, and while somebody writes the menu is there too
+    await page.setViewportSize({ width: 800, height: 800 });
+    await other.getByRole("button", { name: /^\d more tabs$/ }).click();
+    await page.getByRole("menuitem", { name: names[3]! }).click();
+    await see(other.getByRole("heading", { name: `Words of ${names[3]}` }));
+    await other.getByRole("button", { name: "Edit" }).click();
     await other.getByRole("button", { name: "More", exact: true }).click();
     await page.getByText("Close all", { exact: true }).click();
     await until(async () => await page.locator("[data-box]").count() === 1);

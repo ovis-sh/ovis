@@ -12,9 +12,11 @@ export function inRow(all: number, front: number, wide: number, before = 0): rea
   return [from, from + some];
 }
 
+/** A letter as somebody sees it: a family is one sign, and is not to be torn apart. */
+const letters = "Segmenter" in Intl ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 /** A name in two parts, of which the second one is never cut: its ending with the three letters before that. A short one is whole. */
 export function endOf(name: string): readonly [head: string, end: string] {
-  // a Mac writes a Korean syllable in parts, which are not to be torn from one another
-  const all = Array.from(name.normalize("NFC")), dot = all.lastIndexOf("."), last = dot > 0 && all.length - dot <= 6 ? all.length - dot : 2;
+  // a Mac writes a Korean syllable in parts
+  const whole = name.normalize("NFC"), all = letters ? Array.from(letters.segment(whole), ({ segment }) => segment) : Array.from(whole), dot = all.lastIndexOf("."), last = dot > 0 && all.length - dot <= 6 ? all.length - dot : 2;
   return all.length <= 12 ? [name, ""] : [all.slice(0, -(last + 3)).join(""), all.slice(-(last + 3)).join("")];
 }

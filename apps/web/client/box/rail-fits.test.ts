@@ -22,6 +22,7 @@ test("another tab of the same row leaves the row as it is", () => {
 test("a long name keeps its ending, and none loses a letter", () => {
   expect(endOf("compare-t3code.png")).toEqual(["compare-t3c", "ode.png"]);
   expect(endOf("README.md")).toEqual(["README.md", ""]);
+  expect(endOf("abcdefghijkl👨‍👩‍👧‍👦.txt")).toEqual(["abcdefghij", "kl👨‍👩‍👧‍👦.txt"]);
   expect(endOf("a-long-folder-name").join("")).toBe("a-long-folder-name");
   expect(endOf("회의록-정리본-최종-수정.md".normalize("NFD"))).toEqual(["회의록-정리본-최종", "-수정.md"]);
 });
