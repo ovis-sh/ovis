@@ -43,6 +43,12 @@ const look: fc.Arbitrary<Look> = fc.record({
   line: fc.oneof(fc.constant(null), fc.integer({ min: 0, max: 30 }), fc.integer({ min: 31, max: 400 })), anew: fc.nat(6).map((n) => n === 0), says: fc.constantFrom<Answer>("tells", "refuses", "refuses", "refuses", "ended", "waits", "busy", "down", "offline"),
 });
 
+/** The program draws its own numbers. */
+function draws(at: number): void {
+  writeFileSync(LINE, JSON.stringify({ rate_limits: { seven_day: { used_percentage: 90 } }, _herdr: { account: { id: "one" } } }));
+  utimesSync(LINE, at / 1000, at / 1000);
+}
+
 it("asks a maker again no sooner than its last answer lets it, one that refuses seldom while something stands in, and then does (#4940)", async () => {
   let runs = 0;
   await fc.assert(fc.asyncProperty(fc.array(look, { minLength: 1, maxLength: 12 }), async (looks) => {
@@ -63,11 +69,7 @@ it("asks a maker again no sooner than its last answer lets it, one that refuses 
       }
       now += after * MINUTE;
       says = next;
-      if (line !== null && now - line * MINUTE > drawn) {
-        drawn = now - line * MINUTE;
-        writeFileSync(LINE, JSON.stringify({ rate_limits: { seven_day: { used_percentage: 90 } }, _herdr: { account: { id: "one" } } }));
-        utimesSync(LINE, drawn / 1000, drawn / 1000);
-      }
+      if (line !== null && now - line * MINUTE > drawn) draws(drawn = now - line * MINUTE);
       const before = asked;
       await (pressed ? limits.again() : limits.whole());
       const did = asked - before, stands = drawn > 0 && now - drawn < 6 * HOUR && drawn >= read, told = `asked ${did} times ${last ? (now - last.at) / MINUTE : 0} minutes after it ${last?.says}`;
@@ -85,5 +87,41 @@ it("asks a maker again no sooner than its last answer lets it, one that refuses 
     numRuns: 200,
     // a network where it is refused at any time, with the numbers of the status line for an hour
     examples: [[Array.from({ length: 12 }, (_, i): Look => ({ after: 5, pressed: false, line: i === 0 ? 10 : null, says: "refuses", anew: false }))]],
+  });
+});
+
+it("knows after a restart what a maker said last, whichever of two Ovis on one folder it said that to: one that refuses is left alone (#4940)", async () => {
+  let runs = 0;
+  await fc.assert(fc.asyncProperty(fc.array(fc.tuple(fc.constantFrom<0 | 1>(0, 1), look), { minLength: 1, maxLength: 8 }), fc.integer({ min: 21, max: 500 }), async (looks, later) => {
+    const folder = join(root, `both-${++runs}`), begin = (): Limits => new Limits(folder, () => new Set());
+    mkdirSync(folder);
+    rmSync(LINE, { force: true });
+    let now = Date.UTC(2027, 0, 1), drawn = 0, says: Answer = "tells", last: { at: number; says: Answer } = { at: now, says }, asked = 0;
+    clock.mockImplementation(() => now);
+    maker.mockImplementation((async () => { asked += 1; last = { at: now, says }; return ANSWERS[says](); }) as unknown as typeof fetch);
+    const both = [begin(), begin()] as [Limits, Limits];
+    // each knows its numbers
+    for (const one of both) await one.whole();
+    for (const [who, { after, pressed, line, says: next, anew }] of looks) {
+      now += after * MINUTE;
+      says = next;
+      if (line !== null && now - line * MINUTE > drawn) draws(drawn = now - line * MINUTE);
+      if (anew) both[who] = begin();
+      await (pressed ? both[who].again() : both[who].whole());
+    }
+    // the program's own numbers stand in: newer than all that is known, and not so new that they alone would do
+    now += later * MINUTE;
+    draws(now - 6 * MINUTE);
+    const { at, says: said } = last;
+    asked = 0;
+    await begin().whole();
+    expect(asked, `asked ${asked} times ${(now - at) / MINUTE} minutes after it ${said}`).toBe(said === "refuses" && now - at < 6 * HOUR ? 0 : 1);
+  }), {
+    examples: [
+      // one is told the numbers, and the other one a moment later that nobody is
+      [[[1, { after: 1, pressed: false, line: null, says: "tells", anew: false }], [0, { after: 5, pressed: false, line: null, says: "tells", anew: false }], [1, { after: 1, pressed: false, line: null, says: "refuses", anew: false }]], 30],
+      // one hears that nobody is told them, and for the other one those of the program do a moment later
+      [[[1, { after: 6, pressed: false, line: null, says: "refuses", anew: false }], [0, { after: 1, pressed: false, line: 0, says: "tells", anew: false }]], 30],
+    ],
   });
 });

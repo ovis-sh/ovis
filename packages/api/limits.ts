@@ -70,11 +70,13 @@ function mergeSaved(disk: SavedData, mine: SavedData): SavedData {
   const state = mineNewer ? mine : disk, soonest = Math.max(disk.soonest, mine.soonest), at = Math.max(disk.at ?? -1, mine.at ?? -1);
   const union = (a?: readonly string[], b?: readonly string[]): string[] => [...new Set([...a ?? [], ...b ?? []])];
   const names = union(disk.names, mine.names), toldDigests = union(disk.told, mine.told), agent = mine.agent ?? disk.agent, hub = mine.hub ?? disk.hub;
+  // whoever asked its maker last knows whether that refuses, which may not be who has the newer numbers
+  const { refused } = (mine.at ?? -1) >= (disk.at ?? -1) ? mine : disk;
   return {
     ...agent ? { agent } : {}, ...hub ? { hub } : {},
     whose: union(disk.whose, mine.whose), ...names.length > 0 ? { names } : {}, ...toldDigests.length > 0 ? { told: toldDigests } : {},
     plan: nums.plan, read: nums.read, windows: nums.windows, extra: nums.extra, ...nums.spare ? { spare: nums.spare } : {},
-    ...at >= 0 ? { at } : {}, next: Math.max(state.next, soonest), soonest, ...state.refused ? { refused: state.refused } : {}, ...state.problem ? { problem: state.problem } : {}, ...state.until ? { until: state.until } : {},
+    ...at >= 0 ? { at } : {}, next: Math.max(state.next, soonest), soonest, ...refused ? { refused } : {}, ...state.problem ? { problem: state.problem } : {}, ...state.until ? { until: state.until } : {},
   };
 }
 
@@ -157,7 +159,7 @@ interface Known {
   limit: Limit | null;
   /** The same as its maker told it last, without what stands in. */
   last: Limit | null;
-  problem: Limit["problem"]; until?: number | undefined; at?: number; next: number; soonest: number; backoff?: number; names: readonly string[]; whose: readonly string[];
+  problem: Limit["problem"]; until?: number | undefined; /** When it was asked last: the numbers that the program itself shows are no answer of its maker. */ at?: number; next: number; soonest: number; backoff?: number; names: readonly string[]; whose: readonly string[];
   /** What it may be hidden by besides, as its maker said (and their digests when restored from disk). */
   told: readonly string[];
   toldDigests?: readonly string[];
@@ -419,7 +421,7 @@ export class Limits {
       // fresh passive numbers (status line, Codex rollout, hub headers) skip an extra usage poll when the last full read is recent
       if (before && before.next > 0 && before.last?.read && Date.now() - before.last.read < RECENT_MS && !resting && !sources.some((source) => source.auth)) {
         const passive = (await Promise.all(sources.flatMap(({ account }) => account.shown ? [account.shown()] : []))).find((told) => told && Date.now() - told.read < FRESH_MS && told.read > before.last!.read!);
-        if (passive) { Object.assign(before, { limit: { ...mergeShown(before.last, passive, before.limit ?? before.last), problem: null, until: undefined }, problem: null, until: undefined, at: Date.now(), next: passive.read + FRESH_MS }); return; }
+        if (passive) { Object.assign(before, { limit: { ...mergeShown(before.last, passive, before.limit ?? before.last), problem: null, until: undefined }, problem: null, until: undefined, next: passive.read + FRESH_MS }); return; }
       }
       const { refused = 0 } = before ?? {};
       if (before?.last && before.next > 0 && refused > Date.now() && !resting && !hubAuth) {
