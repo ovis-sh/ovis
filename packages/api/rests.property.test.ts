@@ -26,8 +26,7 @@ const words = fc.oneof(fc.string({ minLength: 1, maxLength: 30 }), fc.constantFr
 const event = fc.record({
   after: fc.integer({ min: 1, max: 90 }),
   is: fc.oneof(
-    // a person's message that is nothing but the beginning of such a tag is told from one only by what follows
-    fc.record({ kind: fc.constant("asked" as const), text: words.filter((text) => !TAG.startsWith(text) && !text.startsWith(TAG)) }),
+    fc.record({ kind: fc.constant("asked" as const), text: words.filter((text) => !text.startsWith(TAG)) }),
     // Grok tells itself that something has ended, in the place of a person, and in as many parts as it likes
     fc.record({ kind: fc.constant("told" as const), text: words, cuts: fc.array(fc.nat({ max: 60 }), { maxLength: 3 }) }),
     fc.record({ kind: fc.constant("starts" as const), what: fc.constantFrom("bash", "monitor", "subagent"), about: words }),
@@ -43,7 +42,7 @@ const HOW: Readonly<Record<string, Task["state"]>> = { completed: "done", failed
 
 let made = 0;
 it("keeps Grok at work as long as something goes on that it started since a person last wrote, by the newest list it wrote of that, whatever it told itself meanwhile and in how many parts (#3436, #4879, #4929)", async () => {
-  await fc.assert(fc.asyncProperty(fc.array(event, { maxLength: 14 }), fc.boolean(), fc.nat(), async (events, indexed, cut) => {
+  await fc.assert(fc.asyncProperty(fc.array(event, { maxLength: 14 }), fc.boolean(), fc.nat(), fc.boolean(), async (events, indexed, cut, reads) => {
     const file = join(root, `${++made}.jsonl`), lines: string[] = [];
     // an agent is not held at work for longer than half an hour after its turn
     let time = Date.now() - 25 * 60_000, index = 0, since = 0, asked = 0, tasks: { task_id: string; kind: string; display_command: string; status: string; started_at: string; ended_at?: string }[] = [];
@@ -71,6 +70,8 @@ it("keeps Grok at work as long as something goes on that it started since a pers
     writeFileSync(file, lines.slice(0, at).join(""));
     for (const far of [false, true]) await records!.work!(file, far);
     appendFileSync(file, lines.slice(at).join(""));
+    // and whoever reads the chat meanwhile changes nothing for them
+    if (reads) await records!.read(file, { files: true });
     const work = await records!.work!(file, true), runs = tasks.filter(({ status }) => status === "running"), behind = runs.some(({ started_at: at }) => Date.parse(at) >= asked);
     expect(work.goesOn(since).background === true).toBe(behind);
     const named = (id: string, title: string, began: number | null): string => JSON.stringify([id, title, began]);
@@ -81,7 +82,8 @@ it("keeps Grok at work as long as something goes on that it started since a pers
     const { row, tasks: listed, closes } = await atRest("grok", file);
     expect([row.status, row.background === true, listed.filter(({ state }) => state === "runs").length, closes]).toEqual([behind ? "working" : "done", behind, runs.length, runs.length > 0]);
   }), { numRuns: 120, examples: [
-    [[{ after: 1, is: { kind: "starts", what: "bash", about: "make deploy" } }, { after: 2, is: { kind: "answers" } }], true, 0],
-    [[{ after: 1, is: { kind: "starts", what: "monitor", about: "watch CI" } }, { after: 60, is: { kind: "told", text: "Watch finished", cuts: [8] } }], true, 3],
+    [[{ after: 1, is: { kind: "starts", what: "bash", about: "make deploy" } }, { after: 2, is: { kind: "answers" } }], true, 0, false],
+    [[{ after: 1, is: { kind: "starts", what: "monitor", about: "watch CI" } }, { after: 60, is: { kind: "told", text: "Watch finished", cuts: [8] } }], true, 3, false],
+    [[{ after: 1, is: { kind: "starts", what: "monitor", about: "watch CI" } }, { after: 60, is: { kind: "told", text: "Watch finished", cuts: [8] } }], true, 3, true],
   ] });
 });

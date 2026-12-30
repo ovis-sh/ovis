@@ -35,22 +35,37 @@ const of: Records["of"] = async ({ folder, processes, session, past }) => {
 };
 
 const OPENS = "<system-reminder>", CLOSES = "</system-reminder>";
-/** By conversation, the parts so far of something that Grok tells itself, or may be about to: each is a line of its own, and only the first says whose words they are. */
-const notices = new Map<string, { of: unknown; parts: (readonly [line: string, text: string])[] }>();
+/** What Grok tells itself stands in a person's place, and only its beginning says so. While there is no more than a part of that, it may be either. */
+const isOpen = (text: string): boolean => OPENS.startsWith(text), isNotice = (text: string): boolean => isOpen(text) || text.startsWith(OPENS);
+const timeOf = ({ params, timestamp }: Json): number | null => params["_meta"]?.["agentTimestampMs"] ?? (timestamp * 1000 || null);
+/** A message may come in several lines, each with a part: its number, when it began, its words in the lines before this one, and those with this one. */
+interface Message { of: unknown; at: number | null; first: string; text: string }
+function messageIn(line: Json): Message | undefined {
+  const { update } = line["params"] ?? {}, { promptIndex: of, hideFromScrollback: isHidden } = update?._meta ?? {}, before: Message | undefined = line["before"];
+  if (update?.sessionUpdate !== "user_message_chunk" || isHidden) return isHidden ? before : undefined;
+  // older versions do not number them: there only a notice goes on, until its end
+  const last = before && before.of === of && (of !== undefined || (isNotice(before.text) && !before.text.includes(CLOSES))) ? before : undefined, first = last?.text ?? "";
+  return { of, at: last ? last.at : timeOf(line), first, text: `${first}${update.content ? textOf([update.content]) : ""}`.trimStart() };
+}
+const joins = (line: Json, last: Json | undefined): Json => { const before = last && messageIn(last); return before ? { ...line, before } : line; };
+/** What a notice says so far: what may be the beginning of its end is none of that. */
+function inside(text: string): string {
+  const [told = "", end] = text.slice(OPENS.length).split(CLOSES);
+  let cut = end === undefined ? CLOSES.length - 1 : 0;
+  while (!told.endsWith(CLOSES.slice(0, cut))) cut--;
+  return told.slice(0, told.length - cut);
+}
 /** What stands in the place of a person's words: theirs, or what wakes Grok as something has ended behind its turn. */
-function said(session: string, line: Json, { content, _meta: meta }: Json, at: number | null): Told[] {
+function said(line: Json, { content, _meta: meta }: Json, at: number | null): Told[] {
   if (meta?.hideFromScrollback) return [];
-  const text = textOf([content]), known = notices.get(session), own = JSON.stringify(line), parts = known?.of === meta?.promptIndex ? known?.parts ?? [] : [];
-  // a line may be read more than once
-  const again = parts.findIndex(([one]) => one === own), before = again < 0 ? parts : parts.slice(0, again), first = before.map(([, text]) => text).join("").trimStart(), all = (first + text).trimStart();
-  const is = all.startsWith(OPENS), mayBe = OPENS.startsWith(all);
-  if (mayBe || (is && (meta?.promptIndex !== undefined || !all.includes(CLOSES)))) { if (notices.size > 200) notices.clear(); notices.set(session, { of: meta?.promptIndex, parts: [...before, [own, text]] }); } else notices.delete(session);
-  if (is) {
-    const inside = (told: string): string => told.slice(OPENS.length).split(CLOSES)[0]!, words = inside(all).slice(inside(first).length).replace(/<\/[a-z-]*$/, "").trim();
+  const { first, text } = messageIn(line)!;
+  if (isOpen(text)) return [];
+  if (text.startsWith(OPENS)) {
+    const words = inside(text).slice(inside(first).length).trim();
     return [...words ? [{ type: "note" as const, at, text: words, of: "task" as const }] : [], { type: "asked" }];
   }
-  const held = picturesOf([content]), words = held.pictures ? "" : text.trim();
-  return words || held.pictures ? [{ type: "user", at, text: words, files: [], ...held, ...mayBe && { during: true as const } }] : [];
+  const held = picturesOf([content]), words = held.pictures ? "" : textOf([content]).trim();
+  return words || held.pictures ? [{ type: "user", at, text: words, files: [], ...held }] : [];
 }
 
 const STANDS: Readonly<Record<string, Task["state"]>> = { running: "runs", completed: "done", failed: "failed", timed_out: "failed", cancelled: "cancelled", canceled: "cancelled", killed: "cancelled", lost: "lost" };
@@ -60,17 +75,19 @@ const listed = (tasks: unknown, at: number | null): Told => ({ type: "tasks", at
   return typeof id === "string" && state ? [{ id, title: (title ?? id).trim().split("\n")[0]!, state, began: Date.parse(began) || null, ended: Date.parse(ended) || null, ...kindOf(String(kind)) }] : [];
 }) });
 
-/** What an update says to a person. */
+/** What a line says to a person, and before that what somebody wrote that began as a notice does: only this line shows that it is none. */
 function tell(line: Json): Told[] {
-  const { update, sessionId: session, _meta: meta } = line["params"] as { update: Json; sessionId: string; _meta?: Json };
-  const at: number | null = meta?.["agentTimestampMs"] ?? (line["timestamp"] * 1000 || null);
+  const before: Message | undefined = line["before"], now = messageIn(line), isTheirs = before && before !== now && before.text && isOpen(before.text) && !(now?.first && isNotice(now.text));
+  const told: Told[] = isTheirs ? [{ type: "user", at: before.at, text: before.text, files: [] }] : [];
+  // one of a shape that is not known shows that too
+  try { told.push(...toldBy(line)); } catch { /* and says nothing itself */ }
+  return told;
+}
+function toldBy(line: Json): Told[] {
+  const { update } = line["params"] as { update: Json }, at = timeOf(line);
   const text = (type: "text" | "thinking", words: unknown): Told[] => typeof words === "string" && words.trim() ? [{ type, at, text: words.trim() }] : [];
-  if (update["sessionUpdate"] === "user_message_chunk") {
-    const id: unknown = update["_meta"]?.modelId;
-    return [...said(session, line, update, at), ...typeof id === "string" && id ? [{ type: "runs" as const, runs: { model: { id, name: id } } }] : []];
-  }
-  notices.delete(session);
   switch (update["sessionUpdate"]) {
+    case "user_message_chunk": { const id: unknown = update["_meta"]?.modelId; return [...said(line, update, at), ...typeof id === "string" && id ? [{ type: "runs" as const, runs: { model: { id, name: id } } }] : []]; }
     case "agent_message_chunk": return text("text", update["content"].text);
     case "agent_thought_chunk": return text("thinking", update["content"].text);
     case "tool_call": return [{ type: "call", at, call: update["toolCallId"], name: update["_meta"]?.["x.ai/tool"]?.name ?? update["title"], input: update["rawInput"] ?? {}, edits: update["kind"] === "edit" || /replace|write|edit|create/.test(update["_meta"]?.["x.ai/tool"]?.name) ? [update["rawInput"]?.file_path] : [] }];
@@ -103,7 +120,7 @@ const editedBy = (content: readonly Json[], { absolute_path: whole, tool_output_
 const textOf = (blocks: readonly Json[]): string => blocks.map((block) => block["type"] === "text" ? block["text"] : `[${block["type"]}]`).join("\n");
 
 const kept = jsonlRecords({
-  of, tell,
+  of, tell, joins,
   async about(record) {
     const { info, generated_title: title } = JSON.parse(await beside(join(dirname(record), "summary.json"))) as Json;
     return { resume: info.id, folder: info.cwd, title };

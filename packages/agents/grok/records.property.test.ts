@@ -11,7 +11,8 @@ const records = agentOf("grok")!.records!, root = mkdtempSync(join(tmpdir(), "gr
 afterAll(() => rmSync(root, { recursive: true }));
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-const words = fc.oneof(fc.string({ minLength: 1, maxLength: 40 }), fc.constantFrom("Look at `a.ts`:\n\n```ts\nlet a\n```", "빌드해 줘", "[image]", "a <system-reminder> in it")).map((text) => text.trim()).filter((text) => text !== "" && !"<system-reminder>".startsWith(text));
+const TAG = "<system-reminder>", END = "</system-reminder>";
+const words = fc.oneof(fc.string({ minLength: 1, maxLength: 40 }), fc.constantFrom("Look at `a.ts`:\n\n```ts\nlet a\n```", "빌드해 줘", "[image]", "a <system-reminder> in it", "<", "<system-", "<system is down>", "done</b>")).map((text) => text.trim()).filter((text) => text !== "" && !text.startsWith(TAG) && !text.includes(END));
 /** A picture as Grok keeps it, and whether a chat can draw it. */
 const picture = fc.constantFrom({ type: "image", data: PNG, mimeType: "image/png" }, { type: "image", data: PNG, mimeType: "image/tiff" });
 const drawn = ({ mimeType }: { mimeType: string }): boolean => mimeType === "image/png";
@@ -22,21 +23,35 @@ const does = fc.oneof(
   fc.record({ kind: fc.constant("is refused" as const), text: words }),
   fc.record({ kind: fc.constant("sums up" as const), text: words }),
 );
-const turn = fc.record({ text: words, pictures: fc.array(picture, { maxLength: 2 }), hidden: fc.boolean(), /** Grok says itself what wakes it. */ wakes: fc.boolean(), model: fc.constantFrom("grok-4.7", "gpt-5.6-luna", undefined), does: fc.array(does, { maxLength: 6 }), stopped: fc.boolean() });
+const turn = fc.record({ text: words, /** What stands there comes in parts, each in a line of its own. */ cuts: fc.array(fc.nat({ max: 60 }), { maxLength: 3 }), pictures: fc.array(picture, { maxLength: 2 }), hidden: fc.boolean(), /** Grok says itself what wakes it. */ wakes: fc.boolean(), model: fc.constantFrom("grok-4.7", "gpt-5.6-luna", undefined), does: fc.array(does, { maxLength: 6 }), stopped: fc.boolean(), /** There is a line in a shape that nobody knows. */ odd: fc.constantFrom(undefined, {}, { params: { update: { sessionUpdate: "user_message_chunk" } } }) });
 
+/** What came in parts may be shown in parts: here it is one again, whatever blanks stood at their ends. */
+function joined(seen: readonly unknown[][]): unknown[][] {
+  const all: unknown[][] = [];
+  for (const one of seen) {
+    const [kind, text] = one, last = all.at(-1);
+    if (one.length !== 2) { all.push(one); continue; }
+    if (last?.length !== 2 || last[0] !== kind || (kind !== "user" && kind !== "task")) all.push([kind, ""]);
+    all.at(-1)![1] += String(text).replace(/\s+/g, "");
+  }
+  return all;
+}
 const seenIn = (entries: readonly Entry[]): unknown[][] => entries.map((entry) => entry.type === "tool" ? ["tool", entry.summary, entry.ok, entry.pictures ?? 0]
   : entry.type === "note" ? [entry.of ?? "note", entry.text, ...entry.failed ? ["failed"] : []] : entry.type === "files" ? ["files"] : [entry.type, entry.text, ..."pictures" in entry && entry.pictures ? [entry.pictures] : []]);
 
 let made = 0;
-it("shows all that Grok wrote down, by its kind and in its order, a person's pictures and those that it looked at too, and names the model that was asked last (#2481, #777)", async () => {
-  await fc.assert(fc.asyncProperty(fc.array(turn, { minLength: 1, maxLength: 4 }), fc.nat(), async (turns, cut) => {
+it("shows all that Grok wrote down, by its kind and in its order and in as many parts as it likes, a person's pictures and those that it looked at too, and names the model that was asked last (#2481, #777, #8886)", async () => {
+  await fc.assert(fc.asyncProperty(fc.array(turn, { minLength: 1, maxLength: 4 }), fc.boolean(), fc.nat(), async (turns, indexed, cut) => {
     const file = join(root, `${++made}.jsonl`), lines: Json[] = [], seen: unknown[][] = [];
     let model: string | undefined;
     const add = (update: Json): void => { lines.push({ timestamp: 1_798_048_030 + lines.length, method: "session/update", params: { sessionId: `s${made}`, update } }); };
     for (const [promptIndex, one] of turns.entries()) {
-      const _meta = { promptIndex, ...one.model && { modelId: one.model }, ...one.hidden && { hideFromScrollback: true } }, text = one.wakes ? `<system-reminder>${one.text}</system-reminder>` : one.text;
-      add({ sessionUpdate: "user_message_chunk", content: { type: "text", text }, _meta });
+      const _meta = { ...indexed && { promptIndex }, ...one.model && { modelId: one.model }, ...one.hidden && { hideFromScrollback: true } }, text = one.wakes ? `${TAG}${one.text}${END}` : one.text, at = [0, ...one.cuts.map((cut) => cut % text.length).toSorted((a, b) => a - b), text.length];
+      // without a number nobody can tell the next part of a message from the next message
+      if (!indexed && !one.wakes && text.includes(TAG)) at.splice(1, one.cuts.length);
+      for (const part of at.slice(1).map((end, n) => text.slice(at[n], end)).filter(Boolean)) add({ sessionUpdate: "user_message_chunk", content: { type: "text", text: part }, _meta });
       for (const content of one.wakes ? [] : one.pictures) add({ sessionUpdate: "user_message_chunk", content, _meta });
+      if (one.odd) lines.push(one.odd);
       model = one.model ?? model;
       if (!one.hidden) seen.push(one.wakes ? ["task", one.text] : ["user", one.text], ...one.wakes ? [] : one.pictures.map((held) => drawn(held) ? ["user", "", 1] : ["user", "[image]"]));
       for (const [n, step] of one.does.entries()) switch (step.kind) {
@@ -61,12 +76,15 @@ it("shows all that Grok wrote down, by its kind and in its order, a person's pic
     const first = at > 0 ? (await records.read(file, { files: true }))! : { entries: [], after: "0" };
     appendFileSync(file, all.slice(at).join(""));
     const later = (await records.read(file, { files: true }))!, since = (await records.read(file, { after: first.after, files: true }))!;
-    expect(seenIn(later.entries)).toEqual(seen);
-    expect(seenIn([...new Map([...first.entries, ...since.entries].map((entry) => [entry.id, entry])).values()])).toEqual(seen);
+    expect(joined(seenIn(later.entries))).toEqual(joined(seen));
+    expect(joined(seenIn([...new Map([...first.entries, ...since.entries].map((entry) => [entry.id, entry])).values()]))).toEqual(joined(seen));
     for (const entry of later.entries) if ("pictures" in entry && entry.pictures) expect(await records.picture!(file, entry.id, 0)).toEqual({ type: "image/png", data: PNG });
     expect(later.runs?.model?.name).toBe(model);
   }), { examples: [
-    [[{ text: "What color is it?", pictures: [{ type: "image", data: PNG, mimeType: "image/png" }], hidden: false, wakes: false, model: "gpt-5.6-luna", does: [{ kind: "calls", path: "b.ts", said: undefined, pictures: [{ type: "image", data: PNG, mimeType: "image/png" }], fails: false }], stopped: false }], 0],
+    [[{ text: "What color is it?", cuts: [], pictures: [{ type: "image", data: PNG, mimeType: "image/png" }], hidden: false, wakes: false, model: "gpt-5.6-luna", does: [{ kind: "calls", path: "b.ts", said: undefined, pictures: [{ type: "image", data: PNG, mimeType: "image/png" }], fails: false }], stopped: false, odd: undefined }], true, 0],
+    [[{ text: "Job finished", cuts: [8], pictures: [], hidden: false, wakes: true, model: undefined, does: [], stopped: false, odd: undefined }], true, 0],
+    [[{ text: "<", cuts: [], pictures: [], hidden: false, wakes: false, model: undefined, does: [{ kind: "says", text: "Less than what?" }], stopped: false, odd: undefined }], true, 0],
+    [[{ text: "<", cuts: [], pictures: [], hidden: false, wakes: false, model: undefined, does: [], stopped: false, odd: {} }], true, 0],
   ] });
 });
 
