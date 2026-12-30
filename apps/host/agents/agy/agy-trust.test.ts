@@ -21,7 +21,7 @@ beforeEach(() => {
   [home, main, tree] = [join(root, "home"), join(root, "main"), join(root, "tree")];
   mkdirSync(join(home, ".gemini/antigravity-cli"), { recursive: true });
   mkdirSync(main);
-  git(main, "init", "-q", "--ref-format=files");
+  git(main, "init", "-q");
   git(main, "commit", "-q", "--allow-empty", "-m", "first");
   git(main, "worktree", "add", "-q", tree);
   trust(main);

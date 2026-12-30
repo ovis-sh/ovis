@@ -1,6 +1,5 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { fastGitInfo } from "../../services/files/git-fast.ts";
 
 /** The first version `trustedWorkspaces` was seen to work in through `--settings`; one without that option would not start. */
 export const AGY_TRUST_VERSION = "1.6.6";
@@ -26,12 +25,17 @@ function trustedFolders(home: string): readonly unknown[] {
  * any repository, one in a downloaded folder too, so the repository must name this worktree back.
  */
 function mainCheckout(folder: string): string | null {
-  const git = fastGitInfo(folder);
-  if (git === null || git.repository.root !== folder || basename(git.commonDir) !== ".git" || dirname(git.gitDir) !== join(git.commonDir, "worktrees")) return null;
-  const back = read(join(git.gitDir, "gitdir"))?.trim();
-  if (!back) return null;
+  const link = join(folder, ".git");
   try {
-    return realpathSync(resolve(git.gitDir, back)) === join(folder, ".git") ? dirname(git.commonDir) : null;
+    if (!lstatSync(link).isFile()) return null;
+    const named = /^gitdir:\s*(.+)$/.exec(read(link)?.trim() ?? "")?.[1];
+    if (!named) return null;
+    // <main checkout>/.git/worktrees/<name>
+    const gitDir = realpathSync(resolve(folder, named));
+    const worktrees = dirname(gitDir), common = dirname(worktrees);
+    if (basename(worktrees) !== "worktrees" || basename(common) !== ".git") return null;
+    const back = read(join(gitDir, "gitdir"))?.trim();
+    return back && realpathSync(resolve(gitDir, back)) === link ? dirname(common) : null;
   } catch { return null; }
 }
 
