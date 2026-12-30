@@ -35,7 +35,7 @@ export function Tabs({ workspace, tabs, box, shown }: { workspace: string; tabs:
     {tabs.slice(from, to).map((one) => {
       const { id } = one, { name, icon: Icon } = id === box.id && shown ? shown : known(one);
       return id === box.id ? <div key={id} data-on className={`${TAB} min-w-40 border-hair-strong bg-tab font-semibold text-strong shadow-edge`}>
-        <h2 data-title className="flex h-full min-w-0 flex-1"><button type="button" className={PRESS} aria-current aria-label={shown?.count ? undefined : name} title={shown?.title ?? name}><Icon size={14} className="flex-none" aria-hidden /><Name name={name} />{shown?.count && <small className="flex-none text-xs font-normal">{shown.count}</small>}</button></h2>
+        <h2 data-title className="flex h-full min-w-0 flex-1"><button type="button" className={PRESS} aria-current aria-label={shown?.count ? undefined : name} title={shown?.title ?? name}><Icon size={14} className="flex-none" aria-hidden />{shown?.count ? <span className="truncate">{name}</span> : <Name name={name} />}{shown?.count && <small className="flex-none text-xs font-normal">{shown.count}</small>}</button></h2>
         <button type="button" className={SMALL} aria-label={t.close} title={t.close} onClick={(event) => { /* the second press of a double one could close the next tab */ if (event.detail < 2) close(workspace, id); }}><X size={14} /></button>
       </div> : <div key={id} className={`${TAB} min-w-30 border-transparent text-dim hover:bg-row-hover`}>
         <button type="button" className={`${PRESS} pr-2`} aria-label={name} title={name} onClick={() => front(id)}><Icon size={14} className="flex-none" aria-hidden /><Name name={name} /></button>
