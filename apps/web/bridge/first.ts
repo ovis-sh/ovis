@@ -9,7 +9,7 @@ import { type Blocked, type Entrance, FAILURES, type Refused, showFirst } from "
 import { nextAddress, nextHome, setReady, takeBlocked } from "./lib/nextShell.ts";
 import { account, refusal } from "./account.ts";
 import { answerRings } from "./alerts.ts";
-import { forgetHere, forgetPairing, pairHere, type RelayOffer, takePendingKey } from "./lib/account/first.ts";
+import { forgetHere, pairHere, type RelayOffer } from "./lib/account/first.ts";
 import { signInFor } from "./lib/account/heldSignIn.ts";
 import { linkOf } from "./lib/account/links.ts";
 import { trySignInKey } from "./lib/account/signInKey.ts";
@@ -25,6 +25,7 @@ import { iosBrowserTab, keyIdOf, shellEntry, signInEntry } from "./lib/relay/she
 import { dropAddress, keepAddress, savedHere, savedInApp } from "./elsewhere.ts";
 import { asOf } from "./joins.ts";
 import { lasts } from "./lasting.ts";
+import { letIn } from "./let-in.ts";
 import { tidyUp } from "./lib/account/leftovers.ts";
 import { PhonePcs } from "./pcs.ts";
 import { Shown, until } from "./shown.ts";
@@ -94,44 +95,34 @@ const shown = new Shown<string | null>(null), pcs = new PhonePcs(shown, () => { 
 /** The PCs at addresses of their own, which stand below the others here. */
 let addressed = inNativeApp() ? [] : savedHere();
 /** Opens the new screens of a PC, once it has answered; or says why not. Whoever went on to something else meanwhile stays there. */
-async function visit(id: string, signal: AbortSignal, again = false): Promise<Refused | Blocked | null> {
+async function visit(id: string, signal: AbortSignal): Promise<Refused | Blocked | null> {
   const there = addressed.find((pc) => pc.id === id);
   if (there) { await there.open(); return null; }
   clearPcRefusal(id);
-  const pc = await until(pcs.find(id), signal);
-  if (!pc) return "unknown";
-  pc.again();
-  if (await until(pc.connected(), signal)) {
-    const answer = await pc.fetch("/v1/notices", { signal }).catch(() => null);
-    signal.throwIfAborted();
-    if (!answer || answer.status === 503) return "off";
-    // an Ovis from before the new screens has its own page for whatever it does not know, and pcs.ts says so of one that is older still
-    const isOlder = answer.status === 404 || answer.status === 409 || !answer.headers.get("content-type")?.includes("json");
-    if (isOlder && !hasBefore()) return "pc_older";
-    const session = await indexedAccountStore.get("session");
-    signal.throwIfAborted();
-    setReady(id, isOlder ? undefined : session?.sign_in_id ?? "");
-    await indexedAccountStore.set("last_pc", id).catch((error: unknown) => { warn("which PC was open last is not known the next time", error); });
-    signal.throwIfAborted();
-    // an alert or a link names a pane there
-    const place = id === serverId && !isBrought ? hash : "";
-    go(isOlder ? beforeAt(id, place) : nextAddress(`${location.origin}/s/${id}/${place}`, () => true) ?? `${nextHome(id)}/`);
-    return null;
+  const came = await letIn(id, pcs, signal);
+  if (typeof came === "string") return came;
+  const { pc, isIn } = came;
+  if (!isIn) {
+    const { why, cause, blocked, candidate: { name } } = pc;
+    if (blocked) return { blocked, name: name ?? id.slice(0, 8) };
+    if (why === "relay-unreachable") return cause === "relay" ? "relay" : "off";
+    return why === undefined ? "off" : FAILURES[why] ?? "not_in";
   }
-  const { why, candidate: { browser, saved, name } } = pc;
-  if (pc.blocked) return { blocked: pc.blocked, name: name ?? id.slice(0, 8) };
-  if (why === "relay-unreachable") return pc.cause === "relay" ? "relay" : "off";
-  if (why !== "revoked") return why === undefined ? "off" : FAILURES[why] ?? "not_in";
-  if (!saved) return "not_in";
-  // it was the pairing that was refused, also where the account lists the PC and its key was tried first
-  if (!again && await takePendingKey(id, saved)) { await pcs.look(); return visit(id, signal, true); }
-  // the account's word on a PC may be another one tomorrow, but a pairing that the PC has ended opens nothing any more
-  if (browser) return "not_in";
-  if (await forgetPairing(id, saved, name)) return "removed";
-  if (again) return "not_in";
-  // paired anew on another page meanwhile
-  await pcs.look();
-  return visit(id, signal, true);
+  const answer = await pc.fetch("/v1/notices", { signal }).catch(() => null);
+  signal.throwIfAborted();
+  if (!answer || answer.status === 503) return "off";
+  // an Ovis from before the new screens has its own page for whatever it does not know, and pcs.ts says so of one that is older still
+  const isOlder = answer.status === 404 || answer.status === 409 || !answer.headers.get("content-type")?.includes("json");
+  if (isOlder && !hasBefore()) return "pc_older";
+  const session = await indexedAccountStore.get("session");
+  signal.throwIfAborted();
+  setReady(id, isOlder ? undefined : session?.sign_in_id ?? "");
+  await indexedAccountStore.set("last_pc", id).catch((error: unknown) => { warn("which PC was open last is not known the next time", error); });
+  signal.throwIfAborted();
+  // an alert or a link names a pane there
+  const place = id === serverId && !isBrought ? hash : "";
+  go(isOlder ? beforeAt(id, place) : nextAddress(`${location.origin}/s/${id}/${place}`, () => true) ?? `${nextHome(id)}/`);
+  return null;
 }
 
 /** Its word at the handshake, before anybody signs in there: a PC that lets this device in no more is on as well. */

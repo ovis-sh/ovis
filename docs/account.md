@@ -20,8 +20,10 @@ they are ([Ovis Mux v1](relay.md#ovis-mux-v1)).
 - **A PC follows the account's list.** A PC in an account reads the service's snapshot of the account's
   devices and lets in every eligible key, on every PC of the account, with nothing to approve. One
   thing stands above that snapshot: a key revoked on a PC itself stays out of that PC until it pairs there
-  again. A new PC opens right away: there's no waiting day and nothing to press. A
-  device still finishing a pairing by code is let in once its link arrives.
+  again. Each sign-in has a key of its own, so a device that a PC removed comes back by signing in anew: the
+  app tries the new key whatever the PC said of an earlier one, and the PC decides. Without a new sign-in or a
+  new pairing it stays out, also where it was signed in as it was removed. A new PC opens right away: there's
+  no waiting day and nothing to press. A device still finishing a pairing by code is let in once its link arrives.
 - **A PC that hasn't read your sign-in yet.** A PC reads the account again when it refuses a key it
   doesn't know, at most once every 4 seconds for all such keys together. The app waits and tries its
   account key again, up to five times about a minute apart, and then says the PC hasn't added this
