@@ -12,8 +12,12 @@ import { ChatNames, isFound, Names } from "./names.ts";
 const known = new Map<string, Names>(), MOST = 20;
 let turns = 0;
 function namesOf(pc: string, pane: string, folder: string): Names {
-  // as a press asks, but one byte of a file that is there tells it
-  const key = `${pc}|${pane}|${folder}`, names = known.get(key) ?? new Names(async (name) => { const answer = await fetch(urlOf(pc, pane, name, { named: name }), { headers: { range: "bytes=0-0" } }); return isFound(answer.status, answer.ok ? {} : await refusalOf(answer)); });
+  const key = `${pc}|${pane}|${folder}`, names = known.get(key) ?? new Names(async (name) => {
+    // as a press asks, but one byte of a file that is there tells it
+    const answer = await fetch(urlOf(pc, pane, name, { named: name }), { headers: { range: "bytes=0-0" } }), said = answer.ok ? {} : await refusalOf(answer);
+    if (answer.ok) void answer.body?.cancel().catch(() => {});
+    return isFound(answer.status, said);
+  });
   known.delete(key);
   known.set(key, names);
   if (known.size > MOST) known.delete(known.keys().next().value!);

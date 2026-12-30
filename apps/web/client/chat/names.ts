@@ -15,8 +15,8 @@ export const isFound = (status: number, { code, files }: Partial<Failure["error"
 export class Names {
   readonly #files = new Set<string>();
   readonly #none = new Set<string>();
-  /** In this turn. */
-  readonly #asked = new Set<string>();
+  /** In this turn, and those that wait for that. */
+  #asked = new Set<string>();
   readonly #next: string[] = [];
   readonly #heard = new Set<() => void>();
   #turn = 0;
@@ -29,22 +29,21 @@ export class Names {
 
   /** Somebody sees it in this `turn` of the agent, which may have written since what was not there before. */
   look(name: string, turn: number): void {
-    // whoever still sees what waits from the turn before asks for it anew
-    if (turn !== this.#turn) { this.#turn = turn; this.#asked.clear(); this.#next.length = 0; }
-    if (this.#files.has(name) || this.#asked.has(name)) return;
-    this.#asked.add(name);
-    this.#next.push(name);
+    if (turn !== this.#turn) { this.#turn = turn; this.#asked = new Set(this.#next); }
+    this.#wish(name);
     this.#go();
   }
+  #wish(name: string): void { if (!this.#files.has(name) && !this.#asked.has(name)) { this.#asked.add(name); this.#next.push(name); } }
   #go(): void { while (this.#open < AT_ONCE && this.#next.length > 0) void this.#learn(this.#next.shift()!, this.#turn); }
   async #learn(name: string, turn: number): Promise<void> {
     this.#open += 1;
     const found = await this.ask(name).catch(() => undefined);
     this.#open -= 1;
-    if (found) { this.#files.add(name); this.#none.delete(name); } else if (turn === this.#turn) {
-      // in another turn it may be there by now
-      if (found === false) this.#none.add(name); else this.#asked.delete(name);
-    }
+    if (found) { this.#files.add(name); this.#none.delete(name); }
+    // in another turn it may be there by now
+    else if (turn !== this.#turn) this.#wish(name);
+    else if (found === false) this.#none.add(name);
+    else this.#asked.delete(name);
     for (const heard of this.#heard) heard();
     this.#go();
   }
