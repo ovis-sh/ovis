@@ -953,7 +953,7 @@ describe("they say always", () => {
     // a person says something in the pane of the one that nobody can tell: it may be another one after that, and goes on all the same
     const { panel: other, key: its } = await starts(TWO, OTHER);
     chromes.typed(TWO);
-    expect([await refusal(controls.act(other, its, { kind: "read" })), chromes.asked(TWO)]).toEqual(["it did", undefined]);
+    expect([await refusal(controls.act(other, its, { kind: "navigate", url: SHOP })), chromes.asked(TWO)]).toEqual(["it did", undefined]);
   }));
 
   test("whoever waits for their answer then has it, but for one that they have said no to until it comes again", run(async ({ id, chromes, starts, answers, is }) => {
@@ -975,7 +975,7 @@ describe("they say always", () => {
     chromes.pauses(id, false);
     const { panel, key } = await starts(ONE);
     chromes.opens(id, false);
-    expect([is()!.always, await refusal(controls.act(panel, key, { kind: "read" })), await refusal(starts(TWO)), chromes.asked(TWO)?.pane]).toEqual([false, "it did", "browser_own_asked", TWO]);
+    expect([is()!.always, await refusal(controls.act(panel, key, { kind: "navigate", url: OTHER })), await refusal(starts(TWO)), chromes.asked(TWO)?.pane]).toEqual([false, "it did", "browser_own_asked", TWO]);
   }));
 
   test("it is so still after a restart, but not where nobody can read it, nor for one that is connected anew", () => withTempDir("ovis-own-", async (dir) => {
