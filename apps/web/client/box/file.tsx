@@ -55,18 +55,19 @@ function Pages(given: { url: string; read: Opened; name: string; otherwise: Reac
 }
 
 /** Its size is its own until somebody makes it larger. */
-function Shown({ src, name, picture }: { src: string; name: string; picture: RefObject<HTMLImageElement | null> }) {
-  const staged = useStage({ most: 1 });
-  useEffect(() => { picture.current = staged.image.current; return () => { picture.current = null; }; }, []);
-  return <div className="relative min-h-0 flex-1"><Stage of={staged} src={src} name={name} look="absolute inset-0" rests />
+function Shown({ src, read, name, picture, otherwise }: { src: string; read: Opened; name: string; picture: RefObject<HTMLImageElement | null>; /** Where the browser cannot draw it. */ otherwise: ReactNode }) {
+  const staged = useStage({ most: 1 }), /** By what was read, as an error may come before any effect: read again, it may be a picture. */ [broken, setBroken] = useState<Opened | null>(null), lost = broken === read;
+  useEffect(() => { picture.current = staged.image.current; return () => { picture.current = null; }; }, [lost]);
+  if (lost) return <Note>{t.notShown}<br />{otherwise}</Note>;
+  return <div className="relative min-h-0 flex-1"><Stage of={staged} src={src} name={name} look="absolute inset-0" rests lost={() => setBroken(read)} />
     <StageTools of={staged} look="absolute right-[calc(.75rem+env(safe-area-inset-right,0px))] bottom-[calc(.75rem+env(safe-area-inset-bottom,0px))]" /></div>;
 }
 
 /** A file that the browser shows by itself. */
-function Media({ opened, kind, url, name, picture }: { opened: Opened; kind: "image" | "video" | "audio" | "pdf"; url: string; name: string; picture: RefObject<HTMLImageElement | null> }) {
+function Media({ opened, kind, url, name, picture, otherwise }: { otherwise: ReactNode; opened: Opened; kind: "image" | "video" | "audio" | "pdf"; url: string; name: string; picture: RefObject<HTMLImageElement | null> }) {
   const src = useAddress(url, opened), frame = useGuarded();
   return !src ? <Note>{src === null ? t.noFile.connection : t.opening}</Note>
-    : kind === "image" ? <Shown src={src} name={name} picture={picture} />
+    : kind === "image" ? <Shown src={src} read={opened} name={name} picture={picture} otherwise={otherwise} />
     : kind === "video" ? <video className="min-h-0 w-full flex-1" src={src} controls playsInline />
     : kind === "audio" ? <audio className="m-auto w-4/5" src={src} controls />
     : <iframe ref={frame} className="min-h-0 w-full flex-1 bg-[#fff]" src={src} title={name} />;
@@ -135,7 +136,7 @@ export function FileBox({ pc, pane, at, named, ends }: BoxProps & { at: string; 
         <button type="button" className="mt-2 min-h-11 px-3 font-medium text-accent" onClick={() => { setOpened(null); again(); }}>{t.tryAgain}</button></Note>
       : opened.kind === "other" ? <Note>{t.notShown}<br />{fetched}</Note>
       : opened.kind === "pdf" && !showsPdf() ? <Pages url={shown!} read={opened} name={name} otherwise={fetched} />
-      : <Media opened={opened} kind={opened.kind} url={shown!} name={name} picture={picture} />}
+      : <Media opened={opened} kind={opened.kind} url={shown!} name={name} picture={picture} otherwise={fetched} />}
   </Frame>;
 }
 

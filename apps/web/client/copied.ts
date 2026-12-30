@@ -10,12 +10,12 @@ const WORDS = {
 type What = keyof typeof WORDS;
 const FAILED = new Set<What>(["not", "unread", "noPicture", "long"]);
 
-let held: What | undefined;
+let held: { what: What; n: number } | undefined;
 
 /** Says what became of a press, for a moment, or with `stays` until `unsay`. */
 export function tell(what: What, stays = false): void {
-  held = stays ? what : undefined;
-  say(WORDS[what], FAILED.has(what) ? "failed" : what === "prefix" ? "plain" : "done", stays);
+  const n = say(WORDS[what], FAILED.has(what) ? "failed" : what === "prefix" ? "plain" : "done", stays);
+  held = stays ? { what, n } : undefined;
 }
 /** That is over, where it is still what is said. */
-export function unsay(what: What): void { if (held === what) { held = undefined; end(); } }
+export function unsay(what: What): void { if (held?.what === what) { end(held.n); held = undefined; } }

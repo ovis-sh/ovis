@@ -24,7 +24,7 @@ export interface Staged {
 export function useStage({ at, most = 2 }: { at?: Point | undefined; most?: number } = {}): Staged {
   const stage = useRef<HTMLDivElement>(null), image = useRef<HTMLImageElement>(null), [view, setView] = useState<View | null>(null);
   const fitted = useCallback((): View => {
-    const { clientWidth: width, clientHeight: height } = stage.current!, { w, h } = sizeOf(image.current!), scale = Math.max(.01, Math.min((width - 2 * EDGE) / w, (height - 2 * EDGE) / h, most));
+    const { clientWidth: width, clientHeight: height } = stage.current!, { w, h } = sizeOf(image.current!), scale = Math.min(Math.max(1, width - 2 * EDGE) / w, Math.max(1, height - 2 * EDGE) / h, most);
     return { scale, x: (width - w * scale) / 2, y: (height - h * scale) / 2, whole: true };
   }, [most]);
   /** One whose words could not be read as it fits opens at its own size, where it was pressed. */

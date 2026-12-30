@@ -12,20 +12,24 @@ const STANDS_MS = 2_500, /** What went wrong is read, and not only seen. */ FAIL
 const ID = "told";
 const LABEL = { en: "Notices", ja: "通知", zh: "提示", ko: "알림" }[language];
 
-const manager = Toast.createToastManager<{ kind: Kind }>();
+const manager = Toast.createToastManager<{ kind: Kind; n: number }>();
+/** Which one was said last. */
+let last = 0;
 
-/** Says it over whatever is open, for a moment, or with `stays` until `unsay` or the next one. This is the one place for a short word on what a press did; what an agent did or asks is a note (note.tsx). */
-export function say(text: string, kind: Kind = "plain", stays = kind === "works"): void {
-  manager.add({ id: ID, title: text, data: { kind }, timeout: stays ? 0 : kind === "failed" ? FAILED_MS : STANDS_MS });
+/** Says it over whatever is open, for a moment, or with `stays` until `unsay` is given the number that this returns, or the next one. This is the one place for a short word on what a press did; what an agent did or asks is a note (note.tsx). */
+export function say(text: string, kind: Kind = "plain", stays = kind === "works"): number {
+  manager.add({ id: ID, title: text, data: { kind, n: ++last }, timeout: stays ? 0 : kind === "failed" ? FAILED_MS : STANDS_MS });
+  return last;
 }
-export const unsay = (): void => manager.close(ID);
+/** That one is over, where nothing else was said since. */
+export function unsay(n: number): void { if (n === last) manager.close(ID); }
 
 function Said() {
-  return Toast.useToastManager<{ kind: Kind }>().toasts.map((toast) => (
+  return Toast.useToastManager<{ kind: Kind; n: number }>().toasts.map((toast) => (
     // no dialog, which keys and Back would be taken for: the list around it reads it out. A press on it takes the keyboard from nobody
     <Toast.Root key={toast.id} toast={toast} role="group" data-toast={toast.data?.kind} swipeDirection={["up", "left", "right"]} onMouseDown={(event) => event.preventDefault()}
       className="pointer-events-auto col-start-1 row-start-1 flex w-max max-w-full touch-none items-center gap-2 rounded-full border border-hair-strong bg-raised px-3 py-1.5 text-sm text-text shadow-card select-none [transform:translate(var(--toast-swipe-movement-x),var(--toast-swipe-movement-y))] transition-[transform,opacity] duration-150 motion-reduce:transition-none data-starting-style:opacity-0 data-starting-style:[transform:translateY(-.5rem)] data-ending-style:opacity-0 data-ending-style:[transform:translateY(-.5rem)]">
-      {SIGN[toast.data?.kind ?? "plain"]}<Toast.Title render={<p />} className="min-w-0 wrap-anywhere" />
+      {SIGN[toast.data?.kind ?? "plain"]}{/* anew each time: the same words said twice are read out twice */}<Toast.Title key={toast.data?.n} render={<p />} className="min-w-0 wrap-anywhere" />
     </Toast.Root>
   ));
 }

@@ -630,6 +630,18 @@ export const FILE_WAYS: Ways = {
     await image.dblclick();
     await until(async () => await wide() > fits);
   } },
+  "a picture in a file box that is none says so, and a very long one is seen whole": { async walk({ page, pc, open }) {
+    pc.files.set(`${SHOP}/broken.png`, "no picture");
+    pc.files.set(`${SHOP}/long.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100000"><rect width="100" height="100000" fill="teal"/></svg>');
+    await open("/pane/pay/file/broken.png");
+    await see(page.getByText("Ovis cannot show this file."));
+    equal(await page.getByRole("button", { name: "Zoom in" }).count(), 0);
+    await open("/pane/pay/file/long.svg");
+    const image = page.getByRole("img", { name: "long.svg" }), room = page.viewportSize()!;
+    await see(image);
+    const { y, height } = (await image.boundingBox())!;
+    ok(y >= 0 && y + height <= room.height, JSON.stringify([y, height]));
+  } },
   "a picture in a file box is copied with one press": { on: "chromium", async walk({ page, pc, open }) {
     pc.files.set(`${SHOP}/chart.svg`, '<svg xmlns="http://www.w3.org/2000/svg" width="210" height="100"><rect width="210" height="100" fill="teal"/></svg>');
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
