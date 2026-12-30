@@ -2,13 +2,13 @@
 const LEAST = 120, FRONT = 160, REST = 44, GAP = 4;
 
 /**
- * Which of `all` tabs stand in a row so `wide`, from the first to before the last; the one at `front` always does. They
- * come by the row, so that none moves from under the mouse when another one of the same row is chosen.
+ * Which of `all` tabs stand in a row so `wide`, from the first to before the last; the one at `front` always does. The
+ * row began at `before`, and moves no further than it has to: none goes from under the mouse when another one is chosen.
  */
-export function inRow(all: number, front: number, wide: number): readonly [from: number, to: number] {
+export function inRow(all: number, front: number, wide: number, before = 0): readonly [from: number, to: number] {
   const fits = (room: number): number => Math.floor((room - (FRONT - LEAST) + GAP) / (LEAST + GAP));
   if (fits(wide) >= all) return [0, all];
-  const some = Math.max(1, fits(wide - REST - GAP)), from = Math.max(0, Math.min(Math.floor(front / some) * some, all - some));
+  const some = Math.max(1, fits(wide - REST - GAP)), from = Math.max(0, Math.min(Math.max(Math.min(before, front), front - some + 1), all - some));
   return [from, from + some];
 }
 

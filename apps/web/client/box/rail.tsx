@@ -23,14 +23,19 @@ function Name({ name }: { name: string }): ReactNode {
   return <span className="flex min-w-0 whitespace-pre"><span className="truncate">{head}</span>{end && <span className="flex-none">{end}</span>}</span>;
 }
 
+/** Which tab begins the row of each workspace: every box draws the row anew, and it is to stand as it stood. */
+const begins = new Map<string, number>();
+
 const TAB = "group relative flex h-7.25 max-w-56 shrink items-center rounded-sm border text-sm tracking-tight touch:h-11", PRESS = "flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2 text-left";
 /** The files that stand in one place, as the tabs of the workspace stand above them; `box` is the one in sight, and `shown` what it says of itself. Those without room are in a list. */
 export function Tabs({ workspace, tabs, box, shown }: { workspace: string; tabs: readonly Open[]; box: Open; shown?: InSight }) {
   const row = useRef<HTMLDivElement>(null), [width, setWidth] = useState(0), measure = (): void => setWidth(row.current!.clientWidth);
+  const [from, to] = inRow(tabs.length, tabs.indexOf(box), width, begins.get(workspace)), rest = tabs.filter((_, at) => at < from || at >= to), front = (id: number): void => change(workspace, (all) => withFront(all, id));
   // one that was out of sight had no width
   useLayoutEffect(measure);
+  // a pinned one has a row of its own
+  useLayoutEffect(() => { if (width > 0 && !box.pinned) begins.set(workspace, from); });
   useEffect(() => { const sizes = new ResizeObserver(measure); sizes.observe(row.current!); return () => sizes.disconnect(); }, []);
-  const [from, to] = inRow(tabs.length, tabs.indexOf(box), width), rest = tabs.filter((_, at) => at < from || at >= to), front = (id: number): void => change(workspace, (all) => withFront(all, id));
   return <div ref={row} role="navigation" aria-label={t.openFiles} className="flex min-w-0 flex-1 items-center gap-1">
     {tabs.slice(from, to).map((one) => {
       const { id } = one, { name, icon: Icon } = id === box.id && shown ? shown : known(one);

@@ -12,7 +12,11 @@ test("all tabs stand in the row while they have room, and the one in sight alway
 });
 
 test("another tab of the same row leaves the row as it is", () => {
-  expect(inRow(8, 3, 500)).toEqual(inRow(8, 4, 500));
+  for (const front of [2, 3, 4]) expect(inRow(8, front, 500, 2)).toEqual([2, 5]);
+  expect(inRow(8, 5, 500, 2)).toEqual([3, 6]);
+  expect(inRow(8, 1, 500, 2)).toEqual([1, 4]);
+  // tabs were closed since
+  expect(inRow(4, 3, 500, 5)).toEqual([1, 4]);
 });
 
 test("a long name keeps its ending, and none loses a letter", () => {

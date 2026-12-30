@@ -465,7 +465,7 @@ export const FILE_WAYS: Ways = {
     equal(await box.getByRole("combobox", { name: "Compare with branch" }).count(), 0);
   } },
 
-  "the list of files has a sign for each kind, and tells which stand open and which one is in sight": { size: { width: 1280, height: 800 }, async walk({ page, pc, open }) {
+  "the list of files has a sign for each kind, and tells which stand open and which one is in sight": { size: { width: 1900, height: 800 }, async walk({ page, pc, open }) {
     for (const name of ["one.md", "two.md"]) pc.files.set(`${SHOP}/docs/${name}`, `# ${name}`);
     pc.files.set(`${SHOP}/logo.svg`, "<svg/>"); pc.files.set(`${SHOP}/.env.local`, "A=1");
     await open(`/pane/pay/file/${encodeURIComponent(`${SHOP}/docs/one.md`)}`);
