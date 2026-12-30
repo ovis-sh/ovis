@@ -10,6 +10,10 @@ const IDLE_MS = 30_000;
 /** One that has not come back by then is not at it any more, as for a PC that another one updates (OWN_UPDATE_LIMIT_MS). */
 const LIMIT_MS = 15 * 60_000;
 
+/** The release whose update went wrong, kept on this device: the PC itself forgets that as it next looks for releases, and a page as it is loaded again. */
+export interface Failures { get(): string | null; set(revision: string | null): void }
+const inMemory = (): Failures => { let failed: string | null = null; return { get: () => failed, set: (revision) => { failed = revision; } }; };
+
 type Ask = (target: string, init?: RequestInit) => Promise<Response>;
 
 /**
@@ -24,7 +28,10 @@ export class Renewal {
   /** What was asked for from here, when, and what the PC said was wrong before that. */
   #asked: { readonly at: number; readonly error: string | null } | undefined;
 
-  constructor(private readonly changed: () => void, private readonly now: () => number = Date.now) {}
+  /** The release that it is at. */
+  #wanted: string | null = null;
+
+  constructor(private readonly changed: () => void, private readonly failures = inMemory(), private readonly now: () => number = Date.now) {}
 
   /** Finds out how it stands, and begins it where nobody has. One look at a time. */
   look(ask: Ask): Promise<void> {
@@ -42,7 +49,7 @@ export class Renewal {
   }
 
   /** It is seen: whatever was wrong is over. */
-  done(): void { this.#asked = undefined; this.#idle = 0; this.#say(undefined); }
+  done(): void { if (this.failures.get() !== null) this.failures.set(null); this.#asked = undefined; this.#idle = 0; this.#say(undefined); }
 
   /** Nobody asks for this PC any more. */
   close(): void { clearTimeout(this.#limit); }
@@ -51,8 +58,13 @@ export class Renewal {
     if (this.state === state) return;
     this.state = state;
     clearTimeout(this.#limit);
-    if (state === "runs") this.#limit = setTimeout(() => { this.#say("failed"); }, LIMIT_MS);
+    if (state === "runs") this.#limit = setTimeout(() => { this.#fail(this.#wanted); }, LIMIT_MS);
     this.changed();
+  }
+
+  #fail(revision: string | null): void {
+    if (revision !== null && this.failures.get() !== revision) this.failures.set(revision);
+    this.#say("failed");
   }
 
   async #look(ask: Ask, pressed: boolean): Promise<void> {
@@ -61,6 +73,7 @@ export class Renewal {
     if (told?.phase === "building" || told?.phase === "restarting") {
       // it is at it: once it is not any more and still offers the same, that went wrong
       this.#asked = { at: -Infinity, error: null };
+      this.#wanted = told.latest_revision;
       return this.#say("runs");
     }
     if (told?.phase === "checking") return;
@@ -73,10 +86,11 @@ export class Renewal {
     if (this.#asked) {
       // what it says may still be from before it was asked
       if (wrong === this.#asked.error && this.now() - this.#asked.at < BEGINS_MS) return;
-      return this.#say("failed");
+      return this.#fail(revision);
     }
     // one that went wrong before is not begun again by every page that is opened
-    if (wrong !== null && !pressed) return this.#say("failed");
+    if (!pressed && (wrong !== null || this.failures.get() === revision)) return this.#fail(revision);
+    this.#wanted = revision;
     const taken = await ask("/api/updates/install", { method: "POST", headers: { "content-type": "application/json", [UPDATE_HEADER]: "1" }, body: JSON.stringify({ expected_revision: revision }), signal: AbortSignal.timeout(ANSWER_MS) });
     const { code } = taken.ok ? {} : (await taken.json().catch(() => null) as { error?: { code?: string } } | null)?.error ?? {};
     if (taken.ok || code === "update_busy") {
@@ -85,7 +99,8 @@ export class Renewal {
     }
     // this device may not have it updated, and nobody is told of a try that they did not make
     if (taken.status === 403) this.#idle = this.now() + IDLE_MS;
-    this.#say(taken.status === 403 ? undefined : "failed");
-    if (taken.status !== 403) this.#asked = { at: -Infinity, error: wrong };
+    if (taken.status === 403) return this.#say(undefined);
+    this.#asked = { at: -Infinity, error: wrong };
+    this.#fail(revision);
   }
 }

@@ -10,7 +10,7 @@ afterEach(() => { jest.useRealTimers(); });
 /** A PC that says `told` of its releases, and answers who asks for one with `taken`. */
 function there(told: Partial<Updates> = {}, taken: () => Response = () => Response.json({ accepted: true }, { status: 202 })) {
   const installs: unknown[] = [], states: unknown[] = [], pc = { told: { ...offer, ...told }, at: 1_000_000 };
-  const renewal: Renewal = new Renewal(() => { states.push(renewal.state); }, () => pc.at);
+  const renewal: Renewal = new Renewal(() => { states.push(renewal.state); }, undefined, () => pc.at);
   const ask = async (target: string, init?: RequestInit): Promise<Response> => {
     if (target === "/api/updates") return Response.json(pc.told);
     installs.push([target, JSON.parse(init!.body as string), new Headers(init?.headers).get("x-herdr-update")]);
@@ -66,6 +66,24 @@ it("begins none again that went wrong, before or now, until somebody presses", a
   never.pc.at += 61_000;
   await never.look();
   expect([never.installs.length, never.renewal.state]).toEqual([1, "failed"]);
+});
+
+it("begins none again after the PC has forgotten what went wrong, nor on a page that is loaded anew, but another release", async () => {
+  let failed: string | null = null, told: Updates = { ...offer, phase: "error", error: "no space" }, installs = 0;
+  const failures = { get: () => failed, set: (revision: string | null) => { failed = revision; } };
+  const ask = async (target: string): Promise<Response> => { if (target === "/api/updates") return Response.json(told); installs += 1; return Response.json({}, { status: 202 }); };
+  const first = new Renewal(() => {}, failures);
+  await first.look(ask);
+  told = offer;
+  await first.look(ask);
+  const second = new Renewal(() => {}, failures);
+  await second.look(ask);
+  expect([installs, first.state, second.state]).toEqual([0, "failed", "failed"]);
+  told = { ...offer, latest_revision: "e".repeat(40) };
+  await second.look(ask);
+  expect([installs, second.state]).toEqual([1, "runs"]);
+  second.done();
+  expect(failed).toBeNull();
 });
 
 it("says nothing of a device that may not have it updated, and joins an update that runs already", async () => {

@@ -81,11 +81,14 @@ export class PhonePc {
   #turn = 0;
   #unlisten: (() => void) | undefined;
   #met = false;
-  readonly #renewal = new Renewal(() => { this.because(); });
+  readonly #renewal: Renewal;
   #isOld = false;
 
   /** `told` hears of a PC that only today's screens can open: its Ovis is from before the new ones, or it does not let this device in. `because` hears whenever there is another cause why it is not reached, and whenever it is reached another way. `leaves`, asked as a PC newer than this page is reached for the first time, says whether the page goes for one of now. */
-  constructor(readonly candidate: OtherPcCandidate, private readonly told: () => void, private readonly open = opens, readonly because: () => void = () => {}, private readonly leaves: (version: string) => boolean = () => false) {}
+  constructor(readonly candidate: OtherPcCandidate, private readonly told: () => void, private readonly open = opens, readonly because: () => void = () => {}, private readonly leaves: (version: string) => boolean = () => false) {
+    const key = `ovis:renewal-failed:${candidate.server_id}`;
+    this.#renewal = new Renewal(() => { this.because(); }, { get: () => kept<string>(key), set: (revision) => { remember(key, revision); } });
+  }
 
   /** Its transport, once it was reached; null where it cannot be. */
   async connected(): Promise<OtherPcTransport | null> { const transport = await this.#up(); return transport instanceof Response ? null : transport; }
