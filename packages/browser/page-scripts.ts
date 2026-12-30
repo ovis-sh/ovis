@@ -109,14 +109,14 @@ const MOST_ASKED = 20_000;
  * out, as a card around its link: a click on its middle may press that one.
  */
 const HINTS = String.raw`
+  const LIST = "ul, ol, menu, table, thead, tbody", hand = (style) => /pointer$/.test(style.cursor), scrolls = (style) => /auto|scroll/.test(style.overflowX + style.overflowY);
+  const signed = (element, style) => element.matches("a:not([href]), [onclick], [role=treeitem]")
+    || (element.matches("[tabindex]:not([tabindex^='-']):is(:not([role]), [role=gridcell], [role=listbox])") && !scrolls(style));
   const hintsBeside = (controls) => {
     // a label that is told of for its field stands for that, and for any other label of it
     const known = new Set(controls.flatMap((element) => element.localName === "label" && element.control ? [element, element.control] : [element])), around = new Set(), hints = [];
     const surround = (element) => { for (let at = element.parentElement; at !== null && !around.has(at); at = at.parentElement) around.add(at); };
     controls.forEach(surround);
-    const LIST = "ul, ol, menu, table, thead, tbody", hand = (style) => /pointer$/.test(style.cursor), scrolls = (style) => /auto|scroll/.test(style.overflowX + style.overflowY);
-    const signed = (element, style) => element.matches("a:not([href]), [onclick], [role=treeitem]")
-      || (element.matches("[tabindex]:not([tabindex^='-']):is(:not([role]), [role=gridcell], [role=listbox])") && !scrolls(style));
     // each with whether the hand that it has is that of what it stands in; the next one is the last
     const next = [], into = (element, handed) => { for (let at = element.children.length - 1; at >= 0; at -= 1) next.push([element.children[at], handed]); };
     into(root, hand(getComputedStyle(root)) && !root.matches(LIST));
@@ -139,14 +139,14 @@ const HINTS = String.raw`
 
 /**
  * The `controls` under the root. A field that no click reaches, as a page has one that it draws a label of its own for, is told of by
- * that label: a click there does what one on the field would. It needs `shown` and `drawn`.
+ * that label: a click there does what one on the field would. It needs `shown`, `drawn` and the signs of a hint.
  */
 const FOUND = String.raw`
   // whether a click on its middle can come to it once it is scrolled there, as far as that can be told without doing so
   const reaches = (element) => {
     if (!shown(element) || getComputedStyle(element).pointerEvents === "none") return false;
     const box = element.getBoundingClientRect();
-    let x = box.left + box.width / 2, y = box.top + box.height / 2;
+    let x = box.left + box.width / 2, y = box.top + box.height / 2, place = box;
     if (box.width < 2 || box.height < 2) return false;
     for (let at = element; at !== null; at = at.parentElement) {
       const style = getComputedStyle(at), [top, right, bottom, left] = (/^rect\((.*)\)$/.exec(style.clip)?.[1] ?? "").split(/[\s,]+/).map(parseFloat);
@@ -157,24 +157,48 @@ const FOUND = String.raw`
         if ((/hidden|clip/.test(style.overflowX) && around.width < 2) || (/hidden|clip/.test(style.overflowY) && around.height < 2)) return false;
         x += at.scrollLeft;
         y += at.scrollTop;
+        // what can be scrolled within this comes to where this is
+        if (/auto|scroll|hidden/.test(style.overflowX + style.overflowY) && (at.scrollWidth > at.clientWidth || at.scrollHeight > at.clientHeight)) place = around;
       }
-      if (style.position === "fixed") break;
+      // the page scrolls nothing that is fixed, as a drawer that is closed beside it
+      if (style.position === "fixed") return place.right > 0 && place.left < innerWidth && place.bottom > 0 && place.top < innerHeight;
     }
     // what stands before the beginning of the page is scrolled to by nobody
     return x >= 0 && y >= 0;
   };
   const FIRST = ${JSON.stringify(CONTROLS[0])}, ANY = ${JSON.stringify(CONTROLS.join(", "))}, every = [...root.querySelectorAll(ANY)];
   const listed = new Set(every.filter((element) => element.matches(FIRST) ? shown(element) : drawn(element)));
-  const controls = [...new Set(every.flatMap((element) => {
-    const its = listed.has(element) ? [element] : [];
-    if (element.localName !== "input" || element.matches(":disabled") || !element.labels?.length) return its;
-    // a transparent field for files may lie over its label or anywhere else
-    const reached = reaches(element), clear = reached && element.type === "file" && !drawn(element);
+  // what a click on its middle meets now; null where that is not in view
+  const met = (element) => {
+    const box = element.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+    return x < 0 || y < 0 || x >= innerWidth || y >= innerHeight ? null : document.elementFromPoint(x, y);
+  };
+  // whether something in that label may do another thing than the label. What has all of its words and no more than the look of a button is its face
+  const holdsOther = (label, field) => [...label.querySelectorAll("*")].some((one) => {
+    if (one === field) return false;
+    if (listed.has(one)) return true;
+    if (one.parentElement.closest("svg") || !drawn(one)) return false;
+    const style = getComputedStyle(one), sign = signed(one, style) || (hand(style) && !hand(getComputedStyle(one.parentElement)) && !one.matches(LIST));
+    return sign && nameOf(one) !== "" && (one.matches("a, [onclick]") || nameOf(one) !== nameOf(label));
+  });
+  // a label under the root may be of a field elsewhere, which is not told of itself
+  const fields = new Set([...every, ...[root, ...root.querySelectorAll("label")].map((element) => element.localName === "label" ? element.control : null)]);
+  const controls = [...new Set([...fields].flatMap((field) => {
+    const its = listed.has(field) ? [field] : [];
+    if (field?.localName !== "input" || field.matches(":disabled") || !field.labels?.length) return its;
+    const labels = [...field.labels], pressed = /^(?:file|checkbox|radio)$/.test(field.type), reached = reaches(field);
+    if (reached) {
+      // a page may draw another one over it, or lay it over that while nobody sees it: what is met there tells, once it is in view
+      const top = pressed ? met(field) : field, clear = !drawn(field);
+      if (top === field || (top === null ? !clear : !clear && !labels.some((label) => label.contains(top)))) return its;
+    }
     // of one that is not there at all, a label is worth telling of only where a click on it does more than give it the keyboard
-    if ((reached && !clear) || (its.length === 0 && !/^(?:file|checkbox|radio)$/.test(element.type))) return its;
-    // a click on the middle of a label that holds another control may press that one
-    const label = [...element.labels].find((one) => root.contains(one) && drawn(one) && reaches(one) && nameOf(one) !== "" && ![...one.querySelectorAll(ANY)].some((other) => other !== element && listed.has(other)));
-    return !label ? its : clear && !label.contains(element) ? [element, label] : [label];
+    if (its.length === 0 && !pressed) return its;
+    const fit = labels.filter((label) => root.contains(label) && drawn(label) && reaches(label) && nameOf(label) !== "" && !holdsOther(label, field));
+    // one that is sure to be met stands for all; where none is, each may be the one that works
+    const sure = fit.find((label) => label.contains(met(label)));
+    if (sure) return [sure];
+    return fit.length > 0 && (!reached || fit.some((label) => label.contains(field))) ? fit : [...its, ...fit];
   }))];
 `;
 
@@ -289,10 +313,20 @@ export const readRefsPageScript = script("read-refs", z.tuple([z.nullable(words)
   return { url: location.href, title: document.title, text: text.slice(0, ${maxText}), cut: text.length > ${maxText}, elements, snapshot, snapshot_id: ${JSON.stringify(snapshotId)}, document_id: ${JSON.stringify(documentId)}, facts };
 })()`);
 
+/** What lies over a field may be a label of its own, which hands the click on to it: but for what does something else in there. */
+const HANDS_ON = String.raw`
+  const handsOn = (field, top) => {
+    const label = field.localName === "input" && !field.matches(":disabled") ? [...field.labels ?? []].find((one) => one.contains(top)) : undefined;
+    for (let at = top; label && at !== label; at = at.parentElement) if (at.matches(${JSON.stringify(`${CONTROLS.join(", ")}, a, [onclick], [tabindex]`)})) return false;
+    return label !== undefined;
+  };
+`;
+
 /** All targets use the same visibility and hit test, including AX nodes in a shadow root. */
 const atElement = (value: string | null) => `
   ${HELPERS}
   ${FACTS}
+  ${HANDS_ON}
   if (!element || !element.isConnected || element.nodeType !== 1) return { error: "not_found" };
   const before = element.getBoundingClientRect();
   element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
@@ -303,7 +337,7 @@ const atElement = (value: string | null) => `
   const facts = { ...factsOf(element), moved: Math.abs(before.top - box.top) >= 1 || Math.abs(before.left - box.left) >= 1 || undefined };
   for (let at = element; at; ) {
     const root = at.getRootNode(), top = root.elementFromPoint(x, y);
-    if (!top || (top !== at && !at.contains(top))) return { error: "covered", facts };
+    if (!top || (top !== at && !at.contains(top) && !handsOn(at, top))) return { error: "covered", facts };
     at = root.host;
   }
   const value = ${JSON.stringify(value)};
