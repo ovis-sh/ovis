@@ -118,6 +118,12 @@ export async function keep(folder: string, name: string, body: ReadableStream<Ui
   return await put(path, body, access) ? path : null;
 }
 
+/** Why a file could not be kept, for whoever sent it: a code, and the same in words. */
+export function whyNotKept(error: unknown): readonly [code: string, message: string] {
+  const { code = "" } = Object(error) as { code?: string };
+  return /^(?:ENOSPC|EDQUOT)$/.test(code) ? ["no_room", "The disk of the PC is full"] : /^(?:EACCES|EPERM|EROFS)$/.test(code) ? ["not_allowed", "Ovis may not write into the folder for files"] : ["failed", "The file could not be kept"];
+}
+
 const MOST_NAME = 160;
 /** A name as somebody has it, as far as each system takes one: without what leads elsewhere or means something to Windows, and a long one without the end of what stands before its kind. */
 export function nameFor(name: string): string {
@@ -220,7 +226,7 @@ export class Pieces {
       before = there;
       if (at <= there) {
         // the same bytes, where it came before
-        if ((await file.write(piece, 0, piece.byteLength, at)).bytesWritten < piece.byteLength) throw new Error("There is no room for it");
+        if ((await file.write(piece, 0, piece.byteLength, at)).bytesWritten < piece.byteLength) throw Object.assign(new Error("There is no room for it"), { code: "ENOSPC" });
         there = Math.max(there, at + piece.byteLength);
       }
       if (access?.aborted) await file.truncate(before);
