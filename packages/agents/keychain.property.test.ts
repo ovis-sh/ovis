@@ -54,8 +54,11 @@ afterEach(() => { spawned.mockRestore(); });
 const key = fc.string({ minLength: 1, maxLength: 60, unit: fc.constantFrom("a", "Z", "9", "-", "_", ".", "<", ">", "&", '"', "'", "\\", " ", "é", "한") });
 const signedIn = fc.record({ claude: fc.option(key), codex: fc.option(key), cursor: fc.option(key) });
 
-it.skipIf(platform === "win32")("finds the same accounts and keys in the keychain of a Mac wherever Ovis was started, as over SSH (#255)", async () => {
-  await fc.assert(fc.asyncProperty(signedIn, async (keys) => {
+it.skipIf(platform === "win32")("finds the same accounts and keys in the keychain of a Mac wherever Ovis was started, as over SSH, and goes by what lies beside it where no way leads there (#255)", async () => {
+  const beside = join(root, ".claude", ".credentials.json"), temp = process.env["TMPDIR"];
+  await fc.assert(fc.asyncProperty(signedIn, fc.option(key), async (keys, file) => {
+    // where Claude Code cannot write the keychain it renews this one alone
+    if (file === null) rmSync(beside, { force: true }); else writeFileSync(beside, AGENTS["claude"]!.item(file));
     const items = new Map(Object.entries(AGENTS).flatMap(([id, { name, item }]) => { const key = keys[id as keyof typeof keys]; return key === null ? [] : [[name, item(key)] as const]; }));
     const told = async (): Promise<unknown[]> => await Promise.all(Object.values(AGENTS).map(async ({ limits }) => await Promise.all((await limits.accounts()).map(async (account) => [account.ids, account.name, await account.key()]))));
     mac = { items, inside: true, desktop: true };
@@ -66,7 +69,15 @@ it.skipIf(platform === "win32")("finds the same accounts and keys in the keychai
     expect(inside.map((accounts) => (accounts as unknown[]).length)).toEqual([1, Number(keys.codex !== null), Number(keys.cursor !== null)]);
     // nothing of it is left behind
     expect(jobs).toEqual([]);
-  }), { numRuns: 60, examples: [[{ claude: "key", codex: null, cursor: null }], [{ claude: null, codex: "key", cursor: "key" }]] });
+    mac = { items, inside: false, desktop: false };
+    const without = await told();
+    expect(without[0]).toMatchObject([[["claude:one"], "one@example.com", file === null ? { none: keys.claude === null ? "signed_out" : "locked" } : { key: file }]]);
+    // without room for the pipe it is as if nobody were at the desktop
+    mac = { items, inside: false, desktop: true };
+    process.env["TMPDIR"] = join(root, "nowhere");
+    try { expect(await told()).toEqual(without); } finally { if (temp === undefined) delete process.env["TMPDIR"]; else process.env["TMPDIR"] = temp; }
+  }), { numRuns: 60, examples: [[{ claude: "key", codex: null, cursor: null }, null], [{ claude: null, codex: "key", cursor: "key" }, null], [{ claude: "key", codex: "key", cursor: "key" }, "renewed"]] });
+  rmSync(beside, { force: true });
 });
 
 it.skipIf(platform === "win32")("says that the keychain is locked where nobody is at the desktop, whom macOS asks once an hour at most", async () => {

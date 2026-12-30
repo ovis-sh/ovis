@@ -19,14 +19,16 @@ async function launchctl(...args: string[]): Promise<number> {
 /**
  * The first line that `command` says in the desktop session of the person, whose login keychain macOS opens to nobody outside of it: that is
  * where Ovis runs when it was started over SSH, or by a multiplexer that was. A job of launchd that runs once says it into a pipe, so
- * that it never lies on the disk. null where nobody is signed in there, or it says nothing; "silent" where it was begun and has not
+ * that it never lies on the disk. null where nobody is signed in there, no pipe can be made, or it says nothing; "silent" where it was begun and has not
  * said anything in time, as while macOS asks the person whether it may.
  */
 export async function inLoginSession(command: readonly string[]): Promise<{ line: string } | "silent" | null> {
   if (process.platform !== "darwin" || typeof process.getuid !== "function") return null;
   const domain = `gui/${process.getuid()}`, label = `dev.ovis.keychain.${process.pid}.${Date.now()}.${++jobs}`;
-  const folder = mkdtempSync(join(tmpdir(), "ovis-keychain-")), out = join(folder, "out"), plist = join(folder, "job.plist");
-  let pipe: FileHandle | undefined;
+  let folder: string, pipe: FileHandle | undefined;
+  // on a full disk, say: whoever asked has other places to look in
+  try { folder = mkdtempSync(join(tmpdir(), "ovis-keychain-")); } catch { return null; }
+  const out = join(folder, "out"), plist = join(folder, "job.plist");
   try {
     // awaited, and not waited for: one that hangs must not hold up all else that Ovis does
     if (await Bun.spawn(["mkfifo", "-m", "600", out], { stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: WAIT_MS, killSignal: "SIGKILL" }).exited !== 0) return null;
