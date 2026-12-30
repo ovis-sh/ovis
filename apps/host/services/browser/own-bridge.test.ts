@@ -704,6 +704,14 @@ describe("an extension that has stood still", () => {
     here.way.is.moment = () => { if (left-- > 0) there.is.stood += 7_000; };
     await page.input(clicked(5, 6));
     expect(done()).toEqual([...first!, ...second!, ...third!]);
+    // or once more, at whichever moment of all that is said
+    for (let at = 1; at <= 16; at += 1) {
+      let moment = 0;
+      there.is.stood += 7_000;
+      here.way.is.moment = () => { if (++moment === at) there.is.stood += at % 2 === 0 ? 7_000 : 20_000; };
+      await page.input(clicked(at, 0));
+      expect([at, done().slice(-3)]).toEqual([at, ["mouseMoved", "mousePressed", "mouseReleased"].map((type) => [type, at])]);
+    }
   });
 
   test("does nothing that nobody waits for any more, as a press that its agent has given up and made once more", async () => {

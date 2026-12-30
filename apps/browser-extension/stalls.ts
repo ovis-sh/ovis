@@ -14,7 +14,7 @@ export class Stalls {
   private last = 0;
   private until = 0;
   private beats: ReturnType<typeof setInterval> | undefined;
-  /** what was late, by its number, until it is known whether somebody wants it still, and when Ovis has said so of any of them last */
+  /** what was late, by its number and in its order, until it is known whether somebody wants it still, and when one of them was done with last */
   private readonly late = new Set<number>();
   private said = 0;
 
@@ -39,20 +39,24 @@ export class Stalls {
     if (now - this.last > STILL_MS) {
       this.nth += 1;
       this.until = now + DOUBTS_MS;
+      // nobody could be heard meanwhile
+      this.said = now;
     }
     this.last = now;
   }
 
   /**
    * Whether what has come now, by that number, may have been said before it stood still. What comes after such a one is not done either, as it would be
-   * done before it otherwise. `sure`: somebody wants it still, as was said after that standstill, or (`false`) nobody does.
+   * done before it otherwise. `sure`: somebody wants it still, as was said after that standstill, or (`false`) nobody does. What is said so before
+   * another one that came earlier is asked for once more: the earlier one may have been late twice.
    */
   doubts(id: number, sure?: number | false): boolean {
     if (this.beats === undefined) return false;
     this.looks();
     if (this.last - this.said > SAYS_MS) this.late.clear();
-    if (sure !== undefined || this.late.size === 0) this.said = this.last;
-    if (sure === false || sure === this.nth) {
+    const [oldest = id] = this.late, isDone = sure === false || (sure === this.nth && oldest === id);
+    if (isDone || this.late.size === 0) this.said = this.last;
+    if (isDone) {
       this.late.delete(id);
       return false;
     }

@@ -50,12 +50,25 @@ test("that somebody wants it still holds for no later standstill", () => {
   expect([stalls.doubts(1, 1), stalls.nth, stalls.doubts(1, 2)]).toEqual([true, 2, false]);
 });
 
-test("an Ovis that never says so holds nothing up for good", () => {
-  const stalls = looked();
-  passes(7_000, false);
-  expect(stalls.doubts(1)).toBe(true);
-  passes(6_000);
-  expect(stalls.doubts(2)).toBe(true);
-  passes(5_000);
-  expect(stalls.doubts(3)).toBe(false);
+test("nothing overtakes it either where the worker stands still again in between, for a while or for long", () => {
+  for (const ms of [6_000, 20_000]) {
+    const stalls = looked();
+    passes(7_000, false);
+    expect(stalls.doubts(1)).toBe(true);
+    passes(ms, false);
+    // the release was late but once, and is known to be wanted before the press is, which was late twice
+    expect([stalls.doubts(2), stalls.doubts(1, 1), stalls.doubts(2, 2), stalls.doubts(1, 2), stalls.doubts(2, 2)]).toEqual([true, true, true, false, false]);
+    stalls.ends();
+  }
+});
+
+test("an Ovis that never says so holds nothing up for good, nor one that says so of a later one alone", () => {
+  for (const sure of [undefined, 1]) {
+    const stalls = looked();
+    passes(7_000, false);
+    expect(stalls.doubts(1)).toBe(true);
+    const held = Array.from({ length: 12 }, () => { passes(1_000); return stalls.doubts(2, sure); });
+    expect(held).toEqual(Array.from({ length: 12 }, (_, second) => second < 10));
+    stalls.ends();
+  }
 });
