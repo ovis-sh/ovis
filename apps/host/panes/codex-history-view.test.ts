@@ -177,6 +177,33 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     "  ← for agents · ? for shortcuts",
   ].join("\n");
 
+  it("keeps both link-only replies when a named fork quotes the parent ID in its opening prompt", async () => {
+    const url = "https://outline.example.org/doc/a-long-document-name-AbCdEf1234";
+    const link = `[Open the design document](${url})`;
+    writeFileSync(file(main), lines(main, ["URL please", "Clickable please"]).replace('"answer"', JSON.stringify(url)).replace('"answer"', JSON.stringify(link)));
+    writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+    db.exec("ALTER TABLE threads ADD COLUMN title TEXT");
+    db.exec("ALTER TABLE threads ADD COLUMN name TEXT");
+    const peer = db.query("UPDATE threads SET name = ?, title = ? WHERE id = ?");
+    const pane = (await herdr.sessionSnapshot()).panes[0]!;
+    using _read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: footer(main), truncated: false }) as never);
+    const display = () => codexDisplayPage(pane, {}, home, herdr.herdrSocketPath());
+    const prompt = `You are a fork of Codex session ${main}, created in a new tab.`;
+    peer.run("Investigate links", prompt, side);
+    const turns = (await display())?.turns;
+    expect(turns?.filter(turn => turn.role === "assistant").map(turn => turn.parts[0])).toMatchObject([
+      { kind: "text", text: url }, { kind: "text", text: link },
+    ]);
+    for (const title of [main, `Project · ${main} · work`, `First line\n${main}`]) {
+      peer.run("Investigate links", title, side);
+      expect(await display()).toBeNull();
+    }
+    peer.run(null, prompt, side);
+    expect(await display()).toBeNull();
+    peer.run(main, "Investigate links", side);
+    expect(await display()).toBeNull();
+  });
+
   it("matches a status ID or MCP marker across 65 threads and rejects a name collision in the last batch", async () => {
     const pane = (await herdr.sessionSnapshot()).panes[0]!;
     const writer = (await locks.heldThreadIds(home, child.pid))!.get(main)!;
