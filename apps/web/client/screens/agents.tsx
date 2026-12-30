@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronRight, Clock } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { Status } from "../../../../packages/wire/v1.ts";
-import { familiesOf, inOrder, keepOrder, type Order, orderNow } from "../agent-order.ts";
+import { familiesIn, inOrder, keepOrder, type Order, orderNow } from "../agent-order.ts";
 import { settingsVersion, subscribeSettings } from "../settings.ts";
 import { FOLDED, foldedGroups, groupNameOf, groupsNow, REGROUPED } from "../groups.ts";
 import { later } from "../later.ts";
@@ -56,14 +56,13 @@ export function Agents({ places, pinned, statusOf, chosen, searching, sent, open
   useEffect(() => drop, []);
   const { held, free, part, over } = useHold((): Held => ({
     at: new Map(parts.flatMap(({ part, those }) => those.map((family, at) => [keyOf(family.agent), { part, at, seen: isSeen(part, family) }] as const))), next: places.length, heads: new Set(parts.map(({ part }) => part)),
-    known: new Set(byKey.keys()), asking: new Set(places.filter((place) => groupOf(place) === "blocked").map(keyOf)), chosen,
+    known: new Set(places.map(keyOf)), asking: new Set(places.filter((place) => groupOf(place) === "blocked").map(keyOf)), chosen,
   }));
   // what was found is not all that there is
   useLayoutEffect(() => { free(); }, [searching]);
   const groupOf = groupIn(statusOf);
-  const byKey = new Map(places.map((place) => [keyOf(place), place])), isPinned = (place: Place): boolean => pinned.includes(keyOf(place));
-  const families = familiesOf(places, (place) => !place.pane.agent || place.pane.parent === undefined || isPinned(place) ? undefined : byKey.get(`${place.pc.address}|${place.pane.parent}`))
-    .map(([agent, ...helpers]): Family => ({ agent: agent!, helpers, now: urgentIn([agent!, ...helpers], groupOf) }));
+  const isPinned = (place: Place): boolean => pinned.includes(keyOf(place));
+  const families = familiesIn(places, isPinned).map(([agent, ...helpers]): Family => ({ agent: agent!, helpers, now: urgentIn([agent!, ...helpers], groupOf) }));
   const asking = places.filter((place) => groupOf(place) === "blocked").length;
   /** A helper that begins to ask while the rows are held has no row before that is over, and in this choice no workspace speaks for it: the head does. */
   const isLateAsking = herdr && held !== null && places.some((place) => place.pane.parent !== undefined && groupOf(place) === "blocked" && !held.asking.has(keyOf(place)));
