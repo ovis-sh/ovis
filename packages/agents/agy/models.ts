@@ -8,8 +8,8 @@ const LEVELS = ["none", "minimal", "extra-low", "low", "medium", "high", "xhigh"
 export function runs(screen: Screen, recorded: Runs | null): Runs {
   const footer = Bun.stripANSI(screen).split(/^─{8,}$/m).at(-1)!
     .replace(/^ *Press up to edit queued messages(?= {2,}|$)/gm, "    ");
-  // what runs in the background, who waits for an answer and what is left of a limit may stand behind them
-  const [, name, level] = /^.*? {4,}(\S(?:(?! {4}).)*?) · ([a-z-]+)(?=(?: ·)? (?:\d+ task\(s\)|⚑ |[▁-█] \d|resets )|\s*$)/m.exec(footer) ?? [];
+  // its mode may stand before them, and behind them what runs in the background, who waits for an answer and what is left of a limit
+  const [, name, level] = /^.*? {4,}(?:[a-z][a-z-]* · )?(\S(?:(?! {4}).)*?) · ([a-z-]+)(?=(?: ·)? (?:\d+ task\(s\)|⚑ |[▁-█] \d|resets )|\s*$)/m.exec(footer) ?? [];
   return name && LEVELS.includes(level!) ? { model: { id: name, name }, effort: level! } : recorded ?? {};
 }
 
