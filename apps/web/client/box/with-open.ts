@@ -5,6 +5,7 @@ import { HOME } from "../way.ts";
 import { change } from "./change.ts";
 import { bare, fixed, placed } from "./first.ts";
 import { BROWSER, type Open, type Place, thingAt } from "./open.ts";
+import { pageAt } from "./page-beside.ts";
 
 /*
  * How the boxes beside a pane stand once something is opened there. It comes with what draws them (boxes.tsx): the first
@@ -55,13 +56,13 @@ export function withOpen(all: readonly Open[], { pane, at }: Place, { from, busy
   return [...last ? all.filter((box) => box !== last) : all, { ...place, id, was: [], ...file && { seen: laterThan(all) } }];
 }
 
-/** The boxes once the page in the browser of the PC has come beside its `pane` without a press: a page that somebody chose stays, and only that of another agent makes room, to which one can go back. */
-export const withPage = (all: readonly Open[], pane: string, busy: readonly number[]): readonly Open[] =>
-  withOpen(all, { pane, at: BROWSER }, { busy: [...busy, ...all.flatMap((box) => kindOf(box) === "web" && box.at !== BROWSER ? [box.id] : [])] });
-/** Brings it there in the workspace `home`. The box that has the keyboard stays, whatever it shows. */
-export function bringPage(home: string, pane: string, busy: Iterable<number>): void {
+/** The boxes once the page in the browser of the PC has come beside its `pane` without a press: only one of such a page that `yields` makes room, to which one can go back. */
+export const withPage = (all: readonly Open[], pane: string, yields: (box: Open) => boolean): readonly Open[] =>
+  withOpen(all, { pane, at: BROWSER }, { busy: all.flatMap((box) => box.at === BROWSER && yields(box) ? [] : [box.id]) });
+/** Brings it there in the workspace `home` of the PC at `address`. One stays that a person has, or may have as nobody knows yet, with what they send there; so does the box that has the keyboard. */
+export function bringPage(address: string, home: string, pane: string): void {
   const used = document.activeElement?.closest<HTMLElement>("[data-box]")?.dataset["box"];
-  change(home, (all) => withPage(all, pane, [...busy, ...used ? [Number(used)] : []]));
+  change(home, (all) => withPage(all, pane, (box) => String(box.id) !== used && pageAt(`${address}|${box.pane}`)?.taken === false));
 }
 
 /** The link outside of all boxes that was pressed last to open one, until that is there: whoever has gone nowhere else since goes on in it. */

@@ -16,14 +16,14 @@ export function meet(before: Met | undefined, now: Met): { met: Met; isNews: boo
 /**
  * `brings` the page in the browser of the PC beside the pane that somebody is at, as its agent begins to use one there or hands one over:
  * once for each, so that it stays away where they close it. `room`: this device has room for it beside that pane; without it the chat tells
- * of the page. `brings` is null while something lies over the pane, as the settings do, or what draws the box is not here yet: then it waits.
+ * of the page, as it does where this tab is out of sight: what somebody has opened in another one since would be written over. `brings` is null while something lies over the pane, as the settings do, or what draws the box is not here yet: then it waits.
  */
 export function usePageArrives(pc: PcView | undefined, pane: Pane | undefined, room: boolean, brings: (() => void) | null): void {
   const met = useRef<Met>(undefined);
   useLayoutEffect(() => {
     // what is kept of a PC from the last visit says nothing of what is there now
     if (!pc || !pane || pc.connection !== "live") return;
-    const next = meet(met.current, metOf(`${pc.address}|${pane.id}|${countOf(pc) ?? ""}`, pane)), comes = next.isNews && room && showsPages(pc);
+    const next = meet(met.current, metOf(`${pc.address}|${pane.id}|${countOf(pc) ?? ""}`, pane)), comes = next.isNews && room && !document.hidden && showsPages(pc);
     if (comes && !brings) return;
     met.current = next.met;
     if (comes) brings!();

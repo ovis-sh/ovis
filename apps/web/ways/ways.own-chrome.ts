@@ -432,6 +432,31 @@ export const OWN_CHROME_WAYS: Ways = {
     await see(browser);
   } },
 
+  "a page that an agent begins to use opens nothing in a tab that is out of sight, nor writes over what another one has open": { ...PC, async walk({ page, pc, open }) {
+    const browser = page.getByText("Claude Code is using it"), line = page.locator(".opened"), kept = (of: Page): Promise<string | null> => of.evaluate<string | null>(`localStorage.getItem("ovis:next-boxes")`);
+    pc.gone("question:q1");
+    chrome(pc, "ready");
+    await page.addInitScript(`Object.defineProperty(document, "hidden", { get: () => globalThis.outOfSight === true })`);
+    await open("/pane/pay");
+    await see(box(page));
+    await page.evaluate("globalThis.outOfSight = true; document.dispatchEvent(new Event('visibilitychange'))");
+    const other = await page.context().newPage();
+    await other.goto(`${new URL(page.url()).origin}/pane/export/changes`);
+    await see(other.locator("[data-box]"));
+    const before = await kept(other);
+    ok(before?.includes("changes"));
+    works(pc);
+    await see(line);
+    await Bun.sleep(300);
+    deepEqual([await browser.count(), await kept(other)], [0, before]);
+    // it was told there: nor does it come as somebody goes back to that tab
+    await page.evaluate("globalThis.outOfSight = false; document.dispatchEvent(new Event('visibilitychange'))");
+    await Bun.sleep(300);
+    deepEqual([await browser.count(), await line.count(), await kept(other)], [0, 1, before]);
+    pc.change("pay", { page: { url: MAIL, at: Date.now(), driven: "pay", chrome: "macbook" } });
+    await see(browser);
+  } },
+
   "a web page beside a chat: in which browser it is, another one opens it anew, and while an agent has it none does": { ...PC, async walk({ page, pc, pcs, open }) {
     pc.gone("question:q1");
     chrome(pc, "ready", { panes: ["pay"] });

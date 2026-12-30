@@ -171,7 +171,7 @@ export function PaneScreen(props: ScreenProps) {
   }
 
   // a phone on its side is wide, and has no room for it all the same
-  usePageArrives(itsPc, its, !narrow && !PHONE && !there && home !== "", loaded && !covered && !isOver() ? () => loaded.bringPage(home, pane!.id, busy.current) : null);
+  usePageArrives(itsPc, its, !narrow && !PHONE && !there && home !== "", loaded && !covered && !isOver() ? () => loaded.bringPage(pc!.address, home, pane!.id) : null);
 
   const menu = usePaneMenu(false);
   useEarlyMenu(menu !== null, usePaneMenu.get, () => `${address}|${pc && countOf(pc)}`, "tab", "pane");

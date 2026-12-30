@@ -21,11 +21,11 @@ test("a page is news once as its agent begins to use it or hands it over, and no
   expect([isNews(uses(20), "|q"), isNews(uses(21)), isNews(uses(21))]).toEqual([false, false, false]);
 });
 
-test("a page that comes by itself takes the place of another agent's, and of nothing that somebody has open or is in", () => {
+test("a page that comes by itself takes the place of another agent's, and of nothing that a person has", () => {
   const box = (id: number, at: string, pane = "p"): Open => ({ id, at, pane, was: [] }), ids = (all: readonly Open[]) => all.map(({ id, at, pane }) => `${id} ${pane} ${at}`);
-  expect(ids(withPage([box(1, "file/a"), box(2, "web/x")], "p", []))).toEqual(["1 p file/a", "2 p web/x", "3 p web/-"]);
-  const other = [box(1, "web/-", "q")], came = withPage(other, "p", []);
+  expect(ids(withPage([box(1, "file/a"), box(2, "web/x")], "p", () => true))).toEqual(["1 p file/a", "2 p web/x", "3 p web/-"]);
+  const other = [box(1, "web/-", "q")], came = withPage(other, "p", () => true);
   expect([ids(came), came[0]!.was]).toEqual([["1 p web/-"], [{ pane: "q", at: "web/-" }]]);
-  expect(ids(withPage(other, "p", [1]))).toEqual(["1 q web/-", "2 p web/-"]);
-  expect(withPage(came, "p", [])).toBe(came);
+  expect(ids(withPage(other, "p", () => false))).toEqual(["1 q web/-", "2 p web/-"]);
+  expect(withPage(came, "p", () => true)).toBe(came);
 });
