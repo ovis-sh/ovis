@@ -300,6 +300,9 @@ describe("a field that no click reaches", () => {
     const html = Array.from({ length: 30 }, (_, n) => `<label><input type="checkbox" hidden>Choice ${n}</label>`).join("");
     expect(reads(html, { most: 3 })).toEqual(["Choice 0", "Choice 1", "Choice 2"]);
     expect(reads(html)).toHaveLength(30);
+    // one that does something of its own is counted once, too
+    const acts = Array.from({ length: 4 }, (_, n) => `<input id="cv${n}" type="file" hidden><label for="cv${n}" onclick="picks()">Upload ${n}</label>`).join("");
+    expect(reads(`${acts}<input id="last" type="file" hidden><label for="last">Last</label>`, { most: 5 })).toEqual(["Upload 0", "Upload 1", "Upload 2", "Upload 3", "Last"]);
   });
 
   it("is told of by a label that a selector can name", () => {
@@ -369,7 +372,7 @@ describe("a field that no click reaches", () => {
           // and a label through its field
           `<label id="cv" for="top">Choose</label><input id="top" type="${type}">`]) expect([html, ...finds(html)]).toEqual([html, 10, 10]);
         for (const html of [
-          `<label><input id="cv" type="${type}"><span onclick="showTerms()"><b id="top">terms</b></span></label>`, `<label><input id="cv" type="${type}"><a id="top" href="/terms">terms</a></label>`,
+          `<label><input id="cv" type="${type}"><span onclick="showTerms()"><b id="top">terms</b></span></label>`, `<label><input id="cv" type="${type}"><a id="top" href="/terms">terms</a></label>`, `<label><input id="cv" type="${type}"><span id="top" role="treeitem">Open</span></label>`,
           `<label><input id="cv" type="${type}" disabled><span id="top">Choose</span></label>`, `<input id="cv" type="${type}"><label for="other" id="top">Other</label>`, `<input id="cv" type="${type}"><div id="top"></div>`, `<input id="cv" type="${type}"><label for="cv" id="top" onclick="goes()">Choose</label>`, `<input id="cv" type="${type}"><label for="cv" id="top" onmousedown="goes()">Choose</label>`,
         ]) expect([html, ...finds(html)]).toEqual([html, "covered", "covered"]);
       }

@@ -109,7 +109,7 @@ const HANDS_ON = String.raw`
   const handsOn = (element, top) => {
     if (element.localName === "label") return top === element.control && isPressed(top);
     const label = isPressed(element) ? [...element.labels ?? []].find((one) => one.contains(top)) : undefined;
-    for (let at = top; label && at !== label; at = at.parentElement) if (at.matches(${JSON.stringify(`${CONTROLS.join(", ")}, a, ${ACTS}, [tabindex]`)})) return false;
+    for (let at = top; label && at !== label; at = at.parentElement) if (at.matches(${JSON.stringify(`${CONTROLS.join(", ")}, a, ${ACTS}, [tabindex], [role=treeitem]`)})) return false;
     return label !== undefined && !label.matches(${JSON.stringify(ACTS)});
   };
 `;
@@ -293,7 +293,7 @@ const FOUND = (maxElements: number): string => String.raw`
   };
   const controls = [...new Set([...fields].flatMap((field) => {
     const its = standsFor(field);
-    if (its.some((one) => one.localName === "label" || one.matches(FIRST))) found += its.length;
+    if (its.some((one) => one.localName === "label" || one.matches(FIRST))) found += new Set(its).size;
     return its;
   }))];
 `;
