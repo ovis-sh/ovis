@@ -11,7 +11,7 @@ function startIn(all: Record<string, unknown>, agent: string): Partial<Record<"p
   return Object.fromEntries(Object.entries({ permission, model, effort }).filter(([, word]) => typeof word === "string"));
 }
 /** Those that let an agent do less by itself than it does where nobody chose anything. */
-const CAREFUL = new Set(["plan", "readOnly", "read-only", "ask", "always-ask", "always-ask-cached"]);
+const CAREFUL = new Set(["plan", "readOnly", "read-only", "ask", "always-ask", "always-ask-cached", "untrusted"]);
 /**
  * How somebody has an agent started: what it may do without asking, its model, and how hard it thinks; "" where they chose
  * nothing. The settings of the page's `own` PC are the ones that open here, and lie over what this device kept of them, as in
