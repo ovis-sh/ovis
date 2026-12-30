@@ -5,7 +5,7 @@ import { Gate, SAYS_OVIS, SHOWS_OVIS, siteOf, type Standing } from "./gate.ts";
 import type { Sites } from "./sites.ts";
 import { filePartScript, giveFilesScript, selectScript, whereScript, WORLD } from "./page-scripts.ts";
 
-const settles = async (): Promise<void> => { for (let turn = 0; turn < 30; turn += 1) await Promise.resolve(); };
+const settles = async (): Promise<void> => { for (let turn = 0; turn < 60; turn += 1) await Promise.resolve(); };
 /** The Ovis of a PC of theirs, another thing in their networks, a site of the internet, and one that no address may name. */
 const HOME = "http://home.test/", NEAR = "http://near.test/", SITE = "https://shop.test/", NEVER = "http://never.test/", OUT = "chrome-extension://it/out";
 const SITES: Sites = { named: (url) => /^(?:https?|about|blob|chrome-error):/.test(url) && !url.startsWith(NEVER), near: (url) => /^http:\/\/(?:home|near|slow|held)\./.test(url) };
@@ -37,6 +37,7 @@ class Stand {
   may: (url: string) => boolean | undefined | Promise<boolean | undefined> = (url) => !url.startsWith(HOME);
   /** whose page shows that it is one, and which document has the answer where that is another one by then */
   shows: (url: string) => boolean = () => false;
+  shown: (url: string) => Promise<boolean> = async (url) => this.shows(url);
   readonly later = new Map<string, string>();
   answers: (message: Message) => CdpReply | undefined = () => ({ result: {} });
   /** where there is such a list Chrome says that a tab was made as one of these is called */
@@ -61,7 +62,7 @@ class Stand {
         this.asked.splice(this.asked.findLastIndex(({ method }) => method === "Page.createIsolatedWorld"), 1);
         const url = this.urls.get(sessionId)!, says = expression === SAYS_OVIS;
         if (says) this.looked.push(url);
-        void Promise.resolve(says ? this.may(url) : !this.shows(url) && undefined).then((may) => { cdp.takes({ id: id!, result: { result: { value: [siteOf(this.later.get(url) ?? url), may === undefined ? null : !may] } } }); });
+        void (says ? Promise.resolve(this.may(url)) : this.shown(url).then((is) => is ? false : undefined)).then((may) => { cdp.takes({ id: id!, result: { result: { value: [siteOf(this.later.get(url) ?? url), may === undefined ? null : !may] } } }); });
         return;
       }
       this.asked.push(message);
@@ -568,9 +569,72 @@ describe("an Ovis that nobody has told the gate of", () => {
     const { targetId: another, session } = await stand.opens();
     await expect(stand.call("Page.navigate", { url: "https://agents.test/" }, session)).rejects.toThrow("net::ERR_ACCESS_DENIED");
     stand.shows = (url) => url.startsWith("https://more.test/");
+    stand.events(); stand.heard();
     stand.comes("window", "https://more.test/", another);
     await settles();
-    expect(closes(stand, "window")).toBe(true);
+    // that stands there already, so nobody hears of it at all
+    expect([stand.events(), stand.heard().at(-1)]).toEqual([[], "Target.closeTarget"]);
+  });
+
+  test("and so in a frame", async () => {
+    const stand = await new Stand().begins(), { targetId, real } = await stand.opens(), its = "https://agents.test/";
+    stand.shows = (url) => url === its;
+    await stand.loads(targetId, SITE);
+    await settles();
+    stand.urls.set(real, its);
+    stand.says("Page.frameNavigated", { frame: { id: "in it", parentId: targetId, loaderId: "two", url: its }, type: "Navigation" }, real);
+    await settles();
+    expect([stand.looked, closes(stand, targetId)]).toEqual([[], true]);
+  });
+
+  test("closes once it says so, however late, and wherever else its site was let in meanwhile", async () => {
+    jest.useFakeTimers();
+    try {
+      for (const where of ["the page", "a frame"] as const) {
+        const stand = await new Stand().begins(), { targetId, real } = await stand.opens(), other = await stand.opens(), elsewhere = await stand.opens(), late = Promise.withResolvers<boolean>();
+        await stand.loads(targetId, SITE);
+        stand.navigates(elsewhere.targetId, SITE);
+        await settles();
+        stand.may = (url) => url === NEAR ? late.promise : undefined;
+        // one that says nothing at all is let in, too
+        stand.navigates(other.targetId, `${NEAR}2`);
+        if (where === "the page") stand.navigates(targetId, NEAR);
+        else {
+          stand.urls.set(real, NEAR);
+          stand.says("Page.frameNavigated", { frame: { id: "in it", parentId: targetId, loaderId: "two", url: NEAR }, type: "Navigation" }, real);
+        }
+        await settles();
+        jest.advanceTimersByTime(3_100);
+        await settles();
+        expect([where, stand.told.splice(0).some(({ method }) => method === "Target.targetDestroyed")]).toEqual([where, false]);
+        late.resolve(false);
+        await settles();
+        expect([where, new Set(stand.told.splice(0).flatMap(({ method, params }) => method === "Target.targetDestroyed" ? [params!["targetId"]] : []))]).toEqual([where, new Set([targetId, other.targetId])]);
+      }
+    } finally { jest.useRealTimers(); }
+  });
+
+  test("one that stands there already is looked at before anybody can do something in it, but no longer than a moment", async () => {
+    const stand = await new Stand().begins(), { targetId, session, real } = await stand.opens(), shows = Promise.withResolvers<boolean>();
+    await stand.loads(targetId, SITE);
+    await settles();
+    stand.heard();
+    jest.useFakeTimers();
+    try {
+      stand.shown = () => shows.promise;
+      stand.goes(targetId);
+      const types = stand.call("Input.insertText", { text: "yes" }, session).then(() => "done", ({ message }: Error) => message);
+      stand.comes(targetId, SITE, undefined, `${real}-again`);
+      await settles();
+      expect(stand.heard()).not.toContain("Input.insertText");
+      // as under a dialog, which somebody has to answer
+      jest.advanceTimersByTime(600);
+      await settles();
+      expect([await types, stand.heard().includes("Input.insertText")]).toEqual(["done", true]);
+      shows.resolve(true);
+      await settles();
+      expect(closes(stand, targetId)).toBe(true);
+    } finally { jest.useRealTimers(); }
   });
 });
 

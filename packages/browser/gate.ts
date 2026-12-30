@@ -8,7 +8,7 @@
  * Whoever asks here has their own tabs alone: those that were made for them, and the windows that these open. Whatever else stands
  * in the group is somebody's own: nobody is told of it, and it stays as it is. Each document of those tabs, and of the frames in
  * them, is let go to its address only where an agent may go (sites.ts). What has come from a network of theirs may be an Ovis: it is asked,
- * and nobody hears of it meanwhile. One that goes by another name, or does not answer, is known by its page before that shows anything. Where
+ * and nobody hears of it meanwhile. One that goes by another name, or does not answer, is known by its page as soon as that is read. Where
  * one stands that may not be there its tab is closed, and nobody hears any more of it.
  */
 import * as z from "zod/mini";
@@ -116,10 +116,12 @@ export const SAYS_OVIS = `(async () => {
     } catch { return says(false); }
   } catch { return says(null); }
 })()`;
-/** The same by the page itself, whatever its name: it says in its head what it is, as soon as all of it is read and before any of it runs. Another page says nothing. */
+/** What stands there already has so long to show whether it is one before anybody can do something in it. One that is on its way still, or has a dialog open, is let in, and closes as soon as it shows that. */
+const SHOWS_MS = 500;
+/** The same by the page itself, whatever its address and however its person has called it: by its icon, or by the mark of these screens, as soon as all of it is read. Another page says nothing. */
 export const SHOWS_OVIS = `(async () => {
   if (document.readyState === "loading") await new Promise((resolve) => { document.addEventListener("readystatechange", resolve, { once: true }); });
-  return [location.origin, document.querySelector('meta[name="apple-mobile-web-app-title"][content="Ovis"]') ? true : null];
+  return [location.origin, document.querySelector('link[rel="icon"][href^="/favicon.ico?v=sheep"], meta[name="ovis-new-first"]') ? true : null];
 })()`;
 
 /** So many tabs are open at a time, windows among them, and so many documents are remembered of each. */
@@ -475,10 +477,14 @@ export class Gate {
   private isKnown({ passed }: Tab, { loaderId, url }: Pick<Document, "loaderId" | "url">, inPage: boolean): boolean { return passed.get(loaderId) === siteOf(url) && this.may(url, inPage) && !this.isOpen(url); }
   /** Whether a document may be there, also one for which nobody was asked, as a site's own worker gives it. */
   private async fits({ tab, real }: Session, its: Document, inPage: boolean): Promise<boolean> {
-    const { id, loaderId, url } = its;
+    const { id, loaderId, url } = its, { visit } = tab;
     if (this.isKnown(tab, its, inPage)) return true;
-    // one that does not say so in time, as under a dialog that it opens at once, is asked again with its next document
-    if (this.may(url, inPage) && this.isOpen(url)) await inTime(this.learns(real, id, SAYS_OVIS), SAYS_MS).catch(() => undefined);
+    if (this.may(url, inPage) && this.isOpen(url)) {
+      // one that does not say so in time, as under a dialog that it opens at once, is let in until it does, and the next document of its site is asked again
+      let isLate = false;
+      await inTime(this.learns(real, id, SAYS_OVIS).then((is) => isLate && is && tab.visit === visit ? this.bars(tab, "near") : undefined), SAYS_MS).catch(() => undefined);
+      isLate = true;
+    }
     const may = this.may(url, inPage);
     if (may) this.passes(tab, loaderId, url);
     return may;
@@ -488,23 +494,29 @@ export class Gate {
     const { executionContextId: contextId } = await this.chrome.call("Page.createIsolatedWorld", { frameId, worldName: WORLD }, real);
     const { result } = await this.chrome.call("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: true }, real);
     const [site, is] = (result as { value?: readonly [site: string, is: boolean | null] } | undefined)?.value ?? ["", null];
-    if (typeof is === "boolean" && !this.asked.get(site)) this.asked.set(site, is);
+    if (typeof is === "boolean" && !this.asked.get(site)) {
+      this.asked.set(site, is);
+      // it may stand in others that were let in before it was known
+      if (is) for (const tab of [...this.tabs.values()]) if (tab.passed.get(tab.stands) === site) aside(() => this.bars(tab, "near"));
+    }
     return is === true;
   }
-  /** Closes a tab in which an Ovis shows itself that nobody knew for one. Whoever has gone there hears of the page, and that it is over. */
-  private async looks(tab: Tab, { id, url }: Document): Promise<void> {
+  /** Closes a tab in which an Ovis shows itself that nobody knew for one, in a frame too. Whoever has gone there hears of the page, and that it is over. */
+  private async looks({ tab, real }: Session, { id, url }: Document): Promise<void> {
     const { visit } = tab;
-    if (/^https?:/.test(url) && await this.learns(tab.real, id, SHOWS_OVIS) && tab.visit === visit) await this.bars(tab, "near");
+    if (/^https?:/.test(url) && await this.learns(real, id, SHOWS_OVIS).catch(() => false) && tab.visit === visit) await this.bars(tab, "near");
   }
   /** The document that stands there already, once it is known that all in it may. */
   private async stands(session: Session): Promise<Document> {
     const { tab, real } = session, all = ({ frame, childFrames = [] }: Tree): Document[] => [frame, ...childFrames.flatMap(all)];
-    const tree = (await this.chrome.call("Page.getFrameTree", {}, real))["frameTree"] as Tree;
-    for (const one of all(tree)) {
+    const tree = (await this.chrome.call("Page.getFrameTree", {}, real))["frameTree"] as Tree, documents = all(tree);
+    for (const one of documents) {
       const inPage = session !== tab || one !== tree.frame;
       // without an address it is on its way still
       if (one.url !== "" && !await this.fits(session, one, inPage) && (inPage || !await this.isWritten(tab))) throw new Error(KEPT);
     }
+    await inTime(Promise.all(documents.map((one) => this.looks(session, one))), SHOWS_MS).catch(() => undefined);
+    if (tab.barred) throw new Error(KEPT);
     return tree.frame;
   }
   /** What a page writes into a window that it opens has the address of that page, and was fetched from nowhere: to Chrome itself that window is empty still. */
@@ -545,7 +557,7 @@ export class Gate {
       case "Page.frameNavigated": {
         const frame = params["frame"] as Document, inPage = frame.parentId !== undefined || session !== tab;
         if (!this.isKnown(tab, frame, inPage)) aside(() => this.doubts(tab, this.fits(session, frame, inPage)));
-        if (!inPage) void this.looks(tab, frame).catch(() => undefined);
+        aside(() => this.looks(session, frame));
         tells(method, params);
         if (!inPage) this.changed(tab);
         return;
@@ -605,7 +617,6 @@ export class Gate {
       for (const [method, params] of tab.kept) void this.chrome.call(method, params, real).catch(() => undefined);
       const frame = await this.stands(tab), says = (method: string, params: Params): void => { this.hands({ method, params, sessionId: tab.name }, tab); };
       if (isOver()) return;
-      void this.looks(tab, frame).catch(() => undefined);
       if (openerId !== undefined && !tab.told) {
         tab.told = true;
         this.says({ method: "Target.attachedToTarget", params: { sessionId: tab.name, targetInfo: { targetId, type: "page", title: "", url: frame.url, openerId } } });
