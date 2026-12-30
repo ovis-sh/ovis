@@ -28,6 +28,16 @@ async function shownBy(processes: Running["processes"]): Promise<string | undefi
   return undefined;
 }
 
+const isWindows = (path: string): boolean => /^(?:[a-z]:)?\\/i.test(path);
+/** One name for a folder: Codex writes `\\?\` before those of Windows, where a letter is the same small and large. */
+function placed(cwd: string): string {
+  const path = cwd.replace(/^\\\\\?\\(?:UNC(?=\\))?/i, (prefix) => prefix.length > 4 ? "\\" : "");
+  return isWindows(path) ? path.toLowerCase() : path;
+}
+/** As Codex may have written this folder down: on Windows in letters that only its list tells. */
+const spelled = (list: Database, folder: string): string[] => isWindows(placed(folder))
+  ? list.query<{ cwd: string }, []>("SELECT DISTINCT cwd FROM threads WHERE archived = 0").all().flatMap(({ cwd }) => placed(cwd) === placed(folder) ? cwd : []) : [folder, `\\\\?\\${folder}`];
+
 interface Row { path: string; named: number; here: number; at: number }
 /**
  * The named ones, the newest of a folder, and the newest of all; of one second the one made later goes first. There may be tens
@@ -35,10 +45,10 @@ interface Row { path: string; named: number; here: number; at: number }
  * other row is read. The pluses keep SQLite in the one by time, which it leaves once there are enough.
  */
 const NEWEST = `WITH near AS (SELECT id FROM threads WHERE id IN (?1, ?2)
-    UNION SELECT * FROM (SELECT id FROM threads WHERE cwd IN (?3, '\\\\?\\' || ?3) AND source IN ('cli', 'vscode') AND archived = 0 ORDER BY updated_at DESC, id DESC LIMIT 40)
+    UNION SELECT * FROM (SELECT id FROM threads WHERE cwd IN (SELECT value FROM json_each(?3)) AND source IN ('cli', 'vscode') AND archived = 0 ORDER BY updated_at DESC, id DESC LIMIT 40)
     UNION SELECT * FROM (SELECT id FROM threads WHERE +rowid IN (SELECT rowid FROM threads WHERE source IN ('cli', 'vscode')) AND +rowid NOT IN (SELECT rowid FROM threads WHERE archived > 0)
       ORDER BY updated_at DESC, id DESC LIMIT 40))
-  SELECT rollout_path AS path, id = ?1 AS named, id = ?2 OR cwd IN (?3, '\\\\?\\' || ?3) AS here, updated_at AS at FROM threads WHERE id IN near
+  SELECT rollout_path AS path, id = ?1 AS named, id = ?2 OR cwd IN (SELECT value FROM json_each(?3)) AS here, updated_at AS at FROM threads WHERE id IN near
   ORDER BY id IN (?1, ?2) DESC, here DESC, at DESC, id DESC LIMIT 40`;
 const ID = /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/;
 /** The conversation that is noted or that herdr names, then this folder's, the one its command names among them as `/new` leaves that, and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
@@ -49,7 +59,7 @@ async function newest({ folder, processes, session, past }: Running): Promise<st
   const found = (await homesFor({ processes, past }, ".codex", "CODEX_HOME")).flatMap(({ at }) => {
     try {
       // the rest is what programs and Codex's own helpers said to it
-      return inList(at, (list) => list.query<Row, string[]>(NEWEST).all(...named as [string, string], folder)) ?? [];
+      return inList(at, (list) => list.query<Row, string[]>(NEWEST).all(...named as [string, string], JSON.stringify(spelled(list, folder)))) ?? [];
     } catch { return []; /* a copy, or an older Codex's */ }
   });
   return found.sort((a, b) => b.named - a.named || b.here - a.here || b.at - a.at).map(({ path }) => path).filter((path) => existsSync(path) || (past && existsSync(`${path}.zst`)));

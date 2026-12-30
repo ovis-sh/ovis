@@ -39,3 +39,16 @@ it("a Codex that goes on with a conversation has it among its own, wherever the 
     expect(await found("/srv/shop", argv.filter((word) => word !== OLD))).not.toContain(OLD);
   }), { examples: [[[], [["-s", "danger-full-access"]], [], false, false], [[["-m", "gpt-6"]], [["--full-auto"]], [], false, false]] });
 });
+
+const letters = fc.string({ unit: fc.constantFrom("a", "b", "k", "z", "é", "한", "ж", "7", " ", "-", "."), minLength: 1, maxLength: 8 }).map((name) => `x${name}x`), LARGE = fc.array(fc.boolean(), { minLength: 40, maxLength: 40 });
+const written = (path: string, large: readonly boolean[]): string => Array.from(path, (letter, at) => large[at % large.length] ? letter.toUpperCase() : letter).join("");
+/** Codex puts it before every path of Windows. */
+const long = (path: string): string => path.startsWith("\\\\") ? `\\\\?\\UNC\\${path.slice(2)}` : `\\\\?\\${path}`;
+it("a folder of Windows is the same one in whatever letters it is written down, and one of another name or system is not (#740, #714)", async () => {
+  await fc.assert(fc.asyncProperty(fc.constantFrom("d:\\", "\\\\host\\share\\", "/srv/"), fc.array(letters, { minLength: 1, maxLength: 3 }), LARGE, LARGE, fc.boolean(), fc.boolean(), async (at, names, here, there, prefixed, given) => {
+    const isWindows = at !== "/srv/", folder = `${at}${names.join(isWindows ? "\\" : "/")}`, asked = written(folder, here), stored = written(folder, there);
+    list.query("UPDATE threads SET cwd = ? WHERE id = ?").run(isWindows && prefixed ? long(stored) : stored, OLD);
+    expect((await found(isWindows && given ? long(asked) : asked, ["codex"])).indexOf(OLD)).toBe(isWindows || asked === stored ? 0 : -1);
+    expect(await found(`${asked}x`, ["codex"])).not.toContain(OLD);
+  }), { examples: [["d:\\", ["work", "app"], [false], [true, false], true, false], ["d:\\", ["work", "app"], [true, false], [false], true, false], ["d:\\", ["github", "doyle", "recorde"], [false], [false, false, false, true], true, false]] });
+});
