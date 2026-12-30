@@ -34,10 +34,11 @@ import { nameOf, placed } from "./box/first.ts";
 import { SHOWN, useOpen } from "./box/open.ts";
 import { BoxScreen } from "./screens/box.tsx";
 import { fileIn, FileScreen } from "./screens/file.tsx";
-import { List, useListMenu, useNotice, useUsage } from "./screens/list.tsx";
+import { List, useListMenu, useNotice, useTree, useUsage } from "./screens/list.tsx";
 import { NewScreen } from "./screens/new.tsx";
 import { PaneScreen, useBoxes, useChat, usePaneMenu, useTerminal } from "./screens/pane.tsx";
 import { usePlus, useSpaces } from "./screens/plus.tsx";
+import { treeNow } from "./screens/tree-now.ts";
 import { SettingsScreen } from "./screens/settings.tsx";
 import { newerPage } from "./page.ts";
 import { taking } from "./taking.ts";
@@ -412,7 +413,8 @@ const root = createRoot(document.getElementById("root")!);
 async function start(): Promise<void> {
   document.documentElement.lang = language;
   const key = SERVED ? takeKey() : null;
-  const themed = followTheme();
+  // rows that are about to stand elsewhere are not drawn first
+  const themed = Promise.all([followTheme(), treeNow() && useTree.get().catch(() => {})]);
   followKeyboard();
   // an iPad, which may have an app in a window
   if ("ongesturestart" in window && navigator.maxTouchPoints > 1) import("./window-buttons.ts").catch(() => {});

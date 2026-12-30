@@ -29,7 +29,7 @@ import { usePicked } from "./picked.tsx";
 import { besideOf, ontoOf } from "./from-list.ts";
 import { usePcChoices } from "./pc-choices.tsx";
 import { Failed, type Naming, useLayout } from "./tabs.tsx";
-import type { treeNow } from "./tree.tsx";
+import type { treeNow } from "./tree-now.ts";
 
 /** A name that is written in the row of a workspace, by `<address>|<id>`, or in that of a PC, by `<address>|`. */
 export type Written = ComponentProps<typeof Naming> & { at: string };

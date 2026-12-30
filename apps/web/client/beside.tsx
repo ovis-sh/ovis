@@ -111,7 +111,7 @@ function Strip({ pcs, read, chosen, open, plus, unfold, peeks }: StripProps & { 
       </div>
       {line}
       <button type="button" className={`${TOOL} text-dim`} aria-label={t.search} title={written("search", t.search)} onClick={find}><Search size={16} /></button>
-      <SettingsLink size={16} on={pcs.some(({ connection }) => connection === "live")} />
+      <SettingsLink size={16} />
     </nav>
   );
 }

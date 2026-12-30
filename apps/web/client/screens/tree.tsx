@@ -8,15 +8,12 @@ import { Mark } from "../parts.tsx";
 import type { PcView } from "../pc.ts";
 import { linkToAsked } from "../pcs.ts";
 import { PullMark } from "../pull.tsx";
-import { saved, subscribeSettings } from "../settings.ts";
 import { t } from "../words.ts";
 import { type Branch, branchNote, nameOf } from "../workspaces.ts";
 import { AgentRow, type Given, type Group, rankIn, urgentIn, useRows } from "./agent-row.tsx";
 import { BRANCH, keyOf, type Place, STEP } from "./rows.tsx";
+import { agentKey, workspaceKey } from "./tree-now.ts";
 
-/** Whether the agents stand under their workspaces on this device: beside the list of all of them, or alone. */
-export const treeNow = (): "beside" | "alone" | null => saved("ovis:sidebar-agent-tree") !== true ? null : saved("ovis:sidebar-hide-agents-list") === true ? "alone" : "beside";
-export const onTree = subscribeSettings;
 /** Alone they go by the order somebody chose, and until then as their tabs stand, as in today's Ovis. */
 export const orderIn = (tree: "beside" | "alone", order: Order): Order => tree === "alone" && isOrdered() ? order : { ...order, by: "workspace" };
 
@@ -31,8 +28,6 @@ interface Seen {
   agentsOf: (workspace: Workspace) => readonly Place[]; groupOf: (place: Place) => Group; order: Order; /** By their keys: those stand first. */ pinned: readonly string[];
   chosen: string | undefined; held: Held | null; /** Whether what stands under this one shows. */ isOpen: (workspace: Workspace) => boolean; /** The same of an agent's helpers. */ unfolds: (agent: Place) => boolean;
 }
-export const agentKey = (place: Place): string => `agent:${keyOf(place)}`;
-export const workspaceKey = (pc: PcView, { id }: Workspace): string => `workspace:${pc.address}|${id}`;
 
 /** What stands under a workspace now, and the agents that have no row there: the workspace speaks for them. */
 export function twigsOf(pc: PcView, { workspace, under }: Branch, { agentsOf, groupOf, order, pinned, chosen, held, isOpen, unfolds }: Seen): { twigs: Twig[]; /** All that there would be, folded or not, in their order. */ keys: readonly string[]; hidden: Place[] } {

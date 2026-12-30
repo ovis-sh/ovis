@@ -30,7 +30,7 @@ export const SMALL = "relative grid size-6.5 flex-none place-items-center rounde
 /** On a PC each pane, and each box beside them, is a card. */
 export const CARD = "flex min-h-0 flex-1 flex-col border-hair bg-panel wide:overflow-hidden wide:rounded-md wide:border data-on:border-accent/60";
 
-export const SettingsLink = ({ size }: { size: number; on?: boolean }) => <a className={`${TOOL} text-dim`} {...use("settings_by_button")} aria-label={t.settings} title={t.settings} href={`${HOME}/settings`}><Settings size={size} /></a>;
+export const SettingsLink = ({ size }: { size: number }) => <a className={`${TOOL} text-dim`} {...use("settings_by_button")} aria-label={t.settings} title={t.settings} href={`${HOME}/settings`}><Settings size={size} /></a>;
 
 /** Where a phone's header ends. */
 export const UNDER = "top-[calc(3.25rem+var(--top))]";
