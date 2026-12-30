@@ -32,7 +32,7 @@ const plain = (path: string): string => path.replaceAll("\\", "/").replace(/(.)\
 /** Folders with a workspace each, in which order somebody looked at some of them, the last one first, and of which its PC does not tell the folder. */
 const work = fc.uniqueArray(open, { maxLength: 5, selector: ([{ path }]) => plain(path) }).chain((opened) => fc.record({ opened: fc.constant(opened), looks: fc.shuffledSubarray([...opened.keys()]), untold: fc.shuffledSubarray([...opened.keys()]) }));
 
-test("The recent folders of new work are the projects that are open, the one looked at last first, and then those of before, each once: no worktree, and none that is there only for a while (#844, #NEW)", () => {
+test("The recent folders of new work are the projects that are open, the one looked at last first, and then those of before, each once: no worktree, and none that is there only for a while (#844, #8891)", () => {
   const project = (path: string): [Folder, string] => [{ path, is: "project" }, ""], passes = (path: string): [Folder, string] => [{ path, is: "passes" }, ""];
   fc.assert(fc.property(work, fc.array(before, { maxLength: 6 }), ({ opened, looks, untold }, begun) => {
     kept.set("ovis:next-viewed", JSON.stringify(looks.map((at) => `|p${at}`)));
