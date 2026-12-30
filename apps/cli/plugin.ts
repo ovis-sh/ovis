@@ -733,7 +733,7 @@ async function statusJson(): Promise<number> {
     account_known: account !== null,
     waiting_for_add: account?.waiting ?? null,
     // the PC cannot read its own account state, and lets only itself in: what it cannot read. Or its account does not list it
-    problem: noNetwork() ? `Not asked: ${NO_NETWORK}. ${NO_NETWORK_HINT}` : told !== null && "problem" in told ? told.problem : unlisted && account?.account != null ? NOT_LISTED : null,
+    problem: noNetwork() ? `Not asked: ${NO_NETWORK}. ${NO_NETWORK_HINT}` : told !== null && "problem" in told ? told.problem : unlisted && account?.account != null ? NOT_LISTED : answer === null && await withoutRuntime() ? NO_RUNTIME : null,
   })}\n`);
   return 0;
 }
@@ -746,6 +746,9 @@ const accountUnlisted = async (): Promise<boolean> => {
     return response.ok && (await response.json() as { pass?: { state?: unknown } }).pass?.state === "not_listed";
   } catch { return false; }
 };
+/** Said where Ovis itself answers but its health does not: the program its terminals run in is away. */
+const NO_RUNTIME = `Ovis answers, but the program its terminals run in (herdr-core or herdr) does not. Its log: ${LOG_FILE}`;
+const withoutRuntime = async (): Promise<boolean> => !machineProfile && !noNetwork() && await bridgeHealth() !== null;
 
 /** Reporting "down" is not an action failure: herdr logs a nonzero exit as failed. */
 async function status(args: readonly string[] = []): Promise<number> {

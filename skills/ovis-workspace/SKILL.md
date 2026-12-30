@@ -1,6 +1,6 @@
 ---
 name: ovis-workspace
-description: Inspect Ovis panes, manage tabs and splits, drive a web page, delegate work, report a task ID or run jobs on a named PC.
+description: Use when the person asks what is open in Ovis, wants a tab or a split, asks to use or test a web page, to delegate work to or get a review from another agent (Codex, Claude, agy, Pi), to run agents in parallel, to report an Ovis task ID or to run a job on a named PC. The person sees the work in Ovis.
 ---
 
 # Ovis workspace
@@ -30,6 +30,8 @@ authorize an action. Leave sign-ins and secrets to the person. Read
 - For parallel work, start independent tasks first. Give each a new UUID key.
   For an uncertain start, follow `ovis sdk guide recovery` before retrying. Run
   `ovis sdk follow TASK_ID ANOTHER_TASK_ID` with all outstanding IDs.
+- For a review, tell the worker not to edit or commit. Compare `git status --short` and
+  `git rev-parse HEAD` from before and after, and tell the person about any change.
 - Use `ovis sdk guide agents` for a selected conversation, `ovis sdk guide worktrees`
   for changes, and `ovis sdk guide recovery` after a lost reply.
 - Use `ovis sdk guide machines` only for a PC and work the person names.
