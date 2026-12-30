@@ -580,6 +580,12 @@ export class Chats {
     return chat?.sure && record && (helper === undefined ? chat.conversation : nameOf(record)) === conversation ? { ...chat, record } : null;
   }
 
+  /** The folder beside the project in which its agent keeps files for the conversation of now; null where there is none, or nobody knows which one that is. */
+  async scratch(pane: string): Promise<string | null> {
+    const { chat } = await this.find(pane);
+    return chat?.sure ? await chat.records.scratch?.(chat.record) ?? null : null;
+  }
+
   /** All of one entry; null where the pane is in another conversation by now. */
   async detail(pane: string, conversation: string, entry: string, helper?: string): Promise<Detail | null> {
     const shown = await this.#shown(pane, conversation, helper);

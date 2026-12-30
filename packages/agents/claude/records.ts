@@ -8,6 +8,7 @@ import { type Home, homedir, homesFor, readJson } from "../homes.ts";
 import { projectOf, recordsIn, saidIn } from "./projects.ts";
 import { modelOf, runsAfter } from "./models.ts";
 import { pagesIn } from "./pages.ts";
+import { scratch } from "./scratch.ts";
 import { restOf, stopOf, teamOf, workersOf } from "./team.ts";
 import { endedOf, type Json, jsonlRecords, newestOf, type NoteKind, picturesOf, planOf, shortenedBy, stepIs, type Told } from "../jsonl.ts";
 
@@ -366,7 +367,7 @@ async function contextOf(record: string): Promise<Runs["context"]> {
   return window === null ? null : { used: last!.used, window };
 }
 export const records: Records = {
-  ...kept, fed,
+  ...kept, fed, scratch,
   pages: pagesIn,
   mark: async (record) => `${await kept.mark(record)} ${(await contextOf(record))?.window ?? ""}`,
   async work(record, far) {
