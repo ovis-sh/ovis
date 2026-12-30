@@ -3,10 +3,11 @@ import { type ComponentType, type MouseEvent, type ReactNode, useCallback, useEf
 import { panesIn } from "../../../../packages/wire/shape.ts";
 import { isCollie, type Pane } from "../../../../packages/wire/v1-first.ts";
 import { AlertButton, useAlerts } from "../alert-switch.tsx";
-import { linkToFile, nameOf } from "../box/first.ts";
+import { fixed, linkToFile, nameOf } from "../box/first.ts";
 import type { Beside } from "../box/agent.tsx";
 import { agentAt, BROWSER, type Open, placeOf, SHOWN, useOpen } from "../box/open.ts";
 import { useChanges } from "../box/use-changes.ts";
+import { close } from "../box/closed.ts";
 import { Awaited } from "../awaited.tsx";
 import { copyTold } from "../copy.ts";
 import { oldName } from "../remember.ts";
@@ -214,6 +215,14 @@ export function PaneScreen(props: ScreenProps) {
   };
   // a device that may only watch is given no files
   const files = pc && pane && !collie && !pc.watch ? { icon: FolderOpen, label: t.files, href: linkToFile(pc, pane.id, pane.folder || "."), uses: isOwn(address) && use(narrow ? "files_by_menu" : "files_by_button") } : null;
+  const toggleFiles = (event: MouseEvent): void => {
+    if (!files || !pane || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const target = placeOf(files.href)?.at, opened = target && kept.find((box) => box.pane === pane?.id && fixed(pane, box.at) === fixed(pane, target));
+    if (!opened) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(home, opened.id);
+  };
   // with nothing uncommitted as well: from there the whole branch is compared
   const changesOf: Choice[] = pc && pane && !pc.watch && !collie ? [{ id: "changes", icon: GitCompare, label: changed > 0 ? t.changedFiles(changed) : t.changes, href: linkTo(pc, pane.id, "changes") }] : [];
   /** What somebody does with a Collie, and with which: its window goes over to no other one. */
@@ -254,7 +263,7 @@ export function PaneScreen(props: ScreenProps) {
           {!narrow && <div className={`min-w-0 flex-1 ${TO_ACTS}`}>{collie ? <span aria-hidden className="flex items-center gap-2 px-1.5 text-sm font-semibold text-strong"><Mark agent={pane.agent} size={16} />{pane.title}</span> : strip}</div>}
           <span className={`contents ${narrow ? TO_TWO : ""} wide:*:order-2`}>{pc && pane && !collie && (narrow
             ? !isShell(address, pane) && FACES.map(({ face, icon: Icon, label }) => face !== shown && <a key={face} className={TOOL} href={linkTo(pc, pane.id, face)} data-replace {...shows("view_switch_header")} {...views(face)} aria-label={label} title={label}><Icon size={18} /></a>)
-            : <>{switchOf(itsPc!, its!)}{!there && turnOf(pane, `${TOOL} @min-[38rem]:hidden`, 16)}{files && <a {...files.uses} className={TOOL} href={files.href} aria-label={files.label} title={files.label}><FolderOpen size={16} /></a>}</>)}
+            : <>{switchOf(itsPc!, its!)}{!there && turnOf(pane, `${TOOL} @min-[38rem]:hidden`, 16)}{files && <a {...files.uses} className={TOOL} href={files.href} aria-label={files.label} title={files.label} onClick={toggleFiles}><FolderOpen size={16} /></a>}</>)}
           {talks && collie && pc && pane.earlier && !pc.watch && <talks.Talks key={`${address}|${pane.id}`} address={address} pane={pane} />}
           {roomy && <AlertButton {...alerts} />}</span>
           <span className={`contents ${narrow ? TO_ACTS : ""} wide:*:order-2`}>{more}</span>
