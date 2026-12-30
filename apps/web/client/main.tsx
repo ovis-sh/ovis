@@ -27,7 +27,7 @@ import { Outbox } from "./outbox.ts";
 import { Logo, UNDER, useMarks, useNarrow } from "./parts.tsx";
 import type { PcKept, PcView } from "./pc.ts";
 import { PullsHere } from "./pull.tsx";
-import { besideOf, faceOf, hasBegun, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, placeAt, seenWith, shownOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
+import { besideOf, faceOf, hasBegun, inNeed, isAway, isOn, lastLooked, linkTo, ownOf, paneOf, pcOf, Pcs, placeAt, seenWith, shownOf, titleOf, toldBy, waitingAfter, workspacesOf } from "./pcs.ts";
 import { ReadMarks } from "./read.ts";
 import { useArrange } from "./screens/agents.tsx";
 import { nameOf, placed } from "./box/first.ts";
@@ -225,8 +225,8 @@ function App({ all, useNews, outbox, drafts, read, workspaceLink }: { all: Pcs; 
   // also as something is shown or taken away, which nobody has to be in for that
   useOpen(SHOWN);
   useEffect(() => { looks = sees; news?.look(sees, looked); });
-  const needs = inNeed(views), title = here && of && (at["path"] !== undefined && at["pane"] === undefined ? nameOf(placed(fileIn(path.slice(of.address.length + 1))).path) : at["pane"] !== undefined && paneOf(of, at["pane"])?.title);
-  useEffect(() => { document.title = `${needs > 0 ? `(${needs}) ` : ""}${title ? `${title} · ` : ""}Ovis`; }, [needs, title]);
+  const title = titleOf(inNeed(views), !here || !of ? undefined : at["pane"] !== undefined ? paneOf(of, at["pane"]) : at["path"] !== undefined ? { title: nameOf(placed(fileIn(path.slice(of.address.length + 1))).path) } : undefined, of && !isAway(views, of));
+  useEffect(() => { document.title = title; }, [title]);
   useEffect(stands, []);
   useKey("waiting", waiting === undefined ? undefined : () => lead(waiting));
   // another choice of what panes open in puts the one under the settings on it too
