@@ -4020,8 +4020,9 @@ export const TERMINAL_WAYS: Ways = {
 
   "two fingers that draw the page larger and its zoom are taken for no keyboard while somebody types, and a window that is shorter for a moment leaves the terminal as large as it is": { size: { width: 390, height: 844 }, async walk({ page, pc, open }) {
     const terminal = pc.terminal("pay"), isUp = (): Promise<boolean> => page.evaluate(() => document.documentElement.hasAttribute("data-keyboard"));
+    // two fingers narrow what is seen as much as they make it lower
     const shows = (height: number, scale: number): Promise<void> => page.evaluate(([height, scale]) => {
-      for (const [name, value] of [["height", height], ["scale", scale]] as const) Object.defineProperty(visualViewport, name, { configurable: true, get: () => value });
+      for (const [name, value] of [["height", height], ["scale", scale], ["width", innerWidth / scale]] as const) Object.defineProperty(visualViewport, name, { configurable: true, get: () => value });
       visualViewport!.dispatchEvent(new Event("resize"));
     }, [height, scale] as const);
     terminal.print("$ ");
@@ -4046,7 +4047,7 @@ export const TERMINAL_WAYS: Ways = {
     deepEqual(terminal.sizes, sizes);
     ok(await typing(page), "the keyboard went elsewhere");
     // the page drawn half as large again has as much less room both ways
-    await page.evaluate(() => { for (const name of ["height", "scale"]) delete (visualViewport as unknown as Record<string, unknown>)[name]; });
+    await page.evaluate(() => { for (const name of ["height", "scale", "width"]) delete (visualViewport as unknown as Record<string, unknown>)[name]; });
     await page.setViewportSize({ width: 260, height: 563 });
     await page.waitForTimeout(300);
     ok(!await isUp(), "a zoom is taken for it");

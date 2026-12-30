@@ -5,7 +5,7 @@ import { recall, remember } from "./remember.ts";
  * Whether there is one is said to the terminal from here too, so that both go by the same. Not all that a phone or a tablet tells of its window is so.
  */
 
-/** No bar of a browser takes as much as the lowest keyboard. */
+/** No bar of a browser takes as much as the lowest keyboard. This and the next are points of the screen, which Safari may draw a page larger or smaller than. */
 const KEYBOARD_PX = 120;
 /** A line to write in and what stands around it need more: an iPhone that was turned with its keyboard open may tell of less than nothing. */
 const LEAST_PX = 48;
@@ -42,28 +42,37 @@ export function followWindow(): Keyboard {
   const short = Math.min(screen.width, screen.height), long = Math.max(screen.width, screen.height);
   // an iPad has keys of its own more often, and nobody has seen it tell of a wrong height
   const inApp = (navigator as { standalone?: boolean }).standalone === true && navigator.userAgent.includes("iPhone");
-  let free = view.height, wide = page.clientWidth, turned = inApp && wasTurned(), lowest = Infinity, isBack = false;
+  let free = view.height, wide = page.clientWidth, turned = inApp && wasTurned(), zoom = view.scale, lowest = Infinity, isBack = false;
   /** This phone's keyboard lies over the page, which stays as high as it was. */
   let liesOver = false;
   let stands: ReturnType<typeof setTimeout> | undefined, late: ReturnType<typeof setTimeout> | undefined, frame = 0;
   /** How high the window is without a keyboard, by its width, and what a keyboard left of that: since the app was started, and before, when it may have been another one. */
   const whole = new Map<number, number>(), left = new Map(keptKeyboards(() => sessionStorage.getItem(KEYBOARD))), before = new Map(keptKeyboards(() => recall(KEYBOARD)));
 
+  /** What shows of the window, as if nobody looked closer: two fingers narrow it. Safari's own zoom of a page is told as a scale as well, and leaves it as wide as the page. */
+  const seen = (): { told: number; scale: number; isNear: boolean } => {
+    const { clientWidth } = page, isNear = view.scale !== 1 && view.width < clientWidth - 2, near = isNear ? clientWidth / view.width : 1, told = view.height * near;
+    // the width of the page is a whole number, and what shows of it is not
+    return { told: isNear && clientWidth === wide && Math.abs(told - free) < 2 ? free : told, scale: view.scale / near, isNear };
+  };
+
   const fit = (): void => {
-    if (view.scale > 1.01) return;
-    const { style, clientWidth, clientHeight } = page, told = view.height, isOne = told >= LEAST_PX, writes = document.activeElement?.matches("input, textarea, [contenteditable]") === true, was = whole.get(clientWidth);
+    const { style, clientWidth, clientHeight } = page, { told, scale, isNear } = seen(), least = KEYBOARD_PX / scale, isOne = told * scale >= LEAST_PX, writes = document.activeElement?.matches("input, textarea, [contenteditable]") === true;
+    // Safari zooms the page: half of the window may be as wide by then as all of it was
+    if (Math.abs(scale - zoom) > .02) { zoom = scale; whole.clear(); }
+    const was = whole.get(clientWidth);
     // held sideways it may never have been seen without a keyboard, and is as high as the screen is wide
-    const isSideways = inApp && clientWidth === long, all = Math.max(was ?? clientHeight, isOne ? clientHeight : 0, isSideways ? short : 0), isOpen = writes && all - told > KEYBOARD_PX;
+    const isSideways = inApp && Math.abs(clientWidth * scale - long) <= scale, all = Math.max(was ?? clientHeight, isOne ? clientHeight : 0, isSideways ? short / scale : 0), isOpen = writes && all - told > least;
     if (inApp && clientWidth !== wide && !turned) {
       turned = true;
       try { sessionStorage.setItem(WAS_TURNED, "1"); } catch { /* until the page is loaded anew */ }
     }
     // once an iPhone was turned, the app of its home screen is told a wrong height at each one that opens, until it is started anew: less than nothing, or only the bar over the keys. No other number there says it right
-    const isWrong = !isOne || (turned && writes && !isOpen && told < all);
+    const isWrong = !isOne || (turned && writes && !isOpen && told < all - 1);
     // of one from before and a guess the lower one: a gap over the keys, and no box behind them
     const guess = Math.min(before.get(clientWidth) ?? Infinity, turned ? Math.round(all * (isSideways ? LEFT.sideways : LEFT.upright)) : Infinity);
     // a phone puts its keyboard away with the page, and nobody writes. In the app of an iPhone's home screen the page itself gets lower with what is seen of it
-    const full = inApp ? all : clientHeight, isPast = isBack && !writes && full - told > KEYBOARD_PX;
+    const full = inApp ? all : clientHeight, isPast = isBack && !writes && full - told > least;
     const height = isPast ? full : !isWrong ? told : (writes ? left.get(clientWidth) ?? (guess < Infinity ? guess : undefined) : undefined) ?? (isOne ? told : clientWidth === wide ? free : clientHeight);
     clearTimeout(stands);
     // at once where it is the first one or lower than that, as somebody may turn it right away. On the way of a turn it tells of higher ones: such a one has to stand first
@@ -83,19 +92,19 @@ export function followWindow(): Keyboard {
     const { __ovisNativeIme: word } = window as { __ovisNativeIme?: unknown }, says = typeof word === "number" ? word : null;
     // it goes a moment after its field has lost the focus, and stays when the phone is turned
     const takes = says ?? Math.max(clientHeight, writes || keyboard.isUp ? all : 0) - height;
-    if (!inApp && clientHeight - told > KEYBOARD_PX) liesOver = true;
+    if (!inApp && clientHeight - told > least) liesOver = true;
     // where it makes the page itself lower, nobody knows how high a window is that was turned with it: it is up until more shows than the least that did
     lowest = writes && was === undefined && !liesOver && !isSideways ? Math.min(clientWidth === wide ? lowest : Infinity, height) : Infinity;
-    keyboard.isUp = says === null ? takes > KEYBOARD_PX || (keyboard.isUp && lowest < Infinity && height < lowest + KEYBOARD_PX) : says > 0;
+    keyboard.isUp = says === null ? takes > least || (keyboard.isUp && lowest < Infinity && height < lowest + least) : says > 0;
     keyboard.takes = keyboard.isUp ? Math.max(0, takes) : 0;
     // one that comes up slowly makes the page a little lower many times
     if (!keyboard.isUp && !isWrong && !isPast && !(inApp && isBack) && !(writes && was !== undefined && clientHeight < was)) whole.set(clientWidth, clientHeight);
     // an iPhone says that the bar at the lower edge takes its room under the keyboard too
     if (keyboard.isUp) style.setProperty("--foot", "0px"); else style.removeProperty("--foot");
-    if (view.offsetTop > 0) window.scrollTo(0, 0);
+    if (view.offsetTop > 0 && !isNear) window.scrollTo(0, 0);
     // that takes a field far down out of sight again, which the browser had just moved above the keyboard
     const field = document.activeElement;
-    if (height < free && field?.matches("input, textarea:not(.xterm-helper-textarea)")) field.scrollIntoView({ block: "nearest" });
+    if (height < free && !isNear && field?.matches("input, textarea:not(.xterm-helper-textarea)")) field.scrollIntoView({ block: "nearest" });
     free = height;
     wide = clientWidth;
     for (const hear of keyboard.heard) hear();
