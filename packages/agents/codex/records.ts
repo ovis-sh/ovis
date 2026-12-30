@@ -40,10 +40,12 @@ const NEWEST = `WITH near AS (SELECT id FROM threads WHERE id IN (?1, ?2)
       ORDER BY updated_at DESC, id DESC LIMIT 40))
   SELECT rollout_path AS path, id = ?1 AS named, id = ?2 OR cwd IN (?3, '\\\\?\\' || ?3) AS here, updated_at AS at FROM threads WHERE id IN near
   ORDER BY id IN (?1, ?2) DESC, here DESC, at DESC, id DESC LIMIT 40`;
+const ID = /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/;
 /** The conversation that is noted or that herdr names, then this folder's, the one its command names among them as `/new` leaves that, and all others by Codex's own list: one goes on in any folder. An old one is compressed. */
 async function newest({ folder, processes, session, past }: Running): Promise<string[]> {
-  const words = processes.flatMap(({ argv }) => argv);
-  const named = [await shownBy(processes) ?? session ?? "", words[words.indexOf("resume") + 1] ?? ""].map((name) => /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/.exec(name)?.[0] ?? "");
+  // options may stand before its ID, and one of them may be given something that has another in it
+  const words = processes.flatMap(({ argv }) => argv), at = words.indexOf("resume"), resumed = words.find((word, n) => at >= 0 && n > at && ID.exec(word)?.[0] === word);
+  const named = [await shownBy(processes) ?? session ?? "", resumed ?? ""].map((name) => ID.exec(name)?.[0] ?? "");
   const found = (await homesFor({ processes, past }, ".codex", "CODEX_HOME")).flatMap(({ at }) => {
     try {
       // the rest is what programs and Codex's own helpers said to it
