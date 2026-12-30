@@ -29,7 +29,9 @@ export async function activity(runtime: Runtime, chats: Chats, pane: Pane, agent
   const resting = status === "idle" || status === "done";
   // Unless a program writes each end down, its record may miss one. A runtime that has it at rest tells so, but herdr does not
   // say since when; and one may call it working for what goes on in the background. Then the prompt tells, once it had the time to follow the step.
-  const doubted = state?.working === true && (resting ? runtime.kind === "herdr" : reported && !!count && state.source !== "lifecycle"), stood = doubted && last?.step === state.at;
+  // What was found over stays so until there is another step or the prompt says otherwise, also once nothing goes on behind it any more.
+  const same = state?.working === true && last?.step === state.at, found = same && last!.stopping;
+  const doubted = state?.working === true && (resting ? runtime.kind === "herdr" : state.source !== "lifecycle" && (found || (reported && !!count))), stood = doubted && same;
   const screen = (doubted && (stood || now - (state.at ?? now) >= PAUSE_MS)) || (!state && (reported || terminal)) ? agent.activity!(terminal ?? await runtime.screen(id)) : null;
   const jobs = count ?? screen?.count, behind = jobs ? { backgroundCount: jobs } : {};
   const sent = chats.sent.get(id)?.at;
@@ -42,7 +44,7 @@ export async function activity(runtime: Runtime, chats: Chats, pane: Pane, agent
   const starting = reported && !state?.working && began > (state?.at ?? 0) && began <= now && now - began < PAUSE_MS;
   // A stop before the first reply can leave no final record. A later, dated runtime end still counts. Where the prompt is
   // out of sight, so does an undated one that came after the step, and against the runtime's word it takes two looks at the prompt.
-  const rests = screen ? !screen.working : undefined, found = stood && last!.stopping, confirmed = doubted && (rests === undefined ? found : rests && (resting || found));
+  const rests = screen ? !screen.working : undefined, confirmed = doubted && (rests === undefined ? found : rests && (resting || found));
   const current = { conversation, mark, step: state?.working ? state.at : undefined, stopping: doubted && (rests ?? (found || (stood && resting && last!.mark !== mark))) };
   const ended = confirmed || (resting && pane.since !== undefined && state?.working && state.at !== null && pane.since > state.at);
   const working = !ended && (starting || (state ? state.working : screen?.working ?? reported));
