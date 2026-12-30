@@ -171,6 +171,18 @@ export function input(screen: Screen): "empty" | "draft" | null {
   return first < 0 ? null : typed(first, lines.length - 1);
 }
 
+/** Its head ends with its number. */
+const HEAD = /█ +v\d+\.\d/;
+/** What it says there itself before anybody has said anything, each once: a tip, the models to choose from, what is new in it, that there is a newer one, and that a new conversation has begun. */
+const OWN = [/^ *Tip: .*(?:\n.+)*/m, /^ Model scope: .*(?:\n.+)*/m, /^─{8,}\n What's New\n[^]*?\n─{8,}$/m, /^─{8,}\n Update Available\n[^]*?\n─{8,}$/m, /^ \S+ New session started$/m];
+/** Its line for messages with the status or the rule over it, in each of its shapes. */
+const FOOT = /^\n*(?:.+\n╰─(?:[ \n]|$)|╭── .*\n(?:│.*\n)*╰─ |─{8,}\n(?:❯|\n?─{8,}\n)|[❯▎▐])/;
+/** A message has no sign of its own there, and so whatever else stands under the head may be one. */
+export function unsaid(terminal: string): string | null {
+  const lines = linesOf(terminal), at = lines.findLastIndex((line) => HEAD.test(line));
+  return at >= 0 && input(terminal) !== null && FOOT.test(OWN.reduce((rest, own) => rest.replace(own, ""), lines.slice(at + 1).join("\n"))) ? lines.slice(at).join("\n") : null;
+}
+
 /** How many messages wait. They stand under what they wait for, with their number, over the line that says how to edit them. */
 export function queued(screen: Screen): number {
   const lines = linesOf(screen), end = lines.findLastIndex((line) => /^\s*└ .+ to edit$/.test(line)), over = lines.slice(0, Math.max(end, 0));
