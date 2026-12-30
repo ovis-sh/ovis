@@ -62,12 +62,13 @@ export class PreferenceStore {
       this.stateId = null;
       console.error(`Cannot read ${join(stateDir, STATE_ID_FILE)} (${(error as NodeJS.ErrnoException).code ?? "error"}); no state folder id is sent`);
     }
-    try {
-      const held = this.readDisk();
-      if (held) this.current = held;
-    } catch (error) {
+    let held: SharedPreferences | null | undefined = null;
+    try { held = this.readDisk(); } catch (error) {
       console.error(`Cannot read ${this.path} (${(error as NodeJS.ErrnoException).code ?? "error"}); shared preferences start empty and are not saved until it can be read`);
     }
+    if (held) this.current = held;
+    // It may have said that the last press on a page is the person's: it is, as what an agent pays or deletes nobody takes back
+    else if (held === null) this.current = { ...this.current, settings: { pressLastMyself: true } };
     if (typeof this.stateId === "string") this.current = { ...this.current, state_id: this.stateId };
     try {
       this.current = { ...this.current, muted_panes: this.readMutes() ?? [] };

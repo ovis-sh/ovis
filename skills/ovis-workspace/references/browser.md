@@ -97,9 +97,10 @@ Read the state before retrying and follow the returned error's recovery advice.
 
 ## The person's own browser
 
-Use this where the person asks for “my Chrome”, “my Aside” or “where I am signed in”, and
-also without being told where the task needs a sign-in of theirs, or a site does not let
-Ovis's browser in. Say then that you go there. Everything else is done in Ovis's browser.
+Use this where the person asks for “my Chrome”, “my Aside” or “where I am signed in”. Unless
+they asked for Ovis's browser, use it also without being told where the task needs a sign-in
+of theirs, or a site does not let Ovis's browser in, and say that you go there. Everything
+else is done in Ovis's browser.
 Open the page, then request control with `own`: `"chrome"` or `"aside"` where the person
 named it, else `true`.
 
@@ -109,8 +110,9 @@ ovis sdk call browser.state --input '{"panelId":"PANEL_ID","controlKey":"KEY"}'
 ```
 
 For `browser_own_asked`, wait for the person and repeat the same request.
-For `browser_own_none`, no browser of theirs is connected: tell them that Settings, under
-Browser, connects one, and hand the page in Ovis's browser over for the sign-in instead.
+For `browser_own_none`, no browser of theirs is connected, or not the one that you named: tell
+them that Settings, under Browser, connects one. Where they had not asked for theirs, go on
+in Ovis's: take control without `own`, then hand the page over for the sign-in.
 For `browser_own_paused`, tell the person and stop until they say that it is on again.
 Respect a refusal. Where they asked for their browser, never go on in the other one unless
 they say so. Do not inspect other tabs, cookies, that computer's files or the profile.

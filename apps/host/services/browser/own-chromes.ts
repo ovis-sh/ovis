@@ -164,7 +164,11 @@ export class OwnChromes {
       if (refusal !== null) throw new Error(refusal);
       const read = readStateDocument(join(options.stateDir, ALWAYS_FILE));
       if (read.kind !== "missing") for (const id of Always.parse(read.kind === "json" ? read.value : null).always) if (this.all.has(id)) this.always.add(id);
-    } catch (error) { console.warn(`${ALWAYS_FILE} is left out, and agents have to ask for each Chrome: ${error instanceof Error ? error.message : String(error)}`); }
+    } catch (error) {
+      // what it says holds again once it can be read, until it is written anew
+      this.alwaysSaved = false;
+      console.warn(`${ALWAYS_FILE} is left out, and agents have to ask for each Chrome: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /** What one of them tells of itself, whichever way there is to it. */
@@ -334,7 +338,8 @@ export class OwnChromes {
 
   /**
    * Any agent may use that one from now on, and nobody is asked. Or they are asked again: whoever has a yes by then keeps it. It throws
-   * where that cannot be written, as `pauses` does.
+   * where that cannot be written, as `pauses` does: but what is taken back does not hold again as Ovis starts anew, and they are asked for
+   * each of their browsers then.
    */
   opens(id: string, on: boolean): boolean {
     const one = this.all.get(id);
@@ -344,7 +349,10 @@ export class OwnChromes {
       this.always.add(id);
       for (const asking of [...this.asking.values()]) if (asking.chrome === id && asking.said === undefined) this.says(one, asking, "yes");
     } else this.always.delete(id);
-    this.writesAlways();
+    try { this.writesAlways(); } catch (error) {
+      if (on) throw error;
+      rmSync(join(this.options.stateDir, ALWAYS_FILE), { force: true });
+    }
     return true;
   }
   private writesAlways(): void {

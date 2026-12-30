@@ -985,16 +985,22 @@ describe("they say always", () => {
     await before.stops();
     const after = await ovis(dir, { there });
     expect([after.is()!.always, await refusal(after.starts(ONE)), after.chromes.asked(ONE)]).toEqual([true, "it did", undefined]);
-    // it holds where that cannot be written, and they hear so
+    // what is taken back stays so where that cannot be written, and what is given holds until the next start alone: they hear so
     const full = spyOn(privateStateFs, "openSync").mockImplementation(() => { throw new Error("ENOSPC: no space left on device"); });
-    try { expect(() => after.chromes.opens(id, false)).toThrow("ENOSPC"); } finally { full.mockRestore(); }
-    expect([after.is()!.always, after.chromes.opens(id, false), after.chromes.opens(id, true)]).toEqual([false, true, true]);
+    try {
+      expect([after.chromes.opens(id, false), after.is()!.always, existsSync(path)]).toEqual([true, false, false]);
+      expect(() => after.chromes.opens(id, true)).toThrow("ENOSPC");
+    } finally { full.mockRestore(); }
+    expect([after.is()!.always, existsSync(path), after.chromes.opens(id, true), existsSync(path)]).toEqual([true, false, true, true]);
     await after.stops();
     writeFileSync(path, "{ \"always\": ", { mode: 0o600 });
     const warn = spyOn(console, "warn").mockImplementation(() => undefined);
     try {
       const last = await ovis(dir, { there });
       expect([last.is()!.always, warn.mock.calls.length, await refusal(last.starts(ONE))]).toEqual([false, 1, "browser_own_asked"]);
+      // somebody says that they want to be asked: what nobody could read is not to hold again
+      last.chromes.opens(id, false);
+      expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ always: [] });
       last.chromes.opens(id, true);
       last.chromes.leaves(id);
       await last.stops();
