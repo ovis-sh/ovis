@@ -86,6 +86,10 @@ export interface PcDevicesState {
   /** the PCs added by address let this one in by its Tailscale login, and need no code */
   addressPcOwnTailnet: boolean;
   addressPcAdds: { address: string; code: string }[];
+  /** The PCs that this one knows for SSH, what it says to who adds one, each once and not before it `comes`, and what was asked for. One with no `body` lets the PC in. */
+  sshKnown: { name: string; destination: string; detail: string | null; source: string }[];
+  sshAnswers: { status?: number; body?: object; comes?: Promise<void> }[];
+  sshAdds: { destination: string; install?: boolean }[];
   githubStatus: MockGitHubStatus;
   githubStatusFail: boolean;
   githubSignInFail: boolean;
@@ -101,7 +105,7 @@ export function createDevicesState(): PcDevicesState {
     relayStatus: { phase: "off", blocked: null, error: null, sessions: 0, direct: { on: false } }, relayFail: false, relayKeepsName: false, relayNames: 0, relayStartError: null, relayWaits: false,
     relayUsage: { session: { sent: 0, received: 0, seconds: 0 }, today: { sent: 0, received: 0 }, last_7_days: { sent: 0, received: 0 } },
     auditPath: "/home/me/.ovis/audit.jsonl", auditError: null,
-    machineFail: null, addressPcRefusal: null, addressPcOwnTailnet: false, addressPcAdds: [],
+    machineFail: null, addressPcRefusal: null, addressPcOwnTailnet: false, addressPcAdds: [], sshKnown: [], sshAnswers: [], sshAdds: [],
     githubStatus: { gh: "found", accounts: [] }, githubStatusFail: false, githubSignInFail: false, githubSignIns: 0,
   };
 }
@@ -141,7 +145,7 @@ function begin(d: PcDevicesState): NonNullable<PcDevicesState["pendingCode"]> {
   return made;
 }
 
-/** Handles /api/auth, /api/account/status, /api/devices*, /api/audit, /api/relay*, /api/machines/address, and /api/workspace/github/* matching real host refusals and headers. */
+/** Handles /api/auth, /api/account/status, /api/devices*, /api/audit, /api/relay*, /api/machines/address, /api/machines/ssh*, and /api/workspace/github/* matching real host refusals and headers. */
 export async function handleDevicesApi(request: Request, pathname: string, query: URLSearchParams, pcs: ReadonlyMap<string, ScriptedPc>): Promise<Response | null> {
   const own = pcs.get("")!, d = own.dev;
   const hasMachine = request.headers.get("x-herdr-machine") === "1", hasUpdate = request.headers.get(UPDATE_HEADER) === "1";
@@ -231,6 +235,22 @@ export async function handleDevicesApi(request: Request, pathname: string, query
     const id = `addr-${d.addressPcAdds.length}`, pcEntity = own.entities.get("pc") as Pc | undefined;
     if (pcEntity) own.put({ ...pcEntity, others: [...(pcEntity.others ?? []), { id, name: host, way: "address" }] });
     return Response.json({ machine: { id, name: host, kind: "remote", state: "connected" } }, { status: 201 });
+  }
+
+  if (pathname === "/api/machines/ssh-candidates" && request.method === "GET") return own.watch ? fail(403, "read_only", "this device can only watch") : Response.json({ pcs: d.sshKnown }, { headers: NO_STORE });
+  if (pathname === "/api/machines/ssh" && request.method === "POST") {
+    if (!hasMachine) return fail(403, "invalid_machine_request", "Use PC controls from this app");
+    if (!hasUpdate) return fail(403, "forbidden", "Only the owner's own signed-in or paired devices can change this PC's PCs, from this app's own page.");
+    if (own.watch) return fail(403, "read_only", "this device can only watch");
+    if (d.authVia === "open" || d.authVia === "relay") return fail(403, "owner_only", "Add a PC over SSH on this PC itself, or from a device paired with it directly.");
+    const asked = await request.json() as { destination: string; install?: boolean };
+    d.sshAdds.push(asked);
+    const said = d.sshAnswers.shift();
+    await said?.comes;
+    if (said?.body) return Response.json(said.body, { status: said.status ?? 200 });
+    const id = `ssh-${d.sshAdds.length}`, name = asked.destination.replace(/^.*@|:\d+$/g, ""), pcEntity = own.entities.get("pc") as Pc | undefined;
+    if (pcEntity) own.put({ ...pcEntity, others: [...(pcEntity.others ?? []), { id, name, way: "ssh" }] });
+    return Response.json({ machine: { id, name, kind: "ssh", state: "connected" } }, { status: 201 });
   }
 
   if (pathname === "/api/relay" || pathname.startsWith("/api/relay/")) {

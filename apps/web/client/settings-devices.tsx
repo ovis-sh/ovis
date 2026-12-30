@@ -16,6 +16,8 @@ import { isStep, phoneAddress, type RelayStatus, relayText, RelayWay, TailscaleS
 import { dw } from "./settings-devices-words.ts";
 import { AlertBox, Badge, BTN, BTN_DANGER, BTN_PRIMARY, Card, Fold, formatBytes, formatCountdown, Found, INPUT, pcApi, readError, Row, Sought, Toggle, Unreached } from "./settings-parts.tsx";
 import { hideOnly, onHidden, settings } from "./settings.ts";
+import { SshTrouble, SshWay } from "./settings-ssh.tsx";
+import { ssh } from "./ssh-words.ts";
 import { Sure } from "./sure.tsx";
 import { letOut } from "./let-out.ts";
 import { ACCOUNT, fetch, HOME, isReached } from "./way.ts";
@@ -399,12 +401,13 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
       {others.length > 0 && <>
         {pcError && <AlertBox message={pcError.message} retryLabel={dw.github.retry} disabled={pcBusy !== null} onRetry={pcError.retry} />}
         {others.map((pc) => {
-          const live = isOn(pc), tried = !live && !pc.cut && ["connecting", "lost", "off"].includes(pc.connection), away = isAway(pcs, pc), kept = !isReached(pc.address) && pc.way !== "hc" && !watchOnly && ownLive;
+          const live = isOn(pc), /* one that has a command waits for a person, and not for the next try */ tried = !live && !pc.cut && !pc.command && ["connecting", "lost", "off"].includes(pc.connection), away = isAway(pcs, pc), kept = !isReached(pc.address) && pc.way !== "hc" && !watchOnly && ownLive;
           const rt = live && pcOf(pc)?.runtime ? [pcOf(pc)?.runtime === "herdr-core" ? "herdr-core" : "herdr TUI", pcOf(pc)?.version].filter(Boolean).join(" ") : null;
           return (
             <Row key={pc.address}
-              label={<>{tried ? <LoaderCircle size={12} className="-ml-0.5 mr-1.5 inline-block animate-spin align-middle text-accent" aria-hidden="true" /> : <span className={`mr-2 inline-block size-2 rounded-full align-middle ${live ? "bg-done" : "border border-dim"}`} aria-hidden="true" />}<span className={away ? "text-dim" : ""}>{pc.name}</span> <Badge>{pc.way === "address" ? t.ways["address"] ?? "Address" : pc.way === "hc" ? "herdr-core" : "PC"}</Badge>{hidden.includes(pc.id!) && <> <Badge tone="warn">{dw.devices.hiddenInSidebar}</Badge></>}</>}
-              note={[pc.cut ? dw.devices.disconnected : tried && pc.connection !== "connecting" ? dw.devices.reconnecting : t.connection[live ? "live" : pc.connection], rt, pc.way === "hc" ? dw.devices.hcNote : null].filter(Boolean).join(" · ")}>
+              label={<>{tried ? <LoaderCircle size={12} className="-ml-0.5 mr-1.5 inline-block animate-spin align-middle text-accent" aria-hidden="true" /> : <span className={`mr-2 inline-block size-2 rounded-full align-middle ${live ? "bg-done" : "border border-dim"}`} aria-hidden="true" />}<span className={away ? "text-dim" : ""}>{pc.name}</span> <Badge>{pc.way === "hc" ? "herdr-core" : t.ways[pc.way ?? ""] ?? "PC"}</Badge>{hidden.includes(pc.id!) && <> <Badge tone="warn">{dw.devices.hiddenInSidebar}</Badge></>}</>}
+              note={[pc.cut ? dw.devices.disconnected : tried && pc.connection !== "connecting" ? dw.devices.reconnecting : t.connection[live ? "live" : pc.connection], rt, pc.way === "hc" ? dw.devices.hcNote : null].filter(Boolean).join(" · ")}
+              state={!live && !pc.cut && pc.way === "ssh" && pc.why && <div className="flex flex-col items-start gap-2 pb-1"><SshTrouble why={pc.why} command={pc.command} />{kept && <button type="button" className={BTN} disabled={pcBusy === pc.id} onClick={() => void mutatePc(pc, "PATCH", { enabled: true }, true)}><RefreshCw size={14} aria-hidden="true" />{ssh.again}</button>}</div>}>
               {kept && <>
                 <button type="button" className={`${SMALL} text-dim`} disabled={pcBusy === pc.id} aria-label={`${dw.devices.renamePc} ${pc.name}`} title={dw.devices.renamePc} onClick={() => setRenamingPc(pc)}><Pencil size={14} aria-hidden="true" /></button>
                 <button type="button" className={`${SMALL} text-dim`} disabled={pcBusy === pc.id} aria-label={`${pc.cut ? dw.devices.connect : dw.devices.disconnect} ${pc.name}`} title={pc.cut ? dw.devices.connect : dw.devices.disconnect} onClick={() => void mutatePc(pc, "PATCH", { enabled: pc.cut === true }, true)}>{pc.cut ? <Plug size={14} aria-hidden="true" /> : <Unplug size={14} aria-hidden="true" />}</button>
@@ -415,7 +418,7 @@ export function DevicesSettings({ pcs, watchOnly, ofAccount, load, children }: {
         })}
       </>}
 
-      {watchOnly ? <p className="px-4 py-3 text-xs text-dim">{dw.devices.onPc}</p> : <Found text={[dw.devices.addConnection, dw.devices.tabCode, dw.devices.tabAddress, dw.devices.connectPhone]}><div className="flex flex-col gap-2 px-4 py-3"><button type="button" className={`${BTN_PRIMARY} w-full`} disabled={!ownLive} onClick={() => connect("any")}><Plus size={15} aria-hidden="true" />{dw.devices.addConnection}</button>
+      {watchOnly ? <p className="px-4 py-3 text-xs text-dim">{dw.devices.onPc}</p> : <Found text={[dw.devices.addConnection, dw.devices.tabCode, dw.devices.tabAddress, dw.devices.tabSsh, dw.devices.connectPhone]}><div className="flex flex-col gap-2 px-4 py-3"><button type="button" className={`${BTN_PRIMARY} w-full`} disabled={!ownLive} onClick={() => connect("any")}><Plus size={15} aria-hidden="true" />{dw.devices.addConnection}</button>
         <button type="button" className={`${BTN} w-full touch:hidden`} disabled={!ownLive} onClick={() => connect("phone")}><Smartphone size={15} aria-hidden="true" />{dw.devices.connectPhone}</button></div></Found>}
     </Card>
 
@@ -484,9 +487,9 @@ interface ConnectProps {
   /** Each says why it was not done, or null. */ pairSelf: () => Promise<string | null>; startRelay: () => Promise<string | null>;
   onPaired: () => void; onClose: () => void;
 }
-/** Add a connection: a six-digit code or a link through the relay, whichever was made last, as the PC keeps one; and a PC by its address. What a phone can open comes first: an address of this PC, and without one the relay. */
+/** Add a connection: a six-digit code or a link through the relay, whichever was made last, as the PC keeps one; and a PC by its address or over SSH. What a phone can open comes first: an address of this PC, and without one the relay. */
 function ConnectDialog({ own, phone, relay, relayDirect, openGate, closesGate, onlyRelay, news, pairSelf, startRelay, onPaired, onClose }: ConnectProps) {
-  const [tab, setTab] = useState<"code" | "address">("code");
+  const [tab, setTab] = useState<"code" | "address" | "ssh">("code");
   const [code, setCode] = useState<PairingCode | null>(null), [expired, setExpired] = useState<"code" | "link" | null>(null), [offer, setOffer] = useState<RelayOffer | null>(null);
   const [busy, setBusy] = useState<"code" | "link" | "cancel" | "relay" | null>(null), [failed, setFailed] = useState<{ of: "code" | "link" | "relay"; message: string } | null>(null);
   const [copied, setCopied] = useState<"link" | "relay" | null>(null), [selfPaired, setSelfPaired] = useState(false), [other, setOther] = useState(false);
@@ -498,7 +501,7 @@ function ConnectDialog({ own, phone, relay, relayDirect, openGate, closesGate, o
   /** Only `tailscale serve` leads in, and it does not yet: a code could be typed nowhere. */
   const shut = leads && relay?.blocked === "serve_only";
   /** Nothing else is left but Tailscale, or somebody asked for it. */
-  const step = told && leads && relayDirect && (other || !relay || relay.blocked !== null), steps = tab === "code" ? step : isStep(access);
+  const step = told && leads && relayDirect && (other || !relay || relay.blocked !== null), steps = tab === "code" ? step : tab === "address" && isStep(access);
   useEffect(() => setWatched(steps), [steps]);
   const [tickNow, setTickNow] = useState(() => Date.now()), codeInputRef = useRef<HTMLInputElement>(null), asked = useRef<string | null>(null);
   /** The devices from before the code was made: any other one has used it. */
@@ -600,7 +603,7 @@ function ConnectDialog({ own, phone, relay, relayDirect, openGate, closesGate, o
     if (wanted.current === "any" && !leads) { if (openGate) wanted.current = null; else void make("code"); }
     else if (isOnline) void make("link");
   }, [busy, tab, told, leads, openGate, isOnline]);
-  const turnTo = (to: "code" | "address"): void => { if (to !== tab) wanted.current = null; setTab(to); };
+  const turnTo = (to: typeof tab): void => { if (to !== tab) wanted.current = null; setTab(to); };
 
   const submitAddress = async (e: FormEvent) => {
     e.preventDefault();
@@ -675,13 +678,13 @@ function ConnectDialog({ own, phone, relay, relayDirect, openGate, closesGate, o
 
   return (
     <Window title={dw.devices.addConnection} wide onClose={onClose}>
-      <div className="flex-none px-5 pt-1"><div role="tablist" className="flex gap-0.5 rounded-md border border-hair bg-input p-0.5">{(["code", "address"] as const).map((id) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => turnTo(id)} className={`min-h-8 flex-1 rounded-sm px-2.5 text-xs touch:min-h-10 ${tab === id ? "bg-tab font-medium text-strong shadow-card" : "text-dim hover:text-text"}`}>{id === "code" ? dw.devices.tabCode : dw.devices.tabAddress}</button>)}</div></div>
+      <div className="flex-none px-5 pt-1"><div role="tablist" className="flex gap-0.5 rounded-md border border-hair bg-input p-0.5">{(["code", "address", "ssh"] as const).map((id) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => turnTo(id)} className={`min-h-8 flex-1 rounded-sm px-2.5 text-xs touch:min-h-10 ${tab === id ? "bg-tab font-medium text-strong shadow-card" : "text-dim hover:text-text"}`}>{{ code: dw.devices.tabCode, address: dw.devices.tabAddress, ssh: dw.devices.tabSsh }[id]}</button>)}</div></div>
       <div className="scrolls flex flex-1 flex-col gap-4 px-5 py-4">
         {tab === "code" ? <>
           {news && !code && !offer && <p role="status" className="text-xs text-done">{news}</p>}
           {!told ? <p role="status" className="text-xs text-dim">{dw.devices.loading}</p> : leads ? <>{relayWay}{!shut && <>{relayWay && <hr className="border-hair" />}{codeWay}</>}</> : <>{codeWay}{relayWay && <hr className="border-hair" />}{relayWay}</>}
           {selfPaired && <p role="status" className="text-xs text-done">{dw.devices.selfFirst}</p>}
-        </> : <>
+        </> : tab === "ssh" ? <SshWay /> : <>
           {isStep(access) && <div className="flex flex-col items-start gap-2 border-b border-hair pb-4"><TailscaleStep at={own.address} access={access!} onAccess={setAccess} /></div>}
           <form className="flex flex-col gap-2.5" onSubmit={(e) => void submitAddress(e)}>
             <p className="text-xs text-dim">{dw.devices.addressDesc}</p>
