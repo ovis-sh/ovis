@@ -144,6 +144,14 @@ interface Source {
   get(check: () => void, url: string, headers: Record<string, string>, body?: unknown): Promise<Response>;
 }
 
+/** Which accounts are known by which marks: a mark says that it is still the same one, whatever its file in the hub is called. */
+type Marked = Iterable<readonly [name: string, marks: readonly string[]]>;
+/**
+ * Tells the host, which keeps by which marks the hidden accounts of the hub are known, all that the hub lists now, and answers
+ * what it knows by that. `hub` says which one, as in the host's own list.
+ */
+export type Lists = (hub: string, files: readonly { key: string; marks: readonly string[] }[]) => Marked;
+
 /** What is known of an account; no `limit` where it has none. `problem`: why it was not read last, also while something stands in. */
 interface Known {
   limit: Limit | null;
@@ -215,7 +223,7 @@ export class Limits {
   #loaded = false;
 
   /** `folder` has the hub's address and key. `hidden` are the ids of accounts whose keys nobody may use; null: none is to be read at all. `sorted`: the ids in the order somebody put them in. */
-  constructor(private readonly folder: string, private readonly hidden: () => ReadonlySet<string> | null, private readonly sorted: () => readonly string[] = () => []) {
+  constructor(private readonly folder: string, private readonly hidden: () => ReadonlySet<string> | null, private readonly sorted: () => readonly string[] = () => [], private readonly lists: Lists | null = null) {
     this.#file = new Document(join(folder, "next-limits.json"), Saved, "An account shows its limits once they are read again.");
   }
 
@@ -371,7 +379,8 @@ export class Limits {
       const before = kept && who.some((one) => kept.whose.includes(one)) ? kept : undefined, hasHub = sources.some((source) => source.hub) || (!hub && before?.hub === this.#hubNow);
       const names = [...new Set([...own, ...hasHub && !hub ? before?.names ?? [] : []])], whose = [...new Set([...who, ...hasHub && !hub ? before?.whose ?? [] : []])], from = { names, whose, told: before?.told ?? [], toldDigests: before?.toldDigests ?? [], hub: hasHub ? this.#hubNow : null, gone: false };
       const isHidden = (): boolean => this.#isHidden([...names, ...from.told, ...whose.flatMap((one) => this.#hiders.get(one) ?? [])], from.toldDigests), check = (): void => { if (isHidden()) throw new Fault("failed"); };
-      for (const source of sources) {
+      // the host keeps that of those in the hub, where another one may come into the place of a hidden one
+      for (const source of sources.filter(({ hub }) => !hub)) {
         const by = source.names.filter((name) => this.#isHidden([name]));
         if (by.length > 0) for (const one of source.whose) this.#hiders.set(one, by);
       }
@@ -514,25 +523,29 @@ export class Limits {
     };
     const isHidden = (names: readonly string[]): boolean => this.#isHidden(names);
     const unknown = (): Source[] => { notes.push("the hub's are left out: which of them are hidden is not known"); return []; };
-    if (!await marked()) return unknown();
+    // the host may find that out by what the hub lists
+    if (!this.lists && !await marked()) return unknown();
     // asked anew each time: it gives an index that is free to somebody else
-    const { files } = z.object({ files: z.array(z.unknown()) }).parse(await call("/credentials"));
+    const { files } = z.object({ files: z.array(z.unknown()) }).parse(await call("/credentials")), listed = files.flatMap((file) => {
+      const { data } = HubFile.safeParse(file);
+      if (!data || data.disabled || !agentOf(data.provider)?.limits?.inHub) return [];
+      const { provider: agent, auth_index: index, email } = data, of = data.id_token?.chatgpt_account_id ?? named(data.account_id);
+      // as the host writes them down
+      const marks = [...email != null || of !== null ? [JSON.stringify([agent, JSON.stringify([email ?? null, of])])] : [], ...email != null ? [`email:${agent}:${email}`] : [], `index:${agent}:${index}`];
+      return [{ data, of, key: `${agent}:cliproxy:${encodeURIComponent(data.name ?? index)}`, marks }];
+    });
+    const known = [...this.lists?.(digestOf(secret), listed.map(({ key, marks }) => ({ key, marks }))) ?? []];
     // somebody may have hidden one while the hub answered
     const moved = await marked();
     if (!moved) return unknown();
-    return files.flatMap((file): Source[] => {
-      const { data } = HubFile.safeParse(file);
-      if (!data || data.disabled || !agentOf(data.provider)?.limits?.inHub) return [];
-      const { provider: agent, auth_index: index, email } = data, name = email ?? data.name ?? index;
-      const id = `${agent}:cliproxy:${encodeURIComponent(data.name ?? index)}`, of = data.id_token?.chatgpt_account_id ?? named(data.account_id), workspace = agent === "codex" ? of : null;
+    return listed.map(({ data, of, key: id, marks }): Source => {
+      const { provider: agent, auth_index: index, email } = data, name = email ?? data.name ?? index, workspace = agent === "codex" ? of : null;
       const noted = hubShown(agent, data.quota), state = hubState(data);
-      // as the host writes them down
-      const marks = [`email:${agent}:${email}`, `index:${agent}:${index}`, JSON.stringify([agent, JSON.stringify([email ?? null, of])])];
-      const namesIn = (written: [name: string, marks: string[]][]): string[] => [id, ...written.filter(([, own]) => own.some((mark) => marks.includes(mark))).map(([key]) => key)];
-      return [{
+      const namesIn = (written: Marked): string[] => [id, ...[...written].filter(([, own]) => own.some((mark) => marks.includes(mark))).map(([key]) => key)];
+      return {
         agent, account: { name, workspace, ...noted ? { shown: () => Promise.resolve({ windows: noted.windows, read: noted.read }) } : {} }, hub: true, plan: noted?.plan ?? null,
         ...state.resting ? { resting: state.resting } : {}, ...state.auth ? { auth: true } : {},
-        names: namesIn(moved), whose: email || of ? marks.filter((mark) => email || !mark.startsWith("email:")) : [marks[1]!],
+        names: [...new Set([...namesIn(moved), ...namesIn(known)])], whose: email || of ? marks.filter((mark) => email || !mark.startsWith("email:")) : marks.slice(-1),
         async get(check, url, header) {
           if (state.auth) throw new Fault("hub_signed_out");
           // somebody may have hidden it under the name it had before
@@ -542,7 +555,7 @@ export class Limits {
           const answer = HubAnswer.parse(await call("/requests/api-call", { auth_index: index, method: "GET", url, header: { ...header, authorization: "Bearer $TOKEN$" } }));
           return new Response(answer.body, { status: answer.status_code, headers: Object.entries(answer.header ?? {}).filter(([name]) => name.toLowerCase() === "retry-after").map(([name, [value]]) => [name, value ?? ""]) });
         },
-      }];
+      };
     });
   }
 }
