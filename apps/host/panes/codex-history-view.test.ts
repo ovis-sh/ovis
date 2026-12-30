@@ -235,7 +235,7 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     expect(await display()).toBeNull();
   });
 
-  function hiddenTui() {
+  function hiddenTui(extraLock?: string) {
     const folder = join(home, "tmp", "arg0-linux");
     const launcher = join(folder, "codex-arg0A1b2C3");
     mkdirSync(launcher, { recursive: true, mode: 0o700 });
@@ -246,6 +246,9 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       "logs, launcher = [open(path, 'a+') for path in sys.argv[1:3]]",
       "fcntl.lockf(logs, fcntl.LOCK_SH, 510, 1073741826)",
       "fcntl.flock(launcher, fcntl.LOCK_EX)",
+      "if len(sys.argv) > 4:",
+      "    extra = open(sys.argv[4], 'a+')",
+      "    fcntl.flock(extra, fcntl.LOCK_EX)",
       "assert ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) == 0",
       "print('ready', flush=True)",
       "input()",
@@ -256,10 +259,32 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       "fcntl.lockf(other, fcntl.LOCK_SH, 510, 1073741826)",
       "print('other', flush=True)",
       "sys.stdin.read()",
-    ].join("\n"), logs, lock, join(home, "other.sqlite")], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    ].join("\n"), logs, lock, join(home, "other.sqlite"), ...(extraLock ? [extraLock] : [])], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
     foreground = tui.pid;
     return { tui, folder, lock, logs };
   }
+
+  it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("recognizes the shared TUI holding its own SQLite maintenance lock", async () => {
+    const maintenance = join(home, ".sqlite-maintenance.lock");
+    const { tui } = hiddenTui(maintenance);
+    const pane = (await herdr.sessionSnapshot()).panes[0]!;
+    const read = spyOn(herdr, "paneRead").mockResolvedValue({ text: footer(main), truncated: false } as never);
+    const display = () => codexDisplayPage(pane, {}, home, herdr.herdrSocketPath());
+    try {
+      expect((await tui.stdout.getReader().read()).done).toBe(false);
+      writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+      await daemon("state");
+      expect(await display()).toMatchObject({ screen: true, turns: [{ role: "user" }, { role: "assistant" }] });
+      fs.renameSync(maintenance, maintenance + ".other");
+      expect(await display(), "an unknown extra lock").toBeNull();
+      fs.symlinkSync(maintenance + ".other", maintenance);
+      expect(await display(), "a symlink to the extra lock").toBeNull();
+    } finally {
+      read.mockRestore();
+      tui.kill();
+      await tui.exited;
+    }
+  });
 
   it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)("displays only the configured status thread when a hidden TUI leaves state locks to its daemon", async () => {
     const { tui, folder, lock, logs } = hiddenTui();
