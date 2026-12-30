@@ -31,7 +31,7 @@ export function played(folder: string, now: Agent, more: Partial<Host> = {}): Ne
     limit: async () => now.opens === null ? null : { conversation: "c", entry: "e", opens: now.opens, itself: false },
   } as unknown as Chats;
   const look = async () => ({ state: { agent: agent.id, status: now.status, mark: mark(), since: now.since }, agent: undefined, screen: "", question: now.asks === null ? null : asked(now.asks) });
-  const questions = { look, settled: look, writing: new Set() } as unknown as Questions;
+  const questions = { look, settled: look, writing: new Set(), stopped: new Set() } as unknown as Questions;
   return createNext(runtime, folder, {
     usage: () => false, hidden: () => new Set<string>(), order: () => [], kept: [], run: () => "one", access: () => "all", finish: () => undefined, typed() {}, seen() {}, mute() {}, muted: () => false, server: () => undefined, others: () => [],
     pulls: () => false, ask: async () => new Response(null, { status: 404 }), ...more,
