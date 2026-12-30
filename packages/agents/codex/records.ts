@@ -336,8 +336,8 @@ async function helperOf(record: string, task: string): Promise<string | null> {
   return path?.endsWith(".jsonl") && existsSync(path) ? path : null;
 }
 
-/** How a helper stands by its own record, as far as that was read: when its last turn began, where that was seen, and ended, and when it wrote last. */
-interface Stands { mark: string; end: number; at: number; began?: number | undefined; ended?: "done" | "failed" | "cancelled" | undefined }
+/** How a helper, or the conversation itself, stands by its own record, as far as that was read: when its last turn began, where that was seen, and ended, when it wrote last, and whether that was anything of a turn. */
+interface Stands { mark: string; end: number; at: number; began?: number | undefined; ended?: "done" | "failed" | "cancelled" | undefined; wrote?: true }
 const stood = new Map<string, Stands>();
 const TURN = /^(?:task_started|task_complete|turn_aborted)$/, isTurn = ({ type, payload }: Json): boolean => type === "event_msg" && TURN.test(payload?.type);
 async function standsOf(helper: string): Promise<Stands | undefined> {
@@ -349,6 +349,7 @@ async function standsOf(helper: string): Promise<Stands | undefined> {
     const at = Date.parse(value["timestamp"]);
     // what it writes after the end of its turn is no more work
     if (at && (!stands.ended || isTurn(value))) stands.at = at;
+    if (value["type"] === "response_item") stands.wrote = true;
     if (!isTurn(value)) continue;
     const { type, error }: Json = value["payload"];
     if (type === "task_started") [stands.began, stands.ended] = [at, undefined]; else stands.ended = type === "turn_aborted" ? "cancelled" : error ? "failed" : "done";
@@ -358,9 +359,6 @@ async function standsOf(helper: string): Promise<Stands | undefined> {
   stood.set(helper, stands);
   return stands;
 }
-
-/** By a conversation, as long as it was then, whether a turn goes on there. */
-const turns = new Map<string, { mark: string; goesOn: boolean }>();
 
 export const records: Records = {
   ...kept, ...joined({ ...kept, known: kept.known!, picture: kept.picture! }), about, anywhere: true, helper: helperOf,
@@ -374,15 +372,10 @@ export const records: Records = {
     if (matches.length > 1) return null;
     return matches[0] ?? { begun: `${(await homeOf(running.processes)).at}#${id}` };
   },
+  /** By its last beginning or end, however far up: a command may tell what it printed long after its turn was broken off. Of one that began further up than is looked there is nothing but what it writes. */
   async inTurn(record) {
-    const mark = await kept.mark(record), known = turns.get(record);
-    if (known?.mark === mark) return known.goesOn;
-    // what a turn writes stands between its beginning and its end: of a long one that began further up there is nothing but that
-    const lines = (await newestOf(record, undefined, (line) => isTurn(line) || line["type"] === "response_item")).map(({ value }) => value), last = lines.findLast(isTurn);
-    const goesOn = last ? last["payload"].type === "task_started" : lines.some(({ type }) => type === "response_item");
-    if (turns.size > KEPT) turns.clear();
-    turns.set(record, { mark, goesOn });
-    return goesOn;
+    const { began, ended, wrote } = await standsOf(record) ?? {};
+    return !ended && (began !== undefined || wrote === true);
   },
   /** A command says by its number that it runs on, also to a script of Codex's own, which may do so in turn; only what a script prints is here. */
   async leaves(record, since) {

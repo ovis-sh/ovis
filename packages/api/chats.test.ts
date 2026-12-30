@@ -957,11 +957,11 @@ it("looks at which record a Codex pane is in without a page of each that may be 
   for (const name of NAMES) process.env[name] = home;
   try {
     list.run("CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, source TEXT, archived INTEGER, updated_at INTEGER)");
-    const idOf = (name: string): string => `01a2a9bf-0000-7000-8000-00000000000${name}`, at = (name: string): string => join(home, `rollout-${idOf(name)}.jsonl`), line = (payload: object): string => `${JSON.stringify({ type: "response_item", payload })}\n`;
+    const idOf = (name: string): string => `01a2a9bf-0000-7000-8000-00000000000${name}`, at = (name: string): string => join(home, `rollout-${idOf(name)}.jsonl`), line = (payload: object, type = "response_item"): string => `${JSON.stringify({ timestamp: new Date().toISOString(), type, payload })}\n`;
     const command = (name: string, n: number): string => line({ type: "function_call", call_id: `${name}${n}`, name: "exec_command", arguments: JSON.stringify({ cmd: `ls ${name}${n}` }) }) + line({ type: "function_call_output", call_id: `${name}${n}`, output: "x".repeat(9_000) });
     // its own, and another agent's of the same folder, 3 MB each
     for (const [n, name] of ["a", "b"].entries()) {
-      writeFileSync(at(name), line({ type: "message", role: "user", content: [{ type: "input_text", text: `Build the till of ${name}` }] }) + Array.from({ length: 300 }, (_, m) => command(name, m)).join(""));
+      writeFileSync(at(name), line({ type: "task_started" }, "event_msg") + line({ type: "message", role: "user", content: [{ type: "input_text", text: `Build the till of ${name}` }] }) + Array.from({ length: 300 }, (_, m) => command(name, m)).join(""));
       list.run("INSERT INTO threads VALUES (?, ?, '/shop', 'cli', 0, ?)", [idOf(name), at(name), n]);
     }
     let status = "idle";
@@ -978,9 +978,10 @@ it("looks at which record a Codex pane is in without a page of each that may be 
     // the other agent goes on: a command more in its rollout
     appendFileSync(at("b"), command("b", 300));
     const then = await look();
-    // at work it is in no other one than that whose turn goes on: only its own is looked at
-    [status] = ["working", appendFileSync(at("b"), command("b", 301))];
-    expect([first, then, await look()]).toEqual([[true, 23], [true, 2], [true, 1]]);
+    // at work it is in no other one than that whose turn goes on: only its own is looked at, once back to where that began
+    status = "working";
+    const grows = async (n: number): Promise<unknown[]> => { for (const name of ["a", "b"]) appendFileSync(at(name), command(name, n)); return await look(); };
+    expect([first, then, await grows(301), await grows(302)]).toEqual([[true, 23], [true, 2], [true, 42], [true, 1]]);
   } finally {
     list.close();
     for (const [at, name] of NAMES.entries()) if (before[at] === undefined) delete process.env[name]; else process.env[name] = before[at];
