@@ -10,7 +10,7 @@ import { gone, see, until, type Ways } from "./ways.ts";
 const DESKTOP = { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } } as const;
 const PAGES = Object.keys(TODAYS_ROWS) as (keyof typeof TODAYS_ROWS)[];
 /** What only these settings have. */
-const ONLY_HERE = ["Within a state", "Name worktrees after their conversation", "Open next waiting pane", "Jump to my message"];
+const ONLY_HERE = ["Within a state", "Name worktrees after their conversation", "Open next waiting pane", "Jump to my message", "Tab row + button"];
 /** Today's have them as well, beside a PC that runs herdr-core; the list is of one that does not. */
 const OF_HERDR_CORE = ["Show pictures in the terminal"];
 /** What the new screens do not do, or always do in one way: it has no row here, and stays as today's settings left it. */
@@ -614,7 +614,7 @@ export const SETTINGS_WAYS: Ways = {
     // today's list of keys has neither the one for who waits nor the one to what one said
     await page.addInitScript(() => { if (!localStorage.getItem("ovis:settings")) localStorage.setItem("ovis:settings", JSON.stringify({ shortcutOverrides: { palette: "1", "focus-input": "m" } })); });
     await open("/settings/shortcuts");
-    for (const lost of ["Open next waiting pane", "Jump to my message"]) await see(sheet(page).locator("[data-row]").filter({ hasText: lost }).getByText("Off", { exact: true }));
+    for (const lost of ["Open next waiting pane", "Jump to my message", "Tab row + button"]) await see(sheet(page).locator("[data-row]").filter({ hasText: lost }).getByText("Off", { exact: true }));
     await see(sheet(page).getByRole("combobox", { name: "Command palette" }).getByText("Ctrl+⇧+1"));
     const record = sheet(page).getByRole("button", { name: "Record shortcut for Rename tab" });
     await record.click();
