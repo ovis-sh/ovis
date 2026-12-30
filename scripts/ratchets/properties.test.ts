@@ -96,10 +96,16 @@ describe("how the properties are read", () => {
     write(test, 'import { a } from "./a.ts";\nconsole.log(a);');
     write(`${host}/routes/list.ts`, 'import { a } from "../a.ts";\nexport const answer = (path: string) => path === "/api/list" && a;');
     write(`${host}/routes/names.ts`, 'export const answer = (path: string) => path.startsWith("/api/names/");');
+    write(`${host}/index.ts`, 'import "./routes/list.ts";\nimport "./routes/names.ts";');
     expect(told("/api/list")).toEqual([]);
     expect(told(null)).toEqual([]);
     expect(told("/api/lis")).toEqual([`${test}: the page asks /api/lis no more`]);
     expect(told("/api/names")).toEqual([`${test}: /api/names is not answered by ${host}/a.ts`]);
+    // the server loads the route no more, and then the page only speaks of having asked
+    write(`${host}/index.ts`, 'import "./routes/names.ts";');
+    expect(told("/api/list")).toEqual([`${test}: /api/list is not answered by ${host}/a.ts`]);
+    write("apps/web/client/main.tsx", '// void fetch("/api/list");\n/* fetch("/api/list") */ export {};');
+    expect(told("/api/list")).toEqual([`${test}: the page asks /api/list no more`]);
   }));
 
   it("lets the list of what no page asks only shrink, and takes in what a page asks", () => {

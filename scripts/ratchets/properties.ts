@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import * as ts from "typescript/ast";
 import { type FileImports, importClosure } from "../import-closure.ts";
-import { HOME, repo } from "../source-scan.ts";
+import { HOME, repo, stripComments } from "../source-scan.ts";
 import { parseSourceFile } from "../ts-api.ts";
 import { atBase, gitIn } from "./count-moves.ts";
 
@@ -120,14 +120,17 @@ export function loader(root: string = repo): (entries: readonly string[]) => Set
 /** The properties that test nothing of what the screens load, or of what answers the page at the address that the record gives for them. */
 export function idle(tests: readonly string[], record: PropertyRecord, root: string = repo): string[] {
   const loads = loader(root), screens = loads(record.screens), page = loads(record.screens.filter((entry) => !entry.startsWith(`${HOME.host}/`)));
-  const names = (files: Iterable<string>, address: string): string[] => [...files].filter((file) => /\.tsx?$/.test(file) && new RegExp(`["'\`]${address}(?![\\w-])`).test(textOf(file, root)));
+  let server: Set<string> | undefined;
+  const names = (files: Iterable<string>, address: string): string[] => [...files].filter((file) => /\.tsx?$/.test(file) && new RegExp(`["'\`]${address}(?![\\w-])`).test(stripComments(textOf(file, root))));
   return tests.flatMap((test) => {
     const about = subjects(test, root), listed = Object.hasOwn(record.others, test), address = record.others[test], shown = about.some((file) => screens.has(file));
     if (shown) return listed ? [`${test}: the screens load what it tests, so its entry can go`] : [];
     if (!listed) return [`${test}: no screen loads ${about.join(" or ") || "what it tests"}`];
     if (address == null) return [];
     if (names(page, address).length === 0) return [`${test}: the page asks ${address} no more`];
-    const routes = names(new Bun.Glob(`${HOME.host}/routes/*.ts`).scanSync({ cwd: root }), address).filter((file) => !TEST_SIDE.test(posix.basename(file))), answers = loads(routes);
+    // a route that the server loads no more answers nobody, though its file still stands there
+    server ??= loads([`${HOME.host}/index.ts`]);
+    const answers = loads(names([...server].filter((file) => file.startsWith(`${HOME.host}/routes/`)), address));
     return about.some((file) => answers.has(file)) ? [] : [`${test}: ${address} is not answered by ${about.join(" or ")}`];
   });
 }
